@@ -567,6 +567,39 @@ def test_a_short_value_is_counted_once_under_the_first_kind_it_was_handed_in():
                                    "device-name": 1, "secret": 3}
 
 
+def test_one_function_says_where_each_value_handed_in_is_looked_for_and_what_becomes_of_it(
+        monkeypatch):
+    monkeypatch.setattr(redaction, "MOST_VALUES", 4)
+    handed = [("secret", "A" * 16), ("secret", "a" * 16), ("secret", "Hunter22"),
+              ("secret", "hunter22"), ("user", "Robin"), ("network-name", "ROBIN"),
+              ("secret", "robin"), ("user", "Jo"), ("user", "jo"), ("secret", "abc"),
+              ("device-name", "Lantern"), ("computer", "deskbox"), ("computer", "DESKBOX")]
+    assert list(redaction._placing(handed)) == [
+        ("secret", "A" * 16, ("any-case", "a" * 16), "looked-for"),
+        ("secret", "a" * 16, ("any-case", "a" * 16), "repeat"),
+        ("secret", "Hunter22", ("secret", "Hunter22"), "looked-for"),
+        ("secret", "hunter22", ("secret", "hunter22"), "looked-for"),
+        ("user", "Robin", ("name", "robin"), "looked-for"),
+        ("network-name", "ROBIN", ("name", "robin"), "repeat"),
+        ("secret", "robin", ("secret", "robin"), "past"),
+        ("user", "Jo", ("name", "jo"), "short"),
+        ("user", "jo", ("name", "jo"), "repeat"),
+        ("secret", "abc", ("secret", "abc"), "short"),
+        ("device-name", "Lantern", ("name", "lantern"), "past"),
+        ("computer", "deskbox", ("name", "deskbox"), "past"),
+        ("computer", "DESKBOX", ("name", "deskbox"), "repeat"),
+    ]
+
+
+def test_the_values_the_redactor_looks_for_are_the_ones_given_a_place(monkeypatch):
+    monkeypatch.setattr(redaction, "MOST_VALUES", 4)
+    known = Known(secrets=("A" * 16, "a" * 16, "Hunter22", "", "abc"), user_names=("Robin", "Jo"),
+                  network_names=("ROBIN", "Lantern"), device_names=("deskbox",))
+    assert redaction._values(known) == ({"Hunter22": "secret"}, {"a" * 16: "secret"},
+                                        {"robin": "user", "lantern": "network-name"},
+                                        {"secret": 1, "user": 1, "device-name": 1})
+
+
 @pytest.mark.parametrize("text, out", [
     ("aa:bb:cc:dd:ee:ff-capture.pcap", "<mac>pture.pcap"),
     ("aa:bb:cc:dd:ee:ff-lantern.pcap", "<mac>-lantern.pcap"),

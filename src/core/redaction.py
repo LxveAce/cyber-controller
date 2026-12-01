@@ -15,7 +15,7 @@ import os
 import platform
 import re
 import socket
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
 from src.core.command_secrets import SECRET_WORDS, password_start
@@ -610,31 +610,51 @@ def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
 def _values(known: Known) -> tuple[dict[str, str], dict[str, str], dict[str, str],
                                    dict[str, int]]:
     """The secrets as they are, the secrets of hex digits alone folded, and the names folded,
-    each with its kind, and how many of each kind are not looked for. A value handed in under
-    several kinds, or twice, is looked for or counted once, under the first."""
-    secrets: dict[str, str] = {}
-    any_case: dict[str, str] = {}
-    names: dict[str, str] = {}
+    each with its kind, and how many of each kind are not looked for, as ``_placing`` gives them
+    their places. A value handed in under several kinds, or twice, is looked for or counted
+    once, under the first."""
+    looked_for: dict[str, dict[str, str]] = {"secret": {}, "any-case": {}, "name": {}}
     not_looked_for: dict[str, int] = {}
-    passed: set[tuple[bool, str]] = set()
-    handed = [(known.secrets, "secret"), (known.user_names, "user"),
-              (known.computer_names, "computer"), (known.network_names, "network-name"),
-              (known.device_names, "device-name")]
-    for values, kind in handed:
-        secret = kind == "secret"
-        least = SECRET_LEAST if secret else NAME_LEAST
-        for value in filter(None, values):
-            exact = secret and not _ANY_CASE.fullmatch(value)
-            into = secrets if exact else any_case if secret else names
-            key = value if exact else _fold(value)
-            if key in into or (secret, key) in passed:
-                continue
-            if len(value) < least or len(secrets) + len(any_case) + len(names) >= MOST_VALUES:
-                passed.add((secret, key))
-                not_looked_for[kind] = not_looked_for.get(kind, 0) + 1
-            else:
-                into[key] = kind
-    return secrets, any_case, names, not_looked_for
+    handed = [(kind, value) for values, kind in (
+        (known.secrets, "secret"), (known.user_names, "user"), (known.computer_names, "computer"),
+        (known.network_names, "network-name"), (known.device_names, "device-name"))
+        for value in values if value]
+    for kind, _value, (where, key), fate in _placing(handed):
+        if fate == "looked-for":
+            looked_for[where][key] = kind
+        elif fate != "repeat":
+            not_looked_for[kind] = not_looked_for.get(kind, 0) + 1
+    return looked_for["secret"], looked_for["any-case"], looked_for["name"], not_looked_for
+
+
+#: Where a value handed in is looked for, and as what: among the secrets as it is (``secret``),
+#: among the secrets of hex digits alone folded (``any-case``), or among the names folded
+#: (``name``).
+Place = tuple[str, str]
+
+
+def _placing(handed: Iterable[tuple[str, str]]) -> Iterator[tuple[str, str, Place, str]]:
+    """Each kind and value of *handed*, in its order, with its place and what becomes of it:
+    ``looked-for``; ``repeat`` where a value of the same place came before it, whatever became
+    of that one; ``short`` under ``SECRET_LEAST`` letters for a secret and ``NAME_LEAST`` for a
+    name; or ``past`` once ``MOST_VALUES`` values are looked for."""
+    seen: set[Place] = set()
+    looked_for = 0
+    for kind, value in handed:
+        if kind != "secret":
+            place = ("name", _fold(value))
+        else:
+            place = ("any-case", _fold(value)) if _ANY_CASE.fullmatch(value) else (kind, value)
+        if place in seen:
+            fate = "repeat"
+        elif len(value) < (SECRET_LEAST if kind == "secret" else NAME_LEAST):
+            fate = "short"
+        elif looked_for >= MOST_VALUES:
+            fate = "past"
+        else:
+            fate, looked_for = "looked-for", looked_for + 1
+        seen.add(place)
+        yield kind, value, place, fate
 
 
 def _by_value(values: dict[str, str], least: int, *, folded: bool) -> Rule:
