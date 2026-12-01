@@ -424,6 +424,9 @@ class AuditTrail:
         self._unsaid: tuple[str, int, int] | None = None
         self._refusal: Refusal | None = None
         self._unconfirmed: str | None = None
+        # By the name of each file: its id, size and time when it was read, and how many records
+        # this version cannot read, and could not check, it held then.
+        self._tallied: dict[str, tuple[tuple[int, int, int], int, int]] = {}
         self._repeats: dict[tuple[str, str], list] = {}
         if self._persist_path is not None:
             self._init_persistence()
@@ -934,20 +937,30 @@ class AuditTrail:
 
     def _tallies(self) -> tuple[int, int]:
         """How many records of the log this version cannot read, and how many of those it could
-        not check. Each is kept as it is, and is read through to count them."""
+        not check. Each is kept as it is. A file is read through only when its id, size or time
+        is not what it was when it was last counted: a record that any process appends, a mend
+        and a move of the files each change one of them, so a request that finds the log as it
+        was reads none. The app's log is told when the count changes."""
         with self._lock:
-            unread = unchecked = 0
+            said = sum(found[1] for found in self._tallied.values())
+            tallied: dict[str, tuple[tuple[int, int, int], int, int]] = {}
             for path in self.files():
                 try:
-                    with open(path, "rb") as fh:
-                        found = _tally(fh)
+                    seen = path.stat()
+                    known = (seen.st_ino, seen.st_size, seen.st_mtime_ns)
+                    found = self._tallied.get(path.name)
+                    if found is None or found[0] != known:
+                        with open(path, "rb") as fh:
+                            found = (known, *_tally(fh))
                 except OSError:
                     continue    # cleared or set aside by another process meanwhile
-                unread, unchecked = unread + found[0], unchecked + found[1]
-            if unread:
+                tallied[path.name] = found
+            self._tallied = tallied
+            unread = sum(found[1] for found in tallied.values())
+            if unread and unread != said:
                 log.warning("The activity log holds %d records that this version of the app "
                             "cannot read. They are kept as they are.", unread)
-            return unread, unchecked
+            return unread, sum(found[2] for found in tallied.values())
 
     def unread(self) -> int:
         """How many records of the log this version cannot read (:class:`Unread`), as records a
