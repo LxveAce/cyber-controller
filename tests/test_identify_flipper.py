@@ -28,6 +28,7 @@ from src.core.handshake import probe_device
 from src.models.device import BoardType, Device, Protocol
 from src.protocols import flipper
 from src.protocols.flipper import answers, new_word
+from tests.test_device_manager_dtr import WatchedLock
 from tests.test_port_identity import Board
 from tests.test_serial_dtr import RecordingSerial
 
@@ -800,6 +801,55 @@ def test_a_probe_that_no_longer_counts_leaves_the_line_to_the_newer_one(monkeypa
     assert port.dtr is True and port.events.count(("dtr", True)) == 1
 
 
+def test_an_older_probes_end_lowers_the_line_under_an_identify_that_waits_behind_a_run(
+        monkeypatch, unplug):
+    # The older probe asks a port that does not answer. As it waits, a person's run takes the
+    # port, and a second identify starts and waits behind the run to write its word.
+    port = SilentPort()
+    words = iter([WORD, WORD_B])
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: next(words))
+    unplug(dm)
+    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    dm.open_connection("COM7")
+    run_holds, let_go, behind = threading.Event(), threading.Event(), threading.Event()
+
+    def run():
+        with dm.hold("COM7", dm.bind("COM7")):
+            run_holds.set()
+            let_go.wait(60)
+
+    runner = threading.Thread(target=run, daemon=True)
+    newer = threading.Thread(target=dm.identify, args=("COM7",), daemon=True,
+                             kwargs={"origin": Origin.PERSON, "timeout": 1, "settle": 0})
+    wire = dm._wires["COM7"]
+    wire.lock = WatchedLock(wire.lock, newer, behind)
+    asking = threading.current_thread()
+
+    class Meanwhile(Clock):
+        def sleep(self, seconds):
+            if threading.current_thread() is asking and not runner.is_alive():
+                runner.start()
+                assert run_holds.wait(60)
+                newer.start()
+                assert behind.wait(60)
+            super().sleep(seconds)
+
+    monkeypatch.setattr(handshake, "time", Meanwhile())
+    try:
+        result = dm.identify("COM7", origin=Origin.PERSON, timeout=1, settle=0)
+        assert result.stale and not let_go.is_set()
+        assert port.events == [("dtr", True), ("write", WORD.encode() + b"\r"), ("dtr", False)]
+    finally:
+        let_go.set()
+        runner.join(60)
+        newer.join(60)
+        wire.lock = wire.lock._lock
+    # The newer identify raises the line again in its own write.
+    assert port.events[3:] == [
+        ("dtr", True), ("write", WORD_B.encode() + b"\r"), ("dtr", False)]
+
+
 class Ending(Board):
     """A Flipper's port, stood in for as a whole connection. It notes the line end each line
     went with, runs a line only on CR, and answers the words in ``answering`` at once. Each line
@@ -906,7 +956,7 @@ class Noted(Board):
         super().write(text)
 
 
-def plug_noted(monkeypatch) -> tuple[DeviceManager, Noted]:
+def plug_noted(monkeypatch, probe_word=lambda: WORD) -> tuple[DeviceManager, Noted]:
     built: list[Noted] = []
 
     def build(port, baud=115200, line_ending="\n", dtr=False):
@@ -914,7 +964,7 @@ def plug_noted(monkeypatch) -> tuple[DeviceManager, Noted]:
         return built[-1]
 
     monkeypatch.setattr(dm_module, "SerialConnection", build)
-    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
+    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=probe_word)
     dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
     dm.open_connection("COM7")
     return dm, built[0]
@@ -943,8 +993,7 @@ class Waited:
 
 
 def refused_identify(dm: DeviceManager, done: threading.Event) -> threading.Thread:
-    """Another identify of the port, which the setting refuses: it takes the line at its start,
-    writes nothing, and its end sets the line."""
+    """Another identify of the port, which the setting refuses: it writes nothing."""
 
     def ask():
         try:
@@ -957,7 +1006,7 @@ def refused_identify(dm: DeviceManager, done: threading.Event) -> threading.Thre
     return threading.Thread(target=ask, daemon=True)
 
 
-def test_a_probe_whose_line_was_taken_does_not_raise_it(monkeypatch):
+def test_a_probe_a_newer_identify_overtook_before_its_word_raises_no_line(monkeypatch):
     # Another identify starts after this one, and ends, before this one's word goes out.
     dm, port = plug_noted(monkeypatch)
     asking, done = threading.current_thread(), threading.Event()
@@ -976,16 +1025,20 @@ def test_a_probe_whose_line_was_taken_does_not_raise_it(monkeypatch):
     assert port.wire == [WORD] and ("dtr", True) not in port.events
 
 
-def test_a_probe_holds_the_line_while_it_raises_it(monkeypatch):
-    # Another identify starts as this one raises the line. It takes the line once it is
-    # raised, and its end lowers it then, not before.
-    dm, port = plug_noted(monkeypatch)
+def test_a_newer_probe_raises_the_line_after_an_older_ones_end_has_set_it(monkeypatch):
+    # The board did not answer the older probe. As its end lowers the line, another identify
+    # raises it for its own word: that comes after the fall, not before it.
+    words = iter([WORD, WORD_B])
+    dm, port = plug_noted(monkeypatch, lambda: next(words))
     asking, told = threading.current_thread(), threading.Event()
     other: list[threading.Thread] = []
 
+    def ask_again():
+        dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
     def on_set(value):
-        if threading.current_thread() is asking and value and not other:
-            other.append(refused_identify(dm, told))
+        if threading.current_thread() is asking and not value and not other:
+            other.append(threading.Thread(target=ask_again, daemon=True))
             other[0].start()
             assert told.wait(60)
 
@@ -1000,9 +1053,8 @@ def test_a_probe_holds_the_line_while_it_raises_it(monkeypatch):
         for thread in other:
             thread.join(60)
         wire.line_lock = lock
-    lines = [event for event in port.events if event[0] == "dtr"]
-    assert lines[0] == ("dtr", True) and lines.count(("dtr", True)) == 1
-    assert lines[-1] == ("dtr", False) and port.dtr is False
+    assert port.events == [("dtr", True), ("write", WORD), ("dtr", False),
+                           ("dtr", True), ("write", WORD_B), ("dtr", False)]
 
 
 def test_a_board_marked_a_flipper_as_identify_ends_keeps_its_line_high(monkeypatch):

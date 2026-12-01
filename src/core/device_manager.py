@@ -151,7 +151,8 @@ class _Wire:
     answered_on: int | None = None
     #: Taken to decide and set the DTR line and the line end. No write and no run holds it.
     line_lock: Any = field(default_factory=threading.Lock)
-    #: The probe that holds the DTR line for its wait: the newest one asking a Flipper here.
+    #: The probe whose question to a Flipper holds the DTR line, from the write that raised it to
+    #: its end.
     asker: object | None = None
 
     @property
@@ -1025,9 +1026,11 @@ class DeviceManager:
         here. Otherwise DTR is low again before this returns, and the result's ``note`` is
         :data:`FLIPPER_SILENT`. The word goes to the board and into no log, record or error.
         RTS is never raised. A port a person marked a Flipper is asked the same word, its line
-        high on their word, since no line a board prints by itself names a Flipper. Of two
-        probes of one port, the newer holds the line from its start, and the older's end leaves
-        it alone. The line falls at the probe's end behind no write or run that took the port.
+        high on their word, since no line a board prints by itself names a Flipper. A probe holds
+        the line from the write that raises it to its end, and raises nothing once a newer
+        identify of the port has started. The end of an older probe leaves the line to a newer
+        one that raised it, and lowers it under one that has not written yet. The line falls at
+        the probe's end behind no write or run that took the port.
 
         Raises:
             PortGated: The board is waiting at its prompt. Nothing was written.
@@ -1068,19 +1071,22 @@ class DeviceManager:
         if ask_flipper:
             word = (self._probe_word or new_word)()
             expect = ("flipper", word, answers(word))
-            # The newest probe holds the line: an older one's end leaves it alone from now on.
-            with own.line_lock:
-                own.asker = token
 
         def admitted(put: Callable[[], Any]) -> Any:
             def write() -> Any:
                 if ask_flipper:
-                    # A Flipper's command line prints nothing for 33 ms after DTR goes high, so
-                    # all it prints comes after the probe has counted what came before.
+                    # The probe holds the line from the write that raises it, if no newer
+                    # identify has started meanwhile. A Flipper's command line prints nothing
+                    # for 33 ms after DTR goes high, so all it prints comes after the probe has
+                    # counted what came before.
                     with own.line_lock:
-                        if own.asker is token:
+                        with self._lock:
+                            newest = self._probe_tokens.get(port) is token
+                        if newest:
+                            own.asker = token
                             conn.set_dtr(True)
-                    conn.line_ending = line_ending_for("flipper")
+                    if newest:
+                        conn.line_ending = line_ending_for("flipper")
                 return put()
 
             try:
