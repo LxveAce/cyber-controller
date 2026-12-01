@@ -596,7 +596,7 @@ class DeviceManager:
             # Listening before the port opens, so the very first line can be the gate prompt.
             # A reply can arrive on the thread that is writing, so the lock is re-entrant.
             wire_lock = threading.RLock()
-            watch = GateWatch(port, barrier=wire_lock)
+            watch = GateWatch(port, barrier=wire_lock, air=self._prints_from_air)
             conn.on_line(watch.feed)
 
             def _reconcile(_state, _conn=conn, _port=port):
@@ -657,6 +657,17 @@ class DeviceManager:
             # Notify the hub once per new connection, outside the state lock.
             self._fire_conn_opened(port, conn)
             return conn
+
+    def _prints_from_air(self, port: str) -> tuple[str, ...]:
+        """What the board on *port* is known to run that prints what other devices send, or
+        ``()`` when nothing is known: the attacks its record holds as seen running that do, as
+        the arm gate reads them before it takes a word. The gate watch of *port* asks this on
+        the reader thread, so it is read as it stands, with no lock to wait for."""
+        from src.protocols.lxveos import HEARS
+
+        device = self._devices.get(port)
+        return () if device is None else tuple(
+            name for name in device.seen_running if name in HEARS.from_air)
 
     def close_connection(self, port: str, owner: str | None = None) -> None:
         """Only the last tagged owner closes the connection so other panels keep their
