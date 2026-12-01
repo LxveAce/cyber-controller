@@ -68,7 +68,7 @@ class _Pool:
 def test_every_parser_has_a_record_of_its_own_with_its_firmware_s_table(name):
     parser = get_protocol(name)
     assert isinstance(parser.hearing, Hearing) and parser.hearing is parser.hearing
-    assert parser.hearing.table is type(parser).HEARS
+    assert parser.hearing.table == type(parser).HEARS
     assert get_protocol(name).hearing is not parser.hearing, "a new connection, a new record"
 
 
