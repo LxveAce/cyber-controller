@@ -103,9 +103,15 @@ class Bench:
         self.board = Board(port)
         self.ingest.attach(self.board, BW16Protocol())
 
+    def writes(self, command: str) -> None:
+        """The app writes *command* to the board, and tells the ingestor before the write and
+        after it, as every send of the app does."""
+        self.ingest.note_command_writing(self.board.port, command)
+        self.ingest.note_command_sent(self.board.port, command)
+
     def scan(self, *printed: str) -> None:
         """The app writes AT+SCAN, and the board prints its head and then *printed*."""
-        self.ingest.note_command_sent(self.board.port, "AT+SCAN")
+        self.writes("AT+SCAN")
         self.board.prints("[SCAN] Starting...", "[SCAN] Complete.", HEAD, *printed)
 
     def ap(self, n: int):
@@ -276,7 +282,7 @@ def test_a_new_scan_takes_every_number_of_the_last_until_the_board_lists_it_agai
     bench.scan(*rows(0, 1, 2, 3, 4, 5, 6, 7))
     assert deauth_lines(bench, 7) == [("AT+DEAUTHIDX=7",)]
 
-    bench.ingest.note_command_sent("COM7", "AT+SCAN")
+    bench.writes("AT+SCAN")
 
     assert [bench.ap(n).extra.get("index") for n in range(8)] == [None] * 8
     assert [deauth_lines(bench, n) for n in range(8)] == [[]] * 8
@@ -298,7 +304,7 @@ def test_a_row_with_no_head_since_the_app_wrote_at_scan_is_outside():
     bench = Bench()
     bench.scan(*rows(0, 1))
 
-    bench.ingest.note_command_sent("COM7", "AT+SCAN")
+    bench.writes("AT+SCAN")
     bench.board.prints(*rows(2))
 
     assert bench.ap(2).extra["run"] is None

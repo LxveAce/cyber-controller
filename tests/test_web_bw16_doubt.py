@@ -300,6 +300,56 @@ def test_a_yes_to_one_name_at_a_number_is_asked_again_for_another(bench):
     assert bench.conns["COM7"].wire == ["AT+SCAN\n", "AT+SCAN\n"]
 
 
+def board_answers_while_written(bench: Bench, *printed: str) -> None:
+    """The board prints *printed* while the app's next write to it has not yet returned."""
+    bench.conns["COM7"]._reply = cut(*printed)
+
+
+def test_rows_the_board_prints_while_at_scan_is_written_are_its_own(bench):
+    board_answers_while_written(bench, "[SCAN] Starting...", "[SCAN] Complete.", HEAD,
+                                *rows(0, 1, 2, 3))
+
+    assert bench.post("/api/command", {"port": "COM7", "command": "AT+SCAN"}).status_code == 200
+    for line in cut(*rows(4, 5)):
+        bench.conns["COM7"].emit(line)
+
+    pool = bench.hub.pool
+    assert [pool.get(f"ap:idx:COM7:{n}").extra.get("doubt") for n in range(6)] == [None] * 6
+    assert [pool.get(f"ap:idx:COM7:{n}").extra["run"] for n in range(6)] == [1] * 6
+    assert [pool.get(f"ap:idx:COM7:{n}").extra["index"] for n in range(6)] == list(range(6))
+
+
+def test_a_head_a_name_prints_after_the_board_answered_at_scan_is_not_the_board_s(bench):
+    board_answers_while_written(bench, "[SCAN] Starting...", "[SCAN] Complete.", HEAD,
+                                *rows(0, 1, 2, 3))
+
+    bench.post("/api/command", {"port": "COM7", "command": "AT+SCAN"})
+    for line in cut(row(4, "\n[SCAN] Results:\n0: x")):
+        bench.conns["COM7"].emit(line)
+
+    forged = bench.hub.pool.get("ap:idx:COM7:0")
+    assert (forged.ssid, forged.extra["run"]) == ("x", 2)
+    assert [d["reason"] for d in forged.extra["doubt"]] == ["outside"]
+
+
+def test_a_write_of_at_scan_that_failed_leaves_the_rest_of_the_board_s_list_in_its_run(bench):
+    bench.scan(*rows(0, 1))
+
+    def fails(_text):
+        raise OSError("The port went away")
+    bench.conns["COM7"].write = fails
+    bench.post("/api/command", {"port": "COM7", "command": "AT+SCAN"})
+    for line in cut(*rows(2, 3)):
+        bench.conns["COM7"].emit(line)
+
+    pool = bench.hub.pool
+    assert [pool.get(f"ap:idx:COM7:{n}").extra.get("doubt") for n in (2, 3)] == [None] * 2
+    assert [pool.get(f"ap:idx:COM7:{n}").extra["run"] for n in (2, 3)] == [1] * 2
+    # The board may have taken some of the write: the numbers listed before it are gone.
+    assert [pool.get(f"ap:idx:COM7:{n}").extra.get("index") for n in range(4)] == [
+        None, None, 2, 3]
+
+
 def test_a_name_with_control_bytes_is_named_without_them(bench):
     bench.scan(row(3, "Real"), row(3, "Ho\x1b[2Jme"))
 

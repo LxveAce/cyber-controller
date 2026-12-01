@@ -145,6 +145,20 @@ class BW16Protocol(BaseProtocol):
         # Whether the board's list started again since the last head. The board prints one head
         # for each scan, before any name, so only the first head after a restart is its own.
         self._head_expected = False
+        self._before: tuple[_Run | None, bool] = (None, False)  # as it was before a note
+
+    def note_command(self, command: str) -> None:
+        """The app is about to write *command* to the board. One that starts its list again
+        (:meth:`restarts_list`) restarts it here first: the board can print its new list before
+        the write returns, and a head that a name prints after that is not the board's."""
+        if self.restarts_list(command):
+            self._before = (self._run, self._head_expected)
+            self.reset_scan_index()
+
+    def forget_command(self, command: str) -> None:
+        """*command* was not written after all: the list is as it was before it was noted."""
+        if self.restarts_list(command):
+            self._run, self._head_expected = self._before
 
     def restarts_list(self, command: str) -> bool:
         """Whether *command*, written to the board, makes it list its scan again from the
@@ -153,7 +167,8 @@ class BW16Protocol(BaseProtocol):
 
     def reset_scan_index(self) -> None:
         """The board's list starts again: the open run ends, and the next head is the board's
-        own. Called once the app wrote a command that restarts the list, or a reboot."""
+        own. Called before the app writes a command that restarts the list, and after a
+        reboot."""
         self._run = None
         self._head_expected = True
 

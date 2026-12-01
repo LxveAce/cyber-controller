@@ -469,21 +469,26 @@ class TargetIngestor:
 
         A parser that follows the board's own echo of each command (Marauder) has to know what
         the host really sent, and it has to know before the board can answer: the echo can be
-        read before the write returns. Returns a function that takes the note back, for a
-        write that did not happen, or ``None`` when the port's parser keeps no notes."""
+        read before the write returns. A command the parser says starts the board's list again
+        (``restarts_list``, the BW16's `AT+SCAN`) starts it in the parser then, and the port's
+        access points and clients lose their numbers: the board can print its new list before the
+        write returns. Returns a function that takes the parser's note back, for a write that did
+        not happen, or ``None`` when the port's parser keeps no notes."""
         parser = self._parsers.get(port)
         note = getattr(parser, "note_command", None)
         forget = getattr(parser, "forget_command", None)
         if not callable(note) or not callable(forget):
             return None
         note(command)
+        restarts_list = getattr(parser, "restarts_list", None)
+        if callable(restarts_list) and restarts_list(command):
+            self._forget_numbers(port)
         return lambda: forget(command)
 
     def note_command_sent(self, port: str, command: str) -> None:
         """Tell the ingestor a *command* was just written to *port* by ANY send path, so the port's
         parser can flush its scan ordinals when the command clears the device's list (`clearlist -a`
-        / `-s`), reboots it, or is one the parser says starts the list again (``restarts_list``,
-        the BW16's `AT+SCAN`). Then the NEXT scan restarts `select ... {index}` at 0 and a Deauth-AP
+        / `-s`) or reboots it. Then the NEXT scan restarts `select ... {index}` at 0 and a Deauth-AP
         index binds to the right row. This lives on the ingestor (which owns the per-port parser) so
         EVERY door into the device shares it: the routed command sink (`CrossCommHub.send_to_port`)
         AND the Devices-tab terminal Send — a hand-typed clear would otherwise leave the ordinals
@@ -501,9 +506,7 @@ class TargetIngestor:
                 if current is not None:
                     self._ble_epoch += 1
                     self._ble_sessions[port] = (current[0], self._ble_epoch, current[2])
-        restarts_list = getattr(parser, "restarts_list", None)
-        if (is_reboot or norm.startswith("clearlist -a")
-                or (callable(restarts_list) and restarts_list(command))):
+        if is_reboot or norm.startswith("clearlist -a"):
             fn = getattr(parser, "reset_scan_index", None)
             if callable(fn):
                 fn()
