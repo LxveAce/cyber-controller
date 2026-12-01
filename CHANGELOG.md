@@ -418,9 +418,11 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - An identify that a newer identify of the same port overtook writes nothing to the board, and says that another identify took its place. Pressed twice, Identify could put the Flipper question into the board twice, and a Dead Man's Switch gate behind a Flipper's USB-UART bridge took each for a wrong password.
 - A firmware you set for a board moves the port's DTR line and line end also while a macro or a broadcast holds the port. It used to wait until the run let the port go, and the run's lines went out with the line a Flipper question had raised.
 - STOP ALL now reaches a connected Flipper Zero. It presses Ctrl+C, which ends a command running at the Flipper's command line, and it says that the app cannot tell whether the Flipper stopped.
-- A line typed to a Flipper Zero whose DTR line is low, an intent sent to it and its STOP ALL still go, and now say that the Flipper will not have heard them and that Identify, or marking the board as a Flipper Zero, opens its command line.
+- A line typed to a Flipper Zero whose DTR line is low, an intent, a target action, a macro or a mission step sent to it, and its STOP ALL still go, and now say that the Flipper's command line was not open: firmware 1.3 or later has not run what was sent, older firmware may have run it without answering, so check on the Flipper before you send it again. Identify, or marking the board as a Flipper Zero, opens its command line.
 - The end of a wardrive no longer sends a Flipper Zero `stopscan`, a command it does not know.
 - An Identify waiting behind a running action is no longer cancelled by the probe on connect when that probe is refused, because its setting is off or the Flipper already answered on that connection.
+- Whether a Flipper Zero's command line was open is read from the DTR line the port took, not the one the app asked for. A port that refused the line, such as one that is going away, was taken to have it high, and STOP ALL said its presses went to an open command line.
+- A line or a STOP ALL to a board no longer waits while a board that has just connected reads the setting "Identify boards as soon as they connect". With a damaged settings file that took seconds.
 
 ## [2.0.1] — 2026-09-04
 
