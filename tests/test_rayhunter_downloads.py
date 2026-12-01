@@ -445,6 +445,27 @@ def test_a_sha256_file_of_the_most_gives_its_digest(monkeypatch, tmp_path, decla
     assert orbic.install() == 0 and len(orbic.ran) == 1
 
 
+@pytest.mark.parametrize("address", [
+    "https://evil.example/x.zip", "https://evilgithub.com/x.zip",
+    "https://github.com@evil.example/x.zip", f"http://github.com/{REPO}/x.zip",
+    "ftp://github.com/x.zip", None],
+    ids=["another host", "a host that ends like github", "a host behind a user name",
+         "not https", "ftp", "none"])
+def test_an_archive_at_an_address_no_download_may_use_is_refused_before_any_request(
+        monkeypatch, tmp_path, address):
+    body = an_archive()
+    monkeypatch.setenv("CC_RAYHUNTER_SHA256", hashlib.sha256(body).hexdigest())
+    listed = json.dumps({"tag_name": TAG, "assets": [
+        asset(ARCHIVE, body, repo=REPO, tag=TAG, browser_download_url=address)]}).encode()
+    orbic = Orbic(monkeypatch, tmp_path, {API: listed})
+
+    assert orbic.install() == 1
+
+    assert orbic.said[-1].startswith("[error] could not get the rayhunter installer: refusing ")
+    assert orbic.github.asked == [API]
+    nothing_was_installed(orbic)
+
+
 def test_the_older_install_says_why_github_gave_no_release(monkeypatch, tmp_path):
     orbic = Orbic(monkeypatch, tmp_path, {API: urllib.error.HTTPError(API, 503, "", None, None)})
 

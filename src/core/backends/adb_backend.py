@@ -433,7 +433,7 @@ def _kept_archive(asset: Dict, tag: str, sha256: str, on_line: Line) -> Iterator
     kept until this ends it is held as a flash holds the file it uses, so that a delete of it
     is refused (``flash_core.delete_download``)."""
     name = flash_core._safe_cache_name(asset["name"])
-    url = _require_allowed_url(asset.get("browser_download_url"))
+    url = asset.get("browser_download_url")
     path = os.path.join(downloads.folder(), name)
     said = downloads.Said(**downloads.what_a_release_lists(asset), pin=sha256, release=tag)
     with flash_core._path_lock(path):
