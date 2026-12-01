@@ -551,6 +551,10 @@ def _extract_zip(zip_path: str, dest_dir: str, on_line: Line) -> str:
             # reject absolute paths and path traversal
             if info.filename.startswith("/") or ".." in info.filename.split("/"):
                 raise ValueError(f"refusing zip entry with path traversal: {info.filename!r}")
+            # On Windows 10 and before, a file written to a device's name is written to the device.
+            if any(kept_files.is_device_name(part) for part in info.filename.split("/")):
+                raise ValueError(
+                    f"refusing zip entry that Windows takes for a device: {info.filename!r}")
             target = os.path.realpath(os.path.join(dest_dir, info.filename))
             if not target.startswith(real_dest + os.sep) and target != real_dest:
                 raise ValueError(f"refusing zip entry that escapes dest: {info.filename!r}")

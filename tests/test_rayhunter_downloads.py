@@ -496,11 +496,47 @@ UNUSABLE = {
         "refusing zip entry with path traversal: '/installer.exe'"),
     "a member on a drive": (a_zip_with("C:/installer.exe"),
                             "refusing zip entry that escapes dest: 'C:/installer.exe'"),
+    "a member that is a device": (
+        a_zip_with("NUL.txt"),
+        "refusing zip entry that Windows takes for a device: 'NUL.txt'"),
+    "a member in a folder that is a device": (
+        a_zip_with("rayhunter/NUL/installer.exe"),
+        "refusing zip entry that Windows takes for a device: 'rayhunter/NUL/installer.exe'"),
     "no installer": (a_zip_of(**{"rayhunter/README.md": b"no installer here"}), None),
 }
 ONLY_ON_WINDOWS = pytest.mark.skipif(os.name != "nt", reason="a drive is a folder elsewhere")
 UNUSABLE_CASES = [pytest.param(why, marks=ONLY_ON_WINDOWS) if "drive" in why else why
                   for why in sorted(UNUSABLE)]
+
+
+@pytest.mark.parametrize("name", [
+    "NUL", "com1.txt", "sub/COM3.bin", "Aux /x", "lpt9.a.b/x", "x/CON"])
+def test_a_member_that_windows_takes_for_a_device_is_refused_before_anything_is_written(
+        monkeypatch, tmp_path, name):
+    # Where it is not refused, nothing opens the device: the unpack is a stand-in.
+    monkeypatch.setattr(zipfile.ZipFile, "extractall", lambda *_: pytest.fail("it was unpacked"))
+    archive = tmp_path / "release.zip"
+    archive.write_bytes(a_zip_of(**{"installer.exe": b"MZ an installer", name: b"to a device"}))
+    unpacked = tmp_path / "unpacked"
+    unpacked.mkdir()
+
+    with pytest.raises(ValueError) as refusal:
+        adb_backend._extract_zip(str(archive), str(unpacked), lambda line: None)
+
+    assert str(refusal.value) == f"refusing zip entry that Windows takes for a device: {name!r}"
+    assert os.listdir(unpacked) == []
+
+
+@pytest.mark.parametrize("name", ["COM", "COM10", "console.exe", "nulls", "a.com3", "x/auxiliary"])
+def test_a_member_that_only_looks_like_a_device_is_unpacked(tmp_path, name):
+    archive = tmp_path / "release.zip"
+    archive.write_bytes(a_zip_of(**{name: b"a file"}))
+    unpacked = tmp_path / "unpacked"
+    unpacked.mkdir()
+
+    adb_backend._extract_zip(str(archive), str(unpacked), lambda line: None)
+
+    assert (unpacked / name).read_bytes() == b"a file"
 
 
 @pytest.mark.parametrize("why", UNUSABLE_CASES)
