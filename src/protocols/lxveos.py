@@ -32,6 +32,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from src.core.hearing import Hears, Stop
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 
 # General CC bridge line: `LXVEOS/<v> <type> <space-separated key=value>`. `status` is one type; the
@@ -109,20 +110,34 @@ _ATTACK_LINES = (
 # and then a piece of it is a whole line. So a line that would make the app less careful about
 # a board's gate counts as the board's only as the answer to a question the app sent: a name
 # from the air can write any line, but it cannot make the app ask.
-_ASKS_THE_GATE = ("arm", "disarm", "status")
-#: The stops the app can send, and what each ends (lxveos_cli.c:1965-1969, :2048-2051).
-_STOPS = {("evilportal", "stop"): (_PORTAL, _KARMA), ("badble", "stop"): (_KEYBOARD,)}
-#: The line that stops each of them, by its name.
-STOP_LINE = {name: " ".join(words) for words, names in _STOPS.items() for name in names}
 #: How long after the app asks the board something a line still counts as its answer. A step of
 #: the arm gate waits as long for it.
 ANSWER_WAIT_S = 1.5
 #: How long the board must have printed nothing before the app asks it something, for the answer
 #: to count: what a command was still printing cannot stand in it then.
 QUIET_S = 1.0
-#: What the board runs that prints, at any time, what other devices send: a running portal logs
-#: what its visitors submit (lxveos_cli.c:2028), and the karma access point is that portal.
-PRINTS_FROM_AIR = frozenset({_PORTAL, _KARMA})
+HEARS = Hears(
+    questions={("arm",): "the arm gate", ("disarm",): "the arm gate",
+               ("status",): "the arm gate"},
+    # Each ends what it ends when the board's answer says so (lxveos_cli.c:1965-1969,
+    # :2048-2051).
+    stops={("evilportal", "stop"): Stop(frozenset({_PORTAL, _KARMA}), by_writing=False),
+           ("badble", "stop"): Stop(frozenset({_KEYBOARD}), by_writing=False)},
+    # A running portal logs what its visitors submit, at any time (lxveos_cli.c:2028), and the
+    # karma access point is that portal. Each is learnt from its start line.
+    from_air=frozenset({_PORTAL, _KARMA}), starts={}, at_connect="",
+    quiet_s=QUIET_S, wait_s=ANSWER_WAIT_S,
+    # LxveOS prints a network's name, a station's network and what a portal's visitor typed as
+    # they are (lxveos_cli.c:473, :699, :1944, :2028), so a name with a line end in it writes a
+    # whole line of the board's, at a moment its sender chooses. No rule of when a line counts
+    # tells that line from the board's answer. That can change only when the firmware's answer
+    # carries something the app sent, which no device nearby knows.
+    air_writes=True)
+_ASKS_THE_GATE = tuple(words[0] for words in HEARS.questions)
+_STOPS = {words: stop.ends for words, stop in HEARS.stops.items()}
+#: The line that stops each of them, by its name.
+STOP_LINE = HEARS.stop_lines
+PRINTS_FROM_AIR = HEARS.from_air
 
 
 def console_words(line: str) -> list[str] | None:
@@ -300,6 +315,7 @@ class LxveOSProtocol(BaseProtocol):
     capabilities: "frozenset[str]" = frozenset()
     driver_type = "text-cli"
     supports_arm = True  # LxveOS implements the two-factor arm/token/disarm handshake (arm_state events).
+    HEARS = HEARS
 
     def __init__(self) -> None:
         # `info` prints four separate lines with no terminator line, so accumulate them across parse_line
