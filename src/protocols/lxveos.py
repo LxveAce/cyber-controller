@@ -399,6 +399,10 @@ class LxveOSProtocol(BaseProtocol):
             kv.pop("bssid", None)
             if not is_wpa_hashline(kv.get("line", "")):
                 return ParsedEvent(event_type="info", data={"message": raw}, raw=raw)
+        if etype == "pcap":
+            # `id` and `bytes` (EVENT-PROTOCOL.md:46): the file is on the board, not on this
+            # computer.
+            kv.pop("path", None)
 
         cc_type, int_fields, hex_fields = mapping
         data = {"proto_version": version}
