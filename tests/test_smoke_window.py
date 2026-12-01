@@ -191,6 +191,9 @@ def desktop_is_there(name: str) -> bool:
     return bool(opened)
 
 
+@pytest.mark.alone(
+    "On a loaded machine a desktop was seen still there after its app had ended and its last "
+    "handle was closed. Windows says nothing of when it goes, and gives no way to wait for it.")
 @pytest.mark.parametrize("wrong", [
     "",            # it passed
     "nowindow",    # the time ran out
