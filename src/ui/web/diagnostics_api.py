@@ -187,9 +187,10 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     person named one, and a device's name only when it is a name.
 
     The redactor looks for at most ``redaction.MOST_VALUES`` values, every secret before any
-    name. What captures hold comes in thousands, so it is handed over last, the newest capture
-    first, and only as many of it as leave room for everything else: the person's own secrets
-    and names are always looked for. What did not fit is in ``passed_over``.
+    name. What captures hold comes in thousands, so it is offered last, the newest capture
+    first, and handed over only as far as ``redaction.fitting`` says the redactor looks for it
+    beside everything else: the person's own secrets and names are always looked for. What did
+    not fit is in ``passed_over``, once each.
 
     A source that raises gives nothing, and the kinds it would have given are named in
     ``not_listed``. Its error is not looked at: it may hold the very names it could not list."""
@@ -241,14 +242,13 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     in_bulk = handed((
         *(getattr(one, name) for one in reversed(captured) for name in CAPTURE_SECRETS),
         *(listed(lambda: _secrets_of_rows(held_apart()), "secret") or ())), "secret")
-    room = max(0, redaction.MOST_VALUES - sum(map(len, (
-        own.secrets, own.user_names, own.computer_names, own.network_names, own.device_names))))
+    given, left = redaction.fitting(own, [("secret", value) for value in in_bulk])
     facts: dict = {"ui": ui}
     if found is not None:
         facts.update(devices=len(found), connected=sum(1 for device in found if device.connected),
                      ports=len({device.port for device in found}))
-    return Gathered(facts, replace(own, secrets=own.secrets + in_bulk[:room]), tuple(not_listed),
-                    (*passed_over, *("secret",) * len(in_bulk[room:])))
+    return Gathered(facts, replace(own, secrets=own.secrets + tuple(
+        value for _kind, value in given)), tuple(not_listed), (*passed_over, *left))
 
 
 def _with_this_computer(known: redaction.Known) -> redaction.Known:

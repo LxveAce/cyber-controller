@@ -679,16 +679,21 @@ def _values(known: Known) -> tuple[dict[str, str], dict[str, str], dict[str, str
     once, under the first."""
     looked_for: dict[str, dict[str, str]] = {"secret": {}, "any-case": {}, "name": {}}
     not_looked_for: dict[str, int] = {}
-    handed = [(kind, value) for values, kind in (
-        (known.secrets, "secret"), (known.user_names, "user"), (known.computer_names, "computer"),
-        (known.network_names, "network-name"), (known.device_names, "device-name"))
-        for value in values if value]
-    for kind, _value, (where, key), fate in _placing(handed):
+    for kind, _value, (where, key), fate in _placing(_handed(known)):
         if fate == "looked-for":
             looked_for[where][key] = kind
         elif fate != "repeat":
             not_looked_for[kind] = not_looked_for.get(kind, 0) + 1
     return looked_for["secret"], looked_for["any-case"], looked_for["name"], not_looked_for
+
+
+def _handed(known: Known) -> list[tuple[str, str]]:
+    """Each kind and value *known* holds, in the order they are given their places: the secrets,
+    then the user, computer, network and device names. An empty value is no value."""
+    return [(kind, value) for values, kind in (
+        (known.secrets, "secret"), (known.user_names, "user"), (known.computer_names, "computer"),
+        (known.network_names, "network-name"), (known.device_names, "device-name"))
+        for value in values if value]
 
 
 #: Where a value handed in is looked for, and as what: among the secrets as it is (``secret``),
@@ -719,6 +724,27 @@ def _placing(handed: Iterable[tuple[str, str]]) -> Iterator[tuple[str, str, Plac
             fate, looked_for = "looked-for", looked_for + 1
         seen.add(place)
         yield kind, value, place, fate
+
+
+def fitting(known: Known, more: list[tuple[str, str]]) -> tuple[list[tuple[str, str]], list[str]]:
+    """What of *more*, pairs of a kind of ``Known`` and a value in the order they are offered,
+    the redactor looks for beside all that *known* holds, and the kind of each value it would
+    not look for as past ``MOST_VALUES``. Each value of *more* is placed by ``_placing`` after
+    all that *known* holds, as the redactor places it. A value too short, or a repeat of one
+    that is looked for or too short, is given all the same, for the redactor to count or pass
+    over. A value left out is named once, however often it is offered."""
+    own = _handed(known)
+    given: list[tuple[str, str]] = []
+    left: list[str] = []
+    past: set[Place] = set()
+    for number, (kind, value, place, fate) in enumerate(_placing([*own, *more])):
+        if fate == "past":
+            past.add(place)
+            if number >= len(own):
+                left.append(kind)
+        elif number >= len(own) and place not in past:
+            given.append((kind, value))
+    return given, left
 
 
 def _by_value(exact: dict[str, str], folded: dict[str, str], least: int) -> Rule:

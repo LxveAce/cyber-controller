@@ -575,6 +575,49 @@ def test_with_more_names_than_the_redactor_looks_for_no_value_of_a_capture_is_ha
     assert (known.secrets, passed_over) == ((), ("secret",) * 5)
 
 
+def gathered_from(*, targets=(), captures=(), held_apart=(), devices=()):
+    """What the app hands a report of these sources, with no secret of the settings or of the
+    environment and no web user."""
+    return diagnostics_api.gathered(
+        targets=lambda: targets, captures=lambda: captures, held_apart=lambda: held_apart,
+        devices=lambda: devices,
+        credentials=SimpleNamespace(username="", source="env", generated_password=None),
+        settings_file=app_settings.SETTINGS_PATH, environ={}, ui="web")
+
+
+def test_a_network_name_that_many_targets_and_captures_share_takes_one_place(settings):
+    # A provider's hotspots all carry one name, and a capture of each is in the pool as well.
+    targets = [SimpleNamespace(ssid="xfinitywifi") for _number in range(2500)]
+    captured = [CaptureRecord(bssid=mac_of(number), ssid="xfinitywifi",
+                              pmkid=f"{number:08x}" * 4) for number in range(2500)]
+    _facts, known, _not_listed, passed_over = gathered_from(targets=targets, captures=captured)
+    assert [one.pmkid for one in captured if one.pmkid not in known.secrets] == []
+    assert passed_over == ()
+
+
+def test_only_a_value_that_did_not_fit_is_counted_and_once_however_often_it_was_held(
+        settings, monkeypatch):
+    monkeypatch.setattr(redaction, "MOST_VALUES", 4)
+    # This computer's user and name take two places, and two are left.
+    newest_first = ["first-pmkid-of-the-test", "second-pmkid-of-the-test",
+                    "first-pmkid-of-the-test", "third-pmkid-of-the-test",
+                    "third-pmkid-of-the-test", "abc", "abc"]
+    captured = [CaptureRecord(bssid=mac_of(number), pmkid=pmkid)
+                for number, pmkid in enumerate(reversed(newest_first))]
+    gathered = gathered_from(captures=captured)
+    assert sorted(set(gathered.known.secrets)) == [
+        "abc", "first-pmkid-of-the-test", "second-pmkid-of-the-test"]
+    assert gathered.passed_over == ("secret",)
+
+    made = diagnostics.build_report(" ".join(newest_first), facts={}, logs="none",
+                                    known=gathered.known, passed_over=gathered.passed_over)
+
+    assert head_of(made.text)[3:5] == [
+        "Taken out before you saw it: 3 secrets.",
+        "Not looked for, as shorter than three letters (four for a secret), not text, or past the "
+        "first 4 values: 2 secrets."]
+
+
 def test_a_value_too_short_to_look_for_is_said_in_the_head_and_nothing_private_is_not(rig, ring):
     made = rig()
     made.devices.add_device(Device(port="COM7", name="COM7", serial_number="12", tags=["a"]))
