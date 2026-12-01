@@ -353,19 +353,16 @@ class BW16Protocol(BaseProtocol):
     # ── Auto-detection ───────────────────────────────────────────────
 
     def identify(self, line: str) -> bool:
-        """Return True if the line looks like BW16 / RTL8720DN output.
+        """Return True if the line is BW16 / RTL8720DN output.
 
-        Matches the AT+ command echo plus the distinctive Realtek Ameba-D /
-        rltk_wlan boot banners emitted by the RTL8720DN ROM and SDK.
+        The Vampire's own ``[Vampire Deauther Ready]``, or a line that begins with an AT+
+        command echo or a Realtek Ameba-D / rltk_wlan boot word of the RTL8720DN ROM and SDK.
+        A scan prints names chosen by others inside its rows, so a marker inside a line claims
+        nothing.
         """
-        markers = (
-            "AT+",
-            "RTL_HalBleMacInit",
-            "rltk_wlan",
-            "hci_read_rom_check",
-            "AmebaD",
-        )
-        return any(m in line for m in markers)
+        line = line.strip()
+        return line == "[Vampire Deauther Ready]" or line.startswith(
+            ("AT+", "RTL_HalBleMacInit", "rltk_wlan", "hci_read_rom_check", "AmebaD"))
 
 
 # --- Target actions: what this protocol can do to each target type ---

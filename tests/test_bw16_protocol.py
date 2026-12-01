@@ -297,7 +297,8 @@ def test_danger_values_are_valid(proto: BW16Protocol) -> None:
         "RTL_HalBleMacInit",
         "rltk_wlan_init: ok",
         "hci_read_rom_check",
-        "Booting AmebaD...",
+        "AmebaD booting...",
+        "[Vampire Deauther Ready]",
     ],
 )
 def test_identify_true_for_bw16_markers(proto: BW16Protocol, line: str) -> None:
@@ -312,6 +313,7 @@ def test_identify_true_for_bw16_markers(proto: BW16Protocol, line: str) -> None:
         "SSID: HomeNet | BSSID: AA:BB:CC:DD:EE:FF",
         "",
         "just some text",
+        "Booting AmebaD...",
     ],
 )
 def test_identify_false_for_other_firmware(proto: BW16Protocol, line: str) -> None:

@@ -344,3 +344,29 @@ def test_what_a_line_said_goes_when_the_board_lists_the_number_again_without_it(
     bench.scan(row(0, "a"))
 
     assert "said_bssid" not in bench.ap(0).extra
+
+
+# -- what claims the board ---------------------------------------------------------------------
+
+def test_the_vampire_s_ready_line_claims_the_board():
+    proto = BW16Protocol()
+
+    assert proto.identify("[Vampire Deauther Ready]") is True
+    assert proto.identify("  [Vampire Deauther Ready]\r") is True
+
+
+def test_a_marker_inside_a_line_claims_nothing():
+    proto = BW16Protocol()
+
+    for line in ("3: AT+ (CH 1, RSSI -50)", row(3, "AmebaD"), row(3, "rltk_wlan"), row(3, "x AT+SCAN"),
+                 "[SCAN] Results: AT+", "[Vampire Deauther Ready] x", "x [Vampire Deauther Ready]",
+                 "Booting AmebaD...", "[ERROR] Unknown command: help"):
+        assert proto.identify(line) is False, line
+
+
+def test_a_line_that_begins_with_a_marker_claims_the_board():
+    proto = BW16Protocol()
+
+    for line in ("AT+SCAN", "RTL_HalBleMacInit: done", "rltk_wlan_init", "hci_read_rom_check",
+                 "AmebaD SDK", "  AT+STOP"):
+        assert proto.identify(line) is True, line
