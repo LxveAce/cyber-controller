@@ -30,9 +30,12 @@ def _reap_cpu_samplers(monkeypatch):
 
 
 def _reset_sampler(monkeypatch):
+    # Never restore an earlier generation. A sampler still measuring CPU usage could write its
+    # result into this test's cache.
+    with hm._cpu_lock:
+        hm._cpu_gen += 1
     monkeypatch.setattr(hm, "_cpu_value", 0.0, raising=False)
     monkeypatch.setattr(hm, "_cpu_ts", 0.0, raising=False)
-    monkeypatch.setattr(hm, "_cpu_gen", 0, raising=False)
     monkeypatch.setattr(hm, "_cpu_launching", False, raising=False)
 
 
