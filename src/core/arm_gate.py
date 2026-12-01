@@ -18,6 +18,7 @@ from collections.abc import Iterable
 
 from src.core import safety
 from src.core.esp_console import console_words
+from src.core.hearing import Hears
 from src.models.device import Device
 from src.protocols import PROTOCOLS, get_protocol, resolve_protocol_name
 
@@ -28,7 +29,9 @@ _TABLES = [cls.HEARS for cls in PROTOCOLS.values() if cls.HEARS is not None]
 AIR_WRITES = frozenset(name for name, cls in PROTOCOLS.items()
                        if cls.HEARS is not None and cls.HEARS.air_writes)
 #: What a board runs that prints what other devices send, and the line that stops each thing a
-#: board runs, by its name, of every firmware's table.
+#: board runs, by its name, of every firmware's table. They are read for a device whose firmware
+#: has no table: what it was seen to run was said by a parser it relays (an LxveNode relays
+#: LxveOS). A device whose firmware has a table is read in that table alone (:func:`_table`).
 PRINTS_FROM_AIR = frozenset().union(*(table.from_air for table in _TABLES))
 STOP_LINE = {name: line for table in _TABLES for name, line in table.stop_lines.items()}
 
@@ -189,7 +192,7 @@ def view(device: Device, now: float) -> dict:
         words = _words(device, since, _age(_armed_from(device), now))
         if running and device.arm_state:
             words += " " + SEEN_RUNNING.format(_names(running), _it(running),
-                                               _stop_lines(running))
+                                               _stop_lines(device, running))
     return {
         "supports_arm": supports_arm(device.firmware),
         "state": device.arm_state,
@@ -209,9 +212,18 @@ def _it(running: tuple[str, ...]) -> str:
     return "it" if len(running) == 1 else "them"
 
 
-def _stop_lines(running: tuple[str, ...]) -> str:
-    """The lines that stop what is *running*, each once: what a person types to stop it."""
-    return _names(tuple(dict.fromkeys(STOP_LINE[name] for name in running)))
+def _table(device: Device) -> Hears | None:
+    """The table of *device*'s firmware, or None when it has none."""
+    cls = PROTOCOLS.get(resolve_protocol_name(device.firmware))
+    return None if cls is None else cls.HEARS
+
+
+def _stop_lines(device: Device, running: tuple[str, ...]) -> str:
+    """The lines that stop what is *running* on *device*, each once: what a person types to
+    stop it, by its firmware's own table."""
+    table = _table(device)
+    lines = STOP_LINE if table is None else table.stop_lines
+    return _names(tuple(dict.fromkeys(lines[name] for name in running)))
 
 
 def _not_taken(device: Device) -> dict | None:
@@ -219,11 +231,13 @@ def _not_taken(device: Device) -> dict | None:
     something that prints what other devices send, or its last answer came while it was
     printing. The app does not take a word of its that would make it less careful then."""
     port = device.port
-    airborne = [name for name in device.seen_running if name in PRINTS_FROM_AIR]
+    table = _table(device)
+    from_air = PRINTS_FROM_AIR if table is None else table.from_air
+    airborne = [name for name in device.seen_running if name in from_air]
     if airborne:
         return {"port": port, "why": "not_taken", "what": airborne,
                 "words": AIRBORNE.format(port, _names(tuple(airborne)),
-                                         _stop_lines(tuple(airborne)))}
+                                         _stop_lines(device, tuple(airborne)))}
     if device.not_taken == "printing":
         return {"port": port, "why": "not_taken", "words": WAS_PRINTING.format(port)}
     return None
@@ -251,7 +265,7 @@ def not_known(device: Device) -> dict | None:
         if not device.connected:
             advice = " " + STOP_AWAY.format(_it(running))
         elif resolve_protocol_name(device.firmware) == "lxveos":
-            advice = " " + STOP_HERE.format(_stop_lines(running))
+            advice = " " + STOP_HERE.format(_stop_lines(device, running))
         else:
             advice = ""
         return {"port": port, "why": "ended_running", "what": list(running),
