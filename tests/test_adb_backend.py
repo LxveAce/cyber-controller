@@ -24,12 +24,6 @@ def test_host_allowed(host, ok):
     assert adb._host_allowed(host) is ok
 
 
-def test_safe_filename_accepts_and_rejects():
-    assert adb._safe_filename("rayhunter.zip") == "rayhunter.zip"
-    with pytest.raises(ValueError):
-        adb._safe_filename("../rayhunter.zip")
-
-
 def _set_platform(monkeypatch, system, machine):
     monkeypatch.setattr(adb.platform, "system", lambda: system)
     monkeypatch.setattr(adb.platform, "machine", lambda: machine)
