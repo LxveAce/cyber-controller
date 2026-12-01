@@ -491,6 +491,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A network's name with no line end in it, printed first in an LxveOS board's scan row, can no longer pass for one of the board's own event lines or for a start. A name that holds a line end can still write such a line, and only the board's firmware can stop that. A karma portal is seen to start whatever name it took.
 - LxveOS: a network's name with no line end in it, printed in a scan row, starts nothing. It no longer makes the app say that an evil portal or a karma access point runs.
 - An LxveOS pcap line that names no file no longer adds an empty row to the capture list.
+- In the workspace, an attack by number on a Marauder board (Deauth AP, Probe Flood, Deauth Client's AP, Evil Portal) first asks the board which network that number is, with `info -a` and the number, and none of the attack is sent when the board names another network or gives no whole answer: the run answers 409 and says why and what to do. The list of actions shows that question as `check`, and the question has a record of its own in the activity log. An answer that names the chosen network is shown at the end of the question you are asked, or as the note of a run nobody was asked about, and is not taken as sure, since a device nearby can write it: it asks nothing more and nothing less than the Safety settings do. Stop a running scan first, as its rows break the answer.
 
 ## [2.0.1] — 2026-09-04
 
