@@ -180,7 +180,9 @@ UNSUPPORTED = "unsupported by this firmware"
 #: behind it is not read, so the far board's stop is not sent through it: a person types it.
 NODE_NOT_STOPPED = ("{port} is an LxveNode, which has nothing of its own to stop. STOP ALL was "
                     "NOT sent to the board behind it.")
-TYPE_THE_STOP = " To stop that board, type {lines} in {port}'s terminal."
+TYPE_THE_STOP = (" To stop that board, type {lines} in {port}'s terminal. The app does not take "
+                 "its word that it stopped, so what the app shows of it stays: check the board "
+                 "itself.")
 
 #: How long a broadcast waits for every board's lines before it gives its account, in all.
 #: STOP ALL first waits as long again for a port that another action holds.

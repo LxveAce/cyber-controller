@@ -85,6 +85,17 @@ NOT_SAID_YET = "{} has not said whether it is armed since it was connected. Ask 
 SAID_UNKNOWN = "{} said a state this app does not know. Ask it."
 NOT_READ = ("{} is an LxveNode. The app does not know what the board behind it runs, so it "
             "cannot say whether that board is armed. Say what it runs.")
+# The app takes no word of the board behind an LxveNode that would make it less careful: a
+# relay's lines carry no seal (lxnode_frame.h), so neither asking it nor typing its stop can
+# change what the app shows of it.
+BEHIND_SAID_NOTHING = ("The board behind {} has not said whether it is armed since it was "
+                       "connected.")
+BEHIND_ARMED = "The board behind {} said it is armed."
+BEHIND_RUNNING = "The app saw {} start on the board behind {}. Type {} in its terminal to stop {}."
+STAYS = "What that board said that calls for care stays until {} is disconnected."
+NOT_TAKEN_BEHIND = ("The app does not take the word of a board behind an LxveNode that it is safe "
+                    "or that something stopped, since anyone near either board can write that "
+                    "line. Check the board itself.")
 ENDED_ARMED = "{} said it was armed when its connection ended. The app cannot see it now."
 ENDED_RUNNING = ("{} was running {} when its connection ended, and the app did not see {} stop. "
                  "It may still be sending.{}")
@@ -189,7 +200,9 @@ def view(device: Device, now: float) -> dict:
     tx = device.telemetry.get("tx")
     running = device.seen_running
     doubted = _not_taken(device)
-    if doubted is not None:
+    if _is_node(device):
+        words = _behind_node(device)["words"]
+    elif doubted is not None:
         words = doubted["words"]
     else:
         words = _words(device, since, _age(_armed_from(device), now))
@@ -235,14 +248,19 @@ def _stop_lines(device: Device, running: tuple[str, ...]) -> str:
     return _names(tuple(dict.fromkeys(lines[name] for name in running)))
 
 
+def _airborne(device: Device) -> list[str]:
+    """What *device* is seen to run that prints what other devices send, by its table."""
+    table = _table(device)
+    from_air = PRINTS_FROM_AIR if table is None else table.from_air
+    return [name for name in device.seen_running if name in from_air]
+
+
 def _not_taken(device: Device) -> dict | None:
     """The ``not_taken`` entry of :func:`not_known` for *device*, or None: it is seen to run
     something that prints what other devices send, or its last answer came while it was
     printing. The app does not take a word of its that would make it less careful then."""
     port = device.port
-    table = _table(device)
-    from_air = PRINTS_FROM_AIR if table is None else table.from_air
-    airborne = [name for name in device.seen_running if name in from_air]
+    airborne = _airborne(device)
     if airborne:
         return {"port": port, "why": "not_taken", "what": airborne,
                 "words": AIRBORNE.format(port, _names(tuple(airborne)),
@@ -256,7 +274,31 @@ def _unsure(device: Device) -> bool:
     """Whether *device* last said a word lower than armed, and its firmware answers on a line
     the air can write (``AIR_WRITES``), so that the app cannot be sure of that word."""
     return (device.arm_state in LAST_SAID
-            and resolve_protocol_name(device.firmware) in AIR_WRITES)
+            and resolve_protocol_name(_runs(device)) in AIR_WRITES)
+
+
+def _is_node(device: Device) -> bool:
+    return resolve_protocol_name(device.firmware) == "lxvenode"
+
+
+def _behind_node(device: Device) -> dict:
+    """The :func:`not_known` entry of a connected LxveNode: ``not_read`` when nobody said what
+    the board behind it runs, ``not_taken`` while that board was seen to run something that
+    prints what other devices send, else ``relayed``. The app never takes that board's word
+    that would make it less careful, so the words say what it said and where to check."""
+    port, running = device.port, device.seen_running
+    if not (device.relays or running):
+        return {"port": port, "why": "not_read", "words": NOT_READ.format(port)}
+    said = [BEHIND_ARMED.format(port)] if device.arm_state == "armed" else []
+    if running:
+        said.append(BEHIND_RUNNING.format(_names(running), port, _stop_lines(device, running),
+                                          _it(running)))
+    said.append(STAYS.format(port) if said else BEHIND_SAID_NOTHING.format(port))
+    words = " ".join((*said, NOT_TAKEN_BEHIND))
+    airborne = _airborne(device)
+    if airborne:
+        return {"port": port, "why": "not_taken", "what": airborne, "words": words}
+    return {"port": port, "why": "relayed", "words": words}
 
 
 def not_known(device: Device) -> dict | None:
@@ -266,13 +308,17 @@ def not_known(device: Device) -> dict | None:
     ``not_taken`` (connected, and the app does not take its word now, see :func:`_not_taken`),
     ``air_can_write`` (connected, and its last word, ``said``, is lower than armed and a device
     nearby can write it, see :func:`_unsure`), ``not_said`` (connected, and it has not said in
-    this connection a state the app knows) or ``not_read`` (a connected LxveNode, and nobody
-    said what the board behind it runs, so the app reads no state of that board)."""
+    this connection a state the app knows), ``not_read`` (a connected LxveNode, and nobody
+    said what the board behind it runs, so the app reads no state of that board) or
+    ``relayed`` (a connected LxveNode whose far board's firmware was named, see
+    :func:`_behind_node`)."""
     port, running = device.port, device.running_when_ended
     another = " " + MAY_BE_ANOTHER + " " + LET_GO if device.may_be_another else ""
     if running:
         # The stop line is LxveOS's, so only a board known to run LxveOS is told to type it.
-        if not device.connected:
+        if _is_node(device):
+            advice = " " + NOT_TAKEN_BEHIND
+        elif not device.connected:
             advice = " " + STOP_AWAY.format(_it(running))
         elif resolve_protocol_name(device.firmware) == "lxveos":
             advice = " " + STOP_HERE.format(_stop_lines(device, running))
@@ -286,16 +332,19 @@ def not_known(device: Device) -> dict | None:
             return {"port": port, "why": "ended_armed",
                     "words": ENDED_ARMED.format(port) + another}
         return None
+    if _is_node(device):
+        # A far board with no gate, that said and ran nothing, is read as it is directly.
+        if device.relays and not (supports_arm(device.relays) or device.arm_state
+                                  or device.seen_running):
+            return None
+        return _behind_node(device)
     doubted = _not_taken(device)
     if doubted is not None:
         return doubted
     if _unsure(device):
         return {"port": port, "why": "air_can_write", "said": device.arm_state,
                 "words": UNSURE.format(LAST_SAID[device.arm_state], TO_BE_SURE)}
-    runs = _runs(device)
-    if resolve_protocol_name(runs) == "lxvenode":
-        return {"port": port, "why": "not_read", "words": NOT_READ.format(port)}
-    if supports_arm(runs) and device.arm_state not in _KNOWN:
+    if supports_arm(device.firmware) and device.arm_state not in _KNOWN:
         said = SAID_UNKNOWN if device.arm_state else NOT_SAID_YET
         return {"port": port, "why": "not_said", "words": said.format(port)}
     return None
