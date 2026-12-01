@@ -548,6 +548,14 @@ def test_a_board_that_said_nothing_in_its_connection_keeps_that_it_may_be_anothe
     assert arm_gate.not_known(dev)["words"].endswith(f"{ANOTHER} {LET_GO}")
 
 
+def test_a_run_seen_in_the_board_s_own_connection_is_not_said_to_be_another_s():
+    dev = _board("armed", 1.0, connected=True, armed_when_ended=True, may_be_another=True,
+                 seen_running=("the evil portal",))
+    dev.connected = False
+    dev.connection_ended()
+    assert arm_gate.not_known(dev)["words"] == RAN + " Stop it at the board, or connect it again."
+
+
 def test_a_kept_run_keeps_that_the_board_may_be_another_when_its_own_connection_ends():
     dev = _board("armed", 1.0, connected=True, may_be_another=True,
                  running_when_ended=("the evil portal",))

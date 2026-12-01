@@ -1396,6 +1396,20 @@ def test_a_record_put_over_a_record_of_its_port_takes_what_that_one_saw(ws, wait
                                                  what=["the evil portal"])]
 
 
+def test_a_record_added_again_keeps_what_its_board_said_and_runs(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+    record = ws.dm.get_device("COM7")
+
+    ws.dm.add_device(record)
+
+    assert (record.arm_state, record.seen_running, record.running_when_ended) == (
+        "armed", ("the evil portal",), ())
+
+
 def test_a_record_put_over_a_kept_warning_keeps_that_it_may_be_another_board(ws, waits):
     ws.lxveos()
     ws.start()
@@ -1455,6 +1469,19 @@ def test_a_warning_given_to_a_board_of_another_firmware_can_be_removed_once_it_i
     assert (safety(ws)["sure"], ws.dm.get_device("COM7").firmware) == (True, "marauder")
     unplugged(ws)
     assert ws.dm.list_gone() == []
+
+
+def test_a_warning_that_a_board_ended_armed_is_removed_too(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    unplugged(ws)
+
+    assert remove_warning(ws).status_code == 200
+
+    assert (safety(ws)["not_known"], ws.dm.list_gone()) == ([], [])
+    assert [(r["what"], r["armed"]) for r in removals(ws)] == [([], True)]
 
 
 def test_a_board_back_and_not_connected_has_its_warning_removed_and_stays_listed(ws, waits):
