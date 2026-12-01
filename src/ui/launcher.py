@@ -20,6 +20,7 @@ from PyQt5.QtWidgets import (
 
 # The interfaces on offer. The native chooser of the Windows build shows the same ones.
 from src.ui.dialogs import OPTIONS
+from src.ui.qt.plain_text import plain
 
 _LAUNCHER_QSS = """
 QDialog {
@@ -113,7 +114,7 @@ class LauncherDialog(QDialog):
             self._group.addButton(radio, i)
             card_layout.addWidget(radio)
 
-            desc_label = QLabel(desc)
+            desc_label = plain(QLabel(desc))
             desc_label.setFont(QFont("Segoe UI", 9))
             desc_label.setStyleSheet("color: #8b949e; padding-left: 24px;")
             desc_label.setWordWrap(True)
