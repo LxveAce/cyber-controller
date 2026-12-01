@@ -187,6 +187,10 @@ class HeldBoard:
     def set_dtr(self, value):
         self.events.append(("dtr", value))
 
+    @property
+    def dtr_taken(self):
+        return self.dtr
+
 
 class WatchedLock:
     """Signal when a thread tries to acquire the port lock."""

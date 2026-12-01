@@ -51,6 +51,10 @@ class FakeSerial:
     def set_dtr(self, value):
         self.dtr = value
 
+    @property
+    def dtr_taken(self):
+        return self.dtr
+
     def write(self, text):
         self.wire.append(text + self.line_ending)
 
