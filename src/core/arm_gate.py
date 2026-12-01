@@ -17,18 +17,20 @@ import re
 from collections.abc import Iterable
 
 from src.core import safety
+from src.core.esp_console import console_words
 from src.models.device import Device
-from src.protocols import get_protocol, resolve_protocol_name
-from src.protocols.lxveos import PRINTS_FROM_AIR, STOP_LINE, console_words
+from src.protocols import PROTOCOLS, get_protocol, resolve_protocol_name
 
+_TABLES = [cls.HEARS for cls in PROTOCOLS.values() if cls.HEARS is not None]
 #: The firmwares that answer the app on the line on which they print, as it came, what devices
-#: nearby send. LxveOS prints a network's name, a station's network and what a portal's visitor
-#: typed as they are (lxveos_cli.c:473, :699, :1944, :2028), so a name with a line end in it
-#: writes a whole line of the board's, at a moment its sender chooses. No rule of when a line
-#: counts tells that line from the board's answer. So a word of such a board that would make the
-#: app less careful is said as its last word, and the app is never sure of it. That can change
-#: only when the firmware's answer carries something the app sent, which no device nearby knows.
-AIR_WRITES = frozenset({"lxveos"})
+#: nearby send, as each one's table says and why. A word of such a board that would make the
+#: app less careful is said as its last word, and the app is never sure of it.
+AIR_WRITES = frozenset(name for name, cls in PROTOCOLS.items()
+                       if cls.HEARS is not None and cls.HEARS.air_writes)
+#: What a board runs that prints what other devices send, and the line that stops each thing a
+#: board runs, by its name, of every firmware's table.
+PRINTS_FROM_AIR = frozenset().union(*(table.from_air for table in _TABLES))
+STOP_LINE = {name: line for table in _TABLES for name, line in table.stop_lines.items()}
 
 STEPS = ("request", "confirm", "status", "disarm")
 
