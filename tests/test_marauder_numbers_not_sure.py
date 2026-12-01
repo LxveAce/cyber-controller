@@ -751,7 +751,7 @@ def test_info_with_a_word_that_is_no_plain_number_is_no_answer():
         parser = scanning()
         parser.note_command(f"info -a {word}")
 
-        events = parse(parser, [f"#info -a {word}", "BSSID: 02:00:00:00:00:01", "Channel: 6"])
+        events = parse(parser, [f"#info -a {word}", *read(info_answer("x"))])
 
         assert answers(events) == [], word
 
