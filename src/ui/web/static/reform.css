@@ -33,6 +33,8 @@ body{margin:0;background:var(--bg);color:var(--tx);font-family:var(--ui);font-si
 .lamp .dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green),0 0 2px var(--green)}
 .lamp.armed{border-color:var(--red);background:linear-gradient(#2a1113,#1f0d0f);color:var(--red)}
 .lamp.armed .dot{background:var(--red);box-shadow:0 0 6px var(--red),0 0 2px var(--red)}
+.lamp.unsure,.armlamp.unsure{border-color:#8a6100;background:#2a2109;color:var(--amber)}
+.lamp.unsure .dot{background:var(--amber);box-shadow:0 0 6px var(--amber),0 0 2px var(--amber)}
 .seg{display:inline-flex;border:1px solid var(--bd);border-radius:7px;overflow:hidden;font-size:11.5px}
 .seg button{background:transparent;color:var(--mut);border:0;padding:4px 11px;cursor:pointer;font:inherit}
 .seg button.on{background:var(--acc);color:#fff;font-weight:600}

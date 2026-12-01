@@ -33,7 +33,7 @@
     <div class="brand"><span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M12 3l9 9-9 9-9-9z"/></svg></span> Cyber Controller</div>
     <span class="crumb" id="crumb"><b>DEVICE</b> &#9656; Dashboard</span>
     <span class="spacer"></span>
-    <span class="lamp" id="lamp-top" role="status"><span class="dot"></span> <span class="lt">SAFE</span></span>
+    <span class="lamp unsure" id="lamp-top" role="status" title="The app has not answered whether anything is armed."><span class="dot"></span> <span class="lt">NOT SURE</span></span>
     <span class="seg" id="depth" title="Pro or Simple view (Ctrl+M)">{% if simple_depth %}<button data-depth="pro">Pro</button><button class="on" data-depth="simple">Simple</button>{% else %}<button class="on" data-depth="pro">Pro</button><button data-depth="simple">Simple</button>{% endif %}</span>
     <button class="icon-btn" title="Pop out (detach)" aria-label="Pop out"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2h5v5M14 2 8.5 7.5M7 14H2V9M2 14l5.5-5.5"/></svg></button>
     <button class="icon-btn" title="Settings" aria-label="Settings"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 13a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.04 1.56V21a2 2 0 0 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.04H3a2 2 0 0 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1.04-1.56V3a2 2 0 0 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.56 1.04H21a2 2 0 0 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg></button>
@@ -153,7 +153,7 @@
               </div>
               <div class="row sel-section">
                 <span class="muted">Operator consent</span>
-                <span class="armlamp" id="armlamp-sel" role="status"><span class="d"></span> <span class="lt">SAFE</span></span>
+                <span class="armlamp unsure" id="armlamp-sel" role="status" title="The app has not answered whether anything is armed."><span class="d"></span> <span class="lt">NOT SURE</span></span>
               </div>
               <div class="footnote" id="sel-cap-label">Reported capabilities</div>
               <div class="row sel-section wrap-value" id="sel-capabilities"></div>
@@ -518,7 +518,7 @@
           <div class="row" style="align-items:center">
             <span class="muted">Device</span>
             <select class="field" id="op-device" aria-label="Operate device" style="width:auto"><option value="">no connected device</option></select>
-            <span class="armlamp" id="armlamp-op" role="status"><span class="d"></span> <span class="lt">SAFE</span></span>
+            <span class="armlamp unsure" id="armlamp-op" role="status" title="The app has not answered whether anything is armed."><span class="d"></span> <span class="lt">NOT SURE</span></span>
           </div>
           <span class="dim" id="op-status" style="font-size:11px"></span>
         </div>

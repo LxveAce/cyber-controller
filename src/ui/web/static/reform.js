@@ -328,30 +328,44 @@
     if (s) s.click();
   });
 
-  // F2 armed-state: the SAFE lamps read ARMED while a transmit-consent is ticked on this page
-  // (Broadcast or Macro "authorized use") or while the server holds a routing rule that can send a
-  // dangerous command on its own. A rule stays armed across reloads and in Simple mode, where its
-  // own tab is hidden, so the lamp has to ask the server (/api/safety-state). The lamp mirrors
-  // state. It is not a control.
-  var safetyState = { armed: false, armed_rules: [], gates: [] };
-  function setArmed(on, why) {
+  // F2 armed-state: the SAFE lamps show the server's whole answer (/api/safety-state) and the
+  // transmit-consents of this page (Broadcast or Macro "authorized use"). They read ARMED for a
+  // consent ticked, a routing rule that can send a dangerous command on its own, a board that said
+  // it is armed or an attack the app saw start and not stop. They read SAFE only when the server
+  // answered that nothing is armed and that it is sure, and NOT SURE otherwise: before its first
+  // answer too, and after a read that failed. The lamp mirrors state. It is not a control.
+  var safetyState = { gates: [] };   // no answer yet
+  var NOT_ANSWERED = "The app has not answered whether anything is armed.";
+  var LAMP_TEXT = { safe: "SAFE", armed: "ARMED", unsure: "NOT SURE" };
+  function setArmed(reading, why) {
     ["lamp-top", "armlamp-sel", "armlamp-op"].forEach(function (id) {
       var el = document.getElementById(id);
       if (!el) return;
-      el.classList.toggle("armed", on);
+      el.classList.toggle("armed", reading === "armed");
+      el.classList.toggle("unsure", reading === "unsure");
       el.title = why;
       var t = el.querySelector(".lt");
-      if (t) t.textContent = on ? "ARMED" : "SAFE";
+      if (t) t.textContent = LAMP_TEXT[reading];
     });
   }
   function refreshArmed() {
     var bc = document.getElementById("bc-consent");
     var mc = document.getElementById("macro-consent");
-    var rules = safetyState.armed === true ? safetyState.armed_rules || [] : [];
-    var ticked = !!((bc && bc.checked) || (mc && mc.checked));
-    setArmed(ticked || rules.length > 0, rules.length ?
-      "A routing rule can send a dangerous command on its own: " + rules.join(", ") :
-      ticked ? "Authorized use is ticked for broadcasts or macros." : "");
+    var rules = safetyState.armed_rules || [];
+    var armed = [];
+    if (rules.length) armed.push("A routing rule can send a dangerous command on its own: " + rules.join(", "));
+    if ((bc && bc.checked) || (mc && mc.checked)) armed.push("Authorized use is ticked for broadcasts or macros.");
+    (safetyState.armed_boards || []).forEach(function (b) {
+      if (b.state === "armed") armed.push(b.port + " said it is armed.");
+    });
+    (safetyState.still_running || []).forEach(function (r) {
+      armed.push("The app saw " + r.what.join(" and ") + " start on " + r.port + " and has not seen " +
+        (r.what.length === 1 ? "it" : "them") + " stop.");
+    });
+    var unsure = (safetyState.not_known || []).map(function (n) { return n.words; });
+    if (armed.length) setArmed("armed", armed.concat(unsure).join(" "));
+    else if (safetyState.armed === false && safetyState.sure === true) setArmed("safe", "");
+    else setArmed("unsure", (unsure.length ? unsure : [NOT_ANSWERED]).join(" "));
   }
   ["bc-consent", "macro-consent"].forEach(function (id) {
     var el = document.getElementById(id);
@@ -395,12 +409,14 @@
   }
   function refreshSafetyState() {
     var request = ++safetyRequest;
-    return getJSON("/api/safety-state").then(function (state) {
-      if (request !== safetyRequest || !state || !Array.isArray(state.gates)) return;
-      safetyState = state;
+    return getJSON("/api/safety-state").catch(function () { return null; }).then(function (state) {
+      if (request !== safetyRequest) return;
+      // No answer, or one not of the server's shape, keeps the boards at their prompt and leaves
+      // the lamp NOT SURE. The next device poll asks again.
+      safetyState = state && Array.isArray(state.gates) ? state : { gates: safetyState.gates };
       renderGatePanel();
       refreshArmed();
-    }).catch(function () { /* keep the last answer; the next device poll asks again */ });
+    });
   }
   if (gatePanel) gatePanel.addEventListener("submit", function (e) {
     e.preventDefault();
