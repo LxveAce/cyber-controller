@@ -7,6 +7,7 @@ where the serial reader cuts them: at every run of CR or LF.
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.target_ingest import TargetIngestor
@@ -195,6 +196,28 @@ def test_a_network_listed_again_in_a_scan_that_is_not_doubtful_loses_the_doubt()
     bench.scan(*rows(0, 1, 2))
 
     assert [bench.ap(n).extra.get("doubt") for n in range(3)] == [None] * 3
+
+
+def test_a_hidden_network_at_a_number_shows_no_name_an_earlier_scan_had_there():
+    bench = Bench()
+    bench.scan(*rows(0, 1, 2), row(3, "Real"), "7:", row(3, "Home"))
+    assert (bench.ap(3).ssid, bench.reasons(3)) == ("Home", ["broken", "order", "twice"])
+
+    bench.scan(row(0, "a"), row(1, "b"), row(2, "c"), row(3, "", ch=136, rssi=-77))
+
+    hidden = bench.ap(3)
+    assert (hidden.ssid, hidden.channel, hidden.rssi) == ("", 136, -77)
+    assert (hidden.extra["index"], hidden.extra["run"], hidden.extra.get("doubt")) == (3, 2, None)
+
+
+def test_a_number_listed_again_keeps_when_the_app_first_saw_it():
+    bench = Bench()
+    bench.scan(*rows(0))
+    bench.ap(0).timestamp = first = datetime(2020, 1, 2, tzinfo=timezone.utc)
+
+    bench.scan(row(0, "Other"))
+
+    assert (bench.ap(0).ssid, bench.ap(0).timestamp) == ("Other", first)
 
 
 def test_a_doubt_marks_no_row_of_an_earlier_scan():
