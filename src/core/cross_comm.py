@@ -146,11 +146,10 @@ class TargetPool:
                 updated_payload = latest.to_dict()
                 self._targets.move_to_end(target.key)
             elif existing and target.mac.startswith("idx:"):
-                # A target with no address, kept by the number a board gave it, is what the board
-                # last listed at that number, whole: its name also when it is empty, its run and
-                # its doubt. A name an earlier row gave is never shown beside a number the board
-                # now holds for another network.
-                latest = replace(target, timestamp=existing.timestamp)
+                # A board can reuse a scan number for another network. Replace the whole
+                # addressless row, even when the new name is empty.
+                latest = (target if target.ssid != existing.ssid
+                          else replace(target, timestamp=existing.timestamp))
                 self._targets[target.key] = latest
                 updated_payload = latest.to_dict()
                 self._targets.move_to_end(target.key)
