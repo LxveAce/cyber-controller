@@ -371,9 +371,12 @@ class BroadcastEngine:
         reached the board is "unknown", never "failed". A port that another run holds is
         skipped, but STOP ALL waits up to :data:`WAIT_SECONDS` for it, so that it stops what
         that run started and no line of the run comes after it, and says that it did not go if
-        the port stays held. The results are in the order of the plan."""
+        the port stays held. A board sent its STOP ALL carries its firmware's own words of what
+        that does (``STOP_ALL_SENT`` of its protocol module), if it has any. The results are in
+        the order of the plan."""
         from src.core.action_resolver import send_held
         from src.core.command_secrets import lines_without_secrets
+        from src.protocols import get_protocol_module
         if plan.worst_danger and confirmed is not True:
             return [BroadcastResult("", "", plan.action.label, "needs-confirm", plan.worst_danger)]
         stop = plan.action.verb is BroadcastVerb.STOP_ALL
@@ -403,7 +406,11 @@ class BroadcastEngine:
                     outcome, written, detail = send_held(self._dm, cc.port, cc.binding, cc.lines,
                                                          origin, wait=wait)
                     status = _STATUS[outcome]
-                    if outcome == "busy" and stop:
+                    if outcome == "sent" and stop:
+                        # What the firmware can tell of its own stop, or nothing.
+                        detail = getattr(get_protocol_module(cc.firmware), "STOP_ALL_SENT",
+                                         "").format(port=cc.port)
+                    elif outcome == "busy" and stop:
                         status, detail = "failed", (
                             f"STOP ALL did not go to {cc.port}: another action held it for the "
                             f"whole {wait:g} seconds. Send it again.")
