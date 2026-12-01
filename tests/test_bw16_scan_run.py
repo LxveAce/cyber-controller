@@ -307,6 +307,27 @@ def test_a_head_that_begins_a_clean_list_inside_the_board_s_run_is_still_doubtfu
     assert {n: bench.reasons(n) for n in (0, 8, 9)} == {n: ["outside"] for n in (0, 8, 9)}
 
 
+def test_a_tag_line_a_name_printed_ends_the_run_and_leaves_the_rest_outside_any():
+    bench = Bench()
+
+    bench.scan(*rows(0, 1, 2, 3, 4, 5, 6), row(7, "\n[SCAN] Complete.\n", ch=11, rssi=-70),
+               *rows(8, 9))
+
+    assert {n: bench.reasons(n) for n in (0, 6)} == {n: ["broken"] for n in (0, 6)}
+    assert {n: (bench.ap(n).extra["run"], bench.reasons(n)) for n in (8, 9)} == {
+        n: (None, ["outside"]) for n in (8, 9)}
+
+
+def test_a_head_after_a_list_two_names_ended_is_still_not_the_board_s():
+    bench = Bench()
+
+    bench.scan(*rows(0, 1, 2, 3, 4, 5, 6), row(7, "\n[X]\n", ch=11, rssi=-70),
+               row(8, "\n[SCAN] Results:\n0: x", ch=12, rssi=-71), *rows(9))
+
+    assert (bench.ap(0).ssid, bench.ap(0).extra["run"]) == ("x", 2)
+    assert {n: bench.reasons(n) for n in (0, 9)} == {n: ["outside"] for n in (0, 9)}
+
+
 # -- a bracket row -----------------------------------------------------------------------------
 
 def test_a_bracket_row_is_kept_by_its_number_and_its_address_as_what_the_line_said():
