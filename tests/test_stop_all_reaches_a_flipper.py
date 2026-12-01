@@ -513,6 +513,20 @@ def test_the_line_is_read_as_the_port_took_it(port, detail):
     assert port.written == [PRESSES]
 
 
+def test_a_line_the_port_took_low_is_read_low():
+    # The person marked the board a Flipper and then took that back: the port took the line
+    # high, then low.
+    conn = real_connection()
+    dm = managed(conn)
+    dm.set_firmware(conn.port, "flipper", forced=True)
+    dm.set_firmware(conn.port, "flipper", forced=False)
+    assert conn.dtr is False
+
+    run = send_held(dm, conn.port, dm.bind(conn.port), (CTRL_C * 3,), PERSON)
+
+    assert run == ("sent", 1, line_low_words("COM-TEST"))
+
+
 class HandedIn:
     """A connection the manager did not open, such as a link to a node that rides another
     port: it has no DTR line of its own, and no ``dtr``."""
