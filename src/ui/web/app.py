@@ -1919,8 +1919,8 @@ def create_app(
         # a host it names.
         hashline = crack_pipeline.hashline_from_capture(rec)
         if not hashline:
-            return jsonify({"error": "this capture has no local .pcap and no crackable inline "
-                            "PMKID — retrieve its capture file first"}), 400
+            return jsonify({"error": "This capture has nothing this app can crack from. If the "
+                                     "board saved a file for it, that file is on the board."}), 400
         fd, hash_file = tempfile.mkstemp(prefix="cc-crack-", suffix=crack_pipeline.HASHFILE_EXT)
         os.close(fd)
 

@@ -96,7 +96,8 @@ def test_run_rejects_uncrackable_capture(tmp_path):
     r = c.post("/api/crack/run", json={"consent": True, "capture_key": key, "wordlist": str(wl)},
                headers={"X-CSRF-Token": token})
     assert r.status_code == 400
-    assert "no local" in r.get_json()["error"]
+    assert r.get_json()["error"] == ("This capture has nothing this app can crack from. If the "
+                                     "board saved a file for it, that file is on the board.")
 
 
 def test_stop_endpoint():

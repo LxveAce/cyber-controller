@@ -306,9 +306,52 @@ def test_a_line_s_file_that_cannot_be_removed_is_said_in_the_log_and_hides_nothi
         "The crack's line file could not be removed: The process cannot access the file"]
 
 
-REFUSED = ("this capture has no local .pcap and no crackable inline PMKID — "
-           "retrieve its capture file first")
+#: Nothing in the app fetches a file from a board, and the app does not look for one here.
+NOTHING_TO_CRACK_FROM = ("has nothing this app can crack from. If the board saved a file for "
+                         "it, that file is on the board.")
+REFUSED = "This capture " + NOTHING_TO_CRACK_FROM
 ENGINES = ("native", "aircrack", "hashcat")
+
+#: Runs the page's own crackSelect on a fake document and prints what it put in the run card.
+SELECT_ON_THE_PAGE = """
+const fs = require('fs'), vm = require('vm');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const start = source.indexOf('  function crackSelect(c) {');
+if (start < 0) throw new Error('crackSelect is not in the page');
+let depth = 0, end = start;
+for (let i = source.indexOf('{', start); i < source.length; i++) {
+  if (source[i] === '{') depth++;
+  else if (source[i] === '}' && --depth === 0) { end = i + 1; break; }
+}
+const shown = { style: {}, textContent: '' };
+const context = vm.createContext({
+  document: { getElementById: (id) => (id === 'crack-sel' ? shown : null) },
+  crackUpdateRunEnabled: () => {},
+});
+vm.runInContext(source.slice(start, end), context);
+context.crackSelect(JSON.parse(process.argv[2]));
+process.stdout.write(shown.textContent);
+"""
+
+
+def test_the_page_says_a_capture_has_nothing_to_crack_from_and_where_a_board_s_file_is():
+    import shutil
+    from pathlib import Path
+
+    node = shutil.which("node") or next(
+        (p for p in (r"C:\nvm4w\nodejs\node.exe", "/c/nvm4w/nodejs/node.exe")
+         if os.path.exists(p)), None)
+    if not node:
+        pytest.skip("node is not available to run the page's script")
+    page = Path(__file__).resolve().parents[1] / "src" / "ui" / "web" / "static" / "reform.js"
+    capture = {"key": "eapol:" + BSSID.lower(), "ssid": "LabNet", "bssid": BSSID,
+               "type": "eapol", "crackable": False}
+
+    done = subprocess.run([node, "-e", SELECT_ON_THE_PAGE, str(page), json.dumps(capture)],
+                          capture_output=True, encoding="utf-8", timeout=60)
+
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout == "\u201cLabNet\u201d " + NOTHING_TO_CRACK_FROM
 
 
 def _crack(client, store: CaptureStore, wordlist, engine: str):
@@ -327,7 +370,7 @@ def wordlist(tmp_path):
 @pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("lines", [AFTER_A_HANDSHAKE, ON_ITS_OWN],
                          ids=["after a handshake", "on its own"])
-def test_a_crack_of_a_capture_whose_board_named_a_share_is_refused_in_the_same_words(
+def test_a_crack_of_a_capture_whose_board_named_a_share_is_refused_in_words_that_say_so(
         share_calls, wordlist, lines, engine):
     store = _ingested(CaptureStore(), *lines)
     client, socketio = _client(store)

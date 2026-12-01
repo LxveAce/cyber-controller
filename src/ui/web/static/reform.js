@@ -3136,7 +3136,7 @@
     var selEl = document.getElementById("crack-sel");
     if (selEl) {
       if (!c) selEl.textContent = "Choose a row in Captured Handshakes to load it into the run.";
-      else if (!c.crackable) { selEl.style.color = "var(--amber)"; selEl.textContent = "“" + (c.ssid || c.bssid) + "” has no local capture to crack yet — retrieve its .pcap first."; }
+      else if (!c.crackable) { selEl.style.color = "var(--amber)"; selEl.textContent = "“" + (c.ssid || c.bssid) + "” has nothing this app can crack from. If the board saved a file for it, that file is on the board."; }
       else { selEl.style.color = "var(--dim)"; selEl.textContent = "Loaded: " + (c.ssid || c.bssid) + " (" + c.type + ")"; }
     }
     crackUpdateRunEnabled();
