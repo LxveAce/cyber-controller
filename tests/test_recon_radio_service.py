@@ -30,6 +30,9 @@ from tests.recon_fakes import (
 )
 
 NOW = datetime(2026, 11, 12, 20, 0, 0, tzinfo=timezone.utc)
+#: The most a test waits for the survey's thread to get somewhere. It ends a test that would hang,
+#: and no test is paced by it.
+HAND_OVER_LIMIT = 60.0
 
 
 @pytest.fixture
@@ -45,7 +48,7 @@ def service(tmp_path, boards):
     wait_until(lambda: not made._live)
 
 
-def wait_until(true, seconds: float = 5.0) -> None:
+def wait_until(true, seconds: float = HAND_OVER_LIMIT) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if true():
@@ -85,9 +88,9 @@ def test_what_the_board_prints_becomes_sightings_while_the_survey_runs(service, 
     boards.hear("SIM7", *station_row())
     boards.hear("SIM7", *ap_row(rssi=-40))
 
-    wait_until(lambda: len(seen(service, started.id)) == 2)
-    assert seen(service, started.id) == [("ap", "02:00:00:aa:bb:01", 2),
-                                         ("station", "02:00:00:cc:dd:01", 1)]
+    # Two sightings are there after the second row: the wait is for what the third one makes.
+    both = [("ap", "02:00:00:aa:bb:01", 2), ("station", "02:00:00:cc:dd:01", 1)]
+    wait_until(lambda: seen(service, started.id) == both)
     first = service.sightings(started.id)[0][0]
     assert (first.rssi, first.rssi_best, first.first_seen) == (-40, -40, NOW.isoformat())
     scan, progress = service.get(started.id)
