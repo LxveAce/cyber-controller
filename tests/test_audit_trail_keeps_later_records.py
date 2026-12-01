@@ -4,9 +4,11 @@ middle of a write leaves: a last line with no line end, or one that is not JSON.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
+from src.security import audit_trail
 from src.security.audit_trail import AuditTrail
 
 
@@ -538,3 +540,47 @@ def test_a_log_kept_in_memory_has_nothing_it_could_not_check():
     trail.record("app_start")
 
     assert trail.unchecked() == 0
+
+
+# -- the count is not read from disk on every request -------------------------------------------
+
+def opened(monkeypatch) -> list:
+    """The files the log opens from now on."""
+    seen, real = [], open
+    monkeypatch.setattr(audit_trail, "open", lambda name, *args, **kwargs: (
+        seen.append(Path(name).name), real(name, *args, **kwargs))[1], raising=False)
+    return seen
+
+
+def test_the_count_reads_no_file_again_until_another_process_writes_a_record(
+        path, monkeypatch):
+    at_its_size_ending_later(path)
+    trail = small(path)
+    trail.record("flash")           # the file is set aside, and the next one begun
+    append(path, later(path.read_bytes().splitlines(keepends=True)[-1]))
+    assert (trail.unread(), trail.unchecked()) == (2, 0)
+    reads = opened(monkeypatch)
+
+    assert (trail.unread(), trail.unchecked()) == (2, 0)
+    assert reads == [], "nothing was written"
+
+    last = json.loads(path.read_bytes().splitlines()[-1])
+    entry = audit_trail.AuditEntry("2026-01-01T00:00:00+00:00", "flash", {"n": 1},
+                                   last["entry_hash"])
+    other = json.dumps(audit_trail.asdict(entry), separators=(",", ":")).encode() + b"\n"
+    append(path, later(other))      # as a later version in another process appends it
+
+    assert (trail.unread(), trail.unchecked()) == (3, 0)
+    assert reads == [path.name], "only the file that changed is read again"
+
+
+def test_the_count_is_said_in_the_app_s_log_once_while_it_stands(path, caplog):
+    three_with_two_later(path)
+    trail = AuditTrail(path)
+
+    with caplog.at_level("WARNING", logger="src.security.audit_trail"):
+        trail.unread()
+        trail.record("app_start")
+        trail.unread()
+
+    assert len(said(caplog)) == 1
