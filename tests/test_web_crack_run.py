@@ -204,3 +204,31 @@ def test_a_crack_keeps_its_key_with_the_network_it_read_from_the_capture(tmp_pat
 
     assert store.other_keys(key) == [{"ssid": "LabNet", "password": "made-up-one",
                                       "password_hex": ""}]
+
+
+def test_the_capture_list_gives_a_key_with_the_network_it_was_recovered_for(tmp_path,
+                                                                            monkeypatch):
+    from src.core import crack_pipeline
+
+    store = _store_with_pmkid("password1")
+    store.add(CaptureRecord(bssid="11:22:33:44:55:66", ssid="Other", capture_type="pmkid",
+                            device_source="COM4", hc22000_line=_pmkid_line("x", "Other")))
+    app, socketio = _app(store)
+    monkeypatch.setattr(socketio, "start_background_task",
+                        lambda target, *args, **kwargs: target(*args, **kwargs))
+    c, token = _http(app)
+    key = next(record.key for record in store.all() if record.ssid == "netbyte")
+    wl = tmp_path / "w.txt"
+    wl.write_text("x\n", encoding="utf-8")
+    found = crack_pipeline.CrackResult(cracked=True, ssid="LabNet", password="made-up-one",
+                                       detail="key recovered")
+    monkeypatch.setattr(crack_pipeline, "run_native", lambda *args, **kwargs: found)
+    r = c.post("/api/crack/run", json={"consent": True, "capture_key": key, "wordlist": str(wl)},
+               headers={"X-CSRF-Token": token})
+    assert r.status_code == 202
+
+    rows = {row["ssid"]: row for row in c.get("/api/captures").get_json()["captures"]}
+
+    assert (rows["netbyte"]["password"], rows["netbyte"].get("cracked_ssid")) == (
+        "made-up-one", "LabNet")
+    assert (rows["Other"]["password"], rows["Other"]["cracked_ssid"]) == ("", "")

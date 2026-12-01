@@ -1790,6 +1790,8 @@ def create_app(
                 "password": c.password if c.crack_status == "cracked" else "",
                 # A recovered key that is not text: its bytes in hex, and "password" is empty.
                 "password_hex": c.password_hex if c.crack_status == "cracked" else "",
+                # The network the key was recovered for: the capture's name may be another.
+                "cracked_ssid": c.cracked_ssid if c.crack_status == "cracked" else "",
                 # Other recovered keys kept beside it, each with the network name of its row.
                 "other_keys": capture_store.other_keys(c.key),
                 "crackable": crackable,
