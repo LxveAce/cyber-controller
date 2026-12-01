@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -519,6 +520,121 @@ def test_an_archive_at_an_address_no_download_may_use_is_refused_before_any_requ
     assert orbic.said[-1].startswith("[error] could not get the rayhunter installer: refusing ")
     assert orbic.github.asked == [API]
     nothing_was_installed(orbic)
+
+
+# -- where an answer sends the request -----------------------------------------------------------
+
+def an_answer(status: str, body: bytes = b"", **headers: str) -> bytes:
+    """What a host sends back, as bytes on the wire."""
+    lines = [f"HTTP/1.1 {status}", f"Content-Length: {len(body)}",
+             *(f"{name}: {value}" for name, value in headers.items())]
+    return "\r\n".join(lines).encode() + b"\r\n\r\n" + body
+
+
+class Wire:
+    """The hosts of the internet, stood in for under the app's own openers: ``http.client``'s
+    connections give the bytes a test has for an address, and note each address asked. The
+    openers, their handlers and what follows a redirect are the app's, as they are built. An
+    address the test has nothing for answers 404."""
+
+    def __init__(self, monkeypatch, answers: dict):
+        self.asked: list = []
+        wire = self
+
+        class Socket:
+            def __init__(self, raw: bytes):
+                self.raw = raw
+
+            def makefile(self, *_how, **_more):
+                return io.BytesIO(self.raw)
+
+        def connection(scheme: str):
+            class Connection:
+                sock, debuglevel, _http_vsn = None, 0, 11
+
+                def __init__(self, host, timeout=None, **_how):
+                    self.host, self.address = host, ""
+
+                def set_debuglevel(self, level):
+                    pass
+
+                def request(self, method, selector, body=None, headers=None, *,
+                            encode_chunked=False):
+                    self.address = f"{scheme}://{self.host}{selector}"
+                    wire.asked.append(self.address)
+
+                def getresponse(self):
+                    raw = answers.get(self.address, an_answer("404 Not Found"))
+                    response = http.client.HTTPResponse(Socket(raw))
+                    response.begin()
+                    return response
+
+                def close(self):
+                    pass
+
+            return Connection
+
+        monkeypatch.setattr(http.client, "HTTPSConnection", connection("https"))
+        monkeypatch.setattr(http.client, "HTTPConnection", connection("http"))
+
+
+#: The openers as the app builds them, before any test stands in for one.
+THE_APPS_OPENERS = {flash_core: flash_core._OPENER, adb_backend: adb_backend._OPENER}
+
+
+def on_the_wire(monkeypatch, tmp_path, answers: dict):
+    """The Orbic card's install, with the app's own openers and the wire under them."""
+    orbic = Orbic(monkeypatch, tmp_path, {})
+    for module, opener in THE_APPS_OPENERS.items():
+        monkeypatch.setattr(module, "_OPENER", opener)
+    return orbic, Wire(monkeypatch, answers)
+
+
+def a_release_on_the_wire(body: bytes, moved: str, to: str) -> dict:
+    """The answers of GitHub's hosts for a release of the archive *body*, where the address of
+    the file *moved* sends the request on to *to*, and *to* serves that file."""
+    served = {ARCHIVE: body, SHA256_FILE: sha256_file_of(body)}
+    answers = {API: an_answer("200 OK", release(body)),
+               to: an_answer("200 OK", served[moved])}
+    for name, content in served.items():
+        answers[address_of(name)] = (an_answer("302 Found", Location=to) if name == moved
+                                     else an_answer("200 OK", content))
+    return answers
+
+
+ELSEWHERE = {"another host": "https://evil.example/x.zip",
+             "a host that ends like github": "https://evilgithub.com/x.zip",
+             "plain http to github": f"http://github.com/{REPO}/x.zip",
+             "plain http to github's file host": "http://objects.githubusercontent.com/x.zip"}
+
+
+@pytest.mark.parametrize("moved", [ARCHIVE, SHA256_FILE], ids=["the archive", "the .sha256 file"])
+@pytest.mark.parametrize("where", sorted(ELSEWHERE))
+def test_a_redirect_away_from_github_is_refused_and_not_followed(
+        monkeypatch, tmp_path, where, moved):
+    to = ELSEWHERE[where]
+    orbic, wire = on_the_wire(monkeypatch, tmp_path,
+                              a_release_on_the_wire(an_archive(), moved, to))
+
+    assert orbic.install() == 1
+
+    assert orbic.said[-1] == ("[error] could not get the rayhunter installer: "
+                              + (f"the release's {SHA256_FILE} could not be fetched: "
+                                 if moved == SHA256_FILE else "")
+                              + f"HTTP Error 302: refusing redirect to non-allowlisted "
+                              f"location: {to!r}")
+    assert wire.asked[-1] == address_of(moved) and to not in wire.asked
+    nothing_was_installed(orbic)
+
+
+def test_a_redirect_to_github_s_host_for_release_files_goes_through(monkeypatch, tmp_path):
+    body, to = an_archive(), "https://release-assets.githubusercontent.com/the-archive"
+    orbic, wire = on_the_wire(monkeypatch, tmp_path, a_release_on_the_wire(body, ARCHIVE, to))
+
+    assert orbic.install() == 0
+
+    assert wire.asked == [API, address_of(SHA256_FILE), address_of(ARCHIVE), to]
+    assert in_the_store() == [ARCHIVE, ARCHIVE + ".meta"] and len(orbic.ran) == 1
 
 
 # -- the pin -------------------------------------------------------------------------------------
