@@ -68,7 +68,7 @@ def _shell_bridge(monkeypatch, shown: list):
         "QtCore": dict(QFile=_Any, QIODevice=_Any, QObject=_Any, QSettings=_Any, Qt=_Any(),
                        QTimer=_Any, QUrl=_Any,
                        pyqtSlot=lambda *a, **k: (lambda function: function)),
-        "QtGui": dict(QDesktopServices=_Any, QKeySequence=_Any),
+        "QtGui": dict(QDesktopServices=_Any(), QKeySequence=_Any),
         "QtWebChannel": dict(QWebChannel=Channel),
         "QtWebEngineWidgets": dict(QWebEnginePage=_Any, QWebEngineScript=_Any,
                                    QWebEngineSettings=_Any, QWebEngineView=_Any),

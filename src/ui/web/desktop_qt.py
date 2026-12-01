@@ -11,8 +11,9 @@ Native-shell features (so it behaves like a real desktop app, not a bare browser
   * adaptive sizing — the minimum/launch size clamps to the actual screen, so a small cyberdeck panel
     (800x480 / 1024x600) is usable instead of stuck behind a 900-wide floor.
   * window identity — organisation/app name + the CC icon (also the base for QSettings later).
-  * external-link + download handling — off-box links open in the system browser (never white-screen
-    the app), and downloads route to a native Save dialog.
+  * external-link + download handling — off-box web links open in the system browser (never
+    white-screen the app), a link of any other scheme is refused, and downloads route to a native
+    Save dialog.
 
 Security posture is identical to ``desktop.py``: binds 127.0.0.1 on an ephemeral port (no LAN
 listener), the web auth gate is untouched, and a single-use bootstrap token establishes the session
@@ -44,6 +45,8 @@ from src.security.desktop_bootstrap import DesktopBootstrap
 log = logging.getLogger(__name__)
 
 _LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
+#: The schemes of a link the system is asked to open: a web page, in the browser.
+_WEB_SCHEMES = ("http", "https")
 
 # Chromium flags that trim background/telemetry services and cap the render-process count without
 # touching rendering fidelity or the security model. Set BEFORE QtWebEngine initializes; an operator
@@ -100,6 +103,44 @@ def start_signal_pump(timer_class) -> Callable[[], None]:
     timer.timeout.connect(lambda: None)  # doing nothing in Python is the whole point
     timer.start(_SIGNAL_PUMP_MS)
     return timer.stop
+
+
+def opens_outside(scheme: str, host: str) -> bool:
+    """Whether a link the window does not keep is handed to the system to open.
+
+    Only a web address is. The system opens a ``file:`` or ``smb:`` link to another host by
+    reaching the share, and a link with another program's scheme by starting that program.
+    """
+    return scheme.lower() in _WEB_SCHEMES and bool(host)
+
+
+def shell_page_class(page_class, open_url: Callable[[Any], Any]):
+    """The window's page, from Qt's ``QWebEnginePage`` class and the call that opens a link.
+
+    A link on this machine stays with the window. A link to another host, and the first address
+    of a new window, are handed out when :func:`opens_outside` says so and refused otherwise.
+    """
+
+    def hand_out(qurl) -> None:
+        if opens_outside(qurl.scheme(), qurl.host()):
+            open_url(qurl)
+        else:
+            log.warning("A link to %s was not opened.", qurl.scheme())
+
+    class ShellPage(page_class):
+        def acceptNavigationRequest(self, qurl, nav_type, is_main_frame):  # noqa: N802 (Qt override)
+            if is_main_frame and qurl.host() not in _LOCAL_HOSTS:
+                hand_out(qurl)
+                return False
+            return super().acceptNavigationRequest(qurl, nav_type, is_main_frame)
+
+        def createWindow(self, _wtype):  # noqa: N802 (Qt override)
+            # A link asked for a new window: its first address goes out, and the page is dropped.
+            tmp = page_class(self)
+            tmp.urlChanged.connect(lambda u, p=tmp: (hand_out(u), p.deleteLater()))
+            return tmp
+
+    return ShellPage
 
 
 def launch_desktop_qt(
@@ -171,21 +212,9 @@ def launch_desktop_qt(
         # URL). No credentials ever ride in the address, so fetch()/WebSocket work in the window.
         url = f"http://127.0.0.1:{port}/desktop-auth?token={quote(token, safe='')}"
 
-        # External-link + new-window interception: keep the app itself always on the loopback origin;
-        # any off-box link (GitHub, Sponsors, docs) opens in the system browser instead of navigating — or
-        # white-screening — the app. `createWindow` (target=_blank) routes out the same way.
-        class _ShellPage(QWebEnginePage):
-            def acceptNavigationRequest(self, qurl, nav_type, is_main_frame):  # noqa: N802 (Qt override)
-                if is_main_frame and qurl.host() not in _LOCAL_HOSTS:
-                    QDesktopServices.openUrl(qurl)
-                    return False
-                return super().acceptNavigationRequest(qurl, nav_type, is_main_frame)
-
-            def createWindow(self, _wtype):  # noqa: N802 (Qt override)
-                # A link asked for a new window; open its first navigation externally, then discard.
-                tmp = QWebEnginePage(self)
-                tmp.urlChanged.connect(lambda u, p=tmp: (QDesktopServices.openUrl(u), p.deleteLater()))
-                return tmp
+        # Keep the app itself on the loopback origin: an off-box web link (GitHub, Sponsors, docs)
+        # opens in the system browser instead of navigating, or white-screening, the app.
+        _ShellPage = shell_page_class(QWebEnginePage, QDesktopServices.openUrl)
 
         # Set the high-DPI + AA_ShareOpenGLContexts attributes BEFORE the QApplication exists (Qt reads them
         # at construction). Needed for QtWebEngine on Linux/Mesa + ARM GPUs; no-ops if the launcher already
