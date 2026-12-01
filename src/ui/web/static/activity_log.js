@@ -243,8 +243,7 @@
     log_cleared_in_part: d => "The log was cleared only in part: " +
       (count(d.records_removed) === null ? "records" : many(d.records_removed, "record")) +
       " went before the system kept a file.",
-    arm_step: d => (board => d.step === "disarm" && d.said === "safe" ? "Disarmed " + board + "." :
-      (d.step === "request" ? "Asked " + board + " for an arm code." :
+    arm_step: d => (board => (d.step === "request" ? "Asked " + board + " for an arm code." :
       d.step === "confirm" ? "Sent an arm code to " + board + "." :
       d.step === "status" ? "Asked " + board + " whether it is armed." :
       d.step === "disarm" ? "Sent disarm to " + board + "." :
