@@ -620,6 +620,13 @@ def create_app(
         gated=lambda port: _gated(port), max_line=_MAX_COMMAND_LEN,
         firmware_of=lambda port: _firmware_of(port))
 
+    # What the board an LxveNode relays runs, as a person says it.
+    from src.ui.web import relay_api
+    relay_api.register(
+        app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth,
+        requires_csrf=requires_csrf, body=lambda: _json_body(),
+        known_port=lambda port: _known_port(port))
+
     # One intent to every capable board, each sent its own firmware's lines.
     from src.ui.web import broadcast_api
     broadcast_api.register(

@@ -98,13 +98,15 @@ def test_the_same_board_after_a_boot_rom_line_gives_a_sure_gate(boards, rom):
     assert board.gate() == (True, True, ())
 
 
-@pytest.mark.parametrize("firmware, lines", [("marauder", ()), ("lxvenode", (NODE, PORTAL_UP))],
-                         ids=["marauder", "a relay of an lxveos board that started its portal"])
-def test_a_port_with_no_table_gives_a_sure_gate(boards, firmware, lines):
-    board = boards(firmware=firmware).open()
+@pytest.mark.parametrize("firmware, record, lines", [
+    ("marauder", {}, ()),
+    # The far board is read as LxveOS because a person named it, not by the node line.
+    ("lxvenode", {"relayed_firmware": "lxveos"}, (NODE, PORTAL_UP))],
+    ids=["marauder", "a relay of an lxveos board that started its portal"])
+def test_a_port_with_no_table_gives_a_sure_gate(boards, firmware, record, lines):
+    board = boards(firmware=firmware, **record).open()
     board.prints(*lines)
-    # A node line names the far board's firmware only to show it: the start is plain text here.
-    assert board.dm.get_device("COM7").seen_running == ()
+    assert board.dm.get_device("COM7").seen_running == (PORTAL,) * bool(lines)
 
     board.prints(PROMPT)
 

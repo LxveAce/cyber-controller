@@ -35,6 +35,9 @@ from src.core.target_ingest import TargetIngestor
 
 log = logging.getLogger(__name__)
 
+NOT_A_RELAY = "{port} is not an LxveNode, so it relays nothing."
+NOT_A_FIRMWARE = "{name} is not a firmware the app knows."
+
 
 class CrossCommHub:
     """The device-node spine: one owner for the whole cross-comm layer.
@@ -249,6 +252,10 @@ class CrossCommHub:
                 return
             if self.ingestor.reconcile(conn, get_protocol(canonical or fw), is_current=is_current) is None:
                 return
+            if canonical == "lxvenode":
+                # The far board's parser is the one a person chose, and plain text until then.
+                self.ingestor.parser_for(port).set_target_protocol(
+                    dev.relayed_firmware or "generic")
         except Exception:
             log.exception("cross-comm: ingestor auto-attach failed for %s", port)
             return
@@ -421,6 +428,25 @@ class CrossCommHub:
             return  # a backend only matters for a live connection
         # Same-protocol notifications preserve the parser and its scan ordinals.
         self._attach_ingestor(port, conn)
+
+    def set_relayed_firmware(self, port: str, name: str) -> str:
+        """Take *name* as the firmware of the board the LxveNode on *port* relays, as a person
+        chose it, and read that board's lines with its parser from now on. An empty name reads
+        them as plain text again. Gives the name as the app keeps it. ``ValueError`` with words
+        for a person when *port* is not an LxveNode or *name* is no firmware the app knows."""
+        from src.protocols import resolve_protocol_name
+
+        dev = self.dm.get_device(port)
+        if dev is None or resolve_protocol_name(dev.firmware) != "lxvenode":
+            raise ValueError(NOT_A_RELAY.format(port=port))
+        known = resolve_protocol_name(name) if name else ""
+        if known is None:
+            raise ValueError(NOT_A_FIRMWARE.format(name=name))
+        dev.relayed_firmware = known
+        conn = self.dm.get_connection(port)
+        if conn is not None:
+            self._attach_ingestor(port, conn)
+        return known
 
     def mesh_backend(self, port: str):
         """The :class:`MeshtasticBackend` for a connected stream device on *port*, or ``None``. The UI's

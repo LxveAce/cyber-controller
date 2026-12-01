@@ -349,6 +349,7 @@ DEVICE_NOT_HANDED = {
     "description": "the name the app gives a device with no other, handed as its name",
     "firmware": "the name of a firmware the app knows",
     "firmware_forced": "yes or no",
+    "relayed_firmware": "the name of a firmware the app knows, or nothing",
     "protocol": "one of the app's protocols",
     "connected": "yes or no",
     "board_type": "one of the app's kinds of board",
