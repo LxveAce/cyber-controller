@@ -195,7 +195,10 @@ def test_a_ghostesp_board_known_as_such_keeps_it_undoubted(monkeypatch):
 
 
 def test_a_board_known_as_marauder_keeps_it_whatever_a_name_writes(monkeypatch):
-    for claim, _, _ in CLAIMS:
+    # A line of a firmware with no command line is said, and Marauder is kept.
+    for claim, _, whole in CLAIMS:
         result, device, _ = identify(monkeypatch, *answer(b"\n" + claim.encode() + b"\n", "first"),
                                      device=Device(port=PORT, firmware="marauder"))
-        assert (result.firmware, result.not_sure, device.firmware) == ("marauder", "", "marauder")
+        said = "no-cli" if whole and driver_type_for(whole) != "text-cli" else ""
+        assert (result.firmware, result.not_sure, device.firmware) == ("marauder", said, "marauder")
+        assert result.note.endswith(" The app kept ESP32 Marauder.") == bool(said)
