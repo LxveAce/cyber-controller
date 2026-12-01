@@ -33,6 +33,8 @@ def escaped(value: object) -> str:
 
     The line must start with the app's own tag, such as a coloured ``<span>``: that is what makes
     Qt read it as HTML. A line end becomes a space, so the piece never starts a line of its own.
+    The piece stands only as the content of an element: inside a tag or an attribute, or in a
+    ``<style>`` sheet, escaping does not stop a link, a tag or a style that loads a file.
     """
     return _LINE_END.sub(" ", html.escape(str(value)))
 
