@@ -281,6 +281,40 @@ def test_a_line_whose_file_would_leave_the_captures_folder_is_not_staged(
     assert list(tmp_path.rglob("*.hc22000")) == []
 
 
+def test_a_link_named_as_the_staged_file_that_leads_out_of_the_captures_folder_is_not_followed(
+        qapp, monkeypatch, tmp_path):
+    _winapi = pytest.importorskip("_winapi")
+    if not hasattr(_winapi, "CreateJunction"):
+        pytest.skip("no junctions on this system")
+    outside, caps = tmp_path / "outside", tmp_path / "caps"
+    outside.mkdir()
+    caps.mkdir()
+    _winapi.CreateJunction(str(outside), str(caps / "cc_inline_pmkid_aabbccddeeff.hc22000"))
+
+    loaded, told = _stage(monkeypatch, tmp_path, bssid="aa:bb:cc:dd:ee:ff", capture_type="pmkid")
+
+    assert loaded == ""
+    assert told == [("Inline hashline", "This capture's line was not staged: its file would not be "
+                     f"in the captures folder ({caps}). Nothing was written.")]
+    assert list(outside.iterdir()) == []
+
+
+def test_a_captures_folder_named_through_a_dot_dot_still_takes_the_staged_line(
+        qapp, monkeypatch, tmp_path):
+    told = []
+    monkeypatch.setenv("CC_CAPTURES_DIR", str(tmp_path / "elsewhere" / ".." / "caps"))
+    monkeypatch.setattr(QMessageBox, "information", lambda _parent, *said: told.append(said))
+    hub = _hub_with_store()
+    hub.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:ff", capture_type="pmkid",
+                                   hc22000_line=LINE))
+    tab = CrackLabTab(hub)
+    tab._on_capture_activated(0, 0)
+
+    assert told == []
+    assert [str(p) for p in tmp_path.rglob("*.hc22000")] == [
+        str(tmp_path / "caps" / "cc_inline_pmkid_aabbccddeeff.hc22000")]
+
+
 def test_run_on_already_cracked_capture_surfaces_key_without_re_running(qapp, monkeypatch):
     # Now that cracked captures persist, hitting Run on a solved one must surface the STORED key —
     # not re-run the dictionary (which, with a different wordlist, could falsely report "not in
