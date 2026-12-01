@@ -478,6 +478,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - After a line of the activity log that is not a record, the next record no longer says that the log went on in a new file.
 - Looking at the activity log no longer reads all of its files each time to count the records this version cannot read, and the app's own log says that count once while it stands.
 - The activity log keeps its last record after a power cut that left NUL bytes at the end of its file. Opening the log used to take the record off with them. A line of the log nested too deep to be read no longer stops the log: it is kept as a line that is not a record, and the records after it are written, where they used to be lost and the log could go on in memory only. A torn last line is mended only while the log's lock is held, so a record another copy of the app writes meanwhile is not lost, and the record of a clear stopped part way no longer runs on to a torn line.
+- A download that slows to almost nothing ends by itself. When less than 16 KB has come in the last minute and the file is not whole, the download stops, nothing is kept, and the words say the file stopped coming. Before, a host that sent a few bytes in each wait could keep a download going for ever.
+- Two manual installs of Rayhunter at once no longer write over each other's config and init script. Each install uses files of its own and removes them when it ends, also when it fails. The config is now pushed with unix line ends, as the init script already was.
+- A save of the settings that fails no longer leaves `settings.json.tmp` in the folder. The error is raised as before and the saved settings stay as they were.
 
 ## [2.0.1] — 2026-09-04
 
