@@ -886,6 +886,45 @@ def test_an_echo_nobody_wrote_with_no_number_in_it_is_plain_output():
     assert [event.event_type for event in events] == ["info"] * 5
 
 
+TOO_LONG = "9" * 5000      # more digits than int() takes from a text
+
+
+def test_more_than_five_digits_inside_an_answer_name_no_number_and_the_answer_stays_unsure():
+    # The names here that hold more than five digits are longer than a network name may be.
+    for digits, unsure in ((TOO_LONG, {"index": 3}), ("000005", {"index": 3}),
+                           ("00005", {"index": 3, "also": 5})):
+        parser = scanning()
+        parser.note_command("info -a 3")
+
+        events = parse(parser, read("#info -a 3\r\n",
+                                    info_answer(f"\n#info -a {digits}\nESSID:", A)))
+
+        assert answers(events) == [] and doubted(events) == [unsure], digits[:6]
+
+
+def test_an_echo_nobody_wrote_with_more_than_five_digits_names_no_number():
+    parser = scanning()
+    lines = [f"#info -a {TOO_LONG}", "#info -a 000005", "#info -a 00005"]
+
+    events = parse(parser, lines)
+
+    assert [(event.event_type, event.data) for event in events] == [
+        ("info", {"message": lines[0]}), ("info", {"message": lines[1]}),
+        ("ap_info_not_sure", {"index": 5})]
+
+
+def test_the_ingestor_hands_on_the_doubt_an_echo_with_too_many_digits_leaves():
+    ingest, conn, _pool, _captures = wire()
+    seen = []
+    ingest.add_event_observer(lambda event, _port: seen.append((event.event_type, event.data)))
+    scanall(ingest, conn)
+    host_sends(ingest, PORT, "info -a 3")
+
+    conn.feed(*read("#info -a 3\r\n", info_answer(f"\n#info -a {TOO_LONG}\nESSID:", A)))
+
+    assert [data for kind, data in seen if kind == "ap_info_not_sure"] == [{"index": 3}]
+
+
 def test_an_echo_comes_within_64_lines_of_the_write_or_is_none_of_it():
     for between, taken in ((63, True), (64, False)):
         parser = scanning()

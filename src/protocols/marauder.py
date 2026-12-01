@@ -140,7 +140,10 @@ _INFO_ANSWER = tuple(re.compile(line) for line in (
 # command at every single space, keeps the empty word between two, and reads the word after -a as
 # a number that is 0 for whatever it cannot read (CommandLine.cpp:90-128, 1768-1774). It keeps 16
 # bits of that number (RunAPInfo, WiFiScan.cpp:4871), so a greater one is another network's.
-_RE_INFO_ASKED = re.compile(r"info -a ([0-9]{1,5})")
+# A longer run of digits is never read as a number: int() refuses one of thousands.
+_INFO_NUMBER = r"[0-9]{1,5}"
+_RE_INFO_ASKED = re.compile(rf"info -a ({_INFO_NUMBER})")
+_RE_INFO_NUMBER = re.compile(_INFO_NUMBER)
 _MAX_INFO_NUMBER = 65535
 _MAX_NAME = 32       # a network name is at most 32 octets
 _SENT_KEPT = 8       # commands remembered while their echo is awaited
@@ -158,12 +161,12 @@ def _is_info_a(words: list[str]) -> bool:
 
 
 def _info_number(words: list[str]) -> int | None:
-    """The n of an `info -a <n>` command, or None. The board takes the word after the first
-    ``-a`` (CommandLine.cpp:1768-1774)."""
+    """The n of an `info -a <n>` command, or None when the word is not one to five ASCII digits.
+    The board takes the word after the first ``-a`` (CommandLine.cpp:1768-1774)."""
     if not _is_info_a(words):
         return None
     number = words[words.index("-a") + 1:][:1]
-    return int(number[0]) if number and number[0].isascii() and number[0].isdigit() else None
+    return int(number[0]) if number and _RE_INFO_NUMBER.fullmatch(number[0]) else None
 
 
 class MarauderProtocol(BaseProtocol):
