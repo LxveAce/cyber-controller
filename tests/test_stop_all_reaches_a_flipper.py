@@ -18,24 +18,26 @@ from src.core import broadcast
 from src.core.action_resolver import send_held
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import GateWatch
-from src.core.device_manager import CTRL_C, DeviceManager
+from src.core.device_manager import CTRL_C, DeviceManager, SendRefused
 from src.core.wardrive import scan_commands_for
 from src.core.wardrive_multi import MultiWardriveController
 from src.models.device import BoardType, Device
 from src.protocols import flipper
 from tests.ports import PERSON, identified
 from tests.support.sim_gate import PROMPT
-from tests.test_broadcast import _Bus, bench, plugged, released  # noqa: F401
+from tests.test_broadcast import Released, _Bus, bench, plugged, released  # noqa: F401
 from tests.test_ctrl_c_press import Port, managed, real_connection
 from tests.test_identify_flipper import Noting, plug_noting
 from tests.test_target_action_run import Board
 from tests.test_web_broadcast_intents import (  # noqa: F401
     intents,
     marauder_and_flipper,
+    page,
     records,
     send,
     ws,
 )
+from tests.test_web_send_gate import HDR
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 
 PRESSES = b"\x03\x03\x03"
@@ -334,6 +336,72 @@ def test_a_flipper_whose_write_is_refused_is_written_nothing_and_told_why(bench)
         ("failed", "COM4 is waiting at its Dead Man's Switch prompt. Nothing was sent. "
                    "Unlock the board first.", 0)]
     assert board.wire == []
+
+
+def gated_after_the_plan(ws, flipper_board):  # noqa: F811
+    """The Flipper drops to its Dead Man's Switch prompt once its STOP ALL is planned."""
+    dispatch = ws.hub.broadcast.dispatch
+
+    def gated(plan, confirmed=False, *, origin):
+        flipper_board.emit(PROMPT)
+        return dispatch(plan, confirmed, origin=origin)
+    ws.hub.broadcast.dispatch = gated
+    return ("COM8 is waiting at its Dead Man's Switch prompt. Nothing was sent. "
+            "Unlock the board first.")
+
+
+def write_refused(ws, flipper_board):  # noqa: F811
+    """The Flipper's write is refused before a byte goes."""
+    def refused(payload):
+        raise SendRefused("The connection on COM8 was closed. Nothing was sent.")
+    flipper_board.write_bytes = refused
+    return "The connection on COM8 was closed. Nothing was sent."
+
+
+@pytest.mark.parametrize("refuse", [gated_after_the_plan, write_refused],
+                         ids=["at its prompt after the plan", "its write refused"])
+def test_stop_all_refused_to_a_flipper_is_said_not_to_have_gone(ws, refuse):  # noqa: F811
+    marauder, flipper_board = marauder_and_flipper(ws)
+    marked_a_flipper(ws)
+    refusal = refuse(ws, flipper_board)
+
+    answer = send(ws, "stop_all")
+
+    assert answer.status_code == 200
+    said = answer.get_json()
+    assert (said["sent"], said["failed"], said["unknown"]) == (1, 1, 0)
+    [result] = [result for result in said["results"] if result["port"] == "COM8"]
+    assert result == {"port": "COM8", "firmware": "flipper", "lines": [SHOWN],
+                      "status": "failed", "written": 0, "of": 1, "detail": refusal}
+    assert "Ctrl+C went" not in json.dumps(said)
+    assert [record["port"] for record in records(ws)] == ["COM7"]
+    assert (marauder.wire, flipper_board.wire) == (["stopscan\n"], [])
+
+
+def test_stop_all_from_the_workspace_waits_for_a_run_that_holds_a_flipper(
+        ws, monkeypatch):  # noqa: F811
+    marauder, flipper_board = marauder_and_flipper(ws)
+    marked_a_flipper(ws)
+    ws.dm._released = watched = Released(ws.dm._lock)
+    # The limit is handed in, and it is never reached here: the stop waits for the run.
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 3600.0)
+    answers: list = []
+    stopping = threading.Thread(target=lambda: answers.append(page(ws).post(
+        "/api/broadcast/intent", json={"verb": "stop_all"}, headers=HDR)))
+
+    with ws.dm.hold("COM8", ws.dm.bind("COM8")):
+        stopping.start()
+        assert watched.waiting.wait(60)
+        held_wire = list(flipper_board.wire)
+    stopping.join(60)
+
+    assert held_wire == []
+    [answer] = answers
+    assert [(result["port"], result["status"], result["detail"])
+            for result in answer.get_json()["results"]] == [
+        ("COM7", "sent", ""), ("COM8", "sent", sent_words("COM8"))]
+    assert watched.asked == [3600.0]
+    assert (marauder.wire, flipper_board.wire) == (["stopscan\n"], [PRESSES])
 
 
 def test_a_line_that_falls_as_the_presses_go_is_not_said_to_be_low(bench):  # noqa: F811
