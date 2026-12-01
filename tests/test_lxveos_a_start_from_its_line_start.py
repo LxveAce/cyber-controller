@@ -191,3 +191,14 @@ def test_the_stops_are_read_whole_as_before():
         dev = _board_after(ARMED, KEYBOARD_UP, PORTAL_UP.format("x"), Asked("badble stop"),
                            Asked("evilportal stop"), line + " now")
         assert dev.seen_running == (KEYBOARD, PORTAL), line
+
+
+@pytest.mark.parametrize("line, stop, thing", [
+    (PORTAL_STOPPED.format(0), "evilportal stop", PORTAL),
+    (KEYBOARD_STOPPED, "badble stop", KEYBOARD)])
+def test_a_stop_is_read_as_before_with_the_blanks_around_it_taken_off(line, stop, thing):
+    # Only a start is held to the first column.
+    up = KEYBOARD_UP if thing == KEYBOARD else PORTAL_UP.format("x")
+    for given in ("  " + line, line + "  ", "\t" + line + " "):
+        assert LxveOSProtocol().parse_line(given).data["stopped"][0] == thing, repr(given)
+        assert _board_after(ARMED, up, Asked(stop), given).seen_running == (), repr(given)
