@@ -185,6 +185,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - LxveOS: the app is never sure of a connected board whose last word is that it is not armed, waits for its code or cannot transmit, and the words before an attack never say that such a board refuses the command. The board prints what devices nearby send on the same line on which it answers the app, so a device near it can write that word. `/api/safety-state` answers `sure: false` and names the board in `not_known` as `air_can_write`, with what it last said and how to be sure, and the SAFE lamps read NOT SURE. A word that it is armed is believed as before.
 - LxveOS: the words for an attack the app saw start and not stop say which line stops it, `evilportal stop` or `badble stop`, typed in the board's terminal.
 - The activity log says that a disarm was sent and what the board then said. It no longer says that the board was disarmed.
+- `/api/gps` names the board that gave the position it answers (`port`) and says whether the app can be sure of it (`sure`). A board that prints the names of the networks it hears can be made to print a GPS sentence as a name, and the app has no way yet to tell what a board runs, so every answer is marked `"sure": false` and carries `why`: which port the position came from and that a device nearby could have sent it as a name. Each port keeps its own last position, and the newest one that is sure is answered, else the newest one. The pages do not read the mark yet, so the map still follows the position.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -481,6 +482,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A download that slows to almost nothing ends by itself. When less than 16 KB has come in the last minute and the file is not whole, the download stops, nothing is kept, and the words say the file stopped coming. Before, a host that sent a few bytes in each wait could keep a download going for ever.
 - Two manual installs of Rayhunter at once no longer write over each other's config and init script. Each install uses files of its own and removes them when it ends, also when it fails. The config is now pushed with unix line ends, as the init script already was.
 - A save of the settings that fails no longer leaves `settings.json.tmp` in the folder. The error is raised as before and the saved settings stay as they were.
+- A GPS sentence whose checksum is wrong is no position. Before, the app cut a sentence at the star without reading what stood after it, so a line the reader had cut or mixed moved the position all the same. A sentence with no checksum is read as before. A right checksum does not show who sent the line.
 
 ## [2.0.1] — 2026-09-04
 
