@@ -18,16 +18,15 @@ guide for whoever mends a call, and are not what keeps text from outside off a w
 can open. The files are found by following every import and every module named in a string,
 from each module the packaging or the source starts.
 
-The list can only shrink: an entry that matches no call fails too. A method named in
-``WRAPPERS`` passes its text on, so each call of it, and each signal it is connected to, is
-checked as a call of the widget it feeds. A method whose body is one such call of its own
-argument fails until it is named.
+The list can only shrink: an entry that matches no call fails too. A function that hands its
+own parameter to such a call passes its text on, so each call of it, and each signal it is
+connected to, is checked as a call of the widget it feeds, and so on up. Nobody has to name it.
 
 What this cannot see, and is left to whoever reads a change: a value that reaches the call by
 ``getattr``, by a widget built in another file and set there, by a ``setTextFormat`` that runs
-after the text was set, by an ``append`` on a receiver whose type it cannot tell, by a method
-connected to a signal through ``functools.partial`` or a lambda, or by a method that passes
-text on in more than one statement and is not named.
+after the text was set, by an ``append`` on a receiver whose type it cannot tell, by a function
+that passes on a value it made from its parameter, or by a function that passes text on and is
+connected to a signal through ``functools.partial`` or a lambda.
 """
 from __future__ import annotations
 
@@ -42,18 +41,6 @@ import pytest
 from tests.qt_text_known_values import APP_OWN, KINDS, KNOWN
 
 ROOT = Path(__file__).resolve().parents[1]
-
-#: Methods that only pass their text on to a call that reads markup: (file, Class.method) ->
-#: the position of the text among the arguments after ``self``.
-WRAPPERS = {
-    ("src/ui/qt/flash_tab.py", "FlashTab._log"): 0,
-    ("src/ui/qt/software_tab.py", "SoftwareTab._log"): 0,
-    ("src/ui/qt/operate_tab.py", "OperateTab._append_log"): 0,
-    ("src/ui/qt/page_layout.py", "PageLayout.set_status"): 1,
-    ("src/ui/qt/page_layout.py", "PageLayout.toast"): 0,
-    ("src/ui/qt/main_window.py", "CyberControllerWindow.toast"): 0,
-    ("src/ui/qt/broadcast_tab.py", "BroadcastBar._set_status"): 0,
-}
 
 #: Qt classes whose ``setText`` shows text as it is.
 PLAIN_SET_TEXT = {"QLineEdit", "QPushButton", "QToolButton", "QCheckBox", "QRadioButton",
@@ -192,16 +179,37 @@ class _Module:
                 or self.types.get(key.split(".")[-1]))
 
 
+@dataclass(frozen=True)
+class PassedOn:
+    """A function that hands its own parameter to a call that reads markup. A call of it shows
+    what it is handed at that parameter's place, and is checked as a call of the widget."""
+
+    function: str
+    called: str
+    owner: str | None
+    position: int | None
+    parameter: str
+
+
+def _parameters(function, method: bool) -> tuple[list[str], list[str]]:
+    """The positional parameters a caller of *function* hands over, and its keyword-only ones.
+    A method's first one is its object, unless it is a static method."""
+    arguments = function.args
+    positional = [a.arg for a in arguments.posonlyargs + arguments.args]
+    static = any(_name(decorator) == "staticmethod" for decorator in function.decorator_list)
+    return (positional[1:] if method and not static else positional,
+            [a.arg for a in arguments.kwonlyargs])
+
+
 class _Walk(ast.NodeVisitor):
     """Walks one module, with the class and function around each call."""
 
-    def __init__(self, rel: str, tree: ast.Module, wrappers: dict, params: dict,
-                 methods: dict):
-        self.rel, self.module, self.wrappers = rel, _Module(tree), wrappers
-        self.params, self.methods = params, methods
+    def __init__(self, rel: str, tree: ast.Module, passed_on: dict, methods: dict):
+        self.rel, self.module, self.passed_on = rel, _Module(tree), passed_on
+        self.methods = methods
         self.stack: list[ast.AST] = []
         self.shown: list[Shown] = []
-        self.forwarders: list[str] = []
+        self.passing: dict[tuple, PassedOn] = {}
 
     def qualname(self) -> str:
         return ".".join(node.name for node in self.stack) or "<module>"
@@ -213,16 +221,18 @@ class _Walk(ast.NodeVisitor):
 
     visit_ClassDef = visit_FunctionDef = visit_AsyncFunctionDef = _scoped
 
-    def _wrapped(self, receiver: ast.AST, name: str):
-        """The named methods a call of *name* on *receiver* can be, with their text's place.
-        ``self._log`` in a class with a ``_log`` of its own is that one, and not named."""
-        here = next((n.name for n in reversed(self.stack) if isinstance(n, ast.ClassDef)), None)
-        for (_file, method), position in self.wrappers.items():
-            cls, _, short = method.rpartition(".")
-            own = (_name(receiver) == "self" and here not in (None, cls)
-                   and short in self.methods.get(here, ()))
-            if short == name and not own:
-                yield method, position
+    def _class(self) -> str | None:
+        return next((n.name for n in reversed(self.stack) if isinstance(n, ast.ClassDef)), None)
+
+    def _passed_on_by(self, func: ast.AST):
+        """The functions that pass text on which a call of *func* can be. ``self._log`` in a
+        class with a ``_log`` of its own is that one."""
+        name, here = _name(func), self._class()
+        for how in self.passed_on.values():
+            own = (isinstance(func, ast.Attribute) and _name(func.value) == "self"
+                   and here not in (None, how.owner) and name in self.methods.get(here, ()))
+            if how.called == name and not own:
+                yield how
 
     def texts(self, call: ast.Call) -> list[tuple[ast.AST, str]]:
         """The text arguments of *call* that are shown by a call that reads markup."""
@@ -236,45 +246,43 @@ class _Walk(ast.NodeVisitor):
             return [] if text is None or parent else [(text, "QLabel")]
         if kind == "QMessageBox" and len(args) >= 3:
             return [(args[2], "QMessageBox")]
-        if not isinstance(func, ast.Attribute):
-            return []
-        receiver = func.value
-        position = OF_A_CLASS.get((_name(receiver), name))
-        if position is not None:
-            return [(args[position], name)] if len(args) > position else []
-        if name == "setItemData" and len(args) >= 3 and _name(args[2]) == "ToolTipRole":
-            return [(args[1], name)]
-        if name in ANY_RECEIVER and args:
-            return [(args[0], name)]
-        if name in ("setText", "append") and args:
-            kind = self.module.type_of(receiver)
-            if ((_target(receiver) or "") in self.module.plain
-                    or (name == "append" and kind not in RICH_APPEND)
-                    or (name == "setText" and kind in PLAIN_SET_TEXT)):
-                return []
-            return [(args[0], name)]
+        if isinstance(func, ast.Attribute):
+            receiver = func.value
+            position = OF_A_CLASS.get((_name(receiver), name))
+            if position is not None:
+                return [(args[position], name)] if len(args) > position else []
+            if name == "setItemData" and len(args) >= 3 and _name(args[2]) == "ToolTipRole":
+                return [(args[1], name)]
+            if name in ANY_RECEIVER and args:
+                return [(args[0], name)]
+            if name in ("setText", "append") and args:
+                kind = self.module.type_of(receiver)
+                if ((_target(receiver) or "") in self.module.plain
+                        or (name == "append" and kind not in RICH_APPEND)
+                        or (name == "setText" and kind in PLAIN_SET_TEXT)):
+                    return []
+                return [(args[0], name)]
         found = {}
-        for method, position in self._wrapped(receiver, name):
-            names = self.params.get(method, [])
-            texts = (args[position:position + 1] or
-                     [kw.value for kw in call.keywords
-                      if position < len(names) and kw.arg == names[position]])
-            found.update({id(text): (text, method) for text in texts})
+        for how in self._passed_on_by(func):
+            texts = ((args[how.position:how.position + 1] if how.position is not None else [])
+                     or [kw.value for kw in call.keywords if kw.arg == how.parameter])
+            found.update({id(text): (text, how.function) for text in texts})
         return list(found.values())
 
     def visit_Call(self, node: ast.Call) -> None:
         function = self.stack[-1] if self.stack else None
         if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
             function = None
-        params = {a.arg for a in function.args.args[1:]} if function else set()
+        method = len(self.stack) > 1 and isinstance(self.stack[-2], ast.ClassDef)
+        positional, keyword = _parameters(function, method) if function else ([], [])
         for text, call in self.texts(node):
             if _is_text(text):
                 continue
-            forwarded = isinstance(text, ast.Name) and text.id in params
-            if forwarded and (self.rel, self.qualname()) in self.wrappers:
-                continue
-            if forwarded and _only_statement(function) is node:
-                self.forwarders.append(f"{self.rel}:{node.lineno} {self.qualname()}")
+            if isinstance(text, ast.Name) and text.id in positional + keyword:
+                called = self._class() if method and function.name == "__init__" else function.name
+                self.passing[(self.rel, self.qualname(), text.id)] = PassedOn(
+                    self.qualname(), called, self._class() if method else None,
+                    positional.index(text.id) if text.id in positional else None, text.id)
                 continue
             self.shown.append(Shown(self.rel, self.qualname(), ast.unparse(text),
                                     node.lineno, call))
@@ -286,7 +294,7 @@ class _Walk(ast.NodeVisitor):
     def _slot(self, slot: ast.AST) -> None:
         """A method that reads markup connected to a signal: what the signal carries is shown.
         It is a value of its own, written as the method."""
-        if not isinstance(slot, ast.Attribute):
+        if not isinstance(slot, (ast.Attribute, ast.Name)):
             return
         stand_in = ast.Call(func=slot, args=[ast.Name("_")] * 3, keywords=[])
         if any(not _is_text(text) for text, _call in self.texts(stand_in)):
@@ -294,40 +302,32 @@ class _Walk(ast.NodeVisitor):
                                     slot.lineno, "connect"))
 
 
-def _only_statement(function) -> ast.AST | None:
-    """The call that is the whole body of *function*, after its docstring, or None."""
-    if function is None:
-        return None
-    body = function.body
-    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
-        body = body[1:]
-    if len(body) == 1 and isinstance(body[0], (ast.Expr, ast.Return)):
-        return body[0].value
-    return None
-
-
-def sweep(sources: dict[str, str], wrappers: dict = WRAPPERS) -> tuple[list[Shown], list[str]]:
+def sweep(sources: dict[str, str]) -> tuple[list[Shown], dict[tuple, PassedOn]]:
     """Every value in *sources* (path -> source) handed to a call that reads markup and not
-    shown as text, and every method that passes its argument on to one and is not named.
+    shown as text, and every function that passes its own parameter on to one.
 
-    Every module is read, also one that does not import PyQt5: it can still call a named
-    method of a widget it was handed."""
+    A function that hands its own parameter to such a call shows whatever its callers hand it,
+    so its callers are checked in its place, and so on up, until no new function is found.
+    Every module is read, also one that does not import PyQt5: it can still call a method of
+    a widget it was handed."""
     trees = {rel: ast.parse(text) for rel, text in sorted(sources.items())}
-    params, methods = {}, {}
-    for rel, tree in trees.items():
+    methods: dict[str, set[str]] = {}
+    for tree in trees.values():
         for cls in (node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)):
-            for node in cls.body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    methods.setdefault(cls.name, set()).add(node.name)
-                    if (rel, f"{cls.name}.{node.name}") in wrappers:
-                        params[f"{cls.name}.{node.name}"] = [a.arg for a in node.args.args[1:]]
-    shown, forwarders = [], []
-    for rel, tree in trees.items():
-        walk = _Walk(rel, tree, wrappers, params, methods)
-        walk.visit(tree)
-        shown += walk.shown
-        forwarders += walk.forwarders
-    return shown, forwarders
+            methods.setdefault(cls.name, set()).update(
+                node.name for node in cls.body
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+    passed_on: dict[tuple, PassedOn] = {}
+    while True:
+        shown, passing = [], {}
+        for rel, tree in trees.items():
+            walk = _Walk(rel, tree, passed_on, methods)
+            walk.visit(tree)
+            shown += walk.shown
+            passing.update(walk.passing)
+        if passing.keys() <= passed_on.keys():
+            return shown, passing
+        passed_on = passing
 
 
 def _sources() -> dict[str, str]:
@@ -380,14 +380,6 @@ def test_no_entry_of_the_list_is_left_without_its_call(tree):
     shown, _ = tree
 
     assert stale(shown) == [], "These entries match no call any more: take them out."
-
-
-def test_every_method_that_only_passes_text_on_is_named(tree):
-    _, forwarders = tree
-
-    assert forwarders == [], (
-        "A method passes its argument on to a Qt call that reads markup. Name it in WRAPPERS, "
-        "so that its callers are checked:\n" + "\n".join(forwarders))
 
 
 def test_every_entry_says_why_in_words_the_list_knows():
@@ -540,9 +532,9 @@ TAB = "src/ui/qt/some_tab.py"
 HEAD = "from PyQt5.QtWidgets import QLabel, QTextEdit\nfrom src.ui.qt.plain_text import *\n"
 
 
-def _found(body: str, wrappers=None) -> list[str]:
-    shown, forwarders = sweep({TAB: HEAD + body}, {} if wrappers is None else wrappers)
-    return [f"{value.call}({value.text})" for value in shown] + forwarders
+def _found(body: str) -> list[str]:
+    shown, _ = sweep({TAB: HEAD + body})
+    return [f"{value.call}({value.text})" for value in shown]
 
 
 def _in_a_method(*lines: str) -> str:
@@ -596,25 +588,72 @@ def test_the_guard_lets_text_through(lines):
     assert _found(_in_a_method(*lines)) == []
 
 
-def test_a_call_of_a_named_method_is_checked_as_a_call_of_its_widget():
+def test_a_function_that_shows_its_own_parameter_is_checked_at_each_call_of_it():
+    primer = ("from PyQt5.QtWidgets import QLabel\n\n"
+              "def chip(text):\n    label = QLabel(text)\n    label.setObjectName('chip')\n"
+              "    return label\n")
+    launcher = "from src.ui.qt.primer import chip\n\ndef card(dev):\n    return chip(dev.name)\n"
+
+    shown, _ = sweep({"src/ui/qt/primer.py": primer, "src/ui/launcher.py": launcher})
+
+    assert [(v.file, v.function, v.text) for v in shown] == [
+        ("src/ui/launcher.py", "card", "dev.name")]
+
+
+def test_a_call_of_a_method_that_shows_its_own_parameter_is_checked_as_a_call_of_its_widget():
     body = ("class T:\n"
+            "    def __init__(self):\n        self._out = QTextEdit()\n"
             "    def _log(self, msg):\n        self._out.append(msg)\n        print(msg)\n"
-            "    def g(self, name):\n        self._log(name)\n        self._log('words')\n"
+            "    def g(self, w):\n        name = w.name\n"
+            "        self._log(name)\n        self._log('words')\n"
             "    def h(self, sig):\n        sig.connect(self._log)\n"
             "class Other:\n"
             "    def _log(self, msg):\n        print(msg)\n"
-            "    def g(self, name):\n        self._log(name)\n")
-    shown, _ = sweep({TAB: HEAD + body}, {(TAB, "T._log"): 0})
+            "    def g(self, w):\n        self._log(w.name)\n")
+
+    shown, passing = sweep({TAB: HEAD + body})
 
     assert [(v.function, v.call, v.text) for v in shown] == [
         ("T.g", "T._log", "name"), ("T.h", "connect", "self._log")]
+    assert [(how.function, how.position) for how in passing.values()] == [("T._log", 0)]
 
 
-def test_a_method_that_only_passes_its_text_on_has_to_be_named():
-    body = "class T:\n    def say(self, text):\n        self._label.setText(text)\n"
+@pytest.mark.parametrize("call", ["chip(1, w.name)", "chip(1, text=w.name)",
+                                  "primer.chip(1, w.name)"])
+def test_a_function_is_checked_at_its_call_by_place_by_keyword_and_through_its_module(call):
+    body = f"def chip(size, text):\n    return QLabel(text)\ndef f(w):\n    return {call}\n"
+    shown, passing = sweep({TAB: HEAD + body})
 
-    assert _found(body) == [f"{TAB}:5 T.say"]
-    assert _found(body, {(TAB, "T.say"): 0}) == []
+    assert [(v.function, v.text) for v in shown] == [("f", "w.name")]
+    assert [(how.called, how.position, how.parameter) for how in passing.values()] == [
+        ("chip", 1, "text")]
+
+
+def test_a_class_that_shows_a_parameter_of_its_own_is_checked_where_it_is_made():
+    body = ("class Tile:\n    def __init__(self, value, label):\n"
+            "        self._v = QLabel(value)\n        self._l = QLabel(label)\n"
+            "def f(w):\n    return Tile(w.count, 'Devices')\n")
+
+    assert _found(body) == ["Tile.__init__(w.count)"]
+
+
+def test_a_function_that_hands_its_parameter_to_one_that_shows_it_is_checked_at_its_calls():
+    body = ("class P:\n    def toast(self, text):\n        self._l = QLabel(text)\n"
+            "class W:\n    def toast(self, msg):\n        self._page.toast(msg)\n"
+            "    def f(self, w):\n        self.toast(w.name)\n")
+
+    assert _found(body) == ["W.toast(w.name)"]
+
+
+def test_a_static_method_that_shows_its_first_parameter_is_checked_at_its_calls():
+    body = ("class H:\n    @staticmethod\n    def _heading(text):\n        return QLabel(text)\n"
+            "    def f(self, w):\n        return self._heading(w.name)\n")
+
+    assert _found(body) == ["H._heading(w.name)"]
+
+
+def test_a_function_that_passes_its_text_on_and_is_never_called_shows_nothing():
+    assert _found("def say(text):\n    return QLabel(text)\n") == []
 
 
 def test_a_new_value_in_a_tab_is_not_let_through_by_the_list():

@@ -26,21 +26,16 @@ AIR, BOARD, ERROR, FILE, REPLY, TYPED, TOOL = (KINDS[kind] for kind in KINDS)
 KNOWN = [
     # src/ui/qt/biscuit.py
     ('src/ui/qt/biscuit.py', 'OperationCard.__init__', "icon or '•'", APP_OWN),
-    ('src/ui/qt/biscuit.py', 'OperationCard.__init__', 'title', APP_OWN),
-    ('src/ui/qt/biscuit.py', 'OperationCard.__init__', 'description', APP_OWN),
-    ('src/ui/qt/biscuit.py', 'StatTile.__init__', 'value', APP_OWN),
-    ('src/ui/qt/biscuit.py', 'StatTile.__init__', 'label', APP_OWN),
     ('src/ui/qt/biscuit.py', 'StatTile.set_value', 'str(value)', APP_OWN),
     ('src/ui/qt/biscuit.py', 'HelpSheet.__init__', "spec.get('title', 'Help')", APP_OWN),
     ('src/ui/qt/biscuit.py', 'HelpSheet.__init__', "spec['summary']", APP_OWN),
     ('src/ui/qt/biscuit.py', 'HelpSheet.__init__', "f'{i}.  {tip}'", APP_OWN),
-    ('src/ui/qt/biscuit.py', 'HelpSheet._heading', 'text', APP_OWN),
     ('src/ui/qt/biscuit.py', 'HelpSheet._section', "f'{icon}  {name}'", APP_OWN),
     ('src/ui/qt/biscuit.py', 'HelpSheet._section', 'desc', APP_OWN),
-    ('src/ui/qt/biscuit.py', 'OperationDetail.__init__', 'title', APP_OWN),
     ('src/ui/qt/biscuit.py', 'OperationDetail.set_running',
      "status or ('Running' if running else 'Ready')", APP_OWN),
-    ('src/ui/qt/biscuit.py', 'OperationDetail.set_ready', 'reason', APP_OWN),
+    ('src/ui/qt/biscuit.py', 'StatGrid.__init__', 'label', APP_OWN),
+    ('src/ui/qt/biscuit.py', 'HelpSheet.__init__', 'heading', APP_OWN),
     # src/ui/qt/ble_analyzer_tab.py
     ('src/ui/qt/ble_analyzer_tab.py', 'BleAnalyzerTab._refresh',
      'f"{s[\'fresh\']} present · {s[\'total\']} seen · {s[\'trackers\']} tracker(s) · {s[\'named\''
@@ -57,8 +52,6 @@ KNOWN = [
      ' arming needs the shielded-enclosure confirmation below.</b> Web UI: <code>http://192.168.1.'
      '1</code> (Wi-Fi <code>BlueJ-V2_by_@emensta</code> / <code>NoConn1337</code>, 5&nbsp;GHz)."',
      APP_OWN),
-    ('src/ui/qt/blue_jammer_panel.py', 'BlueJammerPanel._bj_enqueue', 'pending_text', APP_OWN),
-    ('src/ui/qt/blue_jammer_panel.py', 'BlueJammerPanel._bj_on_result', 'text', APP_OWN),
     ('src/ui/qt/blue_jammer_panel.py', 'BlueJammerPanel._bj_set_mode',
      "f'Arm BlueJammer in {mode.value} mode?\\n\\nOperating an RF jammer is illegal outside an aut"
      'horized, RF-shielded enclosure (47 U.S.C. §333), on hardware you own. STOP is always availab'
@@ -69,9 +62,12 @@ KNOWN = [
      'self._bj_map_summary()', APP_OWN),
     ('src/ui/qt/blue_jammer_panel.py', 'BlueJammerPanel._bj_load_map_from_settings',
      'self._bj_map_summary()', APP_OWN),
+    ('src/ui/qt/blue_jammer_panel.py', 'BlueJammerPanel._bj_ensure_queue', 'self._bj_on_result',
+     ERROR),
+    ('src/ui/qt/blue_jammer_panel.py', 'BlueJammerPanel._bj_set_mode', "f'Arming {mode.value}…'",
+     APP_OWN),
     # src/ui/qt/broadcast_tab.py
     ('src/ui/qt/broadcast_tab.py', 'BroadcastBar.__init__', 'self._set_status', ERROR),
-    ('src/ui/qt/broadcast_tab.py', 'BroadcastBar._section_label', 'text', APP_OWN),
     ('src/ui/qt/broadcast_tab.py', 'BroadcastBar._refresh_enabled',
      "'No connected device can do this.' if n == 0 else f'{n} device(s) will run this.'", APP_OWN),
     ('src/ui/qt/broadcast_tab.py', 'BroadcastBar._launch',
@@ -118,7 +114,6 @@ KNOWN = [
     ('src/ui/qt/crack_lab_tab.py', 'CrackLabTab._on_done',
      'f"no key recovered — {result.detail or \'not in wordlist\'}"', TOOL),
     # src/ui/qt/cross_comm_tab.py
-    ('src/ui/qt/cross_comm_tab.py', '_make_card', 'title', APP_OWN),
     ('src/ui/qt/cross_comm_tab.py', 'CrossCommTab._append_event',
      'f"<span style=\'color:#8b949e\'>[{topic}]</span> {summary}"', AIR),
     ('src/ui/qt/cross_comm_tab.py', 'CrossCommTab._refresh_pool',
@@ -132,7 +127,6 @@ KNOWN = [
     ('src/ui/qt/detachable_tabs.py', 'PopoutWindow.__init__', "f'❐  {tab_text}'", APP_OWN),
     # src/ui/qt/device_dashboard.py
     ('src/ui/qt/device_dashboard.py', 'DeviceDashboard._card', 'title.upper()', APP_OWN),
-    ('src/ui/qt/device_dashboard.py', 'DeviceDashboard._card', 'meta', APP_OWN),
     ('src/ui/qt/device_dashboard.py', 'DeviceDashboard._render_cross_comm',
      "f'{total} target' + ('' if total == 1 else 's') + extra", APP_OWN),
     ('src/ui/qt/device_dashboard.py', 'DeviceDashboard._render_selected_device', 'health', BOARD),
@@ -171,8 +165,6 @@ KNOWN = [
     ('src/ui/qt/device_tab.py', 'DeviceTab._update_telemetry', 'line', BOARD),
     ('src/ui/qt/device_tab.py', 'DeviceTab._bj_on_event',
      "f'[BlueJammer {kind}: {mode.value} via {transport}]'", APP_OWN),
-    ('src/ui/qt/device_tab.py', 'DeviceTab._bj_enqueue', 'pending_text', APP_OWN),
-    ('src/ui/qt/device_tab.py', 'DeviceTab._bj_on_result', 'text', APP_OWN),
     ('src/ui/qt/device_tab.py', 'DeviceTab._bj_set_mode',
      "f'Arm BlueJammer in {mode.value} mode?\\n\\nOperating an RF jammer is illegal outside an aut"
      'horized, RF-shielded enclosure (47 U.S.C. §333), on hardware you own. STOP is always availab'
@@ -191,9 +183,13 @@ KNOWN = [
     ('src/ui/qt/device_tab.py', 'DeviceTab._on_send', "f'> {cmd}'", TYPED),
     ('src/ui/qt/device_tab.py', 'DeviceTab._on_send', "f'[Send error: {exc}]'", ERROR),
     ('src/ui/qt/device_tab.py', 'DeviceTab._on_line_received', 'html.escape(line)', BOARD),
+    ('src/ui/qt/device_tab.py', 'DeviceTab._bj_ensure_queue', 'self._bj_on_result', ERROR),
+    ('src/ui/qt/device_tab.py', 'DeviceTab._bj_set_mode', "f'Arming {mode.value}…'", APP_OWN),
+    # src/ui/qt/domain_grid.py
+    ('src/ui/qt/domain_grid.py', 'DomainGrid.__init__', 'title', APP_OWN),
+    ('src/ui/qt/domain_grid.py', 'DomainGrid.__init__', 'roadmap or desc', APP_OWN),
     # src/ui/qt/flash_tab.py
     ('src/ui/qt/flash_tab.py', '_make_card', 'title.upper()', APP_OWN),
-    ('src/ui/qt/flash_tab.py', '_make_card', 'meta', APP_OWN),
     ('src/ui/qt/flash_tab.py', 'FlashTab._refresh_profiles', 'tip', APP_OWN),
     ('src/ui/qt/flash_tab.py', 'FlashTab._recolor_profiles',
      "f'Detected: {chip}' if chip else 'Detected: —'", BOARD),
@@ -257,8 +253,10 @@ KNOWN = [
      "t {profile.baud} baud...'", BOARD),
     ('src/ui/qt/flash_tab.py', 'FlashTab._on_batch_item_done',
      'f"Batch [{self._batch_idx + 1}]: {(\'succeeded\' if success else \'FAILED\')}."', APP_OWN),
-    ('src/ui/qt/flash_tab.py', 'FlashTab._on_progress', 'msg', TOOL),
     ('src/ui/qt/flash_tab.py', 'FlashTab._on_flash_done', 'self._pending_flash_hint', APP_OWN),
+    ('src/ui/qt/flash_tab.py', 'FlashTab._on_flash', 'self._on_progress', TOOL),
+    ('src/ui/qt/flash_tab.py', 'FlashTab._run_op', 'self._on_progress', TOOL),
+    ('src/ui/qt/flash_tab.py', 'FlashTab._flash_next_in_batch', 'self._on_progress', TOOL),
     # src/ui/qt/flock_heatmap_tab.py
     ('src/ui/qt/flock_heatmap_tab.py', 'FlockHeatmapTab.__init__',
      'self._tile_cache.provider.attribution', APP_OWN),
@@ -309,11 +307,10 @@ KNOWN = [
      "f'Physical key {kid} created on {drive}. Applies on next launch.'", BOARD),
     ('src/ui/qt/gate_setup_dialog.py', 'GateSetupDialog._make_recovery_code',
      "f'No recovery code was made. {refused}'", APP_OWN),
-    ('src/ui/qt/gate_setup_dialog.py', 'GateSetupDialog._written_down', 'code', APP_OWN),
     ('src/ui/qt/gate_setup_dialog.py', 'GateSetupDialog._clear',
      "f'The access gate was NOT removed. {refused}'", APP_OWN),
+    ('src/ui/qt/gate_setup_dialog.py', 'GateSetupDialog._make_recovery_code', 'code', APP_OWN),
     # src/ui/qt/health_tab.py
-    ('src/ui/qt/health_tab.py', '_make_card', 'title', APP_OWN),
     ('src/ui/qt/health_tab.py', 'HealthTab._build_ui',
      "'Processor utilization.\\n' + _usage_legend", APP_OWN),
     ('src/ui/qt/health_tab.py', 'HealthTab._build_ui',
@@ -326,13 +323,9 @@ KNOWN = [
     ('src/ui/qt/health_tab.py', 'HealthTab._update_system', "f'{batt:.0f}%'", APP_OWN),
     # src/ui/qt/howto_tab.py
     ('src/ui/qt/howto_tab.py', 'HowToTab._load', 'text', APP_OWN),
-    # src/ui/qt/loading_splash.py
-    ('src/ui/qt/loading_splash.py', 'LoadingSplash.set_status', 'text', APP_OWN),
     # src/ui/qt/loadout_dialog.py
-    ('src/ui/qt/loadout_dialog.py', 'LoadoutDialog._checklist', 'title', APP_OWN),
     ('src/ui/qt/loadout_dialog.py', 'LoadoutDialog._checklist', 'descriptions[i]', APP_OWN),
     # src/ui/qt/macro_tab.py
-    ('src/ui/qt/macro_tab.py', '_make_card', 'title', APP_OWN),
     ('src/ui/qt/macro_tab.py', 'MacroTab._on_macro_selected',
      "f'Failed to load macro:\\n{exc}'", ERROR),
     ('src/ui/qt/macro_tab.py', 'MacroTab._on_load_file', "f'Failed to load macro:\\n{exc}'", ERROR),
@@ -444,6 +437,10 @@ KNOWN = [
     ('src/ui/qt/nodes_tab.py', 'NodesTab._on_deprovision', 'str(exc)', ERROR),
     ('src/ui/qt/nodes_tab.py', 'NodesTab._on_attach', 'str(exc)', ERROR),
     ('src/ui/qt/nodes_tab.py', 'NodesTab._on_detach', 'str(exc)', ERROR),
+    # src/ui/qt/op_panel.py
+    ('src/ui/qt/op_panel.py', 'OpPanel.refresh_ready', "reason or ''", APP_OWN),
+    ('src/ui/qt/op_panel.py', 'OpPanel.__init__',
+     "getattr(ci, 'description', '') or op_spec.pretty_label(ci) or 'op'", APP_OWN),
     # src/ui/qt/operate_home.py
     ('src/ui/qt/operate_home.py', '_HomeSummary.set_summary',
      "f'{d} device' + ('' if d == 1 else 's')", APP_OWN),
@@ -475,7 +472,6 @@ KNOWN = [
     ('src/ui/qt/page_layout.py', '_Destination._render', "f'{self._label}{badge}'", APP_OWN),
     ('src/ui/qt/page_layout.py', '_Destination._render',
      "f'{icon}   {self._label}{badge}'", APP_OWN),
-    ('src/ui/qt/page_layout.py', 'PageLayout._icon_button', 'tip', APP_OWN),
     ('src/ui/qt/page_layout.py', 'PageLayout.set_breadcrumb',
      'f"<b style=\'color:{C.TEXT_PRIMARY}\'>{verb}</b>" + (f\' ▸ {leaf}\' if leaf else \'\')',
      APP_OWN),
@@ -484,10 +480,6 @@ KNOWN = [
     ('src/ui/qt/page_layout_binder.py', 'PageLayoutBinder._push_device_status',
      "f'{n} device' + ('' if n == 1 else 's') if n else ''", APP_OWN),
     # src/ui/qt/primer.py
-    ('src/ui/qt/primer.py', 'note_bar', 'text', APP_OWN),
-    ('src/ui/qt/primer.py', 'flash_badge', 'text', APP_OWN),
-    ('src/ui/qt/primer.py', 'chip', 'text', APP_OWN),
-    ('src/ui/qt/primer.py', 'footnote', 'text', APP_OWN),
     ('src/ui/qt/primer.py', 'stat_tile', 'str(number)', APP_OWN),
     ('src/ui/qt/primer.py', 'stat_tile', 'label.upper()', APP_OWN),
     # src/ui/qt/quick_actions_strip.py
@@ -497,7 +489,6 @@ KNOWN = [
     ('src/ui/qt/quick_actions_strip.py', 'QuickActionsStrip.refresh_readiness',
      "base + ('' if ok else f'\\n{reason}')", APP_OWN),
     # src/ui/qt/settings_tab.py
-    ('src/ui/qt/settings_tab.py', '_make_card', 'title', APP_OWN),
     ('src/ui/qt/settings_tab.py', 'SettingsTab._on_save',
      "f'Failed to save settings:\\n{exc}'", ERROR),
     ('src/ui/qt/settings_tab.py', 'SettingsTab._on_gate_setup',
@@ -518,7 +509,6 @@ KNOWN = [
      "f'Drive scan failed: {error}'", ERROR),
     ('src/ui/qt/software_tab.py', 'SoftwareTab._browse_local',
      "f'Local image: {os.path.basename(path)}'", FILE),
-    ('src/ui/qt/software_tab.py', 'SoftwareTab._on_resolved', 'log_text', REPLY),
     ('src/ui/qt/software_tab.py', 'SoftwareTab._on_resolved',
      "f'{resolved.version}  (source: {resolved.source}, verify: {resolved.verify_model})'",
      APP_OWN),
@@ -527,7 +517,8 @@ KNOWN = [
      "sion}.\\n\\nContinue?'", APP_OWN),
     ('src/ui/qt/software_tab.py', 'SoftwareTab._on_flash',
      "f'Flashing {e.name} {self._resolved.version} -> {device} …'", BOARD),
-    ('src/ui/qt/software_tab.py', 'SoftwareTab._on_progress', 'msg', TOOL),
+    ('src/ui/qt/software_tab.py', 'SoftwareTab._on_check', 'self._on_resolved', REPLY),
+    ('src/ui/qt/software_tab.py', 'SoftwareTab._on_flash', 'self._on_progress', TOOL),
     # src/ui/qt/suicide_dialog.py
     ('src/ui/qt/suicide_dialog.py', 'SuicideSetupDialog._on_provision',
      "f'The setup runtime became unavailable before password collection:\\n\\n{runtime_reason}'",
@@ -553,7 +544,6 @@ KNOWN = [
      "f'Could not write CSV:\\n{exc}'", ERROR),
     ('src/ui/qt/targets_tab.py', 'TargetsTab._on_export_csv',
      'f"Exported {n} target{(\'s\' if n != 1 else \'\')} to:\\n{path}"', TYPED),
-    ('src/ui/qt/targets_tab.py', 'TargetsTab._notify', 'msg', APP_OWN),
     ('src/ui/qt/targets_tab.py', 'TargetsTab._execute_action',
      "safety.lab_only_warning_text(getattr(action, 'command_template', ''), _danger)", APP_OWN),
     ('src/ui/qt/targets_tab.py', 'TargetsTab._execute_action',
