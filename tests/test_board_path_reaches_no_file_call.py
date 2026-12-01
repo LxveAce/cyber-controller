@@ -1,16 +1,39 @@
 """No call that can touch the file system, the network or a process is ever made with the path a
-board named (a capture's ``pcap_path``), anywhere under ``src``.
+board named, anywhere under ``src``: a capture's ``pcap_path``, or the ``path`` a parsed event
+carries in its data before the ingestor stores it there.
 
-The source of every file is read, and the field is followed wherever it can flow: into names,
+The source of every file is read, and the path is followed wherever it can flow: into names,
 attributes and dict keys, through what a function returns, into the functions of ``src`` it is
-handed to and into functions defined inside others. A new reader of the field fails this test
-the day it hands the field, or anything made from it, to such a call.
+handed to and into functions defined inside others, and out of a dict literal (a record's
+``to_dict()``) read by a key held in a name or through its values or items. A call counts when
+it is a call of a reaching module, of a listed Qt class or any of that class's functions, or
+when a reaching function is handed to it as a value (``map(os.path.isfile, ...)``, a thread's
+target, an executor's ``submit``). A new reader fails this test the day it hands the path, or
+anything made from it, to such a call.
 
-What is followed is an over-estimate: a value made from the field by any call is taken to still
+What is followed is an over-estimate: a value made from the path by any call is taken to still
 hold it, an attribute or a key of the same name is the same everywhere, and a call reaches every
-function of ``src`` of that name. What cannot be followed from the source: a value kept in a
-widget or an object outside ``src`` and read back later, and a key or attribute named at run
-time.
+function of ``src`` of that name.
+
+This test is a net and not a proof. These shapes are not followed, and a pass says nothing of
+them:
+
+- a function of ``src`` handed to a runner from outside ``src``, with the path as the runner's
+  argument: ``socketio.start_background_task(check, rec.pcap_path)``,
+  ``threading.Thread(target=check, args=(rec.pcap_path,))``, ``executor.submit(check, path)``.
+  Nothing flows into ``check``'s parameter;
+- a method of ``src`` named like a method of a built-in type, a file, a thread or a queue
+  (``reader.read(rec.pcap_path)``, ``.write``, ``.get``, ``.update``, ``.run``, ``.start``,
+  ``.put``, ``.add``): it is taken for that method, and not followed into;
+- ``vars(rec)``, ``dataclasses.asdict(rec)``, ``rec.__dict__``, a dict made other than as a
+  literal, a key read by anything but a name, and the object a dataclass is made with (its
+  fields hold the path, the object itself does not);
+- the raw line a board printed (``rec.raw``, ``ev.raw``) and text taken out of it by a pattern,
+  and a new field or event key that holds the same text under another name;
+- a value kept in a widget or an object outside ``src`` and read back later, and a key or
+  attribute named at run time;
+- the page's script, which is not Python: the routes give it no path, and the tests of
+  ``/api/captures`` and its export hold that.
 """
 from __future__ import annotations
 
@@ -26,6 +49,11 @@ import pytest
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 FIELD = ("member", "pcap_path")
+#: The path a parsed event of a board carries in its data, before it is stored in the field:
+#: ``ev.data["path"]``, or ``.get("path")`` of what an event's ``data`` was put in.
+EVENT_PATH = ("event", "path")
+#: Where the board's path starts.
+STARTS = (FIELD, EVENT_PATH)
 
 #: Modules whose calls can open a file or a share, reach the network or start a process.
 REACHING_MODULES = frozenset({
@@ -34,9 +62,11 @@ REACHING_MODULES = frozenset({
     "requests", "webbrowser", "ctypes", "asyncio", "mmap", "fileinput", "filecmp",
 })
 #: Names that reach the same when they are called, whatever module they come from.
+#: A call of a Qt class here, or of any of its functions (``QUrl.fromLocalFile``), counts.
 REACHING_NAMES = frozenset({
     "open", "QFile", "QFileInfo", "QDir", "QDesktopServices", "QFileSystemWatcher", "QProcess",
-    "QUrl", "QSaveFile", "QLockFile", "QSettings",
+    "QUrl", "QSaveFile", "QLockFile", "QSettings", "QFileDialog", "QPixmap", "QImage", "QIcon",
+    "QImageReader", "QMovie",
 })
 #: Methods that reach the file system when the object they are called on holds the path.
 REACHING_METHODS = frozenset({
@@ -125,8 +155,9 @@ class Analysis:
     """The flow of values between labels, over every file it is given.
 
     A label is ``("member", name)`` for an attribute or a dict key of that name,
-    ``("param", qualname, name)`` for a parameter, and ``("ret", qualname)`` for what a function
-    returns. An edge says a value of one label can become a value of another. A call that can
+    ``("param", qualname, name)`` for a parameter, ``("ret", qualname)`` for what a function
+    returns, ``("dict", key)`` for a dict literal with that key, ``("read", where)`` for what a
+    read of a dict by a key held in a name gives, and ``EVENT_PATH``. An edge says a value of one label can become a value of another. A call that can
     reach the file system, the network or a process notes the labels of what it is handed."""
 
     def __init__(self, sources: dict[str, str]) -> None:
@@ -139,9 +170,12 @@ class Analysis:
             self._index(module.tree, "", in_class=None)
         self.edges: dict[tuple, set[tuple]] = defaultdict(set)
         self.reaching: dict[tuple, list[str]] = defaultdict(list)
+        self._key_reads: dict[tuple, set[tuple]] = defaultdict(set)
+        self._returned_keys: dict[tuple, set[str]] = defaultdict(set)
         self.field_reads = 0
         for module in self.modules:
             self._scope(module, module.tree, {}, None)
+        self._connect_key_reads()
 
     def _index(self, node, prefix: str, in_class: str | None) -> None:
         for child in ast.iter_child_nodes(node):
@@ -184,6 +218,8 @@ class Analysis:
             elif isinstance(sub, ast.Return) and sub.value is not None and qualname:
                 for label in self._labels(module, sub.value, env):
                     self.edges[label].add(("ret", qualname))
+                    if label[0] == "dict" and isinstance(sub.value, ast.Dict):
+                        self._returned_keys[("ret", qualname)].add(label[1])
             elif (isinstance(sub, ast.Attribute) and sub.attr == FIELD[1]
                   and isinstance(sub.ctx, ast.Load)):
                 self.field_reads += 1
@@ -273,11 +309,21 @@ class Analysis:
             labels = self._labels(module, node.value, env)
             name = _constant_text(node.slice)
             if name is not None:
-                labels.add(("member", name))
+                labels |= self._key_read(labels, name)
+            elif isinstance(node.slice, ast.Name):
+                labels.add(self._any_key_read(module, node, labels))
             return labels
         if isinstance(node, ast.Call):
             return self._call_labels(module, node, env)
-        if isinstance(node, (ast.Dict, ast.Compare, ast.Lambda, ast.Constant)):
+        if isinstance(node, ast.Dict):
+            # A dict literal is known by its keys; a read of it by a key held in a name, or of
+            # its values or items, gives the value of any of them (see _any_key_read).
+            labels = {("dict", name) for name in map(_constant_text, node.keys) if name}
+            for key, value in zip(node.keys, node.values):
+                if key is None:
+                    labels |= self._labels(module, value, env)
+            return labels
+        if isinstance(node, (ast.Compare, ast.Lambda, ast.Constant)):
             return set()
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
             return set()
@@ -304,14 +350,49 @@ class Analysis:
         if method == "get" and isinstance(call.func, ast.Attribute) and call.args:
             name = _constant_text(call.args[0])
             if name is not None:
-                labels.add(("member", name))
-        for arg in call.args:
-            labels |= self._labels(module, arg, env)
-        for keyword in call.keywords:
-            labels |= self._labels(module, keyword.value, env)
+                labels |= self._key_read(labels, name)
+            elif isinstance(call.args[0], ast.Name):
+                labels.add(self._any_key_read(module, call, labels))
+        elif method in ("values", "items") and isinstance(call.func, ast.Attribute):
+            labels.add(self._any_key_read(module, call, labels))
+        name = self._callee_name(call)
+        if not (self.fields.get(name) and name not in self.defs):
+            # What a dataclass is made with goes into its fields (see _call), not into itself.
+            for arg in call.args:
+                labels |= self._labels(module, arg, env)
+            for keyword in call.keywords:
+                labels |= self._labels(module, keyword.value, env)
         for found in self._callees(call):
             labels.add(("ret", found.qualname))
         return labels
+
+    def _any_key_read(self, module, node, held: set) -> tuple:
+        """The label of what a read by a key held in a name, or of the values or items, of a
+        value that holds *held* gives (see _connect_key_reads)."""
+        read = ("read", f"{module.path}:{node.lineno}:{node.col_offset}")
+        self._key_reads[read] |= held
+        return read
+
+    def _connect_key_reads(self) -> None:
+        """Each key of a dict literal flows into such a read of it: of the literal itself, or of
+        what a function that returns the literal returns (``rec.to_dict()``). Only so far."""
+        for read, held in self._key_reads.items():
+            for label in held:
+                names = {label[1]} if label[0] == "dict" else self._returned_keys.get(label, ())
+                for name in names:
+                    self.edges[("member", name)].add(read)
+
+    @staticmethod
+    def _key_read(held: set, name: str) -> set:
+        """The labels of the key *name* read from a value that holds *held*."""
+        if name == EVENT_PATH[1] and ("member", "data") in held:
+            return {("member", name), EVENT_PATH}
+        return {("member", name)}
+
+    @staticmethod
+    def _is_reaching(resolved: list[str] | None) -> bool:
+        return resolved is not None and (
+            resolved[0] in REACHING_MODULES or any(part in REACHING_NAMES for part in resolved))
 
     def _callee_name(self, call: ast.Call) -> str | None:
         if isinstance(call.func, ast.Name):
@@ -335,9 +416,13 @@ class Analysis:
             handed.append((None, keyword.arg, self._labels(module, keyword.value, env)))
         everything = set().union(*(labels for _p, _k, labels in handed))
         where = f"{module.path}:{call.lineno}: {ast.unparse(call)[:120]}"
-        resolved = module.resolved(call.func)
-        if resolved is not None and (resolved[0] in REACHING_MODULES
-                                     or resolved[-1] in REACHING_NAMES):
+        # A reaching function handed over as a value (to map, a thread, an executor) is taken
+        # to be called with everything else the call is handed.
+        values = call.args + [keyword.value for keyword in call.keywords]
+        handed_over = [module.resolved(value) for value in values
+                       if isinstance(value, (ast.Name, ast.Attribute))]
+        if self._is_reaching(module.resolved(call.func)) or any(
+                self._is_reaching(resolved) for resolved in handed_over):
             for label in everything:
                 self.reaching[label].append(where)
         if isinstance(call.func, ast.Attribute) and call.func.attr in REACHING_METHODS:
@@ -386,6 +471,10 @@ class Analysis:
                 found.append(f"{where}  [by {' <- '.join(chain)}]")
         return found
 
+    def calls_reached_from_the_board(self) -> list[str]:
+        """Every reaching call the board's path can be handed to, from each place it starts."""
+        return [where for start in STARTS for where in self.calls_reached_from(start)]
+
 
 def _sources_of(root: Path) -> dict[str, str]:
     return {path.relative_to(root.parent).as_posix(): path.read_text(encoding="utf-8")
@@ -396,7 +485,7 @@ def test_the_path_a_board_named_reaches_no_call_that_can_open_a_file_anywhere_in
     analysis = Analysis(_sources_of(SRC))
 
     assert analysis.field_reads >= 4, "the field is not read where it was: is it still its name?"
-    found = analysis.calls_reached_from(FIELD)
+    found = analysis.calls_reached_from_the_board()
     assert not found, "\n".join(found[:12] + [f"{len(found)} calls in all"])
 
 
@@ -536,6 +625,72 @@ import os
 def attach(key, pcap_path=""):
     return os.path.isfile(pcap_path)
 """,
+    "a Qt class's own function": """
+from PyQt5.QtGui import QDesktopServices
+from PyQt5.QtCore import QUrl
+def show(rec):
+    QDesktopServices.openUrl(QUrl.fromLocalFile(rec.pcap_path))
+""",
+    "a file dialog that starts there": """
+from PyQt5.QtWidgets import QFileDialog
+def pick(window, rec):
+    return QFileDialog.getOpenFileName(window, "Choose", rec.pcap_path)
+""",
+    "an image read from it": """
+from PyQt5.QtGui import QPixmap
+def thumbnail(rec):
+    return QPixmap(rec.pcap_path)
+""",
+    "a file function handed to map": """
+import os
+def any_there(caps):
+    return any(map(os.path.isfile, [c.pcap_path for c in caps]))
+""",
+    "a file function as a thread's target": """
+import os
+import threading
+def start(rec):
+    threading.Thread(target=os.stat, args=(rec.pcap_path,)).start()
+""",
+    "a file function handed to an executor": """
+import os
+def start(executor, rec):
+    return executor.submit(os.path.exists, rec.pcap_path)
+""",
+    "the record's dict read by a key held in a name": """
+import os
+COLUMNS = ("ssid", "pcap_path")
+class CaptureRecord:
+    def to_dict(self):
+        return {"ssid": self.ssid, "pcap_path": self.pcap_path}
+def paint(caps):
+    for c in caps:
+        d = c.to_dict()
+        for name in COLUMNS:
+            val = d.get(name)
+            if os.path.isfile(val):
+                yield name
+""",
+    "the values of the record's dict": """
+from pathlib import Path
+class CaptureRecord:
+    def to_dict(self):
+        return {"ssid": self.ssid, "pcap_path": self.pcap_path}
+def any_there(rec):
+    return [v for v in rec.to_dict().values() if Path(v).exists()]
+""",
+    "the event's path data": """
+import os
+def on_event(ev):
+    return os.path.isfile(ev.data["path"])
+""",
+    "the event's path data, as the ingestor reads it": """
+import os
+def capture_of(ev):
+    d = getattr(ev, "data", {}) or {}
+    path = str(d.get("path", "")).strip()
+    return os.path.getsize(path)
+""",
 }
 
 READS_IT_AS_TEXT = {
@@ -583,9 +738,9 @@ def _split(text: str) -> dict[str, str]:
 
 @pytest.mark.parametrize("text", READS_THE_BOARD_PATH.values(), ids=READS_THE_BOARD_PATH.keys())
 def test_a_reader_that_hands_the_field_to_a_file_call_is_found(text):
-    assert Analysis(_split(text)).calls_reached_from(FIELD) != []
+    assert Analysis(_split(text)).calls_reached_from_the_board() != []
 
 
 @pytest.mark.parametrize("text", READS_IT_AS_TEXT.values(), ids=READS_IT_AS_TEXT.keys())
 def test_a_reader_that_keeps_the_field_as_text_is_not_found(text):
-    assert Analysis(_split(text)).calls_reached_from(FIELD) == []
+    assert Analysis(_split(text)).calls_reached_from_the_board() == []
