@@ -518,9 +518,11 @@ def _message_box(text: str) -> None:
         ctypes.windll.user32.MessageBoxW(None, text, "Cyber Controller",
                                          _MB_ICONWARNING | _MB_SETFOREGROUND)
         return
-    from PyQt5.QtWidgets import QApplication, QMessageBox
+    from PyQt5.QtWidgets import QApplication
+
+    from src.ui.qt.plain_text import warn
     qt_app = QApplication.instance() or QApplication(sys.argv)
-    QMessageBox.warning(qt_app.activeWindow(), "Cyber Controller", text)
+    warn(qt_app.activeWindow(), "Cyber Controller", text)
 
 
 def _ask_box(text: str) -> bool:
@@ -531,9 +533,11 @@ def _ask_box(text: str) -> bool:
             None, text, "Cyber Controller",
             _MB_YESNO | _MB_ICONWARNING | _MB_DEFBUTTON2 | _MB_SETFOREGROUND) == _IDYES
     from PyQt5.QtWidgets import QApplication, QMessageBox
+
+    from src.ui.qt.plain_text import ask
     qt_app = QApplication.instance() or QApplication(sys.argv)
-    return QMessageBox.question(qt_app.activeWindow(), "Cyber Controller", text,
-                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+    return ask(qt_app.activeWindow(), "Cyber Controller", text,
+               QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
 
 
 def _offer_fresh_start(gate, ui: str) -> bool | None:

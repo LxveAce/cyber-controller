@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from src import app
+from src.app import _ask_box as real_ask_box
 from src.app import _message_box as real_message_box
 from src.core import install
 from src.security import access_gate
@@ -165,9 +166,28 @@ def test_windows_box_is_the_native_one(monkeypatch):
     assert (text, title) == ("Cyber Controller is already running.", "Cyber Controller")
 
 
-@pytest.mark.parametrize("running", [True, False])
-def test_other_platforms_use_a_qt_box(monkeypatch, running):
+@pytest.mark.parametrize("pressed, answer", [(6, True), (7, False)])
+def test_windows_question_is_the_native_one_with_no_as_the_default(monkeypatch, pressed, answer):
     calls = []
+    user32 = SimpleNamespace(MessageBoxW=lambda *args: calls.append(args) or pressed)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
+
+    assert real_ask_box("Start this copy fresh?") is answer
+    ((owner, text, title, style),) = calls
+    assert (owner, text, title) == (None, "Start this copy fresh?", "Cyber Controller")
+    assert style & app._MB_YESNO and style & app._MB_DEFBUTTON2
+
+
+#: A name that holds markup, as a failed start can carry in its exception's text.
+MARKUP = 'Could not open <a href="file://no-such-host.invalid/s/a">COM3</a>'
+
+
+@pytest.fixture(params=[True, False], ids=["running", "first"])
+def qt_doubles(request, monkeypatch):
+    """Qt on another system, doubled: the application object, and the module whose boxes show
+    their text as written. What each box was asked is written down; nothing is shown."""
+    asked = []
 
     class FakeApplication:
         created = []
@@ -180,7 +200,7 @@ def test_other_platforms_use_a_qt_box(monkeypatch, running):
             return existing
 
         def activeWindow(self):  # noqa: N802 (Qt name)
-            return None
+            return "the window in front"
 
         # The suite's Qt teardown asks whatever application exists for these.
         def topLevelWidgets(self):  # noqa: N802 (Qt name)
@@ -192,13 +212,36 @@ def test_other_platforms_use_a_qt_box(monkeypatch, running):
         def removePostedEvents(self, receiver):  # noqa: N802 (Qt name)
             pass
 
-    existing = FakeApplication([]) if running else None
+    existing = FakeApplication([]) if request.param else None
     FakeApplication.created.clear()
-    widgets = SimpleNamespace(
-        QApplication=FakeApplication,
-        QMessageBox=SimpleNamespace(warning=lambda *args: calls.append(args)))
+    yes, no = 0x4000, 0x10000
+    widgets = SimpleNamespace(QApplication=FakeApplication,
+                              QMessageBox=SimpleNamespace(Yes=yes, No=no))
+    plain_text = SimpleNamespace(
+        warn=lambda *args: asked.append(("warn", *args)),
+        ask=lambda *args: asked.append(("ask", *args)) or doubles.pressed)
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setitem(sys.modules, "PyQt5.QtWidgets", widgets)
-    real_message_box("Access denied. Cyber Controller did not start.")
-    assert calls == [(None, "Cyber Controller", "Access denied. Cyber Controller did not start.")]
-    assert len(FakeApplication.created) == (0 if running else 1)
+    monkeypatch.setitem(sys.modules, "src.ui.qt.plain_text", plain_text)
+    doubles = SimpleNamespace(asked=asked, created=FakeApplication.created, made=not request.param,
+                              yes=yes, no=no, pressed=yes)
+    return doubles
+
+
+def test_other_platforms_show_the_message_as_written_in_a_qt_box(qt_doubles):
+    real_message_box(MARKUP)
+
+    assert qt_doubles.asked == [("warn", "the window in front", "Cyber Controller", MARKUP)]
+    assert len(qt_doubles.created) == (1 if qt_doubles.made else 0)
+
+
+@pytest.mark.parametrize("pressed, answer", [("yes", True), ("no", False)])
+def test_other_platforms_ask_as_written_in_a_qt_box_with_no_as_the_default(
+        qt_doubles, pressed, answer):
+    qt_doubles.pressed = getattr(qt_doubles, pressed)
+
+    assert real_ask_box(MARKUP) is answer
+    yes, no = qt_doubles.yes, qt_doubles.no
+    assert qt_doubles.asked == [("ask", "the window in front", "Cyber Controller", MARKUP,
+                                 yes | no, no)]
+    assert len(qt_doubles.created) == (1 if qt_doubles.made else 0)
