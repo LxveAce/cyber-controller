@@ -355,6 +355,32 @@ def test_the_answer_is_kept_as_no_banner(monkeypatch):
     assert result.identified and result.banner == ""
 
 
+class Clock:
+    """The probe's clock, handed in: its time moves only by the pauses the probe takes."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def test_an_answer_from_before_the_question_proves_nothing(monkeypatch):
+    monkeypatch.setattr(handshake, "time", Clock())
+    conn = Lines()
+
+    def admitted(put):
+        conn.emit(FROM_1_3.format(WORD))  # printed before this question was asked
+        return put()
+
+    result = probe_device(conn, Device(port="COM7"), admitted=admitted, timeout=1,
+                          expect=("flipper", WORD, answers(WORD)))
+    assert not result.identified and result.firmware == ""
+
+
 class Noting(Board):
     """A connection that answers ``help`` with *lines* at once, and notes the DTR line set on it
     and the line end of each write."""
@@ -608,6 +634,26 @@ def test_a_board_a_person_marked_a_flipper_opens_high_on_the_next_connection(mon
     assert opened.built_with == [False, True]
 
 
+def test_an_answer_holds_only_for_the_link_it_came_on(monkeypatch):
+    # The serial link dropped and came back on the same connection object, and nothing
+    # answers the word any more: the port can be the Flipper's bridge by then.
+    opened = Opened("flipper")
+    monkeypatch.setattr(dm_module, "SerialConnection", opened)
+    no_waiting_past(monkeypatch, opened.answered)
+    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
+    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    dm.open_connection("COM7")
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0).identified
+    board = opened.boards[0]
+    board.answers = {}
+    board.relink()
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert not result.identified and result.note == SILENT
+    assert board.dtr is False
+
+
 class NotWaitedFor:
     """The port's write lock. The thread that asks the board fails at once when it asks for
     the lock again once its line went out, instead of waiting for the run that holds it."""
@@ -834,17 +880,187 @@ def test_an_older_probes_end_leaves_the_line_end_to_the_newer_one(monkeypatch):
     assert second["result"].identified and port.dtr is True
 
 
-def test_a_link_the_app_did_not_open_is_asked_as_before_when_marked_a_flipper():
-    # Such a link, a node behind a gateway, has no DTR line of its own to raise.
-    board = Board(answers={"help": []})
-    board.connect()
+class Noted(Board):
+    """A port of a Flipper's USB identity that answers nothing, stood in for as a whole
+    connection. It notes every DTR line set on it and every line written, in order. Each line
+    set is first handed to ``on_set``, and each listener added to ``on_listen``."""
+
+    def __init__(self, port, baud=115200, line_ending="\n", dtr=False):
+        super().__init__(port, baud, line_ending)
+        self.dtr = dtr
+        self.events: list = []
+        self.on_set = lambda value: None
+        self.on_listen = lambda: None
+
+    def on_line(self, cb):
+        super().on_line(cb)
+        self.on_listen()
+
+    def set_dtr(self, value):
+        self.on_set(value)
+        self.events.append(("dtr", value))
+        self.dtr = value
+
+    def write(self, text):
+        self.events.append(("write", text))
+        super().write(text)
+
+
+def plug_noted(monkeypatch) -> tuple[DeviceManager, Noted]:
+    built: list[Noted] = []
+
+    def build(port, baud=115200, line_ending="\n", dtr=False):
+        built.append(Noted(port, baud, line_ending, dtr))
+        return built[-1]
+
+    monkeypatch.setattr(dm_module, "SerialConnection", build)
     dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
+    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    dm.open_connection("COM7")
+    return dm, built[0]
+
+
+class Waited:
+    """The port's line lock. When the thread in *other* asks for it while it is held, it says
+    so on *told*: that thread now waits for it."""
+
+    def __init__(self, lock, other: list, told: threading.Event) -> None:
+        self._lock, self._other, self._told = lock, other, told
+
+    def acquire(self, *args, **kwargs):
+        if self._other and threading.current_thread() is self._other[0] and self._lock.locked():
+            self._told.set()
+        return self._lock.acquire(*args, **kwargs)
+
+    def release(self):
+        self._lock.release()
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, *_exc):
+        self.release()
+
+
+def refused_identify(dm: DeviceManager, done: threading.Event) -> threading.Thread:
+    """Another identify of the port, which the setting refuses: it takes the line at its start,
+    writes nothing, and its end sets the line."""
+
+    def ask():
+        try:
+            dm.identify("COM7", origin=Origin.IDENTIFY_ON_CONNECT, timeout=0, settle=0)
+        except SendRefused:
+            pass
+        finally:
+            done.set()
+
+    return threading.Thread(target=ask, daemon=True)
+
+
+def test_a_probe_whose_line_was_taken_does_not_raise_it(monkeypatch):
+    # Another identify starts after this one, and ends, before this one's word goes out.
+    dm, port = plug_noted(monkeypatch)
+    asking, done = threading.current_thread(), threading.Event()
+    other = refused_identify(dm, done)
+
+    def on_listen():
+        if threading.current_thread() is asking and not done.is_set():
+            other.start()
+            other.join(60)
+
+    port.on_listen = on_listen
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert done.is_set() and result.stale
+    assert port.wire == [WORD] and ("dtr", True) not in port.events
+
+
+def test_a_probe_holds_the_line_while_it_raises_it(monkeypatch):
+    # Another identify starts as this one raises the line. It takes the line once it is
+    # raised, and its end lowers it then, not before.
+    dm, port = plug_noted(monkeypatch)
+    asking, told = threading.current_thread(), threading.Event()
+    other: list[threading.Thread] = []
+
+    def on_set(value):
+        if threading.current_thread() is asking and value and not other:
+            other.append(refused_identify(dm, told))
+            other[0].start()
+            assert told.wait(60)
+
+    port.on_set = on_set
+    wire = dm._wires["COM7"]
+    lock = wire.line_lock
+    wire.line_lock = Waited(lock, other, told)
+    try:
+        dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+    finally:
+        told.set()
+        for thread in other:
+            thread.join(60)
+        wire.line_lock = lock
+    lines = [event for event in port.events if event[0] == "dtr"]
+    assert lines[0] == ("dtr", True) and lines.count(("dtr", True)) == 1
+    assert lines[-1] == ("dtr", False) and port.dtr is False
+
+
+def test_a_board_marked_a_flipper_as_identify_ends_keeps_its_line_high(monkeypatch):
+    # The person's word comes while the end of identify, which the board did not answer, sets
+    # the line: the last of the two decides it.
+    dm, port = plug_noted(monkeypatch)
+    asking, told = threading.current_thread(), threading.Event()
+    other: list[threading.Thread] = []
+
+    def mark():
+        try:
+            dm.set_firmware("COM7", "flipper", forced=True)
+        finally:
+            told.set()
+
+    def on_set(value):
+        if threading.current_thread() is asking and not value and not other:
+            other.append(threading.Thread(target=mark, daemon=True))
+            other[0].start()
+            assert told.wait(60)
+
+    port.on_set = on_set
+    wire = dm._wires["COM7"]
+    lock = wire.line_lock
+    wire.line_lock = Waited(lock, other, told)
+    try:
+        result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+    finally:
+        told.set()
+        for thread in other:
+            thread.join(60)
+        wire.line_lock = lock
+    assert not result.identified and result.note == SILENT
+    assert port.events[-1] == ("dtr", True) and port.dtr is True
+
+
+@pytest.mark.parametrize("gateway", [False, True],
+                         ids=["on its own", "behind a port the app opened"])
+def test_a_link_the_app_did_not_open_is_asked_as_before_when_marked_a_flipper(
+        monkeypatch, gateway):
+    # Such a link, a node behind a gateway, has no DTR line of its own to raise, and its
+    # gateway's line is not its own.
+    opened = Opened("bridge")
+    monkeypatch.setattr(dm_module, "SerialConnection", opened)
+    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
+    board = Board(port="NODE1", answers={"help": []})
+    if gateway:
+        dm.add_device(Device(port="COM7"))
+        dm.open_connection("COM7")
+        board.gateway_port = "COM7"
+    board.connect()
     dm.attach_connection(Device(port="NODE1", firmware="flipper", firmware_forced=True), board)
 
     result = dm.identify("NODE1", origin=Origin.PERSON, timeout=0, settle=0)
 
     assert board.wire == ["help"] and not hasattr(board, "dtr")
     assert result.note == ""
+    assert [opened_board.dtr for opened_board in opened.boards] == [False] * gateway
 
 
 def test_the_word_is_written_to_the_board_and_nowhere_else(monkeypatch, unplug, caplog):
@@ -895,6 +1111,17 @@ def plug_noting(monkeypatch, board: Noting, firmware: str = "",
     dm.add_device(Device(port="COM7", firmware=firmware, board_type=board_type))
     dm.open_connection("COM7")
     return dm
+
+
+def test_another_firmware_identify_names_is_no_flippers_answer(monkeypatch):
+    # The app takes the board for a Flipper later by itself: nothing has answered as one.
+    board = Noting(MARAUDER_HELP)
+    dm = plug_noting(monkeypatch, board, board_type=BoardType.ESP32)
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0).identified
+
+    dm.set_firmware("COM7", "flipper")
+
+    assert True not in board.lines_set
 
 
 def test_a_firmware_identify_names_is_told_when_nothing_else_about_the_board_changed(
