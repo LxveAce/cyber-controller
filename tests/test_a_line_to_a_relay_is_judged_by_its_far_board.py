@@ -15,6 +15,8 @@ from src.core.cross_comm import RoutingRule
 from src.core.macro_recorder import Macro, MacroRecorder, MacroStep, macro_danger
 from src.models.device import Device
 from src.protocols import PROTOCOLS, get_protocol
+from src.protocols.base import CommandInfo
+from src.protocols.lxvenode import LxveNodeProtocol
 from tests.ports import identified
 from tests.test_relayed_firmware import ws  # noqa: F401
 from tests.test_web_send_gate import _see_ap
@@ -175,6 +177,14 @@ def test_a_relay_spelled_another_way_is_still_a_relay():
     node = Device(port="COM9", firmware="LxveNode", relayed_firmware="lxveos")
     assert node.relays == "lxveos"
     assert safety.command_danger(ATTACK, node.firmware, node.relays) == "lab-only"
+
+
+def test_a_line_the_far_board_s_catalog_lacks_keeps_the_node_s_own_label(monkeypatch):
+    # No entry of the node's catalog has a label today, so one is given to it here.
+    beam = CommandInfo("beam", "Node", "A command of the node's own", danger="lab-only")
+    monkeypatch.setattr(LxveNodeProtocol, "cached_commands", lambda self: [beam])
+    node = Device(port="COM9", firmware="lxvenode", relayed_firmware="lxveos")
+    assert safety.command_danger("beam on", node.firmware, node.relays) == "lab-only"
 
 
 def test_a_macro_for_a_relay_is_judged_by_the_far_board_step_by_step():
