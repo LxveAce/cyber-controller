@@ -45,6 +45,12 @@ def test_an_hs_line_with_its_hashline_is_a_capture_of_the_hashline_s_network():
     assert captures_after(EAPOL) == [("11:22:33:44:55:66", "eapol", EAPOL_LINE, "Net")]
 
 
+def test_a_hidden_network_s_hashline_gives_no_name():
+    hidden = "WPA*01*0102030405060708090a0b0c0d0e0f10*deadbeef0001*aabbcc001122****"
+    [(event_type, data)] = read([f"LXVEOS/1 hs kind=pmkid line={hidden}"])
+    assert event_type == "handshake_captured" and "essid" not in data and "essid_hex" not in data
+
+
 def test_a_bssid_beside_the_hashline_is_dropped():
     line = f"LXVEOS/1 hs bssid=00:00:00:00:00:99 kind=pmkid line={HASHLINE}"
     [(event_type, data)] = read([line])

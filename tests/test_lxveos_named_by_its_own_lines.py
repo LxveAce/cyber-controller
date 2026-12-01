@@ -54,7 +54,9 @@ def test_each_line_of_lxveos_s_own_names_it(line):
     "LXVEOS/1 status ok", "LXVEOS/1 status tx=0 -42dB", "fw    : LxveOS 0.1.0-m0",
     "x " + LOCKED, LOCKED + " x", READY.replace("lxveos_cli", "lxveos_arm"),
     READY.replace("I (", "E (", 1), TERMS + " x", "LxveOS", BANNER + " x",
-    BANNER.replace("lxveos:", "lxveos_board:")])
+    BANNER.replace("lxveos:", "lxveos_board:"), READY.replace("'", ""),
+    # a version longer than 20 digits is no line the firmware prints
+    "LXVEOS/" + "1" * 21 + " status arm=safe"])
 def test_a_line_that_only_holds_its_words_does_not_name_it(line):
     assert claims(line) is False
 

@@ -78,6 +78,19 @@ def test_each_start_is_read_from_its_opening_words(line, opening, thing):
 
 
 @pytest.mark.parametrize("line, opening, thing", STARTS)
+def test_a_start_needs_the_mark_that_ends_its_opening_words(line, opening, thing):
+    # The quote before the name, or the blank before the keyboard's name.
+    assert started([opening[:-1] + "x" + line[len(opening):]]) == []
+
+
+def test_a_warning_s_time_is_read_only_up_to_its_first_bracket():
+    # Another part's warning whose own text holds the portal's TAG
+    for tag in ("lxveos_evilportal: evil-portal up: OPEN AP 'x'", "lxveos_arm: disarmed"):
+        line = f"W (61233) lxveos_cli: (1) {tag}"
+        assert LxveOSProtocol().parse_line(line).event_type == "info", line
+
+
+@pytest.mark.parametrize("line, opening, thing", STARTS)
 def test_a_start_is_read_only_from_the_start_of_its_line(line, opening, thing):
     for other in ("x " + line, f"  user='{line}' pass='x'", line[1:], line.lower(),
                   # a network's name in the middle of a stations row (lxveos_cli.c:696-699)
