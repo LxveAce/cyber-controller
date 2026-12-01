@@ -308,3 +308,71 @@ def test_a_note_is_taken_back_by_the_line_as_it_was_written():
     parser.note_command("help\r\n")
     parser.forget_command("help\r\n")
     assert "noted" not in parser.parse_line("COMMAND: help").data
+
+
+# What a noted echo, a result line and a second prompt are
+
+def test_a_noted_echo_is_the_whole_command_event():
+    parser = BruceProtocol()
+    parser.note_command("help")
+    event = parser.parse_line("# COMMAND: help")
+    assert event.event_type == "command"
+    assert event.data == {"command": "help", "noted": True, "after_prompt": True}
+    assert event.raw == "# COMMAND: help"
+
+    parser.note_command("storage list /")
+    event = parser.parse_line("COMMAND: storage list /")
+    assert event.event_type == "command"
+    assert event.data == {"command": "storage list /", "noted": True}
+    assert event.raw == "COMMAND: storage list /"
+
+
+def test_a_result_line_missing_its_tag_or_its_word_is_plain_output():
+    for line in ("Result: TRUE", "[CLI] TRUE", "TRUE", "FALSE", "[CLI] Result", "[CLI]",
+                 "# Result: TRUE", "# [CLI] TRUE", "# TRUE"):
+        event = BruceProtocol().parse_line(line)
+        assert event.event_type == "info", line
+        assert "success" not in event.data
+        assert event.data["message"] == line.removeprefix("# ")
+        assert not BruceProtocol().identify(line), line
+
+
+def test_every_line_behind_the_prompt_says_so_as_a_yes():
+    for line in ("# [CLI] Result: FALSE", "# Bruce v1.17", "# COMMAND: help"):
+        assert BruceProtocol().parse_line(line).data["after_prompt"] is True, line
+
+
+def test_a_line_with_nothing_in_it_is_no_event():
+    parser = BruceProtocol()
+    for line in ("", " ", "\r\n", "  \t\n"):
+        assert parser.parse_line(line) is None, repr(line)
+
+
+def test_each_parser_keeps_its_own_notes():
+    first, second = BruceProtocol(), BruceProtocol()
+    first.note_command("help")
+    assert "noted" not in second.parse_line("COMMAND: help").data
+    assert first.parse_line("COMMAND: help").data["noted"] is True
+    second.note_command("info")
+    assert "noted" not in first.parse_line("COMMAND: info").data
+
+
+def test_one_take_back_gives_up_one_note_of_the_line():
+    parser = BruceProtocol()
+    parser.note_command("info")
+    parser.note_command("info")
+    parser.forget_command("info")
+    assert parser.parse_line("COMMAND: info").data["noted"] is True
+    assert "noted" not in parser.parse_line("# COMMAND: info").data
+
+
+def test_one_echo_uses_up_one_note_of_the_line():
+    parser = BruceProtocol()
+    parser.note_command("info")
+    parser.note_command("info")
+    parser.note_command("help")
+    assert parser.parse_line("COMMAND: info").data["noted"] is True
+    parser.forget_command("help")
+    assert parser.parse_line("# COMMAND: info").data["noted"] is True
+    assert "noted" not in parser.parse_line("# COMMAND: info").data
+    assert "noted" not in parser.parse_line("# COMMAND: help").data
