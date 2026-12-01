@@ -120,6 +120,22 @@ _RE_LABEL_ROW = re.compile(r"(?:\[\d{1,9}\]|Name: |Pwnd #: |MAC: |Got: )")
 # The two bytes scanall prints behind a name (WiFiScan.cpp:7653-7661), ending a line that is no
 # whole row: the tail of a row whose name held a line end, alone or behind the rest of the name.
 _RE_ROW_TAIL = re.compile(r"(?:.* )?[0-9A-F]{2} [0-9A-F]{2}")
+# What the board prints as its answer to `info -a <n>`: these lines in this order, with nothing
+# between, as the reader hands them over once their leading spaces are gone (WiFiScan.cpp:4882-4909
+# at v1.20.0, 4904-4931 at v1.21.0). The prompt follows, with no line end. The name and the brand
+# come from the air.
+_INFO_ANSWER = tuple(re.compile(line) for line in (
+    r"ESSID:(?: .*)?",
+    rf"BSSID: (?P<bssid>{_MAC})",
+    r"Channel: (?P<channel>\d{1,3})",
+    r"RSSI: -?\d{1,3}",
+    r"Frames: \d+",
+    r"Stations: \d+",
+    r"Brand:(?: .*)?",
+    r"Complete EAPOL: (?:TRUE|FALSE)",
+    r"Security: (?:Open|WEP|WPA|WPA2|WPA3|WPA/WPA2 Mixed|WPA2 Enterprise|WPA3 Enterprise|WAPI"
+    r"|Unknown)",
+))
 _MAX_NAME = 32       # a network name is at most 32 octets
 _SENT_KEPT = 8       # commands remembered while their echo is awaited
 _ECHO_WITHIN_LINES = 64   # the echo comes at once, behind at most the rows already on the way
@@ -183,8 +199,9 @@ class MarauderProtocol(BaseProtocol):
         # A `list -c` listing is being read, and the heading it is under: (number, name).
         self._listing = False
         self._station_list: tuple[int, str] | None = None
-        # The number of an `info -a <n>` whose answer is being read, until the next echo.
+        # The number of an `info -a <n>` whose answer is being read, and its lines read so far.
         self._answer: int | None = None
+        self._answer_lines: list[re.Match[str]] = []
 
     def note_command(self, command: str) -> None:
         """The host is about to write *command* to the board.
@@ -353,6 +370,7 @@ class MarauderProtocol(BaseProtocol):
             self._station_list = None
             words = self._echo.split()
             self._answer = _info_number(words)
+            self._answer_lines = []
             self._stop_lines = _STOP_WITHIN_LINES if words[:1] == ["stopscan"] else 0
             # RunClearAPs empties the list, and a reboot loses it (WiFiScan.cpp:4442).
             if words[:1] == ["clearlist"] and "-a" in words[1:]:
@@ -367,6 +385,9 @@ class MarauderProtocol(BaseProtocol):
             return plain        # an echo is never anything else, whatever text follows the #
         confirmed, self._echo = self._echo, ""
         stopping, self._stop_lines = self._stop_lines, max(0, self._stop_lines - 1)
+        answer = self._info_line(line)
+        if answer is not None:
+            return answer
         if line == _STOP_LINE and stopping:
             self._stop_lines = 0
             self._net = ""
@@ -461,20 +482,24 @@ class MarauderProtocol(BaseProtocol):
         return None
 
     def _info_line(self, line: str) -> ParsedEvent | None:
-        """The answer to `info -a <n>`: the name, the address, the channel and more, each on a
-        line of its own (WiFiScan.cpp:4880-4910). Each address and channel line is given with n,
-        a second one too: the board prints one, and a name can print more."""
+        """A line of the answer to `info -a <n>` (see _INFO_ANSWER), read only behind the echo
+        of one the app sent. The answer gives n, the address and the channel as one ap_info, at
+        its last line. The first line that is not the answer's next ends the reading, and
+        nothing is given for n: a row of a running scan between two lines is enough for that."""
         if self._answer is None:
             return None
-        address = _RE_AP_BSSID.match(line)
-        if address:
-            return ParsedEvent(event_type="ap_info", raw=line, data={
-                "index": self._answer, "bssid": address.group(1).lower()})
-        channel = _RE_AP_CH.match(line)
-        if channel:
-            return ParsedEvent(event_type="ap_info", raw=line, data={
-                "index": self._answer, "channel": int(channel.group(1))})
-        return None
+        read = _INFO_ANSWER[len(self._answer_lines)].fullmatch(line)
+        if read is None:
+            self._answer = None
+            return None
+        self._answer_lines.append(read)
+        if len(self._answer_lines) < len(_INFO_ANSWER):
+            return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        number, self._answer = self._answer, None
+        fields = {key: value for each in self._answer_lines
+                  for key, value in each.groupdict().items()}
+        return ParsedEvent(event_type="ap_info", raw=line, data={
+            "index": number, "bssid": fields["bssid"].lower(), "channel": int(fields["channel"])})
 
     def _station_list_line(self, line: str) -> ParsedEvent | None:
         """`list -c`: a heading per access point, then its stations (CommandLine.cpp:1739-1759).
@@ -605,8 +630,8 @@ class MarauderProtocol(BaseProtocol):
                 raw=line,
             )
 
-        for read in (self._info_line, self._station_list_line, self._ip_list_line,
-                     self._net_line, self._firmware_row):
+        for read in (self._station_list_line, self._ip_list_line, self._net_line,
+                     self._firmware_row):
             event = read(line)
             if event is not None:
                 return event

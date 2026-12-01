@@ -386,11 +386,12 @@ def test_the_multi_line_form_gives_a_network_with_no_number():
 
 # ── the answer to info -a <n> ─────────────────────────────────────────
 
-def info_answer(name: str, bssid: str = "02:00:00:00:00:01") -> str:
+def info_answer(name: str, bssid: str = "02:00:00:00:00:01", brand: str = "") -> str:
     """What `info -a <n>` prints for the network at n (WiFiScan.cpp:4880-4910): each field on a
-    line of its own, the name as the board keeps it and the address in upper case (macToString)."""
+    line of its own, the name as the board keeps it and the address in upper case (macToString).
+    The board's prompt comes behind it, with no line end (CommandLine.cpp:86-87)."""
     return (f"   ESSID: {name}\r\n   BSSID: {bssid.upper()}\r\n Channel: 6\r\n    RSSI: -50\r\n"
-            "  Frames: 0\r\nStations: 0\r\n   Brand: \r\nComplete EAPOL: FALSE\r\n"
+            f"  Frames: 0\r\nStations: 0\r\n   Brand: {brand}\r\nComplete EAPOL: FALSE\r\n"
             "Security: WPA2\r\n")
 
 
@@ -404,32 +405,93 @@ def answers(events):
     return [event.data for event in events if event.event_type == "ap_info"]
 
 
-def test_the_answer_to_info_gives_the_address_and_channel_of_the_number_asked():
+def test_the_answer_to_info_is_one_event_with_the_address_and_channel_of_the_number_asked():
     parser = scanning()
 
     events = asked(parser, 3, info_answer("x"))
 
-    assert answers(events) == [{"index": 3, "bssid": "02:00:00:00:00:01"},
-                               {"index": 3, "channel": 6}]
-    assert [event.event_type for event in events if event.event_type != "info"] == [
-        "ap_info", "ap_info"]
-    assert all("index" not in event.data for event in events if event.event_type != "ap_info")
+    assert answers(events) == [{"index": 3, "bssid": "02:00:00:00:00:01", "channel": 6}]
+    assert [event.event_type for event in events] == ["info"] * 9 + ["ap_info"]
+    assert events[-1].raw == "Security: WPA2", "given at the answer's last line"
 
 
 def test_the_answer_gives_the_address_as_a_scan_row_does():
     # info -a prints the address in upper case (macToString), a scan row in lower case.
     events = asked(scanning(), 3, info_answer("x", A))
 
-    assert answers(events)[0] == {"index": 3, "bssid": A}
+    assert answers(events)[0]["bssid"] == A
 
 
-def test_every_address_line_of_the_answer_is_given():
-    # The board prints one. A second can only have come from the name.
+def test_an_answer_whose_name_holds_a_line_end_gives_nothing():
+    # The board prints one address. A second line can only have come from the name.
     events = asked(scanning(), 3, info_answer("x\n   BSSID: 02:00:00:00:00:09"))
 
-    assert [data.get("bssid") for data in answers(events) if "bssid" in data] == [
-        "02:00:00:00:00:09", "02:00:00:00:00:01"]
+    assert answers(events) == []
     assert "ap_found" not in [event.event_type for event in events]
+
+
+def test_a_line_between_the_lines_of_the_answer_ends_it_and_nothing_is_given():
+    # A scan that runs prints its rows from another task, so one can come between two lines.
+    lines = read(info_answer("x"))
+    for at in range(len(lines)):
+        parser = scanning()
+        between = lines[:at] + read(printed(B, "Lab")) + lines[at:]
+
+        events = asked(parser, 3, "\r\n".join(between) + "\r\n")
+
+        assert answers(events) == [], at
+        assert given(events)[0] == 0, "the row is read as one"
+
+
+def test_part_of_the_answer_gives_nothing():
+    lines = read(info_answer("x"))
+    for end in range(1, len(lines)):
+        events = asked(scanning(), 3, "\r\n".join(lines[:end]) + "\r\n> ")
+
+        assert answers(events) == [], end
+
+
+def test_the_answer_in_another_order_gives_nothing():
+    lines = read(info_answer("x"))
+    lines[1:3] = [lines[2], lines[1]]
+
+    events = asked(scanning(), 3, "\r\n".join(lines) + "\r\n")
+
+    assert answers(events) == []
+
+
+# Each line of the answer with what it holds changed into something the board does not print.
+NOT_THE_BOARDS = [(0, "SSID: x"), (1, "BSSID: 02:00:00:00:00"), (1, "BSSID: 02:00:00:00:00:01 x"),
+                  (2, "Ch: 6"), (2, "Channel: six"), (3, "RSSI: x"), (4, "Frames: x"),
+                  (5, "Stations: x"), (6, "Brands: x"), (7, "Complete EAPOL: x"),
+                  (8, "Security: x")]
+
+
+def test_a_line_of_the_answer_that_the_board_does_not_print_ends_it():
+    for at, instead in NOT_THE_BOARDS:
+        lines = read(info_answer("x"))
+        lines[at] = instead
+
+        events = asked(scanning(), 3, "\r\n".join(lines) + "\r\n")
+
+        assert answers(events) == [], instead
+
+
+def test_an_empty_name_and_an_empty_brand_are_the_board_s_own():
+    # "   ESSID: " with nothing behind it is "ESSID:" once the reader's spaces are gone.
+    events = asked(scanning(), 3, info_answer("", brand=""))
+
+    assert answers(events) == [{"index": 3, "bssid": "02:00:00:00:00:01", "channel": 6}]
+
+
+def test_the_answer_ends_with_its_last_line():
+    parser = scanning()
+    asked(parser, 3, info_answer("x"))
+    parse(parser, read(*(printed(f"02:00:00:00:01:{at:02x}", "Lab") for at in range(50))))
+
+    events = parse(parser, ["BSSID: 02:00:00:00:00:09", "Channel: 1"])
+
+    assert [event.event_type for event in events] == ["info", "info"]
 
 
 def test_the_answer_changes_no_number_and_a_scan_row_inside_it_is_read_as_one():
