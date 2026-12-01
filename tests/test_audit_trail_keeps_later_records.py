@@ -642,3 +642,53 @@ def test_the_count_is_read_again_when_only_the_time_of_a_file_changed(path):
     assert (path.stat().st_ino, path.stat().st_size) == (seen.st_ino, seen.st_size)
 
     assert (trail.unread(), trail.unchecked()) == (1, 1)
+
+
+# -- what a power cut leaves after the last record ----------------------------------------------
+
+#: What a file system can leave where the last bytes of a file were not on the disk yet when the
+#: power went: its size was, and the place reads as NUL bytes.
+NULS = b"\0" * 37
+
+
+@pytest.mark.parametrize("ends", [b"\n", b""], ids=["with a line end", "without one"])
+def test_a_last_record_followed_by_nul_bytes_is_kept_and_the_bytes_go(path, ends):
+    whole = records(path)
+    path.write_bytes(whole[:-1] + NULS + ends)
+
+    AuditTrail(path)
+
+    assert path.read_bytes() == whole
+
+
+@pytest.mark.parametrize("ends", [b"\n", b""], ids=["with a line end", "without one"])
+def test_a_later_version_s_last_record_followed_by_nul_bytes_is_kept(path, ends):
+    whole = three_with_two_later(path)
+    path.write_bytes(whole[:-1] + NULS + ends)
+
+    AuditTrail(path)
+
+    assert path.read_bytes() == whole
+
+
+@pytest.mark.parametrize("ends", [b"\n", b""], ids=["with a line end", "without one"])
+def test_a_last_line_of_nul_bytes_alone_is_taken_off(path, ends):
+    whole = records(path)
+    append(path, NULS + ends)
+
+    AuditTrail(path)
+
+    assert path.read_bytes() == whole
+
+
+def test_nul_bytes_taken_off_after_a_record_are_said_by_their_count(path, caplog):
+    whole = records(path)
+    path.write_bytes(whole[:-1] + NULS)
+
+    with caplog.at_level("WARNING", logger="src.security.audit_trail"):
+        AuditTrail(path).record("app_start")
+
+    assert said(caplog) == [
+        f"{len(NULS)} NUL bytes after the last record of audit-trail.jsonl were taken off"]
+    assert path.read_bytes().startswith(whole)
+    assert AuditTrail(path).verify_integrity() == (True, -1)
