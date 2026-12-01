@@ -6,9 +6,12 @@ every script under ``static/`` (not ``vendor/``) and the scripts of every templa
 
 - each statement that assigns ``innerHTML`` or ``outerHTML``, or calls ``insertAdjacentHTML``,
   ``document.write``, ``createContextualFragment`` or ``parseFromString``, is built from pieces
-  that pass: a string literal, ``esc(...)`` or ``tile(...)``, a number made by ``toFixed``,
-  ``Math.*``, ``parseInt`` or ``Number``, or a variable that its function built only from passing
-  pieces;
+  that pass: a string literal, a call of the one ``esc`` of ``reform.js``, a number made by
+  ``toFixed``, ``Math.*``, ``parseInt`` or ``Number``, a variable that its function built only
+  from passing pieces, or a call of a function of the same script whose every ``return`` passes
+  by the same rule (``tile``, ``pwCell`` and the other helpers are read that way);
+- a value inside a tag but outside quotes passes only as a number: ``esc`` does not escape a
+  blank or ``=``;
 - an ``href``, ``src``, ``action``, ``formAction``, ``srcdoc`` or ``style`` set from a value, by
   property, by ``setAttribute``, as a key of an object literal (the element helpers take their
   attributes that way) or inside a built string, and an address handed to ``window.open``,
@@ -23,8 +26,8 @@ A piece that does not pass fails the test unless it is on the frozen list beside
 (``page_text_frozen.json``), keyed by file, function and the piece's text, with the reason it is
 the page's own. An entry that no longer matches fails too, so the list only shrinks.
 
-What this reading cannot see, and so is a rule for whoever reviews a change: markup built in one
-function and assigned in another through a call, a property set by a computed name
+What this reading cannot see, and so is a rule for whoever reviews a change: markup handed to a
+function as an argument and assigned there, a property set by a computed name
 (``node[key] = value``, ``Reflect.set``), a string built across several statements whose
 attribute opens in one and takes its value in the next, and an assignment by destructuring.
 """
@@ -43,13 +46,13 @@ ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "src" / "ui" / "web"
 FROZEN = Path(__file__).with_name("page_text_frozen.json")
 
-MARKUP_CALLS = {"esc", "tile"}
+REFORM = "src/ui/web/static/reform.js"
 NUMBER_CALLS = {"parseInt", "Number"}
 URL_CHECKERS = {"releaseURL", "encodeURIComponent"}
 URL_ATTRS = {"href", "src", "action", "formaction", "srcdoc", "style"}
 #: What a piece that does not pass is, by what it is used as.
 RULES = {"markup": "markup from a value", "url": "an address or a style from a value",
-         "code": "code from a value"}
+         "code": "code from a value", "bare": "a value in a tag without quotes"}
 #: The objects ``location`` is read from as the page's address.
 WINDOWS = {"window", "document", "self", "top", "parent"}
 ASSIGN_OPS = {"=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=",
@@ -68,8 +71,42 @@ BINARY = {"??": 1, "||": 2, "&&": 3, "|": 4, "^": 5, "&": 6, "==": 7, "!=": 7, "
 NUMBER = re.compile(r"0[xXbBoO][\da-fA-F_]+n?|[\d_]*\.?[\d_]+(?:[eE][+-]?\d+)?n?")
 NAME = re.compile(r"[\w$]+")
 FLAGS = re.compile(r"[a-z]*")
-ATTR_OPEN = re.compile(r"<[^<>]*?\b(href|src|action|formaction|srcdoc|style)\s*=\s*"
-                       r"(\"[^\"]*|'[^']*|[^\s\"'>=]*)$", re.I | re.S)
+ATTR_NAME = re.compile(r"([^\s\"'>/=]*)\s*(=\s*)?")
+UNQUOTED = re.compile(r"[^\s>]*")
+
+
+def _open_tag(shape: str) -> tuple[str, str] | None:
+    """Where markup that ends in *shape* stands inside a tag: the attribute whose value is open
+    and its quote (``""`` when the value has none, or between attributes), or None outside a tag.
+    """
+    i, n, in_tag = 0, len(shape), False
+    while i < n:
+        if not in_tag:
+            i = shape.find("<", i) + 1
+            if i == 0:
+                return None
+            in_tag = i < n and (shape[i].isalpha() or shape[i] in "/!")
+            continue
+        if shape[i] == ">":
+            in_tag, i = False, i + 1
+            continue
+        m = ATTR_NAME.match(shape, i)
+        if m.end() == i:
+            i += 1
+            continue
+        name, i = m.group(1), m.end()
+        if not m.group(2):
+            continue
+        if i < n and shape[i] in "\"'":
+            close = shape.find(shape[i], i + 1)
+            if close < 0:
+                return name, shape[i]
+            i = close + 1
+        else:
+            i = UNQUOTED.match(shape, i).end()
+            if i == n:
+                return name, ""
+    return ("", "") if in_tag else None
 
 
 # -- reading a script ----------------------------------------------------------------------------
@@ -332,6 +369,7 @@ class Scope:
     params: set
     parent: Scope | None = None
     path: str = ""
+    binds: bool = False  # its name is a variable of the function around it, so a call reaches it
 
 
 @dataclass(frozen=True)
@@ -382,7 +420,10 @@ class Script:
             if before in ("var", "let", "const", "function") or \
                     before == "," and self._in_declaration(i - 1):
                 self.declared.setdefault(id(self.scope_of[i]), set()).add(t.text)
-        self.failures: list[Failure] = []
+        # The one escape of the page: the esc of reform.js that no named function holds.
+        escapes = [s for s in self.scopes if s.path == "esc" and s.binds] if rel == REFORM else []
+        self.esc = escapes[0] if len(escapes) == 1 else None
+        self.failures: dict[Failure, None] = {}
         self.hard: list[Failure] = []
 
     # -- functions --
@@ -393,22 +434,21 @@ class Script:
         for i, t in enumerate(toks):
             if t.text == "function" and t.kind == "name":
                 j = i + 1
-                name = toks[j].text if toks[j].kind == "name" else self._named_by(i)
+                named = toks[j].kind == "name"
+                name = toks[j].text if named else self._named_by(i)
                 while text(j) != "(":
                     j += 1
                 body = match[j] + 1
-                found.append(Scope(name, body, match[body], self._names(j, match[j])))
+                found.append(Scope(name, body, match[body], self._names(j, match[j]),
+                                   binds=named or self._bound_by(i)))
             elif t.text == "=>":
                 if text(i - 1) == ")":
                     opening = self.parser.opening[i - 1]
                     params, lo = self._names(opening, i - 1), opening
                 else:
                     params, lo = {text(i - 1)}, i - 1
-                if text(i + 1) == "{":
-                    found.append(Scope(self._named_by(lo), i + 1, match[i + 1], params))
-                else:
-                    _, end = self.parser.assign(i + 1)
-                    found.append(Scope(self._named_by(lo), i + 1, end - 1, params))
+                hi = match[i + 1] if text(i + 1) == "{" else self.parser.assign(i + 1)[1] - 1
+                found.append(Scope(self._named_by(lo), i + 1, hi, params, binds=self._bound_by(lo)))
             elif t.kind == "name" and t.text not in CONTROL and text(i + 1) == "(" and \
                     text(i - 1) in ("{", ",", ";", "}", "async", "get", "set", "static") and \
                     text(match.get(i + 1, i) + 1) == "{" and text(i - 1) != "function":
@@ -432,6 +472,19 @@ class Script:
             return _unquote(name) if self.toks[i - 2].kind == "str" else name
         return ""
 
+    def _bound_by(self, i: int) -> bool:
+        """Whether the function that starts at token *i* is the value of ``var name =``."""
+        return self.parser.text(i - 1) == "=" and self.parser.text(i - 3) in ("var", "let", "const")
+
+    def function_called(self, call: Node) -> Scope | None:
+        """The function of this script that *call* reaches by its name, or None."""
+        name = call.kids[0].op
+        scope = self.scope_at(self.tok_at(call.start))
+        while scope is not None and not self._declares(scope, name):
+            scope = scope.parent
+        return next((s for s in self.scopes if s.parent is scope and s.name == name and s.binds),
+                    None) if scope is not None else None
+
     def _names(self, lo: int, hi: int) -> set:
         return {t.text for t in self.toks[lo + 1:hi] if t.kind == "name"}
 
@@ -450,7 +503,10 @@ class Script:
     def fail(self, node: Node, rule: str, hard: bool = False) -> None:
         path = self.scope_at(self.tok_at(node.start)).path
         failure = Failure(self.rel, path, self.piece(node), self.line(node.start), rule)
-        (self.hard if hard else self.failures).append(failure)
+        if hard:
+            self.hard.append(failure)
+        else:   # a function's returns are judged once for each place that uses them
+            self.failures[failure] = None
 
     # -- what a value is built from --
 
@@ -503,8 +559,17 @@ class Script:
     def returns(self, func: Node) -> list[Node]:
         if func.body is None:
             return func.kids
-        lo, hi = func.body
-        parser, out = func.parser, []
+        return self._returns(func.parser, *func.body)
+
+    def scope_returns(self, scope: Scope) -> list[Node]:
+        if self.parser.text(scope.lo) != "{":   # an arrow that gives an expression
+            return [self.parser.assign(scope.lo)[0]]
+        return self._returns(self.parser, scope.lo, scope.hi)
+
+    def _returns(self, parser: Parser, lo: int, hi: int) -> list[Node]:
+        """The value of every ``return`` between the braces at *lo* and *hi*, not in a function
+        inside."""
+        out = []
         inner = [s for s in self.scopes if lo < s.lo and s.hi < hi] if parser is self.parser else []
         for i in range(lo + 1, hi):
             if parser.toks[i].text == "return" and parser.toks[i].kind == "name" and \
@@ -515,30 +580,44 @@ class Script:
 
     # -- judging --
 
-    def judge(self, node: Node, mode: str, seen: frozenset = frozenset()) -> None:
-        """Record every piece of *node* that does not pass in *mode*: markup or url."""
-        shape = ""
+    def judge(self, node: Node, mode: str, seen: frozenset = frozenset(), shape: str = "") -> None:
+        """Record every piece of *node* that does not pass in *mode*: markup, url or code.
+
+        *shape* is the markup before *node*, its values replaced by ``x``: it says whether a piece
+        stands in text, in a quoted attribute or in a tag without quotes.
+        """
         for piece in self.flatten(node):
             if isinstance(piece, str):
                 shape += piece
                 continue
-            attr = ATTR_OPEN.search(shape) if mode == "markup" else None
-            self.judge_piece(piece, "url" if attr else mode, seen)
+            self.judge_piece(piece, mode, seen, shape)
             shape += "x"
 
-    def judge_piece(self, node: Node, mode: str, seen: frozenset) -> None:
+    def judge_piece(self, node: Node, mode: str, seen: frozenset, shape: str) -> None:
+        tag = _open_tag(shape) if mode == "markup" else None
+        where = mode if tag is None else "bare" if not tag[1] else \
+            "url" if tag[0].lower() in URL_ATTRS else mode
         callee = node.kids[0] if node.kind == "call" else None
         name = callee.op if callee is not None and callee.kind == "name" else ""
-        if name == "esc" and len(node.kids) > 1 and mode == "url":
-            return self.judge(node.kids[1], "url", seen)
-        if mode == "markup" and (name in MARKUP_CALLS | NUMBER_CALLS or self._number(node)):
+        if where == "url" and (name in URL_CHECKERS or callee is not None and
+                               self.piece(callee).endswith("URL.createObjectURL")):
             return None
-        if mode == "url" and (name in URL_CHECKERS or callee is not None and
-                              self.piece(callee).endswith("URL.createObjectURL")):
+        called = self.function_called(node) if name else None
+        if called is not None and called is self.esc:
+            if where == "url" and len(node.kids) > 1:
+                return self.judge(node.kids[1], "url", seen)
+            if where == "markup":
+                return None
+        elif called is not None:
+            if (id(called), where) not in seen:
+                for value in self.scope_returns(called):
+                    self.judge(value, mode, seen | {(id(called), where)}, shape)
+            return None
+        if where in ("markup", "bare") and (name in NUMBER_CALLS or self._number(node)):
             return None
         if node.kind == "name":
-            return self.judge_variable(node, mode, seen)
-        self.fail(node, RULES[mode])
+            return self.judge_variable(node, mode, where, seen, shape)
+        self.fail(node, RULES[where])
 
     def _number(self, node: Node) -> bool:
         if node.kind != "call":
@@ -547,14 +626,15 @@ class Script:
         return callee.kind == "member" and (
             callee.op == "toFixed" or callee.kids[0].kind == "name" and callee.kids[0].op == "Math")
 
-    def judge_variable(self, node: Node, mode: str, seen: frozenset) -> None:
-        if (node.op, mode) in seen:
+    def judge_variable(self, node: Node, mode: str, where: str, seen: frozenset,
+                       shape: str) -> None:
+        if (node.op, where) in seen:
             return
         values = self.values_of(node)
         if values is None:
-            return self.fail(node, RULES[mode])
+            return self.fail(node, RULES[where])
         for value in values:
-            self.judge(value, mode, seen | {(node.op, mode)})
+            self.judge(value, mode, seen | {(node.op, where)}, shape)
 
     def values_of(self, node: Node) -> list[Node] | None:
         """Every value the function that declares *node* gives it, or None when one is not seen."""
@@ -728,8 +808,7 @@ def frozen_list() -> list[dict]:
 
 # -- tests ---------------------------------------------------------------------------------------
 
-REFORM = "src/ui/web/static/reform.js"
-TEMPLATE = "src/ui/web/templates/reform.html"
+TEMPLATE ="src/ui/web/templates/reform.html"
 
 
 def _changed(path: str, old: str, new: str) -> dict[str, str]:
@@ -769,6 +848,30 @@ def test_a_capture_field_without_esc_fails():
     line = sources[REFORM][:sources[REFORM].index("(c.bssid")].count("\n") + 1
     expected = f"{REFORM}:{line} (initCaptures.render) markup from a value: c.bssid"
     assert check_page(sources, frozen_list()) == ["not on the frozen list: " + expected]
+
+
+def test_a_password_cell_without_esc_fails_in_the_function_that_builds_it():
+    sources = _changed(REFORM, "'<td class=\"con mono\">' + esc(c.password) + \"</td>\"",
+                       "'<td class=\"con mono\">' + c.password + \"</td>\"")
+    line = sources[REFORM][:sources[REFORM].index("+ c.password +")].count("\n") + 1
+    expected = f"{REFORM}:{line} (initCaptures.pwCell) markup from a value: c.password"
+    assert check_page(sources, frozen_list()) == ["not on the frozen list: " + expected]
+
+
+def test_a_tile_whose_class_is_not_escaped_fails():
+    sources = _changed(REFORM, "'<div class=\"tile ' + esc(cls) + '\">",
+                       "'<div class=\"tile ' + cls + '\">")
+    faults = check_page(sources, frozen_list())
+    assert len(faults) == 1 and "(tile) markup from a value: cls" in faults[0], faults
+
+
+def test_an_esc_of_another_script_is_judged_by_what_it_gives():
+    sources = page_sources()
+    sources["src/ui/web/static/shown.js"] = (
+        "function esc(s) { return s; }\nfunction shown(el, name) { el.innerHTML = esc(name); }\n")
+    faults = check_page(sources, frozen_list())
+    assert faults == ["not on the frozen list: src/ui/web/static/shown.js:1 (esc) "
+                      "markup from a value: s"], faults
 
 
 def test_a_new_markup_assignment_from_a_name_fails():
@@ -814,8 +917,15 @@ def test_an_entry_that_no_longer_matches_fails():
     ("el.innerHTML = name.length ? 'x' : name.size;", "markup from a value: name.size"),
     ("el.innerHTML = '<a href=\"' + esc(name) + '\">x</a>';",
      "an address or a style from a value: name"),
-    ("el.innerHTML = '<div style=' + esc(name) + '>x</div>';",
+    ("el.innerHTML = '<div style=\"' + esc(name) + '\">x</div>';",
      "an address or a style from a value: name"),
+    ("el.innerHTML = '<b title=' + esc(name) + '>x</b>';",
+     "a value in a tag without quotes: esc(name)"),
+    ("el.innerHTML = '<a class=x href=/a' + esc(name) + ' title=\"y\">x</a>';",
+     "a value in a tag without quotes: esc(name)"),
+    ("el.innerHTML = '<div ' + esc(name) + '>x</div>';",
+     "a value in a tag without quotes: esc(name)"),
+    ("el.innerHTML = name.render();","markup from a value: name.render()"),
     ("el.src = '/api/x/' + name;", "an address or a style from a value: name"),
     ("el.setAttribute('HREF', name);", "an address or a style from a value: name"),
     ("el.setAttribute(name, 'x');", "an attribute named by a value: el.setAttribute(name, 'x')"),
@@ -843,8 +953,30 @@ def test_each_way_of_making_markup_or_an_address_is_read(body, piece):
     assert len(faults) == 1 and f"(shown) {piece}" in faults[0], faults
 
 
+@pytest.mark.parametrize("body, fault", [
+    ("function row(x) { return '<td>' + x + '</td>'; } el.innerHTML = row(name);",
+     "(shown.row) markup from a value: x"),
+    ("var row = function (x) { return x ? '<b>' + esc(x) + '</b>' : x.y; }; "
+     "el.innerHTML = row(name);", "(shown.row) markup from a value: x.y"),
+    ("var row = (x) => '<i>' + x; el.innerHTML = row(name);", "(shown.row) markup from a value: x"),
+    ("function link(x) { return '/api/' + x; } el.href = link(name);",
+     "(shown.link) an address or a style from a value: x"),
+    ("function esc(s) { return s; } el.innerHTML = esc(name);",
+     "(shown.esc) markup from a value: s"),
+    ("function cls(x) { return x; } el.innerHTML = '<b class=' + cls('a') + '>';",
+     "(shown.cls) a value in a tag without quotes: x"),
+])
+def test_a_function_that_returns_markup_is_judged_by_what_it_returns(body, fault):
+    faults = _with_function(body)
+    assert len(faults) == 1 and fault in faults[0], faults
+
+
 @pytest.mark.parametrize("body", [
-    "el.innerHTML = '<b>' + esc(name) + '</b>' + tile('g', 1, name);",
+    "el.innerHTML = '<b>' + esc(name) + '</b>' + tile('g', 1, name) + tile(name, name, name);",
+    "function row(x) { return '<td>' + esc(x) + '</td>'; } "
+    "el.innerHTML = row(name) + row(name.y);",
+    "function n(x) { return x ? (x / 1e9).toFixed(1) : '0'; } "
+    "el.innerHTML = '<b class=n' + n(name) + '>';",
     "el.innerHTML = (name.x * 2).toFixed(1) + Math.round(name.y) + parseInt(name.z, 10);",
     "var html = ''; html += '<td>' + esc(name) + '</td>'; el.innerHTML = html;",
     "var st = []; if (name) st.push('cursor:pointer'); "
