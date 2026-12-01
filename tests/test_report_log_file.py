@@ -15,6 +15,7 @@ import os
 import stat
 import threading
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -367,15 +368,16 @@ def never_opened(*_args, **_kwargs):
     raise AssertionError("the log file was opened")
 
 
-def found(mode, attributes=0):
-    """What the system says of a path: its *mode*, and on Windows its *attributes*."""
-    return os.stat_result((mode, 0, 0, 0, 0, 0, 0, 0, 0, 0), {"st_file_attributes": attributes})
+def found(mode, attributes=0, tag=0):
+    """What the system says of a path: its *mode*, and on Windows its *attributes* and the tag
+    of a reparse point. It holds them on every system, so that each case runs on each."""
+    return SimpleNamespace(st_mode=mode, st_file_attributes=attributes, st_reparse_tag=tag)
 
 
-def asked_of(monkeypatch, path, answer, attributes=0) -> list:
+def asked_of(monkeypatch, path, answer, attributes=0, tag=0) -> list:
     """Stand in for os.lstat of *path*: it gives *answer*, a mode or an error to raise, with
-    *attributes*, and says each time it was asked. os.stat of *path*, which follows a link,
-    fails the test. Every other path is asked of the system."""
+    *attributes* and *tag*, and says each time it was asked. os.stat of *path*, which follows a
+    link, fails the test. Every other path is asked of the system."""
     asked = []
     real_lstat, real_stat = os.lstat, os.stat
 
@@ -385,7 +387,7 @@ def asked_of(monkeypatch, path, answer, attributes=0) -> list:
         asked.append(name)
         if isinstance(answer, BaseException):
             raise answer
-        return found(answer, attributes)
+        return found(answer, attributes, tag)
 
     def followed(name, *args, **kwargs):
         if os.fspath(name) == str(path):
@@ -529,20 +531,44 @@ def test_a_path_that_cannot_be_asked_could_not_be_read_and_nothing_is_held(
 LINK = "## End of the log file\nThe log file is a link, so it was not read.\n"
 
 
-@pytest.mark.parametrize("mode, attributes", [
-    (stat.S_IFLNK, 0),
-    (stat.S_IFLNK, stat.FILE_ATTRIBUTE_REPARSE_POINT),
-    (stat.S_IFREG, stat.FILE_ATTRIBUTE_REPARSE_POINT),
-    (stat.S_IFDIR, stat.FILE_ATTRIBUTE_REPARSE_POINT),
+REPARSE = stat.FILE_ATTRIBUTE_REPARSE_POINT
+#: Reparse tags of winnt.h: a symbolic link and a junction stand for another name.
+SYMLINK, MOUNT_POINT = 0xA000000C, 0xA0000003
+
+
+@pytest.mark.parametrize("mode, attributes, tag", [
+    (stat.S_IFLNK, 0, 0),
+    (stat.S_IFLNK, REPARSE, SYMLINK),
+    (stat.S_IFREG, REPARSE, SYMLINK),
+    (stat.S_IFDIR, REPARSE, MOUNT_POINT),
+    (stat.S_IFREG, REPARSE, 0xA0000019),
 ])
 def test_a_link_at_the_path_is_not_followed_and_nothing_is_opened(
-        tmp_path, monkeypatch, mode, attributes):
-    # A symbolic link, and on Windows a junction or any other reparse point: to follow one to a
-    # serial port would open the port.
+        tmp_path, monkeypatch, mode, attributes, tag):
+    # A symbolic link, and on Windows a junction or any reparse point that stands for another
+    # name: to follow one to a serial port would open the port.
     path = str(tmp_path / "cc.log")
-    asked = asked_of(monkeypatch, path, mode | 0o777, attributes)
+    asked = asked_of(monkeypatch, path, mode | 0o777, attributes, tag)
     text = of_the_log_file(monkeypatch, path)
     assert text.endswith(LINK)
+    assert asked == [path] and str(tmp_path) not in text
+
+
+KEPT = ("## End of the log file\nThe log file is kept by another program, such as a folder that "
+        "syncs, so it was not read.\n")
+
+
+@pytest.mark.parametrize("tag", [0x9000001A, 0x9000601A, 0x80000017, 0x80000013, 0x80000021,
+                                 0x80000023, 0x8000001B, 0])
+def test_a_file_another_program_keeps_is_not_called_a_link_and_is_not_opened(
+        tmp_path, monkeypatch, tag):
+    # A file of a folder that syncs, one the system keeps compressed or shared with its
+    # duplicates, and one whose tag the system did not give: to read one can fetch it from
+    # another computer.
+    path = str(tmp_path / "cc.log")
+    asked = asked_of(monkeypatch, path, stat.S_IFREG | 0o644, REPARSE, tag)
+    text = of_the_log_file(monkeypatch, path)
+    assert text.endswith(KEPT)
     assert asked == [path] and str(tmp_path) not in text
 
 
@@ -585,7 +611,9 @@ def swapped_once_asked(monkeypatch, path, mode, attributes=0) -> list:
 @pytest.mark.parametrize("mode, attributes, said", [
     (stat.S_IFIFO, 0, NOT_PLAIN),
     (stat.S_IFCHR, 0, NOT_PLAIN),
-    (stat.S_IFREG, stat.FILE_ATTRIBUTE_REPARSE_POINT, LINK),
+    # Windows gives no reparse tag of a file that is open: nothing says it stands for a name.
+    (stat.S_IFREG, REPARSE, KEPT),
+    (stat.S_IFLNK, 0, LINK),
 ])
 def test_what_was_put_in_the_file_s_place_after_it_was_asked_is_not_read(
         tmp_path, monkeypatch, mode, attributes, said):

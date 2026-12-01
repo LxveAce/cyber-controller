@@ -425,14 +425,24 @@ def _by_name(path: str) -> str | None:
     return None
 
 
+#: The bit of a reparse tag that says the file stands for another name, as a symbolic link and
+#: a junction do (winnt.h, ``IsReparseTagNameSurrogate``).
+_NAME_SURROGATE = 0x20000000
+
+
 def _not_plain(found: os.stat_result) -> str | None:
     """Why a log file the system said *found* of is not read, or None for a plain file. A link
-    is not followed: on Windows a junction and any other reparse point are links too, and only
-    Windows says that, in ``st_file_attributes``. A pipe or a terminal would hold the read, and
-    with it every thread that logs."""
-    if stat.S_ISLNK(found.st_mode) or getattr(found, "st_file_attributes", 0) & (
-            stat.FILE_ATTRIBUTE_REPARSE_POINT):
+    is not followed: on Windows a reparse point whose tag stands for another name is a link
+    too, and only Windows says that, in ``st_file_attributes`` and ``st_reparse_tag``. Any
+    other reparse point is kept by a program of its own, as a folder that syncs keeps its
+    files, and to read it can fetch it from another computer. A pipe or a terminal would hold
+    the read, and with it every thread that logs."""
+    reparse = getattr(found, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    if stat.S_ISLNK(found.st_mode) or reparse and found.st_reparse_tag & _NAME_SURROGATE:
         return "The log file is a link, so it was not read."
+    if reparse:
+        return ("The log file is kept by another program, such as a folder that syncs, so it "
+                "was not read.")
     if not stat.S_ISREG(found.st_mode):
         return "The log file is not a plain file, so it was not read."
     return None
