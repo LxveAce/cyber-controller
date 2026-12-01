@@ -505,6 +505,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A folder ending in `.bin` is no longer listed as a backup. Only backup files appear in the backup list.
 - When the firmware-files folder cannot be listed, its list says why and asks you to check read access. No file is removed.
 - On Linux and macOS, a missing qFlipper-cli badge says to install qFlipper for that system and put qFlipper-cli on PATH. The Flipper Zero card can fetch it only on Windows.
+- Identify no longer names a board ESP32-DIV, HaleHound, BlueJammer, Flock-You, the drone mesh, the CSI sensor or Meshtastic from text it printed. None of these has a command line, so none can answer the help that Identify asks, and a scan prints names other devices chose, which can hold such a line. A board renamed so lost its stop, and as Meshtastic its connection was turned to frames. Such a board keeps the firmware it had, and you choose one of these by hand. A Meshtastic node chosen by hand is still proven by its framed answer.
 
 ## [2.0.1] — 2026-09-04
 
