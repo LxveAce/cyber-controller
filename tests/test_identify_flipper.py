@@ -275,6 +275,7 @@ def test_the_answer_as_each_firmware_prints_it(sentence):
     "`{}` command not found, use `help` or `!` to list all available commands".format(WORD),
     WHITE + WELCOME,
     FROM_1_3.format(WORD).replace("try `help`", "try `anything at all`"),
+    FROM_1_3.format(WORD) + "\x1b[ESSID: xm",
     NEAR.format(WORD).replace("to list all available commands", "to list them"),
     "\x07`{}` command not found, use `help` or `!` to list all available commands".format(WORD),
     UP_TO_1_2.format(WORD).replace("to list all available commands", "to list them"),
@@ -439,7 +440,42 @@ def plug(monkeypatch, port: Recorder, firmware: str = "",
     dm = DeviceManager(identify_on_connect=lambda: setting, probe_word=lambda: word)
     dm.add_device(Device(port="COM7", firmware=firmware, board_type=board_type))
     conn = dm.open_connection("COM7")
+    held_once(dm)
     return dm, conn
+
+
+class HeldOnce:
+    """A connection's line lock that fails at once when the thread that holds it asks for it
+    again, where the lock itself would wait for good."""
+
+    def __init__(self, lock) -> None:
+        self._lock, self._holder = lock, None
+
+    def acquire(self, *args, **kwargs):
+        assert self._holder is not threading.current_thread(), (
+            "the line lock was asked for by the thread that holds it")
+        taken = self._lock.acquire(*args, **kwargs)
+        if taken:
+            self._holder = threading.current_thread()
+        return taken
+
+    def release(self):
+        self._holder = None
+        self._lock.release()
+
+    def locked(self):
+        return self._lock.locked()
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, *_exc):
+        self.release()
+
+
+def held_once(dm: DeviceManager) -> None:
+    wire = dm._wires["COM7"]
+    wire.line_lock = HeldOnce(wire.line_lock)
 
 
 @pytest.fixture
@@ -1052,6 +1088,7 @@ def plug_noted(monkeypatch, probe_word=lambda: WORD) -> tuple[DeviceManager, Not
     dm = DeviceManager(identify_on_connect=lambda: False, probe_word=probe_word)
     dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
     dm.open_connection("COM7")
+    held_once(dm)
     return dm, built[0]
 
 
@@ -1108,6 +1145,7 @@ def test_a_probe_a_newer_identify_overtook_before_its_word_raises_no_line(monkey
 
     assert done.is_set() and result.stale
     assert port.wire == [WORD] and ("dtr", True) not in port.events
+    assert port.line_ending == "\n"
 
 
 def test_a_newer_probe_raises_the_line_after_an_older_ones_end_has_set_it(monkeypatch):
@@ -1140,6 +1178,116 @@ def test_a_newer_probe_raises_the_line_after_an_older_ones_end_has_set_it(monkey
         wire.line_lock = lock
     assert port.events == [("dtr", True), ("write", WORD), ("dtr", False),
                            ("dtr", True), ("write", WORD_B), ("dtr", False)]
+
+
+class Before:
+    """The port's line lock. The first time the thread *asking* asks for it once *sent* is set,
+    *meanwhile* runs first."""
+
+    def __init__(self, lock, asking: threading.Thread, sent, meanwhile) -> None:
+        self._lock, self._asking, self._sent, self._meanwhile = lock, asking, sent, meanwhile
+        self._ran = False
+
+    def acquire(self, *args, **kwargs):
+        if threading.current_thread() is self._asking and self._sent() and not self._ran:
+            self._ran = True
+            self._meanwhile()
+        return self._lock.acquire(*args, **kwargs)
+
+    def release(self):
+        self._lock.release()
+
+    def locked(self):
+        return self._lock.locked()
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, *_exc):
+        self.release()
+
+
+def test_a_probes_end_leaves_the_line_to_a_newer_one_that_raised_it_meanwhile(monkeypatch):
+    # The board did not answer the older probe, which held the line. As its end goes to set the
+    # line, another identify raises it for its own word: the end leaves the line and the line
+    # end to that one.
+    words = iter([WORD, WORD_B])
+    dm, port = plug_noted(monkeypatch, lambda: next(words))
+    asking = threading.current_thread()
+    newer_wrote, first_done = threading.Event(), threading.Event()
+
+    def ask_again():
+        dm.identify("COM7", origin=Origin.PERSON, timeout=1, settle=0)
+
+    newer = threading.Thread(target=ask_again, daemon=True)
+
+    def meanwhile():
+        newer.start()
+        assert newer_wrote.wait(60)
+
+    port.on_write = lambda: port.wire[-1] == WORD_B and newer_wrote.set()
+
+    class Waiting(Clock):
+        def sleep(self, seconds):
+            # The newer probe waits for its answer until the older one has ended.
+            if threading.current_thread() is newer:
+                assert first_done.wait(60)
+            super().sleep(seconds)
+
+    monkeypatch.setattr(handshake, "time", Waiting())
+    wire = dm._wires["COM7"]
+    lock = wire.line_lock
+    wire.line_lock = Before(lock, asking, lambda: WORD in port.wire, meanwhile)
+    try:
+        dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+        seen = (port.dtr, port.line_ending)
+    finally:
+        first_done.set()
+        if newer.is_alive():
+            newer.join(60)
+        wire.line_lock = lock
+    assert seen == (True, "\r")
+    assert port.events == [("dtr", True), ("write", WORD),
+                           ("dtr", True), ("write", WORD_B), ("dtr", False)]
+
+
+def test_one_ports_line_waits_for_no_other_ports(monkeypatch):
+    built: list[Noted] = []
+
+    def build(port, baud=115200, line_ending="\n", dtr=False):
+        built.append(Noted(port, baud, line_ending, dtr))
+        return built[-1]
+
+    monkeypatch.setattr(dm_module, "SerialConnection", build)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    for name in ("COM7", "COM8"):
+        dm.add_device(Device(port=name))
+        dm.open_connection(name)
+    first, second = built
+    other = threading.Thread(target=dm.set_firmware, args=("COM8", "flipper"),
+                             kwargs={"forced": True}, daemon=True)
+    # Set when COM8's line is set, or when the other thread finds COM8's line lock held.
+    either, got = threading.Event(), []
+    wire = dm._wires["COM8"]
+    lock = wire.line_lock
+    wire.line_lock = Waited(lock, [other], either)
+    second.on_set = lambda value: (got.append(value), either.set())
+
+    def on_set(value):
+        # While COM7's line is being set, a person marks the board on COM8 a Flipper.
+        other.start()
+        assert either.wait(60)
+        assert got == [True], "COM8's line waited for COM7's"
+
+    first.on_set = on_set
+    try:
+        dm.set_firmware("COM7", "flipper", forced=True)
+    finally:
+        either.set()
+        if other.is_alive():
+            other.join(60)
+        wire.line_lock = lock
+    assert first.dtr is True and second.dtr is True
 
 
 def test_a_board_marked_a_flipper_as_identify_ends_keeps_its_line_high(monkeypatch):
