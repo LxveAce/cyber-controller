@@ -638,9 +638,11 @@ test('a step of the arm gate says what was asked of which board, and what the bo
   assert.equal(says('arm_step', {}), 'Sent a step of the arm gate to a board.');
 });
 
-test('a disarm says Disarmed only when the board then said it is not armed', () => {
+test('a disarm says what the board then said, and never that it is disarmed', () => {
+  // A device near an LxveOS board can write the line that says it is not armed.
   const at = { ip: '127.0.0.1', user: 'admin', port: 'COM7' };
-  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: true, said: 'safe' }), 'Disarmed COM7.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: true, said: 'safe' }),
+    'Sent disarm to COM7. The board then said it is not armed.');
   assert.equal(says('arm_step', { ...at, step: 'disarm', answered: true, said: 'armed' }),
     'Sent disarm to COM7. The board then said it is armed.');
   assert.equal(says('arm_step', { ...at, step: 'disarm', answered: true, said: 'pending' }),
