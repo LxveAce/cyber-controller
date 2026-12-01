@@ -391,6 +391,17 @@ def test_a_question_inside_another_s_wait_is_printing_when_the_board_printed_sin
     assert doubt_of(doubt(hearing, clock, "number")) == why, "quiet for over 1 s each time"
 
 
+def test_a_line_read_at_the_very_moment_of_a_question_counts_as_printed_since_it():
+    """The clock may not tell a question from a line read right after it: the board's answer
+    can come within one reading of it."""
+    hearing, clock = record()
+    ask(hearing, "ask")
+    heard(hearing, clock, clock.now)
+    clock.now += 1.1
+    ask(hearing, "count")
+    assert doubt(hearing, clock, "number") == {"answer": {"printing": True}}
+
+
 def test_questions_on_a_quiet_line_are_each_quiet_inside_the_others_waits():
     hearing, clock = record()
     ask(hearing, "ask")
