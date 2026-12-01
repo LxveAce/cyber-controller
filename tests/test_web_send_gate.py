@@ -818,8 +818,8 @@ def test_nothing_is_written_to_a_board_that_asks_to_confirm_an_erase(rig, monkey
 
     gates = rig.client.get("/api/safety-state").get_json()["gates"]
     assert gates == [{"port": "COM7", "prompt": gates[0]["prompt"], "notice": CONFIRM,
-                      "attempts_left": None, "erase_asked": True, "sure": True, "why": "",
-                      "not_at_gate": None}]
+                      "attempts_left": None, "erase_asked": True, "sure": True, "real": False,
+                      "why": "", "not_at_gate": None}]
 
     unlock = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "hunter2"})
     assert unlock.status_code == 409
@@ -884,7 +884,8 @@ def test_the_state_route_lists_gated_ports(rig):
     state = rig.client.get("/api/safety-state").get_json()
     assert state["gates"] == [{
         "port": "COM7", "prompt": PROMPT_LINE, "notice": WRONG_LINE, "attempts_left": 1,
-        "erase_asked": False, "sure": True, "why": "", "not_at_gate": None}]
+        "erase_asked": False, "sure": True, "real": False, "why": "",
+        "not_at_gate": None}]
     assert rig.app.test_client().get("/api/safety-state").status_code == 401
 
 

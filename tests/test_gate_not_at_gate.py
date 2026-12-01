@@ -14,10 +14,13 @@ import pytest
 
 pytest.importorskip("flask")
 
-from src.core.deadman_auth import GateWatch, NotWaived
-from tests.support.sim_gate import CONFIRM, PROMPT
+from src.core.broadcast import AT_GATE, BroadcastVerb
+from src.core.deadman_auth import LIFTED_UNTYPED, GateWatch, NotWaived, gate_real
+from src.core.device_manager import Origin, SendRefused
+from tests.ports import identified
+from tests.support.sim_gate import ARM_ERROR, CONFIRM, PROMPT, wrong_line
 from tests.test_gate_in_doubt import PORTAL, Air, portal_then_prompt, stop_all, typed
-from tests.test_gate_lifted_by_output import ROW
+from tests.test_gate_lifted_by_output import LOCKED, ROW, STATUS
 from tests.test_web_arm import PORTAL_UP, _creds, safety_settings, ws  # noqa: F401
 
 KARMA = "the karma access point"
@@ -251,3 +254,189 @@ def test_a_port_the_app_does_not_know_is_refused(ws):  # noqa: F811
 
     assert (answer.status_code, answer.get_json()["error"]) == (
         400, "Unknown/unregistered port: COM99")
+
+
+# -- after the act: a line of the gate's own shuts the port again ------------------------------
+
+def real_words(port: str, left: str = "") -> str:
+    return (f"{port} answered a line the app sent after you said it was not at its gate, as only "
+            "its gate does. So it is at its gate, and the app sends it nothing more." + left)
+
+
+AFTER_LINES = ("COM7 printed ordinary output after the Dead Man's Switch prompt, and the app had "
+               "sent it lines after you said it was not at its gate. So it is not waiting at its "
+               "gate now. If it was at its gate when they were sent, each counted as a wrong "
+               "password, and the gate may have erased the board and started it again.")
+# The gate's lines in answer to a line it was sent (GateInput_serial.cpp:369-370, :374-376,
+# :327-328, :153-170, :257-258), and the lock of a board on a low supply, as BootGate.cpp:289
+# prints it.
+ANSWERS = [wrong_line(1), "suicide-gate: locked for 0s.", CONFIRM, STATUS, ARM_ERROR]
+ANSWER_IDS = ["refusal", "lock", "erase question", "status", "arm answer"]
+
+
+def waived(air=None) -> GateWatch:
+    """A watch whose gate in doubt a person said is not a gate."""
+    watch = in_doubt(air)
+    watch.waive(watch.offer()[1])
+    return watch
+
+
+@pytest.mark.parametrize("line", ANSWERS, ids=ANSWER_IDS)
+def test_the_gate_s_answer_to_a_line_the_app_wrote_after_the_act_proves_it_real(line):
+    watch = waived()
+    watch.note_write()
+
+    watch.feed(line)
+
+    assert (watch.gated, watch.real, watch.sure, watch.doubt, watch.offer()) == (
+        True, True, True, (), None)
+
+
+def test_a_real_gate_refuses_the_act_with_what_it_said_of_the_attempts_left():
+    counted, asked = waived(), waived()
+    counted.note_write()
+    asked.note_write()
+
+    counted.feed(wrong_line(1))
+    asked.feed(CONFIRM)
+
+    with pytest.raises(NotWaived) as refused:
+        counted.waive("")
+    assert str(refused.value) == real_words(
+        "COM7", " It said that 1 more wrong password erases the board.")
+    assert counted.attempts_left == 1
+    assert gate_real("COM7", 2) == real_words(
+        "COM7", " It said that 2 more wrong passwords erase the board.")
+    assert gate_real("COM7", None) == real_words("COM7")
+    with pytest.raises(NotWaived, match="confirm an erase"):
+        asked.waive("")
+
+
+@pytest.mark.parametrize("line", [*ANSWERS, PROMPT, "suicide-gate: something new"],
+                         ids=[*ANSWER_IDS, "prompt", "another line of the gate's"])
+def test_with_nothing_written_since_the_act_a_line_of_the_gate_s_own_is_a_new_gate_in_doubt(
+        line):
+    watch = waived()
+    words, before = in_doubt().offer()
+
+    watch.feed(line)
+
+    assert (watch.gated, watch.real, watch.doubt) == (True, False, (PORTAL,))
+    if line is not CONFIRM:
+        assert watch.offer()[0] == words and watch.offer()[1] != before
+
+
+def test_a_prompt_after_a_line_the_app_wrote_is_a_new_gate_in_doubt():
+    # The gate prints its prompt once a boot, not in answer to a line (BootGate.cpp:210).
+    watch = waived()
+    watch.note_write()
+
+    watch.feed(PROMPT)
+
+    assert (watch.gated, watch.real, watch.doubt) == (True, False, (PORTAL,))
+
+
+def test_an_answer_after_a_new_gate_showed_is_no_proof():
+    # The first line of the gate's own after the act decides. A board at its gate is typed into
+    # by nothing the app sends once it is gated.
+    watch = waived()
+    watch.note_write()
+    watch.feed(PROMPT)
+
+    watch.feed(wrong_line(1))
+
+    assert (watch.real, watch.doubt) == (False, (PORTAL,))
+
+
+def test_with_no_act_an_answer_proves_nothing_and_the_gate_s_status_shuts_no_port():
+    watch = in_doubt()
+    watch.note_write()
+    watch.feed(wrong_line(1))
+    open_board = GateWatch("COM7", air=Air(PORTAL))
+    open_board.note_write()
+
+    open_board.feed(STATUS)
+
+    assert (watch.real, watch.doubt) == (False, (PORTAL,))
+    assert (open_board.gated, open_board.gatings) == (False, 0)
+
+
+def test_ordinary_output_after_the_act_keeps_the_port_open():
+    watch = waived()
+    watch.note_write()
+
+    watch.feed(ROW)
+
+    assert (watch.gated, watch.notice) == (False, "")
+    watch.feed(LOCKED)
+    assert (watch.gated, watch.real) == (True, True)
+
+
+def test_a_real_gate_stays_real_for_its_gating_and_the_next_one_is_asked_again():
+    watch = waived()
+    watch.note_write()
+    watch.feed(wrong_line(1))
+
+    watch.feed(PROMPT)
+    assert (watch.real, watch.doubt) == (True, ())
+    watch.feed(ROW)
+    watch.feed(PROMPT)
+    assert (watch.real, watch.doubt) == (False, (PORTAL,))
+
+
+def test_a_lift_after_lines_the_app_wrote_does_not_say_nothing_was_typed():
+    written, quiet = waived(), waived()
+    written.note_write()
+    written.feed(wrong_line(1))
+    quiet.feed(PROMPT)
+
+    written.feed(ROW)
+    quiet.feed(ROW)
+
+    assert (written.notice, written.lifted_untyped) == (AFTER_LINES, True)
+    assert quiet.notice == LIFTED_UNTYPED.format(port="COM7")
+    written.feed(PROMPT)
+    written.feed(ROW)
+    assert written.notice == LIFTED_UNTYPED.format(port="COM7")
+
+
+def test_after_the_act_the_app_s_own_line_and_a_step_go_as_to_any_board(ws):  # noqa: F811
+    board = portal_then_prompt(ws, silent=True)
+    ws.start()
+    board.emit(ROW)
+    board.emit(PROMPT)       # lifted with nothing typed, then the prompt again
+    say(ws, token=offered(ws)["token"])
+
+    ws.dm.send_text("COM7", "status", origin=Origin.STEP)
+    identified(ws.dm, "COM7")    # the app's own line goes only to a board it identified
+    ws.dm.send_text("COM7", "status", origin=Origin.AUTOMATIC)
+
+    assert board.wire == ["status\n", "status\n"]
+
+
+def test_a_name_that_writes_an_answer_after_the_act_makes_the_app_write_nothing_more(
+        ws):  # noqa: F811
+    # A portal's visitor can type a line end and a refusal of the gate. Once the app has written
+    # there since the act, the app takes the gate to be real: it is sure of it, STOP ALL leaves
+    # the board out, and the act is not offered for it until the board prints on.
+    board = portal_then_prompt(ws, silent=True)
+    ws.start()
+    say(ws, token=offered(ws)["token"])
+    typed(ws, "evilportal stop")
+
+    board.emit(wrong_line(1))
+    gate = ws.client.get("/api/safety-state").get_json()["gates"][0]
+    plan = ws.hub.broadcast.plan(BroadcastVerb.STOP_ALL)
+    refused = say(ws, token="x")
+
+    assert (gate["sure"], gate["real"], gate["not_at_gate"], gate["attempts_left"]) == (
+        True, True, None, 1)
+    assert gate["why"] == real_words(
+        "COM7", " It said that 1 more wrong password erases the board.")
+    assert plan.skipped == [("COM7", "lxveos", AT_GATE)] and not plan.concrete
+    assert refused.get_json()["error"] == gate["why"]
+    assert board.wire == ["evilportal stop\n"]
+    with pytest.raises(SendRefused):
+        ws.dm.send_text("COM7", "stopscan", origin=Origin.PERSON)
+    board.emit(CREDENTIALS)
+    assert ws.dm.gate("COM7") is None

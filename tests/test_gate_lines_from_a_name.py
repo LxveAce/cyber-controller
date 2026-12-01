@@ -17,8 +17,8 @@ import pytest
 
 from src.core import serial_handler
 from src.core.broadcast import AT_GATE, BroadcastEngine, BroadcastVerb
-from src.core.deadman_auth import LIFTED_UNTYPED
-from src.core.device_manager import DeviceManager
+from src.core.deadman_auth import LIFTED_AFTER_LINES, LIFTED_UNTYPED
+from src.core.device_manager import DeviceManager, Origin
 from src.models.device import Device
 from tests.test_identify_flipper import Recorder
 
@@ -41,6 +41,20 @@ def board(monkeypatch):
     port = Recorder()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
     dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM7", firmware="marauder"))
+    dm.open_connection("COM7")
+    yield port, dm
+    dm.close_connection("COM7")
+
+
+@pytest.fixture
+def doubted(monkeypatch):
+    """As :func:`board`, with the air rule naming the scan COM7 runs: a gate it shows is in
+    doubt, and a person can say it is not at its gate."""
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm._prints_from_air = lambda _port: ("its scan",)
     dm.add_device(Device(port="COM7", firmware="marauder"))
     dm.open_connection("COM7")
     yield port, dm
@@ -155,3 +169,60 @@ def test_the_gate_s_own_prompt_as_it_prints_it_shuts_the_port_and_nothing_after_
                  b"to erase.\r\n")
 
     assert (watch(dm).gated, watch(dm).notice) == (True, "")
+
+
+# -- after a person said the board is not at its gate ------------------------------------------
+
+WRONG = b"suicide-gate: wrong"                                   # 19 bytes
+SM = b"SM>x"
+
+
+def said_not_at_gate(port: Recorder, dm: DeviceManager) -> None:
+    """A name writes the prompt, a person says COM7 is not at its gate, and types a line."""
+    prints(port, named(b"\n" + PROMPT))
+    watch(dm).waive(watch(dm).offer()[1])
+    dm.send_text("COM7", "stopscan", origin=Origin.PERSON)
+
+
+@pytest.mark.parametrize("line", [WRONG, LOCKED, SM], ids=["refusal", "locked", "status"])
+def test_a_name_that_writes_an_answer_in_the_last_row_makes_the_gate_real_until_the_next_row(
+        doubted, line):
+    # The worst one name does after the act: the app takes the gate to be real and writes
+    # nothing more there, and STOP ALL leaves the board out, until it prints its next row.
+    port, dm = doubted
+    said_not_at_gate(port, dm)
+
+    prints(port, HOME, named(b"\n" + line))
+    shut = (watch(dm).gated, watch(dm).real, watch(dm).doubt)
+    left_out = BroadcastEngine(dm, None).plan(BroadcastVerb.STOP_ALL).skipped
+    prints(port, HOME)
+
+    assert shut == (True, True, ())
+    assert left_out == [("COM7", "marauder", AT_GATE)]
+    assert (watch(dm).gated, watch(dm).notice) == (False, LIFTED_AFTER_LINES.format(port="COM7"))
+    assert port.written() == b"stopscan\n"
+
+
+@pytest.mark.parametrize("line", [WRONG, LOCKED, SM], ids=["refusal", "locked", "status"])
+def test_a_name_that_writes_an_answer_first_or_in_the_middle_of_a_row_is_lifted_by_its_tail(
+        doubted, line):
+    port, dm = doubted
+    said_not_at_gate(port, dm)
+
+    prints(port, named(b"\n" + line + b"\n"))
+
+    assert (watch(dm).gated, watch(dm).gatings) == (False, 2)
+    assert watch(dm).notice == LIFTED_AFTER_LINES.format(port="COM7")
+
+
+def test_a_name_that_writes_an_answer_with_nothing_sent_since_the_act_is_a_new_gate_in_doubt(
+        doubted):
+    port, dm = doubted
+    prints(port, named(b"\n" + PROMPT))
+    watch(dm).waive(watch(dm).offer()[1])
+
+    prints(port, named(b"\n" + WRONG))
+
+    assert (watch(dm).gated, watch(dm).real, watch(dm).doubt) == (True, False, ("its scan",))
+    prints(port, HOME)
+    assert watch(dm).notice == LIFTED_UNTYPED.format(port="COM7")

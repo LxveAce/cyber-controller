@@ -1088,6 +1088,8 @@ class DeviceManager:
                 raise SendRefused(
                     f"{port} is not the connection this was started on. Nothing was sent.")
             self._admit(port, self._state(conn, wire), origin, wire, on_connect, stop)
+            if wire is not None:
+                wire.watch.note_write()
             written = put()
             if origin is Origin.PERSON and wire is not None:
                 wire.person_at = wire.watch.gatings
