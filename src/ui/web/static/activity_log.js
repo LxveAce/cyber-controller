@@ -216,8 +216,7 @@
         (count(d.written) !== null && count(d.of) !== null && d.written < d.of ?
           " Only " + d.written + " of " + d.of + " commands were sent." : "")) +
       (d.secret_removed === true ? " A password was left out of this record." : ""),
-    arm_step: d => (board => d.step === "disarm" && d.said === "safe" ? "Disarmed " + board + "." :
-      (d.step === "request" ? "Asked " + board + " for an arm code." :
+    arm_step: d => (board => (d.step === "request" ? "Asked " + board + " for an arm code." :
       d.step === "confirm" ? "Sent an arm code to " + board + "." :
       d.step === "status" ? "Asked " + board + " whether it is armed." :
       d.step === "disarm" ? "Sent disarm to " + board + "." :
