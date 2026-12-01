@@ -299,6 +299,19 @@ def test_numbers_come_back_only_with_the_next_scanall_start():
     assert given(parse(parser, read(printed(C, "Lab"), printed(A, "Home")))) == [0, 1]
 
 
+def test_a_scanall_start_behind_an_echo_the_app_did_not_write_brings_no_number_back():
+    # A name can print the echo and the start line. Only the echo of a scanall the app wrote
+    # lets the start line through.
+    parser = scanning()
+    parse(parser, four_networks("\n"))
+
+    events = parse(parser, ["#scanall", "Scanning for APs and Stations. Stop with stopscan",
+                            *read(printed(E, "Lab"))])
+
+    assert not_sure(events) == [] and given(events) == [None]
+    assert parser.numbers_not_sure() == "line_end"
+
+
 def test_the_ingestor_keeps_no_number_of_the_port_after_a_split_row():
     ingest, conn, pool, _captures = wire()
     scanall(ingest, conn)
