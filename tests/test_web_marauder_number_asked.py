@@ -19,16 +19,19 @@ from src.core.flash_engine import FlashEngine
 from src.models.device import Device
 from src.models.target import Target, TargetType
 from src.ui.web.app import create_app
+from tests import test_web_target_actions as actions_tests
+from tests.marauder_answers import asked_words
 from tests.marauder_lines import SCANALL_START
 from tests.test_gps_sure_by_what_the_board_showed import _Board
 from tests.test_marauder_numbers_not_sure import printed, read
 from tests.test_web_gps_port import _NORTH
-from tests.test_web_target_actions import (  # noqa: F401
-    Workspace,
-    _creds,
-    safety_settings,
-    ws,
-)
+from tests.test_web_send_gate import PROMPT_LINE
+
+# The workspace of the target actions' tests, with its sign-in, its Safety settings and its
+# board that answers the question.
+_creds = actions_tests._creds
+safety_settings = actions_tests.safety_settings
+ws = actions_tests.ws
 
 A = "02:00:00:00:00:0a"
 B = "02:00:00:00:00:0b"
@@ -187,3 +190,98 @@ def test_a_firmware_with_no_question_in_its_table_shows_none(ws):
     deauth = next(action for action in board["actions"] if action["name"] == "Deauth AP")
     assert (deauth["lines"], deauth["check"]) == (["select -a 3", "attack -d"], "")
     assert "info -a" not in deauth["label"]
+
+
+# -- a run --------------------------------------------------------------------------------------
+
+SAID = ("The app asked COM7 which network number 2 is, and it answered 02:00:00:00:00:0c, this "
+        "network's address. A device nearby can send a name that writes that answer, so the app "
+        "is not sure of it.")
+
+
+def deauth_c(**changed):
+    return {"target": "ap:" + C, "port": "COM7", "action": "Deauth AP",
+            "lines": ["select -a 2", "attack -t deauth"], **changed}
+
+
+def test_a_run_on_a_number_of_a_scan_asks_the_board_first_and_a_yes_asks_again(ws):
+    # The board scanned three networks and holds them at 0, 1 and 2, as the app counted.
+    ws.start()
+    conn = ws.board()
+    ws.holds = {0: A, 1: B, 2: C}
+    scanned(ws, conn, printed(A, "Home"), printed(B, "Shop"), printed(C, "Lab"))
+
+    asked = ws.post("/api/targets/action", deauth_c())
+    went = ws.post("/api/targets/action", deauth_c(confirm=True))
+
+    assert asked.status_code == 403
+    assert asked.get_json()["label"] == asked_words("select -a 2 ; attack -t deauth", 2,
+                                                    answered=SAID)
+    assert (went.status_code, went.get_json()) == (200, {
+        "status": "sent", "port": "COM7", "action": "Deauth AP",
+        "lines": ["select -a 2", "attack -t deauth"]})
+    assert conn.wire == ["scanall\n", "info -a 2\n", "info -a 2\n", "select -a 2\n",
+                         "attack -t deauth\n"]
+
+
+def test_a_board_that_names_another_network_is_sent_no_action_and_the_run_says_why(ws):
+    # The board holds another network at 2 than the app counted: an add that failed after its
+    # row was printed, a scan started on its screen, a name the app cannot see through.
+    ws.start()
+    conn = ws.board()
+    ws.holds = {0: A, 1: C, 2: B}
+    scanned(ws, conn, printed(A, "Home"), printed(B, "Shop"), printed(C, "Lab"))
+
+    answer = ws.run(deauth_c())
+
+    assert (answer.status_code, answer.get_json()) == (409, {
+        "error": "COM7 says its network number 2 is 02:00:00:00:00:0b, not 02:00:00:00:00:0c. "
+                 "The app's numbers are off. The app sent only the question info -a 2. Scan "
+                 "again, then run the action.", "sent": 0})
+    assert conn.wire == ["scanall\n", "info -a 2\n"]
+
+
+def test_a_board_that_gives_no_whole_answer_is_sent_no_action_and_the_run_says_why(ws):
+    ws.start()
+    conn = ws.board()
+    ws.holds = {}
+    scanned(ws, conn, printed(A, "Home"), printed(B, "Shop"), printed(C, "Lab"))
+
+    answer = ws.run(deauth_c())
+
+    assert (answer.status_code, answer.get_json()) == (409, {
+        "error": "COM7 gave no whole answer to info -a 2, so the app does not know which network "
+                 "that number is there. A scan that runs prints its rows into the answer, and a "
+                 "name can break it. The app sent only that question. Stop what the board runs "
+                 "(stopscan), then run the action again.", "sent": 0})
+    assert conn.wire == ["scanall\n", "info -a 2\n"]
+
+
+def test_with_no_question_in_the_settings_the_sent_run_says_the_board_s_answer_is_not_sure(
+        ws, safety_settings):
+    ws.start()
+    conn = ws.board()
+    ws.holds = {0: A, 1: B, 2: C}
+    scanned(ws, conn, printed(A, "Home"), printed(B, "Shop"), printed(C, "Lab"))
+    safety_settings(confirm=False)
+
+    answer = ws.post("/api/targets/action", deauth_c())
+
+    assert (answer.status_code, answer.get_json()) == (200, {
+        "status": "sent", "port": "COM7", "action": "Deauth AP",
+        "lines": ["select -a 2", "attack -t deauth"], "note": SAID})
+    assert conn.wire == ["scanall\n", "info -a 2\n", "select -a 2\n", "attack -t deauth\n"]
+
+
+def test_a_board_at_its_gate_is_written_no_question_from_the_workspace(ws):
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+    conn.emit(PROMPT_LINE)
+
+    answer = ws.run({"target": key, "port": "COM7", "action": "Deauth AP",
+                     "lines": ["select -a 3", "attack -t deauth"]})
+
+    assert answer.status_code == 409
+    assert answer.get_json()["gated"] is True
+    assert conn.wire == []

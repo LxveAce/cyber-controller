@@ -39,10 +39,12 @@ from src.core.serial_handler import (
     WriteErrorCode,
     WriteReceipt,
 )
+from src.core.target_ingest import TargetIngestor
 from src.models.action import ActionCategory, TargetAction
 from src.models.device import Device
 from src.models.target import Target, TargetType
-from tests.marauder_answers import asked_words
+from src.protocols import get_protocol, marauder
+from tests.marauder_answers import asked_words, printed_for
 from tests.ports import identified
 from tests.support.sim_gate import PROMPT, Gate
 
@@ -50,6 +52,9 @@ BSSID = "AA:BB:CC:DD:EE:01"
 NEIGHBOUR = "AA:BB:CC:DD:EE:05"
 DEAUTH = ("select -a 3", "attack -t deauth")
 PMKID = ("channel -s 6", "sniffpmkid")
+#: The question asked before an action on number 3, and what is said of the answer.
+CHECK = "info -a 3"
+ANSWERED_3 = action_resolver.ANSWERED.format(port="COM3", index=3, found=BSSID.lower())
 DEFAULTS = copy.deepcopy(app_settings.DEFAULTS)
 NO_CONFIRM = {**DEFAULTS, "safety": {**DEFAULTS["safety"], "confirm_dangerous": False},
               "_disclaimer_ack": True}
@@ -81,7 +86,10 @@ def timed_out(line: str) -> serial.SerialTimeoutException:
 
 class Board:
     """Stands in for a serial port with a board on it. ``wire`` keeps every line that reached
-    the board, and each write of bytes as one item."""
+    the board, and each write of bytes as one item. It answers the question the app asks before
+    an action by number for the networks its list holds (*listed*, number to address), as a
+    Marauder board does (tests/marauder_answers.py). The question is no line of a run for
+    :meth:`fails` and :attr:`on_write`."""
 
     #: Its DTR line, low as a port opens unless a person said the board is a Flipper.
     dtr = False
@@ -96,6 +104,7 @@ class Board:
         self.line_ending = "\n"
         self.is_connected = False
         self.wire: list[str | bytes] = []
+        self.listed = {3: BSSID, 5: NEIGHBOUR}
         #: Called once, just after the next line reached the board.
         self.on_write = None
         self._fail_at: int | None = None
@@ -134,6 +143,12 @@ class Board:
         self._put(payload)
 
     def _put(self, written: str | bytes) -> None:
+        answer = printed_for(written, self.listed) if isinstance(written, str) else []
+        if answer:
+            self.wire.append(written)
+            for line in answer:
+                self.prints(line)
+            return
         self._writes += 1
         if self._writes == self._fail_at:
             raise self._failure
@@ -175,14 +190,23 @@ class GateBoard(Board):
 
 
 class Bench:
-    """Boards on ports of a real device manager, and the pool the targets they found are in."""
+    """Boards on ports of a real device manager, and the pool the targets they found are in.
+    Each board's lines are read by its firmware's parser in a real ingestor, which is told of
+    every write before it is made, as the hub does. The answer to a question is waited for no
+    time: a board here prints it while the question is written."""
 
     def __init__(self, monkeypatch) -> None:
         self.dm = DeviceManager(identify_on_connect=lambda: False)
         self.bus = EventBus()
         self.pool = TargetPool(self.bus)
         self.asked = AskedWords()
+        self.ingestor = TargetIngestor(self.pool)
+        self.dm.on_connection_opened(lambda port, conn: self.ingestor.attach(
+            conn, get_protocol(self.dm.get_device(port).firmware)))
+        self.dm.on_command_writing(self.ingestor.note_command_writing)
+        monkeypatch.setattr(marauder, "NUMBER_CHECK_WAIT_S", 0)
         self._next: dict[str, Board] = {}
+        self.boards: dict[str, Board] = {}
         monkeypatch.setattr(dm_module, "SerialConnection",
                             lambda port, *args, **kwargs: self._next.pop(port))
 
@@ -191,6 +215,7 @@ class Bench:
         """Connect *board*, or a new one, on *port*. It is *known*: identified, as Identify leaves
         it, unless the test says otherwise."""
         self._next[port] = board = board or Board(port)
+        self.boards[port] = board
         if self.dm.get_device(port) is None:
             self.dm.add_device(Device(port=port, firmware=firmware))
         self.dm.open_connection(port)
@@ -226,11 +251,20 @@ class Bench:
 
     def ask(self, target: Target, name: str = "Deauth AP", port: str = "COM3") -> None:
         """The app asks the person about *name* on *target* in the words it would ask with
-        now, as it does before a run they must confirm."""
+        now, as it does before a run they must confirm: for an action by number, with what the
+        board on *port* answers about its number at their end."""
         for offer in ActionResolver(self.dm).offers(target):
             for action in offer.actions:
                 if (offer.port, action.name) == (port, name):
-                    self.asked.ask((target.key, port, name), action_resolver.ask_words(action))
+                    self.asked.ask((target.key, port, name), self.words(target, action, port))
+
+    def words(self, target: Target, action, port: str = "COM3") -> str:
+        words = action_resolver.ask_words(action)
+        if not action.check:
+            return words
+        number = target.extra["index"]
+        return words + "\n\n" + action_resolver.ANSWERED.format(
+            port=port, index=number, found=self.boards[port].listed.get(number, "").lower())
 
     def run(self, name: str = "Deauth AP", lines=DEAUTH, *, port: str = "COM3",
             confirmed: bool = True, settings: dict | None = None,
@@ -243,7 +277,7 @@ class Bench:
         return run_target_action(
             self.dm, target, port, name, lines=lines, origin=origin,
             confirmed=confirmed, settings=DEFAULTS if settings is None else settings,
-            asked=self.asked, busy=busy, bus=self.bus)
+            asked=self.asked, busy=busy, bus=self.bus, hear=self.ingestor)
 
     def told(self, topic: str) -> list[dict]:
         """What the bus will have been told on *topic* from here on."""
@@ -311,7 +345,7 @@ def test_a_confirmed_run_writes_every_line_to_the_board(bench):
 
     assert (run.port, run.name, run.lines) == ("COM3", "Deauth AP", DEAUTH)
     assert (run.outcome, run.written, run.danger, run.reason) == ("sent", 2, "lab-only", "")
-    assert board.wire == list(DEAUTH)
+    assert board.wire == [CHECK, *DEAUTH]
 
 
 def test_a_safe_action_is_sent_without_a_confirmation(bench):
@@ -329,7 +363,7 @@ def test_a_run_echoes_each_line_it_wrote_to_the_activity_log(bench, echoed):
 
     bench.run()
 
-    assert echoed == [("route", "[COM3] > select -a 3")]
+    assert echoed == [("route", "[COM3] > info -a 3"), ("route", "[COM3] > select -a 3")]
 
 
 def test_whoever_listens_to_the_port_hears_each_line_a_run_wrote(bench):
@@ -341,7 +375,7 @@ def test_whoever_listens_to_the_port_hears_each_line_a_run_wrote(bench):
     bench.run()
     bench.run("Sniff PMKID", PMKID)
 
-    assert heard == [("COM3", "select -a 3"), ("COM3", "attack -t deauth"),
+    assert heard == [("COM3", CHECK), ("COM3", "select -a 3"), ("COM3", "attack -t deauth"),
                      ("COM3", "channel -s 6")]
 
 
@@ -353,9 +387,9 @@ def test_a_dangerous_action_waits_for_a_confirmation_and_writes_nothing(bench):
     run = bench.run(confirmed=False)
 
     assert (run.outcome, run.written, run.danger) == ("needs_confirm", 0, "lab-only")
-    assert run.reason == asked_words("select -a 3 ; attack -t deauth")
+    assert run.reason == asked_words("select -a 3 ; attack -t deauth", answered=ANSWERED_3)
     assert "Command:  select -a 3 ; attack -t deauth" in run.reason
-    assert board.wire == []
+    assert board.wire == [CHECK]
 
 
 @pytest.mark.parametrize("said", ["false", "no", 1])
@@ -366,7 +400,7 @@ def test_only_a_literal_true_confirms_a_dangerous_action(bench, said):
     run = bench.run(confirmed=said)
 
     assert (run.outcome, run.written) == ("needs_confirm", 0)
-    assert board.wire == []
+    assert board.wire == [CHECK]
 
 
 def test_an_illegal_action_is_asked_about_in_the_words_for_it(bench, monkeypatch):
@@ -388,7 +422,7 @@ def test_with_confirmations_turned_off_a_dangerous_action_is_sent(bench):
     run = bench.run(confirmed=False, settings=NO_CONFIRM)
 
     assert (run.outcome, run.written) == ("sent", 2)
-    assert board.wire == list(DEAUTH)
+    assert board.wire == [CHECK, *DEAUTH]
 
 
 # ── what stops a run before anything is written ───────────────────────
@@ -447,7 +481,7 @@ def test_a_port_that_is_not_flashing_is_sent_to(bench):
 
     run = bench.run(busy=lambda port: port != "COM3")
 
-    assert run.outcome == "sent" and board.wire == list(DEAUTH)
+    assert run.outcome == "sent" and board.wire == [CHECK, *DEAUTH]
 
 
 def test_a_board_whose_link_is_gone_is_refused(bench):
@@ -517,7 +551,7 @@ def test_a_board_replaced_after_the_pre_command_does_not_get_the_command(bench):
         "1 of 2 commands went to COM3. The next was not sent: COM3 is not the connection this "
         "was started on. The rest were not sent.")
     assert "Nothing was sent" not in run.reason
-    assert board.wire == ["select -a 3"]
+    assert board.wire == [CHECK, "select -a 3"]
     assert replacement.wire == []
 
 
@@ -531,7 +565,7 @@ def test_a_write_the_port_took_none_of_stops_the_run(bench):
     assert run.reason == (
         "1 of 2 commands went to COM3. The next was not sent: Serial write did not complete "
         "(serial_zero_write). The rest were not sent.")
-    assert board.wire == ["select -a 3"]
+    assert board.wire == [CHECK, "select -a 3"]
 
 
 def test_the_first_line_that_fails_ends_the_run(bench, monkeypatch):
@@ -558,7 +592,7 @@ def test_a_first_write_the_port_took_none_of_is_a_refusal_in_its_own_words(bench
 
     assert (run.outcome, run.written) == ("refused", 0)
     assert run.reason == "Serial write did not complete (serial_zero_write)"
-    assert board.wire == []
+    assert board.wire == [CHECK]
 
 
 @pytest.mark.parametrize(("at", "failure", "words"), [
@@ -582,7 +616,7 @@ def test_a_write_the_board_may_have_taken_is_said_to_be_unknown(bench, windows, 
     assert run.reason == (
         f"The app cannot tell whether command {at} of 2 reached COM3: {words}. "
         "Nothing after it was sent.")
-    assert board.wire == list(DEAUTH[:at - 1])
+    assert board.wire == [CHECK, *DEAUTH[:at - 1]]
     # It may be on the air, so the bus hears of it. It opens no capture window.
     assert [(e["status"], e["detail"]) for e in executed] == [
         ("unknown", " ; ".join(DEAUTH[:at - 1]))]
@@ -606,7 +640,7 @@ def test_no_failure_of_a_write_takes_the_account_of_the_run_with_it(bench, failu
     assert run.reason == (
         f"The app cannot tell whether command 2 of 2 reached COM3: {failure}. "
         "Nothing after it was sent.")
-    assert board.wire == ["select -a 3"]
+    assert board.wire == [CHECK, "select -a 3"]
     assert [e["status"] for e in executed] == ["unknown"]
 
 
@@ -644,7 +678,7 @@ def test_nothing_waits_on_a_board_the_app_has_identified(bench, waits):
 
     run = bench.run()
 
-    assert run.outcome == "sent" and board.wire == list(DEAUTH)
+    assert run.outcome == "sent" and board.wire == [CHECK, *DEAUTH]
     assert waits == []
 
 
@@ -677,7 +711,7 @@ def test_a_second_run_on_a_port_is_refused_while_the_first_runs(bench):
     assert [(run.outcome, run.written, run.reason) for run in second] == [
         ("busy", 0, "COM3 is running another action. Nothing was sent.")]
     # Nothing came between the select of the first network and its attack.
-    assert board.wire == list(DEAUTH)
+    assert board.wire == [CHECK, *DEAUTH]
 
 
 def test_a_run_that_would_not_start_anyway_says_why_while_another_runs(bench):
@@ -722,7 +756,7 @@ def test_a_line_typed_while_a_run_holds_the_port_goes_after_it(bench):
     typed[0].join(5)
 
     assert run.outcome == "sent"
-    assert board.wire == ["select -a 3", "attack -t deauth", "stopscan"]
+    assert board.wire == [CHECK, "select -a 3", "attack -t deauth", "stopscan"]
 
 
 def test_a_run_lets_go_of_the_port_however_it_ends(bench):
@@ -772,7 +806,7 @@ def test_the_qt_run_is_refused_while_a_run_holds_the_port(bench):
 
     assert bench.run().outcome == "sent"
     assert refused == ["COM3 is running another action. Nothing was sent."]
-    assert board.wire == list(DEAUTH)
+    assert board.wire == [CHECK, *DEAUTH]
 
 
 # ── what the rest of the app is told ──────────────────────────────────
@@ -824,9 +858,9 @@ def test_a_run_with_no_bus_to_tell_still_sends(bench):
 
     run = run_target_action(bench.dm, found, "COM3", "Deauth AP", lines=DEAUTH,
                             origin=Origin.PERSON, confirmed=True, settings=DEFAULTS,
-                            asked=bench.asked)
+                            asked=bench.asked, hear=bench.ingestor)
 
-    assert run.outcome == "sent" and board.wire == list(DEAUTH)
+    assert run.outcome == "sent" and board.wire == [CHECK, *DEAUTH]
 
 
 def test_a_yes_counts_only_for_the_words_the_app_asked_with_last(bench):
@@ -836,20 +870,22 @@ def test_a_yes_counts_only_for_the_words_the_app_asked_with_last(bench):
 
     told = run_target_action(bench.dm, found, "COM3", "Deauth AP", lines=DEAUTH,
                              origin=Origin.PERSON, confirmed=True, settings=DEFAULTS,
-                             asked=bench.asked)
+                             asked=bench.asked, hear=bench.ingestor)
     went = run_target_action(bench.dm, found, "COM3", "Deauth AP", lines=DEAUTH,
                              origin=Origin.PERSON, confirmed=True, settings=DEFAULTS,
-                             asked=bench.asked)
+                             asked=bench.asked, hear=bench.ingestor)
 
-    assert (told.outcome, told.reason) == ("needs_confirm", asked_words(" ; ".join(DEAUTH)))
-    assert went.outcome == "sent" and board.wire == list(DEAUTH)
+    assert (told.outcome, told.reason) == (
+        "needs_confirm", asked_words(" ; ".join(DEAUTH), answered=ANSWERED_3))
+    assert went.outcome == "sent" and board.wire == [CHECK, CHECK, *DEAUTH]
     assert not bench.asked.take((found.key, "COM3", "Deauth AP"), told.reason)
 
 
 def say_yes(bench, target: Target, lines=DEAUTH, name: str = "Deauth AP"):
     """A run of *name* on *target* with the person's yes, and no question asked before it."""
     return run_target_action(bench.dm, target, "COM3", name, lines=lines, origin=Origin.PERSON,
-                             confirmed=True, settings=DEFAULTS, asked=bench.asked)
+                             confirmed=True, settings=DEFAULTS, asked=bench.asked,
+                             hear=bench.ingestor)
 
 
 def test_one_yes_runs_the_action_once_when_two_runs_come_with_it_at_once(bench):
@@ -861,7 +897,7 @@ def test_one_yes_runs_the_action_once_when_two_runs_come_with_it_at_once(bench):
 
     assert (first.outcome, first.written) == ("sent", 2)
     assert [(run.outcome, run.written) for run in second] == [("needs_confirm", 0)]
-    assert board.wire == list(DEAUTH)
+    assert board.wire == [CHECK, *DEAUTH]
 
 
 def test_a_yes_whose_run_found_the_port_held_still_stands(bench):
@@ -875,7 +911,7 @@ def test_a_yes_whose_run_found_the_port_held_still_stands(bench):
     went = say_yes(bench, neighbour, lines)
 
     assert [run.outcome for run in held] == ["busy"]
-    assert went.outcome == "sent" and board.wire == [*DEAUTH, *lines]
+    assert went.outcome == "sent" and board.wire == [CHECK, *DEAUTH, "info -a 5", *lines]
 
 
 def test_a_yes_whose_run_found_no_link_still_stands(bench):
@@ -889,7 +925,7 @@ def test_a_yes_whose_run_found_no_link_still_stands(bench):
     went = say_yes(bench, found)
 
     assert refused.outcome == "refused"
-    assert went.outcome == "sent" and board.wire == list(DEAUTH)
+    assert went.outcome == "sent" and board.wire == [CHECK, *DEAUTH]
 
 
 @pytest.mark.parametrize("at, failure, outcome", [
@@ -906,7 +942,7 @@ def test_a_yes_whose_run_may_have_written_is_taken(bench, at, failure, outcome):
     again = say_yes(bench, found)
 
     assert (ran.outcome, again.outcome) == (outcome, "needs_confirm")
-    assert board.wire == list(DEAUTH[:at - 1])
+    assert board.wire == [CHECK, *DEAUTH[:at - 1], CHECK]
 
 
 def test_the_app_keeps_the_words_of_its_newest_questions():
@@ -977,7 +1013,8 @@ def test_what_became_of_a_run_cannot_be_changed_by_whoever_holds_it(bench):
 def ask_then_say_yes(bench, target, name, lines, port="COM3"):
     """The person sends the run, is asked, and says yes to the words they were asked with."""
     return [run_target_action(bench.dm, target, port, name, lines=lines, origin=Origin.PERSON,
-                              confirmed=said, settings=DEFAULTS, asked=bench.asked)
+                              confirmed=said, settings=DEFAULTS, asked=bench.asked,
+                              hear=bench.ingestor)
             for said in (False, True)]
 
 
@@ -989,9 +1026,9 @@ def test_only_a_literal_true_answers_the_words_the_app_asked_with(bench, said):
 
     run = run_target_action(bench.dm, found, "COM3", "Deauth AP", lines=DEAUTH,
                             origin=Origin.PERSON, confirmed=said, settings=DEFAULTS,
-                            asked=bench.asked)
+                            asked=bench.asked, hear=bench.ingestor)
 
-    assert (run.outcome, board.wire) == ("needs_confirm", [])
+    assert (run.outcome, board.wire) == ("needs_confirm", [CHECK, CHECK])
 
 
 def test_a_yes_counts_for_the_action_it_was_asked_about_and_for_no_other(bench):
@@ -1003,10 +1040,10 @@ def test_a_yes_counts_for_the_action_it_was_asked_about_and_for_no_other(bench):
               target=found)
     went = run_target_action(bench.dm, found, "COM3", "Deauth AP", lines=DEAUTH,
                              origin=Origin.PERSON, confirmed=True, settings=DEFAULTS,
-                             asked=bench.asked)
+                             asked=bench.asked, hear=bench.ingestor)
 
     assert (asked.outcome, went.outcome) == ("needs_confirm", "sent")
-    assert board.wire == list(DEAUTH)
+    assert board.wire == [CHECK, CHECK, CHECK, *DEAUTH]
 
 
 def test_a_yes_on_one_board_is_asked_again_on_another(bench):

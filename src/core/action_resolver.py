@@ -6,6 +6,7 @@ import copy
 import logging
 import re
 import threading
+import time
 import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
@@ -27,12 +28,13 @@ from src.core.device_manager import (
 from src.core.diagnostics import first_word
 from src.core.serial_handler import WriteDisposition
 from src.models.action import ActionCategory, TargetAction
-from src.models.target import Target
+from src.models.target import Target, TargetType
 from src.protocols import get_protocol_module
 
 if TYPE_CHECKING:
     from src.core.cross_comm import EventBus
     from src.core.device_manager import ConnectionBinding, DeviceManager
+    from src.core.target_ingest import TargetIngestor
     from src.models.device import Device
 
 log = logging.getLogger(__name__)
@@ -83,20 +85,22 @@ class PortActions:
     actions: tuple[OfferedAction, ...]
 
 
-#: What became of a run. ``missing``, ``changed``, ``busy``, ``needs_confirm`` and ``refused``
-#: wrote nothing; ``partly`` wrote some of the lines and ``sent`` all of them. ``unknown``: the
-#: write of a line failed in a way that may have put it on the board, and nothing after it was
-#: written.
-RunOutcome = Literal[
-    "missing", "changed", "busy", "needs_confirm", "refused", "partly", "sent", "unknown"]
+#: What became of a run. ``missing``, ``changed``, ``busy``, ``needs_confirm``, ``refused`` and
+#: ``not_sure`` wrote none of the lines; ``partly`` wrote some of them and ``sent`` all of them.
+#: ``unknown``: the write of a line failed in a way that may have put it on the board, and
+#: nothing after it was written. ``not_sure``: the board's answer to the run's question did not
+#: name the target's network.
+RunOutcome = Literal["missing", "changed", "busy", "needs_confirm", "refused", "not_sure",
+                     "partly", "sent", "unknown"]
 
 
 @dataclass(frozen=True)
 class ActionRun:
     """What became of one run of an action. *written* counts the lines the app saw written.
     *reason* says in plain words why the run did not start or stopped, and is empty when every
-    line went, unless the board's command line was not open (see :func:`send_held`); for
-    ``needs_confirm`` it holds the words to ask with."""
+    line went, unless the board's command line was not open (see :func:`send_held`) or the run
+    asked the board about its number and asked the person nothing (see
+    :func:`run_target_action`); for ``needs_confirm`` it holds the words to ask with."""
 
     port: str
     name: str
@@ -105,6 +109,11 @@ class ActionRun:
     outcome: RunOutcome
     danger: str
     reason: str
+    #: The question the run wrote to the board before its lines (:attr:`OfferedAction.check`),
+    #: or ``""`` when it wrote none.
+    check: str = ""
+    #: False when the write of *check* failed in a way that may have put it on the board.
+    check_seen: bool = True
 
 
 class ActionResolver:
@@ -357,6 +366,11 @@ class AskedWords:
             if len(self._words) > MOST_ASKED:
                 self._words.popitem(last=False)
 
+    def kept(self, key: tuple[str, str, str]) -> bool:
+        """Whether words are kept for *key*: a question was asked and its yes not yet taken."""
+        with self._lock:
+            return key in self._words
+
     def take(self, key: tuple[str, str, str], words: str) -> bool:
         """Whether *words* are the ones the app asked with last for *key*. When they are, the
         question goes in the same step, so that one yes never runs two requests."""
@@ -395,6 +409,40 @@ def _not_written(failure: Exception) -> bool:
     return receipt is not None and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN
 
 
+#: What a person is told when the board named another network at the number the action uses.
+OTHER_NETWORK = ("{port} says its network number {index} is {found}, not {target}. The app's "
+                 "numbers are off. The app sent only the question {check}. Scan again, then run "
+                 "the action.")
+#: ... when no answer of the board's counted (:func:`answered`).
+NO_ANSWER = ("{port} gave no whole answer to {check}, so the app does not know which network "
+             "that number is there. A scan that runs prints its rows into the answer, and a name "
+             "can break it. The app sent only that question. Stop what the board runs "
+             "(stopscan), then run the action again.")
+#: ... when the write of the question failed in a way that may have put it on the board.
+CHECK_NOT_KNOWN = ("The app cannot tell whether the question {check} reached {port}: {why}. "
+                   "It sent nothing of the action. Run the action again.")
+#: What is said of an answer that named the target's network: at the end of the words a person
+#: is asked with, or as the reason of a run that asked nothing.
+ANSWERED = ("The app asked {port} which network number {index} is, and it answered {found}, "
+            "this network's address. A device nearby can send a name that writes that answer, "
+            "so the app is not sure of it.")
+
+
+def answered(heard: Sequence[tuple[str, dict]], index: int) -> str:
+    """The address, in lower case, that the board gave for its network number *index*, read
+    from the events (kind, data) its parser gave after the question, or ``""`` when no answer
+    counts. One counts only when exactly one ``ap_info`` for *index* came, no
+    ``ap_info_not_sure`` named *index* or no number, and its address is not empty and not all
+    zeros, which is what the board prints for a number its list does not hold."""
+    found = [data["bssid"] for kind, data in heard if kind == "ap_info" and data["index"] == index]
+    doubted = any(kind == "ap_info_not_sure"
+                  and (not data or index in (data.get("index"), data.get("also")))
+                  for kind, data in heard)
+    if doubted or len(found) != 1 or not found[0].strip("0:"):
+        return ""
+    return found[0]
+
+
 def _never_sent(port: str, line: str) -> str:
     """Why *line* of a run is never written to *port*, in a refusal's words, or ``""``: more
     presses than one write carries, or a line of text that holds a control character. A line
@@ -406,6 +454,12 @@ def _never_sent(port: str, line: str) -> str:
     if not presses and _CTRL_RE.search(line.rstrip("\r\n")):
         return f"{port} is not sent a command that holds a control character. Nothing was sent."
     return ""
+
+
+def _refused_whole(port: str, lines: tuple[str, ...]) -> str:
+    """Why a run of *lines* is refused before any of them goes (:func:`_never_sent`), or
+    ``""``, so that no line goes without the ones the person was shown after it."""
+    return next(filter(None, (_never_sent(port, line) for line in lines)), "")
 
 
 def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
@@ -455,14 +509,20 @@ def send_held(dm: DeviceManager, port: str, binding: ConnectionBinding,
     and in plain words why the rest were not. When every line went the words are empty, or
     ``device_manager.FLIPPER_LINE_LOW`` when the board's command line was not open for one of
     them."""
-    if refusal := next(filter(None, (_never_sent(port, line) for line in lines)), ""):
+    if refusal := _refused_whole(port, lines):
         return "refused", 0, refusal
     try:
         with dm.hold(port, binding, wait=wait):
-            written, stop, uncertain, heard = _write_lines(dm, port, binding, lines, origin,
-                                                           stopping)
+            went = _write_lines(dm, port, binding, lines, origin, stopping)
     except PortRunning as running:
         return "busy", 0, str(running)
+    return _outcome(port, lines, *went)
+
+
+def _outcome(port: str, lines: tuple[str, ...], written: int, stop: str, uncertain: bool,
+             heard: bool) -> tuple[RunOutcome, int, str]:
+    """What became of the *lines* of a run held on *port*, from :func:`_write_lines`' account
+    of them, as :func:`send_held` gives it."""
     total = len(lines)
     if uncertain:
         return "unknown", written, (
@@ -549,6 +609,7 @@ def run_target_action(
     asked: AskedWords,
     busy: Callable[[str], bool] | None = None,
     bus: EventBus | None = None,
+    hear: TargetIngestor | None = None,
 ) -> ActionRun:
     """Run the action *name* that the board on *port* offers for *target* as it is now, if its
     lines are still *lines*, the ones the person was shown.
@@ -560,7 +621,14 @@ def run_target_action(
     other run holds it. A yes counts only for the words the app asked with last for this
     action on this target (*asked*): with none, or other words, it asks with the words of now.
     A yes is taken as it is checked, so a second request with it is asked again, and it is
-    given back when the run wrote nothing (``busy`` or ``refused``).
+    given back when the run wrote nothing (``busy`` or ``refused``). A run on a port with no
+    live connection, or one that has to ask the board on a port another run holds, asks a
+    person whose yes cannot count, and is refused when they said a yes that still stands.
+
+    An action whose firmware has a question for its number (:attr:`OfferedAction.check`) asks
+    the board first, in the same hold of the port as its lines (see :func:`_checked_run`). Its
+    answer is heard through *hear*, the ingestor of the port's lines, and none comes without
+    one. That question is the one line the app writes before a person is asked.
     Then each line goes through
     :meth:`DeviceManager.send_text` as *origin*, bound to that connection, and the first refusal
     or failed write ends the run. A board the app has not identified is given time to answer
@@ -574,12 +642,13 @@ def run_target_action(
     A partial run says ``partial`` and one that cannot tell says ``unknown``, and neither opens
     a capture window.
     """
-    offered = next((action for offer in ActionResolver(dm).offers(target) if offer.port == port
-                    for action in offer.actions if action.name == name), None)
-    if offered is None:
+    found = next(((offer.firmware, action) for offer in ActionResolver(dm).offers(target)
+                  if offer.port == port for action in offer.actions if action.name == name), None)
+    if found is None:
         return ActionRun(port, name, (), 0, "missing", safety.SAFE,
                          "That board offers no action of that name for this target now. "
                          "Nothing was sent.")
+    firmware, offered = found
 
     def not_run(outcome: RunOutcome, reason: str) -> ActionRun:
         return ActionRun(port, name, offered.lines, 0, outcome, offered.danger, reason)
@@ -591,30 +660,133 @@ def run_target_action(
     if busy is not None and busy(port):
         return not_run("busy", f"{port} is busy with a flash. Nothing was sent.")
     question = (target.key, port, name)
-    words = ""
-    if offered.doubt or safety.confirmation_required(offered.danger, settings):
-        words = ask_words(offered)
-        if confirmed is not True or not asked.take(question, words):
-            asked.ask(question, words)
-            return not_run("needs_confirm", words)
+    must_ask = bool(offered.doubt) or safety.confirmation_required(offered.danger, settings)
+
+    def ask(words: str) -> ActionRun:
+        asked.ask(question, words)
+        return not_run("needs_confirm", words)
+
+    def unreached(outcome: RunOutcome, reason: str) -> ActionRun:
+        # The board cannot be asked now. A person whose yes cannot count is asked, as before
+        # any run looks at the port.
+        if must_ask and (confirmed is not True or not asked.kept(question)):
+            return ask(ask_words(offered))
+        return not_run(outcome, reason)
+
     binding = dm.bind(port)
     if binding is None:
-        outcome, written = "refused", 0
-        reason = f"{port} has no live connection. Nothing was sent."
+        return unreached("refused", f"{port} has no live connection. Nothing was sent.")
+    if offered.check:
+        try:
+            run = _checked_run(dm, binding, target, offered, port, question, origin=origin,
+                               confirmed=confirmed, must_ask=must_ask, asked=asked, hear=hear,
+                               wait=get_protocol_module(firmware).NUMBER_CHECK_WAIT_S)
+        except PortRunning as running:
+            return unreached("busy", str(running))
     else:
+        words = ask_words(offered) if must_ask else ""
+        if words and (confirmed is not True or not asked.take(question, words)):
+            return ask(words)
         outcome, written, reason = send_held(dm, port, binding, offered.lines, origin)
-    if words and outcome in ("busy", "refused"):
-        # Nothing was written: the person's yes still stands for the run that will be.
-        asked.ask(question, words)
-    if bus is not None and (written or outcome == "unknown"):
+        if words and outcome in ("busy", "refused"):
+            # Nothing was written: the person's yes still stands for the run that will be.
+            asked.ask(question, words)
+        run = ActionRun(port, name, offered.lines, written, outcome, offered.danger, reason)
+    if bus is not None and (run.written or run.outcome == "unknown"):
         bus.publish("action.executed", {
             "action": name,
             "port": port,
             "target_mac": target.mac,
             "target_ssid": target.ssid,
-            "status": "partial" if outcome == "partly" else outcome,
-            "detail": as_one(lines_without_secrets(offered.lines[:written])[0]),
+            "status": "partial" if run.outcome == "partly" else run.outcome,
+            "detail": as_one(lines_without_secrets(offered.lines[:run.written])[0]),
             "chain_events": list(offered.chain_events),
             "source": "target",
         })
-    return ActionRun(port, name, offered.lines, written, outcome, offered.danger, reason)
+    return run
+
+
+def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
+                 offered: OfferedAction, port: str, question: tuple[str, str, str], *,
+                 origin: Origin, confirmed: bool, must_ask: bool, asked: AskedWords,
+                 hear: TargetIngestor | None, wait: float) -> ActionRun:
+    """Run *offered*, an action on a number of the board's list, asking the board first which
+    network it holds at that number, all in one hold of *port*.
+
+    The question (:attr:`OfferedAction.check`) is written as *origin*, through
+    :meth:`DeviceManager.send_text` as every line, so a board at its gate or one the app may not
+    write to on its own gets it no more than the lines. It transmits nothing. The events the
+    port's parser gives are heard from just before it is written until *wait* seconds after.
+    Unless the board's answer counts (:func:`answered`) and its address is the target's network
+    (for a client, the access point it was seen with), the run ends ``not_sure`` and none of
+    the lines goes. When it is the target's, the run goes on as any other: a match is no proof,
+    as a device nearby can write the answer, so it adds no question and takes none away. It is
+    said at the end of the words a person is asked with, so a yes counts only while the board
+    gives the same answer, or as the reason of a run that asked nothing.
+
+    Raises:
+        PortRunning: Another run holds *port*. Nothing was written.
+    """
+    index = target.extra["index"]
+    network = (target.extra["ap_mac"] if target.target_type is TargetType.CLIENT
+               else target.mac).lower()
+
+    def run(outcome: RunOutcome, reason: str, written: int = 0, check: str = offered.check,
+            seen: bool = True) -> ActionRun:
+        return ActionRun(port, offered.name, offered.lines, written, outcome, offered.danger,
+                         reason, check, seen)
+
+    if refusal := _refused_whole(port, offered.lines):
+        return run("refused", refusal, check="")
+    words = ""
+    with dm.hold(port, binding):
+        heard, (sent, stop, uncertain, _open) = _ask_board(
+            dm, port, binding, offered.check, origin, hear, wait)
+        if uncertain:
+            return run("not_sure", CHECK_NOT_KNOWN.format(
+                check=offered.check, port=port, why=stop.rstrip(".")), seen=False)
+        if not sent:
+            return run("refused", stop, check="")
+        found = answered(heard, index)
+        if not found:
+            return run("not_sure", NO_ANSWER.format(port=port, check=offered.check))
+        if found != network:
+            return run("not_sure", OTHER_NETWORK.format(
+                port=port, index=index, found=found, target=network, check=offered.check))
+        said = ANSWERED.format(port=port, index=index, found=found)
+        if must_ask:
+            words = f"{ask_words(offered)}\n\n{said}"
+            if confirmed is not True or not asked.take(question, words):
+                asked.ask(question, words)
+                return run("needs_confirm", words)
+        went = _write_lines(dm, port, binding, offered.lines, origin, None)
+    outcome, written, reason = _outcome(port, offered.lines, *went)
+    if words and outcome == "refused":
+        # None of the lines was written: the person's yes still stands for the run that will be.
+        asked.ask(question, words)
+    return run(outcome, said if outcome == "sent" and not words else reason, written)
+
+
+def _ask_board(dm: DeviceManager, port: str, binding: ConnectionBinding, check: str,
+               origin: Origin, hear: TargetIngestor | None, wait: float
+               ) -> tuple[list[tuple[str, dict]], tuple[int, str, bool, bool]]:
+    """Write *check* to *port*, bound to *binding*, as *origin*, and hear what the port's parser
+    gives through *hear* (``add_event_observer``, as ``recon_boards.AppBoards.watch`` does),
+    from just before the write until *wait* seconds after it. Gives the events heard, each
+    (kind, data), and :func:`_write_lines`' account of the write."""
+    heard: list[tuple[str, dict]] = []
+
+    def on_event(event: Any, from_port: str) -> None:
+        if from_port == port:
+            heard.append((event.event_type, event.data))
+
+    if hear is not None:
+        hear.add_event_observer(on_event)
+    try:
+        went = _write_lines(dm, port, binding, (check,), origin, None)
+        if went[0]:
+            time.sleep(wait)
+    finally:
+        if hear is not None:
+            hear.remove_event_observer(on_event)
+    return list(heard), went

@@ -9,8 +9,10 @@ limit on requests, a port the app knows, the board's Dead Man's Switch prompt an
 the Safety settings ask for, given as a literal true. An action on the number of a row that a
 network's name may have printed is asked about whatever they say, with the reason given first
 (``doubt`` in the list). A yes counts only for the words this app asked with last for that
-action on that target, which it keeps itself: with none, or other words, it asks again. The
-core's run makes every check before
+action on that target, which it keeps itself: with none, or other words, it asks again. An
+action by number on a board whose firmware has a question for it (``check`` in the list) asks
+the board first which network the number is, and none of its lines goes (409) unless the board
+names the target's. The core's run makes every check before
 anything is written, and writes each line bound to the connection the run began on, so it is
 the only way these routes reach a board. A run is never tried again here: a line that may have
 reached the board is said to be not known.
@@ -51,8 +53,9 @@ NO_BOARD = "No board is connected."
 NO_ACTION = "No connected board has an action for this kind of target."
 ASK = "This action transmits. Confirm authorized use to run it."
 
-#: The answer to a run that the core did not start, by its outcome.
-NOT_STARTED = {"missing": 404, "changed": 409, "busy": 409}
+#: The answer to a run that the core did not start, by its outcome. ``not_sure``: the board's
+#: answer to the run's question did not name the network, and none of the lines went.
+NOT_STARTED = {"missing": 404, "changed": 409, "busy": 409, "not_sure": 409}
 #: A run that stopped part way, or at a line the app cannot tell reached the board.
 CUT_SHORT = ("partly", "unknown")
 
@@ -219,7 +222,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         run = run_target_action(
             found.dm, target, port, data["action"], lines=data["lines"], origin=Origin.PERSON,
             confirmed=confirmed(data), settings=load_settings(), asked=asked, busy=busy,
-            bus=found.bus)
+            bus=found.bus, hear=found.ingestor)
         # A line whose write the app cannot be sure of may be on the board, so it is recorded,
         # apart from the lines that went.
         if reached(run):

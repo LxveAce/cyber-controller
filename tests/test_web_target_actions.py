@@ -22,15 +22,20 @@ from src.core.macro_recorder import MacroRecorder
 from src.models.action import ActionCategory, TargetAction
 from src.models.device import Device
 from src.models.target import Target, TargetType
+from src.protocols import driver_type_for, marauder
 from src.security import web_auth
 from src.ui.web import app as webapp
-from tests.marauder_answers import asked_words
+from tests.marauder_answers import asked_words, printed_for
 from tests.ports import identified
 from tests.test_web_send_gate import HDR, PROMPT_LINE, Rig
 
 BSSID = "AA:BB:CC:DD:EE:01"
 DEAUTH = ["select -a 3", "attack -t deauth"]
 PMKID = ["channel -s 6", "sniffpmkid"]
+#: The question asked before an action on number 3, as it reaches the wire, and what is said
+#: of the board's answer.
+ASKED = "info -a 3\n"
+ANSWERED = action_resolver.ANSWERED.format(port="COM7", index=3, found=BSSID.lower())
 
 
 @pytest.fixture(autouse=True)
@@ -66,12 +71,34 @@ def clock(monkeypatch):
 
 class Workspace(Rig):
     """The app over stand-in ports, with the hub the web runtime puts on it, and the flash
-    engine whose busy ports it asks about."""
+    engine whose busy ports it asks about.
+
+    A board answers the question the app asks before an action by number, for each network
+    its list *holds*, as a Marauder board prints it (tests/marauder_answers.py), and its
+    answer is waited for no time: it prints it while the question is written. The question is
+    none of the lines the port's reply and the tests' hooks act on."""
 
     def __init__(self, monkeypatch, apps):
         super().__init__(monkeypatch, apps)
         self.engine = FlashEngine()
         self.hub = None
+        #: What a board's list holds, number to address, for the question.
+        self.holds = {3: BSSID}
+        monkeypatch.setattr(marauder, "NUMBER_CHECK_WAIT_S", 0)
+
+    def open(self, port="COM7", firmware="marauder", reply=()):
+        conn = super().open(port, firmware, reply)
+        write = conn.write
+
+        def answer_or_write(text):
+            printed = printed_for(text, self.holds)
+            if not printed:
+                return write(text)
+            conn.wire.append(text + conn.line_ending)
+            for line in printed:
+                conn.emit(line)
+        conn.write = answer_or_write
+        return conn
 
     def start(self, hub=True, **kwargs):
         self.app, self.sio = webapp.create_app(
@@ -79,6 +106,11 @@ class Workspace(Rig):
         self._apps.append(self.app)
         if hub:
             self.hub = CrossCommHub(self.dm, self.bus, self.pool)
+            for port, conn in self.conns.items():
+                # The boards connected before the hub was, read as the hub reads every new one.
+                # A stand-in has no byte path for the backend of a stream firmware.
+                if driver_type_for(self.dm.get_device(port).firmware) != "stream":
+                    self.hub._attach_ingestor(port, conn)
             self.app.config["cc_hub"] = self.hub
         self.client = self.app.test_client()
         with self.client.session_transaction() as sess:
@@ -320,8 +352,8 @@ def test_a_dangerous_action_asks_first_and_sends_nothing(ws):
     body = answer.get_json()
     assert (body["needs_confirm"], body["danger"]) == (True, "lab-only")
     assert body["error"] == "This action transmits. Confirm authorized use to run it."
-    assert body["label"] == asked_words("select -a 3 ; attack -t deauth")
-    assert conn.wire == []
+    assert body["label"] == asked_words("select -a 3 ; attack -t deauth", answered=ANSWERED)
+    assert conn.wire == [ASKED]
 
 
 @pytest.mark.parametrize("said", ["true", 1, "yes"])
@@ -332,7 +364,7 @@ def test_only_a_literal_true_confirms_a_run(ws, said):
     answer = ws.post("/api/targets/action", run_body(ws.found(), confirm=said, consent=said))
 
     assert answer.status_code == 403
-    assert conn.wire == []
+    assert conn.wire == [ASKED]
 
 
 @pytest.mark.parametrize("word", ["confirm", "consent"])
@@ -347,7 +379,7 @@ def test_a_confirmed_run_writes_every_line_with_the_firmware_s_terminator(ws, wo
     assert answer.status_code == 200
     assert answer.get_json() == {"status": "sent", "port": "COM7", "action": "Deauth AP",
                                  "lines": DEAUTH}
-    assert conn.wire == ["select -a 3\n", "attack -t deauth\n"]
+    assert conn.wire == [ASKED, ASKED, "select -a 3\n", "attack -t deauth\n"]
     assert [(event["action"], event["port"], event["status"]) for event in ran] == [
         ("Deauth AP", "COM7", "sent")]
 
@@ -385,8 +417,8 @@ def test_the_safety_settings_and_the_notice_decide_for_a_run_as_for_a_typed_comm
     typed = ws.post("/api/command", {"port": "COM7", "command": "attack -t deauth"})
 
     assert (run.status_code, typed.status_code) == ((403, 403) if asked else (200, 200))
-    assert conn.wire == ([] if asked else
-                         ["select -a 3\n", "attack -t deauth\n", "attack -t deauth\n"])
+    assert conn.wire == ([ASKED] if asked else
+                         [ASKED, "select -a 3\n", "attack -t deauth\n", "attack -t deauth\n"])
 
 
 def test_lines_that_changed_since_the_list_was_made_are_not_sent(ws):
@@ -473,7 +505,7 @@ def test_a_board_that_answers_the_first_line_with_its_prompt_gets_no_more(ws, mo
     body = answer.get_json()
     assert (body["status"], body["written"], body["of"]) == ("partly", 1, 2)
     assert "gated" not in body and "Dead Man's Switch" in body["error"]
-    assert conn.wire == ["select -a 3\n"]
+    assert conn.wire == [ASKED, ASKED, "select -a 3\n"]
     [record] = records(ws)
     assert (record["command"], record["offensive"]) == ("select -a 3", False)
 
@@ -499,6 +531,8 @@ def swap_after_first_line(ws, conn):
 
     def write(text):
         original(text)
+        if asked(text):
+            return
         conn.write = original
         ws.dm.close_connection(conn.port)
         replacement["conn"] = ws.dm.open_connection(conn.port, owner="web")
@@ -519,7 +553,7 @@ def test_a_run_cut_off_after_its_first_line_says_how_many_went(ws):
         "status": "partly", "written": 1, "of": 2,
         "error": "1 of 2 commands went to COM7. The next was not sent: COM7 is not the "
                  "connection this was started on. The rest were not sent."}
-    assert conn.wire == ["select -a 3\n"]
+    assert conn.wire == [ASKED, ASKED, "select -a 3\n"]
     assert replacement["conn"].wire == []
 
 
@@ -528,10 +562,15 @@ def fail_after_first_line(conn, failure):
     original = conn.write
 
     def write(text):
-        if conn.wire:
+        if not asked(text) and [line for line in conn.wire if not asked(line)]:
             raise failure
         original(text)
     conn.write = write
+
+
+def asked(text):
+    """Whether *text* is the question the app asks before an action by number."""
+    return text.startswith("info -a ")
 
 
 def test_a_line_that_may_have_reached_the_board_is_said_to_be_unknown(ws):
@@ -547,7 +586,7 @@ def test_a_line_that_may_have_reached_the_board_is_said_to_be_unknown(ws):
         "status": "unknown", "written": 1, "of": 2,
         "error": "The app cannot tell whether command 2 of 2 reached COM7: The port went "
                  "away. Nothing after it was sent."}
-    assert conn.wire == ["select -a 3\n"], "it is not tried again"
+    assert conn.wire == [ASKED, ASKED, "select -a 3\n"], "it is not tried again"
 
 
 def test_a_run_needs_the_page_s_token(ws):
@@ -594,7 +633,7 @@ def test_a_run_draws_on_the_same_limit_as_a_typed_command(ws, clock):
     clock[0] += WINDOW
 
     assert ws.run(run_body(key)).status_code == 200
-    assert conn.wire == [*sent, "select -a 3\n", "attack -t deauth\n"]
+    assert conn.wire == [*sent, ASKED, ASKED, "select -a 3\n", "attack -t deauth\n"]
 
 
 def test_a_run_refused_for_its_fields_still_counts_against_the_limit(ws, clock):
@@ -734,7 +773,7 @@ def test_a_run_goes_to_the_board_it_names_and_to_no_other(ws):
     on_com7 = ws.run(run_body(key))
 
     assert (on_com7.status_code, on_com7.get_json()["port"]) == (200, "COM7")
-    assert com7.wire == ["select -a 3\n", "attack -t deauth\n"]
+    assert com7.wire == [ASKED, ASKED, "select -a 3\n", "attack -t deauth\n"]
     assert com8.wire == ["channel -s 6\n", "sniffpmkid\n"]
     assert [(record["port"], record["name"]) for record in records(ws)] == [
         ("COM8", "Sniff PMKID"), ("COM7", "Deauth AP")]
@@ -769,7 +808,7 @@ def test_a_board_at_its_prompt_stops_only_the_runs_that_name_it(ws):
     went = ws.run(run_body(key))
 
     assert went.status_code == 200
-    assert (com7.wire, com8.wire) == (["select -a 3\n", "attack -t deauth\n"], [])
+    assert (com7.wire, com8.wire) == ([ASKED, ASKED, "select -a 3\n", "attack -t deauth\n"], [])
 
 
 def test_a_target_action_is_not_put_into_a_macro_being_recorded(ws, tmp_path):
@@ -783,7 +822,7 @@ def test_a_target_action_is_not_put_into_a_macro_being_recorded(ws, tmp_path):
 
     assert ws.run(run_body(ws.found())).status_code == 200
 
-    assert conn.wire == ["scanap\n", "select -a 3\n", "attack -t deauth\n"]
+    assert conn.wire == ["scanap\n", ASKED, ASKED, "select -a 3\n", "attack -t deauth\n"]
     assert recorder.recording_status()["steps"] == 1
 
 
@@ -838,7 +877,7 @@ def test_a_run_cut_off_part_way_is_recorded_with_only_the_lines_that_went(ws):
 
     ws.run(run_body(key))
 
-    assert conn.wire == ["select -a 3\n"]
+    assert conn.wire == [ASKED, ASKED, "select -a 3\n"]
     [record] = records(ws)
     assert (record["command"], record["written"], record["of"]) == ("select -a 3", 1, 2)
     assert record["offensive"] is False, "only the selection went, and it transmits nothing"
@@ -856,7 +895,7 @@ def test_a_line_cut_off_before_it_went_is_not_judged_but_one_that_went_is(ws):
 
     ws.run(run_body(key, action="Evil Portal", lines=lines))
 
-    assert conn.wire == ["evilportal -c setap 3\n"]
+    assert conn.wire == [ASKED, ASKED, "evilportal -c setap 3\n"]
     [record] = records(ws)
     assert (record["command"], record["offensive"]) == ("evilportal -c setap 3", True)
 
@@ -914,9 +953,13 @@ def test_a_run_cut_off_transmits_if_one_line_that_reached_the_board_does_on_its_
 
 
 def fail_every_line(conn, failure):
-    """The port fails the write of every line with *failure*."""
-    def write(_text):
-        raise failure
+    """The port fails the write of every line of a run with *failure*."""
+    original = conn.write
+
+    def write(text):
+        if not asked(text):
+            raise failure
+        original(text)
     conn.write = write
 
 

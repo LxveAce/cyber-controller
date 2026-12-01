@@ -1084,6 +1084,9 @@ NUMBER_NOTE = ("The board acts on its own number {index}. Before the action, the
 #: that number, its address among it (WiFiScan.cpp:4880-4910). It transmits nothing. The number
 #: is always one the app counted in the board's list (see NUMBER_NOTE for what that misses).
 NUMBER_CHECK = "info -a {index}"
+#: How long the app listens for the answer to NUMBER_CHECK, in seconds. The board prints it at
+#: once, nine lines; the rest is room for rows that were already on their way.
+NUMBER_CHECK_WAIT_S = 1.5
 
 TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
     TargetType.AP: [
