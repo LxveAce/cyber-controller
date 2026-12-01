@@ -8,7 +8,7 @@ from src.core.hearing import Hearing, Hears, Stop
 from src.core.target_ingest import TargetIngestor
 from src.protocols import PROTOCOLS, GenericProtocol, MarauderProtocol, get_protocol
 
-TABLE = Hears(questions={("ask",): "said"},
+TABLE = Hears(questions={("ask",): "said", ("tell", "me"): "said"},
               stops={("halt",): Stop(frozenset({"the beacon"}), by_writing=False)},
               from_air=frozenset({"the beacon"}), starts={}, at_connect="",
               quiet_s=1.0, wait_s=1.5, air_writes=False)
@@ -70,6 +70,22 @@ def test_every_parser_has_a_record_of_its_own_with_its_firmware_s_table(name):
     assert isinstance(parser.hearing, Hearing) and parser.hearing is parser.hearing
     assert parser.hearing.table == type(parser).HEARS
     assert get_protocol(name).hearing is not parser.hearing, "a new connection, a new record"
+
+
+class _Tabled(GenericProtocol):
+    """A firmware with a table, and no record or notes of its own."""
+
+    HEARS = TABLE
+
+
+def test_a_parser_with_a_table_and_no_record_of_its_own_gets_one_with_its_table():
+    assert _Tabled().hearing.table is TABLE
+
+
+def test_the_app_s_line_is_split_into_words_at_blanks():
+    parser = _Asks()
+    parser.note_command("tell me  now")
+    assert parser.hearing.doubt("said", 100.1) == {"answer": {}}
 
 
 def test_a_line_the_app_writes_reaches_the_record_through_the_ingestor():
