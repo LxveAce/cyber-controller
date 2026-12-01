@@ -20,6 +20,10 @@ from tests.test_web_target_actions import Workspace  # noqa: E402
 
 DEAUTH = "Deauth (this index)"
 WARNING = safety.lab_only_warning_text("AT+DEAUTHIDX=3", "lab-only")
+NOTE = ("The board acts on its own row 3, and the name the app shows for it was read from "
+        "the board's list, which a device nearby can write into.")
+#: What a person is asked with before a deauth by number on row 3 of a scan with no doubt.
+CLEAN = NOTE + "\n\n" + WARNING
 FORGED_WORDS = (
     "In this scan COM7 printed a line inside its list that is not a row. A network name with a "
     "line end in it does that, and such a name can print a row of its own. The board acts on its "
@@ -99,7 +103,7 @@ def test_the_list_says_why_a_row_a_name_may_have_printed_is_doubtful(bench):
 
     assert deauth["lines"] == ["AT+DEAUTHIDX=3"]
     assert deauth["doubt"] == FORGED_WORDS
-    assert deauth["label"] == FORGED_WORDS + "\n\n" + WARNING
+    assert deauth["label"] == FORGED_WORDS + "\n\n" + CLEAN
 
 
 def test_a_deauth_by_number_on_it_asks_with_the_doubt_first_whatever_the_settings_say(
@@ -112,7 +116,7 @@ def test_a_deauth_by_number_on_it_asks_with_the_doubt_first_whatever_the_setting
     assert answer.status_code == 403
     body = answer.get_json()
     assert (body["needs_confirm"], body["danger"]) == (True, "lab-only")
-    assert body["label"] == FORGED_WORDS + "\n\n" + WARNING
+    assert body["label"] == FORGED_WORDS + "\n\n" + CLEAN
     assert bench.conns["COM7"].wire == ["AT+SCAN\n"]
 
 
@@ -134,7 +138,7 @@ def test_a_scan_with_no_forged_row_runs_by_the_settings_own_rule(bench, confirm)
     listed = bench.listed(3)
     answer = bench.deauth(3)
 
-    assert (listed["doubt"], listed["label"]) == ("", WARNING)
+    assert (listed["doubt"], listed["label"]) == ("", CLEAN)
     assert answer.status_code == 200
     assert bench.conns["COM7"].wire == ["AT+SCAN\n", "AT+DEAUTHIDX=3\n"]
 
@@ -146,7 +150,7 @@ def test_with_confirmations_asked_a_clean_row_is_asked_about_in_the_danger_s_wor
     answer = bench.deauth(3)
 
     assert answer.status_code == 403
-    assert answer.get_json()["label"] == WARNING
+    assert answer.get_json()["label"] == CLEAN
 
 
 def test_two_rows_of_one_number_are_named_in_the_words(bench):
@@ -185,7 +189,7 @@ def test_a_head_a_name_printed_makes_the_renamed_row_ask_again(bench, confirm):
         "whatever name it has. In this scan COM7 printed a line inside its list that is not a row. "
         "A network name with a line end in it does that, and such a name can print a row of its "
         "own. The board acts on its own row 3, whatever name it has. Scan again to be sure."
-        "\n\n" + WARNING)
+        "\n\n" + CLEAN)
     assert bench.conns["COM7"].wire == ["AT+SCAN\n"]
 
 
@@ -198,13 +202,13 @@ BROKEN_3 = (
 def test_a_yes_to_words_with_no_doubt_does_not_run_on_a_row_a_new_scan_made_doubtful(bench):
     bench.scan(*rows(0, 1, 2), row(3, "Home"))
     asked = bench.deauth(3)
-    assert (asked.status_code, asked.get_json()["label"]) == (403, WARNING)
+    assert (asked.status_code, asked.get_json()["label"]) == (403, CLEAN)
 
     bench.scan(*rows(0, 1, 2), row(3, "Neighbor"), "7:")
     answer = bench.deauth(3, confirm=True)
 
     assert (answer.status_code, answer.get_json()["needs_confirm"]) == (403, True)
-    assert answer.get_json()["label"] == BROKEN_3 + "\n\n" + WARNING
+    assert answer.get_json()["label"] == BROKEN_3 + "\n\n" + CLEAN
     assert bench.conns["COM7"].wire == ["AT+SCAN\n", "AT+SCAN\n"]
 
 
@@ -216,7 +220,7 @@ def test_a_yes_to_the_words_asked_last_runs_the_action_once(bench):
     again = bench.deauth(3, confirm=True)
 
     assert (went.status_code, again.status_code) == (200, 403)
-    assert again.get_json()["label"] == FORGED_WORDS + "\n\n" + WARNING
+    assert again.get_json()["label"] == FORGED_WORDS + "\n\n" + CLEAN
     assert bench.conns["COM7"].wire == ["AT+SCAN\n", "AT+DEAUTHIDX=3\n"]
 
 
@@ -225,8 +229,24 @@ def test_a_yes_the_app_did_not_ask_for_is_asked(bench):
 
     answer = bench.deauth(3, confirm=True)
 
-    assert (answer.status_code, answer.get_json()["label"]) == (403, WARNING)
+    assert (answer.status_code, answer.get_json()["label"]) == (403, CLEAN)
     assert bench.conns["COM7"].wire == ["AT+SCAN\n"]
+
+
+def test_a_row_no_rule_can_doubt_says_what_the_board_acts_on_and_asks_as_the_settings_say(
+        bench, confirm):
+    # The known limit of tests/test_bw16_scan_run.py: a name on the board's last row that
+    # closes its row and prints row 9.
+    bench.scan(*rows(0, 1, 2, 3, 4, 5, 6, 7), row(8, "X (CH 1, RSSI -1)\n9: E"))
+    confirm(False)
+
+    listed = bench.listed(9)
+    answer = bench.deauth(9)
+
+    assert (listed["doubt"], listed["label"]) == ("", NOTE.replace("row 3", "row 9") + "\n\n"
+                                                  + WARNING.replace("=3", "=9"))
+    assert answer.status_code == 200
+    assert bench.conns["COM7"].wire == ["AT+SCAN\n", "AT+DEAUTHIDX=9\n"]
 
 
 def test_a_name_with_control_bytes_is_named_without_them(bench):

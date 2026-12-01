@@ -369,6 +369,13 @@ class BW16Protocol(BaseProtocol):
 # The ingest layer keeps those APs under a synthetic source-tagged key with their scan index, and the
 # resolver only offers this {index} action for APs THIS BW16 discovered (source-restricted) and drops it
 # when no index is known — a scan index is valid only for its own device's list.
+#: Said with every action that sends the board a number. The board acts on its own row of that
+#: number and cannot be asked what stands there, and a name that closes its own row on the
+#: board's last one prints a row whose number rises, which no rule of the parser can tell from
+#: a network's.
+NUMBER_NOTE = ("The board acts on its own row {index}, and the name the app shows for it was "
+               "read from the board's list, which a device nearby can write into.")
+
 TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
     TargetType.AP: [
         TargetAction(

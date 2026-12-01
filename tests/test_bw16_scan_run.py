@@ -220,6 +220,19 @@ def test_a_number_listed_again_keeps_when_the_app_first_saw_it():
     assert (bench.ap(0).ssid, bench.ap(0).timestamp) == ("Other", first)
 
 
+def test_a_known_limit_a_name_that_closes_its_own_row_after_the_last_prints_a_row_unseen():
+    # A known limit of the reading: on the board's last row, a name that closes its row and
+    # prints a whole row after it gives two rows whose numbers rise, and nothing comes between
+    # them. No rule of the parser tells them from two networks, so neither is doubted. The
+    # action by number says instead what the board acts on, whatever the app shows.
+    bench = Bench()
+
+    bench.scan(*rows(0, 1, 2, 3, 4, 5, 6, 7), row(8, "X (CH 1, RSSI -1)\n9: E"))
+
+    assert [(bench.ap(n).ssid, bench.ap(n).extra.get("doubt")) for n in (8, 9)] == [
+        ("X", None), ("E", None)]
+
+
 def test_a_doubt_marks_no_row_of_an_earlier_scan():
     bench = Bench()
     bench.scan(*rows(0, 1))
@@ -496,3 +509,49 @@ def test_an_action_that_does_not_act_on_the_number_carries_no_doubt(monkeypatch)
 
     assert [(a.name, bool(a.doubt)) for a in offer.actions] == [
         ("By name", False), ("By number", True)]
+
+
+def test_every_action_on_a_bw16_s_number_says_the_board_acts_on_its_own_row():
+    bench = Bench()
+    bench.scan(*rows(0, 1, 2, 3))
+
+    [offer] = bw16_resolver().offers(bench.ap(3))
+
+    assert [(a.name, a.note) for a in offer.actions] == [(
+        "Deauth (this index)",
+        "The board acts on its own row 3, and the name the app shows for it was read from the "
+        "board's list, which a device nearby can write into.")]
+
+
+def test_an_action_on_a_name_carries_no_note(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.core import action_resolver
+    from src.models.action import ActionCategory, TargetAction
+    from src.protocols import bw16
+    bench = Bench()
+    bench.scan(*rows(3))
+    table = SimpleNamespace(NUMBER_NOTE=bw16.NUMBER_NOTE, TARGET_ACTIONS={
+        bench.ap(3).target_type: [
+            TargetAction("By name", "AT+DEAUTH={ssid}", "", ActionCategory.ATTACK),
+            TargetAction("By number", "AT+DEAUTHIDX={index}", "", ActionCategory.ATTACK)]})
+    monkeypatch.setattr(action_resolver, "get_protocol_module", lambda name: table)
+
+    [offer] = bw16_resolver().offers(bench.ap(3))
+
+    assert [(a.name, bool(a.note)) for a in offer.actions] == [
+        ("By name", False), ("By number", True)]
+
+
+def test_an_action_on_the_number_another_firmware_gave_carries_no_note():
+    from types import SimpleNamespace
+
+    from src.core.action_resolver import ActionResolver
+    from src.models.target import Target, TargetType
+    board = SimpleNamespace(port="COM3", firmware="marauder", name="marauder")
+    seen = Target(mac="AA:BB:CC:DD:EE:01", target_type=TargetType.AP, ssid="Lab",
+                  device_source="COM3", extra={"index": 3})
+
+    [offer] = ActionResolver(SimpleNamespace(list_connected=lambda: [board])).offers(seen)
+
+    assert {a.name: a.note for a in offer.actions if a.uses_index}["Deauth AP"] == ""

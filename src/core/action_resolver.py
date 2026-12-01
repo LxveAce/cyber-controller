@@ -58,6 +58,9 @@ class OfferedAction:
     #: Why the row the number came from may not be the board's own, in a person's words
     #: (:func:`doubt_words`), or empty.
     doubt: str
+    #: What the board's number is worth, in a person's words, said with every action on it
+    #: (``NUMBER_NOTE`` of its protocol), or empty.
+    note: str
 
 
 @dataclass(frozen=True)
@@ -149,6 +152,7 @@ class ActionResolver:
     def _offer(self, action: TargetAction, target: Target, firmware: str) -> OfferedAction:
         rendered = self._render_action(action, target)
         lines = (*rendered.pre_commands, rendered.command_template)
+        note = getattr(get_protocol_module(firmware), "NUMBER_NOTE", "")
         return OfferedAction(
             name=action.name,
             category=action.category,
@@ -159,6 +163,7 @@ class ActionResolver:
             uses_index=self._uses_index(action),
             chain_events=tuple(action.chain_events),
             doubt=doubt_words(target, action.name) if self._uses_index(action) else "",
+            note=note.format(index=target.extra["index"]) if self._uses_index(action) else "",
         )
 
     @staticmethod
@@ -270,10 +275,11 @@ def doubt_words(target: Target, action: str) -> str:
 
 def ask_words(action: OfferedAction) -> str:
     """The words a person is asked with before *action* runs: why its row may not be the
-    board's, then the warning for its danger. Empty for an action that has neither."""
+    board's, what the board's number is worth, then the warning for its danger. Empty for an
+    action that has none of them."""
     warning = (safety.lab_only_warning_text(as_one(action.lines), action.danger)
                if action.danger else "")
-    return "\n\n".join(filter(None, (action.doubt, warning)))
+    return "\n\n".join(filter(None, (action.doubt, action.note, warning)))
 
 
 #: The most questions whose words the app keeps (:class:`AskedWords`).
