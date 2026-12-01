@@ -5,6 +5,7 @@ paths and operational preferences private.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import logging
@@ -273,22 +274,23 @@ def _save_settings_unlocked(settings: dict[str, Any]) -> None:
     secure_dir(SETTINGS_DIR)
 
     tmp_path = SETTINGS_PATH.with_suffix(".json.tmp")
-    with open(tmp_path, "w", encoding="utf-8") as fh:
-        json.dump(merged, fh, indent=2)
-        # Flush the temp file's data to stable storage BEFORE the rename. os.replace is atomic for the
-        # metadata swap, but the rename can commit before the data blocks do, so an abrupt power loss (a
-        # battery-powered Pi 5 cyberdeck browned-out mid-save) can otherwise leave settings.json pointing
-        # at unflushed/zero-filled blocks — load_settings then silently resets every preference to
-        # defaults. fsync closes that ordering window; mirrors audit_trail / flock.
-        fh.flush()
-        os.fsync(fh.fileno())
-    # Tighten perms to owner read/write only (best-effort; no-op semantics on
-    # platforms that don't honor POSIX mode bits, but harmless there).
     try:
-        os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)
-    except OSError as exc:
-        log.debug("chmod 0600 on settings failed: %s", exc)
-    os.replace(tmp_path, SETTINGS_PATH)
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump(merged, fh, indent=2)
+            # os.replace can commit the rename before the data reaches disk. Flush first so
+            # power loss cannot leave a zero-filled settings file and reset every preference.
+            fh.flush()
+            os.fsync(fh.fileno())
+        # Restrict access on systems that honor POSIX permissions.
+        try:
+            os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)
+        except OSError as exc:
+            log.debug("chmod 0600 on settings failed: %s", exc)
+        os.replace(tmp_path, SETTINGS_PATH)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp_path)
+        raise
     try:
         os.chmod(SETTINGS_PATH, stat.S_IRUSR | stat.S_IWUSR)
     except OSError as exc:
