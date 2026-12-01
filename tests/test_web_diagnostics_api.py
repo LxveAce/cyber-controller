@@ -449,6 +449,9 @@ def no_network(*_args, **_kwargs):
      ["/?apiKey=QwErTyUiOpAs&Access_Token=abc", "QwErTyUiOpAs", "abc"], [], [], 0),
     ("http://192.168.1.40:8080/?id=4815162342&4815162342&id=4815162342",
      ["/?id=4815162342&4815162342&id=4815162342"], [], [], 1),
+    # A part with no = is no value, also when its words name a secret.
+    ("http://192.168.1.40:8080/?access_token", ["/?access_token"], [], [], 1),
+    ("http://192.168.1.40:8080/a7f3k9q2", ["/a7f3k9q2"], [], ["a7f3k9q2"], 0),
 ])
 def test_a_ruview_address_that_holds_more_than_a_host_and_a_port_is_handed_over(
         rig, monkeypatch, url, handed, user, names, passed):
