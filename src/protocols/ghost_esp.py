@@ -188,7 +188,13 @@ class GhostESPProtocol(BaseProtocol):
 
     def note_command(self, command: str) -> None:
         """The app is about to write *command*. Its echo is then told from the board's answer.
-        This is called before the write: the echo can be read before the write returns."""
+        This is called before the write: the echo can be read before the write returns.
+
+        The echo is a whole line that is the command, behind the prompt or not: the board prints
+        its prompt once until the next command, so a command written after a scan's first line
+        comes back bare. An echo means a line of this text was written and a line of this text
+        was read. It does not say that the board printed it: a name it prints can make the same
+        whole line first, take the note, and the board's own echo is then read as any line."""
         words = " ".join(command.split())
         with self._notes_lock:
             self._notes = (self._notes + [words])[-_NOTES_KEPT:]
@@ -287,11 +293,10 @@ class GhostESPProtocol(BaseProtocol):
         if self._names_left >= 0:
             self._names_left -= len(rest) + 1
             return self._from_the_air(line)
-        if prompted:
-            if self._echoed(rest):
-                self._record = None
-                return ParsedEvent(event_type="command_echo", data={"command": rest}, raw=line)
-            line = rest
+        if self._echoed(rest):
+            self._record = None
+            return ParsedEvent(event_type="command_echo", data={"command": rest}, raw=line)
+        line = rest
         if self._record is not None and self._take(line):
             return self._give(line)
 

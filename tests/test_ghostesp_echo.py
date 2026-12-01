@@ -84,6 +84,44 @@ def test_the_same_line_of_a_command_not_noted_is_no_echo() -> None:
     assert ev is not None and ev.event_type == "info"
 
 
+def test_the_echo_of_a_command_written_after_a_background_line_is_an_echo() -> None:
+    # The prompt is printed once until the next command's line end (serial_manager.c:592-597,
+    # 966-978), and the first line a scan prints lands behind it. A command written after that
+    # is echoed at the start of a fresh line with no prompt.
+    proto = noted("stopscan")
+    lines = board("ghost> New Station:\nStation: 12:34:56:78:9A:BC,\n     STA Vendor: Google,\n"
+                  "     Associated AP: Cafe,\n     AP BSSID: B4:BF:E9:11:19:AD,\n"
+                  "     AP Vendor: Cisco\n")
+    assert [ev.event_type for ev in events(proto, lines)] == ["client_found"]
+    ev = proto.parse_line("stopscan")
+    assert (ev.event_type, ev.data) == ("command_echo", {"command": "stopscan"})
+    assert proto.parse_line("a> stopscan").event_type != "command_echo"
+
+
+def test_a_bare_echo_after_a_probe_line_takes_its_note() -> None:
+    proto = noted("stopscan")
+    assert proto.parse_line(
+        "ghost> Probe Req: 11:22:33:44:55:66 -> ff:ff:ff:ff:ff:ff for x").event_type == "info"
+    assert proto.parse_line("stopscan").event_type == "command_echo"
+    assert proto.parse_line("zz> stopscan").event_type != "command_echo"
+    assert proto.parse_line("stopscan").event_type != "command_echo"
+
+
+def test_a_bare_line_of_a_command_not_noted_is_no_echo() -> None:
+    ev = GhostESPProtocol().parse_line("stopscan")
+    assert (ev.event_type, ev.data) == ("info", {"message": "stopscan"})
+
+
+def test_a_bare_echo_ends_an_open_station() -> None:
+    proto = noted("select -a 3")
+    lines = board("[0] Station MAC: AA:BB:CC:DD:EE:F0,\n     Station Vendor: Apple,\n"
+                  "select -a 3\n"
+                  "     Associated AP: Home,\n     AP BSSID: B4:BF:E9:11:19:AD,\n"
+                  "     AP Vendor: Espressif\n")
+    assert [ev.event_type for ev in events(proto, lines) if ev.event_type != "info"] == [
+        "command_echo"]
+
+
 def test_one_note_is_taken_by_one_echo() -> None:
     proto = noted("scanap")
     assert proto.parse_line("ghost> scanap").event_type == "command_echo"
