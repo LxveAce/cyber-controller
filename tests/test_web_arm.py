@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,6 +19,7 @@ from src.core import device_manager as dm_module
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.safety import lab_only_warning_text
 from src.core.serial_handler import ConnectionState
+from src.models import device as device_module
 from src.models.device import Device
 from src.protocols import lxveos
 from src.ui.web import arm_api
@@ -668,7 +670,16 @@ def test_a_step_is_taken_only_from_a_session_that_signed_in(ws, waits):
 
 # -- the code is the person's -----------------------------------------------------------------
 
-def test_no_answer_record_log_or_state_of_the_app_holds_the_code(ws, waits, caplog):
+#: The code as an answer, a record or a log would hold it: its four digits as a word of their
+#: own, not inside a longer number such as a reading of a clock.
+CODE_AS_SAID = re.compile(rf"(?<![0-9A-Za-z])(?<![0-9]\.){CODE}(?![0-9A-Za-z]|\.[0-9])")
+#: A reading of the monotonic clock with the code's digits in it, as on a machine that has been
+#: up for eleven hours and 47 minutes. The device keeps such readings of when its board spoke.
+UP_ELEVEN_HOURS = 42421.5
+
+
+def test_no_answer_record_log_or_state_of_the_app_holds_the_code(ws, waits, caplog, monkeypatch):
+    monkeypatch.setattr(device_module, "time", SimpleNamespace(monotonic=lambda: UP_ELEVEN_HOURS))
     board = ws.lxveos()
     ws.start()
     answers = []
@@ -684,11 +695,12 @@ def test_no_answer_record_log_or_state_of_the_app_holds_the_code(ws, waits, capl
     assert board.wire == ["arm\n", "arm status\n", f"arm {CODE}\n", "arm status\n",
                           "disarm\n"]
     assert all(answer.status_code == 200 for answer in answers)
+    assert str(UP_ELEVEN_HOURS) in repr(vars(ws.dm.get_device("COM7"))), "the clock was read"
     for answer in answers:
-        assert CODE not in answer.get_data(as_text=True)
-    assert CODE not in repr(ws.audit.records)
-    assert CODE not in caplog.text
-    assert CODE not in repr(vars(ws.dm.get_device("COM7")))
+        assert not CODE_AS_SAID.search(answer.get_data(as_text=True))
+    assert not CODE_AS_SAID.search(repr(ws.audit.records))
+    assert not CODE_AS_SAID.search(caplog.text)
+    assert not CODE_AS_SAID.search(repr(vars(ws.dm.get_device("COM7"))))
 
 
 def test_the_app_never_sends_a_code_it_read(ws, waits):
