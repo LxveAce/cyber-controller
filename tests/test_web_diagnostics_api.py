@@ -691,6 +691,37 @@ def test_a_value_that_is_no_value_is_not_handed_over(rig, monkeypatch):
     assert known.network_names == ("ab", "abc")
 
 
+@pytest.mark.parametrize("value, handed, passed", [
+    (12345678, ["12345678"], ()),
+    (-1234.5, ["-1234.5"], ()),
+    (123, [], ("secret",)),
+    (True, [], ("secret",)),
+    (["token-in-a-list-of-the-test", 5, {"key": "x"}, 98765, ["nested"], " "],
+     ["token-in-a-list-of-the-test", "98765"], ("secret",) * 3),
+    (None, [], ()),
+    ({"key": 12345678}, ["12345678"], ()),
+])
+def test_a_secret_of_the_settings_that_is_not_text_is_handed_over_as_a_log_writes_it_or_counted(
+        rig, value, handed, passed):
+    made = rig()
+    made.settings["uploads"]["wigle_token"] = value
+    _facts, known, not_listed, passed_over = made.gather()
+    assert sorted(known.secrets) == sorted([*handed, "test-pass-123"])
+    assert (not_listed, passed_over) == ((), passed)
+
+
+def test_a_number_under_a_secret_s_name_is_taken_out_and_a_yes_is_counted_in_the_head(
+        rig, ring):
+    made = rig()
+    made.settings["uploads"]["wigle_token"] = 12345678
+    made.settings["uploads"]["wdgwars_token"] = True
+    head = head_of(made.make(note="12345678 was refused", logs="none").get_json()["text"])
+    assert head[3:5] == [
+        "Taken out before you saw it: 1 secret.",
+        "Not looked for, as shorter than three letters (four for a secret), not text, or past the "
+        "first 5,000 values: 1 secret."]
+
+
 def test_a_secret_of_the_settings_is_read_as_utf8_as_it_was_written(rig):
     made = rig()
     made.settings = json.dumps({"uploads": {"wigle_token": "tökén-of-the-test"}},

@@ -107,15 +107,25 @@ def _saved(path: Path):
         return {}
 
 
-def _secrets_of(settings: Mapping) -> list[str]:
-    """The text of every field of *settings*, at any depth, whose name says it holds a secret."""
+def _secrets_of(settings: Mapping) -> list:
+    """The value of every field of *settings*, at any depth, whose name says it holds a secret,
+    and each item of such a field that is a list. A value that is not set is none. A number of
+    four digits or more is given as its text, as a log prints it; any other value that is not
+    text is given as it is, for ``gathered`` to count."""
     found = []
     for name, value in settings.items():
         if isinstance(value, Mapping):
             found += _secrets_of(value)
-        elif isinstance(value, str) and _SECRET_NAME.search(name):
-            found.append(value)
+        elif value is not None and _SECRET_NAME.search(name):
+            found += map(_as_printed, value if isinstance(value, list) else [value])
     return found
+
+
+def _as_printed(value):
+    """*value* as a log prints it when it is a number of four digits or more, or else as it is."""
+    if isinstance(value, int | float) and sum(map(str.isdigit, str(value))) >= 4:
+        return str(value)
+    return value
 
 
 def _of_the_address(settings: Mapping) -> list[tuple[str, str]]:
