@@ -493,13 +493,44 @@ def test_a_share_of_this_computer_is_said_to_be_on_a_network_path_and_not_elsewh
     assert said == "The log file is on a network path, so it was not read."
 
 
-def test_the_name_alone_says_nothing_of_two_slashes_on_linux_and_macos(monkeypatch):
+@pytest.mark.parametrize("path, said", [
+    ("//server/share/cc.log", None),
+    ("\\\\?\\UNC\\server\\share\\cc.log", DEVICE.splitlines()[1]),
+])
+def test_the_name_alone_says_on_linux_and_macos_only_what_two_slashes_are_there(
+        monkeypatch, path, said):
     # Runs on every system, so that Windows, where the test above is skipped, holds it too.
     # The name is put back before anything else of the test runs: pathlib reads it.
     with monkeypatch.context() as patched:
         patched.setattr(os, "name", "posix")
-        said = diagnostics._by_name("//server/share/cc.log")
+        found = diagnostics._by_name(path)
+    assert found == said
+
+
+@pytest.mark.parametrize("path", ["C:\\logs\\\\nested\\cc.log", "C:/logs//./cc.log"])
+def test_two_slashes_inside_a_path_on_a_drive_say_nothing_by_the_name(monkeypatch, path):
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "name", "nt")
+        said = diagnostics._by_name(path)
     assert said is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="two slashes and a host name another computer on "
+                                            "Windows alone")
+@pytest.mark.parametrize("path, said", [
+    ("\\/server/share/cc.log", ELSEWHERE), ("/\\server\\share\\cc.log", ELSEWHERE),
+    ("//server\\share/cc.log", ELSEWHERE), ("\\\\?\\UNC/server/share/cc.log", ELSEWHERE),
+    ("/\\.\\COM3", DEVICE), ("\\/./COM3", DEVICE), ("\\\\?\\GLOBALROOT/Device/Serial0", DEVICE),
+])
+def test_a_path_of_mixed_slashes_as_the_app_notes_it_is_not_read_and_nothing_is_asked(
+        monkeypatch, path, said):
+    monkeypatch.setattr("socket.getaddrinfo", no_network)
+    diagnostics.note_log_file(path, Watched())
+    noted, handler = diagnostics._LOG_FILE
+    asked = asked_of(monkeypatch, noted, AssertionError("the system was asked"))
+    monkeypatch.setattr(diagnostics, "open", never_opened, raising=False)
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert text.endswith(said) and asked == [] and not handler.held
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the name of a device is a path of its own on Windows")
