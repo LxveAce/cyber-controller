@@ -556,6 +556,23 @@ def test_a_row_after_the_board_s_list_ended_says_nothing_of_a_list_still_printin
     assert (bench.reasons(3), bench.reasons(0)) == (["outside"], ["outside"])
 
 
+def test_a_known_limit_a_head_whose_row_came_before_the_note_is_taken_for_the_board_s():
+    # The scan request can arrive partway through the previous list's last row. A header inside
+    # that name can then look genuine. The following list remains doubtful and the action must
+    # identify the board's number.
+    bench = Bench()
+    bench.scan(*rows(0, 1))
+    forged = cut(row(2, "x\n[SCAN] Results:\n0: Evil", ch=6, rssi=-40))
+
+    bench.board.prints(forged[0])
+    bench.writes("AT+SCAN")
+    bench.board.prints(*forged[1:])
+
+    assert (bench.ap(0).ssid, bench.ap(0).extra.get("doubt")) == ("Evil", None)
+    bench.board.prints("[SCAN] Starting...", "[SCAN] Complete.", HEAD, *rows(0))
+    assert bench.reasons(0) == ["outside"]
+
+
 def test_a_bracket_row_is_kept_by_its_number_and_its_address_as_what_the_line_said():
     bench = Bench()
 
