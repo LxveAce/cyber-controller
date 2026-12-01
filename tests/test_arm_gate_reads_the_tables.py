@@ -5,8 +5,12 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 from src.core import arm_gate
-from src.protocols import PROTOCOLS, lxveos
+from src.core.hearing import Hears, Stop
+from src.models.device import Device
+from src.protocols import PROTOCOLS, GenericProtocol, lxveos
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,6 +46,66 @@ def test_what_prints_from_the_air_and_each_stop_line_are_the_tables():
     assert arm_gate.STOP_LINE == {"the evil portal": "evilportal stop",
                                   "the karma access point": "evilportal stop",
                                   "the BLE keyboard": "badble stop"}
+
+
+PORTAL, KEYBOARD = "the evil portal", "the BLE keyboard"
+
+
+class _Other(GenericProtocol):
+    """Another firmware whose table names a thing as LxveOS does, with a stop line of its own,
+    and takes the BLE keyboard to print from the air."""
+
+    HEARS = Hears(questions={}, stops={("stop",): Stop(frozenset({PORTAL, KEYBOARD}), True)},
+                  from_air=frozenset({PORTAL, KEYBOARD}), starts={}, at_connect="",
+                  quiet_s=1.0, wait_s=1.5, air_writes=False)
+
+
+@pytest.fixture
+def another_table(monkeypatch):
+    """The other firmware registered after LxveOS, and the gate's views of every table as the
+    gate would build them at its import."""
+    monkeypatch.setitem(PROTOCOLS, "zz-other", _Other)
+    monkeypatch.setattr(arm_gate, "STOP_LINE", {**arm_gate.STOP_LINE, PORTAL: "stop",
+                                                KEYBOARD: "stop"})
+    monkeypatch.setattr(arm_gate, "PRINTS_FROM_AIR", arm_gate.PRINTS_FROM_AIR | {KEYBOARD})
+
+
+def test_another_table_s_line_for_a_thing_of_the_same_name_is_not_told_to_an_lxveos_owner(
+        another_table):
+    running = Device(port="COM23", firmware="lxveos", connected=True, arm_state="armed",
+                     arm_state_since=0.0, seen_running=(PORTAL,))
+    ended = Device(port="COM23", firmware="lxveos", connected=True,
+                   running_when_ended=(PORTAL,))
+    for words in (arm_gate.view(running, 1.0)["words"], arm_gate.not_known(running)["words"],
+                  arm_gate.not_known(ended)["words"]):
+        assert "Type evilportal stop in its terminal" in words and "Type stop" not in words
+
+
+def test_what_prints_from_the_air_is_read_in_the_device_s_own_table(another_table):
+    dev = Device(port="COM23", firmware="lxveos", connected=True, arm_state="armed",
+                 arm_state_since=0.0, seen_running=(KEYBOARD,))
+    assert arm_gate.not_known(dev) is None
+    assert "Type badble stop in its terminal" in arm_gate.view(dev, 1.0)["words"]
+
+
+def test_a_device_whose_firmware_has_no_table_is_read_by_every_table():
+    dev = Device(port="COM9", firmware="lxvenode", connected=True, seen_running=(PORTAL,))
+    entry = arm_gate.not_known(dev)
+    assert (entry["why"], entry["what"]) == ("not_taken", [PORTAL])
+    assert "Type evilportal stop in its terminal" in entry["words"]
+
+
+@pytest.mark.parametrize("name", sorted(name for name, cls in PROTOCOLS.items()
+                                        if cls.HEARS is not None))
+def test_each_thing_a_table_says_prints_from_the_air_has_its_stop_line_there(name):
+    table = PROTOCOLS[name].HEARS
+    assert table.from_air <= set(table.stop_lines)
+
+
+def test_each_thing_lxveos_says_started_has_its_stop_line_in_its_table():
+    started = {said["started"] for _line, said in lxveos._ATTACK_LINES if "started" in said}
+    assert started == {PORTAL, "the karma access point", KEYBOARD}
+    assert started <= set(lxveos.HEARS.stop_lines)
 
 
 def test_the_board_s_console_splits_a_line_one_way_for_the_parser_and_the_gate():
