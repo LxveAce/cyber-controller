@@ -157,6 +157,7 @@ class GhostESPProtocol(BaseProtocol):
         self._notes: list[str] = []
         self._notes_lock = threading.Lock()
         # Bytes of a print of names from the air that may still come; below 0 when none can.
+        # Only the bytes that pass make it smaller.
         self._names_left = -1
         self._flipper_record: dict | None = None
         self._airtag_record: dict | None = None
@@ -259,8 +260,10 @@ class GhostESPProtocol(BaseProtocol):
         if names:
             count = int(names.group(1))
             # The line end is counted as one byte and a stripped space as none: what has passed
-            # is never counted as more than it was.
-            self._names_left = count * _NAME_MOST + (count - 1) * 2 - len(names.group(2)) - 1
+            # is never counted as more than it was. A name can write this line too, so one read
+            # while a count runs may lengthen the count and never shortens it.
+            asked = count * _NAME_MOST + (count - 1) * 2 - len(names.group(2)) - 1
+            self._names_left = max(self._names_left, asked)
             self._record = None
             return self._from_the_air(line)
         if self._names_left >= 0:
