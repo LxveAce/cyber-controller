@@ -52,8 +52,9 @@ LOWER = [
     (ASKED.format("tx_disabled"), "tx_disabled"), (DISARMED, "safe"), (DISARMED_LOG, "safe"),
     (FAILED.format("safe"), "safe"), (FAILED.format("pending"), "pending"),
     (REQUESTED, "pending"), (COMPILED_OUT, "tx_disabled"), (BRIDGE.format("safe"), "safe"),
-    (BRIDGE.format("tx_disabled"), "tx_disabled"), (STATUS.format("safe"), "safe"),
-    (STATUS.format("pending"), "pending")]
+    (BRIDGE.format("pending"), "pending"), (BRIDGE.format("tx_disabled"), "tx_disabled"),
+    (STATUS.format("safe"), "safe"), (STATUS.format("pending"), "pending"),
+    (STATUS.format("tx_disabled"), "tx_disabled")]
 
 # lxveos_cli.c:2027, :2087, :1967, :2050, :1962, :2045
 PORTAL_UP = 'evil-portal up: OPEN AP "Free_WiFi" — captive login at http://192.168.4.1/  (armed)'
@@ -157,12 +158,15 @@ def test_a_name_s_line_in_the_middle_of_a_run_of_answers_answers_one_of_them(lin
     assert (dev.arm_state, sure(dev), refuses(dev)) == (state, False, False)
 
 
-@pytest.mark.parametrize("echo", ["disarm", "lxveos> disarm", "lxveos>disarm", " disarm "])
-def test_the_question_written_back_by_a_name_is_no_answer_and_uses_up_nothing(echo):
-    dev = board_after(ARMED, Asked("disarm"), Name(echo))
+@pytest.mark.parametrize("question, echo", [
+    ("disarm", "disarm"), ("disarm", "lxveos> disarm"), ("disarm", "lxveos>disarm"),
+    ("disarm", " disarm "), ("status", "status"), ("status", "lxveos> status"), ("arm", "arm"),
+    ("arm status", "arm status")])
+def test_the_question_written_back_by_a_name_is_no_answer_and_uses_up_nothing(question, echo):
+    dev = board_after(ARMED, Asked(question), Name(echo))
     assert (dev.arm_state, dev.not_taken) == ("armed", "")
-    with_echo = board_after(ARMED, Asked("disarm"), Name(echo), DISARMED)
-    without = board_after(ARMED, Asked("disarm"), DISARMED)
+    with_echo = board_after(ARMED, Asked(question), Name(echo), DISARMED)
+    without = board_after(ARMED, Asked(question), DISARMED)
     assert (with_echo.arm_state, with_echo.not_taken) == (without.arm_state,
                                                           without.not_taken) == ("safe", "")
 

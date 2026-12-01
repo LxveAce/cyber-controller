@@ -2,9 +2,12 @@
 writes reach it, through the ingestor and through a parser that keeps notes of its own."""
 from __future__ import annotations
 
+import time
+from dataclasses import replace
+
 import pytest
 
-from src.core.hearing import Hearing, Hears, Stop
+from src.core.hearing import Hearing, Hears, Stop, doubt_of
 from src.core.target_ingest import TargetIngestor
 from src.protocols import PROTOCOLS, GenericProtocol, MarauderProtocol, get_protocol
 
@@ -80,6 +83,23 @@ class _Tabled(GenericProtocol):
 
 def test_a_parser_with_a_table_and_no_record_of_its_own_gets_one_with_its_table():
     assert _Tabled().hearing.table is TABLE
+
+
+class _OnTheReadersClock(GenericProtocol):
+    """A firmware with a table and no clock of its own. No quiet time is asked for, and a line
+    may answer for an hour, so that the test does not count on how long anything takes."""
+
+    HEARS = replace(TABLE, quiet_s=0.0, wait_s=3600.0)
+
+
+@pytest.mark.parametrize("stamp, why", [(3600.0, "printing"), (-10.0, "")])
+def test_a_parser_with_a_table_and_no_clock_of_its_own_reads_the_reader_s_clock(stamp, why):
+    """The serial reader stamps its reads on the monotonic clock, and the parser reads its
+    lines on it: the record's clock is that one too."""
+    parser = _OnTheReadersClock()
+    parser.hearing.seed((), lambda: time.monotonic() + stamp)
+    parser.note_command("ask")
+    assert doubt_of(parser.hearing.doubt("said", time.monotonic())) == why
 
 
 def test_the_app_s_line_is_split_into_words_at_blanks():

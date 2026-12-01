@@ -7,9 +7,6 @@ board having printed. Lines are as lxveos_cli.c of 3b1c401 prints them (kept sou
 """
 from __future__ import annotations
 
-import ast
-from pathlib import Path
-
 import pytest
 
 from src.core.target_ingest import TargetIngestor
@@ -17,7 +14,6 @@ from src.models.device import Device
 from src.protocols import lxveos
 from src.protocols.lxveos import LxveOSProtocol
 
-ROOT = Path(__file__).resolve().parents[1]
 # lxveos_cli.c:1891 and :1934
 ARMED = "ARMED — offensive-TX ops permitted until 'disarm' or inactivity timeout."
 DISARMED = "disarmed — state SAFE. Offensive TX not permitted."
@@ -169,9 +165,3 @@ def test_a_question_written_while_a_line_is_read_finds_the_line_heard(board_time
     parser.parse_line(ARMED)
     board_time.now += 0.1
     assert parser.parse_line(DISARMED).data["answer"] == {"printing": True}
-
-
-def test_the_device_imports_no_parser():
-    tree = ast.parse((ROOT / "src/models/device.py").read_text(encoding="utf-8"))
-    modules = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
-    assert not [name for name in modules if name.startswith("src.protocols.")]

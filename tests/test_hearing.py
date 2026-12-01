@@ -10,6 +10,7 @@ nothing such a board says is made sure. Every other table gets the strict record
 """
 from __future__ import annotations
 
+import threading
 from dataclasses import replace
 
 import pytest
@@ -159,6 +160,21 @@ def test_a_line_that_does_not_begin_with_a_question_asks_nothing(line):
     hearing, clock = record()
     ask(hearing, line)
     assert doubt(hearing, clock) is None
+
+
+def test_a_line_two_questions_begin_asks_the_longer_whatever_the_table_s_order():
+    hearing, clock = record(replace(TABLE, questions={("tell",): "said", ("tell", "me"): "number"}))
+    ask(hearing, "tell me now")
+    assert doubt(hearing, clock, "said") is None
+    assert doubt(hearing, clock, "number") == {"answer": {}}
+
+
+def test_the_questions_out_are_kept_only_for_their_wait():
+    hearing, clock = record()
+    for _never_answered in range(1000):
+        clock.now += 2.0
+        ask(hearing, "ask")
+    assert len(hearing._asked) == 1
 
 
 def test_a_line_after_the_wait_answers_nothing():
@@ -593,6 +609,22 @@ def test_the_table_says_which_line_stops_each_thing():
     assert TABLE.stop_lines == {BEACON: "halt", KEYS: "drop keys"}
 
 
+def test_a_note_whose_answer_was_read_cannot_be_taken_back():
+    hearing, clock = record(running=(BEACON,))
+    ask(hearing, "halt")
+    assert doubt(hearing, clock, "halt") == {"answer": {"stopped": [BEACON]}}
+    hearing.forget("halt")
+    assert hearing.prints_from_air() == (), "what its answer ended stays ended"
+
+
+def test_the_names_a_stop_ended_come_in_their_sorted_order():
+    names = [f"thing {letter}" for letter in "hgfedcba"]
+    hearing, clock = record(replace(TABLE, stops={("halt",): Stop(frozenset(names), False)},
+                                    from_air=frozenset(names)), running=names)
+    ask(hearing, "halt")
+    assert doubt(hearing, clock, "halt") == {"answer": {"stopped": sorted(names)}}
+
+
 def test_a_note_taken_back_is_the_newest_of_its_own_line():
     hearing, clock = record(AIR, running=(BEACON,))
     ask(hearing, "halt")
@@ -619,6 +651,57 @@ def test_a_record_with_no_table_asks_nothing_and_proves_nothing():
     for kind in ("said", "halt", "number"):
         assert doubt(hearing, clock, kind) is None
     assert hearing.prints_from_air() is None, "not known, which is not nothing"
+
+
+# -- the record's lock ------------------------------------------------------------------------
+
+class _Held:
+    """The record's lock, held by the test, which says when a call asks for it."""
+
+    def __init__(self, asked: threading.Event) -> None:
+        self.lock, self.asked, self.was_asked = threading.Lock(), asked, False
+
+    def __enter__(self):
+        self.was_asked = True
+        self.asked.set()
+        self.lock.acquire()
+
+    def __exit__(self, *_exc):
+        self.lock.release()
+        return False
+
+
+@pytest.mark.parametrize("call", [
+    lambda hearing: hearing.seed((BEACON,), Bytes()),
+    lambda hearing: hearing.note("ask", ["ask"]),
+    lambda hearing: hearing.forget("ask"),
+    lambda hearing: hearing.started(BEACON),
+    lambda hearing: hearing.heard(),
+    lambda hearing: hearing.doubt("said", 100.1),
+    lambda hearing: hearing.prints_from_air()],
+    ids=["seed", "note", "forget", "started", "heard", "doubt", "prints_from_air"])
+def test_each_call_waits_for_the_record_s_lock_held_by_another_thread(call):
+    hearing, _clock = record()
+    moved, done = threading.Event(), []
+    held = hearing._lock = _Held(moved)
+    held.lock.acquire()
+
+    def other_thread():
+        try:
+            call(hearing)
+            done.append(True)
+        finally:
+            moved.set()
+
+    thread = threading.Thread(target=other_thread)
+    thread.start()
+    moved.wait()
+    try:
+        assert (held.was_asked, done) == (True, []), "it went on without the lock"
+    finally:
+        held.lock.release()
+        thread.join()
+    assert done == [True]
 
 
 # -- what an event's fields say ---------------------------------------------------------------
