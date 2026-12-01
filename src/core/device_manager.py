@@ -418,8 +418,9 @@ class DeviceManager:
         """Set the DTR line and the line end of *port*'s serial connection to what its device
         wants now (see :func:`_dtr_for`), under the connection's line lock alone. No write and no
         run holds that lock, so this waits for none of them. While a probe asks a Flipper the
-        line and the line end are that probe's, and its end sets them. Nothing when the port has
-        no serial connection open."""
+        line and the line end are that probe's, and its end sets them, unless a newer identify
+        or a firmware set since has overtaken it: then they are set here at once, and it holds
+        them no more. Nothing when the port has no serial connection open."""
         from src.protocols import line_ending_for
 
         with self._lock:
@@ -429,7 +430,10 @@ class DeviceManager:
             return
         with wire.line_lock:
             # Read once the lock is held, so the last of two settings wins.
-            if wire.asker is None:
+            with self._lock:
+                asking = wire.asker is not None and wire.asker is self._probe_tokens.get(port)
+            if not asking:
+                wire.asker = None
                 wire.conn.set_dtr(_dtr_for(dev, wire))
                 wire.conn.line_ending = line_ending_for(dev.firmware)
 
@@ -1136,14 +1140,11 @@ class DeviceManager:
             with self._lock:
                 if self._probe_tokens.get(port) is token:
                     self._probe_tokens.pop(port, None)
-            if ask_flipper:
-                with own.line_lock:
-                    if own.asker is token:
-                        own.asker = None
-            if ask_flipper or moved:
+            if moved or (ask_flipper and own.asker is token):
                 # At once, behind no write or run that took the port meanwhile: for a Flipper
                 # the line was high for the probe's wait and no longer, unless its word was
-                # answered on this link.
+                # answered on this link. A probe that was overtaken holds the line no more, and
+                # leaves it alone.
                 self._set_line(port)
             if changed or moved or proven:
                 self._fire_changed(dev)

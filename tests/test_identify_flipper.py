@@ -1091,6 +1091,33 @@ def test_a_board_marked_a_flipper_as_identify_ends_keeps_its_line_high(monkeypat
     assert port.events[-1] == ("dtr", True) and port.dtr is True
 
 
+def test_a_persons_word_during_identifys_wait_moves_the_line_at_once(monkeypatch):
+    # The person knows an ESP32 is behind the Flipper's USB-UART bridge, and marks it so while
+    # identify waits for a Flipper's answer.
+    dm, port = plug_noted(monkeypatch)
+    asking, seen = threading.current_thread(), []
+
+    class Marked(Clock):
+        def sleep(self, seconds):
+            if threading.current_thread() is asking and not seen:
+                person = threading.Thread(target=dm.set_firmware, args=("COM7", "marauder"),
+                                          kwargs={"forced": True}, daemon=True)
+                person.start()
+                person.join(60)
+                seen.append((port.dtr, port.line_ending))
+            super().sleep(seconds)
+
+    monkeypatch.setattr(handshake, "time", Marked())
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=1, settle=0)
+
+    assert seen == [(False, "\n")]
+    assert result.stale
+    # The probe the person overtook leaves the line alone at its end.
+    assert port.events == [("dtr", True), ("write", WORD), ("dtr", False)]
+    assert port.line_ending == "\n"
+
+
 @pytest.mark.parametrize("gateway", [False, True],
                          ids=["on its own", "behind a port the app opened"])
 def test_a_link_the_app_did_not_open_is_asked_as_before_when_marked_a_flipper(
