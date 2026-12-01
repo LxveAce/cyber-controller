@@ -46,6 +46,11 @@ def test_a_relay_of_a_firmware_with_no_arm_gate_is_read_as_that_board_is(behind)
     assert arm_gate.not_known(node(behind)) is None
 
 
+def test_a_relay_of_a_firmware_with_no_arm_gate_that_said_it_is_armed_is_listed():
+    entry = arm_gate.not_known(node("marauder", arm_state="armed", arm_state_since=0.0))
+    assert entry["why"] == "relayed"
+
+
 def test_a_relay_that_is_not_connected_is_not_listed():
     assert arm_gate.not_known(Device(port="COM9", firmware="lxvenode")) is None
 

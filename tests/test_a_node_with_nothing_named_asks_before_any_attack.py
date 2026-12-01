@@ -61,6 +61,11 @@ def test_a_rule_that_fires_at_a_node_with_nothing_named_is_held_for_its_attack(w
     assert [payload["rule"] for payload in refused] == ["r"]
 
 
+def test_a_node_spelled_another_way_with_nothing_named_asks_all_the_same():
+    node = Device(port="COM9", firmware="LxveNode")
+    assert safety.command_danger(ATTACK, node.firmware, node.relays) == "lab-only"
+
+
 def test_every_line_to_a_node_with_nothing_named_reads_as_the_worst_of_every_catalog():
     node = Device(port="COM9", firmware="lxvenode")
     for line in LINES:

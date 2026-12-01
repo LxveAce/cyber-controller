@@ -35,6 +35,13 @@ def test_a_relay_of_another_firmware_is_read_in_that_firmware_s_table(another_ta
     assert "Type stop in its terminal" in entry["words"]
 
 
+def test_a_relay_of_a_firmware_with_no_gate_seen_to_run_something_is_listed(another_table):  # noqa: F811
+    node = Device(port="COM9", firmware="lxvenode", relayed_firmware="zz-other", connected=True,
+                  seen_running=(KEYBOARD,))
+    entry = arm_gate.not_known(node)
+    assert (entry["why"], entry["what"]) == ("not_taken", [KEYBOARD])
+
+
 @pytest.mark.parametrize(("behind", "firmware"), [("", "lxvenode"), ("lxveos", "marauder")])
 def test_a_relay_with_no_firmware_chosen_and_a_board_that_is_no_relay_read_every_table(
         another_table, behind, firmware):  # noqa: F811

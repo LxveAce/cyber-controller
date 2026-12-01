@@ -179,6 +179,47 @@ def test_a_line_the_far_board_s_catalog_lacks_keeps_the_node_s_own_label(monkeyp
     assert safety.command_danger("beam on", node.firmware, node.relays) == "lab-only"
 
 
+# The far board's stop reads as safe on that board and as lab-only by the worst reading, so a
+# gate that leaves the named firmware out asks for it.
+
+def test_a_macro_of_the_far_board_s_stop_runs_without_a_question(ws, relay, tmp_path):  # noqa: F811
+    recorder = MacroRecorder(macros_dir=tmp_path / "macros")
+    recorder.save_macro(Macro(name="Stop", steps=[MacroStep(command=STOP)]))
+    ws.start(macro_recorder=recorder)
+    answer = ws.post("/api/macros/run", {"name": "Stop", "port": "COM9"})
+    assert (answer.status_code, answer.get_json()["offensive"]) == (202, False)
+
+
+def test_a_rule_of_the_far_board_s_stop_is_no_attack(ws, relay):  # noqa: F811
+    ws.start(auto_router=ws.hub.router)
+    rule = {"name": "s", "command_template": STOP, "device_port": "COM9", "cooldown": 0}
+    assert ws.post("/api/rules", rule).status_code == 201
+    assert ws.client.get("/api/rules").get_json()[0]["offensive"] is False
+
+
+def test_a_rule_that_fires_the_far_board_s_stop_at_a_relay_writes_it(ws, relay):  # noqa: F811
+    conn, _direct = relay
+    identified(ws.dm, "COM9")
+    refused: list = []
+    ws.bus.subscribe("route.refused", lambda _topic, payload: refused.append(payload))
+    ws.hub.router.add_rule(RoutingRule(name="s", command_template=STOP, device_port="COM9",
+                                       enabled=True, cooldown=0))
+    _see_ap(ws)
+    assert (conn.wire, refused) == ([STOP + "\n"], [])
+
+
+def test_the_far_board_s_stop_sent_to_an_armed_relay_is_not_counted_as_an_attack():
+    node = Device(port="COM9", firmware="lxvenode", relayed_firmware="lxveos",
+                  arm_state="armed", arm_state_since=0.0)
+    arm_gate.note_sent(node, STOP, 5.0)
+    assert node.attack_sent_at is None
+
+
+def test_a_macro_of_the_far_board_s_stop_is_judged_safe_step_by_step():
+    macro = Macro(name="m", steps=[MacroStep(command=STOP)])
+    assert macro_danger(macro, "lxvenode", "lxveos") == ""
+
+
 def test_a_macro_for_a_relay_is_judged_by_the_far_board_step_by_step():
     macro = Macro(name="m", steps=[MacroStep(command="scan"), MacroStep(command=ATTACK)])
     assert macro_danger(macro, "lxvenode", "lxveos") == "lab-only"
