@@ -124,11 +124,36 @@ def _parts(node: ast.AST) -> list[ast.AST]:
     return [node]
 
 
+def _in_content(before: str) -> bool:
+    """Whether what follows the markup *before* stands as the content of an element. Inside a
+    tag, in an attribute or right after ``<``, and in a ``<style>`` sheet, escaping does not stop
+    a link, a style that loads a file, or a tag."""
+    in_tag, quote = False, ""
+    for char in before:
+        if quote:
+            quote = "" if char == quote else quote
+        elif in_tag:
+            quote = char if char in "\"'" else ""
+            in_tag = char != ">"
+        else:
+            in_tag = char == "<"
+    low = before.lower()
+    return not in_tag and low.rfind("<style") <= low.rfind("</style")
+
+
 def _is_escaped_line(node: ast.AST) -> bool:
-    """A line that starts with the app's own tag and whose every value is ``escaped(...)``."""
-    first, *rest = _parts(node)
-    return (isinstance(first, ast.Constant) and str(first.value).startswith("<")
-            and all(isinstance(part, ast.Constant) or _called(part, "escaped") for part in rest))
+    """A line that starts with the app's own tag and whose every value is ``escaped(...)``, as
+    the content of an element."""
+    parts = _parts(node)
+    if not (isinstance(parts[0], ast.Constant) and str(parts[0].value).startswith("<")):
+        return False
+    before = ""
+    for part in parts:
+        if isinstance(part, ast.Constant):
+            before += str(part.value)
+        elif not (_called(part, "escaped") and _in_content(before)):
+            return False
+    return True
 
 
 def _is_text(node: ast.AST) -> bool:
@@ -558,6 +583,17 @@ def _in_a_method(*lines: str) -> str:
     ("self._label.setText(f'{escaped(name)} <b>x</b>')", "setText(f'{escaped(name)} <b>x</b>')"),
     ("self._label.setText(f'<b>{escaped(name)}</b> {name}')",
      "setText(f'<b>{escaped(name)}</b> {name}')"),
+    ("self._l.setText(f'<a href=\"{escaped(name)}\">x</a>')",
+     "setText(f'<a href=\"{escaped(name)}\">x</a>')"),
+    ("self._l.setText(f'<span style=\"color:{escaped(name)}\">x</span>')",
+     "setText(f'<span style=\"color:{escaped(name)}\">x</span>')"),
+    ("self._l.setText(f'<span style=color:{escaped(name)}>x</span>')",
+     "setText(f'<span style=color:{escaped(name)}>x</span>')"),
+    ("self._l.setText('<' + escaped(name) + '>')", "setText('<' + escaped(name) + '>')"),
+    ("self._l.setText(f'<a title=\"x>\" href=\"{escaped(name)}\">x</a>')",
+     "setText(f'<a title=\"x>\" href=\"{escaped(name)}\">x</a>')"),
+    ("self._l.setText(f'<b>x</b><style>{escaped(name)}</style>')",
+     "setText(f'<b>x</b><style>{escaped(name)}</style>')"),
 ])
 def test_the_guard_finds_a_value_handed_to_a_call_that_reads_markup(line, found):
     assert _found(_in_a_method(line)) == [found]
@@ -575,6 +611,7 @@ def test_the_guard_finds_a_value_appended_to_a_text_edit():
     ["self._out = QTextEdit()",
      "self._out.append(f\"<span style='color:red'>[x]</span> {escaped(name)}\")"],
     ["self._out = QTextEdit()", "self._out.append('<b>' + escaped(name) + '</b>')"],
+    ["self._l.setText(f'<style>b {{}}</style><b title=\"x>y\">{escaped(name)}</b>')"],
     ["plain(QLabel(name))"],
     ["self._l = plain(QLabel())", "self._l.setText(name)"],
     ["self._l.setTextFormat(Qt.PlainText)", "self._l.setText(name)"],
