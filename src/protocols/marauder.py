@@ -229,6 +229,7 @@ class MarauderProtocol(BaseProtocol):
         list. A name from the air can put any text on a line. It cannot make the host send.
 
         This is called before the write. The echo can be read before the write returns."""
+        super().note_command(command)
         norm = " ".join(command.strip().lower().split())
         if norm:
             with self._sent_lock:
@@ -236,6 +237,7 @@ class MarauderProtocol(BaseProtocol):
 
     def forget_command(self, command: str) -> None:
         """Take back the newest note of *command*: it was not written after all."""
+        super().forget_command(command)
         norm = " ".join(command.strip().lower().split())
         with self._sent_lock:
             for at in range(len(self._sent) - 1, -1, -1):

@@ -201,12 +201,22 @@ def test_taking_a_note_back_leaves_the_ones_before_it():
     assert numbers(pool) == {"02:00:00:aa:bb:0a": 0, "02:00:00:aa:bb:0b": 1}
 
 
+class _KeepsNoNotes:
+    """A parser that keeps no note of what the app writes. Every parser of the app keeps one in
+    its record of the connection, so this one is a stand-in."""
+
+    protocol_name = "stand-in"
+
+    def parse_line(self, _line):
+        return None
+
+
 def test_a_port_with_no_parser_or_a_parser_that_keeps_no_notes_is_left_alone():
     ingest, _board, _pool = wire()
 
     assert ingest.note_command_writing("COM_NONE", "scanall") is None
     other = TargetIngestor(TargetPool(EventBus()))
-    other.attach(Board("COM9"), get_protocol("esp32-div"))
+    other.attach(Board("COM9"), _KeepsNoNotes())
     assert other.note_command_writing("COM9", "scanall") is None
 
 

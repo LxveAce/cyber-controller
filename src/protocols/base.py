@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
+
+from src.core.hearing import Hearing, Hears
 
 # A catalog name marks the text a person types with ``<required>`` and ``[optional]``.
 _PLACEHOLDER = re.compile(r"<[^<>]+>|\[[^\[\]]+\]")
@@ -148,6 +151,26 @@ class BaseProtocol(ABC):
     # (Marauder/ESP32-DIV/GhostESP/Bruce/…) are confirm-gated at send time instead of dead-ended, so
     # every button is usable for authorized lab work. Subclasses that arm override to True (LxveOS).
     supports_arm: bool = False
+
+    #: What the firmware is asked, and what it runs that prints what other devices send, by its
+    #: own source (src.core.hearing). None: no word of the board's answers the app, so a word
+    #: that would make the app less careful changes nothing.
+    HEARS: Hears | None = None
+
+    @functools.cached_property
+    def hearing(self) -> Hearing:
+        """The record of what this parser's connection printed and was asked. A connection
+        gets a parser of its own, so a new connection gets a new record."""
+        return Hearing(self.HEARS)
+
+    def note_command(self, command: str) -> None:
+        """The app is about to write *command* to the board. Called before the write: the
+        answer can be read before the write returns."""
+        self.hearing.note(command, command.split())
+
+    def forget_command(self, command: str) -> None:
+        """Take back the newest note of *command*: it was not written after all."""
+        self.hearing.forget(command)
 
     @property
     @abstractmethod
