@@ -510,7 +510,7 @@ UNUSABLE_CASES = [pytest.param(why, marks=ONLY_ON_WINDOWS) if "drive" in why els
 
 
 @pytest.mark.parametrize("name", [
-    "NUL", "com1.txt", "sub/COM3.bin", "Aux /x", "lpt9.a.b/x", "x/CON"])
+    "NUL", "com1.txt", "sub/COM3.bin", "Aux /x", "lpt9.a.b/x", "x/CON", "NUL.", "COM1 ."])
 def test_a_member_that_windows_takes_for_a_device_is_refused_before_anything_is_written(
         monkeypatch, tmp_path, name):
     # Where it is not refused, nothing opens the device: the unpack is a stand-in.
