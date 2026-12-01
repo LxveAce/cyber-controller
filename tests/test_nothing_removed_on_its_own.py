@@ -91,8 +91,9 @@ REMOVALS = {
         "install_rayhunter": Removal(NEVER_FINISHED, {"rmtree": 1},
                                      "The folder an earlier or cut-off extract left, emptied "
                                      "before the checked archive is unpacked into it."),
-        "install_manual": Removal(NEVER_FINISHED, {"unlink": 2},
-                                  "The config and init files written to temp to be pushed."),
+        "_push_text": Removal(NEVER_FINISHED, {"unlink": 1},
+                              "The config or init file, written to a file of its own in temp "
+                              "to be pushed and removed when the push ends."),
         "_write_active_pointer": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
                                          "The pointer to the installer in use, a whole new copy "
                                          "moved over it. Its temp file goes when it was not "
