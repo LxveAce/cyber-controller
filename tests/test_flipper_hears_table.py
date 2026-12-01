@@ -200,7 +200,7 @@ def fix_from(*commands: str):
     return tracker.snapshot()
 
 
-def test_a_position_from_a_flipper_s_port_is_sure_while_nothing_was_written_that_prints_from_the_air():
+def test_a_position_from_a_flipper_s_port_is_sure_while_nothing_that_prints_from_the_air_ran():
     said = fix_from("device_info")
     assert said["has_fix"] is True and said["sure"] is True and "why" not in said
 
