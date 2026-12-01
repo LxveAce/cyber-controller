@@ -93,6 +93,35 @@ def every_hold_let_go(monkeypatch):
     assert held == [], "a hold is still taken"
 
 
+class NoWaiting:
+    """The hold of a download, as ``flash_core._path_lock`` gives it, except that a wait for it
+    while another has it fails the test at once, where the install would wait for good."""
+
+    def __init__(self, hold):
+        self.hold = hold
+
+    def acquire(self, blocking=True, timeout=-1):
+        if blocking and self.hold.locked():
+            pytest.fail("an install waited for a hold that another has")
+        return self.hold.acquire(blocking, timeout)
+
+    def release(self):
+        self.hold.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *_failure):
+        self.release()
+
+
+@pytest.fixture(autouse=True)
+def no_wait_for_a_hold(monkeypatch):
+    path_lock = flash_core._path_lock
+    monkeypatch.setattr(flash_core, "_path_lock", lambda path: NoWaiting(path_lock(path)))
+
+
 class Orbic:
     """The Orbic card's install on a Windows computer, into a tools folder of the test's own,
     with GitHub and the installer stood in for."""
@@ -583,6 +612,64 @@ def test_a_delete_of_the_archive_while_it_is_unpacked_is_refused_and_the_install
     assert in_the_store() == [ARCHIVE, ARCHIVE + ".meta"]
     deleted = page.delete(ARCHIVE)
     assert (deleted.status_code, in_the_store()) == (200, []), "once it is unpacked, it can go"
+
+
+class Trickling(AsItArrives):
+    """The archive, arriving: its first piece comes, and the rest only once the test lets it."""
+
+    def __init__(self, body: bytes):
+        super().__init__(body)
+        self.arriving, self.go = threading.Event(), threading.Event()
+
+    def read(self, most: int = -1) -> bytes:
+        if self.given:
+            self.arriving.set()
+            self.go.wait()
+        return super().read(most)
+
+
+BUSY = (f"An install of RayHunter {TAG} is already fetching or unpacking {ARCHIVE}. Try again "
+        "when it has ended.")
+
+
+@pytest.mark.parametrize("second", ["the network install", "the older install"])
+def test_a_second_install_while_the_first_fetches_the_archive_ends_at_once(
+        monkeypatch, tmp_path, second):
+    body = an_archive()
+    files = a_release_of(body)
+    trickling = files[address_of(ARCHIVE)] = Trickling(body)
+    files[address_of(SHA256_FILE)] = sha256_file_of(body)  # a fresh answer for each install
+    orbic = Orbic(monkeypatch, tmp_path, files)
+    monkeypatch.setattr(adb_backend, "_run_adb", lambda argv, on_line, timeout=120: (0, ""))
+    first: dict = {}
+
+    def the_first_install() -> None:
+        try:
+            first["ended"] = orbic.install()
+        finally:
+            trickling.arriving.set()
+
+    fetching = threading.Thread(target=the_first_install)
+    fetching.start()
+    said: list = []
+    try:
+        trickling.arriving.wait()
+        assert first == {}, "the first install is still fetching"
+        if second == "the network install":
+            ended = adb_backend.install_orbic_network("a password", said.append, runner=orbic.run)
+        else:
+            ended = adb_backend.install_rayhunter(said.append)
+    finally:
+        trickling.go.set()
+        fetching.join()
+
+    assert ended == 1
+    assert said[-1] == ("[error] could not get the rayhunter installer: "
+                        if second == "the network install" else "[error] download failed: ") + BUSY
+    assert not any(line.startswith(("[download]", "[arriving]")) for line in said)
+    assert orbic.github.asked.count(address_of(ARCHIVE)) == 1
+    assert first == {"ended": 0} and len(orbic.ran) == 1
+    assert in_the_store() == [ARCHIVE, ARCHIVE + ".meta"]
 
 
 # -- the .sha256 file ----------------------------------------------------------------------------
