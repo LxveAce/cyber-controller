@@ -4,6 +4,9 @@ reads a prompt. The answer is one of three: not known (None), known and nothing 
 or the names. Lines are as lxveos_cli.c of 3b1c401 prints them (kept source)."""
 from __future__ import annotations
 
+import gc
+import weakref
+
 import pytest
 
 from src.core.target_ingest import TargetIngestor
@@ -158,6 +161,26 @@ def test_a_portal_that_ran_when_the_connection_ended_is_named_on_the_next():
     assert ingest.prints_from_air("COM7") is None
     ingest.attach(_Conn("COM7"), get_protocol("lxveos"))
     assert ingest.prints_from_air("COM7") == (PORTAL,)
+
+
+def test_the_ingestor_keeps_no_connection_it_detached():
+    ingest, conn = TargetIngestor(pool=_Pool()), _Conn("COM7")
+    ingest.attach(conn, get_protocol("lxveos"))
+    ingest.detach(conn)
+    gone = weakref.ref(conn)
+    del conn
+    gc.collect()
+    assert gone() is None
+
+
+def test_a_parser_with_no_record_lets_the_last_connection_on_the_port_go():
+    ingest, first = TargetIngestor(pool=_Pool()), _Conn("COM7")
+    ingest.attach(first, get_protocol("lxveos"))
+    ingest.attach(_Conn("COM7"), _NoRecord())
+    gone = weakref.ref(first)
+    del first
+    gc.collect()
+    assert gone() is None
 
 
 def test_the_call_never_waits_on_the_ingestor():
