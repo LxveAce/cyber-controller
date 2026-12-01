@@ -41,7 +41,7 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 import requests
 
-from src.core import downloads, flash_core, releases, tool_process
+from src.core import downloads, flash_core, kept_files, releases, tool_process
 
 Line = Callable[[str], None]
 
@@ -350,16 +350,22 @@ ADB_PROFILES: Dict[str, Dict] = {
 # ---------------------------------------------------------------------------
 
 _RELEASE_API_TMPL = "https://api.github.com/repos/{repo}/releases/latest"
+#: A release's tag as the name of a folder: both installs unpack into a folder it names.
+_FOLDER_TAG = re.compile("[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}")
 
 
 def _github_latest(repo: str) -> Tuple[str, List[Dict]]:
     """The latest release of *repo*, as (tag, assets), asked for as a flash asks for a
     firmware's (``flash_core._github_latest``). Why GitHub gave none is said in the app's words
-    for it, as the reason of a ``RuntimeError``."""
+    for it, as the reason of a ``RuntimeError``, and so is a tag that cannot name a folder."""
     try:
-        return flash_core._github_latest(_RELEASE_API_TMPL.format(repo=repo))
+        tag, assets = flash_core._github_latest(_RELEASE_API_TMPL.format(repo=repo))
     except releases.NotAsked as exc:
         raise RuntimeError(exc.reason("RayHunter")) from exc
+    if not _FOLDER_TAG.fullmatch(tag) or kept_files.is_device_name(tag):
+        raise RuntimeError(f"The release's name {tag!r} cannot be used as the name of a folder, "
+                           "so nothing was downloaded.")
+    return tag, assets
 
 
 def _pick_platform_asset(assets: List[Dict]) -> Optional[Dict]:
@@ -417,8 +423,6 @@ def _pick_platform_asset(assets: List[Dict]) -> Optional[Dict]:
 def cache_dir() -> str:
     """The folder the older install over adb unpacks a release into: ``rayhunter-downloads`` in
     the app's own folder. It is made on first use, for the person's account only."""
-    from src.core import kept_files
-
     return kept_files.Kept("rayhunter-downloads", "").folder()
 
 

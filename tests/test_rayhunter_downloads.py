@@ -804,6 +804,54 @@ def test_where_a_sha256_file_is_listed_a_pin_of_another_form_is_not_asked(monkey
     assert not any("CC_RAYHUNTER_SHA256" in line for line in orbic.said)
 
 
+# -- the release's tag, which names a folder -----------------------------------------------------
+
+def tagged(tag: str, files: dict) -> dict:
+    """*files*, with the release's list naming the release *tag*."""
+    listed = json.loads(files[API])
+    return {**files, API: json.dumps({**listed, "tag_name": tag}).encode()}
+
+
+#: Tags that are no plain name of a folder, as a release could carry them.
+NOT_A_FOLDER = {
+    "two folders up": "../../x", "a folder and then up": "a/../../..", "a slash": "v1/x",
+    "a backslash": "..\\x", "a dot first": ".v1", "one dot": ".", "a blank": "v1 x",
+    "a colon": "v1:x", "a line end": "v1\n", "a device": "COM3", "65 signs": "v" * 65,
+}
+
+
+@pytest.mark.parametrize("tag", sorted(NOT_A_FOLDER))
+def test_a_tag_that_is_no_plain_name_is_refused_before_anything_is_fetched(
+        monkeypatch, tmp_path, tag):
+    tag = NOT_A_FOLDER[tag]
+    orbic = Orbic(monkeypatch, tmp_path, tagged(tag, a_release_of(an_archive())))
+    started = []
+    monkeypatch.setattr(adb_backend, "_run_adb",
+                        lambda argv, on_line, timeout=120: started.append(argv) or (0, ""))
+    words = (f"The release's name {tag!r} cannot be used as the name of a folder, so nothing "
+             "was downloaded.")
+
+    assert orbic.install() == 1
+    assert orbic.said[-1] == f"[error] could not get the rayhunter installer: {words}"
+    assert adb_backend.install_rayhunter(orbic.said.append) == 1
+    assert orbic.said[-1] == f"[error] failed to fetch release info: {words}"
+
+    assert orbic.github.asked == [API, API]
+    assert started == [] and not os.path.exists(OLD_FOLDER)
+    assert sorted(os.listdir(tmp_path)) == ["tools"]
+    nothing_was_installed(orbic)
+
+
+@pytest.mark.parametrize("tag", ["v0.13.0", "release_2-rc.1", "v" * 64])
+def test_a_tag_of_letters_digits_dots_dashes_and_underscores_names_the_folder(
+        monkeypatch, tmp_path, tag):
+    orbic = Orbic(monkeypatch, tmp_path, tagged(tag, a_release_of(an_archive())))
+
+    assert orbic.install() == 0
+
+    assert sorted(os.listdir(orbic.tools)) == ["ACTIVE", tag] and len(orbic.ran) == 1
+
+
 def test_the_older_install_says_why_github_gave_no_release(monkeypatch, tmp_path):
     orbic = Orbic(monkeypatch, tmp_path, {API: urllib.error.HTTPError(API, 503, "", None, None)})
 
