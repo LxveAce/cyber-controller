@@ -6,6 +6,7 @@ import contextlib
 import errno
 import json
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -2059,12 +2060,16 @@ def test_a_count_whose_record_a_run_wrote_before_it_ended_is_said_once(path, mon
 
 # -- every call of the system on a record's way ---------------------------------------------------
 
+#: A count of two records that the log began and has not written yet, with its mark.
+TWO = {"records": 2, "from": "2026-11-24T00:00:00+00:00", "to": "2026-11-24T00:01:00+00:00",
+       "mark": "5f0c3e2a9b1d4c7e"}
+
+
 def at_its_size_with_a_count(path) -> AuditTrail:
-    """The next record moves every file, and writes the count of two records before itself."""
+    """The next record moves every file, looks for the record of a count of two in the log, and
+    writes it before itself."""
     trail = at_its_size_with_two_older_files(path)
-    path.with_name("audit-trail.jsonl.unwritten").write_text(json.dumps(
-        {"records": 2, "from": "2026-11-24T00:00:00+00:00", "to": "2026-11-24T00:01:00+00:00"}),
-        encoding="utf-8")
+    path.with_name("audit-trail.jsonl.unwritten").write_text(json.dumps(TWO), encoding="utf-8")
     return trail
 
 
@@ -2079,19 +2084,21 @@ def with_a_torn_line(path) -> AuditTrail:
 
 
 def full_with_a_count(path) -> AuditTrail:
+    """A full log with a count, opened again: the next record looks for the count's record."""
     trail = small(path)
     while not trail.full:
         trail.record("flash")
     trail.record("flash")
-    return trail
+    return small(path)
 
 
 C, T = "audit-trail.jsonl", "audit-trail.jsonl.unwritten"
 #: Each call of the system on the way of one record, in the order it is made, and what becomes
 #: of the record when the system refuses that call: "counted" (and the refusal is said),
-#: "written", "written, not known" (the count could not be read, and a record says so), "full"
-#: (counted, as a full log counts), "full, not known", "full, in memory" (the count's file could
-#: not be written).
+#: "written", "written, not confirmed" (and that is said), "written, not known" (the count could
+#: not be read, and a record says so), "full" (counted, as a full log counts), "full, not
+#: known", "full, in memory" (the count's file could not be written). A look for a count's
+#: record that the system refuses finds none: the count is said or counted on.
 WAY = {
     "making room with a count to write": (at_its_size_with_a_count, [
         ("stat", C, "counted"), ("stat", C, "counted"),
@@ -2106,11 +2113,17 @@ WAY = {
         ("open", C, "counted"), ("write", C, "counted"),  # the new file's first record
         ("fsync", C, "written"),
         ("read", T, "written, not known"),                 # the count
+        ("stat", C, "written"),                            # a look for its record
+        ("stat", "audit-trail.3.jsonl", "written"), ("stat", "audit-trail.2.jsonl", "written"),
+        ("stat", "audit-trail.1.jsonl", "written"), ("stat", C, "written"),
+        ("read", C, "written"), ("read", "audit-trail.1.jsonl", "written"),
+        ("read", "audit-trail.2.jsonl", "written"), ("read", "audit-trail.3.jsonl", "written"),
         ("stat", C, "counted"), ("read", C, "counted"),    # the count's record
         ("open", C, "counted"), ("write", C, "counted"), ("fsync", C, "written"),
         ("stat", T, "written"), ("remove", T, "written"),  # the count let go
         ("stat", C, "counted"), ("read", C, "counted"),    # the record
-        ("open", C, "counted"), ("write", C, "counted"), ("fsync", C, "written")]),
+        ("open", C, "counted"), ("write", C, "counted"),
+        ("fsync", C, "written, not confirmed")]),
     "mending a torn line": (with_a_torn_line, [
         ("stat", C, "counted"), ("stat", C, "counted"), ("read", C, "counted"),
         ("read", C, "counted"), ("read whole", C, "counted"),
@@ -2121,13 +2134,16 @@ WAY = {
         ("read", T, "written, not known"),
         ("stat", T, "written"), ("remove", T, "written"),
         ("stat", C, "counted"), ("read", C, "counted"),
-        ("open", C, "counted"), ("write", C, "counted"), ("fsync", C, "written")]),
+        ("open", C, "counted"), ("write", C, "counted"), ("fsync", C, "written, not confirmed")]),
     "a full log": (full_with_a_count, [
         ("stat", C, "counted"), ("stat", C, "counted"), ("read", C, "counted"),
         ("stat", C, "counted"), ("stat", "audit-trail.1.jsonl", "counted"),
         ("stat", "audit-trail.2.jsonl", "counted"),
         ("read", T, "full, not known"),
-        ("stat", C, "full"),                               # was its record looked for
+        ("stat", C, "full"),                               # a look for the count's record
+        ("stat", "audit-trail.2.jsonl", "full"), ("stat", "audit-trail.1.jsonl", "full"),
+        ("stat", C, "full"), ("read", C, "full"), ("read", "audit-trail.1.jsonl", "full"),
+        ("read", "audit-trail.2.jsonl", "full"),
         ("open", f"{T}.tmp", "full, in memory"), ("fsync", f"{T}.tmp", "full, in memory"),
         ("move", f"{T}.tmp -> {T}", "full, in memory")]),
 }
@@ -2153,7 +2169,8 @@ def refused(call: str, name: str, kind: str) -> tuple[OSError, bool]:
 
 class TheSystem:
     """Stands in for the system under the activity log. It notes, in order, each call made on a
-    file of the log, and refuses the one at *refuse* as the system would."""
+    file of the log, and at *refuse* refuses that call as the system would, or, for "ended",
+    ends the app there: before the call is made, but for a write, of which half is made."""
 
     def __init__(self, patch, refuse: tuple[int, str] | None):
         self.calls: list[tuple[str, str]] = []
@@ -2164,11 +2181,15 @@ class TheSystem:
         real_chmod, real_unlink = audit_trail.os.chmod, Path.unlink
         real_read_bytes, real_stat = Path.read_bytes, Path.stat
 
-        def call(kind, name):
+        def call(kind, name, made_in_part=lambda: None):
             self.calls.append((kind, re.sub(r"\.tmp\.\d+", ".tmp", name)))
-            if refuse is not None and len(self.calls) - 1 == refuse[0]:
-                self.refused = refused(*self.calls[-1], refuse[1])
-                raise self.refused[0]
+            if refuse is None or len(self.calls) - 1 != refuse[0]:
+                return
+            if refuse[1] == "ended":
+                made_in_part()
+                raise Ended
+            self.refused = refused(*self.calls[-1], refuse[1])
+            raise self.refused[0]
 
         def ours(file) -> bool:
             return Path(file).name.startswith("audit-trail") and Path(file).suffix != ".lock"
@@ -2188,7 +2209,7 @@ class TheSystem:
 
         def fake_write(fd, data):
             if fd in fds:
-                call("write", fds[fd])
+                call("write", fds[fd], lambda: real_write(fd, data[:len(data) // 2]))
             return real_write(fd, data)
 
         def fake_fsync(fd):
@@ -2245,6 +2266,17 @@ def accounted(trail) -> tuple[int, bool]:
     return tried, unknown
 
 
+def tried_so_far(trail) -> int:
+    """How many records were tried before a record: those in the files and the count in its
+    file, read as they stand, so that the record makes its own look for the count's record."""
+    entries, count = trail.entries, trail.path.with_name(T)
+    tried = sum(1 for entry in entries
+                if entry.action not in (audit_trail.UNWRITTEN, audit_trail.CONTINUED))
+    tried += sum(entry.details["records"] for entry in entries
+                 if entry.action == audit_trail.UNWRITTEN)
+    return tried + (json.loads(count.read_bytes())["records"] if count.exists() else 0)
+
+
 def kept_as_they_were(before: dict, now: dict) -> list[str]:
     """What became of the files a person kept: each stands where it stood with its bytes, or
     each moved one place along whole, and the current file lost no whole line."""
@@ -2261,6 +2293,26 @@ def kept_as_they_were(before: dict, now: dict) -> list[str]:
     return wrong
 
 
+def checks_from_each_file(trail, folder: Path) -> list[str]:
+    """The files of the log from which on the chain does not check: as it would be checked once
+    the files before it are deleted."""
+    files, broken = trail.files(), []
+    for first, file in enumerate(files):
+        copy = folder / f"from-{first}"
+        copy.mkdir()
+        for kept in files[first:]:
+            shutil.copyfile(kept, copy / kept.name)
+        if AuditTrail(copy / trail.path.name).verify_integrity() != (True, -1):
+            broken.append(file.name)
+    return broken
+
+
+def full_with_a_place_empty(trail) -> bool:
+    places = [trail.path.with_name(f"audit-trail.{number}.jsonl")
+              for number in range(1, trail._kept_files + 1)]
+    return trail.full and not all(place.exists() for place in places)
+
+
 CASES = [(way, at, kind) for way, (_made, calls) in WAY.items()
          for at in [None, *range(len(calls))] for kind in ([None] if at is None
                                                            else ["held", "other"])]
@@ -2275,7 +2327,7 @@ def test_a_record_is_written_or_counted_whatever_call_on_its_way_the_system_refu
     made, calls = WAY[way]
     trail = made(path)
     before = {file.name: file.read_bytes() for file in trail.files()}
-    tried, _unknown = accounted(trail)
+    tried = tried_so_far(trail)
 
     with monkeypatch.context() as patch:
         system = TheSystem(patch, None if at is None else (at, kind))
@@ -2293,6 +2345,7 @@ def test_a_record_is_written_or_counted_whatever_call_on_its_way_the_system_refu
     assert written is then.startswith("written"), then
     assert trail.refusal == (Refusal(held, error.strerror) if then == "counted" else None)
     assert trail.count_not_on_disk() == (error.strerror if then == "full, in memory" else None)
+    assert trail.unconfirmed == (error.strerror if then == "written, not confirmed" else None)
     if then.endswith("not known"):
         # Read or not, the count is there no more as a number: it is said as not known.
         assert unknown and now <= tried + 1
@@ -2307,3 +2360,76 @@ def test_a_record_is_written_or_counted_whatever_call_on_its_way_the_system_refu
     assert trail.verify_integrity() == (True, -1)
     again, unknown = accounted(trail)
     assert again == tried + 2 if not unknown else again <= tried + 2
+
+
+ENDINGS = [(way, at) for way, (_made, calls) in WAY.items() for at in range(len(calls))]
+
+
+@pytest.mark.parametrize("way, at", ENDINGS, ids=[
+    f"{way}, {at} {WAY[way][1][at][0]} {WAY[way][1][at][1]}" for way, at in ENDINGS])
+def test_the_log_is_whole_whatever_call_on_a_record_s_way_the_app_ends_at(
+        path, tmp_path, monkeypatch, way, at):
+    made, calls = WAY[way]
+    trail = made(path)
+    before = {file.name: file.read_bytes() for file in trail.files()}
+    tried = tried_so_far(trail)
+
+    with monkeypatch.context() as patch:
+        system = TheSystem(patch, (at, "ended"))
+        with pytest.raises(Ended):
+            trail.record("flash", {"case": way})
+    assert system.calls == [(call, name) for call, name, _then in calls][:at + 1]
+    again = AuditTrail(path, max_bytes=2000, kept_files=trail._kept_files)
+    assert not full_with_a_place_empty(again)
+
+    entry = again.record("app_start")
+
+    assert not full_with_a_place_empty(again)
+    assert kept_as_they_were(before, {file.name: file.read_bytes() for file in again.files()}
+                             ) == []
+    assert checks_from_each_file(again, tmp_path) == []
+    said = [entry.details["mark"] for entry in again.entries
+            if entry.action == audit_trail.UNWRITTEN]
+    counted = again.not_written()
+    assert len(said) == len(set(said)) and (counted is None or counted["mark"] not in said), (
+        "a count said twice")
+    now, unknown = accounted(again)
+    assert not unknown and tried + 1 <= now <= tried + 2, "a count too small, or said twice"
+    assert entry.entry_hash in [entry.entry_hash for entry in again.entries] or (
+        again.full and counted is not None), "the record just written is in no file"
+    assert not list(path.parent.glob("*.tmp*")), "a temporary file is left"
+
+
+@pytest.mark.parametrize("moved_back", [0, 1, 2], ids=["before the first", "after one",
+                                                        "after two"])
+def test_a_run_that_ends_while_the_files_are_moved_back_leaves_them_whole(
+        path, tmp_path, monkeypatch, moved_back):
+    trail = at_its_size_with_two_older_files(path)
+    before = {file.name: file.read_bytes() for file in trail.files()}
+    real_write, real_replace, moves = AuditTrail._write, audit_trail.os.replace, []
+
+    def full_disk(self, file, entry):
+        if entry.action == audit_trail.CONTINUED:
+            raise OSError(errno.ENOSPC, "There is not enough space on the disk")
+        return real_write(self, file, entry)
+
+    def replace(source, target):
+        moves.append(Path(source).name)
+        if len(moves) == 3 + moved_back + 1:    # the three moves, then the moves back
+            raise Ended
+        return real_replace(source, target)
+
+    with monkeypatch.context() as ending:
+        ending.setattr(AuditTrail, "_write", full_disk)
+        ending.setattr(audit_trail.os, "replace", replace)
+        with pytest.raises(Ended):
+            trail.record("flash")
+    again = AuditTrail(path, max_bytes=2000, kept_files=3)
+    assert not full_with_a_place_empty(again)
+
+    again.record("app_start")
+
+    assert kept_as_they_were(before, {file.name: file.read_bytes() for file in again.files()}
+                             ) == []
+    assert checks_from_each_file(again, tmp_path) == []
+    assert actions(again)[-2:] == [audit_trail.CONTINUED, "app_start"]
