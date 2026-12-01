@@ -304,9 +304,9 @@ def _written(folder: str) -> str:
 #: slashes where no scheme stands before them, or as a ``file:`` or ``smb:`` address with a host.
 #: A colon, a slash and a question mark may be written as a URL escapes them.
 _PATH = re.compile(r"(?:(?<!\w)[A-Za-z](?::|%3A)(?:[\\/]|%5C|%2F)"
-                   r"|(?<![\w\\])(?<!%5C)(?:\\\\|%5C%5C)+"
+                   r"|(?<![\w\\])(?:\\\\|%5C%5C)+"
                    r"(?:(?:\?|%3F)(?:\\|%5C)+UNC(?:\\|%5C)+)?\w"
-                   r"|(?<![\w:/])(?<!%3A)(?<!%2F)(?://|%2F%2F)\w"
+                   r"|(?<![\w:/])(?://|%2F%2F)\w"
                    r"|(?<!\w)(?:file|smb)(?::|%3A)(?://|%2F%2F)(?:(?:/|%2F){2,})?\w"
                    r"|(?<![\w.])(?:/|%2F)(?:home|Users|media|mnt|run(?:/|%2F)media|Volumes)"
                    r"(?:/|%2F))", re.IGNORECASE)
@@ -413,8 +413,7 @@ def _private_keys(text: str) -> Iterator[Found]:
 
 #: The ``Private-Lines`` header of a PuTTY key at the start of a line, with the number of lines
 #: of base64 after it that hold the private key (PuTTY's documentation, appendix C).
-_PUTTY_PRIVATE = re.compile(r"(?<![^\r\n])Private-Lines:[ \t]*(?P<count>[0-9]{1,4})[ \t]*"
-                            r"(?=[\r\n]|\Z)")
+_PUTTY_PRIVATE = re.compile(r"(?<![^\r\n])Private-Lines:[ \t]*(?P<count>[0-9]{1,4})[ \t]*")
 #: A line of base64's letters alone, with the line end before it.
 _BASE64_LINE = re.compile(rf"{_EOL}[A-Za-z0-9+/=]+(?=[\r\n]|\Z)")
 
@@ -454,14 +453,15 @@ def _key(text: str, begin: re.Match[str]) -> list[tuple[int, int]]:
     A data line shows the dress the key's lines wear, and a line that is only that dress, or a
     header in it, is a blank line or a header of the key. Before the first data line the dress
     is the BEGIN line's, and a line it does not explain is held against the first data line's.
-    Up to two other lines are stepped over where data in the dress follows them, and stay. The
-    key ends before any other line, and before a line that holds another BEGIN, so the prose
-    after it stays. The places are the BEGIN line's to the last data line before lines stepped
-    over, then each stretch after them.
+    Up to two other lines are stepped over where data follows them with what the key's lines
+    wear before their data, and stay. The key ends before any other line, and before a line
+    that holds another BEGIN, so the prose after it stays. The places are the BEGIN line's to
+    the last data line before lines stepped over, then each stretch after them.
 
     An END line closes the key only where every line before it is the key's data, a header, a
     blank line, or another BEGIN line after data: two BEGIN lines before one END line are one
-    key. Otherwise the key ends before the END line, which stays. A BEGIN line that lost its
+    key. Otherwise the END line is a line like any other, which the key steps over where its
+    data follows, and stays. A BEGIN line that lost its
     closing dashes starts a key only where the key's data follows it at once, in its own line or
     the next, so two names from the air, one that reads as a BEGIN line and one as an END line,
     take out nothing between them."""
@@ -477,13 +477,12 @@ def _key(text: str, begin: re.Match[str]) -> list[tuple[int, int]]:
     start, read, column = begin.start(), at, None
     line_start = max(text.rfind("\n", 0, start), text.rfind("\r", 0, start)) + 1
     dress = (_shape(text[line_start:start]), _shape(text[begin.end("head"):begin.end()]))
-    unsure: list[str] = []
+    unsure: list[tuple[str, int]] = []
     stepped, resume, folded = 0, None, False
     while line := _KEY_LINE.match(text, read):
-        if end := _KEY_END.search(line["line"]):
-            if not (places or stepped or unsure) and (data or begin["dashes"]):
-                return [(start, line.start("line") + end.end())]
-            break
+        end = _KEY_END.search(line["line"])
+        if end and not (places or stepped or unsure) and (data or begin["dashes"]):
+            return [(start, line.start("line") + end.end())]
         another = _KEY_BEGIN.search(line["line"])
         if another and (stepped or not data):
             break
@@ -501,20 +500,18 @@ def _key(text: str, begin: re.Match[str]) -> list[tuple[int, int]]:
         if long or last and (_SIGNS.fullmatch(dressed, 0, last.start()) or last.start() == column):
             run = long or last
             now = (_shape(dressed[:run.start()]), _shape(dressed[run.end(0 if long else "run"):]))
-            if not all(_of_the_key(unseen, now) for unseen in unsure):
-                break
-            if stepped:
-                if now[0] != dress[0] or not (now[1].startswith(dress[1])
-                                              or dress[1].startswith(now[1])):
+            apart = [end for unseen, end in unsure if not _of_the_key(unseen, now)]
+            if stepped or apart:
+                if now[0] != dress[0] or len(apart) > 2:
                     break
                 places.append((start, at))
-                start = resume
+                start = resume if stepped else _LINE_END.match(text, apart[-1]).end()
             at, column, dress, data, stepped = read, last.start() if last else None, now, True, 0
             unsure.clear()
         elif not (data or begin["dashes"]):
             break
         elif not data:
-            unsure.append(shape)
+            unsure.append((shape, read))
         elif stepped < 2:
             stepped, resume = stepped + 1, None
         else:

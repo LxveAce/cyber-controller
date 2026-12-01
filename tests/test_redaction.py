@@ -1608,6 +1608,7 @@ def test_an_end_line_after_a_line_that_is_not_the_key_stays_and_so_does_that_lin
     "scan: -----BEGIN PRIVATE KEY\nflash failed at 0x10000\nerase ok\n"
     "scan: -----END PRIVATE KEY-----",
     "-----BEGIN PRIVATE KEY\n-----END PRIVATE KEY-----",
+    "-----BEGIN PRIVATE KEY\nflash ok\n0a1b2c3d4e5f60718293a4b5c6d7e8f9  fw.bin",
 ])
 def test_two_names_from_the_air_take_out_nothing_between_them(text):
     # A BEGIN line that lost its dashes counts only where the key's data follows it at once.
@@ -1636,6 +1637,36 @@ def test_a_key_that_steps_over_a_line_keeps_its_end_line():
     done = redact(text, Known())
     assert done.text == (f"<private-key>\n{OTHER_TASK}\n<private-key>\n"
                          f"-----END PRIVATE KEY-----\n{AFTER}")
+    assert done.removed == {"private-key": 1}
+
+
+@pytest.mark.parametrize("text, out", [
+    (f"{BEGIN}\n{OTHER_TASK}\n{KEY_DATA[0]}\n{KEY_DATA[1]}\n{AFTER}",
+     f"<private-key>\n{OTHER_TASK}\n<private-key>\n{AFTER}"),
+    (f"{BEGIN}\n{OTHER_TASK}\n\nflash ok\n\n{KEY_DATA[0]}\n{AFTER}",
+     f"<private-key>\n{OTHER_TASK}\n\nflash ok\n<private-key>\n{AFTER}"),
+    (f"{BEGIN}\n{OTHER_TASK}\nflash ok\n{AFTER}\n{KEY_DATA[0]}",
+     f"<private-key>\n{OTHER_TASK}\nflash ok\n{AFTER}\n{KEY_DATA[0]}"),
+    ("I (101) app: -----BEGIN PRIVATE KEY-----\nI (102) wifi: connected\n"
+     f"I (103) app: {KEY_DATA[0]}\nI (104) app: flash ok",
+     "I (101) app: <private-key>\nI (102) wifi: connected\n<private-key>\nI (104) app: flash ok"),
+    ("scan: -----BEGIN PRIVATE KEY-----\nflash ok\nsha 0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+     "scan: <private-key>\nflash ok\nsha 0a1b2c3d4e5f60718293a4b5c6d7e8f9"),
+])
+def test_two_lines_before_a_key_s_first_data_line_are_stepped_over_as_after_it(text, out):
+    # Its data must wear what the BEGIN line wears before the key, and a third line ends it.
+    done = redact(text, Known())
+    assert (done.text, done.removed) == (out, {"private-key": 1})
+
+
+def test_an_end_line_that_closes_no_key_is_stepped_over_where_the_key_s_data_follows():
+    # An END line after a line of another task closes no key: the key's data after it goes,
+    # and the END line stays where it is.
+    text = (f"{BEGIN}\n{KEY_DATA[0]}\n{OTHER_TASK}\n-----END PRIVATE KEY-----\n"
+            f"{KEY_DATA[1]}\n{AFTER}")
+    done = redact(text, Known())
+    assert done.text == (f"<private-key>\n{OTHER_TASK}\n-----END PRIVATE KEY-----\n"
+                         f"<private-key>\n{AFTER}")
     assert done.removed == {"private-key": 1}
 
 
