@@ -67,7 +67,8 @@ class HandshakeResult:
     vocabulary as ``Device.health``, plus ``"gated"`` and ``"stale"``. ``note`` is a sentence
     for a person when there is more to say than these. ``not_sure`` says why the answer is
     doubtful: ``"no-cli"``, it named only a firmware with no command line, which proves
-    nothing; else ``""``."""
+    nothing; ``"two"``, it named two firmwares with a command line and ``firmware`` is the one
+    most of its lines name; else ``""``."""
 
     health: str
     banner: str = ""
@@ -114,6 +115,11 @@ def probe_commands_for(device) -> list[str]:
 NAMES_NO_COMMAND_LINE = (
     "{port} printed a line that names {firmware}, which has no command line. An answer to help "
     "proves nothing about it. Choose it by hand if that is what the board runs.")
+#: Said when an answer has lines of two firmwares with a command line.
+NAMES_TWO = (
+    "{port} printed lines that name both {taken} and {other}. A device nearby can send a name "
+    "that looks like a firmware's own line. The app took {taken}, which most of the lines name. "
+    "If that is wrong, choose the firmware by hand.")
 
 
 def _said(lines, sent) -> "list[str]":
@@ -205,6 +211,29 @@ def detect_firmware(lines) -> "str | None":
         if score > best_score and _has_a_command_line(name):
             best_name, best_score = name, score
     return best_name
+
+
+def _doubt(named: "dict[str, int]", firmware: str, *, new: bool, port: str) -> "tuple[str, str]":
+    """Pure. Why an answer whose lines *named* these firmwares, and that proved *firmware*, is
+    doubtful, and the sentence for a person: ``("", "")`` when it is not. *new* is whether the
+    proof gives the board a firmware it did not have: one it had and whose line is there is kept
+    without doubt."""
+    from src.protocols import PROTOCOL_DISPLAY_NAMES
+
+    def shown(of) -> str:
+        """The firmware of *of* that most lines name, as a person reads it."""
+        most = max(of, key=named.__getitem__)
+        return PROTOCOL_DISPLAY_NAMES.get(most, most)
+
+    if not firmware:
+        no_cli = [name for name in named if not _has_a_command_line(name)]
+        if no_cli:
+            return "no-cli", NAMES_NO_COMMAND_LINE.format(port=port, firmware=shown(no_cli))
+        return "", ""
+    others = [name for name in named if name != firmware and _has_a_command_line(name)]
+    if new and others:
+        return "two", NAMES_TWO.format(port=port, taken=shown([firmware]), other=shown(others))
+    return "", ""
 
 
 def learn_vocabulary(lines, device) -> "frozenset[str]":
@@ -566,15 +595,8 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     not_sure = note = ""
     if expect is None:
         firmware, banner = firmware_proof(answers, device, sent)
-        named = _claims(_said(answers, sent))
-        no_cli = [name for name in named if not _has_a_command_line(name)]
-        if not firmware and no_cli:
-            from src.protocols import PROTOCOL_DISPLAY_NAMES
-
-            most = max(no_cli, key=named.__getitem__)
-            not_sure = "no-cli"
-            note = NAMES_NO_COMMAND_LINE.format(
-                port=device.port, firmware=PROTOCOL_DISPLAY_NAMES.get(most, most))
+        not_sure, note = _doubt(_claims(_said(answers, sent)), firmware,
+                                new=firmware != (device.firmware or ""), port=device.port)
     else:
         banner = ""
         firmware = expected if any(until(ln) for ln in answers) else ""
