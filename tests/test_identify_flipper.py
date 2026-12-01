@@ -23,7 +23,17 @@ import pytest
 
 from src.core import device_manager as dm_module
 from src.core import handshake, serial_handler
-from src.core.device_manager import DeviceManager, Origin, PortState, SendRefused
+from src.core.action_resolver import send_held
+from src.core.deadman_auth import GateWatch
+from src.core.device_manager import (
+    CTRL_C,
+    GATE_SETTLE_SECONDS,
+    DeviceManager,
+    NotIdentified,
+    Origin,
+    PortState,
+    SendRefused,
+)
 from src.core.handshake import probe_device
 from src.models.device import BoardType, Device, Protocol
 from src.protocols import flipper
@@ -1731,3 +1741,41 @@ def test_a_probe_that_may_not_write_raises_no_line(monkeypatch, unplug):
     with pytest.raises(SendRefused):
         dm.identify("COM7", origin=Origin.AUTOMATIC, timeout=0, settle=0)
     assert port.events == []
+
+
+def test_ctrl_c_goes_to_a_flipper_as_a_line_does_and_moves_no_dtr_line(monkeypatch, unplug):
+    # A press is a key typed at the command line. It is admitted and paced by what the app knows
+    # of the port, as a line is, and the DTR line stays where the Flipper's answer, or its
+    # silence, put it. A wait for a gate to show is noted, and no time passes.
+    paced: list[float] = []
+    monkeypatch.setattr(GateWatch, "wait_for_prompt",
+                        lambda watch, timeout: paced.append(timeout) or watch.gated)
+    port = Bridging()
+    dm, conn = plug(monkeypatch, port)
+    unplug(dm)
+
+    def run(origin: Origin, *lines: str):
+        return send_held(dm, "COM7", dm.bind("COM7"), lines, origin)
+
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0).identified
+    port.events.clear()
+    paced.clear()
+
+    assert run(Origin.AUTOMATIC, "help", CTRL_C * 3) == ("sent", 2, "")
+    assert port.events == [("write", b"help\r"), ("write", b"\x03\x03\x03")]
+    assert paced == [] and port.dtr is True and conn.line_ending == "\r"
+
+    port.bridge = True
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0).note == (
+        SILENT_AFTER_AN_ANSWER)
+    port.events.clear()
+    paced.clear()
+
+    refused = ("refused", 0, str(NotIdentified("COM7")))
+    assert run(Origin.AUTOMATIC, CTRL_C) == refused
+    assert run(Origin.AUTOMATIC, "help") == refused
+    assert port.events == []
+
+    assert run(Origin.PERSON, "help", CTRL_C * 2) == ("sent", 2, "")
+    assert port.events == [("write", b"help\r"), ("write", b"\x03\x03")]
+    assert paced == [GATE_SETTLE_SECONDS] and port.dtr is False
