@@ -887,6 +887,32 @@ def test_a_break_in_an_old_file_is_found_and_counted_from_the_oldest_record(path
     assert ok is False and at == before + 2
 
 
+class Board:
+    """Something of the app's own that has no form in JSON."""
+
+
+def holds_itself() -> list:
+    looped: list = []
+    looped.append(looped)
+    return looped
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["in a file", "in memory"])
+def test_a_record_whose_details_json_cannot_hold_is_written_with_the_ones_it_can(
+        path, kept, caplog):
+    trail = small(path) if kept else AuditTrail()
+    trail.record("app_start")
+
+    entry = trail.record("flash", {"port": "COM7", "ports": {"COM7"}, "board": Board(),
+                                   "by_place": {1: "a", "b": 2}, "loop": holds_itself()})
+
+    assert (trail.entries[-1].action, trail.entries[-1].details) == (
+        "flash", {"port": "COM7", "left_out": ["ports", "board", "by_place", "loop"]})
+    assert entry.entry_hash == trail.entries[-1].entry_hash
+    assert trail.not_written() is None and "Failed to append" not in caplog.text
+    assert trail.verify_integrity() == (True, -1)
+
+
 def test_a_text_too_long_for_a_line_is_cut_and_said_to_be(path):
     trail = AuditTrail(path)
 
