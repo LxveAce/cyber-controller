@@ -552,7 +552,6 @@ def install_rayhunter(on_line: Line, serial: Optional[str] = None,
     """
     # M-4: admin_ip flows into a "--admin-ip" argv element and a "http://{admin_ip}:8080" URL.
     # Validate it as a literal IP so a future caller can't smuggle a host / SSRF target through it.
-    import ipaddress
     try:
         ipaddress.ip_address(admin_ip)
     except ValueError:
@@ -937,22 +936,12 @@ def full_install(on_line: Line, serial: Optional[str] = None,
     return 0
 
 
-# ---------------------------------------------------------------------------
-# Network installer — the CURRENT rayhunter method (no ADB)
-# ---------------------------------------------------------------------------
-#
-# rayhunter's supported install path is now a NETWORK one: the official installer logs into the
-# Orbic's admin over its RNDIS/Wi-Fi link, enables telnet, pushes the daemon + config + init scripts,
-# and reboots. There is no ADB and no root shell left behind afterward. CC DRIVES that official
-# installer (provisioned like qFlipper) rather than reimplementing the login/telnet/push handshake, so
-# it tracks upstream and never claims an install the real tool did not perform. The legacy ADB path
-# above (install_rayhunter) is kept for the USB+ADB case but is no longer the default.
-#
-# Note (Orbic reachability): the installer talks to the admin at 192.168.1.1. If the host is also on
-# another 192.168.1.0/24 network, that address is contested and the installer reaches the wrong device
-# (a classic "scheme is not http" failure when the other .1 forces https). orbic_subnet_conflict()
-# surfaces that so the UI can warn instead of failing opaquely. A deactivated SIM must be in the Orbic
-# for the radio stack (and thus real capture) to come up; installation itself does not need one.
+# The app uses RayHunter's official network installer over RNDIS or Wi-Fi. It handles login,
+# enables telnet, installs the daemon and reboots without leaving a root shell. The app doesn't
+# start the ADB installer above.
+# Another 192.168.1.0/24 network can route the installer to the wrong device at 192.168.1.1.
+# orbic_subnet_conflict() lets the UI warn before login. The Orbic needs a deactivated SIM for
+# capture, but installation works without one.
 
 
 def installer_tools_dir() -> str:
