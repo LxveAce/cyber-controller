@@ -6,10 +6,11 @@ fails until somebody reads it and says which kind it is, and a way that is gone 
 entry goes. The Qt, Tk and terminal trees are not read: nothing new is built there.
 
 What is looked for: ``os.remove``, ``unlink``, ``rmtree``, ``rmdir``, ``removedirs``,
-``truncate``, a ``deque`` with a ``maxlen``, ``popitem(last=False)``, ``pop(0)``, the rotating
-handlers of ``logging``, a function whose name holds ``prune`` or ``evict``, an assignment that
-keeps a slice of what it assigns to or the end of anything (``rows = rows[-500:]``), ``del`` of a
-slice, and a move, which takes the place of whatever has the name it moves to: ``os.replace``,
+``truncate``, a ``deque`` with a ``maxlen``, ``popitem(last=False)``, ``pop(0)``, ``popleft``, the
+rotating handlers of ``logging``, a function whose name holds ``prune`` or ``evict``, an
+assignment that keeps a slice of what it assigns to or the end of anything
+(``rows = rows[-500:]``), ``del`` of a slice, and a move, which takes the place of whatever has
+the name it moves to: ``os.replace``,
 ``os.rename``, ``os.renames``, ``shutil.move``, and the ``replace`` or ``rename`` of a path. A
 path's is told from a text's by its one argument: a text's ``replace`` takes two.
 """
@@ -436,6 +437,10 @@ REMOVALS = {
                                             "echoed."),
     },
     "src/protocols/meshtastic_stream.py": {
+        "MeshtasticBackend._pump": Removal(WORKING_STATE, {"popleft": 3},
+                                           "The next payload, the next bytes read and the next "
+                                           "event, each taken off its queue in turn to be "
+                                           "handled. Nothing is lost."),
         "MeshtasticBackend._on_skipped_bytes": Removal(NOT_DATA, {"del a slice": 1},
                                                        "A line of a node's text, taken off the "
                                                        "buffer to be handed on."),
@@ -595,6 +600,8 @@ def _kinds_of_a_call(call: ast.Call):
         yield "popitem(last=False)"
     elif name == "pop" and call.args and _is_zero(call.args[0]):
         yield "pop(0)"
+    elif name == "popleft":
+        yield name
     elif name == "deque" and len(call.args) > 1:
         yield "maxlen"
 
@@ -767,7 +774,8 @@ def test_the_reading_finds_each_kind_by_its_place():
         "    os.renames(path, rows)\n"
         "    shutil.move(path, rows)\n"
         "    path.replace(rows)\n"
-        "    path.rename(rows)\n")
+        "    path.rename(rows)\n"
+        "    rows.popleft()\n")
 
     assert found == {
         "<module>": Counter({"os.remove": 1}),
@@ -781,7 +789,7 @@ def test_the_reading_finds_each_kind_by_its_place():
         "evict_all": Counter({"evict": 1}),
         "logs": Counter({"RotatingFileHandler": 1, "TimedRotatingFileHandler": 1, "maxlen": 2,
                          "a slice kept": 7, "del a slice": 1}),
-        "moves": Counter({"replace": 3, "rename": 2, "renames": 1, "move": 1}),
+        "moves": Counter({"replace": 3, "rename": 2, "renames": 1, "move": 1, "popleft": 1}),
     }
 
 
@@ -916,6 +924,12 @@ def test_a_new_bounded_deque_fails(tmp_path):
     assert wrong == [_asked("a_new_place", {"maxlen": 1})]
 
 
+def test_a_new_oldest_taken_off_a_queue_fails(tmp_path):
+    wrong = _wrong_in_a_copy(tmp_path, _new_function("    return rows.popleft()"))
+
+    assert wrong == [_asked("a_new_place", {"popleft": 1})]
+
+
 def test_a_new_rotating_log_fails(tmp_path):
     wrong = _wrong_in_a_copy(
         tmp_path, _new_function("    return logging.handlers.RotatingFileHandler(path)"))
@@ -961,7 +975,7 @@ def test_an_entry_of_a_file_that_is_gone_fails(tmp_path):
 def test_a_comment_and_a_docstring_that_name_a_removal_are_not_one(tmp_path):
     wrong = _wrong_in_a_copy(tmp_path, _new_function(
         '    """Calls os.remove(path) and os.replace(path, rows) when it is done."""\n'
-        "    # os.remove(path); path.rename(rows); shutil.move(path, rows)\n"
+        "    # os.remove(path); path.rename(rows); shutil.move(path, rows); rows.popleft()\n"
         "    words = 'path.replace(rows)'\n"
         "    return shutil"))
 
