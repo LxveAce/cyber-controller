@@ -65,7 +65,8 @@ _RE_PROMPT = re.compile(r"^lxveos>\s*$")
 # names other people choose (a scan's networks, probed names, what a portal's visitor typed),
 # and those can carry the same words anywhere in a line.
 _DASH = r"\s+\S{0,3}\s+"  # the firmware's U+2014, or what a wrong decoding made of it
-_GATE_LOG = r"(?:\x1b\[[0-9;]*m)?W \([^)]*\) lxveos_arm: "  # ESP_LOGW of the gate, coloured or not
+_WARN_LOG = r"(?:\x1b\[[0-9;]*m)?W \([^)]*\) "  # an ESP_LOGW, coloured or not, up to its TAG
+_GATE_LOG = _WARN_LOG + r"lxveos_arm: "
 _LOG_END = r"(?:\x1b\[0m)?"
 _RE_ARM_REQUEST = re.compile(r"^arm requested\. Confirm within \d+s:  arm (\d{1,20})$")
 _RE_ARM_TXOFF = re.compile(r"^offensive TX is compiled OUT of this build \(LXVEOS_TX_DISABLE set\)"
@@ -87,19 +88,20 @@ _RE_ARM_ARMED = re.compile(
 
 # The attacks that go on after their command, by the lines that start and stop them (lxveos_cli.c
 # cmd_evilportal and cmd_badble). A disarm does not end them. The karma access point is the evil
-# portal under a probed name, so the portal's stop ends it too.
+# portal under a probed name, so the portal's stop ends it too. A start line carries a name that
+# can hold a line end, so a start is read from its opening words: a start makes the app more
+# careful, never less. The portal also logs its own start (lxveos_evilportal.c:339-340).
 _PORTAL = "the evil portal"
 _KARMA = "the karma access point"
 _KEYBOARD = "the BLE keyboard"
 _ATTACK_LINES = (
-    (re.compile(r'^evil-portal up: OPEN AP ".*"' + _DASH
-                + r"captive login at http://192\.168\.4\.1/  \(armed\)$"), {"started": _PORTAL}),
-    (re.compile(r'^karma AP up as ".*"' + _DASH
-                + r"captive login at http://192\.168\.4\.1/ \(armed\)$"), {"started": _KARMA}),
+    (re.compile(r'^evil-portal up: OPEN AP "'), {"started": _PORTAL}),
+    (re.compile(r'^karma AP up as "'), {"started": _KARMA}),
+    (re.compile("^" + _WARN_LOG + r"lxveos_evilportal: evil-portal up: OPEN AP '"),
+     {"started": _PORTAL}),
     (re.compile(r"^evil-portal stopped \(\d+ credential\(s\) captured\)$"),
      {"stopped": (_PORTAL, _KARMA)}),
-    (re.compile(r'^badble: advertising as BLE keyboard "LxveOS-KB"' + _DASH
-                + r"pair a target within 60s to inject \(armed\)$"), {"started": _KEYBOARD}),
+    (re.compile(r"^badble: advertising as BLE keyboard "), {"started": _KEYBOARD}),
     (re.compile(r"^badble stopped$"), {"stopped": (_KEYBOARD,)}),
     # A build whose capability is not active says so to every line of the command, its stop
     # too, and runs nothing (:1961-1963, :2044-2046): the thing cannot run there.

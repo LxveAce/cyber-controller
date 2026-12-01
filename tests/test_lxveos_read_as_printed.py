@@ -107,7 +107,7 @@ def scan_row(name: str) -> list[str]:
 
 def probes_row(name: str) -> list[str]:
     """The row ``probes`` prints for a probed *name* (lxveos_cli.c:777-789)."""
-    shown = "".join("." if ord(c) < 0x20 or ord(c) == 0x7F else c for c in name[:32])
+    shown = "".join("." if ord(c) < 0x20 or ord(c) == 0x7F else c for c in name)
     return reader("  %-32s %5u %4ddB\n" % (shown, 7, -63))
 
 

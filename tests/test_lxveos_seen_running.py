@@ -61,10 +61,13 @@ def test_each_start_and_stop_the_firmware_prints_is_read():
 def test_a_start_or_stop_is_read_only_from_the_start_of_its_line():
     for line in (PORTAL_UP.format("x"), KARMA_UP.format("x"), KEYBOARD_UP,
                  PORTAL_STOPPED.format(0), KEYBOARD_STOPPED):
-        # the scan row of a network named so (lxveos_cli.c:474), and a visitor's typed name (:1944)
-        assert _seen(f"  {line:<32} -40dB   6 WPA2_PSK aa:bb:cc:dd:ee:ff") is None, line
+        # a visitor's typed name (:1944)
         assert _seen(f"  user='{line}' pass='x'") is None, line
         assert _seen("x " + line) is None, line
+    for line in (PORTAL_STOPPED.format(0), KEYBOARD_STOPPED):
+        # the scan row of a network named so (lxveos_cli.c:474). A start there is read, since
+        # a start is read from its opening words.
+        assert _seen(f"  {line:<32} -40dB   6 WPA2_PSK aa:bb:cc:dd:ee:ff") is None, line
 
 
 def test_a_stop_line_with_more_after_it_is_not_the_boards():
