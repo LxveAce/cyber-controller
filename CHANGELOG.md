@@ -472,6 +472,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - An Identify waiting behind a running action is no longer cancelled by the probe on connect when that probe is refused, because its setting is off or the Flipper already answered on that connection.
 - Whether a Flipper Zero's command line was open is read from the DTR line the port took, not the one the app asked for. A port that refused the line, such as one that is going away, was taken to have it high, and STOP ALL said its presses went to an open command line.
 - A line or a STOP ALL to a board no longer waits while a board that has just connected reads the setting "Identify boards as soon as they connect". With a damaged settings file that took seconds.
+- The activity log no longer deletes records written by a newer version of the app when an older version opens it.
+- The check of the activity log no longer calls the log broken at a record this version cannot read, such as one a newer version wrote. The record after it goes on from the hash it carries, or begins the chain anew when it carries none. `/api/activity-log` and the check's answer give `unread`, how many such records the log holds.
 
 ## [2.0.1] — 2026-09-04
 
