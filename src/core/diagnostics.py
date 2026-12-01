@@ -405,10 +405,12 @@ def _end_of_log_file() -> _Log:
 _DEVICE_SPACE = re.compile(r"[\\/]{2}(?:\.|\?(?![\\/][A-Za-z]:))[\\/]|[\\/]\?\?[\\/]")
 
 
-#: The start of a network path, as Windows reads it: two slashes and a host, or ``\\?\UNC\``.
-#: The host can be this computer, as ``localhost`` is, but the path goes through the network all
-#: the same. On Linux and macOS a path that begins with two slashes is on this computer.
-_NETWORK_PATH = re.compile(r"[\\/]{2}(?:\?[\\/]UNC[\\/]|(?![.?][\\/]))[^\\/]", re.IGNORECASE)
+#: The start of a network path, as Windows reads it: two slashes or more of either kind that do
+#: not start a device path, or ``\\?\UNC\``. Three or more name no host, and Windows still hands
+#: the path to the network. The host can be this computer, as ``localhost`` is, but the
+#: path goes through the network all the same. On Linux and macOS a path that begins with two
+#: slashes is on this computer.
+_NETWORK_PATH = re.compile(r"[\\/]{2}(?:\?[\\/]UNC[\\/]|(?![.?][\\/]))", re.IGNORECASE)
 
 
 def _by_name(path: str) -> str | None:

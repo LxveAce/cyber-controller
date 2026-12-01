@@ -493,6 +493,22 @@ def test_a_share_of_this_computer_is_said_to_be_on_a_network_path_and_not_elsewh
     assert said == "The log file is on a network path, so it was not read."
 
 
+@pytest.mark.parametrize("path", ["\\\\\\server\\share\\cc.log", "\\/\\server/share/cc.log",
+                                  "\\\\\\\\server\\share\\cc.log", "///server/share/cc.log",
+                                  "//\\?\\C:\\logs\\cc.log", "\\\\\\.\\COM3"])
+def test_on_windows_a_path_that_begins_with_three_separators_or_more_is_a_network_path(
+        monkeypatch, path):
+    # Windows reads two separators or more at the start, of either kind, as a network path,
+    # its device paths aside, and hands it to the network with no host named.
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "name", "nt")
+        patched.setattr(os, "lstat", no_network)
+        patched.setattr("socket.getaddrinfo", no_network)
+        patched.setattr(diagnostics, "open", never_opened, raising=False)
+        said = diagnostics._by_name(path)
+    assert said == "The log file is on a network path, so it was not read."
+
+
 @pytest.mark.parametrize("path, said", [
     ("//server/share/cc.log", None),
     ("\\\\?\\UNC\\server\\share\\cc.log", DEVICE.splitlines()[1]),
@@ -520,6 +536,7 @@ def test_two_slashes_inside_a_path_on_a_drive_say_nothing_by_the_name(monkeypatc
 @pytest.mark.parametrize("path, said", [
     ("\\/server/share/cc.log", ELSEWHERE), ("/\\server\\share\\cc.log", ELSEWHERE),
     ("//server\\share/cc.log", ELSEWHERE), ("\\\\?\\UNC/server/share/cc.log", ELSEWHERE),
+    ("///server/share/cc.log", ELSEWHERE), ("\\\\\\\\server\\share\\cc.log", ELSEWHERE),
     ("/\\.\\COM3", DEVICE), ("\\/./COM3", DEVICE), ("\\\\?\\GLOBALROOT/Device/Serial0", DEVICE),
 ])
 def test_a_path_of_mixed_slashes_as_the_app_notes_it_is_not_read_and_nothing_is_asked(
