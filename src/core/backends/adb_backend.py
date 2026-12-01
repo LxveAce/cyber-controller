@@ -7,21 +7,12 @@ the admin page, copies the daemon, config and init scripts, then reboots without
 The app never starts the older adb install. Flashing from the firmware list installs
 nothing.
 
-Key facts (RayHunter on Orbic RC400L):
-  * The Orbic RC400L is a Qualcomm-based mobile hotspot (USB vendor 0x05c6).
-  * RayHunter is installed over the network, from the Orbic card on the Dashboard: the
-    project's own installer (:func:`provision_installer`, :func:`install_orbic_network`) logs
-    into the Orbic's admin page, pushes the daemon, its config and init scripts, and reboots.
-    It needs no adb. The release zip is platform-specific and holds that installer.
-  * The installer runs only on an archive held against a SHA-256: the release's ``.sha256``
-    file of the archive, else the CC_RAYHUNTER_SHA256 pin (:func:`_checksum_for`).
-  * The older install over adb (:func:`install_rayhunter`, :func:`full_install`) is kept and
-    holds the archive to the same rule. Nothing in the app starts it, and a flash from the
-    firmware list installs nothing.
-  * After install, the daemon listens on port 8080. Reachable via WiFi at
-    192.168.1.1:8080 or via `adb forward tcp:8080 tcp:8080` at localhost:8080.
-  * /api/analysis is the primary health/status endpoint.
-  * A deactivated SIM must be inserted for the device to boot its radio stack.
+Both paths keep the release archive in the downloads store and require its SHA-256 from
+the release's ``.sha256`` file or the CC_RAYHUNTER_SHA256 pin.
+
+A deactivated SIM must be inserted for the device to boot its radio stack. Check
+``/api/analysis`` on the daemon at 192.168.1.1:8080 over WiFi or localhost:8080 with
+``adb forward tcp:8080 tcp:8080``.
 """
 
 import json
@@ -38,11 +29,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from typing import Callable, Dict, List, Optional, Tuple
+from contextlib import ExitStack, contextmanager
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 import requests
 
-from src.core import flash_core, releases, tool_process
+from src.core import downloads, flash_core, releases, tool_process
 
 Line = Callable[[str], None]
 
@@ -89,27 +81,17 @@ class _AllowlistRedirectHandler(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_AllowlistRedirectHandler())
 
 
-def _http_get(url: str) -> bytes:
+def _open(url: str):
+    """The answer to a GET of *url*, for the caller to read in pieces and to close. Only an
+    https address of GitHub's is asked, and an answer that sends the request elsewhere is
+    refused (``_OPENER``)."""
     _require_allowed_url(url)
-    req = urllib.request.Request(url, headers=_UA)
-    with _OPENER.open(req, timeout=60) as r:
+    return _OPENER.open(urllib.request.Request(url, headers=_UA), timeout=60)
+
+
+def _http_get(url: str) -> bytes:
+    with _open(url) as r:
         return r.read()
-
-
-def _safe_filename(name: str) -> str:
-    if not isinstance(name, str) or name in ("", ".", ".."):
-        raise ValueError(f"refusing unsafe file name: {name!r}")
-    if os.path.basename(name) != name:
-        raise ValueError(f"refusing non-basename file name: {name!r}")
-    if os.path.isabs(name):
-        raise ValueError(f"refusing absolute file name: {name!r}")
-    drive, _ = os.path.splitdrive(name)
-    if drive:
-        raise ValueError(f"refusing file name with drive/UNC prefix: {name!r}")
-    norm = name.replace(chr(92), "/")
-    if ".." in norm.split("/") or "/" in norm:
-        raise ValueError(f"refusing file name with path separator/'..': {name!r}")
-    return name
 
 
 def find_adb() -> Optional[str]:
@@ -397,26 +379,30 @@ def _pick_platform_asset(assets: List[Dict]) -> Optional[Dict]:
 
 
 def cache_dir() -> str:
-    """The folder rayhunter's downloads are kept in: ``rayhunter-downloads`` in the app's own
-    folder. It is made on first use, for the person's account only."""
+    """The folder the older install over adb unpacks a release into: ``rayhunter-downloads`` in
+    the app's own folder. It is made on first use, for the person's account only."""
     from src.core import kept_files
 
     return kept_files.Kept("rayhunter-downloads", "").folder()
 
 
-def _download_to(url: str, dest_dir: str, name: str, on_line: Line) -> str:
-    safe = _safe_filename(name)
-    dest = os.path.join(dest_dir, safe)
-    real_dir = os.path.realpath(dest_dir)
-    real_dest = os.path.realpath(dest)
-    if real_dest != os.path.join(real_dir, safe) and not real_dest.startswith(real_dir + os.sep):
-        raise ValueError(f"refusing download dest that escapes the cache dir: {dest!r}")
-    on_line(f"[download] {safe}")
-    data = _http_get(url)
-    with open(dest, "wb") as f:
-        f.write(data)
-    on_line(f"[download] {len(data)} bytes -> {dest}")
-    return dest
+@contextmanager
+def _kept_archive(asset: Dict, tag: str, sha256: str, on_line: Line) -> Iterator[str]:
+    """Keep the archive *asset* of the release *tag* in the app's store of downloads, under its
+    own name, and give its path while this lasts.
+
+    It is written as it arrives (``downloads.keep``), with ``downloads.MOST_ARCHIVE_BYTES`` at
+    most, and held to the digest the release lists for it and to *sha256*: one that does not
+    match either is ``downloads.Refused``, and nothing of it is kept."""
+    name = flash_core._safe_cache_name(asset["name"])
+    url = _require_allowed_url(asset.get("browser_download_url"))
+    path = os.path.join(downloads.folder(), name)
+    said = downloads.Said(**downloads.what_a_release_lists(asset), pin=sha256, release=tag)
+    on_line(f"[download] {downloads.shown(name)}")
+    kept = downloads.keep(lambda: _open(url), path, url, said, downloads.MOST_ARCHIVE_BYTES,
+                          on_line)
+    on_line(f"[download] {kept.size} bytes -> {downloads.shown(name)}")
+    yield path
 
 
 def installed_version(on_line: Line, serial: Optional[str] = None) -> Optional[str]:
@@ -584,7 +570,7 @@ def install_rayhunter(on_line: Line, serial: Optional[str] = None,
         on_line("[error] no download URL in release asset")
         return 1
 
-    zip_name = _safe_filename(pick["name"])
+    zip_name = pick["name"]
     try:
         expected_hash = _checksum_for(assets, zip_name, on_line)
     except ValueError as e:
@@ -595,32 +581,33 @@ def install_rayhunter(on_line: Line, serial: Optional[str] = None,
         return 1
 
     cache = cache_dir()
-    try:
-        zip_path = _download_to(dl_url, cache, zip_name, on_line)
-    except Exception as e:
-        on_line(f"[error] download failed: {e}")
-        return 1
+    with ExitStack() as held:
+        try:
+            zip_path = held.enter_context(_kept_archive(pick, tag, expected_hash, on_line))
+        except Exception as e:
+            on_line(f"[error] download failed: {e}")
+            return 1
 
-    on_line("[rayhunter] verifying sha256...")
-    try:
-        actual = _sha256_file(zip_path)
-    except OSError as e:
-        return _unverified(e, on_line)
-    if actual != expected_hash:
-        on_line(f"[error] sha256 mismatch: expected {expected_hash}, got {actual}")
-        return 1
-    on_line("[rayhunter] sha256 OK")
+        on_line("[rayhunter] verifying sha256...")
+        try:
+            actual = _sha256_file(zip_path)
+        except OSError as e:
+            return _unverified(e, on_line)
+        if actual != expected_hash:
+            on_line(f"[error] sha256 mismatch: expected {expected_hash}, got {actual}")
+            return 1
+        on_line("[rayhunter] sha256 OK")
 
-    extract_dir = os.path.join(cache, f"rayhunter-{tag}")
-    if os.path.isdir(extract_dir):
-        shutil.rmtree(extract_dir, ignore_errors=True)
-    os.makedirs(extract_dir, exist_ok=True)
+        extract_dir = os.path.join(cache, f"rayhunter-{tag}")
+        if os.path.isdir(extract_dir):
+            shutil.rmtree(extract_dir, ignore_errors=True)
+        os.makedirs(extract_dir, exist_ok=True)
 
-    try:
-        _extract_zip(zip_path, extract_dir, on_line)
-    except Exception as e:
-        on_line(f"[error] extraction failed: {e}")
-        return 1
+        try:
+            _extract_zip(zip_path, extract_dir, on_line)
+        except Exception as e:
+            on_line(f"[error] extraction failed: {e}")
+            return 1
 
     installer_bin = _find_installer_binary(extract_dir)
     if not installer_bin:
@@ -1055,26 +1042,26 @@ def provision_installer(on_line: Line, directory: Optional[str] = None) -> str:
         raise RuntimeError(
             "rayhunter release has no .sha256 sidecar and no CC_RAYHUNTER_SHA256 pin set — refusing to "
             "extract an unverified installer")
-    zip_path = _download_to(
-        _require_allowed_url(asset["browser_download_url"]), cache_dir(), name, on_line)
-    got = _sha256_file(zip_path)
-    if got != want:
-        raise RuntimeError("rayhunter SHA-256 mismatch (got " + got[:12] + ", expected " + want[:12] + ")")
-    on_line("[rayhunter] SHA-256 verified")
+    with _kept_archive(asset, tag, want, on_line) as zip_path:
+        got = _sha256_file(zip_path)
+        if got != want:
+            raise RuntimeError(
+                "rayhunter SHA-256 mismatch (got " + got[:12] + ", expected " + want[:12] + ")")
+        on_line("[rayhunter] SHA-256 verified")
 
-    # Stage → validate → atomically promote. The existing install is only replaced AFTER a good extract,
-    # so a failed re-provision never deletes a working installer (the old cleanup wiped the dir first).
-    dest = os.path.join(directory, str(tag))
-    staging = tempfile.mkdtemp(prefix=".stage-rayhunter-", dir=directory)
-    try:
-        _extract_zip(zip_path, staging, on_line)
-        if not _find_installer_binary(staging):
-            raise RuntimeError("installer binary not found after extract (release layout changed?)")
-        _atomic_promote(staging, dest)
-        staging = None
-    finally:
-        if staging is not None:
-            shutil.rmtree(staging, ignore_errors=True)
+        # Validate in staging so a failed install leaves the working copy intact.
+        dest = os.path.join(directory, str(tag))
+        staging = tempfile.mkdtemp(prefix=".stage-rayhunter-", dir=directory)
+        try:
+            _extract_zip(zip_path, staging, on_line)
+            if not _find_installer_binary(staging):
+                raise RuntimeError(
+                    "installer binary not found after extract (release layout changed?)")
+            _atomic_promote(staging, dest)
+            staging = None
+        finally:
+            if staging is not None:
+                shutil.rmtree(staging, ignore_errors=True)
     # Switch ACTIVE before cleanup so an interruption can't select an older version. Leave
     # unrelated files in the tools directory alone.
     _write_active_pointer(directory, str(tag))
