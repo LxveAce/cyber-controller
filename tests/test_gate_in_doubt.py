@@ -243,13 +243,24 @@ def test_a_stop_through_the_manager_passes_no_gate_on_its_own(ws):  # noqa: F811
 
 # -- what a stop held back says ----------------------------------------------------------------
 
-def held_in_doubt(port: str, names: str) -> str:
+def in_doubt(port: str, names: str) -> str:
+    """What a person is told first of a gate in doubt."""
     return (f"{port} printed the Dead Man's Switch prompt while it was running {names}, which "
-            "prints what other devices send. It may be at its gate, where every line the app "
-            "sends counts as a wrong password and the gate erases the board after 2 by default, "
-            f"or as few as 1 wrong ones. So the stop was NOT sent to {port}, and it may still be "
-            f"transmitting. The app takes the gate away by itself when {port} prints a line that "
-            "is not one of the gate's own. You can unplug it.")
+            f"prints what other devices send. A device nearby may have sent that prompt as a "
+            f"name, or {port} may be at its gate. The app cannot tell, so it sends {port} "
+            "nothing: at a real gate every line counts as a wrong password, and the gate erases "
+            "the board after 2 by default, or as few as 1 wrong ones.")
+
+
+def taken_away(port: str) -> str:
+    """And last."""
+    return (f"The app takes the gate away by itself when {port} prints a line that is not one "
+            f"of the gate's own. Until then, unplug {port} to stop it.")
+
+
+def held_in_doubt(port: str, names: str) -> str:
+    return (f"{in_doubt(port, names)} So the stop was NOT sent to {port}, and it may still be "
+            f"transmitting. {taken_away(port)}")
 
 
 HELD = held_in_doubt("COM7", PORTAL)
@@ -360,12 +371,8 @@ def test_a_stop_held_back_after_its_first_line_went_says_what_went(ws):  # noqa:
     assert board.wire == ["evilportal stop\n"]
     assert (result["status"], result["written"]) == ("failed", 1)
     assert result["detail"] == (
-        "1 of 3 commands went to COM7. The next was not sent: COM7 printed the Dead Man's Switch "
-        "prompt while it was running the evil portal, which prints what other devices send. It "
-        "may be at its gate, where every line the app sends counts as a wrong password and the "
-        "gate erases the board after 2 by default, or as few as 1 wrong ones. The app takes the "
-        "gate away by itself when COM7 prints a line that is not one of the gate's own. The rest "
-        "were not sent.")
+        f"1 of 3 commands went to COM7. The next was not sent: {REFUSED_IN_DOUBT} The rest were "
+        "not sent.")
 
 
 def test_a_one_line_stop_is_held_back_at_a_gate_in_doubt_too(ws):  # noqa: F811
@@ -393,12 +400,7 @@ def test_a_stop_that_met_no_gate_says_nothing_of_one(ws):  # noqa: F811
 
 # -- every other write to a gate in doubt is refused, in words that say the doubt --------------
 
-REFUSED_IN_DOUBT = (
-    "COM7 printed the Dead Man's Switch prompt while it was running the evil portal, which "
-    "prints what other devices send. It may be at its gate, where every line the app sends "
-    "counts as a wrong password and the gate erases the board after 2 by default, or as few "
-    "as 1 wrong ones. Nothing was sent. The app takes the gate away by itself when COM7 prints "
-    "a line that is not one of the gate's own.")
+REFUSED_IN_DOUBT = f"{in_doubt('COM7', PORTAL)} {taken_away('COM7')}"
 REFUSED_AT_GATE = ("COM7 is waiting at its Dead Man's Switch prompt. Nothing was sent. Unlock "
                    "the board first.")
 
@@ -451,7 +453,7 @@ def test_a_line_typed_in_the_terminal_that_says_anyway_is_refused_too(  # noqa: 
     for _press in range(3):
         said = rig.socket(handler, {"port": "COM7", "command": "stopscan", "anyway": True},
                           monkeypatch)
-        assert said[-1][1]["line"].endswith("a line that is not one of the gate's own.]")
+        assert said[-1][1]["line"].endswith("Until then, unplug COM7 to stop it.]")
 
     assert conn.wire == []
 
