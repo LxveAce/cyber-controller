@@ -908,6 +908,8 @@ def test_no_pattern_has_a_repeat_inside_a_repeat():
 
 @pytest.mark.parametrize("pattern, text", [
     (re.compile(redaction._written("/home/robin")), "//home/robin"),
+    (re.compile(redaction._written("/home/robin"), re.IGNORECASE), "%2F%2fhome%2Frobin"),
+    (re.compile(redaction._written("/home/robin"), re.IGNORECASE), "%5C/home%5Crobin"),
     (redaction._EMAIL, "dana@example.org"),
 ])
 def test_a_rule_tries_a_run_from_its_first_letter_only(pattern, text):
@@ -997,7 +999,8 @@ _NEAR_WORDS = ["password", "--password,", "token=,", "Basic,", "Bearer,", "://ca
                "aa:bb:cc:dd:ee", "1.2.3", "fe80:", "37.77490,", "lat", "lat=", "WPA*03*",
                "WPA*0", "COM", "COMx", "/dev/", "/dev/sda", "Lantern Cov", "aaa0000", "join -a",
                "KEY FOUND!", "RECOVERED", "//", "\\\\?\\UNC", "2026-11-24-10-20", "std::x",
-               "&amp;sig=", "%26jwt=", "?a=1\n&", "Jane2"]
+               "&amp;sig=", "%26jwt=", "?a=1\n&", "Jane2", "C%3A", "%3A%5C", "%5C%5C",
+               "%2F%2F", "%2Fhome", "%3F", "%3Fsig%3", "%5CJanet"]
 
 
 def _near_misses() -> str:
@@ -1821,6 +1824,63 @@ HOME_ENDS = [
 @pytest.mark.parametrize("text, out", HOME_ENDS)
 def test_the_home_folder_ends_where_its_name_ends(text, out):
     check(text, JANE, out, {"home": out.count("~"), **({"path": 1} if "<path>" in out else {})})
+
+
+@pytest.mark.parametrize("text, out, counts", [
+    ("GET /api/files?path=C%3A%5CUsers%5CJane%5Cfw.bin", "GET /api/files?path=~%5Cfw.bin",
+     {"home": 1}),
+    ("path=c%3a%5cusers%5cjane%5cfw.bin", "path=~%5cfw.bin", {"home": 1}),
+    ("path=C%3A%2FUsers%2FJane%2Ffw.bin", "path=~%2Ffw.bin", {"home": 1}),
+    ("path=%2Fhome%2Fjane%2Fcap.pcap", "path=~%2Fcap.pcap", {"home": 1}),
+    ("path=%2Fhome%2Fjane", "path=~", {"home": 1}),
+    ("path=C%3A%5CUsers%5CJane%5CJane.bin", "path=~%5C<user>.bin", {"home": 1, "user": 1}),
+    ("x%5CJane%5Cy and %2fjane%2f and %5cJANE", "x%5C<user>%5Cy and %2f<user>%2f and %5c<user>",
+     {"user": 3}),
+    ("path=D%3A%5CData%5Csecret%5Cfw.bin", "path=<path>.bin", {"path": 1}),
+    ("path=%2Fmedia%2Fusb%2Fx.pcap", "path=<path>.pcap", {"path": 1}),
+    ("path=%2Frun%2Fmedia%2Fusb%2Fx.pcap", "path=<path>.pcap", {"path": 1}),
+    ("path=%5C%5Cnas%5Cshare%5Cx.pcap", "path=<path>.pcap", {"path": 1}),
+    ("path=%2F%2Fnas%2Fshare%2Fx.pcap", "path=<path>.pcap", {"path": 1}),
+    ("path=%5C%5C%3F%5CUNC%5Cnas%5Cshare%5Cx.pcap", "path=<path>.pcap", {"path": 1}),
+])
+def test_a_home_a_path_and_a_name_written_url_encoded_go(text, out, counts):
+    check(text, Known(homes=("C:\\Users\\Jane", "/home/jane"), user_names=("Jane",)), out,
+          counts)
+
+
+#: Long texts of paths and near misses of a path, written URL-encoded.
+_PATH_SHAPES = {"drives in a line": "C%3A%5Cx " * 120000, "quoted": '"C%3A%2Fx" ' * 100000,
+                "a drive a line": "C%3A%5Cx\n" * 120000, "shares": "%5C%5Cnas " * 100000,
+                "slashes": "%5C" * 300000, "colons": "C%3A" * 250000, "two slashes": "%2F" * 300000,
+                "folders": "%2Fhome" * 150000, "a long last part": "D%3A%2F" + "a" * 1000000}
+
+
+@pytest.mark.parametrize("shape", _PATH_SHAPES.values(), ids=_PATH_SHAPES.keys())
+def test_a_text_of_encoded_paths_is_read_once_for_its_paths(shape, monkeypatch):
+    # The letters a path is looked for over, and the letters each path is read for its last
+    # separator, summed: a path looked for again from each of its letters, or read to the end of
+    # the text, would pass the length of the text.
+    looked: list[int] = []
+    handed: list[int] = []
+    last = redaction._TO_THE_LAST_SLASH
+
+    def to_the_last_slash(text, at, end):
+        handed.append(end - at)
+        return last.match(text, at, end)
+
+    monkeypatch.setattr(redaction, "_PATH", _ReadTo(redaction._PATH, looked))
+    monkeypatch.setattr(redaction, "_TO_THE_LAST_SLASH", SimpleNamespace(match=to_the_last_slash))
+    list(redaction._paths(shape))
+    assert (sum(looked) <= len(shape), sum(handed) <= len(shape)) == (True, True)
+
+
+@pytest.mark.parametrize("text", [
+    "u=https%3A%2F%2Fexample.com%2Ffw.bin", "u=https%3a%2f%2fexample.com", "x%2Fusr%2Flib",
+    "100%25 done", "a%2Fhome%2Fx", "%5CJanet and xJane%5Cfoo",
+    "%3A%5C and %5C%5C and %2F%2F", "%2Fhomes%2Fx",
+])
+def test_an_encoded_text_no_rule_names_stays(text):
+    check(text, Known(user_names=("Jane",)), text, {})
 
 
 USER_HOME = "C:\\Users\\Jane Q. Example"

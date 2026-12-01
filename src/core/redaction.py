@@ -266,10 +266,11 @@ def _home(homes: tuple[str, ...]) -> Rule:
     it. So a folder whose name only goes on from the home's, as ``Jane.old``, ``Jane-old`` or
     ``Jane2`` beside ``Jane``, is left to the rule for a path, and a home before a blank, a
     comma, a bracket or a dot that ends a sentence is the home. A home that is a drive, a root
-    or nothing is not looked for."""
+    or nothing is not looked for. A home written URL-encoded is read with its colon and its
+    slashes as they are escaped."""
     homes = tuple(filter(_below_a_root, homes))
     ways = sorted(map(_written, homes), key=len, reverse=True)
-    pattern = re.compile(rf"(?:{'|'.join(ways)})(?:(?P<sep>[\\/]+)|(?!\w|[.-]\w))",
+    pattern = re.compile(rf"(?:{'|'.join(ways)})(?:(?P<sep>{_SLASHES})|(?!\w|[.-]\w))",
                          re.IGNORECASE)
 
     def rule(text: str) -> Iterator[Found]:
@@ -283,20 +284,32 @@ def from_home(text: str, homes: tuple[str, ...]) -> str:
     return "".join(piece for piece, _ in _apply(_home(homes), [(text, False)], {}))
 
 
+#: The slashes between folders, either way, doubled, or as a URL escapes them (``%5C`` and
+#: ``%2F``): a pattern read with case ignored.
+_SLASHES = r"(?:[\\/]|%5C|%2F)+"
+
+
 def _written(folder: str) -> str:
-    """A pattern for *folder* written with either slash, or a doubled backslash. A folder from
-    the root is read from the first of the slashes before it, and nowhere else in them."""
-    way = r"[\\/]+".join(map(re.escape, _parts(folder)))
-    return rf"(?<![\\/])[\\/]+{way}" if folder[0] in "\\/" else way
+    """A pattern for *folder* written with either slash, or a doubled backslash, and its colon
+    and its slashes also as a URL escapes them, to be read with case ignored. A folder from the
+    root is read from the first of the slashes before it, and nowhere else in them."""
+    way = _SLASHES.join(re.escape(part).replace(":", "(?::|%3A)") for part in _parts(folder))
+    return rf"(?<![\\/])(?<!%5C)(?<!%2F){_SLASHES}{way}" if folder[0] in "\\/" else way
 
 
 #: Where a path starts: on a drive, under a folder of a person or of a drive that was put in, or
 #: on a share. A share is written with two backslashes, or any even number of them as a text
 #: escaped once or more writes them, also in the long form ``\\?\UNC\``, or with two forward
-#: slashes where no scheme stands before them.
-_PATH = re.compile(r"(?:(?<!\w)[A-Za-z]:[\\/]|(?<![\w\\])(?:\\\\)+(?:\?\\+UNC\\+)?\w"
-                   r"|(?<![\w:/])//\w"
-                   r"|(?<![\w.])/(?:home|Users|media|mnt|run/media|Volumes)/)", re.IGNORECASE)
+#: slashes where no scheme stands before them. A colon, a slash and a question mark may be
+#: written as a URL escapes them.
+_PATH = re.compile(r"(?:(?<!\w)[A-Za-z](?::|%3A)(?:[\\/]|%5C|%2F)"
+                   r"|(?<![\w\\])(?<!%5C)(?:\\\\|%5C%5C)+"
+                   r"(?:(?:\?|%3F)(?:\\|%5C)+UNC(?:\\|%5C)+)?\w"
+                   r"|(?<![\w:/])(?<!%3A)(?<!%2F)(?://|%2F%2F)\w"
+                   r"|(?<![\w.])(?:/|%2F)(?:home|Users|media|mnt|run(?:/|%2F)media|Volumes)"
+                   r"(?:/|%2F))", re.IGNORECASE)
+#: A path to its last separator.
+_TO_THE_LAST_SLASH = re.compile(r"(?s:.*)(?:[\\/]|%5C|%2F)", re.IGNORECASE)
 #: Where a path out of quotes stops looking for more folders: a quote or the end of the line.
 _OPEN_END = re.compile(r"[\"'\r\n]")
 #: Where a quoted path ends: its closing quote, or the end of the line.
@@ -321,9 +334,9 @@ def _paths(text: str) -> Iterator[Found]:
         quoted = start > 0 and text[start - 1] in "\"'"
         stop = (_CLOSING[text[start - 1]] if quoted else _OPEN_END).search(text, found.end())
         limit = stop.start() if stop else len(text)
-        last = max(text.rfind("\\", start, limit), text.rfind("/", start, limit))
-        at = limit if quoted else _LAST_PART.match(text, last + 1).end()
-        _name, dot, ending = text[last + 1:at].rpartition(".")
+        last = _TO_THE_LAST_SLASH.match(text, start, limit).end()
+        at = limit if quoted else _LAST_PART.match(text, last).end()
+        _name, dot, ending = text[last:at].rpartition(".")
         keep = dot and ending.lower() in FILE_ENDINGS
         yield start, at, "<path>" + (dot + ending if keep else ""), "path"
 
@@ -657,9 +670,15 @@ def _fold(text: str) -> str:
     return "".join(letter.lower() if len(letter.lower()) == 1 else letter for letter in text)
 
 
+#: A character as a URL escapes it.
+_ESCAPE_OF_A_URL = re.compile("%[0-9A-Fa-f]{2}")
+
+
 def _in_a_word(text: str, start: int, end: int) -> bool:
-    """Whether the letters from *start* to *end* go on, on either side, into a longer word."""
-    return (_word(text, start) and _word(text, start - 1)) or (
+    """Whether the letters from *start* to *end* go on, on either side, into a longer word. The
+    two hex digits of a percent escape before them, as in ``%5CJane``, are no letters of it."""
+    return (_word(text, start) and _word(text, start - 1)
+            and not (start >= 3 and _ESCAPE_OF_A_URL.fullmatch(text, start - 3, start))) or (
         _word(text, end - 1) and _word(text, end))
 
 
