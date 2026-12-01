@@ -162,14 +162,21 @@ class GateWatch:
     waiting for its answer lifts the gate too, and the watch keeps :data:`LIFTED_UNTYPED` as
     its notice: a device nearby may have written the prompt as a name.
 
+    Each time the gate shows, the watch asks *air*, the air rule for its port, what the board is
+    known to run that prints what other devices send, and keeps the answer as :attr:`doubt`. A
+    gate read while it names something may be such a name, and is not :attr:`sure`. No *air*
+    means nothing is known.
+
     A gate that asks to confirm an erase takes no unlock: the password would erase the board.
     The firmware drops the question after two minutes, or on an empty line, and prints nothing
     when it does. So the question stands here until the board prints its prompt again, refuses
     a password, or prints on, which is the only proof that it is over.
     """
 
-    def __init__(self, port: str = "", *, barrier=None) -> None:
+    def __init__(self, port: str = "", *, barrier=None,
+                 air: Optional[Callable[[str], tuple[str, ...]]] = None) -> None:
         self.port = port
+        self._air = air
         self._changed = threading.Condition()
         self._one_unlock = threading.Lock()
         # The lock every write to this board's port is made under. The watch passes through it
@@ -184,6 +191,9 @@ class GateWatch:
         #: True while the board asks for its password to confirm an erase.
         self.erase_asked = False
         self.attempts_left: Optional[int] = None
+        #: What the air rule named when the gate last showed: what the board runs that prints
+        #: what other devices send. Empty for a gate the app is sure of.
+        self.doubt: tuple[str, ...] = ()
         self.lifted_at = 0.0  # time.monotonic() of the last lift, for the caller's settle window
         self._unlock_sent = False
         self._echo: Optional[_Echo] = None
@@ -197,18 +207,26 @@ class GateWatch:
         has finished. It cannot do more than that: a line still unread in the serial driver is
         not known here, so a write can still cross a prompt that is on its way in."""
         kind = gate_line(line)
+        # Asked before the watch's lock is taken: what the air rule holds now, never a wait.
+        doubt = self._air(self.port) if kind in _GATE_SPEAKS and self._air is not None else ()
         with self._changed:
-            self._take(kind, line)
+            self._take(kind, line, doubt)
         if kind in _GATE_SPEAKS and self._barrier is not None:
             with self._barrier:
                 pass
 
-    def _take(self, kind: Optional[str], line: str) -> None:
-        """Move the gate for one classified line. Call with the condition held."""
+    @property
+    def sure(self) -> bool:
+        """Whether the gate showed while nothing was known to print what other devices send."""
+        return not self.doubt
+
+    def _take(self, kind: Optional[str], line: str, doubt: tuple[str, ...]) -> None:
+        """Move the gate for one classified line. *doubt* is what the air rule named for a line
+        of the gate. Call with the condition held."""
         if kind in _GATE_SPEAKS:
             if not self.gated:
                 self.gatings += 1
-            self.gated, self._said = True, line.strip()
+            self.gated, self._said, self.doubt = True, line.strip(), doubt
             # A prompt is a new boot, and a refusal is the answer to the question. Either way
             # the question is over and is no longer what the board says.
             if self.erase_asked and kind != ERASE_ASKED:
@@ -248,7 +266,7 @@ class GateWatch:
 
     def _lift(self, notice: str) -> None:
         self.gated, self.prompt, self.notice, self.attempts_left = False, "", notice, None
-        self.erase_asked, self._said = False, ""
+        self.erase_asked, self._said, self.doubt = False, "", ()
         self.lifted_at = time.monotonic()
 
     def forget(self) -> None:
