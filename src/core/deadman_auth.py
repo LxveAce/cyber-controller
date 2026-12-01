@@ -390,7 +390,8 @@ class GateWatch:
             return self._offered()
 
     def _offered(self) -> Optional[tuple[str, str]]:
-        if not self.gated or self.sure or self.erase_asked:
+        # A watch with no gate up has no doubt: every lift drops it.
+        if self.sure or self.erase_asked:
             return None
         words = NOT_AT_GATE.format(port=self.port, names=" and ".join(self.doubt),
                                    most=MOST_WRONG)
