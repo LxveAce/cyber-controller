@@ -863,3 +863,33 @@ def test_keys_that_are_bytes_and_differ_only_in_their_bytes_are_each_kept_over_a
         assert (shown.get(key).password, shown.get(key).password_hex) == ("", "0a0b")
         assert [(other["password"], other["password_hex"]) for other in shown.other_keys(key)
                 ] == [("", "0102"), ("", "00ff")]
+
+
+def test_a_key_a_new_crack_replaces_keeps_the_network_it_was_recovered_for(tmp_path):
+    path = tmp_path / "captures.json"
+    store = CaptureStore(persist_path=str(path))
+    store.add(_capture(1, ssid="Home"))
+    key = _capture(1).key
+    store.mark_cracked(key, "made-up-one")
+    # The access point carries another name now, and a new crack of it finds another key.
+    store.add(_capture(1, ssid="Home2"))
+    store.mark_cracked(key, "made-up-two")
+
+    for shown in (store, CaptureStore(persist_path=str(path))):
+        assert (shown.get(key).ssid, shown.get(key).password) == ("Home2", "made-up-two")
+        assert shown.other_keys(key) == [{"ssid": "Home", "password": "made-up-one",
+                                          "password_hex": ""}]
+    assert store.take(key)[1:] == (1, ["Home"])
+
+
+def test_a_key_is_kept_for_the_network_the_crack_named(tmp_path):
+    store = CaptureStore()
+    store.add(_capture(1, ssid="Shown"))
+    key = _capture(1).key
+
+    store.mark_cracked(key, "made-up-one", ssid="FromTheFile")
+    store.mark_cracked(key, "made-up-two")
+
+    assert store.other_keys(key) == [{"ssid": "FromTheFile", "password": "made-up-one",
+                                      "password_hex": ""}]
+    assert store.get(key).ssid == "Shown"

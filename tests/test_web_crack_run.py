@@ -177,3 +177,30 @@ def test_a_key_that_is_not_text_reaches_the_store_and_the_page_as_bytes(tmp_path
         "cracked", "", "c328706173737730")
     assert any(line.endswith("not text, bytes in hex: c328706173737730") for line in lines)
     sio.disconnect()
+
+
+def test_a_crack_keeps_its_key_with_the_network_it_read_from_the_capture(tmp_path,
+                                                                         monkeypatch):
+    from src.core import crack_pipeline
+
+    store = _store_with_pmkid("password1")
+    app, socketio = _app(store)
+    # The crack runs in the request, so that nothing waits for its thread.
+    monkeypatch.setattr(socketio, "start_background_task",
+                        lambda target, *args, **kwargs: target(*args, **kwargs))
+    c, token = _http(app)
+    key = store.all()[0].key
+    wl = tmp_path / "w.txt"
+    wl.write_text("x\n", encoding="utf-8")
+    found = crack_pipeline.CrackResult(cracked=True, ssid="LabNet", password="made-up-one",
+                                       detail="key recovered")
+    monkeypatch.setattr(crack_pipeline, "run_native", lambda *args, **kwargs: found)
+
+    r = c.post("/api/crack/run", json={"consent": True, "capture_key": key, "wordlist": str(wl)},
+               headers={"X-CSRF-Token": token})
+    assert r.status_code == 202 and store.get(key).password == "made-up-one"
+
+    store.mark_cracked(key, "made-up-two")
+
+    assert store.other_keys(key) == [{"ssid": "LabNet", "password": "made-up-one",
+                                      "password_hex": ""}]

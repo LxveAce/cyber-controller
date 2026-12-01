@@ -2002,7 +2002,7 @@ def create_app(
                         should_stop=lambda: _crack_run["stop"])
                 if res.cracked:
                     capture_store.mark_cracked(key, res.password, res.detail, wordlist,
-                                               password_hex=res.password_hex)
+                                               password_hex=res.password_hex, ssid=res.ssid)
                     shown = crack_pipeline.recovered_key_text(res.password, res.password_hex)
                     _emit(f"RECOVERED -> {res.ssid or rec.ssid}: {shown}")
                     socketio.emit("crack_done", {"cracked": True, "key": key,

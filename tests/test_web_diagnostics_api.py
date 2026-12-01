@@ -186,7 +186,7 @@ CAPTURE_NOT_SECRETS = {
     "bssid", "capture_type", "ssid", "channel", "sta_mac", "key_version", "rssi", "gps_lat",
     "gps_lon", "device_source", "firmware", "captured_at", "last_seen", "times_seen", "pmkid",
     "hc22000_line", "pcap_path", "hc22000_path", "hashes_extracted", "crack_status",
-    "crack_detail", "wordlist", "raw"}
+    "cracked_ssid", "crack_detail", "wordlist", "raw"}
 #: The names of the environment that say they hold a secret and do not: the path of a file.
 ENV_NOT_SECRETS = {"CC_WEB_KEY"}
 

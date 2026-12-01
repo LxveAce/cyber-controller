@@ -233,14 +233,16 @@ class CaptureStore:
         return rec, len(rows), networks
 
     def mark_cracked(self, key: str, password: str, detail: str = "", wordlist: str = "", *,
-                     password_hex: str = "") -> bool:
+                     password_hex: str = "", ssid: str = "") -> bool:
         """Flip a capture to ``cracked`` with its recovered PSK and publish ``capture.cracked``.
 
         *password_hex* carries a recovered key that is not text, as its bytes in hex, and
-        *password* is then empty. Returns True if the key was present. The crack slice calls
-        this from its ``_on_done`` so a solved capture updates its row in place (rather than
-        appending a duplicate). A key the capture held before is kept beside the new one, as a
-        second key of the saved file is, and a key is shown once.
+        *password* is then empty. *ssid* is the network name the crack recovered the key for;
+        the capture's own name when it says none. Returns True if the key was present. The
+        crack slice calls this from its ``_on_done`` so a solved capture updates its row in
+        place (rather than appending a duplicate). A key the capture held before is kept beside
+        the new one, as a second key of the saved file is, under the name of the network it
+        was recovered for, and a key is shown once.
         """
         with self._lock:
             rec = self._captures.get(key)
@@ -248,7 +250,8 @@ class CaptureStore:
                 return False
             recovered = (password, password_hex)
             if rec.crack_status == "cracked" and (rec.password, rec.password_hex) != recovered:
-                self._other_keys.setdefault(key, []).append(rec.to_dict())
+                self._other_keys.setdefault(key, []).append(
+                    {**rec.to_dict(), "ssid": rec.cracked_ssid or rec.ssid})
             others = [row for row in self._other_keys.pop(key, [])
                       if (row.get("password", ""), row.get("password_hex", "")) != recovered]
             if others:
@@ -256,6 +259,7 @@ class CaptureStore:
             rec.crack_status = "cracked"
             rec.password = password
             rec.password_hex = password_hex
+            rec.cracked_ssid = ssid or rec.ssid
             rec.crack_detail = detail
             if wordlist:
                 rec.wordlist = wordlist

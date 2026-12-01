@@ -91,6 +91,7 @@ class CaptureRecord:
     crack_status: str = "uncracked"      # uncracked | running | cracked | no-key | unsupported
     password: str = ""
     password_hex: str = ""               # the recovered key as hex when its bytes are not text
+    cracked_ssid: str = ""               # the network name the key was recovered for
     crack_detail: str = ""
     wordlist: str = ""
 
@@ -165,6 +166,7 @@ class CaptureRecord:
             "crack_status": self.crack_status,
             "password": self.password,
             "password_hex": self.password_hex,
+            "cracked_ssid": self.cracked_ssid,
             "crack_detail": self.crack_detail,
             "wordlist": self.wordlist,
             "raw": self.raw,
