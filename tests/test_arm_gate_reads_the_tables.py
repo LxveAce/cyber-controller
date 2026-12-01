@@ -15,21 +15,50 @@ from src.protocols import PROTOCOLS, GenericProtocol, lxveos
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def imported(path: str) -> set[str]:
-    """Every module the source file at *path* imports, at its top or inside a function."""
-    tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
+def imported(source: str) -> set[str]:
+    """Every module *source* imports, at its top or inside a function, with each name it takes
+    from a module as the module that name may be."""
     names = set()
-    for node in ast.walk(tree):
+    for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom):
             names.add(node.module)
+            names.update(f"{node.module}.{alias.name}" for alias in node.names)
         elif isinstance(node, ast.Import):
             names.update(alias.name for alias in node.names)
     return names
 
 
-def test_the_arm_gate_imports_no_parser():
-    assert not [name for name in imported("src/core/arm_gate.py")
-                if name.startswith("src.protocols.")]
+def parsers(source: str) -> set[str]:
+    """The modules of src/protocols that *source* imports, by any form. The package itself,
+    with its registry, is not one."""
+    return {name for name in imported(source) if name.startswith("src.protocols.")
+            and (ROOT / (name.replace(".", "/") + ".py")).is_file()}
+
+
+def read(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("source", [
+    "from src.protocols import lxveos", "import src.protocols.lxveos",
+    "from src.protocols.lxveos import HEARS", "import src.protocols.lxveos as parser",
+    "def later():\n    from src.protocols import PROTOCOLS, marauder"])
+def test_every_form_of_importing_a_parser_is_seen(source):
+    assert parsers(source)
+
+
+def test_the_registry_of_the_package_is_no_parser():
+    assert parsers("from src.protocols import PROTOCOLS, get_protocol") == set()
+
+
+@pytest.mark.parametrize("path", ["src/core/arm_gate.py", "src/models/device.py"])
+def test_the_arm_gate_and_the_device_import_no_parser(path):
+    assert parsers(read(path)) == set()
+
+
+def test_the_record_imports_nothing_of_the_parsers_or_the_interface():
+    assert not [name for name in imported(read("src/core/hearing.py"))
+                if name == "src.protocols" or name.startswith(("src.protocols.", "src.ui"))]
 
 
 def test_the_firmwares_whose_answer_the_air_can_write_are_those_their_tables_name():
