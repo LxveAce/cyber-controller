@@ -180,6 +180,34 @@ def test_a_record_kept_from_before_loads_lists_and_exports_without_asking_the_di
     assert share_calls == []
 
 
+def test_the_line_s_file_is_gone_when_a_start_is_refused_and_when_the_crack_ends(
+        wordlist, monkeypatch, tmp_path):
+    import tempfile
+
+    from src.core import crack_pipeline
+
+    made_in = tmp_path / "temp"
+    made_in.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(made_in))
+    monkeypatch.setattr(crack_pipeline, "run_native", lambda *_args, **_kwargs: (
+        crack_pipeline.CrackResult(cracked=False, detail="key not in wordlist")))
+    store = _ingested(CaptureStore(), "inline")
+    client, socketio = _client(store)
+    socketio.emit = lambda *_args, **_kwargs: None
+    started: list = []
+    socketio.start_background_task = lambda work, *args: started.append((work, args))
+
+    first = _crack(client, store, wordlist, "native")
+    second = _crack(client, store, wordlist, "native")
+    while_it_runs = [made.suffix for made in made_in.iterdir()]
+    for work, args in started:
+        work(*args)
+
+    assert (first.status_code, second.status_code, len(started)) == (202, 409, 1)
+    assert while_it_runs == [".hc22000"]
+    assert list(made_in.iterdir()) == []
+
+
 REFUSED = ("this capture has no local .pcap and no crackable inline PMKID — "
            "retrieve its capture file first")
 ENGINES = ("native", "aircrack", "hashcat")
