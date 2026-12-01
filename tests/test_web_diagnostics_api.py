@@ -820,6 +820,27 @@ def test_what_fits_beside_the_person_s_own_is_what_the_redactor_looks_for_in_eve
         assert not_looked_for(all_of_them, 5) == not_looked_for(merged, 5) + len(left), own
 
 
+@pytest.mark.parametrize("own, more", [
+    # The person's own, offered again in capitals by a capture.
+    ([("secret", PMKID)], [("secret", PMKID.upper())]),
+    # Two captures that hold one PMKID, one written small and one large.
+    ([], [("secret", PMKID), ("secret", PMKID.upper())]),
+], ids=["own and a capture", "two captures"])
+def test_a_secret_of_hex_digits_takes_one_place_whatever_the_case_of_its_letters(
+        monkeypatch, own, more):
+    # The redactor looks for a secret of sixteen hex digits or more in any case of its letters,
+    # so the same PMKID written small and large is one value, and leaves room for one more.
+    monkeypatch.setattr(redaction, "MOST_VALUES", 2)
+    others = [("secret", "hunter2-of-robin"), ("secret", "second-key-of-the-test")]
+    given, left = redaction.fitting(known_of(*own), [*more, *others])
+    assert given == [*more, others[0]]
+    assert left == ["secret"]
+    # What was given is all looked for, and the value left out would not have been.
+    assert redaction.redact("", known_of(*own, *given)).not_looked_for == {}
+    assert redaction.redact("", known_of(*own, *given, others[1])).not_looked_for == {
+        "secret": 1}
+
+
 def test_a_value_too_short_to_look_for_is_said_in_the_head_and_nothing_private_is_not(rig, ring):
     made = rig()
     made.devices.add_device(Device(port="COM7", name="COM7", serial_number="12", tags=["a"]))
