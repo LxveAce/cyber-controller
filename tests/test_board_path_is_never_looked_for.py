@@ -384,7 +384,7 @@ def test_a_crack_of_a_capture_whose_board_named_a_share_is_refused_in_words_that
     assert share_calls == []
 
 
-@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("engine", ["native", "hashcat"])
 def test_a_capture_with_an_inline_line_is_crackable_and_cracked_from_that_line(
         share_calls, wordlist, monkeypatch, engine):
     from src.core import crack_pipeline
@@ -419,6 +419,35 @@ def test_a_capture_with_an_inline_line_is_crackable_and_cracked_from_that_line(
     assert {row["key"]: row["crackable"] for row in listed} == {
         inline.key: True, "eapol:" + BSSID.lower(): False}
     assert answer.status_code == 202
-    assert handed == [({"native": "run_native", "aircrack": "run_aircrack",
-                        "hashcat": "run_hashcat"}[engine], LINE)]
+    assert handed == [({"native": "run_native", "hashcat": "run_hashcat"}[engine], LINE)]
+    assert share_calls == []
+
+
+def test_aircrack_is_refused_for_a_capture_that_has_only_its_line_before_anything_is_written(
+        share_calls, wordlist, monkeypatch, made_in):
+    """The real aircrack engine, up to the start of its tool, which is a stand-in."""
+    from src.core import crack_pipeline
+
+    store = _ingested(CaptureStore(), "inline")
+    client, socketio = _client(store)
+    said: list = []
+    socketio.emit = lambda event, data, *_args, **_kwargs: said.append((event, data))
+    tool_runs: list = []
+    monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {
+        crack_pipeline.AIRCRACK: crack_pipeline.ToolStatus(crack_pipeline.AIRCRACK,
+                                                           path="aircrack-ng-stand-in")})
+    monkeypatch.setattr(crack_pipeline, "_run_tool", lambda argv, *_args, **_kwargs: (
+        tool_runs.append(argv) or (0, "1/1 keys tested", "")))
+    started: list = []
+    socketio.start_background_task = lambda work, *args: started.append((work, args))
+
+    answer = _crack(client, store, wordlist, "aircrack")
+    made = list(made_in.iterdir())
+    for work, args in started:
+        work(*args)
+
+    assert (answer.status_code, answer.get_json()) == (400, {"error": (
+        "The aircrack engine reads a capture file, and this capture has only its hash line. "
+        "Choose the native or hashcat engine: they crack from the line.")})
+    assert (made, started, tool_runs, said) == ([], [], [], [])
     assert share_calls == []

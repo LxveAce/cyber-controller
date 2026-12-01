@@ -1921,6 +1921,12 @@ def create_app(
         if not hashline:
             return jsonify({"error": "This capture has nothing this app can crack from. If the "
                                      "board saved a file for it, that file is on the board."}), 400
+        engine = str(data.get("engine", "native")).strip().lower() or "native"
+        if engine == "aircrack":
+            # aircrack-ng reads a capture file and refuses a .hc22000 (validate_capture).
+            return jsonify({"error": "The aircrack engine reads a capture file, and this capture "
+                                     "has only its hash line. Choose the native or hashcat "
+                                     "engine: they crack from the line."}), 400
         fd, hash_file = tempfile.mkstemp(prefix="cc-crack-", suffix=crack_pipeline.HASHFILE_EXT)
         os.close(fd)
 
@@ -1953,7 +1959,6 @@ def create_app(
             _crack_run["stop"] = False
             _crack_run["key"] = key
             _crack_run["wordlist"] = wordlist
-        engine = str(data.get("engine", "native")).strip().lower() or "native"
         _audit("crack_run", user=session.get("user"), ssid=rec.ssid, bssid=rec.bssid)
 
         def _emit(line: Any) -> None:
@@ -1972,14 +1977,9 @@ def create_app(
         def _worker() -> None:
             try:
                 _emit(f"[consent affirmed] {rec.ssid or rec.bssid} · {os.path.basename(wordlist)} · engine={engine}")
-                # Dispatch on the chosen backend, mirroring the Classic Crack Lab tab. native = CC's pure-Python
-                # cracker (cooperative stop); aircrack/hashcat are external engines (killed on stop via on_proc).
-                if engine == "aircrack":
-                    tools = crack_pipeline.detect_tools()
-                    res = crack_pipeline.run_aircrack(
-                        hash_file, wordlist, _emit, tools=tools, bssid=rec.bssid,
-                        on_proc=_register_proc)
-                elif engine == "hashcat":
+                # Dispatch on the chosen backend. native = CC's pure-Python cracker (cooperative
+                # stop); hashcat is an external engine (killed on stop via on_proc).
+                if engine == "hashcat":
                     tools = crack_pipeline.detect_tools()
                     res = crack_pipeline.run_hashcat(hash_file, wordlist, _emit, tools=tools,
                                                      on_proc=_register_proc)

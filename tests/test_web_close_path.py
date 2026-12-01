@@ -202,28 +202,28 @@ def test_close_stops_a_native_crack(desktop, monkeypatch, tmp_path):
 
 def test_close_terminates_the_crack_tool_and_any_tool_started_after_the_stop(
         desktop, monkeypatch, tmp_path):
-    converter, cracker = FakeToolProcess(), FakeToolProcess()
+    first, cracker = FakeToolProcess(), FakeToolProcess()
     running, release = threading.Event(), threading.Event()
 
-    def run_aircrack(_capture, _wordlist, _on_line, tools=None, bssid="", on_proc=None):
-        on_proc(converter)
+    def run_hashcat(_hash_file, _wordlist, _on_line, tools=None, on_proc=None):
+        on_proc(first)
         running.set()
-        while not converter.terminated.is_set() and not release.is_set():
+        while not first.terminated.is_set() and not release.is_set():
             time.sleep(0.01)
         # A pipeline starts its next tool after the first one exits, here after the stop.
         on_proc(cracker)
         return crack_pipeline.CrackResult(detail="stopped")
 
     monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
-    monkeypatch.setattr(crack_pipeline, "run_aircrack", run_aircrack)
+    monkeypatch.setattr(crack_pipeline, "run_hashcat", run_hashcat)
     live = desktop()
-    start_crack(live, tmp_path, "aircrack")
+    start_crack(live, tmp_path, "hashcat")
     assert running.wait(5)
     closing = Closing(live.server)
     try:
         assert closing.finished_within(PROMPT), "close is still waiting for the crack"
         assert closing.error is None
-        assert converter.terminated.is_set()
+        assert first.terminated.is_set()
         assert cracker.terminated.is_set(), "a tool started after the stop kept running"
     finally:
         release.set()
@@ -233,7 +233,7 @@ def test_close_terminates_the_crack_tool_and_any_tool_started_after_the_stop(
 def test_close_terminates_a_real_tool_process(desktop, monkeypatch, tmp_path):
     spawned = []
 
-    def run_aircrack(_capture, _wordlist, _on_line, tools=None, bssid="", on_proc=None):
+    def run_hashcat(_hash_file, _wordlist, _on_line, tools=None, on_proc=None):
         tool = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
         spawned.append(tool)
         on_proc(tool)
@@ -241,9 +241,9 @@ def test_close_terminates_a_real_tool_process(desktop, monkeypatch, tmp_path):
         return crack_pipeline.CrackResult(detail="stopped")
 
     monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
-    monkeypatch.setattr(crack_pipeline, "run_aircrack", run_aircrack)
+    monkeypatch.setattr(crack_pipeline, "run_hashcat", run_hashcat)
     live = desktop()
-    start_crack(live, tmp_path, "aircrack")
+    start_crack(live, tmp_path, "hashcat")
     wait_until(lambda: spawned)
     closing = Closing(live.server)
     try:
@@ -285,7 +285,7 @@ def test_crack_stop_also_terminates_a_tool_started_after_it(desktop, monkeypatch
     late_tool = FakeToolProcess()
     running, stop_sent, done = threading.Event(), threading.Event(), threading.Event()
 
-    def run_aircrack(_capture, _wordlist, _on_line, tools=None, bssid="", on_proc=None):
+    def run_hashcat(_hash_file, _wordlist, _on_line, tools=None, on_proc=None):
         running.set()
         stop_sent.wait(5)
         on_proc(late_tool)
@@ -293,9 +293,9 @@ def test_crack_stop_also_terminates_a_tool_started_after_it(desktop, monkeypatch
         return crack_pipeline.CrackResult(detail="stopped")
 
     monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
-    monkeypatch.setattr(crack_pipeline, "run_aircrack", run_aircrack)
+    monkeypatch.setattr(crack_pipeline, "run_hashcat", run_hashcat)
     live = desktop()
-    start_crack(live, tmp_path, "aircrack")
+    start_crack(live, tmp_path, "hashcat")
     assert running.wait(5)
     assert live.post("/api/crack/stop", {}).get_json() == {"stopping": True}
     stop_sent.set()
@@ -906,14 +906,14 @@ def a_crack_that_cannot_be_stopped(monkeypatch):
     time of its own. Gives the event set once it runs, and the one that lets it go."""
     running, release = threading.Event(), threading.Event()
 
-    def run_aircrack(_capture, _wordlist, _on_line, tools=None, bssid="", on_proc=None):
+    def run_hashcat(_hash_file, _wordlist, _on_line, tools=None, on_proc=None):
         on_proc(StuckToolProcess())
         running.set()
         release.wait()
         return crack_pipeline.CrackResult(detail="stopped")
 
     monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
-    monkeypatch.setattr(crack_pipeline, "run_aircrack", run_aircrack)
+    monkeypatch.setattr(crack_pipeline, "run_hashcat", run_hashcat)
     return running, release
 
 
@@ -956,7 +956,7 @@ def test_a_crack_tool_that_cannot_be_terminated_does_not_stop_the_other_stops(
             told.append(said), real(self))[1])
     cancel_all = live.engine.cancel_all
     monkeypatch.setattr(live.engine, "cancel_all", lambda: (told.append("boards"), cancel_all()))
-    start_crack(live, tmp_path, "aircrack")
+    start_crack(live, tmp_path, "hashcat")
     assert running.wait(HANG)
     try:
         with pytest.raises(ExceptionGroup) as failure:
@@ -977,7 +977,7 @@ def test_the_bounded_wait_for_work_still_runs_when_a_stop_fails(desktop, monkeyp
     monkeypatch.setattr(WorkTracker, "close", lambda self, *args: (
         waits.append(args), tracker_close(self, *args))[1])
     live = desktop()
-    start_crack(live, tmp_path, "aircrack")
+    start_crack(live, tmp_path, "hashcat")
     assert running.wait(HANG)
     closing = Closing(live.server)
     try:
