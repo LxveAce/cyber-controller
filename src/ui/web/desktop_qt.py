@@ -242,6 +242,7 @@ def launch_desktop_qt(
         # UI so flash-by-path / wordlist / OS-image / capture selection use a QFileDialog (true absolute
         # path) instead of the browser <input type=file> (fakepath + multi-GB upload). Loopback-desktop
         # only; on the web build window.ccbridge is undefined and reform.js falls back to manual input.
+        from src.ui.qt.plain_text import escaped
         from src.ui.web.native_bridge import open_picker_spec
 
         class _NativeBridge(QObject):
@@ -265,8 +266,13 @@ def launch_desktop_qt(
             def notify(self, title: str, body: str) -> None:
                 """Raise a native tray notification (#19) for a finished op — flash done, key recovered,
                 macro finished. Called from reform.js on the relevant socket events. No-ops without a
-                tray. reform.js never sends the recovered PASSWORD here, only the network name."""
+                tray. reform.js never sends the recovered PASSWORD here, only the network name.
+
+                Off Windows and macOS the tray hands the body to the desktop's notification
+                service, which may read it as markup, so a network's name is escaped there."""
                 if _tray is not None:
+                    if sys.platform not in ("win32", "darwin"):
+                        body = escaped(body)
                     _tray.showMessage(title or "Cyber Controller", body or "",
                                       QSystemTrayIcon.Information, 5000)
 
