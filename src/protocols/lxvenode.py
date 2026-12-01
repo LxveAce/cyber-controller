@@ -160,8 +160,8 @@ class LxveNodeProtocol(BaseProtocol):
 
     def __init__(self) -> None:
         # The DEMUX target parser. Lazily defaulted to the generic passthrough so a node with an unknown /
-        # unset relayed firmware still surfaces the target's console as `info` (never dropped). Set by CC
-        # from the firmware a person chose via set_target_protocol().
+        # unset relayed firmware still surfaces the target's console as `info` (never dropped).
+        # Set by CC from the firmware a person chose via set_target_protocol().
         self._target_proto: BaseProtocol | None = None
         self._target_name: str = ""
 
@@ -182,9 +182,9 @@ class LxveNodeProtocol(BaseProtocol):
 
     def set_target_protocol(self, proto) -> None:
         """Point the demux at the relayed target's firmware. Accepts an internal name (``"marauder"``) or a
-        ready parser instance (anything with ``parse_line``). Called by CC with the relayed firmware the
-        operator picked, never from a line. Idempotent: setting the same name again is a no-op (keeps the
-        existing parser instance + its per-connection scan ordinals)."""
+        ready parser instance (anything with ``parse_line``). Called by CC with the relayed firmware
+        the operator picked, never from a line. Idempotent: setting the same name again is a no-op
+        (keeps the existing parser instance + its per-connection scan ordinals)."""
         if isinstance(proto, str):
             name = proto.strip().lower()
             if not name or name == self._target_name:
