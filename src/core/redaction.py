@@ -396,6 +396,12 @@ def fitting(known: Known, more: list[tuple[str, str]]) -> tuple[list[tuple[str, 
     return given, left
 
 
+def names_a_secret(name: str) -> bool:
+    """Whether *name*, the key a value is given under, says the value is a secret, as the
+    redactor reads a secret's name before ``=`` in a text."""
+    return next(_secret_words(f"{name}=-"), None) is not None
+
+
 def _by_value(values: dict[str, str], least: int, *, folded: bool) -> Rule:
     """A rule that takes out each of *values*, the longest first. Folded values are names: they
     are matched with case ignored, and not inside a longer word.
