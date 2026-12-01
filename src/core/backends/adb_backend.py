@@ -15,6 +15,8 @@ A deactivated SIM must be inserted for the device to boot its radio stack. Check
 ``adb forward tcp:8080 tcp:8080``.
 """
 
+import functools
+import inspect
 import json
 import ipaddress
 import os
@@ -39,6 +41,30 @@ from src.core import downloads, flash_core, kept_files, releases, tool_process
 Line = Callable[[str], None]
 
 _UA = {"User-Agent": "universal-flasher"}
+
+# Two installers could push to the same hotspot and restart it at once. We can't distinguish
+# hotspots before login, so the lock covers the whole process.
+_INSTALL_HOLD = threading.Lock()
+
+
+def _one_install_at_a_time(install):
+    """Run *install* only where no other install of RayHunter runs. A second one is refused at
+    once, with words, and returns 1; the hold is let go on every way out of the first."""
+    signature = inspect.signature(install)
+
+    @functools.wraps(install)
+    def guarded(*args, **kwargs):
+        if not _INSTALL_HOLD.acquire(blocking=False):
+            signature.bind(*args, **kwargs).arguments["on_line"](
+                "[error] An install of RayHunter is already under way. Try again when it has "
+                "ended.")
+            return 1
+        try:
+            return install(*args, **kwargs)
+        finally:
+            _INSTALL_HOLD.release()
+
+    return guarded
 
 _ALLOWED_HOSTS = frozenset((
     "api.github.com",
@@ -394,9 +420,9 @@ def _kept_archive(asset: Dict, tag: str, sha256: str, on_line: Line) -> Iterator
     most, and held to the digest the release lists for it and to *sha256*: one that does not
     match either is ``downloads.Refused``, and nothing of it is kept. From before it is asked
     for until this ends it is held as a flash holds the file it uses, so that a delete of it
-    is refused (``flash_core.delete_download``). Where another install holds it, this one is
-    refused at once with a ``RuntimeError`` that says so: a download that trickles keeps its
-    hold for as long as it lasts."""
+    is refused (``flash_core.delete_download``). Where it is held already, this one is refused at
+    once with a ``RuntimeError`` that says so: a download that trickles keeps its hold for as
+    long as it lasts."""
     name = flash_core._safe_cache_name(asset["name"])
     url = asset.get("browser_download_url")
     path = os.path.join(downloads.folder(), name)
@@ -546,6 +572,7 @@ def _unverified(exc: Exception, on_line: Line) -> int:
     return 1
 
 
+@_one_install_at_a_time
 def install_rayhunter(on_line: Line, serial: Optional[str] = None,
                       admin_password: Optional[str] = None,
                       admin_ip: str = "192.168.1.1",
@@ -1109,6 +1136,7 @@ def _default_installer_runner(argv: List[str], on_line: Line) -> int:
     return 1 if code is tool_process.NOT_STARTED else code
 
 
+@_one_install_at_a_time
 def install_orbic_network(admin_password: str, on_line: Line, *, admin_ip: str = "192.168.1.1",
                           admin_username: str = "admin", reset_config: bool = False,
                           allow_provision: bool = True,
