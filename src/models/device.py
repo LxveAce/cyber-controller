@@ -122,9 +122,9 @@ class Device:
     #: in answer to the app's own stop: the app sees no stop while it is not connected, and a
     #: board that started again says nothing of what it ran. Not written out.
     running_when_ended: tuple[str, ...] = ()
-    #: Whether running_when_ended holds what was kept while the board's port was gone, and the
+    #: Whether what running_when_ended holds was kept while the board's port was gone, and the
     #: board on the port now may be another one: the app could not tell it by its USB identity.
-    #: Not written out.
+    #: Read only while running_when_ended holds something. Not written out.
     may_be_another: bool = False
     #: Why the board's last answer in this connection was not taken: "" (it was, or none came),
     #: "printing" (the board printed within the quiet time before it was asked) or "air" (it
@@ -267,7 +267,7 @@ class Device:
         whether it said armed then. *same* is whether this is known to be that board."""
         self.running_when_ended = gone.running_when_ended
         self.armed_when_ended = gone.armed_when_ended
-        self.may_be_another = bool(self.running_when_ended) and (gone.may_be_another or not same)
+        self.may_be_another = gone.may_be_another or not same
 
     def _forget_gate(self) -> None:
         self.arm_state = self.not_taken = ""
