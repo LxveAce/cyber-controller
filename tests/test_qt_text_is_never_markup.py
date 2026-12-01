@@ -405,6 +405,69 @@ def test_the_files_a_launch_reaches_have_no_entry():
     assert launched_entries() == []
 
 
+# The Qt tabs. No launch builds their window, and their raw calls are listed as a debt.
+
+MAIN_WINDOW = "src/ui/qt/main_window.py"
+
+
+def doors(sources: dict[str, str]) -> list[str]:
+    """Each place in *sources* that opens the window of the Qt tabs: a call of ``launch_qt``,
+    a window built outside it, or the module of that window imported or named elsewhere."""
+    found = []
+    for rel, text in sorted(sources.items()):
+        walk = _Doors(rel)
+        walk.visit(ast.parse(text))
+        found += walk.found
+    return found
+
+
+class _Doors(ast.NodeVisitor):
+    def __init__(self, rel: str):
+        self.rel, self.found, self.inside = rel, [], []
+
+    def visit_FunctionDef(self, node):
+        self.inside.append(node.name)
+        self.generic_visit(node)
+        self.inside.pop()
+
+    def visit_Call(self, node):
+        name = _name(node.func)
+        built_by_launch = self.rel == MAIN_WINDOW and "launch_qt" in self.inside
+        if name == "launch_qt" or (name == "CyberControllerWindow" and not built_by_launch):
+            self.found.append(f"{self.rel}:{node.lineno} {ast.unparse(node.func)}()")
+        self.generic_visit(node)
+
+    def visit_ImportFrom(self, node):
+        names = [f"{node.module}.{alias.name}" for alias in node.names]
+        self._module(node, [node.module or "", *names])
+
+    def visit_Import(self, node):
+        self._module(node, [alias.name for alias in node.names])
+
+    def visit_Constant(self, node):
+        if isinstance(node.value, str):
+            self._module(node, [node.value])
+
+    def _module(self, node, names):
+        if self.rel != MAIN_WINDOW and "src.ui.qt.main_window" in names:
+            self.found.append(f"{self.rel}:{node.lineno} src.ui.qt.main_window")
+
+
+def doors_left_open(known, sources: dict[str, str]) -> list[str]:
+    """The doors to the Qt tabs while *known* still lets a value through that the app did not
+    write. With no such entry left, nothing."""
+    return doors(sources) if any(entry[3] != APP_OWN for entry in known) else []
+
+
+def test_no_launch_reaches_the_qt_tabs_while_the_list_holds_a_debt():
+    opened = doors_left_open(KNOWN, _sources())
+
+    assert opened == [], (
+        "A launch now reaches the Qt tabs, which still show text from outside as markup. "
+        "Mend the calls tests/qt_text_known_values.py lists as 'not yet' first:\n"
+        + "\n".join(opened))
+
+
 # The guard itself, on made-up modules.
 
 TAB = "src/ui/qt/some_tab.py"
@@ -512,3 +575,23 @@ def test_an_entry_in_a_file_a_launch_reaches_is_named():
     entry = ("src/app.py", "_message_box", "text", KINDS["ERROR"])
 
     assert launched_entries([entry]) == [entry]
+
+
+@pytest.mark.parametrize("source", [
+    "from src.ui.qt.main_window import launch_qt\nlaunch_qt(None)\n",
+    "from src.ui.qt import main_window\n",
+    "import importlib\nimportlib.import_module('src.ui.qt.main_window')\n",
+    "def f(m):\n    return m.CyberControllerWindow(None)\n",
+])
+def test_a_door_to_the_qt_tabs_is_found_while_the_list_holds_a_debt(source):
+    debt = [(TAB, "T.f", "name", KINDS["AIR"])]
+
+    assert doors_left_open(debt, {"src/ui/somewhere.py": source})
+    assert doors_left_open([(TAB, "T.f", "name", APP_OWN)], {"src/ui/somewhere.py": source}) == []
+
+
+def test_the_window_built_by_launch_qt_itself_is_no_door():
+    source = "def launch_qt(a):\n    return CyberControllerWindow(a)\n"
+
+    assert doors({MAIN_WINDOW: source}) == []
+    assert doors({"src/ui/other.py": source}) == ["src/ui/other.py:2 CyberControllerWindow()"]
