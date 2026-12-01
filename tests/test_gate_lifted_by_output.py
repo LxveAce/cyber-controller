@@ -17,6 +17,7 @@ pytest.importorskip("flask")
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.deadman_auth import LIFTED_UNTYPED, UNLOCKED, GateWatch
 from src.core.device_manager import Origin, PortGated, SendRefused, Stop
+from src.models.device import Device
 from tests.ports import identified
 from tests.support.sim_gate import CONFIRM, PROMPT, wrong_line
 from tests.test_web_arm import (  # noqa: F401
@@ -27,7 +28,7 @@ from tests.test_web_arm import (  # noqa: F401
     waits,
     ws,
 )
-from tests.test_web_send_gate import rig, settings  # noqa: F401
+from tests.test_web_send_gate import FakeSerial, rig, settings  # noqa: F401
 
 # Marauder's row for a beacon it has not seen, with its two bytes of beacon interval, as the
 # reader cuts it at the line end of Serial.println() (WiFiScan.cpp:7582-7678, v1.20.0).
@@ -61,8 +62,10 @@ def test_ordinary_output_after_the_prompt_with_nothing_typed_lifts_the_gate_and_
 
 
 @pytest.mark.parametrize("line", [
-    LOCKED, wrong_line(1), STATUS, LINK, "LXVENODE/1 link tier=lora", "  ", "",
-], ids=["locked", "wrong", "status", "node frame", "node frame, long name", "spaces", "empty"])
+    LOCKED, wrong_line(1), STATUS, LINK, "LXVENODE/1 link tier=lora", "  " + LINK, LINK.lower(),
+    "  ", "",
+], ids=["locked", "wrong", "status", "node frame", "node frame, long name",
+        "node frame after spaces", "node frame in small letters", "spaces", "empty"])
 def test_the_gate_s_own_lines_a_node_s_frame_and_blank_lines_keep_it(line):
     watch = at_prompt()
 
@@ -140,6 +143,15 @@ ON_ITS_OWN = ("COM7 printed ordinary output after its Dead Man's Switch prompt, 
               "this connection. Nothing was sent.")
 
 
+def test_ordinary_output_with_no_gate_shown_changes_nothing():
+    watch = GateWatch("COM7")
+
+    watch.feed(ROW)
+
+    assert (watch.gated, watch.notice, watch.lifted_untyped, watch.gatings) == (
+        False, "", False, 0)
+
+
 def test_the_watch_says_whether_its_last_lift_came_with_nothing_typed():
     assert GateWatch("COM7").lifted_untyped is False
     untyped = at_prompt()
@@ -181,6 +193,18 @@ def test_the_app_s_own_line_goes_nowhere_and_a_person_s_line_and_a_stop_go(rig):
     rig.dm.send_text("COM7", "stopscan", origin=Origin.AUTOMATIC, stop=Stop())
     rig.dm.send_text("COM7", "scanap", origin=Origin.PERSON)
     assert conn.wire == ["stopscan\n", "scanap\n"]
+
+
+def test_a_link_with_no_port_of_its_own_still_takes_the_app_s_line(rig):  # noqa: F811
+    # A connection handed in that rides no serial port the app opened has no gate watch.
+    link = FakeSerial("LINK1")
+    link.authenticated_at = 1.0
+    rig.dm.attach_connection(Device(port="LINK1", firmware="marauder"), link)
+    link.connect()
+
+    rig.dm.send_text("LINK1", "scanap", origin=Origin.AUTOMATIC)
+
+    assert link.wire == ["scanap\n"]
 
 
 def test_the_probe_on_connect_is_refused_after_such_a_lift(rig, settings):  # noqa: F811

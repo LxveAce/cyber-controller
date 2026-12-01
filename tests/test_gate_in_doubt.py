@@ -24,6 +24,7 @@ from tests.test_broadcast import _Bus, bench  # noqa: F401
 from tests.test_gate_lifted_by_output import ROW
 from tests.test_web_arm import (  # noqa: F401
     CODE,
+    KEYBOARD_UP,
     PORTAL_UP,
     _creds,
     safety_settings,
@@ -65,6 +66,10 @@ def test_a_gate_read_while_the_air_rule_names_nothing_is_sure():
     watch.feed(PROMPT)
 
     assert (watch.gated, watch.sure, watch.doubt) == (True, True, ())
+
+
+def test_a_new_watch_is_sure_of_nothing_it_has_not_seen():
+    assert (GateWatch("COM7").sure, GateWatch("COM7").doubt) == (True, ())
 
 
 def test_with_no_air_rule_ready_the_watch_takes_nothing_known_and_is_sure():
@@ -110,6 +115,29 @@ def test_a_board_seen_running_its_portal_shows_a_prompt_in_doubt(ws):  # noqa: F
 
     assert (ws.dm.gate("COM7").sure, ws.dm.gate("COM7").doubt) == (False, (PORTAL,))
     assert (ws.dm.gate("COM8").sure, ws.dm.gate("COM8").doubt) == (True, ())
+
+
+def test_an_attack_that_prints_nothing_from_the_air_leaves_the_gate_sure(ws):  # noqa: F811
+    # The BLE keyboard prints no name it hears (lxveos.py, PRINTS_FROM_AIR).
+    board = ws.lxveos()
+    ws.start()
+    board.emit(KEYBOARD_UP)
+
+    board.emit(PROMPT)
+
+    assert ws.dm.get_device("COM7").seen_running == ("the BLE keyboard",)
+    assert (ws.dm.gate("COM7").sure, ws.dm.gate("COM7").doubt) == (True, ())
+
+
+def test_a_line_read_after_the_board_was_removed_finds_nothing_known(ws):  # noqa: F811
+    board = ws.lxveos()
+    board.emit(PORTAL_UP)
+    watch = ws.dm._wires["COM7"].watch
+    ws.dm.remove_device("COM7")
+
+    watch.feed(PROMPT)
+
+    assert (watch.gated, watch.sure) == (True, True)
 
 
 def test_the_watch_does_not_wait_for_the_registry_to_ask_the_air_rule(ws):  # noqa: F811
@@ -261,6 +289,25 @@ REFUSED_IN_DOUBT = (
     "more.")
 REFUSED_AT_GATE = ("COM7 is waiting at its Dead Man's Switch prompt. Nothing was sent. Unlock "
                    "the board first.")
+
+
+def test_a_refusal_names_each_thing_the_board_was_running():
+    refused = PortGated("COM7", doubt=(PORTAL, "the karma access point"))
+
+    assert str(refused).startswith(
+        "COM7 printed the Dead Man's Switch prompt while it was running the evil portal and the "
+        "karma access point, which prints what other devices send.")
+
+
+@pytest.mark.parametrize("written, counted", [
+    (0, "that line counted as one wrong password."),
+    (1, "that line counted as one wrong password."),
+    (2, "each of those 2 lines counted as one wrong password."),
+    (3, "each of those 3 lines counted as one wrong password."),
+])
+def test_a_stop_s_account_counts_each_line_it_wrote(written, counted):
+    assert Stop((PORTAL,)).words("COM7", written) == went_in_doubt("COM7", PORTAL, counted)
+    assert Stop().words("COM7", written) == ""
 
 
 def test_a_typed_stop_to_a_gate_in_doubt_is_refused_in_words_that_say_the_doubt(ws):  # noqa: F811
