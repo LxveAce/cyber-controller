@@ -3,6 +3,7 @@ with a field this version does not know. Opening the log takes off only what a c
 middle of a write leaves: a last line with no line end, or one that is not JSON."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -690,5 +691,75 @@ def test_nul_bytes_taken_off_after_a_record_are_said_by_their_count(path, caplog
 
     assert said(caplog) == [
         f"{len(NULS)} NUL bytes after the last record of audit-trail.jsonl were taken off"]
+    assert path.read_bytes().startswith(whole)
+    assert AuditTrail(path).verify_integrity() == (True, -1)
+
+
+# -- no mend without the lock that other processes share ----------------------------------------
+
+@contextlib.contextmanager
+def not_taken(lock_path):
+    """The lock that other processes share, when it cannot be taken: the body runs without it."""
+    yield False
+
+
+def a_record_line(action: str) -> bytes:
+    entry = audit_trail.AuditEntry("2026-01-01T00:00:00+00:00", action, {}, GENESIS)
+    return json.dumps(audit_trail.asdict(entry), separators=(",", ":")).encode() + b"\n"
+
+
+NOT_MENDED = ("A torn last line of audit-trail.jsonl was not mended: the file is in use, and "
+              "the lock other processes share could not be taken. The line is kept.")
+
+
+def test_without_the_lock_the_torn_line_stays_and_no_record_appended_meanwhile_is_lost(
+        path, monkeypatch):
+    whole = records(path)
+    append(path, CUT)
+    other, appended = a_record_line("from_the_other"), []
+    real = audit_trail._atomic_write_bytes
+
+    def meanwhile(target, data):    # another process appends between a read and a replace
+        if Path(target) == path:
+            append(path, other)
+            appended.append(other)
+        real(target, data)
+
+    monkeypatch.setattr(audit_trail, "advisory_lock", not_taken)
+    monkeypatch.setattr(audit_trail, "_atomic_write_bytes", meanwhile)
+
+    AuditTrail(path).record("app_start")
+
+    data = path.read_bytes()
+    assert all(line in data for line in appended), "a record another process appended is lost"
+    assert data.startswith(whole + CUT + b"\n"), "the file was rewritten without the lock"
+    written = json.loads(data.splitlines()[-1])
+    assert (written["action"], written["prev_hash"]) == ("app_start", GENESIS)
+    assert AuditTrail(path).verify_integrity() == (False, 3)
+
+
+def test_without_the_lock_the_torn_line_left_is_said_once(path, monkeypatch, caplog):
+    records(path)
+    append(path, CUT)
+    monkeypatch.setattr(audit_trail, "advisory_lock", not_taken)
+
+    with caplog.at_level("WARNING", logger="src.security.audit_trail"):
+        trail = AuditTrail(path)
+        trail.record("app_start")
+        trail.record("flash")
+
+    assert said(caplog).count(NOT_MENDED) == 1
+    assert not [line for line in said(caplog) if "taken off" in line]
+    assert [entry.action for entry in trail.entries][-2:] == ["app_start", "flash"]
+
+
+def test_without_the_lock_a_record_that_lost_only_its_line_end_is_kept_and_continued(
+        path, monkeypatch):
+    whole = records(path)
+    path.write_bytes(whole[:-1])
+    monkeypatch.setattr(audit_trail, "advisory_lock", not_taken)
+
+    AuditTrail(path).record("app_start")
+
     assert path.read_bytes().startswith(whole)
     assert AuditTrail(path).verify_integrity() == (True, -1)

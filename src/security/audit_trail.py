@@ -509,23 +509,25 @@ class AuditTrail:
         return advisory_lock(self._persist_path.with_name(self._persist_path.name + ".lock"))
 
     def _init_persistence(self) -> None:
-        """Make the file if it is not there, owner-only, and mend a torn last line. The file is
-        not read: a long trail must not make the start slow."""
+        """Make the file if it is not there, owner-only, and mend a torn last line under the
+        lock that other processes share. Without that lock the file is left as it is, for the
+        first record to look at (:meth:`_end_the_last_line`). The file is not read: a long trail
+        must not make the start slow."""
         path = self._persist_path
         assert path is not None
         try:
             from src.security.win_acl import restrict_to_current_user, secure_dir
 
             secure_dir(path.parent)
-            with self._lock, self._locked():
+            with self._lock, self._locked() as held:
                 since = self._since_path()
                 if not since.exists():
                     path.parent.mkdir(parents=True, exist_ok=True)
                     since.write_text(self._now(), encoding="utf-8")
-                if path.exists():
-                    self._mend_torn_tail(path)
-                else:
+                if not path.exists():
                     path.touch()
+                elif held:
+                    self._mend_torn_tail(path)
             self._harden_perms(path)        # POSIX 0600 (also fixes a legacy 0644 file)
             restrict_to_current_user(path)  # Windows owner-only NTFS ACL
         except Exception:
@@ -571,6 +573,30 @@ class AuditTrail:
                         len(data) - len(mended))
         _atomic_write_bytes(path, mended)
         self._harden_perms(path)  # re-assert 0600 after rewriting the chain
+
+    def _end_the_last_line(self, held: bool) -> None:
+        """Before a record is appended: when the last line of the current file has no line end,
+        because a process died in the middle of its append, mend it, so that no record is joined
+        to it. Only under the lock that other processes share (*held*): between the mend's read
+        and its replace, a record another process appended would be lost. Without it the file is
+        not rewritten. The torn line stays, the app's log says so, and a line end is appended
+        after it, so that the record begins a line of its own and the chain anew
+        (:meth:`_head`)."""
+        path = self._persist_path
+        assert path is not None
+        if not (path.exists() and path.stat().st_size):
+            return
+        with open(path, "rb") as fh:
+            fh.seek(-1, os.SEEK_END)
+            if fh.read(1) == b"\n":
+                return
+        if held:
+            self._mend_torn_tail(path)
+            return
+        log.warning("A torn last line of %s was not mended: the file is in use, and the lock "
+                    "other processes share could not be taken. The line is kept.", path.name)
+        with open(path, "ab") as fh:
+            fh.write(b"\n")
 
     def _head(self) -> tuple[str, bool]:
         """The hash the next record continues from: the last record's, in this file or in the
@@ -813,15 +839,9 @@ class AuditTrail:
             if self._persist_path is None:
                 return self._put(action, details)
             try:
-                with self._locked():
+                with self._locked() as held:
                     try:
-                        path = self._persist_path
-                        if path.exists() and path.stat().st_size:
-                            with open(path, "rb") as fh:
-                                fh.seek(-1, os.SEEK_END)
-                                torn = fh.read(1) != b"\n"
-                            if torn:    # another process died in the middle of its append
-                                self._mend_torn_tail(path)
+                        self._end_the_last_line(held)
                         return self._put(action, details)
                     except OSError as refused:
                         # Each call before the refused one left the files as they were, or
