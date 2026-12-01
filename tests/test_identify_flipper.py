@@ -754,6 +754,86 @@ def test_a_probe_that_no_longer_counts_leaves_the_line_to_the_newer_one(monkeypa
     assert port.dtr is True and port.events.count(("dtr", True)) == 1
 
 
+class Ending(Board):
+    """A Flipper's port, stood in for as a whole connection. It notes the line end each line
+    went with, runs a line only on CR, and answers the words in ``answering`` at once. Each line
+    end set on it is handed to ``on_end``."""
+
+    def __init__(self, port, baud=115200, line_ending="\n", dtr=False):
+        self.went: list[tuple[str, str]] = []
+        self.answering: set[str] = set()
+        self.on_end = lambda value: None
+        super().__init__(port, baud, line_ending)
+        self.dtr = dtr
+
+    @property
+    def line_ending(self) -> str:
+        return self._end
+
+    @line_ending.setter
+    def line_ending(self, value: str) -> None:
+        self._end = value
+        self.on_end(value)
+
+    def write(self, text):
+        self.went.append((text, self._end))
+        super().write(text)
+        if self._end == "\r" and text in self.answering:
+            self.emit(FROM_1_3.format(text))
+
+
+def test_an_older_probes_end_leaves_the_line_end_to_the_newer_one(monkeypatch):
+    built = []
+
+    def build(port, baud=115200, line_ending="\n", dtr=False):
+        built.append(Ending(port, baud, line_ending, dtr))
+        return built[-1]
+
+    monkeypatch.setattr(dm_module, "SerialConnection", build)
+    words = iter([WORD, WORD_B])
+    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: next(words))
+    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    dm.open_connection("COM7")
+    port = built[0]
+    port.answering.add(WORD_B)
+    asking = threading.current_thread()
+    end_set, first_done = threading.Event(), threading.Event()
+    second = {}
+
+    def ask_again():
+        second["result"] = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    newer = threading.Thread(target=ask_again, daemon=True)
+
+    def on_end(value):
+        # The second probe has set the Flipper's line end and not yet written its word.
+        if threading.current_thread() is newer and value == "\r":
+            end_set.set()
+            first_done.wait(60)
+
+    port.on_end = on_end
+    sleep, pauses = handshake.time.sleep, []
+
+    def pause(seconds):
+        if threading.current_thread() is not asking:
+            return sleep(seconds)
+        assert not pauses, "the first probe waited on after its answer came"
+        pauses.append(seconds)
+        newer.start()
+        assert end_set.wait(60)
+        port.emit(FROM_1_3.format(WORD))  # the first probe's answer comes now
+
+    monkeypatch.setattr(handshake.time, "sleep", pause)
+    try:
+        first = dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0)
+    finally:
+        first_done.set()
+        newer.join(60)
+    assert first.stale
+    assert port.went == [(WORD, "\r"), (WORD_B, "\r")]
+    assert second["result"].identified and port.dtr is True
+
+
 def test_a_link_the_app_did_not_open_is_asked_as_before_when_marked_a_flipper():
     # Such a link, a node behind a gateway, has no DTR line of its own to raise.
     board = Board(answers={"help": []})

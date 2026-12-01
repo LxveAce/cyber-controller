@@ -417,8 +417,8 @@ class DeviceManager:
         """Set the DTR line and the line end of *port*'s serial connection to what its device
         wants now (see :func:`_dtr_for`), under the connection's line lock alone. No write and no
         run holds that lock, so this waits for none of them. While a probe asks a Flipper the
-        line is that probe's, and its end sets it. Nothing when the port has no serial
-        connection open."""
+        line and the line end are that probe's, and its end sets them. Nothing when the port has
+        no serial connection open."""
         from src.protocols import line_ending_for
 
         with self._lock:
@@ -430,7 +430,7 @@ class DeviceManager:
             # Read once the lock is held, so the last of two settings wins.
             if wire.asker is None:
                 wire.conn.set_dtr(_dtr_for(dev, wire))
-            wire.conn.line_ending = line_ending_for(dev.firmware)
+                wire.conn.line_ending = line_ending_for(dev.firmware)
 
     def set_detected_chip(self, port: str, chip: str) -> Device:
         """Cache the real esptool-read chip id ('esp32', 'esp32s3', ...) for *port*, registering a minimal
