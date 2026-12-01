@@ -1043,3 +1043,18 @@ def test_a_report_made_while_a_line_fills_the_apps_log_file_is_whole_and_the_lin
     assert len(newest) == 1 and newest[0].endswith(lines[8])
     assert (handler.not_written, handler.full) == (0, False)
     assert free_to_another_thread(handler)
+
+
+def test_the_network_a_key_was_recovered_for_is_handed_over_as_a_network_name(rig):
+    # A crack can recover a key for a network of another name than its capture's, and the
+    # capture list keeps that name with the key.
+    made = rig()
+    made.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:03", ssid="CafeWifi"))
+    [capture] = made.captures.all()
+    made.captures.mark_cracked(capture.key, "made-up-key-of-the-test", ssid="Upstairs Lab")
+
+    _facts, known, not_listed = made.gather()
+
+    assert not_listed == ()
+    assert sorted(known.network_names) == ["CafeWifi", "Upstairs Lab"]
+    assert "made-up-key-of-the-test" in known.secrets

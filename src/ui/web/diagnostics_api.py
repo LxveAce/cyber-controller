@@ -158,7 +158,9 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     named_user = credentials.source == "saved" or environ.get("CC_WEB_USER")
     known = redaction.Known(
         secrets=_looked_for(tokens, redaction.SECRET_LEAST),
-        network_names=_looked_for((one.ssid for one in seen), redaction.NAME_LEAST),
+        network_names=_looked_for((*(one.ssid for one in seen),
+                                   *(one.cracked_ssid for one in captured)),
+                                  redaction.NAME_LEAST),
         device_names=_looked_for((device.name for device in found or () if _named(device)),
                                  redaction.NAME_LEAST),
         user_names=_looked_for([credentials.username] if named_user else [],
