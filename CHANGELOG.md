@@ -374,7 +374,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The build picker no longer says a build of HackRF, a DFU board, a cc2538, a Flipper or a Meshtastic UF2 board is kept on this computer. A flash of those still needs GitHub. Only the builds that esptool writes are flashed from a kept copy.
 - The end of a GitHub limit is read by GitHub's own clock. On a computer whose clock was behind, the app waited up to an hour and named the end of that hour, and on one ahead it asked again each minute while GitHub still refused. Where GitHub's answer does not say when it was sent, the app says it asks again in a minute instead of naming a time.
 - `DELETE /api/downloads/<name>` with the name in other letters is refused with 409 while a flash uses the file, on a volume that ignores case as macOS's own does. Before, it removed the file under the flash.
-- Identify no longer takes another board for a Bruce board because a network near it has Bruce in its name. A board is Bruce only when a line it prints begins with "Bruce v", as the answers to `help` and `info` do, or is a whole `[CLI] Result: TRUE` or `FALSE` line. A word inside a line proves nothing.
+- Identify no longer takes another board for a Bruce board because a word inside one of its lines, such as a network's name in a scan's row, holds Bruce. A board is read as Bruce from a line that begins with Bruce's own words.
 
 ## [2.0.1] — 2026-09-04
 
