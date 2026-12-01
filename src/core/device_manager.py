@@ -721,6 +721,7 @@ class DeviceManager:
                         wire.proven_at = None
                         wire.epoch += 1
                         wire.changed_at = time.monotonic()
+                        wire.watch.link_changed()
                 with self._lock:
                     d = self._devices.get(_port)
                     if d is not None and self._connections.get(_port) is _conn:

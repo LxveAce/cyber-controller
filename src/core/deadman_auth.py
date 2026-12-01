@@ -302,6 +302,13 @@ class GateWatch:
         self.erase_asked, self._said, self.doubt = False, "", ()
         self.lifted_at = time.monotonic()
 
+    def link_changed(self) -> None:
+        """The serial link dropped or came back. What the air rule named belongs to the link
+        before: a board that restarted may be at its real gate now. A gate up stays, with
+        nothing known."""
+        with self._changed:
+            self.doubt = ()
+
     def forget(self) -> None:
         """Forget an unlock the board never answered. For a closed connection."""
         with self._changed:

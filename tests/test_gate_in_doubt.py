@@ -19,6 +19,7 @@ pytest.importorskip("flask")
 from src.core.broadcast import AT_GATE, BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import GateWatch
 from src.core.device_manager import Origin, PortGated, Stop
+from src.core.serial_handler import ConnectionState
 from tests.support.sim_gate import CONFIRM, PROMPT, wrong_line
 from tests.test_broadcast import _Bus, bench  # noqa: F401
 from tests.test_gate_lifted_by_output import ROW
@@ -507,6 +508,43 @@ def test_no_request_says_a_board_is_not_at_its_gate_and_its_body_offers_nothing(
     assert answer.status_code == 404
     assert ws.dm.gate("COM7") is not None and board.wire == []
     assert stop_all(ws)["results"][0]["status"] == "held"
+
+
+def comes_back(board) -> None:
+    """The serial link of *board* drops and comes back on the same connection, with no line
+    read: a board on its chip's own USB that restarted prints its prompt before the port is
+    open again (GateInput_serial.cpp:128-131)."""
+    board.lose()
+    board.is_connected = True
+    board._now(ConnectionState.CONNECTED)
+
+
+def test_a_gate_in_doubt_whose_link_dropped_and_came_back_is_a_gate_with_nothing_known(
+        ws):  # noqa: F811
+    # A board that restarted is the one case where a prompt read before may now be real.
+    board = portal_then_prompt(ws, silent=True)
+    ws.start()
+
+    comes_back(board)
+    gate = ws.client.get("/api/safety-state").get_json()["gates"][0]
+    typed_in = typed(ws, "evilportal stop").get_json()
+    plan = ws.hub.broadcast.plan(BroadcastVerb.STOP_ALL)
+
+    assert (gate["port"], gate["sure"], gate["why"]) == ("COM7", True, "")
+    assert typed_in["error"] == REFUSED_AT_GATE
+    assert plan.skipped == [("COM7", "lxveos", AT_GATE)] and not plan.concrete
+    assert board.wire == []
+
+
+def test_a_gate_whose_link_came_back_is_asked_again_when_it_shows_again(ws):  # noqa: F811
+    board = portal_then_prompt(ws, silent=True)
+    ws.start()
+    comes_back(board)
+    board.emit(PORTAL_UP)
+
+    board.emit(PROMPT)
+
+    assert ws.dm.gate("COM7").doubt == (PORTAL,)
 
 
 def test_a_broadcast_refused_at_a_gate_carries_each_gate_s_body(ws):  # noqa: F811
