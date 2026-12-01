@@ -751,6 +751,23 @@ exit 0
 """
 
 
+def _push_text(text: str, remote: str, suffix: str, on_line: Line,
+               serial: Optional[str]) -> int:
+    """Push *text* to *remote* from a file of its own in temp, with unix line ends. Another
+    install, to another device, has files of its own. The file is removed when the push ends,
+    and when it fails."""
+    handle, local = tempfile.mkstemp(prefix="cc-rayhunter-", suffix=suffix)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        return adb_push(local, remote, on_line, serial=serial)
+    finally:
+        try:
+            os.unlink(local)
+        except OSError:
+            pass
+
+
 def install_manual(daemon_binary_path: str, on_line: Line,
                    serial: Optional[str] = None) -> int:
     """Push a pre-built rayhunter-daemon binary + config + init script via ADB.
@@ -784,17 +801,7 @@ def install_manual(daemon_binary_path: str, on_line: Line,
     # start.
     if not (rc == 0 and "EXISTS" in output):
         on_line("[rayhunter] pushing default config...")
-        config_tmp = os.path.join(tempfile.gettempdir(), "rayhunter_config.toml")
-        config_rc = 0
-        try:
-            with open(config_tmp, "w", encoding="utf-8") as f:
-                f.write(_DEFAULT_CONFIG)
-            config_rc = adb_push(config_tmp, _DEVICE_CONFIG, on_line, serial=serial)
-        finally:
-            try:
-                os.unlink(config_tmp)
-            except OSError:
-                pass
+        config_rc = _push_text(_DEFAULT_CONFIG, _DEVICE_CONFIG, ".toml", on_line, serial)
         if config_rc != 0:
             on_line("[error] failed to push default config")
             return config_rc
@@ -802,17 +809,7 @@ def install_manual(daemon_binary_path: str, on_line: Line,
         on_line("[rayhunter] config already exists on device, skipping")
 
     on_line("[rayhunter] pushing init script...")
-    init_tmp = os.path.join(tempfile.gettempdir(), "rayhunter_daemon_init")
-    init_rc = 0
-    try:
-        with open(init_tmp, "w", encoding="utf-8", newline="\n") as f:
-            f.write(_INIT_SCRIPT)
-        init_rc = adb_push(init_tmp, _DEVICE_INIT, on_line, serial=serial)
-    finally:
-        try:
-            os.unlink(init_tmp)
-        except OSError:
-            pass
+    init_rc = _push_text(_INIT_SCRIPT, _DEVICE_INIT, ".sh", on_line, serial)
     if init_rc != 0:
         # Without the init script the daemon won't start at boot.
         on_line("[error] failed to push init script — RayHunter will not auto-start")
