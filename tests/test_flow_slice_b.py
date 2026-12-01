@@ -102,6 +102,7 @@ def test_slice_b_does_not_take_a_board_s_path_for_a_file(win, monkeypatch):
 
     from src.models.capture import CaptureRecord
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr("src.ui.qt.crack_lab_tab.inform", lambda *a, **k: None)
     bssid = "aa:bb:cc:dd:ee:ff"
     board = "\\\\no-such-host.invalid\\share\\hs.pcap"
     win._hub.captures.add(CaptureRecord(bssid=bssid, capture_type="eapol", pcap_path=board))

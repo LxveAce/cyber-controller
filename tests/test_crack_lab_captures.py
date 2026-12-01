@@ -215,6 +215,7 @@ def test_double_click_inline_hashline_materializes_a_crackable_hc22000(qapp, mon
     monkeypatch.setenv("CC_CAPTURES_DIR", str(tmp_path))
     # hashcat isn't installed in CI → the branch shows an info popup; stub it so it can't block.
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr("src.ui.qt.crack_lab_tab.inform", lambda *a, **k: None)
     line = "WPA*01*2582a8281bf9d4308d6f5731d0e61c61*aabbccddeeff*112233445566*546573744e6574***"
     hub = _hub_with_store()
     hub.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:ff", capture_type="pmkid",
@@ -240,6 +241,7 @@ def _stage(monkeypatch, tmp_path, **record):
     told = []
     monkeypatch.setenv("CC_CAPTURES_DIR", str(tmp_path / "caps"))
     monkeypatch.setattr(QMessageBox, "information", lambda _parent, *said: told.append(said))
+    monkeypatch.setattr("src.ui.qt.crack_lab_tab.inform", lambda _parent, *said: told.append(said))
     hub = _hub_with_store()
     hub.captures.add(CaptureRecord(hc22000_line=LINE, **record))
     tab = CrackLabTab(hub)
@@ -279,6 +281,7 @@ def test_the_same_capture_loaded_again_is_staged_in_the_same_file(qapp, monkeypa
     told = []
     monkeypatch.setenv("CC_CAPTURES_DIR", str(tmp_path / "caps"))
     monkeypatch.setattr(QMessageBox, "information", lambda _parent, *said: told.append(said))
+    monkeypatch.setattr("src.ui.qt.crack_lab_tab.inform", lambda _parent, *said: told.append(said))
     hub = _hub_with_store()
     hub.captures.add(CaptureRecord(bssid="\\..\\..\\x", capture_type="pmkid",
                                    hc22000_line=LINE))
@@ -320,6 +323,7 @@ def test_a_captures_folder_named_through_a_dot_dot_still_takes_the_staged_line(
     told = []
     monkeypatch.setenv("CC_CAPTURES_DIR", str(tmp_path / "elsewhere" / ".." / "caps"))
     monkeypatch.setattr(QMessageBox, "information", lambda _parent, *said: told.append(said))
+    monkeypatch.setattr("src.ui.qt.crack_lab_tab.inform", lambda _parent, *said: told.append(said))
     hub = _hub_with_store()
     hub.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:ff", capture_type="pmkid",
                                    hc22000_line=LINE))

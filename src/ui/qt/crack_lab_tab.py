@@ -47,6 +47,7 @@ from src.core.capture_export import (
     export_captures_csv,
     export_captures_json,
 )
+from src.ui.qt.plain_text import inform
 
 log = logging.getLogger(__name__)
 
@@ -684,7 +685,7 @@ class CrackLabTab(QWidget):
             kind = rec.capture_type if rec.capture_type in ("pmkid", "eapol") else "capture"
             out = str(folder / f"cc_inline_{kind}_{stem}.hc22000")
             if Path(out).resolve().parent != folder.resolve():
-                QMessageBox.information(
+                inform(
                     self, "Inline hashline",
                     "This capture's line was not staged: its file would not be in the captures "
                     f"folder ({folder}). Nothing was written.")
