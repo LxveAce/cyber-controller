@@ -196,7 +196,7 @@ class HeldBoard:
 
 
 class WatchedLock:
-    """The port's write lock, with word of the moment one thread asks for it."""
+    """A lock of the port, with word of the moment one thread asks for it."""
 
     def __init__(self, lock, thread, asked: threading.Event):
         self._lock, self._thread, self._asked = lock, thread, asked
@@ -216,28 +216,55 @@ class WatchedLock:
         self.release()
 
 
-def _setter_waiting_on_the_write_lock(monkeypatch):
-    """A Marauder on COM7 made a Flipper by a thread that, when it asks for the port's write
-    lock, says so first. Returns the manager, its board, that thread, and the word that it has
-    asked for the lock or is done."""
+class NotTaken:
+    """The port's write lock. One thread fails at once when it asks for it."""
+
+    def __init__(self, lock, thread):
+        self._lock, self._thread = lock, thread
+
+    def acquire(self, *args, **kwargs):
+        if threading.current_thread() is self._thread:
+            raise AssertionError("a person's firmware choice asked for the port's write lock")
+        return self._lock.acquire(*args, **kwargs)
+
+    def release(self):
+        self._lock.release()
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, *_exc):
+        self.release()
+
+
+def _setter(monkeypatch):
+    """A Marauder on COM7 made a Flipper by a person, on a thread that fails when it asks for
+    the port's write lock. Returns the manager, its board, that thread, the word that it is
+    done, and what failed in it."""
     monkeypatch.setattr(dm_module, "SerialConnection", HeldBoard)
     dm = DeviceManager()
     dm.add_device(Device(port="COM7", firmware="marauder"))
     board = dm.open_connection("COM7")
-    there = threading.Event()
+    done, failed = threading.Event(), []
 
     def make_it_a_flipper():
-        dm.set_firmware("COM7", "flipper", forced=True)
-        there.set()
+        try:
+            dm.set_firmware("COM7", "flipper", forced=True)
+        except AssertionError as failure:
+            failed.append(str(failure))
+        finally:
+            done.set()
 
     setter = threading.Thread(target=make_it_a_flipper, daemon=True)
     wire = dm._wires["COM7"]
-    wire.lock = WatchedLock(wire.lock, setter, there)
-    return dm, board, setter, there
+    wire.lock = NotTaken(wire.lock, setter)
+    return dm, board, setter, done, failed
 
 
-def test_the_line_moves_after_a_write_in_flight_and_not_during_it(monkeypatch):
-    dm, board, setter, there = _setter_waiting_on_the_write_lock(monkeypatch)
+def test_a_firmware_set_during_a_write_leaves_the_write_to_the_connection(monkeypatch):
+    # The serial connection sets the line under the lock its writes are made under, so on a
+    # real port it moves once the write in flight has gone (test_serial_dtr.py).
+    dm, board, setter, done, failed = _setter(monkeypatch)
     writer = threading.Thread(
         target=dm.send_text, args=("COM7", "scanap"), kwargs={"origin": Origin.PERSON},
         daemon=True)
@@ -245,26 +272,27 @@ def test_the_line_moves_after_a_write_in_flight_and_not_during_it(monkeypatch):
         writer.start()
         assert board.writing.wait(60)
         setter.start()
-        assert there.wait(60)
-        assert board.events == ["write starts"]
+        assert done.wait(60)
+        assert failed == []
+        assert board.events == ["write starts", ("dtr", True)]
     finally:
         board.release.set()
         writer.join(60)
         setter.join(60)
-    assert board.events == ["write starts", "write ends", ("dtr", True)]
 
 
-def test_the_line_moves_after_a_run_of_lines_lets_the_port_go(monkeypatch):
-    dm, board, setter, there = _setter_waiting_on_the_write_lock(monkeypatch)
+def test_the_line_moves_at_once_during_a_run_of_lines(monkeypatch):
+    dm, board, setter, done, failed = _setter(monkeypatch)
     board.release.set()
     with dm.hold("COM7", dm.bind("COM7")):
         dm.send_text("COM7", "scanap", origin=Origin.PERSON)
         setter.start()
-        assert there.wait(60)
+        assert done.wait(60)
         dm.send_text("COM7", "stopscan", origin=Origin.PERSON)
     setter.join(60)
-    assert board.events == ["write starts", "write ends", "write starts", "write ends",
-                            ("dtr", True)]
+    assert failed == []
+    assert board.events == ["write starts", "write ends", ("dtr", True),
+                            "write starts", "write ends"]
 
 
 class Opening:
@@ -340,7 +368,7 @@ def test_a_persons_word_given_while_the_port_opens_is_applied_once_it_is_open(mo
 
 
 class HeldAtTheLock(WatchedLock):
-    """The port's write lock, at which one thread stops, says so, and waits for the test."""
+    """A lock of the port, at which one thread stops, says so, and waits for the test."""
 
     def __init__(self, lock, thread, asked: threading.Event, go: threading.Event):
         super().__init__(lock, thread, asked)
@@ -362,10 +390,11 @@ def test_of_two_firmwares_set_at_once_the_last_one_set_decides_the_line(monkeypa
     first = threading.Thread(target=dm.set_firmware, args=("COM7", "flipper"),
                              kwargs={"forced": True}, daemon=True)
     wire = dm._wires["COM7"]
-    wire.lock = HeldAtTheLock(wire.lock, first, asked, go)
+    wire.line_lock = HeldAtTheLock(wire.line_lock, first, asked, go)
+    wire.lock = NotTaken(wire.lock, threading.current_thread())
     first.start()
     try:
-        # The first has set its firmware and asked for the port's write lock.
+        # The first has set its firmware and asked for the port's line lock.
         assert asked.wait(60)
         dm.set_firmware("COM7", "marauder", forced=True)
     finally:
@@ -382,7 +411,7 @@ def test_a_firmware_that_did_not_change_takes_no_lock_and_tells_nothing(monkeypa
     board = dm.open_connection("COM7")
     asked = threading.Event()
     wire = dm._wires["COM7"]
-    wire.lock = WatchedLock(wire.lock, threading.current_thread(), asked)
+    wire.line_lock = WatchedLock(wire.line_lock, threading.current_thread(), asked)
     told = []
     dm.on_device_changed(told.append)
     assert dm.set_firmware("COM7", "marauder", forced=True) is True

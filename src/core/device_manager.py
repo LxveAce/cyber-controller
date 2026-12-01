@@ -405,22 +405,22 @@ class DeviceManager:
         exists at *port*. Centralizes what used to be set in three scattered places, so the Devices tab,
         Broadcast panel and the terminal all stay in sync from one call + one notification.
 
-        On a live connection the port's DTR line and line end follow the firmware (see
-        :meth:`_follow`)."""
+        On a live connection the port's DTR line and line end follow the firmware at once, also
+        while a run holds the port (see :meth:`_set_line`)."""
         with self._lock:
             dev = self._devices.get(port)
             if dev is None:
                 return False
             changed = self._choose_firmware(port, dev, firmware, forced)
         if changed:
-            self._follow(port)
+            self._set_line(port)
             self._fire_changed(dev)
         return True
 
     def _choose_firmware(self, port: str, dev: Device, firmware: str, forced: bool) -> bool:
         """Set *dev*'s firmware and whether a person chose it, and say whether either changed.
         A probe in flight on *port* is then out of date. Call with the lock held, and then
-        :meth:`_follow` when it changed."""
+        :meth:`_set_line` when it changed."""
         changed = dev.firmware != firmware or dev.firmware_forced != forced
         if changed:
             self._probe_tokens.pop(port, None)
@@ -428,23 +428,14 @@ class DeviceManager:
         dev.firmware_forced = forced
         return changed
 
-    def _follow(self, port: str) -> None:
-        """Set the DTR line and the line end of *port*'s serial connection to what its device's
-        firmware wants (see :meth:`_set_line`), under the port's write lock, so neither moves in
-        the middle of a write or of a run of lines."""
-        with self._lock:
-            wire = self._wires.get(port)
-        if wire is not None:
-            with wire.lock:
-                self._set_line(port)
-
     def _set_line(self, port: str) -> None:
         """Set the DTR line and the line end of *port*'s serial connection to what its device
         wants now (see :func:`_dtr_for`), under the connection's line lock alone. No write and no
-        run holds that lock, so this waits for none of them. While a probe asks a Flipper the
-        line and the line end are that probe's, and its end sets them, unless a newer identify
-        or a firmware set since has overtaken it: then they are set here at once, and it holds
-        them no more. Nothing when the port has no serial connection open."""
+        run holds that lock, so this waits for no run, and at most for one write that is going
+        out on the port when it sets the line. While a probe asks a Flipper the line and the
+        line end are that probe's, and its end sets them, unless a newer identify or a firmware
+        set since has overtaken it: then they are set here at once, and it holds them no more.
+        Nothing when the port has no serial connection open."""
         from src.protocols import line_ending_for
 
         with self._lock:
@@ -624,7 +615,7 @@ class DeviceManager:
             if removed:
                 raise KeyError(f"Device on port {port} was removed during connect")
             if moved:
-                self._follow(port)
+                self._set_line(port)
             # A NEW live connection for this port — announce it OUTSIDE the state lock (the cross-comm hub
             # attaches the TargetIngestor here). Reusers of an already-open port don't re-fire: the port was
             # announced when first opened, and re-attach is idempotent, so nothing double-parses.
@@ -1136,8 +1127,7 @@ class DeviceManager:
                         own.asker = token
                         own.answered_on = own.proven_at = None
                         conn.set_dtr(True)
-                if ask_flipper:
-                    conn.line_ending = line_ending_for("flipper")
+                        conn.line_ending = line_ending_for("flipper")
                 return put()
 
             try:
