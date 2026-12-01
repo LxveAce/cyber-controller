@@ -159,6 +159,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - RayHunter's description says it installs onto the Orbic over the network, with the project's own installer, as the Orbic card does. It said it installs over ADB and needs platform-tools.
 - A flash of RayHunter from the firmware list starts nothing and says "Nothing was written. RayHunter is installed over the network from the Orbic card on the Dashboard, not from the firmware list." It used to look for adb, download the latest release and run the older installer, and its end did not say whether anything was written. Another firmware that names the adb backend says "Nothing was written." and the reason the firmware list gives its row: "Not flashed from this list. Use the Orbic / rayhunter card on the Dashboard."
 - The older flash page lists only the firmware the workspace can flash on this computer. It listed all 52.
+- The workspace's rule that a name from a board, the air, a file or the network is shown as text, never as markup, is now held by a test, and so is the rule that an address on the page comes from the app or through a checker. The page's escaping also turns `'` into `&#39;`, and its policy lets a form post only to the app (`form-action 'self'`).
+- The Qt desktop window hands only `http` and `https` links to the system. A link of any other scheme to another host, such as a `file:` or `smb:` link to a share, is refused: the window stays where it is, nothing is opened, and the log says "A link to smb was not opened." without the address.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -353,6 +355,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A clear of the BLE history asked for while a page of it is read waits until the page is answered, so the page's rows, cursor and status are of one run, and the next read is told the cursor is of an earlier run. A page used to carry the old run's rows with the new run's status, and could skip the first reports after the clear.
 - The answers that set the Nmap program's path in Recon and the RuView server's address say as `problem` when the settings file could not be opened and the change holds only until the app closes, as the settings routes do.
 - A crack whose capture was deleted as it started says "That capture was deleted just now, so no crack was started. Choose another capture." It used to ask you to select a captured handshake first.
+- WiGLE's reply to an upload is shown as the server wrote it. A reply with `&` or `<` was shown as `&amp;` or `&lt;`.
 
 ## [2.0.1] — 2026-09-04
 
