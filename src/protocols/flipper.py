@@ -337,9 +337,15 @@ TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
 # --- Unified Action Broadcast capability map (verb -> (pre_commands, command)).
 # Commands are each firmware's NATIVE realization; absent verb == device skipped. ---
 from src.core.broadcast import BroadcastVerb  # noqa: E402  (bottom import avoids a cycle)
+from src.core.device_manager import CTRL_C  # noqa: E402
 
 BROADCAST_CAPABILITIES = {
     BroadcastVerb.SUBGHZ_SCAN: ((), "subghz rx"),
+    # The key alone, three presses in one write: a RAW file sent with subghz tx_from_file looks
+    # for a press three times before it ends. No line end after it, no exit (it would close the
+    # command line until DTR falls and rises again), no loader close (it would close an app a
+    # person opened at the Flipper).
+    BroadcastVerb.STOP_ALL: ((), CTRL_C * 3),
     # No BLE_SCAN: Flipper "bt hci_info" prints adapter info; it does NOT scan nearby BLE, so a
     # BLE-Scan fan-out honestly SKIPS a Flipper instead of running a no-op (phantom removed).
     # No BLE_SPAM: stock Flipper CLI has no "bt spam" command (phantom removed).

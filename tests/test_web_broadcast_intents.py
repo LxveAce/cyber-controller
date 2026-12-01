@@ -209,8 +209,9 @@ def test_each_intent_says_how_many_boards_are_ready_and_why_the_others_are_not(w
         "Deauth All\nCOM7 (marauder): select -a all ; attack -t deauth\n\n" + SELECT_ALL_SWITCHES,
         "lab-only")
     stop = listed["stop_all"]
-    assert (stop["ready"], stop["plan"]["danger"], stop["plan"]["words"]) == (1, "", "")
-    assert stop["plan"]["boards"][0]["lines"] == ["stopscan"]
+    assert (stop["ready"], stop["plan"]["danger"], stop["plan"]["words"]) == (2, "", "")
+    assert [board["lines"] for board in stop["plan"]["boards"]] == [["stopscan"], ["\x03\x03\x03"]]
+    assert stop["plan"]["skipped"] == []
 
 
 def test_ports_names_the_boards_an_intent_is_shown_for(ws):
@@ -470,8 +471,8 @@ def test_stop_all_asks_for_no_signature(ws):
     answer = send(ws, "stop_all")
 
     assert answer.status_code == 200
-    assert (answer.get_json()["sent"], answer.get_json()["skipped"]) == (1, 1)
-    assert (marauder.wire, flipper.wire) == (["stopscan\n"], [])
+    assert (answer.get_json()["sent"], answer.get_json()["skipped"]) == (2, 0)
+    assert (marauder.wire, flipper.wire) == (["stopscan\n"], [b"\x03\x03\x03"])
 
 
 # -- STOP ALL pressed again while one is on its way ---------------------------------------------

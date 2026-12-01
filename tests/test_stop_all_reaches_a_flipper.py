@@ -1,0 +1,50 @@
+"""STOP ALL to a Flipper Zero: three presses of Ctrl+C in one write.
+
+A Flipper's command line ends a running command on the byte 0x03, read one at a time, and a RAW
+file sent with ``subghz tx_from_file`` looks for it three times before it ends. A line end after
+the presses would be read as the next key. The boards are stand-ins on ports of the real device
+manager, and the routes go through the real app and hub.
+"""
+from __future__ import annotations
+
+from src.core.broadcast import BroadcastEngine, BroadcastVerb
+from src.protocols import flipper
+from tests.ports import PERSON
+from tests.test_broadcast import _Bus, bench, plugged  # noqa: F401
+from tests.test_web_broadcast_intents import marauder_and_flipper, send, ws  # noqa: F401
+from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
+
+PRESSES = b"\x03\x03\x03"
+
+
+# -- the row ----------------------------------------------------------------------------------
+
+def test_a_flipper_s_stop_is_three_presses_of_ctrl_c_and_nothing_else():
+    assert flipper.BROADCAST_CAPABILITIES[BroadcastVerb.STOP_ALL] == ((), "\x03\x03\x03")
+
+
+def test_stop_all_writes_three_presses_to_a_flipper_in_one_write_and_asks_nothing(bench):
+    boards = plugged(bench, ("COM3", "marauder"), ("COM4", "flipper"))
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    plan = eng.plan(BroadcastVerb.STOP_ALL)
+    results = eng.dispatch(plan, confirmed=False, origin=PERSON)
+
+    assert [(c.port, c.lines, c.danger) for c in plan.concrete] == [
+        ("COM3", ("stopscan",), ""), ("COM4", ("\x03\x03\x03",), "")]
+    assert plan.skipped == []
+    assert [(r.port, r.status, r.written, r.of) for r in results] == [
+        ("COM3", "sent", 1, 1), ("COM4", "sent", 1, 1)]
+    assert (boards["COM3"].wire, boards["COM4"].wire) == (["stopscan"], [PRESSES])
+
+
+def test_stop_all_from_the_workspace_reaches_a_marauder_and_a_flipper(ws):
+    marauder, flipper_board = marauder_and_flipper(ws)
+
+    answer = send(ws, "stop_all")
+
+    assert answer.status_code == 200
+    said = answer.get_json()
+    assert (said["sent"], said["failed"], said["unknown"], said["skipped"]) == (2, 0, 0, 0)
+    assert said["skipped_boards"] == []
+    assert (marauder.wire, flipper_board.wire) == (["stopscan\n"], [PRESSES])

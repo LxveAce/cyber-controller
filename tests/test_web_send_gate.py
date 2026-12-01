@@ -76,6 +76,10 @@ class FakeSerial:
         for line in self._reply:
             self.emit(line)
 
+    def write_bytes(self, payload):
+        """Bytes as they are, one write as one item."""
+        self.wire.append(payload)
+
 
 class Audit:
     def __init__(self):

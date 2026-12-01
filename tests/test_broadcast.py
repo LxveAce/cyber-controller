@@ -12,7 +12,7 @@ from src.core import action_resolver, broadcast, safety
 from src.core.action_resolver import ActionResolver, execute_action
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import GateWatch
-from src.core.device_manager import GATE_SETTLE_SECONDS, PortGated, SendRefused
+from src.core.device_manager import GATE_SETTLE_SECONDS, PortGated, SendRefused, presses_in
 from src.protocols import PROTOCOLS, get_protocol_module
 from tests.ports import PERSON
 from tests.support.sim_gate import PROMPT, Gate
@@ -253,7 +253,9 @@ def test_stop_all_asks_nothing_of_any_firmware_and_is_sent(bench, firmware):
 
     assert [c.danger for c in plan.concrete] == [""] and plan.worst_danger == ""
     assert [r.status for r in results] == ["sent"]
-    assert board.wire == list(plan.concrete[0].lines)
+    # A line of presses goes as its bytes, in one write.
+    assert board.wire == [line.encode() if presses_in(line) else line
+                          for line in plan.concrete[0].lines]
 
 
 def test_a_stop_whose_line_reads_dangerous_still_asks_nothing(bench, monkeypatch):
