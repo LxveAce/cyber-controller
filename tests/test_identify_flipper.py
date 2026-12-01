@@ -1515,6 +1515,39 @@ def test_identify_on_connect_with_the_setting_on_asks_only_a_flippers_port_the_w
     assert not result.identified and result.note == note
 
 
+@pytest.mark.parametrize("setting", [False, True], ids=["setting off", "setting on"])
+def test_identify_on_connect_does_not_ask_a_flipper_that_answered_on_this_connection(
+        monkeypatch, unplug, setting):
+    # The Flipper answered Identify, and is now busy with a command that keeps it from
+    # answering. The person presses Connect in a second panel on the port the first one holds.
+    port = Bridging()
+    dm, _conn = plug(monkeypatch, port, setting=setting)
+    unplug(dm)
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0).identified
+    port.bridge = True
+
+    with pytest.raises(SendRefused):
+        dm.identify("COM7", origin=Origin.IDENTIFY_ON_CONNECT, timeout=0, settle=0)
+
+    assert port.written() == WORD.encode() + b"\r"
+    assert port.changes == [("dtr", True)] and port.dtr is True
+    assert dm.port_state("COM7") is PortState.IDENTIFIED
+
+
+def test_identify_on_connect_with_the_setting_off_writes_nothing_to_a_board_known_before(
+        monkeypatch):
+    board = Noting(MARAUDER_HELP)
+    dm = plug_noting(monkeypatch, board, board_type=BoardType.ESP32)
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0).identified
+    before = list(board.wire)
+
+    with pytest.raises(SendRefused, match="turned off in Settings"):
+        dm.identify("COM7", origin=Origin.IDENTIFY_ON_CONNECT, timeout=0, settle=0)
+
+    assert board.wire == before
+    assert dm.port_state("COM7") is PortState.IDENTIFIED
+
+
 def test_a_probe_that_breaks_after_its_word_leaves_the_line_low(monkeypatch, unplug):
     port = SilentPort()
     dm, _conn = plug(monkeypatch, port)

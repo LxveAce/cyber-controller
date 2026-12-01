@@ -875,13 +875,14 @@ class DeviceManager:
         """Raise unless a write from *origin* may go to a port in *state*."""
         if state is PortState.GATED:
             raise PortGated(port, erase_asked=wire is not None and wire.watch.erase_asked)
-        if origin is Origin.PERSON or state is PortState.IDENTIFIED:
-            return
         if origin is Origin.IDENTIFY_ON_CONNECT:
+            # The person's setting, whatever is known of the board already.
             if self._identify_on_connect():
                 return
             raise SendRefused(
                 f"{port} was not identified on connect: that is turned off in Settings, Safety.")
+        if origin is Origin.PERSON or state is PortState.IDENTIFIED:
+            return
         raise NotIdentified(port)
 
     def _admitted(self, port: str, conn: Any, origin: Origin, put: Callable[[], Any],
@@ -1055,6 +1056,9 @@ class DeviceManager:
         one that raised it, and lowers it under one that has not written yet. The line falls at
         the probe's end behind no write or run that took the port.
 
+        The probe on connect asks only while the person's setting is on, and never a board that
+        answered as a Flipper on this connection.
+
         Raises:
             PortGated: The board is waiting at its prompt. Nothing was written.
             SendRefused: *origin* may not probe this port now. Nothing was written.
@@ -1091,6 +1095,7 @@ class DeviceManager:
             ask_flipper = own is not None and bool(probe_commands_for(dev)) and (
                 (flipper_identity and not dev.firmware_forced)
                 or (dev.firmware == "flipper" and dev.firmware_forced))
+            answered = own is not None and own.answered_on == own.epoch
 
         expect = None
         if ask_flipper:
@@ -1128,6 +1133,12 @@ class DeviceManager:
         changed = moved = proven = False
         try:
             self._admit(port, state, origin, wire)
+            if origin is Origin.IDENTIFY_ON_CONNECT and answered:
+                # Nothing to learn, and a Flipper busy with a command would not answer and so
+                # lose its line.
+                raise SendRefused(
+                    f"{port} answered as a Flipper Zero on this connection, so it was not asked "
+                    "again on connect. Nothing was sent.")
             result = probe_device(conn, candidate, admitted=admitted, timeout=timeout,
                                   expect=expect)
             with self._lock:
