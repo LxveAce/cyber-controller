@@ -370,7 +370,7 @@ class SerialConnection:
         self._managed_stream: _ManagedStream | None = None
         self._managed_preparation: object | None = None
 
-        self._line_callbacks: list[Callable[[str], None]] = []
+        self._line_callbacks: list[Callable[[str], str | None]] = []
         self._byte_callbacks: list[Callable[[bytes], None]] = []
         self._state_callbacks: list[Callable[[ConnectionState], None]] = []
         self._error_callbacks: list[Callable[[Exception], None]] = []
@@ -508,11 +508,13 @@ class SerialConnection:
         """Whether an identity-owned callback drain is active."""
         return self._state_notification_drain_owner is not None
 
-    def on_line(self, cb: Callable[[str], None]) -> None:
-        """Register a callback fired for every received line."""
+    def on_line(self, cb: Callable[[str], str | None]) -> None:
+        """Register a callback fired for every received line. A string it returns is the line
+        the callbacks registered after it get: the gate's watch, the first, takes a password
+        the board printed back out of it (``GateWatch.feed``)."""
         self._line_callbacks.append(cb)
 
-    def remove_line_callback(self, cb: Callable[[str], None]) -> None:
+    def remove_line_callback(self, cb: Callable[[str], str | None]) -> None:
         """Detach a line callback if present. TargetIngestor.detach and reconnecting clients
         need this to avoid retaining subscribers and delivering each line multiple times.
         """
@@ -3277,9 +3279,12 @@ class SerialConnection:
     def _emit_line(self, line: str) -> None:
         for cb in list(self._line_callbacks):
             try:
-                cb(line)
+                passed_on = cb(line)
             except Exception as exc:
                 self._log_callback_failure("Line", exc)
+            else:
+                if isinstance(passed_on, str):
+                    line = passed_on
 
     def _emit_bytes(self, data: bytes) -> None:
         # Snapshot the list: a subscriber attaching/detaching mid-fan-out must not skip or stale-fire.
