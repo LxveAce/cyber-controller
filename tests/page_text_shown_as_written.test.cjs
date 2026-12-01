@@ -63,6 +63,17 @@ test('a tag is never left in what esc gives', () => {
   assert.equal(esc(0), '0');
 });
 
+test('a tile shows each of its three values as text', () => {
+  const { context } = page();
+  vm.runInContext(fn('esc') + '\n' + fn('tile'), context);
+  const html = context.tile(BOLD, IMG, BOLD);
+  assert(!html.includes('<img'), html);
+  assert(!html.includes('<b>'), html);
+  assert(html.startsWith('<div class="tile &#39;&quot;&gt;&lt;b&gt;x">'), html);
+  assert.equal(context.tile('green', 3, 'APs'),
+    '<div class="tile green"><div class="n">3</div><div class="l">APs</div></div>');
+});
+
 test('the hunt tables show a network named as a tag as its text', () => {
   const { context, els } = page();
   vm.runInContext([fn('esc'), fn('ageOf'), fn('tile'), fn('targetSignalText'), fn('targetRowStart'),
