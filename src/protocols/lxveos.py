@@ -43,6 +43,11 @@ from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 _RE_EVENT = re.compile(r"^LXVEOS/(\d{1,20})\s+(\w+)\s*(.*)$")
 # key=value pairs; value may be EMPTY (e.g. a hidden SSID emits `ssid=`), so `\S*` not `\S+`.
 _RE_KV = re.compile(r"(\w+)=(\S*)")
+# An event line as the firmware builds it, whole: the tag, one space, the type, then only
+# ` key=value` tokens (lxveos_evt.c:37-83). The board prints a network's name first in its scan
+# row (lxveos_cli.c:473), so a name that begins like an event line leaves the rest of its row
+# after it, and that is no event line.
+_RE_GRAMMAR = re.compile(r"LXVEOS/\d{1,20} \w+(?: \w+=\S*)*")
 
 # `info` command lines: `key<pad>: value` (the firmware left-pads the key to a fixed width).
 _RE_INFO_FW = re.compile(r"^fw\s*:\s*LxveOS\s+(\S+)\s*$")
@@ -366,6 +371,8 @@ class LxveOSProtocol(BaseProtocol):
             return ParsedEvent(event_type="info",
                                data={"lxveos_event": etype, "fields": kv, "proto_version": version,
                                      "unsupported_major": True}, raw=raw)
+        if not _RE_GRAMMAR.fullmatch(raw):
+            return ParsedEvent(event_type="info", data={"message": raw}, raw=raw)
 
         if etype == "status":
             data: dict = {"proto_version": version, "source": "status_line"}
