@@ -577,6 +577,19 @@ def test_a_refusal_with_no_unlock_waiting_is_still_in_doubt(line):
     assert (watch.gated, watch.doubt) == (True, (PORTAL,))
 
 
+@pytest.mark.parametrize("line", [PROMPT, CONFIRM], ids=["prompt", "erase question"])
+def test_another_line_of_the_gate_while_an_unlock_waits_leaves_it_in_doubt(line):
+    # The gate prints its prompt once a boot (BootGate.cpp:210), and asks to confirm an erase
+    # only after a line that begins with wipe or sm_, never after one that begins with unlock
+    # (GateInput_serial.cpp:305-328). Neither answers the line the form sent.
+    watch = GateWatch("COM7", air=Air(PORTAL))
+    watch.feed(PROMPT)
+
+    watch.unlock("guess", lambda sent: watch.feed(line), timeout=0)
+
+    assert (watch.gated, watch.doubt) == (True, (PORTAL,))
+
+
 def test_the_body_of_a_gate_in_doubt_that_refused_an_unlock_says_the_attempts_left(
         rig, monkeypatch):  # noqa: F811
     rig.dm._prints_from_air = lambda port: ("its scan",)
