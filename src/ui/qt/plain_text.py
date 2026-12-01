@@ -47,8 +47,9 @@ def box(icon: QMessageBox.Icon, parent, title: str, text: str,
         buttons=QMessageBox.Ok, default=QMessageBox.NoButton) -> QMessageBox:
     """A message box that shows *text* as written, with the buttons and default button that
     ``QMessageBox.warning`` and its kin would give it. It is made, not shown."""
-    made = QMessageBox(icon, title, text, QMessageBox.NoButton, parent)
+    made = QMessageBox(icon, title, "", QMessageBox.NoButton, parent)
     made.setTextFormat(Qt.PlainText)
+    made.setText(text)
     mask = int(QMessageBox.FirstButton)
     while mask <= int(QMessageBox.LastButton):
         if int(buttons) & mask:
