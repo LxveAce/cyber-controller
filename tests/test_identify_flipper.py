@@ -274,6 +274,11 @@ def test_the_answer_as_each_firmware_prints_it(sentence):
      "commands" + RESET).format(WORD),
     "`{}` command not found, use `help` or `!` to list all available commands".format(WORD),
     WHITE + WELCOME,
+    FROM_1_3.format(WORD).replace("try `help`", "try `anything at all`"),
+    NEAR.format(WORD).replace("to list all available commands", "to list them"),
+    "\x07`{}` command not found, use `help` or `!` to list all available commands".format(WORD),
+    UP_TO_1_2.format(WORD).replace("to list all available commands", "to list them"),
+    "\x1b[ESSID: xm" + FROM_1_3.format(WORD),
 ])
 def test_no_other_line_is_the_answer(line):
     assert not answers(WORD)(line)
@@ -1360,6 +1365,36 @@ def test_identify_on_connect_with_the_setting_on_asks_only_a_flippers_port_the_w
 
     assert port.events == events and port.dtr is False and port.rts is False
     assert not result.identified and result.note == note
+
+
+def test_a_probe_that_breaks_after_its_word_leaves_the_line_low(monkeypatch, unplug):
+    port = SilentPort()
+    dm, _conn = plug(monkeypatch, port)
+    unplug(dm)
+
+    def breaks(conn, device, *, admitted, **_kwargs):
+        admitted(lambda: conn.write(WORD))
+        raise RuntimeError("the probe broke after its word went out")
+
+    monkeypatch.setattr(handshake, "probe_device", breaks)
+    with pytest.raises(RuntimeError):
+        dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert port.events == [("dtr", True), ("write", WORD.encode() + b"\r"), ("dtr", False)]
+    assert dm._wires["COM7"].asker is None
+
+
+def test_a_gate_that_answers_the_word_leaves_the_port_gated_and_its_line_low(monkeypatch):
+    # A board at a Dead Man's Switch gate behind a Flipper's USB-UART bridge takes the word for
+    # a wrong password.
+    dm, port = plug_noted(monkeypatch)
+    port.answers = {WORD: ["suicide-gate: wrong. attempts left: 4"]}
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert result.gated and not result.identified
+    assert port.events == [("dtr", True), ("write", WORD), ("dtr", False)]
+    assert dm.port_state("COM7") is PortState.GATED
 
 
 def test_a_probe_that_may_not_write_raises_no_line(monkeypatch, unplug):
