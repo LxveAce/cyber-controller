@@ -4,6 +4,7 @@ port is opened."""
 from __future__ import annotations
 
 import copy
+import threading
 import time
 
 import pytest
@@ -29,6 +30,9 @@ HDR = {"X-CSRF-Token": "tok"}
 WIFI = {"engine": "radio", "board": "SIM7", "mode": "wifi"}
 BLUETOOTH = {"engine": "radio", "board": "SIM7", "mode": "bluetooth"}
 START_LINE = "Scanning for APs and Stations. Stop with stopscan"
+#: The most a test waits for another thread to get somewhere. It ends a test that would hang, and
+#: no test is paced by it.
+HAND_OVER_LIMIT = 60.0
 
 
 @pytest.fixture(autouse=True)
@@ -41,7 +45,7 @@ def _creds(monkeypatch, tmp_path):
     monkeypatch.setattr(app_settings, "load_settings", lambda: copy.deepcopy(state))
 
 
-def wait_until(true, seconds: float = 5.0) -> None:
+def wait_until(true, seconds: float = HAND_OVER_LIMIT) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if true():
@@ -151,8 +155,13 @@ def test_a_survey_does_not_stop_a_scan_that_somebody_else_started(bench, monkeyp
     rig = bench()
     board = rig.conns["SIM7"].board
     monkeypatch.setattr(radio, "START_WITHIN_S", 0.3)
+    # The board's thread hands its lines on. The survey starts once the app has heard the line
+    # of the scan that runs: else it can hear that line as the start of its own.
+    heard = threading.Event()
+    rig.conns["SIM7"].on_line(lambda line: line == START_LINE and heard.set())
     typed = rig.post("/api/command", {"port": "SIM7", "command": "scanall"})
     assert typed.status_code == 200 and board.scanning is True
+    assert heard.wait(HAND_OVER_LIMIT), "the board's start line never reached the app"
 
     scan_id = rig.post("/api/recon/scans", WIFI).get_json()["scan"]["id"]
     wait_until(lambda: scan_id not in rig.service._live)
