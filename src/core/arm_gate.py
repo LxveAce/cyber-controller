@@ -18,8 +18,17 @@ from collections.abc import Iterable
 
 from src.core import safety
 from src.models.device import Device
-from src.protocols import get_protocol
+from src.protocols import get_protocol, resolve_protocol_name
 from src.protocols.lxveos import PRINTS_FROM_AIR, console_words
+
+#: The firmwares that answer the app on the line on which they print, as it came, what devices
+#: nearby send. LxveOS prints a network's name, a station's network and what a portal's visitor
+#: typed as they are (lxveos_cli.c:473, :699, :1944, :2028), so a name with a line end in it
+#: writes a whole line of the board's, at a moment its sender chooses. No rule of when a line
+#: counts tells that line from the board's answer. So a word of such a board that would make the
+#: app less careful is said as its last word, and the app is never sure of it. That can change
+#: only when the firmware's answer carries something the app sent, which no device nearby knows.
+AIR_WRITES = frozenset({"lxveos"})
 
 STEPS = ("request", "confirm", "status", "disarm")
 
@@ -49,15 +58,21 @@ ARMED_STALE = ("ARMED when last asked. The board disarms itself after 2 minutes 
 TX_DISABLED = "This build of LxveOS cannot transmit attacks. There is nothing to arm."
 NOT_KNOWN = "The board said a state this app does not know. Ask it."
 SEEN_RUNNING = "The app saw {} start and has not seen {} stop."
-# Said beside the consent of an attack to a board that is not armed as the app knows it. The
-# attack is sent all the same once it is confirmed.
+# What the board last said of its gate, when that is lower than armed. Said beside the consent
+# of an attack, which is sent all the same once it is confirmed, and in the lamp's words.
 LAST_SAID = {"safe": "The board last said it is not armed.",
-             "pending": "The board last said it is waiting for its arm code."}
+             "pending": "The board last said it is waiting for its arm code.",
+             "tx_disabled": "The board last said this build cannot transmit attacks."}
 REFUSES = "It refuses this command until it is armed."
 MAY_TRANSMIT = ("The app has not read that the board holds this command to its arm gate, so it "
                 "may transmit.")
-DOES_NOT_KNOW = ("The app does not know whether this board is armed. It may transmit when you "
-                 "confirm.")
+WHEN_CONFIRMED = "It may transmit when you confirm."
+DOES_NOT_KNOW = "The app does not know whether this board is armed. " + WHEN_CONFIRMED
+# A word lower than armed of a board whose firmware is in AIR_WRITES: what it last said, why the
+# app cannot be sure of it, and then how to be sure (the lamp) or what the attack may do.
+UNSURE = ("{} This firmware prints names and text from nearby devices as they come, so a device "
+          "near it can write that line. The app cannot be sure. {}")
+TO_BE_SURE = "Disarm it at the board, or unplug it, to be sure."
 # Why the lamp cannot be sure of a board. The status line says the state and no more, not what
 # runs (lxveos_cli.c:200-212), and the board may be armed by more than the console the app holds.
 NOT_SAID_YET = "{} has not said whether it is armed since it was connected. Ask it."
@@ -102,6 +117,8 @@ def before_attack(device: Device, command: str, now: float) -> str:
     if _not_taken(device) is not None:
         return DOES_NOT_KNOW
     state = device.arm_state
+    if _unsure(device):
+        return UNSURE.format(LAST_SAID[state], WHEN_CONFIRMED)
     if state == "tx_disabled":
         return TX_DISABLED
     if state in LAST_SAID:
@@ -163,8 +180,7 @@ def view(device: Device, now: float) -> dict:
     if doubted is not None:
         words = doubted["words"]
     else:
-        words = _words(device.arm_state, since, _age(_armed_from(device), now),
-                       device.arm_window_s or CONFIRM_WINDOW_S)
+        words = _words(device, since, _age(_armed_from(device), now))
         if running and device.arm_state:
             words += " " + SEEN_RUNNING.format(_names(running), _it(running))
     return {
@@ -200,13 +216,21 @@ def _not_taken(device: Device) -> dict | None:
     return None
 
 
+def _unsure(device: Device) -> bool:
+    """Whether *device* last said a word lower than armed, and its firmware answers on a line
+    the air can write (``AIR_WRITES``), so that the app cannot be sure of that word."""
+    return (device.arm_state in LAST_SAID
+            and resolve_protocol_name(device.firmware) in AIR_WRITES)
+
+
 def not_known(device: Device) -> dict | None:
     """Why the app cannot be sure whether *device* is armed or sending, or None when it can.
     ``why`` is ``ended_running`` (its connection ended while the app saw an attack run, and no
     line said it stopped), ``ended_armed`` (its connection ended while it said armed),
-    ``not_taken`` (connected, and the app does not take its word now, see :func:`_not_taken`)
-    or ``not_said`` (connected, and it has not said in this connection a state the app
-    knows)."""
+    ``not_taken`` (connected, and the app does not take its word now, see :func:`_not_taken`),
+    ``air_can_write`` (connected, and its last word, ``said``, is lower than armed and a device
+    nearby can write it, see :func:`_unsure`) or ``not_said`` (connected, and it has not said in
+    this connection a state the app knows)."""
     port, running = device.port, device.running_when_ended
     if running:
         advice = (STOP_HERE if device.connected else STOP_AWAY).format(_it(running))
@@ -219,6 +243,9 @@ def not_known(device: Device) -> dict | None:
     doubted = _not_taken(device)
     if doubted is not None:
         return doubted
+    if _unsure(device):
+        return {"port": port, "why": "air_can_write", "said": device.arm_state,
+                "words": UNSURE.format(LAST_SAID[device.arm_state], TO_BE_SURE)}
     if supports_arm(device.firmware) and device.arm_state not in _KNOWN:
         said = SAID_UNKNOWN if device.arm_state else NOT_SAID_YET
         return {"port": port, "why": "not_said", "words": said.format(port)}
@@ -244,14 +271,20 @@ def lamp(devices: Iterable[Device], now: float) -> dict:
     return {"armed_boards": armed_boards, "still_running": still_running, "not_known": unsure}
 
 
-def _words(state: str, since: float | None, idle: float | None, window: int) -> str:
-    # No time is a state the app did not see begin: never fresh.
+def _words(device: Device, since: float | None, idle: float | None) -> str:
+    state, window = device.arm_state, device.arm_window_s or CONFIRM_WINDOW_S
     if state == "":
         return UNKNOWN
+    # No time is a state the app did not see begin: never fresh. A fresh code is how to go on
+    # arming, and says nothing of whether the board would transmit, so it is said all the same.
+    if state == "pending" and since is not None and since < window:
+        return WAITING.format(window)
+    if _unsure(device):
+        return UNSURE.format(LAST_SAID[state], TO_BE_SURE)
     if state == "safe":
         return SAFE
     if state == "pending":
-        return WAITING.format(window) if since is not None and since < window else LAPSED
+        return LAPSED
     if state == "armed":
         return ARMED if idle is not None and idle < IDLE_DISARM_S else ARMED_STALE
     if state == "tx_disabled":

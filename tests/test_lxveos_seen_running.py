@@ -36,8 +36,11 @@ KEYBOARD_STOPPED = "badble stopped"
 
 ARMED = "ARMED — offensive-TX ops permitted until 'disarm' or inactivity timeout."
 DISARMED = "disarmed — state SAFE. Offensive TX not permitted."
-SAFE = ("SAFE. The board refuses a new attack until it is armed. Disarming does not end an attack "
-        "that is already running: stop it by its own command.")
+# What the gate says of a board that last said it is not armed, of a firmware whose answer a
+# device nearby can write.
+SAFE = ("The board last said it is not armed. This firmware prints names and text from nearby "
+        "devices as they come, so a device near it can write that line. The app cannot be sure. "
+        "Disarm it at the board, or unplug it, to be sure.")
 
 
 def _seen(line: str):

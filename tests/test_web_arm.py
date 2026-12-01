@@ -13,6 +13,7 @@ import pytest
 
 pytest.importorskip("flask")
 
+from src.core import arm_gate
 from src.core import device_manager as dm_module
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.safety import lab_only_warning_text
@@ -176,7 +177,7 @@ def test_the_arm_state_is_what_the_board_last_said_in_words(ws, waits):
     assert answer.status_code == 200
     view = answer.get_json()
     assert (view["supports_arm"], view["state"]) == (True, "safe")
-    assert view["words"].startswith("SAFE. The board refuses a new attack until it is armed.")
+    assert view["words"] == f"{NOT_ARMED} {UNSURE} {TO_BE_SURE}"
     assert 0 <= view["age_s"] < 60
 
 
@@ -272,7 +273,7 @@ def test_a_board_connected_again_is_read_by_what_it_says_then(ws, waits, end):
 
     view = step(ws, "status").get_json()["arm"]
 
-    assert (view["state"], view["words"].split(".")[0]) == ("safe", "SAFE")
+    assert (view["state"], view["words"]) == ("safe", f"{NOT_ARMED} {UNSURE} {TO_BE_SURE}")
     assert view["since_s"] is not None
 
 
@@ -841,7 +842,8 @@ def test_a_named_board_s_age_is_since_it_last_said_its_state(ws, waits):
     assert 0 <= board["age_s"] < 60
 
 
-def test_a_board_waiting_for_its_code_is_named_and_does_not_arm_the_lamp(ws, waits):
+def test_a_board_waiting_for_its_code_is_named_and_does_not_arm_the_lamp(ws, waits,
+                                                                         sure_answers):
     ws.lxveos()
     ws.start()
     step(ws, "request")
@@ -852,7 +854,7 @@ def test_a_board_waiting_for_its_code_is_named_and_does_not_arm_the_lamp(ws, wai
     assert [(b["port"], b["state"]) for b in state["armed_boards"]] == [("COM7", "pending")]
 
 
-def test_a_board_disarmed_again_leaves_the_lamp(ws, waits):
+def test_a_board_disarmed_again_leaves_the_lamp(ws, waits, sure_answers):
     ws.lxveos()
     ws.start()
     step(ws, "request")
@@ -865,7 +867,8 @@ def test_a_board_disarmed_again_leaves_the_lamp(ws, waits):
 
 
 @pytest.mark.parametrize("tx", [True, False])
-def test_a_board_that_says_it_is_safe_or_cannot_transmit_is_not_named(ws, waits, tx):
+def test_a_board_that_says_it_is_safe_or_cannot_transmit_is_not_named(ws, waits, tx,
+                                                                       sure_answers):
     board = ws.lxveos()
     ws.start()
     board.tx = tx
@@ -925,7 +928,7 @@ def test_a_board_whose_firmware_has_no_arm_gate_is_not_named(ws):
     assert (state["armed"], state["sure"], state["not_known"]) == (False, True, [])
 
 
-def test_a_board_that_says_its_state_is_known_again(ws, waits):
+def test_a_board_that_says_its_state_is_known_again(ws, waits, sure_answers):
     ws.lxveos()
     ws.start()
     assert safety(ws)["sure"] is False
@@ -1016,7 +1019,7 @@ def test_an_attack_seen_start_and_not_stop_keeps_the_lamp_armed_after_a_disarm(w
         "The app saw the BLE keyboard start and has not seen it stop.")
 
 
-def test_an_attack_seen_to_stop_leaves_the_lamp(ws, waits):
+def test_an_attack_seen_to_stop_leaves_the_lamp(ws, waits, sure_answers):
     board = ws.lxveos()
     ws.start()
     step(ws, "request")
@@ -1118,7 +1121,7 @@ def test_an_attack_the_board_says_it_stopped_once_it_is_back_is_no_longer_named(
     ws.post("/api/command", {"port": "COM7", "command": "badble stop"})
     step(ws, "status")
 
-    assert (safety(ws)["sure"], safety(ws)["not_known"]) == (True, [])
+    assert [entry["why"] for entry in safety(ws)["not_known"]] == ["air_can_write"]
 
 
 # lxveos_cli.c:2947-2948, as ESP-IDF logs it at info.
@@ -1152,7 +1155,7 @@ def test_a_board_that_started_again_keeps_the_word_it_said_before(ws, waits):
     board.emit(STARTED)
 
     assert arm_state(ws).get_json()["state"] == "safe"
-    assert safety(ws)["sure"] is True
+    assert [entry["why"] for entry in safety(ws)["not_known"]] == ["air_can_write"]
 
 
 # -- the lamp hears of a change ----------------------------------------------------------------
@@ -1303,7 +1306,8 @@ def label_of(command):
     return lab_only_warning_text(command, "lab-only")
 
 
-def test_an_attack_to_a_board_that_said_safe_asks_with_its_state_and_goes_with_consent(ws, waits):
+def test_an_attack_to_a_board_that_said_safe_asks_with_its_state_and_goes_with_consent(
+        ws, waits, sure_answers):
     board = ws.lxveos()
     ws.start()
     step(ws, "status")
@@ -1323,7 +1327,7 @@ def test_an_attack_to_a_board_that_said_safe_asks_with_its_state_and_goes_with_c
     assert board.wire == ["arm status\n", "evilportal MyNet\n"]
 
 
-def test_an_attack_to_a_board_waiting_for_its_code_says_so(ws, waits):
+def test_an_attack_to_a_board_waiting_for_its_code_says_so(ws, waits, sure_answers):
     ws.lxveos()
     ws.start()
     step(ws, "request")
@@ -1374,7 +1378,7 @@ def test_an_attack_to_a_board_armed_longer_than_the_app_can_count_says_it_does_n
     assert body["label"].endswith(DOES_NOT_KNOW)
 
 
-def test_an_attack_to_a_build_that_cannot_transmit_says_so(ws, waits):
+def test_an_attack_to_a_build_that_cannot_transmit_says_so(ws, waits, sure_answers):
     board = ws.lxveos()
     ws.start()
     board.tx = False
@@ -1392,7 +1396,7 @@ def test_an_attack_to_a_build_that_cannot_transmit_says_so(ws, waits):
 @pytest.mark.parametrize("said, last", [
     ("status", "it is not armed"), ("request", "it is waiting for its arm code")])
 def test_an_attack_the_app_has_not_read_the_gate_hold_may_transmit(ws, waits, command, said,
-                                                                    last):
+                                                                    last, sure_answers):
     # Their components are not among the firmware's sources read, or the handler returns before
     # the gate (lxveos_cli.c:1971-1980).
     ws.lxveos()
@@ -1409,7 +1413,8 @@ def test_an_attack_the_app_has_not_read_the_gate_hold_may_transmit(ws, waits, co
 @pytest.mark.parametrize("command", [
     "evilportal", "evilportal karma", "evilportal Free WiFi", "evilportal template",
     'badble "GUI r;ENTER"'])
-def test_each_attack_the_board_asks_its_gate_about_is_said_to_be_refused(ws, waits, command):
+def test_each_attack_the_board_asks_its_gate_about_is_said_to_be_refused(ws, waits, command,
+                                                                         sure_answers):
     # lxveos_cli.c:1999, :2020, :2068
     ws.lxveos()
     ws.start()
@@ -1422,7 +1427,8 @@ def test_each_attack_the_board_asks_its_gate_about_is_said_to_be_refused(ws, wai
 
 @pytest.mark.parametrize("command", ['evilportal "stop"', 'evilportal "creds"', 'badble "stop"',
                                      'badble "status"', 'evilportal "templates"'])
-def test_a_quoted_stop_listing_or_status_is_never_said_to_be_refused(ws, waits, command):
+def test_a_quoted_stop_listing_or_status_is_never_said_to_be_refused(ws, waits, command,
+                                                                     sure_answers):
     # The board takes a quoted word without its quotes (lxveos_cli.c:2036-2038), and runs these
     # unarmed (:1965-1993, :2048-2057).
     ws.lxveos()
@@ -1436,7 +1442,7 @@ def test_a_quoted_stop_listing_or_status_is_never_said_to_be_refused(ws, waits, 
                                   "its arm gate, so it may transmit.")
 
 
-def test_a_line_the_app_cannot_split_as_the_board_does_may_transmit(ws, waits):
+def test_a_line_the_app_cannot_split_as_the_board_does_may_transmit(ws, waits, sure_answers):
     ws.lxveos()
     ws.start()
     step(ws, "status")
@@ -1821,8 +1827,8 @@ def test_an_answer_taken_after_one_that_was_not_takes_the_reason_away(ws, waits,
     step(ws, "status")
 
     lamp = safety(ws)
-    assert (lamp["armed"], lamp["sure"], lamp["not_known"]) == (False, True, [])
-    assert arm_state(ws).get_json()["words"].startswith("SAFE. ")
+    assert [entry["why"] for entry in lamp["not_known"]] == ["air_can_write"]
+    assert arm_state(ws).get_json()["words"] == f"{NOT_ARMED} {UNSURE} {TO_BE_SURE}"
 
 
 @pytest.mark.parametrize("end", [closed, lost])
@@ -1848,7 +1854,7 @@ def test_a_portal_seen_to_stop_takes_its_reason_away(ws, waits):
     assert ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"}
                    ).status_code == 200
 
-    assert (safety(ws)["sure"], safety(ws)["not_known"]) == (True, [])
+    assert [entry["why"] for entry in safety(ws)["not_known"]] == ["air_can_write"]
 
 
 def test_an_answer_not_taken_tells_the_page(ws, told, waits, quiet):
@@ -1860,6 +1866,123 @@ def test_an_answer_not_taken_tells_the_page(ws, told, waits, quiet):
     step(ws, "disarm")
 
     assert told == ["safety_changed"]
+
+
+# -- a word the air can write never makes the app sure ------------------------------------------
+
+UNSURE = ("This firmware prints names and text from nearby devices as they come, so a device "
+          "near it can write that line. The app cannot be sure.")
+TO_BE_SURE = "Disarm it at the board, or unplug it, to be sure."
+NOT_ARMED = "The board last said it is not armed."
+NO_TX = "The board last said this build cannot transmit attacks."
+WAITS = "The board last said it is waiting for its arm code."
+
+
+def said_safe(ws):
+    step(ws, "status")
+
+
+def disarmed(ws):
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    step(ws, "disarm")
+
+
+def said_it_cannot_transmit(ws):
+    ws.stand_ins["COM7"].tx = False
+    step(ws, "status")
+
+
+def code_lapsed(ws):
+    step(ws, "request")
+    ws.dm.get_device("COM7").arm_state_since -= 30.0
+
+
+LOWER_WORDS = [(said_safe, "safe", NOT_ARMED), (disarmed, "safe", NOT_ARMED),
+               (said_it_cannot_transmit, "tx_disabled", NO_TX), (code_lapsed, "pending", WAITS)]
+
+
+@pytest.mark.parametrize("said, state, last", LOWER_WORDS)
+def test_a_word_lower_than_armed_never_makes_the_lamp_sure(ws, waits, said, state, last):
+    ws.lxveos()
+    ws.start()
+
+    said(ws)
+
+    lamp = safety(ws)
+    assert (lamp["armed"], lamp["sure"]) == (True, False)
+    assert lamp["not_known"] == [{"port": "COM7", "why": "air_can_write", "said": state,
+                                  "words": f"{last} {UNSURE} {TO_BE_SURE}"}]
+    view = arm_state(ws).get_json()
+    assert (view["state"], view["words"]) == (state, f"{last} {UNSURE} {TO_BE_SURE}")
+
+
+def test_the_lamp_s_words_for_a_board_that_said_safe_are_these():
+    assert f"{NOT_ARMED} {UNSURE} {TO_BE_SURE}" == (
+        "The board last said it is not armed. This firmware prints names and text from nearby "
+        "devices as they come, so a device near it can write that line. The app cannot be sure. "
+        "Disarm it at the board, or unplug it, to be sure.")
+
+
+@pytest.mark.parametrize("command", ["evilportal MyNet", 'badble "GUI r"', "nfc clone DEADBEEF"])
+@pytest.mark.parametrize("said, state, last", LOWER_WORDS)
+def test_the_words_before_an_attack_never_say_the_board_refuses_it(ws, waits, said, state, last,
+                                                                   command):
+    ws.lxveos()
+    ws.start()
+    said(ws)
+
+    body = ws.post("/api/command", {"port": "COM7", "command": command}).get_json()
+
+    assert body["arm_state"] == state
+    assert body["label"] == (
+        label_of(command) + f"\n\n{last} {UNSURE} It may transmit when you confirm.")
+
+
+def test_a_board_waiting_for_its_code_is_told_to_type_it_and_is_not_sure(ws, waits):
+    ws.lxveos()
+    ws.start()
+
+    body = step(ws, "request").get_json()
+
+    assert body["arm"]["words"] == ("Waiting for the code. Type the number the board printed "
+                                    "after arm within 30 seconds.")
+    assert safety(ws)["not_known"] == [{"port": "COM7", "why": "air_can_write",
+                                        "said": "pending",
+                                        "words": f"{WAITS} {UNSURE} {TO_BE_SURE}"}]
+
+
+def test_an_armed_word_is_believed_and_makes_the_lamp_sure(ws, waits):
+    ws.lxveos()
+    ws.start()
+    said_safe(ws)
+
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+
+    lamp = safety(ws)
+    assert (lamp["armed"], lamp["sure"], lamp["not_known"]) == (True, True, [])
+    assert attack(ws).get_json()["label"] == label_of("evilportal MyNet")
+
+
+@pytest.fixture
+def sure_answers(monkeypatch):
+    """A firmware whose answer no device nearby can write: the gate's table of the firmwares
+    that answer on a line the air can write, handed in without LxveOS."""
+    monkeypatch.setattr(arm_gate, "AIR_WRITES", frozenset())
+
+
+def test_a_firmware_whose_answer_the_air_cannot_write_is_taken_at_its_word(ws, waits,
+                                                                           sure_answers):
+    ws.lxveos()
+    ws.start()
+
+    disarmed(ws)
+
+    lamp = safety(ws)
+    assert (lamp["armed"], lamp["sure"], lamp["not_known"]) == (False, True, [])
+    assert arm_state(ws).get_json()["words"].startswith("SAFE. ")
+    assert attack(ws).get_json()["label"].endswith(REFUSES)
 
 
 # -- what the app saw start stays until it is stopped through the app --------------------------
@@ -1998,7 +2121,7 @@ def test_no_line_in_a_name_moves_what_a_board_not_armed_said_or_what_runs(ws, wa
 @pytest.mark.parametrize("line", WAITING_LINES)
 def test_a_board_not_armed_said_to_wait_for_its_code_is_taken_from_anywhere(ws, waits, line,
                                                                             tx):
-    # It refuses an attack as before: only the reason in the label changes.
+    # The app is no more sure of it than before: only the word it last said changes.
     board = ws.lxveos()
     ws.start()
     board.tx = tx
@@ -2008,7 +2131,8 @@ def test_a_board_not_armed_said_to_wait_for_its_code_is_taken_from_anywhere(ws, 
     aired(ws, board, f"\n{line}\n")
 
     assert arm_state(ws).get_json()["state"] == "pending"
-    assert attack(ws).get_json()["label"].endswith(REFUSES)
+    assert attack(ws).get_json()["label"].endswith(
+        f"\n\n{WAITS} {UNSURE} It may transmit when you confirm.")
 
 
 @pytest.mark.parametrize("line, what", [
@@ -2041,7 +2165,9 @@ def test_the_app_s_own_stop_answered_ends_what_it_stops(ws, waits):
     lamp = safety(ws)
     assert (lamp["still_running"], lamp["not_known"]) == ([], [])
     step(ws, "disarm")
-    assert (safety(ws)["armed"], safety(ws)["sure"]) == (False, True)
+    lamp = safety(ws)
+    assert (lamp["armed_boards"], lamp["still_running"]) == ([], [])
+    assert [entry["why"] for entry in lamp["not_known"]] == ["air_can_write"]
 
 
 def test_a_stop_answered_while_the_board_was_printing_leaves_it_running(ws, waits, quiet):
@@ -2100,7 +2226,8 @@ def test_after_a_real_reset_what_ran_stays_until_it_is_stopped_and_asked(ws, wai
     ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"})
     step(ws, "status")
     lamp = safety(ws)
-    assert (lamp["armed"], lamp["sure"], lamp["still_running"]) == (False, True, [])
+    assert (lamp["armed_boards"], lamp["still_running"]) == ([], [])
+    assert [entry["why"] for entry in lamp["not_known"]] == ["air_can_write"]
 
 
 # -- each way the app loses sight of a board ---------------------------------------------------

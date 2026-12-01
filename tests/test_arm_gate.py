@@ -31,6 +31,13 @@ NOT_KNOWN = "The board said a state this app does not know. Ask it."
 ANSWER = {"answer": {}}
 
 
+@pytest.fixture
+def sure_answers(monkeypatch):
+    """A firmware whose answer no device nearby can write: the gate's table of the firmwares
+    that answer on a line the air can write, handed in without LxveOS."""
+    monkeypatch.setattr(arm_gate, "AIR_WRITES", frozenset())
+
+
 def _waiting(seconds: int) -> str:
     return (f"Waiting for the code. Type the number the board printed after arm "
             f"within {seconds} seconds.")
@@ -120,12 +127,12 @@ def test_a_board_of_a_firmware_that_does_not_arm():
     assert arm_gate.view(Device(port="COM3", firmware="marauder"), now=1.0)["supports_arm"] is False
 
 
-def test_safe_with_its_age():
+def test_safe_with_its_age(sure_answers):
     v = arm_gate.view(_board("safe", 100.0), now=104.5)
     assert v["state"] == "safe" and v["age_s"] == 4.5 and v["words"] == SAFE
 
 
-def test_pending_within_the_window_and_after_it():
+def test_pending_within_the_window_and_after_it(sure_answers):
     assert arm_gate.view(_board("pending", 100.0), now=129.9)["words"] == _waiting(30)
     assert arm_gate.view(_board("pending", 100.0), now=130.0)["words"] == LAPSED
 
@@ -135,7 +142,7 @@ def clock(monkeypatch):
     monkeypatch.setattr(device_module.time, "monotonic", lambda: 100.0)
 
 
-def test_pending_keeps_the_window_the_board_gave(clock):
+def test_pending_keeps_the_window_the_board_gave(clock, sure_answers):
     dev = _board()
     dev.apply_arm_state({"state": "pending", "token": 3735928559, "window": 45, **ANSWER})
     assert arm_gate.view(dev, now=144.9)["words"] == _waiting(45)
@@ -143,7 +150,7 @@ def test_pending_keeps_the_window_the_board_gave(clock):
 
 
 @pytest.mark.parametrize("window", [None, "x", 0, -5])
-def test_pending_with_no_usable_window_waits_30_seconds(clock, window):
+def test_pending_with_no_usable_window_waits_30_seconds(clock, window, sure_answers):
     dev = _board()
     data = {"state": "pending"} if window is None else {"state": "pending", "window": window}
     dev.apply_arm_state({**data, **ANSWER})
@@ -151,7 +158,7 @@ def test_pending_with_no_usable_window_waits_30_seconds(clock, window):
     assert arm_gate.view(dev, now=130.0)["words"] == LAPSED
 
 
-def test_pending_said_again_without_a_window_waits_30_seconds(clock):
+def test_pending_said_again_without_a_window_waits_30_seconds(clock, sure_answers):
     dev = _board()
     dev.apply_arm_state({"state": "pending", "window": 45, **ANSWER})
     dev.apply_device_info({"arm": "pending", **ANSWER})
@@ -159,7 +166,7 @@ def test_pending_said_again_without_a_window_waits_30_seconds(clock):
     assert arm_gate.view(dev, now=130.0)["words"] == LAPSED
 
 
-def test_pending_from_before_a_restart_has_lapsed():
+def test_pending_from_before_a_restart_has_lapsed(sure_answers):
     v = arm_gate.view(_board("pending"), now=5.0)
     assert v["age_s"] is None and v["words"] == LAPSED
 
@@ -173,7 +180,7 @@ def test_armed_from_before_a_restart_is_not_fresh():
     assert arm_gate.view(_board("armed"), now=5.0)["words"] == ARMED_STALE
 
 
-def test_a_build_that_cannot_transmit():
+def test_a_build_that_cannot_transmit(sure_answers):
     v = arm_gate.view(_board("tx_disabled", 100.0), now=500.0)
     assert v["state"] == "tx_disabled" and v["words"] == TX_DISABLED
 
@@ -227,7 +234,8 @@ def said_every(dev: Device, ticks: list, state: str, until: float, every: float 
         dev.apply_device_info({"arm": state, **ANSWER})
 
 
-def test_a_code_lapses_30_seconds_after_it_was_asked_for_whatever_the_board_repeats(ticks):
+def test_a_code_lapses_30_seconds_after_it_was_asked_for_whatever_the_board_repeats(
+        ticks, sure_answers):
     dev = _board()
     dev.apply_arm_state({"state": "pending", "window": 30, **ANSWER})
     said_every(dev, ticks, "pending", 40.0)
@@ -239,7 +247,7 @@ def test_a_code_lapses_30_seconds_after_it_was_asked_for_whatever_the_board_repe
     assert arm_gate.view(dev, now=29.9)["words"] == _waiting(30)
 
 
-def test_a_new_request_gives_the_code_its_30_seconds_again(ticks):
+def test_a_new_request_gives_the_code_its_30_seconds_again(ticks, sure_answers):
     dev = _board()
     dev.apply_arm_state({"state": "pending", "window": 30, **ANSWER})
     ticks[0] = 25.0
@@ -394,7 +402,7 @@ def test_an_attack_to_a_board_whose_word_the_app_does_not_know(state):
     assert arm_gate.before_attack(_board(state, 1.0), "evilportal X", now=2.0) == DOES_NOT_KNOW
 
 
-def test_an_attack_to_a_board_not_armed_is_said_by_whether_the_gate_holds_it():
+def test_an_attack_to_a_board_not_armed_is_said_by_whether_the_gate_holds_it(sure_answers):
     assert arm_gate.before_attack(_board("safe", 1.0), "evilportal X", now=2.0) == (
         "The board last said it is not armed. It refuses this command until it is armed.")
     assert arm_gate.before_attack(_board("pending", 1.0), "nfc clone DEADBEEF", now=2.0) == (
@@ -421,7 +429,7 @@ def test_a_connected_board_that_said_a_word_the_app_does_not_know_is_not_known()
 
 
 @pytest.mark.parametrize("state", ["safe", "pending", "armed", "tx_disabled"])
-def test_a_connected_board_that_said_a_known_word_is_known(state):
+def test_a_connected_board_that_said_a_known_word_is_known(state, sure_answers):
     assert arm_gate.not_known(_board(state, 1.0, connected=True)) is None
 
 
@@ -444,8 +452,39 @@ def test_a_board_whose_connection_ended_armed():
 def test_a_board_that_ended_armed_and_is_back_is_asked_again():
     dev = _board(armed_when_ended=True, connected=True)
     assert arm_gate.not_known(dev)["why"] == "not_said"
-    dev.arm_state = "safe"
+    dev.arm_state = "armed"
     assert arm_gate.not_known(dev) is None
+
+
+UNSURE = ("This firmware prints names and text from nearby devices as they come, so a device "
+          "near it can write that line. The app cannot be sure.")
+
+
+@pytest.mark.parametrize("state, last", [
+    ("safe", "The board last said it is not armed."),
+    ("pending", "The board last said it is waiting for its arm code."),
+    ("tx_disabled", "The board last said this build cannot transmit attacks.")])
+def test_a_word_lower_than_armed_of_a_board_the_air_can_write_is_never_sure(state, last):
+    dev = _board(state, 1.0, connected=True)
+
+    assert arm_gate.not_known(dev) == {
+        "port": "COM23", "why": "air_can_write", "said": state,
+        "words": f"{last} {UNSURE} Disarm it at the board, or unplug it, to be sure."}
+    assert arm_gate.view(dev, now=100.0)["words"] == (
+        f"{last} {UNSURE} Disarm it at the board, or unplug it, to be sure.")
+    for command in ("evilportal X", "nfc clone DEADBEEF", "scan"):
+        assert arm_gate.before_attack(dev, command, now=2.0) == (
+            f"{last} {UNSURE} It may transmit when you confirm.")
+
+
+def test_the_firmware_is_known_by_its_name_in_any_spelling():
+    dev = Device(port="COM23", firmware="LxveOS", arm_state="safe", connected=True)
+    assert arm_gate.not_known(dev)["why"] == "air_can_write"
+
+
+def test_a_board_that_said_armed_is_taken_at_its_word():
+    assert arm_gate.not_known(_board("armed", 1.0, connected=True)) is None
+    assert arm_gate.before_attack(_board("armed", 1.0), "evilportal X", now=2.0) == ""
 
 
 @pytest.mark.parametrize("connected, advice", [
@@ -474,4 +513,5 @@ def test_the_lamp_names_each_board_by_what_the_app_knows_of_it():
                                     {"port": "COM2", "state": "pending", "age_s": 1.0}]
     assert lamp["still_running"] == [{"port": "COM3", "what": ["the evil portal"]}]
     assert [(e["port"], e["why"]) for e in lamp["not_known"]] == [
-        ("COM3", "not_taken"), ("COM4", "not_said"), ("COM6", "ended_armed")]
+        ("COM2", "air_can_write"), ("COM3", "not_taken"), ("COM4", "not_said"),
+        ("COM6", "ended_armed")]
