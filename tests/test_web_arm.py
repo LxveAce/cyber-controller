@@ -1841,6 +1841,70 @@ def test_stop_all_sent_on_a_quiet_line_is_answered_line_after_line(ws, waits, qu
     assert arm_state(ws).get_json()["state"] == "safe"
 
 
+def stop_all_with_the_portal_and_the_keyboard(ws, answer):
+    """An armed board runs its portal and its keyboard, and STOP ALL is sent. *answer* gives
+    the lines the board prints for each line it takes, from the stand-in's own answer and the
+    line."""
+    board = ws.lxveos()
+    ws.start()
+    armed_quietly(ws)
+    board.emit(PORTAL_UP)
+    board.emit(KEYBOARD_UP)
+    ws.board_time.sleep(QUIET_S)
+    board.answer = lambda text: answer(LxveOS.answer(board, text), text)
+    assert ws.post("/api/broadcast/intent", {"verb": "stop_all"}).status_code == 200
+    assert board.wire[-3:] == ["evilportal stop\n", "badble stop\n", "disarm\n"]
+    return board
+
+
+def what_the_lamp_the_view_and_the_label_say(ws):
+    lamp = safety(ws)
+    return (lamp["armed"], lamp["sure"], lamp["armed_boards"], lamp["still_running"],
+            lamp["not_known"], arm_state(ws).get_json()["words"], attack(ws).get_json()["label"])
+
+
+def stopped_all():
+    """What the lamp, the view and the label say once STOP ALL was answered line by line:
+    nothing runs, and the board last said it is not armed."""
+    unsure = f"{NOT_ARMED} {UNSURE} {TO_BE_SURE}"
+    return (True, False, [], [], [{"port": "COM7", "why": "air_can_write", "said": "safe",
+                                   "words": unsure}],
+            unsure,
+            label_of("evilportal MyNet") + f"\n\n{NOT_ARMED} {UNSURE} It may transmit when you "
+                                           "confirm.")
+
+
+def test_stop_all_answered_ends_what_ran_and_the_board_last_said_it_is_not_armed(ws, waits,
+                                                                              quiet):
+    board = stop_all_with_the_portal_and_the_keyboard(ws, lambda lines, text: lines)
+
+    assert what_the_lamp_the_view_and_the_label_say(ws) == stopped_all()
+    assert board.state == "safe"
+
+
+def test_stop_all_with_a_log_line_between_the_stops_and_the_disarm_says_the_same(ws, waits,
+                                                                              quiet):
+    stop_all_with_the_portal_and_the_keyboard(
+        ws, lambda lines, text: lines + ["I (5) wifi: some log line"] if text == "badble stop"
+        else lines)
+
+    assert what_the_lamp_the_view_and_the_label_say(ws) == stopped_all()
+
+
+def test_stop_all_whose_portal_stop_is_not_answered_says_the_portal_runs_and_what_to_do(
+        ws, waits, quiet):
+    stop_all_with_the_portal_and_the_keyboard(
+        ws, lambda lines, text: [] if text == "evilportal stop" else lines)
+
+    lamp = safety(ws)
+    assert (lamp["armed"], lamp["sure"], lamp["armed_boards"]) == (True, False, [])
+    assert lamp["still_running"] == [{"port": "COM7", "what": ["the evil portal"]}]
+    assert lamp["not_known"] == [not_known("COM7", "not_taken", AIRBORNE,
+                                           what=["the evil portal"])]
+    assert arm_state(ws).get_json()["words"] == AIRBORNE
+    assert attack(ws).get_json()["label"] == label_of("evilportal MyNet") + DOES_NOT_KNOW
+
+
 def in_the_wait(ws, monkeypatch, *lines):
     """While a step waits for the board's answer, *lines* come half a second into the wait, as
     a visitor of a portal or a name in a scan's rows can write them."""
@@ -1937,6 +2001,15 @@ def test_an_answer_once_the_app_sent_the_portal_its_stop_is_taken(ws, waits):
 
     assert body["arm"]["state"] == "safe"
     assert arm_records(ws)[-1]["said"] == "safe"
+    # The board did not answer the stop, so the portal is still seen to run: the board's word
+    # is kept as what it said, and the lamp and the words say the portal may print from the air.
+    lamp = safety(ws)
+    assert (lamp["armed"], lamp["sure"], lamp["armed_boards"]) == (True, False, [])
+    assert lamp["still_running"] == [{"port": "COM7", "what": ["the evil portal"]}]
+    assert lamp["not_known"] == [not_known("COM7", "not_taken", AIRBORNE,
+                                           what=["the evil portal"])]
+    assert body["arm"]["words"] == AIRBORNE
+    assert attack(ws).get_json()["label"] == label_of("evilportal MyNet") + DOES_NOT_KNOW
 
 
 def test_a_portal_started_again_after_its_stop_holds_the_answer_again(ws, waits):
@@ -1953,6 +2026,12 @@ def test_a_portal_started_again_after_its_stop_holds_the_answer_again(ws, waits)
     step(ws, "disarm")
 
     assert arm_state(ws).get_json()["state"] == "armed"
+    lamp = safety(ws)
+    assert [b["state"] for b in lamp["armed_boards"]] == ["armed"]
+    assert lamp["not_known"] == [not_known("COM7", "not_taken", AIRBORNE,
+                                           what=["the evil portal"])]
+    assert arm_state(ws).get_json()["words"] == AIRBORNE
+    assert attack(ws).get_json()["label"] == label_of("evilportal MyNet") + DOES_NOT_KNOW
 
 
 def test_a_portal_running_when_the_connection_ended_holds_the_answer_when_it_is_back(ws, waits):

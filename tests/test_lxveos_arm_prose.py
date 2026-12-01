@@ -265,10 +265,13 @@ _WORDS = (
 )
 
 
+@pytest.mark.parametrize("asked", ["disarm", "arm status", "status", "arm 5"])
 @pytest.mark.parametrize("words", _WORDS)
-def test_words_in_a_name_others_chose_leave_an_armed_board_armed(words):
+def test_words_in_a_name_others_chose_leave_an_armed_board_armed(words, asked):
+    # Asked just before: only that each rule holds to the firmware's whole line keeps the word
+    # out, since a word the rule read would be the answer.
     for line in _carrying(words):
-        assert _board_after(ARMED, line).arm_state == "armed", line
+        assert _board_after(ARMED, Asked(asked), line).arm_state == "armed", line
 
 
 @pytest.mark.parametrize("words", _WORDS)
@@ -536,6 +539,22 @@ def test_a_line_is_split_as_the_board_s_console_splits_it(line, words):
     assert lxveos.console_words(line) == words
 
 
+# split_argv.c (ESP-IDF 4.4): only the space character ends a word (`char_in == SPACE`), and a
+# backslash inside quotes keeps the character after it.
+@pytest.mark.parametrize("line, words", [
+    ("evilportal\tstop", ["evilportal\tstop"]), ("\tdisarm", ["\tdisarm"]),
+    ("disarm\t", ["disarm\t"]), ('"a\\" b"', ['a" b']), ('x "a\\\\b"', ["x", "a\\b"]),
+    ('evilportal ""', ["evilportal", ""])])
+def test_a_tab_stays_in_its_word_and_a_quoted_escape_keeps_its_character(line, words):
+    assert lxveos.console_words(line) == words
+
+
+def test_a_line_with_a_tab_after_its_word_asks_nothing():
+    parser = LxveOSProtocol()
+    parser.note_command("disarm\t")
+    assert _answer(parser, DISARMED) == "unasked"
+
+
 @pytest.mark.parametrize("line", ['evilportal "stop', 'evilportal st"op"', 'evilportal "st"op',
                                   "evilportal st\\op", "disarm\\"])
 def test_a_line_the_documentation_does_not_say_how_to_split_is_not_read(line):
@@ -548,6 +567,15 @@ def test_a_quoted_stop_is_the_app_s_stop():
     parser.note_command('"arm" status')
     assert _answer(parser, ASKED.format("safe")) == {
         "stopped": ["the evil portal", "the karma access point"]}
+
+
+def test_a_note_taken_back_is_the_newest_of_its_own_line():
+    parser = LxveOSProtocol()
+    parser.note_command("evilportal stop")
+    parser.note_command("arm status")
+    parser.forget_command("evilportal stop")
+    assert _answer(parser, "evil-portal stopped (0 credential(s) captured)") == "unasked"
+    assert _answer(parser, ASKED.format("safe")) == {}
 
 
 def test_a_line_the_app_cannot_split_asks_nothing():

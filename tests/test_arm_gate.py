@@ -376,7 +376,8 @@ def test_which_command_the_board_asks_its_gate_about(command, holds):
     ('badble "status"', False), ('"badble"  "stop"', False), ("evilportal  stop", False),
     ('"evilportal" karma', True), ('evilportal "Free WiFi"', True), ('evilportal \\"stop\\"', True),
     ("evilportal st\\op", False), ('evilportal "stop', False), ('evilportal st"op"', False),
-    ('evilportal "st"op', False), ("evilportal stop\\", False)])
+    ('evilportal "st"op', False), ("evilportal stop\\", False), ("evilportal\tkarma", False),
+    ("evilportal\tFree", False), ("evilportal karma\t", True)])
 def test_the_board_s_gate_is_read_from_the_words_as_its_console_splits_them(command, holds):
     assert arm_gate.gate_holds(command) is holds
 
