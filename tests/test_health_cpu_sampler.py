@@ -37,9 +37,13 @@ def _reap_cpu_samplers(monkeypatch):
 
 
 def _reset_sampler(monkeypatch):
+    # A generation past every sampler started before this test, which may still be measuring
+    # the machine: one whose generation the test gave again wrote its measure into the cache.
+    # A generation is never given twice, so it is not put back afterwards.
+    with hm._cpu_lock:
+        hm._cpu_gen += 1
     monkeypatch.setattr(hm, "_cpu_value", 0.0, raising=False)
     monkeypatch.setattr(hm, "_cpu_ts", 0.0, raising=False)
-    monkeypatch.setattr(hm, "_cpu_gen", 0, raising=False)
     monkeypatch.setattr(hm, "_cpu_launching", False, raising=False)
 
 
