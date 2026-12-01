@@ -879,3 +879,28 @@ def test_a_clear_stopped_at_a_held_current_file_with_a_torn_end_joins_nothing_to
         trail.clear()
 
     assert path.read_bytes() == before
+
+
+# -- what breaking the mend on purpose asked for -------------------------------------------------
+
+@pytest.mark.parametrize("after", [b"", b"\n\n"], ids=["at its end", "with blank lines after it"])
+def test_a_log_whose_last_record_is_whole_is_not_rewritten_at_a_start(path, monkeypatch, after):
+    whole = records(path) + after
+    path.write_bytes(whole)
+    rewritten = []
+    monkeypatch.setattr(audit_trail, "_atomic_write_bytes",
+                        lambda where, data: rewritten.append(Path(where).name))
+
+    AuditTrail(path)
+
+    assert rewritten == [], "the whole file was read and written again"
+    assert path.read_bytes() == whole
+
+
+def test_a_line_before_a_torn_end_of_blanks_stays_though_it_is_not_json(path):
+    whole = records(path)
+    append(path, b"not json\n   ")
+
+    AuditTrail(path)
+
+    assert path.read_bytes() == whole + b"not json\n"
