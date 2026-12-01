@@ -671,13 +671,22 @@ def test_stop_all_goes_to_a_board_again_after_a_run_that_was_interrupted(ws, mon
 
 
 def test_stop_all_to_a_board_another_action_holds_is_said_not_to_have_gone(ws, monkeypatch):
+    """The port stays held for all the time STOP ALL waits for it. That wait is noted and not
+    made, so the broadcast's own wait for the board's thread is its long limit, which only ends
+    a hang: with no time at all, a thread the machine started late was not known."""
     conn = ws.board()
     ws.start()
-    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    hold, asked_to_wait = ws.dm.hold, []
+
+    def the_wait_runs_out(port, bound, *, wait=0.0):
+        asked_to_wait.append(wait)
+        return hold(port, bound, wait=0.0)
 
     with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+        monkeypatch.setattr(ws.dm, "hold", the_wait_runs_out)
         answer = send(ws, "stop_all")
 
+    assert asked_to_wait == [broadcast.WAIT_SECONDS]
     body = answer.get_json()
     assert (answer.status_code, body["failed"], body["skipped"]) == (200, 1, 0)
     [result] = body["results"]
