@@ -538,8 +538,10 @@ class AuditTrail:
         line end, or is not JSON. That one line, and nothing before it: a whole line of JSON that
         is no record this version can read, as one a later version wrote, is kept as it is. A
         last line that holds a whole record is no torn line either (:func:`_holds_a_whole`): it
-        is kept, and given back its line end when that alone was lost. The next append then
-        lands on a line boundary.
+        is kept, and given back its line end when that alone was lost. So is one followed only by
+        NUL bytes, which is what a file system leaves where a power cut came before the last
+        bytes of the file were on the disk: the NUL bytes go. A line of NUL bytes alone is torn.
+        The next append then lands on a line boundary.
 
         Only the end of the file is looked at. It is read whole when the end is torn, and then
         rewritten atomically (temp -> fsync -> replace), never truncated in place: a second crash
@@ -557,8 +559,12 @@ class AuditTrail:
         data = path.read_bytes()
         body = data.rstrip() if ends else data
         cut = body.rfind(b"\n") + 1
-        if not ends and _holds_a_whole(body[cut:]):
-            mended = data + b"\n"
+        last = body[cut:].rstrip(b"\0")
+        if _holds_a_whole(last):
+            mended = body[:cut] + last + b"\n"
+            if len(body) - cut > len(last):
+                log.warning("%d NUL bytes after the last record of %s were taken off",
+                            len(body) - cut - len(last), path.name)
         else:
             mended = body[:cut]
             log.warning("A torn last line of %s was taken off: %d bytes", path.name,
