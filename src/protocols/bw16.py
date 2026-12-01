@@ -344,11 +344,12 @@ class BW16Protocol(BaseProtocol):
             ("AT+", "RTL_HalBleMacInit", "rltk_wlan", "hci_read_rom_check", "AmebaD"))
 
 
-# --- Target actions: what this protocol can do to each target type ---
-# BW16 selects scan results by INDEX (AT+DEAUTHIDX=<n>), not by MAC, and its Vampire scan prints no BSSID.
-# The ingest layer keeps those APs under a synthetic source-tagged key with their scan index, and the
-# resolver only offers this {index} action for APs THIS BW16 discovered (source-restricted) and drops it
-# when no index is known — a scan index is valid only for its own device's list.
+# Vampire reports no BSSID. Keep each index tied to the device that supplied it and omit actions
+# without an index. A name containing a line break can forge a final row with a plausible
+# number. The board uses its own list and cannot confirm which network occupies that row.
+NUMBER_NOTE = ("The board acts on its own row {index}, and the name the app shows for it was "
+               "read from the board's list, which a device nearby can write into.")
+
 TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
     TargetType.AP: [
         TargetAction(
