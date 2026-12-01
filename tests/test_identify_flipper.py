@@ -37,6 +37,7 @@ SILENT = ("This port has a Flipper Zero's USB identity, but its command line did
 SILENT_AFTER_AN_ANSWER = SILENT + (
     " It had answered earlier on this connection. Its DTR line is low again now, and that ends "
     "any command the Flipper was still running.")
+OVERTAKEN = "Another identify of this port started after this one and took its place."
 
 DRAWING = [
     "              _.-------.._                    -,",
@@ -1076,7 +1077,8 @@ class Noted(Board):
         super().write(text)
 
 
-def plug_noted(monkeypatch, probe_word=lambda: WORD) -> tuple[DeviceManager, Noted]:
+def plug_noted(monkeypatch, probe_word=lambda: WORD,
+               board_type: BoardType = BoardType.FLIPPER_ZERO) -> tuple[DeviceManager, Noted]:
     built: list[Noted] = []
 
     def build(port, baud=115200, line_ending="\n", dtr=False):
@@ -1086,7 +1088,7 @@ def plug_noted(monkeypatch, probe_word=lambda: WORD) -> tuple[DeviceManager, Not
     monkeypatch.setattr(dm_module, "SerialConnection", build)
     monkeypatch.setattr(handshake, "time", Clock())
     dm = DeviceManager(identify_on_connect=lambda: False, probe_word=probe_word)
-    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    dm.add_device(Device(port="COM7", board_type=board_type))
     dm.open_connection("COM7")
     held_once(dm)
     return dm, built[0]
@@ -1128,9 +1130,12 @@ def refused_identify(dm: DeviceManager, done: threading.Event) -> threading.Thre
     return threading.Thread(target=ask, daemon=True)
 
 
-def test_a_probe_a_newer_identify_overtook_before_its_word_raises_no_line(monkeypatch):
-    # Another identify starts after this one, and ends, before this one's word goes out.
-    dm, port = plug_noted(monkeypatch)
+@pytest.mark.parametrize("board_type", [BoardType.FLIPPER_ZERO, BoardType.ESP32],
+                         ids=["a Flipper's identity", "ESP32"])
+def test_a_probe_a_newer_identify_overtook_before_its_write_writes_nothing(
+        monkeypatch, board_type):
+    # Another identify starts after this one, and ends, before this one's line goes out.
+    dm, port = plug_noted(monkeypatch, board_type=board_type)
     asking, done = threading.current_thread(), threading.Event()
     other = refused_identify(dm, done)
 
@@ -1143,8 +1148,9 @@ def test_a_probe_a_newer_identify_overtook_before_its_word_raises_no_line(monkey
 
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
 
-    assert done.is_set() and result.stale
-    assert port.wire == [WORD] and ("dtr", True) not in port.events
+    assert done.is_set() and result.stale and result.sent == 0
+    assert result.note == OVERTAKEN
+    assert port.wire == [] and port.events == []
     assert port.line_ending == "\n"
 
 
@@ -1345,7 +1351,7 @@ def test_a_persons_word_during_identifys_wait_moves_the_line_at_once(monkeypatch
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=1, settle=0)
 
     assert seen == [(False, "\n")]
-    assert result.stale
+    assert result.stale and result.note == ""
     # The probe the person overtook leaves the line alone at its end.
     assert port.events == [("dtr", True), ("write", WORD), ("dtr", False)]
     assert port.line_ending == "\n"

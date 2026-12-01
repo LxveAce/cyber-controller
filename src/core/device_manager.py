@@ -6,7 +6,7 @@ import copy
 import logging
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Callable, Iterator
@@ -60,6 +60,9 @@ FLIPPER_SILENT = (
 FLIPPER_SILENT_AFTER_AN_ANSWER = FLIPPER_SILENT + (
     " It had answered earlier on this connection. Its DTR line is low again now, and that ends "
     "any command the Flipper was still running.")
+
+#: What identify says when a newer identify of the port started before it ended.
+IDENTIFY_OVERTAKEN = "Another identify of this port started after this one and took its place."
 
 
 class Origin(Enum):
@@ -160,7 +163,7 @@ class _Wire:
     line_lock: Any = field(default_factory=threading.Lock)
     #: The probe whose question to a Flipper holds the DTR line, from the write that raised it to
     #: its end.
-    asker: object | None = None
+    asker: _Probe | None = None
 
     @property
     def state(self) -> PortState:
@@ -184,6 +187,14 @@ def _dtr_for(dev: Device, wire: _Wire) -> bool:
 
     return holds_dtr_for(dev.firmware) and (
         dev.firmware_forced or wire.answered_on == wire.epoch)
+
+
+@dataclass(eq=False)
+class _Probe:
+    """One identify of a port, from its start to its end."""
+
+    #: A newer identify of the same port started before this one ended.
+    overtaken: bool = False
 
 
 @dataclass(frozen=True)
@@ -249,7 +260,7 @@ class DeviceManager:
         # concurrent opens can't both create a SerialConnection (the second would overwrite/leak the
         # first). Created lazily under _lock; different ports never block each other.
         self._build_locks: dict[str, threading.Lock] = {}
-        self._probe_tokens: dict[str, object] = {}
+        self._probe_tokens: dict[str, _Probe] = {}
         # port -> the serial connection this manager opened, with its gate watch and write lock.
         # A link injected through attach_connection is not a serial port and has no entry of its
         # own: a node link writes onto its gateway's port and answers to that port's entry.
@@ -1028,7 +1039,9 @@ class DeviceManager:
         proof. Returns ``None`` when the port has no live connection: nothing was written. When
         the connection or the firmware selection changed while the probe waited, the result comes
         back marked ``stale``: it changes nothing and proves nothing, and its ``sent`` still says
-        what the probe had written by then.
+        what the probe had written by then. A probe writes nothing once a newer identify of the
+        port has started or its firmware was set, and where a newer identify took its place the
+        result's ``note`` is :data:`IDENTIFY_OVERTAKEN`.
 
         The port first gets its settle time to show a prompt, and each probe line is admitted on
         its own, so a refusal that answers ``help`` stops ``status``.
@@ -1051,10 +1064,9 @@ class DeviceManager:
         record or error.
         RTS is never raised. A port a person marked a Flipper is asked the same word, its line
         high on their word, since no line a board prints by itself names a Flipper. A probe holds
-        the line from the write that raises it to its end, and raises nothing once a newer
-        identify of the port has started. The end of an older probe leaves the line to a newer
-        one that raised it, and lowers it under one that has not written yet. The line falls at
-        the probe's end behind no write or run that took the port.
+        the line from the write that raises it to its end. The end of an older probe leaves the
+        line to a newer one that raised it, and lowers it under one that has not written yet.
+        The line falls at the probe's end behind no write or run that took the port.
 
         The probe on connect asks only while the person's setting is on, and never a board that
         answered as a Flipper on this connection.
@@ -1085,7 +1097,10 @@ class DeviceManager:
             # detached while it waits, so a stale probe cannot write into a replacement.
             candidate = copy.deepcopy(dev)
             selection = (dev.firmware, dev.firmware_forced)
-            token = object()
+            older = self._probe_tokens.get(port)
+            if older is not None:
+                older.overtaken = True
+            token = _Probe()
             self._probe_tokens[port] = token
             flipper_identity = dev.board_type is BoardType.FLIPPER_ZERO
             # Only on a serial port this manager opened: a link that rides another port has no
@@ -1107,22 +1122,22 @@ class DeviceManager:
         def admitted(put: Callable[[], Any]) -> Any:
             def write() -> Any:
                 nonlocal was_high
+                # A probe that a newer identify or a firmware set overtook writes nothing. For a
+                # Flipper the probe holds the line from the write that raises it. What an
+                # earlier answer proved holds no more: only this question's answer counts now.
+                # A Flipper's command line prints nothing for 33 ms after DTR goes high, so all
+                # it prints comes after the probe has counted what came before.
+                with own.line_lock if ask_flipper else nullcontext():
+                    with self._lock:
+                        if self._probe_tokens.get(port) is not token:
+                            raise SendRefused(IDENTIFY_OVERTAKEN)
+                    if ask_flipper:
+                        was_high = _dtr_for(dev, own)
+                        own.asker = token
+                        own.answered_on = own.proven_at = None
+                        conn.set_dtr(True)
                 if ask_flipper:
-                    # The probe holds the line from the write that raises it, if no newer
-                    # identify has started meanwhile. What an earlier answer proved holds no
-                    # more: only this question's answer counts now. A Flipper's command line
-                    # prints nothing for 33 ms after DTR goes high, so all it prints comes after
-                    # the probe has counted what came before.
-                    with own.line_lock:
-                        with self._lock:
-                            newest = self._probe_tokens.get(port) is token
-                        if newest:
-                            was_high = _dtr_for(dev, own)
-                            own.asker = token
-                            own.answered_on = own.proven_at = None
-                            conn.set_dtr(True)
-                    if newest:
-                        conn.line_ending = line_ending_for("flipper")
+                    conn.line_ending = line_ending_for("flipper")
                 return put()
 
             try:
@@ -1150,7 +1165,9 @@ class DeviceManager:
                         or (dev.firmware, dev.firmware_forced) != selection):
                     # Superseded: neither publish it nor notify consumers. What it wrote is
                     # still a fact the caller may have to tell a person.
-                    return result.dropped()
+                    dropped = result.dropped()
+                    return (replace(dropped, note=IDENTIFY_OVERTAKEN) if token.overtaken
+                            else dropped)
                 wire = self._wire_for(port)
                 if self._state(conn, wire) is PortState.GATED:
                     # The gate answered the probe. Nothing the board said counts as a banner.
