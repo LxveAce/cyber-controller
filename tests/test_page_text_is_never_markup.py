@@ -4,14 +4,17 @@ The page builds markup by hand. A name from a board, the air, a file or the netw
 only through ``esc()`` in ``reform.js``, and an address only through a checker. This test reads
 every script under ``static/`` (not ``vendor/``) and the scripts of every template, and holds that:
 
-- each statement that assigns ``innerHTML`` or ``outerHTML``, or calls ``insertAdjacentHTML`` or
-  ``document.write``, is built from pieces that pass: a string literal, ``esc(...)`` or
-  ``tile(...)``, a number made by ``toFixed``, ``Math.*``, ``parseInt`` or ``Number``, or a
-  variable that its function built only from passing pieces;
+- each statement that assigns ``innerHTML`` or ``outerHTML``, or calls ``insertAdjacentHTML``,
+  ``document.write``, ``createContextualFragment`` or ``parseFromString``, is built from pieces
+  that pass: a string literal, ``esc(...)`` or ``tile(...)``, a number made by ``toFixed``,
+  ``Math.*``, ``parseInt`` or ``Number``, or a variable that its function built only from passing
+  pieces;
 - an ``href``, ``src``, ``action``, ``formAction``, ``srcdoc`` or ``style`` set from a value, by
   property, by ``setAttribute``, as a key of an object literal (the element helpers take their
-  attributes that way) or inside a built string, goes through ``releaseURL``,
+  attributes that way) or inside a built string, and an address handed to ``window.open``,
+  ``location.assign``, ``location.replace`` or set as ``location``, goes through ``releaseURL``,
   ``encodeURIComponent`` or ``URL.createObjectURL``, or is a literal;
+- ``eval`` and ``Function`` are handed literals only;
 - ``textContent`` is never set from ``esc(...)``: it shows text as written already;
 - no template uses ``|safe`` on anything but a literal or ``tree_json``, ``Markup(`` or
   ``autoescape false``.
@@ -44,6 +47,11 @@ MARKUP_CALLS = {"esc", "tile"}
 NUMBER_CALLS = {"parseInt", "Number"}
 URL_CHECKERS = {"releaseURL", "encodeURIComponent"}
 URL_ATTRS = {"href", "src", "action", "formaction", "srcdoc", "style"}
+#: What a piece that does not pass is, by what it is used as.
+RULES = {"markup": "markup from a value", "url": "an address or a style from a value",
+         "code": "code from a value"}
+#: The objects ``location`` is read from as the page's address.
+WINDOWS = {"window", "document", "self", "top", "parent"}
 ASSIGN_OPS = {"=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=",
               "&&=", "||=", "??="}
 #: Assignments whose value is the right side as it is; any other makes a number.
@@ -530,8 +538,7 @@ class Script:
             return None
         if node.kind == "name":
             return self.judge_variable(node, mode, seen)
-        self.fail(node, "an address or a style from a value" if mode == "url"
-                  else "markup from a value")
+        self.fail(node, RULES[mode])
 
     def _number(self, node: Node) -> bool:
         if node.kind != "call":
@@ -545,8 +552,7 @@ class Script:
             return
         values = self.values_of(node)
         if values is None:
-            return self.fail(node, "an address or a style from a value" if mode == "url"
-                             else "markup from a value")
+            return self.fail(node, RULES[mode])
         for value in values:
             self.judge(value, mode, seen | {(node.op, mode)})
 
@@ -613,9 +619,24 @@ class Script:
             elif prop in ("write", "writeln") and text(i - 2) == "document" and op == "(":
                 for arg in self.parser.arguments(i + 2, match[i + 1]):
                     self.judge(arg, "markup")
+            elif prop in ("createContextualFragment", "parseFromString") and op == "(":
+                args = self.parser.arguments(i + 2, match[i + 1])
+                if args:
+                    self.judge(args[0], "markup")
             elif prop.lower() in URL_ATTRS and op == "=" or \
-                    prop == "cssText" and text(i - 2) == "style" and op == "=":
+                    prop == "cssText" and text(i - 2) == "style" and op == "=" or \
+                    t.text == "location" and t.kind == "name" and op == "=" and \
+                    (not prop or text(i - 2) in WINDOWS):
                 self.judge(self.parser.assign(i + 2)[0], "url")
+            elif op == "(" and (prop == "open" and text(i - 2) == "window" or
+                                prop in ("assign", "replace") and text(i - 2) == "location"):
+                args = self.parser.arguments(i + 2, match[i + 1])
+                if args:
+                    self.judge(args[0], "url")
+            elif t.kind == "name" and t.text in ("eval", "Function") and op == "(" and \
+                    text(i - 1) not in (".", "?.", "function"):
+                for arg in self.parser.arguments(i + 2, match[i + 1]):
+                    self.judge(arg, "code")
             elif prop == "setAttribute" and op == "(":
                 args = self.parser.arguments(i + 2, match[i + 1])
                 if args and args[0].kind != "str":
@@ -802,6 +823,20 @@ def test_an_entry_that_no_longer_matches_fails():
     ("el.formAction = name;", "an address or a style from a value: name"),
     ("make('a', { href: name, text: 'x' });", "an address or a style from a value: name"),
     ("el.textContent = 'n ' + esc(name);", "textContent set from esc(): esc(name)"),
+    ("window.open(name);", "an address or a style from a value: name"),
+    ("window.open('/reform#' + name, 'cc_x', 'width=9');",
+     "an address or a style from a value: name"),
+    ("location.assign(name);", "an address or a style from a value: name"),
+    ("window.location.replace('/x?' + name);", "an address or a style from a value: name"),
+    ("location = name;", "an address or a style from a value: name"),
+    ("window.location = name;", "an address or a style from a value: name"),
+    ("document.location.href = name;", "an address or a style from a value: name"),
+    ("var f = document.createRange().createContextualFragment('<b>' + name);",
+     "markup from a value: name"),
+    ("var d = new DOMParser().parseFromString(name, 'text/html');", "markup from a value: name"),
+    ("eval(name);", "code from a value: name"),
+    ("var f = new Function('a', 'return a' + name);", "code from a value: name"),
+    ("var f = Function(esc(name));", "code from a value: esc(name)"),
 ])
 def test_each_way_of_making_markup_or_an_address_is_read(body, piece):
     faults = _with_function(body)
@@ -818,6 +853,9 @@ def test_each_way_of_making_markup_or_an_address_is_read(body, piece):
     "el.href = '/api/x?name=' + encodeURIComponent(name);",
     "el.href = URL.createObjectURL(name);",
     "el.textContent = name + ' & <b>';",
+    "var u = URL.createObjectURL(name); window.open(u, '_blank');",
+    "location.replace('/reform'); location.reload(); name.replace(/a/g, name);",
+    "var f = document.createRange().createContextualFragment('<b>' + esc(name) + '</b>');",
 ])
 def test_what_the_page_builds_from_passing_pieces_passes(body):
     assert _with_function(body) == []
