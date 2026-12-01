@@ -158,8 +158,8 @@ class LxveNodeProtocol(BaseProtocol):
 
     def __init__(self) -> None:
         # The DEMUX target parser. Lazily defaulted to the generic passthrough so a node with an unknown /
-        # unset relayed firmware still surfaces the target's console as `info` (never dropped). Set from the
-        # `node` frame's `target=` hint or explicitly by CC via set_target_protocol().
+        # unset relayed firmware still surfaces the target's console as `info` (never dropped). Set by CC
+        # from the firmware a person chose via set_target_protocol().
         self._target_proto: BaseProtocol | None = None
         self._target_name: str = ""
 
@@ -180,9 +180,9 @@ class LxveNodeProtocol(BaseProtocol):
 
     def set_target_protocol(self, proto) -> None:
         """Point the demux at the relayed target's firmware. Accepts an internal name (``"marauder"``) or a
-        ready parser instance (anything with ``parse_line``). Called by CC when the operator picks the
-        relayed firmware, or automatically from a ``node`` frame's ``target=`` hint. Idempotent: setting the
-        same name again is a no-op (keeps the existing parser instance + its per-connection scan ordinals)."""
+        ready parser instance (anything with ``parse_line``). Called by CC with the relayed firmware the
+        operator picked, never from a line. Idempotent: setting the same name again is a no-op (keeps the
+        existing parser instance + its per-connection scan ordinals)."""
         if isinstance(proto, str):
             name = proto.strip().lower()
             if not name or name == self._target_name:
@@ -237,14 +237,10 @@ class LxveNodeProtocol(BaseProtocol):
             # kept as the node's and applied to nothing.
             if "arm" in data:
                 data["node_arm"] = data.pop("arm")
-            # A `target=<fw>` hint auto-binds the demux, so a relayed Marauder routes to marauder.py without
-            # the operator picking it. Guarded so a bad/unknown name just falls back to generic.
-            tgt = kv.get("target")
-            if tgt:
-                try:
-                    self.set_target_protocol(tgt)
-                except Exception:  # noqa: BLE001 — a demux bind must never break identity ingestion
-                    pass
+            # For the same reason what the node says it relays is only shown: the far board's
+            # parser is the one a person chose.
+            if "target" in data:
+                data["target_said"] = data.pop("target")
             return ParsedEvent(event_type="device_info", data=data, raw=raw)
 
         # `rx` — DEMUX: one wrapped target console line. Decode the hex payload and delegate to the target's

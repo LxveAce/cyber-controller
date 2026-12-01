@@ -154,8 +154,9 @@ class Device:
 
     #: device_info keys kept as telemetry — identifying status-line fields EXCEPT the
     #: raw caps bitmask + its decoded tokens (those drive runtime_capabilities instead).
+    #: target_said is the firmware an LxveNode line said the node relays, shown and never bound.
     _TELEMETRY_KEYS = ("fw", "board", "chip", "ui", "panel", "ops", "ops_attach", "heap",
-                       "proto_version", "tx")
+                       "proto_version", "tx", "target_said")
 
     def __post_init__(self) -> None:
         if not self.name:

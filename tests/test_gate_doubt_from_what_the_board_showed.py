@@ -103,7 +103,8 @@ def test_the_same_board_after_a_boot_rom_line_gives_a_sure_gate(boards, rom):
 def test_a_port_with_no_table_gives_a_sure_gate(boards, firmware, lines):
     board = boards(firmware=firmware).open()
     board.prints(*lines)
-    assert board.dm.get_device("COM7").seen_running == (PORTAL,) * bool(lines)
+    # A node line names the far board's firmware only to show it: the start is plain text here.
+    assert board.dm.get_device("COM7").seen_running == ()
 
     board.prints(PROMPT)
 

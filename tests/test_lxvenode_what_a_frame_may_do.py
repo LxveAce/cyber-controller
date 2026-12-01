@@ -37,3 +37,30 @@ def test_the_arm_word_of_a_node_frame_is_kept_in_its_event_as_the_node_s():
     assert ev.event_type == "device_info"
     assert ev.data["node_arm"] == "safe"
     assert "arm" not in ev.data
+
+
+# lxveos_cli.c:1881 of 3b1c401, the answer to `arm status`.
+ARM_STATE = "arm state: {}"
+
+
+def test_a_node_frame_that_names_a_firmware_binds_no_parser():
+    parser = LxveNodeProtocol()
+    parser.parse_line("LXNODE/0 node target=lxveos")
+    ev = parser.parse_line(ARM_STATE.format("safe"))
+    assert (ev.event_type, ev.data) == ("info", {"message": "arm state: safe"})
+
+
+def test_after_a_node_frame_that_names_lxveos_its_arm_word_is_not_read():
+    node = Device(port="COM9", firmware="lxvenode", connected=True)
+    conn = node_port(node)
+    conn.feed("LXNODE/0 node target=lxveos")
+    conn.feed(ARM_STATE.format("armed"))
+    assert node.arm_state == ""
+
+
+def test_what_the_node_said_it_relays_is_shown_in_its_telemetry():
+    node = Device(port="COM9", firmware="lxvenode", connected=True)
+    node_port(node).feed("LXNODE/0 node target=generic")
+    assert node.telemetry["target_said"] == "generic"
+    ev = LxveNodeProtocol().parse_line("LXNODE/0 node target=lxveos")
+    assert ev.data["target_said"] == "lxveos" and "target" not in ev.data

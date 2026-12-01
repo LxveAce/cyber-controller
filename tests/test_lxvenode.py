@@ -157,10 +157,11 @@ def test_rx_without_payload_is_benign_info(proto):
     assert fake.seen == []          # nothing delegated for an empty payload
 
 
-def test_node_target_hint_auto_binds_demux(proto):
-    # A `node` frame's target= hint auto-points the demux at the relayed firmware (real registry lookup)
-    proto.parse_line("LXVENODE/1 node role=base target=marauder")
-    assert proto.target_protocol_name == "marauder"
+def test_node_target_hint_is_only_shown(proto):
+    # A name the far board prints can write a `node` line, so its target= binds nothing
+    ev = proto.parse_line("LXVENODE/1 node role=base target=marauder")
+    assert ev.data["target_said"] == "marauder"
+    assert proto.target_protocol_name == ""
 
 
 def test_set_target_protocol_by_name_is_idempotent(proto):
