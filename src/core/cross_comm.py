@@ -75,8 +75,9 @@ _MAX_TARGETS = 5000
 TARGETS_FULL = ("The target list is full: it holds the {:,} targets seen most recently, and those "
                 "seen longest ago go from it.")
 #: What a board's scan row says of an access point besides its number, in ``extra``: the run
-#: of the list it came in and what makes that run doubtful. They come and go with the number.
-ROW_FACTS = ("run", "doubt")
+#: of the list it came in, what makes that run doubtful, and an address the line printed that
+#: is not taken as the access point's. They come and go with the number.
+ROW_FACTS = ("run", "doubt", "said_bssid")
 
 
 def targets_went(state: dict[str, Any]) -> str | None:

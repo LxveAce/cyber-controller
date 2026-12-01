@@ -96,7 +96,7 @@ def test_parse_bracket_format_full(proto: BW16Protocol) -> None:
         "ssid": "MySSID",
         "channel": 6,
         "rssi": -42,
-        "bssid": "AA:BB:CC:DD:EE:FF",
+        "said_bssid": "AA:BB:CC:DD:EE:FF",
         "run": None,
         "doubt": [OUTSIDE],
     }
@@ -130,7 +130,7 @@ def test_parse_bracket_double_digit_index(proto: BW16Protocol) -> None:
     assert event.data["index"] == 10
     assert event.data["channel"] == 149  # 5 GHz channel
     assert event.data["rssi"] == -67
-    assert event.data["bssid"] == "11:22:33:44:55:66"
+    assert event.data["said_bssid"] == "11:22:33:44:55:66"
 
 
 def test_parse_ssid_with_spaces(proto: BW16Protocol) -> None:
@@ -189,7 +189,7 @@ def test_parsed_fields_have_correct_types(proto: BW16Protocol) -> None:
     assert isinstance(event.data["channel"], int)
     assert isinstance(event.data["rssi"], int)
     assert isinstance(event.data["ssid"], str)
-    assert isinstance(event.data["bssid"], str)
+    assert isinstance(event.data["said_bssid"], str)
 
 
 # ── parse_line: AT status acknowledgements ───────────────────────────

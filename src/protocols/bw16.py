@@ -63,7 +63,9 @@ _RE_AP_VAMPIRE = re.compile(
 
 # Fallback layout seen on some other RTL deauther forks (bracketed index,
 # labelled fields, BSSID last): "[0] MySSID  ch:6  -42dBm  AA:BB:CC:DD:EE:FF".
-# Channel, RSSI and BSSID are all optional so a sparse fork still parses.
+# Channel, RSSI and BSSID are all optional so a sparse fork still parses. The shipped Vampire
+# never prints this layout, and a network's name can print it, so its BSSID is only what the
+# line said: the row is kept by its number, as a Vampire row is.
 _RE_AP_BRACKET = re.compile(
     r"^\[(?P<index>\d+)\]\s+"
     r"(?P<ssid>.{1,64}?)"   # bounded: see _RE_AP_VAMPIRE (same O(n^2)-backtracking guard)
@@ -238,7 +240,8 @@ class BW16Protocol(BaseProtocol):
         """Build an ``ap_found`` event from a matched scan-list line.
 
         Only the fields the firmware actually printed are populated; the index
-        and SSID are always present, while BSSID / channel / RSSI are optional.
+        and SSID are always present, while channel / RSSI are optional. A BSSID a
+        bracket row printed is ``said_bssid``, never the access point's ``bssid``.
         """
         data: dict[str, object] = {
             "index": int(m.group("index")),
@@ -246,7 +249,7 @@ class BW16Protocol(BaseProtocol):
         }
         groups = m.groupdict()
         if groups.get("bssid"):
-            data["bssid"] = groups["bssid"]
+            data["said_bssid"] = groups["bssid"]
         if groups.get("channel"):
             data["channel"] = int(groups["channel"])
         if groups.get("rssi"):

@@ -305,3 +305,42 @@ def test_a_head_that_begins_a_clean_list_inside_the_board_s_run_is_still_doubtfu
 
     assert (bench.ap(0).ssid, bench.ap(0).extra["run"]) == ("x", 2)
     assert {n: bench.reasons(n) for n in (0, 8, 9)} == {n: ["outside"] for n in (0, 8, 9)}
+
+
+# -- a bracket row -----------------------------------------------------------------------------
+
+def test_a_bracket_row_is_kept_by_its_number_and_its_address_as_what_the_line_said():
+    bench = Bench()
+
+    bench.scan("[0] a 00:11:22:33:44:55")
+
+    assert bench.pool.get("ap:00:11:22:33:44:55") is None
+    assert [t.key for t in bench.pool.all()] == ["ap:idx:COM7:0"]
+    assert bench.ap(0).extra["said_bssid"] == "00:11:22:33:44:55"
+    assert bench.ap(0).vendor == ""
+
+
+def test_a_network_named_with_a_bracket_row_inside_makes_no_access_point_of_its_address():
+    bench = Bench()
+
+    bench.scan(*rows(0, 1, 2), row(3, "\n[0] a 00:11:22:33:44:55\n", ch=11, rssi=-70))
+
+    assert bench.pool.get("ap:00:11:22:33:44:55") is None
+    assert bench.ap(0).ssid == "a"
+    assert bench.reasons(0) == ["broken", "order", "twice"]
+
+
+def test_a_bracket_row_gives_no_bssid_and_says_what_its_line_said():
+    event = BW16Protocol().parse_line("[10] FiveGigNet  ch:149  -67dBm  11:22:33:44:55:66")
+
+    assert "bssid" not in event.data
+    assert event.data["said_bssid"] == "11:22:33:44:55:66"
+
+
+def test_what_a_line_said_goes_when_the_board_lists_the_number_again_without_it():
+    bench = Bench()
+    bench.scan("[0] a 00:11:22:33:44:55")
+
+    bench.scan(row(0, "a"))
+
+    assert "said_bssid" not in bench.ap(0).extra
