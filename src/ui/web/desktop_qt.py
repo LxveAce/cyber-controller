@@ -104,6 +104,21 @@ def shell_page_class(page_class, open_url: Callable[[Any], Any]):
         else:
             log.warning("A link to %s was not opened.", qurl.scheme())
 
+    class NewWindowPage(page_class):
+        """Hand off or refuse the first URL before loading anything, then discard the page."""
+
+        taken = False
+
+        def acceptNavigationRequest(self, qurl, nav_type, is_main_frame):  # noqa: N802 (Qt override)
+            self.take(qurl)
+            return False
+
+        def take(self, qurl) -> None:
+            if not self.taken:
+                self.taken = True
+                hand_out(qurl)
+                self.deleteLater()
+
     class ShellPage(page_class):
         def acceptNavigationRequest(self, qurl, nav_type, is_main_frame):  # noqa: N802 (Qt override)
             if is_main_frame and qurl.host() not in _LOCAL_HOSTS:
@@ -112,10 +127,11 @@ def shell_page_class(page_class, open_url: Callable[[Any], Any]):
             return super().acceptNavigationRequest(qurl, nav_type, is_main_frame)
 
         def createWindow(self, _wtype):  # noqa: N802 (Qt override)
-            # A link asked for a new window: its first address goes out, and the page is dropped.
-            tmp = page_class(self)
-            tmp.urlChanged.connect(lambda u, p=tmp: (hand_out(u), p.deleteLater()))
-            return tmp
+            page = NewWindowPage(self)
+            # Some Qt builds only report the URL via urlChanged.
+            # Hand it to the browser once, whichever callback runs first.
+            page.urlChanged.connect(page.take)
+            return page
 
     return ShellPage
 
