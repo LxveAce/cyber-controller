@@ -14,6 +14,7 @@ import io
 import json
 import os
 import shutil
+import threading
 import types
 import urllib.error
 import zipfile
@@ -345,6 +346,65 @@ def test_an_archive_whose_name_is_no_plain_file_name_is_refused_and_not_asked_fo
     assert orbic.said[-1] == refused(f"{name!r} is not a name the app keeps a file under.")
     assert orbic.github.asked == [API]
     nothing_was_installed(orbic)
+
+
+# -- the hold while it is unpacked ---------------------------------------------------------------
+
+class Page:
+    """The app's routes as the page asks them, signed in, with the request token."""
+
+    def __init__(self, monkeypatch, tmp_path):
+        pytest.importorskip("flask")
+        from src.core.cross_comm import EventBus, TargetPool
+        from src.core.device_manager import DeviceManager
+        from src.core.flash_engine import FlashEngine
+        from src.ui.web.app import create_app
+
+        monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+        monkeypatch.setenv("CC_WEB_USER", "admin")
+        monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+        app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
+        self.client = app.test_client()
+        with self.client.session_transaction() as sess:
+            sess["authenticated"] = True
+            sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
+            sess["csrf"] = "tok"
+
+    def delete(self, name: str):
+        return self.client.delete(f"/api/downloads/{name}", headers={"X-CSRF-Token": "tok"})
+
+
+IN_USE = (f"{ARCHIVE} is in use by a flash, so it was not deleted. It can be deleted when the "
+          "flash is done.")
+
+
+@pytest.mark.parametrize("install", ["the network install", "the older install"])
+def test_a_delete_of_the_archive_while_it_is_unpacked_is_refused_and_the_install_goes_on(
+        monkeypatch, tmp_path, install):
+    monkeypatch.setattr(flash_core, "_cache_path_locks", {})
+    page = Page(monkeypatch, tmp_path)
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(an_archive()))
+    monkeypatch.setattr(adb_backend, "_run_adb", lambda argv, on_line, timeout=120: (0, ""))
+    answers = []
+
+    def on_line(line: str) -> None:
+        orbic.said.append(line)
+        if line == f"[extract] {ARCHIVE}":
+            asking = threading.Thread(target=lambda: answers.append(page.delete(ARCHIVE)))
+            asking.start()
+            asking.join(60)
+            assert not asking.is_alive(), "the delete waited for the install"
+
+    if install == "the network install":
+        assert adb_backend.install_orbic_network("a password", on_line, runner=orbic.run) == 0
+    else:
+        assert adb_backend.install_rayhunter(on_line) == 0
+
+    assert [(answer.status_code, answer.get_json()) for answer in answers] == [
+        (409, {"error": IN_USE})]
+    assert in_the_store() == [ARCHIVE, ARCHIVE + ".meta"]
+    deleted = page.delete(ARCHIVE)
+    assert (deleted.status_code, in_the_store()) == (200, []), "once it is unpacked, it can go"
 
 
 # -- the .sha256 file ----------------------------------------------------------------------------

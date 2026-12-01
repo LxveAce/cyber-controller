@@ -429,16 +429,19 @@ def _kept_archive(asset: Dict, tag: str, sha256: str, on_line: Line) -> Iterator
 
     It is written as it arrives (``downloads.keep``), with ``downloads.MOST_ARCHIVE_BYTES`` at
     most, and held to the digest the release lists for it and to *sha256*: one that does not
-    match either is ``downloads.Refused``, and nothing of it is kept."""
+    match either is ``downloads.Refused``, and nothing of it is kept. From the moment it is
+    kept until this ends it is held as a flash holds the file it uses, so that a delete of it
+    is refused (``flash_core.delete_download``)."""
     name = flash_core._safe_cache_name(asset["name"])
     url = _require_allowed_url(asset.get("browser_download_url"))
     path = os.path.join(downloads.folder(), name)
     said = downloads.Said(**downloads.what_a_release_lists(asset), pin=sha256, release=tag)
-    on_line(f"[download] {downloads.shown(name)}")
-    kept = downloads.keep(lambda: _open(url), path, url, said, downloads.MOST_ARCHIVE_BYTES,
-                          on_line)
-    on_line(f"[download] {kept.size} bytes -> {downloads.shown(name)}")
-    yield path
+    with flash_core._path_lock(path):
+        on_line(f"[download] {downloads.shown(name)}")
+        kept = downloads.keep(lambda: _open(url), path, url, said, downloads.MOST_ARCHIVE_BYTES,
+                              on_line)
+        on_line(f"[download] {kept.size} bytes -> {downloads.shown(name)}")
+        yield path
 
 
 # ---------------------------------------------------------------------------
