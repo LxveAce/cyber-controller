@@ -1010,6 +1010,63 @@ def test_a_time_a_hash_and_a_ratio_written_after_a_word_stay(text):
     check(text, Known(), text, {})
 
 
+#: What a board prints when a C++ exception ends it (libstdc++'s words, with the name of the
+#: exception), a frame of a backtrace as a tool names it, and names of a scope. A word on each
+#: side of the double colon holds a letter that is no hex digit.
+SCOPES = ["terminate called after throwing an instance of 'std::bad_alloc'",
+          "  what():  std::bad_alloc", "throwing an instance of 'std::length_error'",
+          "0x400d2f6c: BLEDevice::init(std::string) at BLEDevice.cpp:123",
+          "esp32::ble::Device::init failed", "in Foo::bar and xyz::uvw"]
+
+
+@pytest.mark.parametrize("text", SCOPES)
+def test_a_name_in_a_scope_of_cpp_is_no_address(text):
+    check(text, Known(), text, {})
+
+
+#: A file named after the moment it was made, with the date and the time of day written with
+#: dashes.
+DATED = ["saved capture-2026-11-24-10-20-30.pcap", "capture_2026-11-24-10-20-30-123.pcap",
+         "2026-11-24-10-20-30", "log 1999-01-31-23-59-59.txt"]
+
+
+@pytest.mark.parametrize("text", DATED)
+def test_a_date_and_a_time_of_day_written_with_dashes_is_no_mac(text):
+    check(text, Known(), text, {})
+
+
+@pytest.mark.parametrize("text, out", [
+    ("ns::2001:db8::1 up", "<address> up"),
+    ("ip_fe80::1 and std::fe80::7", "<address> and <address>"),
+    ("x_fe80::abc then Foo::7", "<address> then <address>"),
+    ("dead::beef", "<address>"),
+    ("port1234-56-78-90-12-34 up", "<mac> up"),
+    ("at 2026-11-24-1a-20-30 and 2026-13-24-10-20-30", "at <mac> and <mac>"),
+    ("ch10a-1b-2c-3d-4e-5f", "<mac>"),
+])
+def test_an_address_beside_a_scope_and_a_mac_like_a_date_still_go(text, out):
+    # A scope is two names: a group of hex digits on either side is an address. A run of pairs
+    # that no date and time of day can be goes as a MAC.
+    check(text, Known(), out, {kind: out.count(f"<{kind}>") for kind in ("address", "mac")
+                               if f"<{kind}>" in out})
+
+
+_SCOPE_SHAPES = {"a long name": "std::" + "bq" * 100000, "short names": "g::" * 100000,
+                 "a chain": "Foo::" * 100000, "pairs": "2026-11-24-10-20-30" + "-11" * 100000,
+                 "files": "capture-2026-11-24-10-20-30.pcap " * 20000}
+
+
+@pytest.mark.parametrize("shape", _SCOPE_SHAPES.values(), ids=_SCOPE_SHAPES.keys())
+def test_the_words_beside_a_scope_and_the_pairs_of_a_date_are_read_once(shape, monkeypatch):
+    # The letters the word after each double colon and each run of pairs are read for, summed:
+    # a rule that read on from there to the end of the text would pass twice its length.
+    handed: list[int] = []
+    for name in ("_WORD", "_DATE_TIME"):
+        monkeypatch.setattr(redaction, name, _Handed(getattr(redaction, name), handed))
+    assert redact(shape, Known()).text == shape
+    assert sum(handed) <= 2 * len(shape)
+
+
 @pytest.mark.parametrize("text, out", [
     ("seen at id7192.168.1.5 now", "seen at <address> now"),
     ("eth0192.168.1.5:8080 up", "<address>:8080 up"),
@@ -1230,10 +1287,15 @@ def test_a_cut_off_key_ends_before_the_first_line_that_holds_none_of_its_letters
 
 
 class _Handed:
-    """A pattern that notes how many letters each call is handed."""
+    """A pattern that notes how many letters each call is handed, or, for a match, reads."""
 
     def __init__(self, pattern: re.Pattern[str], handed: list[int]):
         self.pattern, self.handed = pattern, handed
+
+    def match(self, text, at=0):
+        found = self.pattern.match(text, at)
+        self.handed.append(found.end() - at if found else 0)
+        return found
 
     def search(self, text, at=0, end=None):
         self.handed.append((len(text) if end is None else end) - at)

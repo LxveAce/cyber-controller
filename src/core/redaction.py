@@ -146,10 +146,29 @@ def _addresses(text: str) -> Iterator[Found]:
                 yield found.start(), found.end(), "<address>", "address"
             continue
         part = "v4" if found["v4"] else "run"
+        if part == "run" and _a_scope(text, found):
+            continue
         kept = found[part].rstrip(":.")
         run = kept + "::" if found[part].startswith("::", len(kept)) else kept
         if _goes(run):
             yield found.start(), found.start(part) + len(run), "<address>", "address"
+
+
+_WORD = re.compile(r"\w*")
+_HEX_DIGITS = "0123456789ABCDEFabcdef"
+
+
+def _a_scope(text: str, found: re.Match[str]) -> bool:
+    """Whether the double colon of a run stands between two names, as in ``std::bad_alloc`` and
+    ``BLEDevice::init``: a scope of C++, and no address. A name holds a letter that is no hex
+    digit, so ``ip_fe80::1`` and ``dead::beef`` are addresses."""
+    at = found["run"].find("::")
+    if at < 0:
+        return False
+    at += found.start("run")
+    before = re.split("[:.]", text[found.start():at])[-1]
+    after = _WORD.match(text, at + 2).group()
+    return bool(before.strip(_HEX_DIGITS) and after.strip(_HEX_DIGITS))
 
 
 def _goes(run: str) -> bool:
@@ -186,6 +205,18 @@ _MAC = re.compile(
     rf"|(?<![\w.])\w*?(?:{_HEX}{_HEX}{_HEX}{_HEX}\.){{2}}{_HEX}{_HEX}{_HEX}{_HEX}"
     rf"(?!{_HEX}|\.{_HEX})")
 _PAIRS = re.compile(rf"(?:{_HEX}{_HEX}:)*{_HEX}{_HEX}")
+#: A date and a time of day written with dashes, as a file is named after the moment it was made
+#: (``capture-2026-11-24-10-20-30.pcap``), at the end of what the rule for a MAC found: its pairs
+#: start inside the year.
+_DATE_TIME = re.compile(r"(?<![0-9])[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])"
+                        r"-(?:[01][0-9]|2[0-3])-[0-5][0-9]-[0-5][0-9](?:-[0-9][0-9])*\Z")
+
+
+def _macs(text: str) -> Iterator[Found]:
+    """Each MAC that is no date and time of day."""
+    for found in _MAC.finditer(text):
+        if not _DATE_TIME.search(found.group()):
+            yield found.start(), found.end(), "<mac>", "mac"
 
 _NUMBER = r"-?[0-9]{1,3}\.[0-9]{3,}"
 #: Two numbers with three or more decimals each, joined by a comma or a space, or a number after
@@ -432,7 +463,7 @@ _AFTER_NAMES: tuple[Rule, ...] = (
     _marking("place", _MAP_TILE),
     _marking("place", _BOX),
     _addresses,
-    _marking("mac", _MAC),
+    _macs,
     _places,
 )
 
