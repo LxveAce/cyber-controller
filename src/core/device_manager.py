@@ -100,13 +100,21 @@ class Origin(Enum):
     IDENTIFY_ON_CONNECT = "identify-on-connect"
 
 
+#: What a person is told of a gate in doubt, first: why the app is not sure of it, and what a
+#: line sent there would cost if it is a gate.
+IN_DOUBT = (
+    "{port} printed the Dead Man's Switch prompt while it was running {names}, which prints what "
+    "other devices send. It may be at its gate, where every line the app sends counts as a wrong "
+    "password and the gate erases the board after {most} wrong ones.")
+#: And last: what takes the gate away (``GateWatch``).
+TAKEN_AWAY = ("The app takes the gate away by itself when {port} prints a line that is not one "
+              "of the gate's own.")
+
 #: What the account of a board says when its stop was held back at a gate in doubt.
 STOP_HELD = (
-    "{port} printed the Dead Man's Switch prompt while it was running {names}, which prints what "
-    "other devices send. It may be at its gate. There every line the app sends counts as a wrong "
-    "password, and the gate erases the board after {most} wrong ones. So the stop was NOT sent "
-    "to {port}, and it may still be transmitting. If it prints anything more, the app knows it is "
-    "not at its gate and STOP ALL will reach it. You can also unplug it.")
+    IN_DOUBT + " So the stop was NOT sent to {port}, and it may still be transmitting. "
+    + TAKEN_AWAY + " You can unplug it. Or, if you know it is not at its gate, say so for {port} "
+    "and press STOP ALL again.")
 
 
 def stop_held(port: str, doubt: tuple[str, ...]) -> str:
@@ -142,25 +150,21 @@ class SendRefused(Exception):
 
 
 #: Why nothing was sent to a board whose Dead Man's Switch gate is in doubt (``GateWatch.doubt``).
-GATE_IN_DOUBT = (
-    "{port} printed the Dead Man's Switch prompt while it was running {names}, which prints what "
-    "other devices send. It may be at its gate. There every line the app sends counts as a wrong "
-    "password, and the gate erases the board after {most} wrong ones. So nothing was sent to "
-    "{port}. If it prints anything more, the app knows it is not at its gate.")
+GATE_IN_DOUBT = IN_DOUBT + " Nothing was sent. " + TAKEN_AWAY
 
 
 class PortGated(SendRefused):
     """The board is waiting at its Dead Man's Switch gate. Only an unlock may be written, and
-    not even that while the gate asks to confirm an erase. *doubt* is the gate's doubt, which
-    the words say first."""
+    not even that while the gate asks to confirm an erase, which the words say first. *doubt*
+    is the gate's doubt, which they say then."""
 
     def __init__(self, port: str, *, erase_asked: bool = False,
                  doubt: tuple[str, ...] = ()) -> None:
         super().__init__(
-            GATE_IN_DOUBT.format(port=port, names=" and ".join(doubt), most=MOST_WRONG)
-            if doubt else
             f"{port} is asking for its password to confirm an erase. Nothing was sent. "
             "Restart the board to get its unlock prompt back." if erase_asked else
+            GATE_IN_DOUBT.format(port=port, names=" and ".join(doubt), most=MOST_WRONG)
+            if doubt else
             f"{port} is waiting at its Dead Man's Switch prompt. Nothing was sent. "
             "Unlock the board first.")
 

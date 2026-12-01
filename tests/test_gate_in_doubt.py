@@ -244,11 +244,12 @@ def test_a_stop_through_the_manager_passes_no_gate_on_its_own(ws):  # noqa: F811
 
 def held_in_doubt(port: str, names: str) -> str:
     return (f"{port} printed the Dead Man's Switch prompt while it was running {names}, which "
-            "prints what other devices send. It may be at its gate. There every line the app "
-            "sends counts as a wrong password, and the gate erases the board after 2 by default, "
+            "prints what other devices send. It may be at its gate, where every line the app "
+            "sends counts as a wrong password and the gate erases the board after 2 by default, "
             f"or as few as 1 wrong ones. So the stop was NOT sent to {port}, and it may still be "
-            "transmitting. If it prints anything more, the app knows it is not at its gate and "
-            "STOP ALL will reach it. You can also unplug it.")
+            f"transmitting. The app takes the gate away by itself when {port} prints a line that "
+            "is not one of the gate's own. You can unplug it. Or, if you know it is not at its "
+            f"gate, say so for {port} and press STOP ALL again.")
 
 
 HELD = held_in_doubt("COM7", PORTAL)
@@ -358,7 +359,13 @@ def test_a_stop_held_back_after_its_first_line_went_says_what_went(ws):  # noqa:
 
     assert board.wire == ["evilportal stop\n"]
     assert (result["status"], result["written"]) == ("failed", 1)
-    assert result["detail"].startswith("1 of 3 commands went to COM7. The next was not sent: ")
+    assert result["detail"] == (
+        "1 of 3 commands went to COM7. The next was not sent: COM7 printed the Dead Man's Switch "
+        "prompt while it was running the evil portal, which prints what other devices send. It "
+        "may be at its gate, where every line the app sends counts as a wrong password and the "
+        "gate erases the board after 2 by default, or as few as 1 wrong ones. The app takes the "
+        "gate away by itself when COM7 prints a line that is not one of the gate's own. The rest "
+        "were not sent.")
 
 
 def test_a_one_line_stop_is_held_back_at_a_gate_in_doubt_too(ws):  # noqa: F811
@@ -388,10 +395,10 @@ def test_a_stop_that_met_no_gate_says_nothing_of_one(ws):  # noqa: F811
 
 REFUSED_IN_DOUBT = (
     "COM7 printed the Dead Man's Switch prompt while it was running the evil portal, which "
-    "prints what other devices send. It may be at its gate. There every line the app sends "
-    "counts as a wrong password, and the gate erases the board after 2 by default, or as few "
-    "as 1 wrong ones. So nothing was sent to COM7. If it prints anything more, the app knows "
-    "it is not at its gate.")
+    "prints what other devices send. It may be at its gate, where every line the app sends "
+    "counts as a wrong password and the gate erases the board after 2 by default, or as few "
+    "as 1 wrong ones. Nothing was sent. The app takes the gate away by itself when COM7 prints "
+    "a line that is not one of the gate's own.")
 REFUSED_AT_GATE = ("COM7 is waiting at its Dead Man's Switch prompt. Nothing was sent. Unlock "
                    "the board first.")
 
@@ -444,7 +451,7 @@ def test_a_line_typed_in_the_terminal_that_says_anyway_is_refused_too(  # noqa: 
     for _press in range(3):
         said = rig.socket(handler, {"port": "COM7", "command": "stopscan", "anyway": True},
                           monkeypatch)
-        assert said[-1][1]["line"].endswith("it is not at its gate.]")
+        assert said[-1][1]["line"].endswith("a line that is not one of the gate's own.]")
 
     assert conn.wire == []
 
@@ -579,4 +586,33 @@ def test_a_disarm_to_a_sure_gate_is_refused_as_before(ws, waits):  # noqa: F811
     answer = step(ws, "disarm")
 
     assert (answer.status_code, answer.get_json()["error"]) == (409, REFUSED_AT_GATE)
+    assert board.wire == []
+
+
+def test_a_board_that_prints_a_line_of_the_gate_s_own_stays_held_as_the_words_say(
+        ws):  # noqa: F811
+    # The held words promise a lift only on a line that is not the gate's own: a name the
+    # portal prints can write those lines too.
+    board = portal_then_prompt(ws, silent=True)
+    ws.start()
+
+    for line in ('SM>{"cmd":"STATUS"}', "suicide-gate: hi", "  "):
+        board.emit(line)
+        assert stop_all(ws)["results"][0]["status"] == "held"
+    board.emit("  user='alice' pass='hunter2'")     # lxveos_cli.c:1944, 3b1c401
+    assert stop_all(ws)["results"][0]["status"] == "sent"
+
+
+def test_a_typed_line_to_a_gate_in_doubt_that_asks_to_confirm_an_erase_is_told_of_the_erase(
+        ws):  # noqa: F811
+    board = portal_then_prompt(ws, silent=True)
+    ws.start()
+    board.emit(CONFIRM)
+
+    answer = typed(ws, "unlock hunter2")
+
+    assert (answer.status_code, answer.get_json()["error"]) == (409, (
+        "COM7 is asking for its password to confirm an erase. Nothing was sent. Restart the board "
+        "to get its unlock prompt back."))
+    assert answer.get_json()["gate"]["why"] == answer.get_json()["error"]
     assert board.wire == []

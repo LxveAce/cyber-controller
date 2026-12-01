@@ -3048,11 +3048,11 @@ def create_app(
         ``erase_asked`` is true while it asks for its password to confirm an erase. The app
         sends it nothing then, the unlock included. ``sure`` is false when the gate showed
         while the board ran something that prints what other devices send, and ``why`` then
-        says so in words. ``real`` is true for a gate that answered a line the app wrote after
-        a person said the board was not at its gate, and ``why`` says that, with the attempts
-        it said are left. Else ``why`` is empty. ``not_at_gate`` is what a person is told before
-        they say the board is not at it, with the token that act takes, or ``None`` where the
-        act is not offered."""
+        says so in words, or that it asks to confirm an erase. ``real`` is true for a gate that
+        answered a line the app wrote after a person said the board was not at its gate, and
+        ``why`` says that, with the attempts it said are left. Else ``why`` is empty.
+        ``not_at_gate`` is what a person is told before they say the board is not at it, with
+        the token that act takes, or ``None`` where the act is not offered."""
         gate = device_manager.gate(port)
         if gate is None:
             return None
@@ -3060,7 +3060,8 @@ def create_app(
         return {"port": port, "prompt": gate.prompt, "notice": gate.notice,
                 "attempts_left": gate.attempts_left, "erase_asked": gate.erase_asked,
                 "sure": gate.sure, "real": gate.real,
-                "why": (str(PortGated(port, doubt=gate.doubt)) if gate.doubt else
+                "why": (str(PortGated(port, erase_asked=gate.erase_asked,
+                                      doubt=gate.doubt)) if gate.doubt else
                         gate_real(port, gate.attempts_left) if gate.real else ""),
                 "not_at_gate": offered and {"words": offered[0], "token": offered[1]}}
 
