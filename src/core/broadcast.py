@@ -174,6 +174,13 @@ class BroadcastResult:
 
 #: Why a board waiting at its Dead Man's Switch prompt is left out of a plan.
 AT_GATE = "waiting at its Dead Man's Switch prompt"
+#: Why a firmware with no line for an intent is left out of its plan.
+UNSUPPORTED = "unsupported by this firmware"
+#: Why STOP ALL leaves out an LxveNode. Whether the base passes a typed line on to the board
+#: behind it is not read, so the far board's stop is not sent through it: a person types it.
+NODE_NOT_STOPPED = ("{port} is an LxveNode, which has nothing of its own to stop. STOP ALL was "
+                    "NOT sent to the board behind it.")
+TYPE_THE_STOP = " To stop that board, type {lines} in {port}'s terminal."
 
 #: How long a broadcast waits for every board's lines before it gives its account, in all.
 #: STOP ALL first waits as long again for a port that another action holds.
@@ -319,7 +326,7 @@ class BroadcastEngine:
             plan.skipped.append((port, fw, "firmware unknown"))
             return
         if verb not in caps:
-            plan.skipped.append((port, fw, "unsupported by this firmware"))
+            plan.skipped.append((port, fw, _unsupported(device, verb)))
             return
         pre, cmd = caps[verb]
         plan.concrete.append(_concrete(plan.action, port, fw, tuple(pre), cmd, binding, number,
@@ -493,6 +500,22 @@ class BroadcastEngine:
                 pub(topic, payload)
             except Exception:
                 log.debug("broadcast bus publish failed", exc_info=True)
+
+
+def _unsupported(device: Any, verb: BroadcastVerb) -> str:
+    """Why *device*, whose firmware has no line for *verb*, is left out. STOP ALL says of an
+    LxveNode that it did not reach the board behind it, and the lines that stop that board's
+    firmware, when a person named one that has them."""
+    from src.protocols import get_protocol_module, resolve_protocol_name
+    if verb is not BroadcastVerb.STOP_ALL or resolve_protocol_name(device.firmware) != "lxvenode":
+        return UNSUPPORTED
+    words = NODE_NOT_STOPPED.format(port=device.port)
+    row = getattr(get_protocol_module(device.relays), "BROADCAST_CAPABILITIES", {}).get(verb)
+    if row is None:
+        return words
+    pre, command = row
+    lines = ", then ".join(map(as_shown, (*pre, command)))
+    return words + TYPE_THE_STOP.format(lines=lines, port=device.port)
 
 
 def _concrete(action: BroadcastAction, port: str, firmware: str, pre: tuple[str, ...],
