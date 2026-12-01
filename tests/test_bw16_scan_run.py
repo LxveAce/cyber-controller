@@ -391,3 +391,84 @@ def test_a_line_that_begins_with_a_marker_claims_the_board():
     for line in ("AT+SCAN", "RTL_HalBleMacInit: done", "rltk_wlan_init", "hci_read_rom_check",
                  "AmebaD SDK", "  AT+STOP"):
         assert proto.identify(line) is True, line
+
+
+# -- what each line gives, and what each mark reaches ------------------------------------------
+
+def test_the_first_line_that_is_no_row_says_the_run_is_doubtful_and_the_rest_say_what_they_are():
+    proto = BW16Protocol()
+    proto.reset_scan_index()
+
+    events = read(proto, HEAD, row(0, "a"), "7:", "OK", row(1, "b"), row(0, "c"))
+
+    assert [ev.event_type for ev in events] == [
+        "info", "ap_found", "scan_doubt", "status", "ap_found", "ap_found"]
+    assert events[2].data == {"run": 1, "doubt": [{"reason": "broken", "numbers": [],
+                                                    "names": []}]}
+    # Each row keeps the doubts its run had when it came.
+    assert "doubt" not in events[1].data
+    assert [d["reason"] for d in events[4].data["doubt"]] == ["broken"]
+    assert [d["reason"] for d in events[5].data["doubt"]] == ["broken", "order", "twice"]
+
+
+def test_a_target_is_told_again_only_when_its_doubt_changes():
+    bench = Bench()
+    told: list[str] = []
+    bench.pool.bus.subscribe(
+        "target.updated", lambda _topic, payload: told.append(payload["mac"]))
+
+    bench.scan(*rows(0, 1, 2, 3, 4, 5, 6), row(7, FORGED_3, ch=11, rssi=-70), *rows(8, 9))
+
+    # Once for "7:" (broken), once for the forged row 3 (order and twice).
+    assert told.count("idx:COM7:0") == 2
+
+
+def test_a_doubt_marks_no_row_of_an_earlier_run_that_still_holds_its_number():
+    bench = Bench()
+    bench.scan(*rows(0, 1))
+
+    bench.board.prints(HEAD, *rows(1))
+
+    assert bench.reasons(1) == ["outside"]
+    assert (bench.ap(0).extra["index"], bench.ap(0).extra.get("doubt")) == (0, None)
+
+
+def test_a_doubt_marks_no_row_that_lost_its_number_to_a_parser_before():
+    bench = Bench()
+    bench.scan(*rows(0, 1))
+    bench.ingest.attach(bench.board, BW16Protocol())
+
+    bench.scan(*rows(1), "7:")
+
+    assert bench.reasons(1) == ["broken"]
+    assert (bench.ap(0).extra["run"], bench.ap(0).extra.get("doubt")) == (1, None)
+
+
+def test_a_row_outside_any_scan_marks_no_other_target_of_its_port():
+    from src.models.target import Target, TargetType
+    bench = Bench()
+    bench.pool.add(Target(mac="AA:BB:CC:DD:EE:01", target_type=TargetType.AP,
+                          device_source="COM7", extra={"index": 4}))
+
+    bench.board.prints(*rows(3))
+
+    assert bench.reasons(3) == ["outside"]
+    assert "doubt" not in bench.pool.get("ap:AA:BB:CC:DD:EE:01").extra
+
+
+def test_an_action_that_does_not_act_on_the_number_carries_no_doubt(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.core import action_resolver
+    from src.models.action import ActionCategory, TargetAction
+    bench = Bench()
+    bench.board.prints(*rows(3))
+    table = SimpleNamespace(TARGET_ACTIONS={bench.ap(3).target_type: [
+        TargetAction("By name", "AT+DEAUTH={ssid}", "", ActionCategory.ATTACK),
+        TargetAction("By number", "AT+DEAUTHIDX={index}", "", ActionCategory.ATTACK)]})
+    monkeypatch.setattr(action_resolver, "get_protocol_module", lambda name: table)
+
+    [offer] = bw16_resolver().offers(bench.ap(3))
+
+    assert [(a.name, bool(a.doubt)) for a in offer.actions] == [
+        ("By name", False), ("By number", True)]
