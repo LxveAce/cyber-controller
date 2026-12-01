@@ -37,10 +37,12 @@ _FEATURES = [
 
 def test_identify_matches_real_lxveos_lines_and_rejects_idf_noise():
     p = LxveOSProtocol()
-    # Auto-detect keys on the branded banner ("LxveOS"), the LXVEOS/ status framing, the `info` fw
-    # line, and the linenoise prompt — the surfaces a connect-time probe actually reads.
-    for line in (_BOOT_BANNER, _BOOT_READY, _STATUS, _INFO[0], _PROMPT):
+    # Auto-detect keys on whole lines of LxveOS's own: the boot banner and ready line, the LXVEOS/
+    # status line and the linenoise prompt. The `info` fw line is not one: identify never asks
+    # `info`, and a name can hold the word.
+    for line in (_BOOT_BANNER, _BOOT_READY, _STATUS, _PROMPT):
         assert p.identify(line) is True, f"should identify as LxveOS: {line!r}"
+    assert p.identify(_INFO[0]) is False
     assert p.identify(_BOOT_IDF) is False
     # A component tag alone cannot identify the firmware.
     assert p.identify(_BOOT_BOARD) is False
