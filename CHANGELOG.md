@@ -491,6 +491,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A network's name with no line end in it, printed first in an LxveOS board's scan row, can no longer pass for one of the board's own event lines or for a start. A name that holds a line end can still write such a line, and only the board's firmware can stop that. A karma portal is seen to start whatever name it took.
 - LxveOS: a network's name with no line end in it, printed in a scan row, starts nothing. It no longer makes the app say that an evil portal or a karma access point runs.
 - An LxveOS pcap line that names no file no longer adds an empty row to the capture list.
+- Identify no longer names a board ESP32-DIV, HaleHound, BlueJammer, Flock-You, the drone mesh, the CSI sensor or Meshtastic from text it printed. None of these has a command line, so none can answer the help that Identify asks, and a scan prints names other devices chose, which can hold such a line. A board renamed so lost its stop, and as Meshtastic its connection was turned to frames. Such a board keeps the firmware it had, and you choose one of these by hand. A Meshtastic node chosen by hand is still proven by its framed answer.
 
 ## [2.0.1] — 2026-09-04
 
