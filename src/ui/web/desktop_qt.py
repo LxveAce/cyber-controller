@@ -227,6 +227,7 @@ def launch_desktop_qt(
 
         # A browser file input hides the path and would have to upload the whole file.
         # Only the loopback desktop gets native pickers. Browser users enter paths by hand.
+        from src.ui.qt.plain_text import escaped
         from src.ui.web.native_bridge import open_picker_spec
 
         class _NativeBridge(QObject):
@@ -248,10 +249,13 @@ def launch_desktop_qt(
 
             @pyqtSlot(str, str)
             def notify(self, title: str, body: str) -> None:
-                """Raise a native tray notification (#19) for a finished op — flash done, key recovered,
-                macro finished. Called from reform.js on the relevant socket events. No-ops without a
-                tray. reform.js never sends the recovered PASSWORD here, only the network name."""
+                """Show completion events from reform.js if a tray is available. reform.js never
+                sends the recovered PASSWORD here, only the network name. Escape the name
+                outside Windows and macOS because the desktop service may treat it as markup.
+                """
                 if _tray is not None:
+                    if sys.platform not in ("win32", "darwin"):
+                        body = escaped(body)
                     _tray.showMessage(title or "Cyber Controller", body or "",
                                       QSystemTrayIcon.Information, 5000)
 
