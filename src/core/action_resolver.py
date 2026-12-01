@@ -63,9 +63,9 @@ class OfferedAction:
     #: (``NUMBER_NOTE`` of its protocol), or empty.
     note: str
     #: What the board's list read at the rows *doubt* and *note* are about, each (number, name
-    #: as shown, :func:`shown_name`): those a doubt is about, then the target's own. Given
-    #: beside the words, never inside them.
-    names: tuple[tuple[int, str], ...]
+    #: as shown, :func:`shown_name`, ``None`` for a name the app cannot show): those a doubt is
+    #: about, then the target's own. Given beside the words, never inside them.
+    names: tuple[tuple[int, str | None], ...]
 
 
 @dataclass(frozen=True)
@@ -295,12 +295,14 @@ LONGEST_NAME = 32
 _UNSHOWN = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
 
 
-def shown_name(name: str) -> str:
-    """*name*, a network's, sent over the air, as the app shows it beside its own words."""
-    return "".join(c for c in name if unicodedata.category(c) not in _UNSHOWN)[:LONGEST_NAME]
+def shown_name(name: str) -> str | None:
+    """*name*, a network's, sent over the air, as the app shows it beside its own words, or
+    ``None`` for a name that holds characters and none the app shows: it is not no name."""
+    shown = "".join(c for c in name if unicodedata.category(c) not in _UNSHOWN)[:LONGEST_NAME]
+    return None if name and not shown else shown
 
 
-def names_read(target: Target) -> tuple[tuple[int, str], ...]:
+def names_read(target: Target) -> tuple[tuple[int, str | None], ...]:
     """What the board's list read at the rows the doubts of *target* are about, then at its own
     row, each once, as (number, name as shown)."""
     read = [(doubt["numbers"][0], name) for doubt in target.extra.get("doubt") or ()
@@ -316,9 +318,11 @@ def ask_words(action: OfferedAction) -> str:
     none of them."""
     warning = (safety.lab_only_warning_text(as_one(action.lines), action.danger)
                if action.danger else "")
-    read = "\n".join(f"The board's list read at row {number}: {name}" if name else
-                     f"The board's list read no name at row {number}."
-                     for number, name in action.names)
+    read = "\n".join(
+        f"The board's list read at row {number}: {name}" if name else
+        f"The board's list read no name at row {number}." if name == "" else
+        f"The board's list read a name at row {number} that the app cannot show."
+        for number, name in action.names)
     return "\n\n".join(filter(None, (action.doubt, action.note, warning, read)))
 
 

@@ -305,6 +305,33 @@ def test_a_hidden_network_is_said_to_have_no_name(bench):
     assert bench.listed(3)["label"].endswith("\n\nThe board's list read no name at row 3.")
 
 
+#: Names that hold characters and show as nothing: a zero-width space, and a pair of
+#: direction marks.
+UNSHOWN_NAMES = (chr(0x200B), chr(0x2066) + chr(0x2069))
+
+
+@pytest.mark.parametrize("name", UNSHOWN_NAMES)
+def test_a_name_the_app_cannot_show_is_not_said_to_be_no_name(bench, name):
+    bench.scan(row(3, name))
+
+    listed = bench.listed(3)
+
+    assert listed["names"] == [{"row": 3, "name": None}]
+    assert listed["label"].endswith(
+        "\n\nThe board's list read a name at row 3 that the app cannot show.")
+
+
+def test_a_yes_to_a_hidden_network_is_asked_again_for_a_name_the_app_cannot_show(bench):
+    bench.scan(row(3, ""))
+    assert bench.deauth(3).status_code == 403
+
+    bench.scan(row(3, UNSHOWN_NAMES[0]))
+    answer = bench.deauth(3, confirm=True)
+
+    assert answer.status_code == 403
+    assert bench.conns["COM7"].wire == ["AT+SCAN\n", "AT+SCAN\n"]
+
+
 def test_a_yes_to_one_name_at_a_number_is_asked_again_for_another(bench):
     bench.scan(*rows(0, 1, 2), row(3, "Home"))
     assert bench.deauth(3).status_code == 403
