@@ -58,16 +58,6 @@ def test_malformed_subghz_rssi_does_not_raise(rssi: str) -> None:
     # Pre-fix this raised ValueError out of parse_line (int(float("1.2.3")) etc.).
     ev = FlipperProtocol().parse_line(_SUBGHZ_BASE + rssi)
     assert isinstance(ev, ParsedEvent)
-    # The signal is still reported; only the unparseable RSSI degrades. Any rssi that does survive
-    # must be a real int (never a crash, never a raw string).
-    assert ev.event_type == "subghz_found"
-    if "rssi" in ev.data:
-        assert isinstance(ev.data["rssi"], int)
-
-
-def test_valid_subghz_rssi_still_parses() -> None:
-    ev = FlipperProtocol().parse_line(_SUBGHZ_BASE + "-40.5")
-    assert isinstance(ev, ParsedEvent)
-    assert ev.event_type == "subghz_found"
-    assert ev.data["protocol"] == "Princeton"
-    assert ev.data["rssi"] == -40
+    # The parser reads no number from the line, so none can fail to convert.
+    assert ev.event_type == "info" and ev.data["looks_like"] == "subghz"
+    assert "rssi" not in ev.data

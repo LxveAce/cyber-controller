@@ -1,18 +1,17 @@
 """Flipper protocol — serial parser for Flipper Zero CLI.
 
-Flipper Zero communicates over a serial CLI with structured, tagged output.
-This parser is ported from the universal-flasher-ui DeviceProtocol port, but
-adapted to cyber-controller's BaseProtocol contract: it returns ParsedEvent
-objects (event_type, data, raw) in the same style as ghost_esp.py instead of
-Target objects.
+A Flipper's command line prints its own sentences and each command's own output. It prints no
+tagged one-line format such as these, which this parser used to read as signals:
 
-Example serial lines:
     SubGhz: Protocol: Princeton | Bit: 24 | Key: 0x001234 | Freq: 433.92MHz | RSSI: -40.5
     NFC: Type: Mifare Classic 1K | UID: 04:AB:CD:EF | ATQA: 0004 | SAK: 08
     RFID: Type: EM4100 | Data: 01 02 03 04 05
     IR: Protocol: NEC | Address: 0x04 | Command: 0x08
     BT: Name: MyDevice | MAC: AA:BB:CC:DD:EE:FF | RSSI: -55
     Power: Battery: 85% | Charging: No | Voltage: 4.1V
+
+A line that has one is text another device chose (a Sub-GHz chat prints what it receives as it
+is), so the parser says what the line looks like and makes no signal of it.
 """
 
 from __future__ import annotations
@@ -26,62 +25,26 @@ from src.models.action import PRINTS_USAGE, ActionCategory, TargetAction
 from src.models.target import TargetType
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 
-# --- Regex patterns for Flipper CLI output (ported verbatim) ---
-# GROUNDING CAVEAT: these pipe-tag formats were ported from
-# universal-flasher-ui, NOT grounded in the real Flipper Zero firmware. A source-check vs
-# flipperdevices/flipperzero-firmware found the exact tags (e.g. `| ATQA:`) appear NOWHERE in the
-# current firmware — so these likely do NOT match real Flipper CLI output (which is app-specific,
-# largely multi-line, not one tagged line). The command side (CR-only line ending) IS
-# firmware-verified; this READ/parse path is the un-grounded part. Needs HW/source validation
-# before it can fire on a real Flipper; until then a non-match just falls through to generic info
-# (no wrong output). Left as-is (no speculative rewrite without the real format + hardware).
-
-# SubGHz: Protocol: ... | Key: ... | Freq: ...
-_RE_SUBGHZ = re.compile(
-    r"SubGhz:\s*Protocol:\s*(\w+)\s*\|.*?Key:\s*(\S+)\s*\|\s*Freq:\s*([\d.]+\s*MHz)"
-)
-
-# SubGHz with RSSI. The RSSI capture is a real float shape (not a permissive [\d.] run) so a malformed
-# device line like "RSSI: 1.2.3" simply doesn't match — the subghz_found event still emits, just without
-# rssi — instead of matching and raising ValueError out of the unguarded int(float()) in parse_line.
-_RE_SUBGHZ_RSSI = re.compile(
-    r"SubGhz:.*Freq:\s*([\d.]+\s*MHz)\s*\|\s*RSSI:\s*(-?\d+(?:\.\d+)?)"
-)
-
-# NFC: Type: ... | UID: ...
-# The type capture is length-bounded ({1,64}?) so a long line MISSING the "|" delimiter can't drive
-# O(n^2) regex backtracking (the lazy dot and following \s* overlap on whitespace): a device that
-# streams a ~64 KiB un-terminated flush would otherwise pin the serial-reader thread for ~15-20s. A
-# real NFC type ("Mifare Classic 1K") is far under 64 chars. Same guard on _RE_NFC_FULL and _RE_BT.
-_RE_NFC = re.compile(
-    r"NFC:\s*Type:\s*(.{1,64}?)\s*\|\s*UID:\s*([0-9A-Fa-f:]+)"
-)
-
-# NFC with ATQA+SAK
-_RE_NFC_FULL = re.compile(
-    r"NFC:\s*Type:\s*(.{1,64}?)\s*\|\s*UID:\s*([0-9A-Fa-f:]+)\s*\|\s*ATQA:\s*(\w+)\s*\|\s*SAK:\s*(\w+)"
-)
-
-# RFID: Type: ... | Data: ...
-_RE_RFID = re.compile(
-    r"RFID:\s*Type:\s*(\w+)\s*\|\s*Data:\s*(.+)"
-)
-
-# IR: Protocol: ... | Address: ... | Command: ...
-_RE_IR = re.compile(
-    r"IR:\s*Protocol:\s*(\w+)\s*\|\s*Address:\s*(\S+)\s*\|\s*Command:\s*(\S+)"
-)
-
-# BT: Name: ... | MAC: ... | RSSI: ...
-_RE_BT = re.compile(
-    r"BT:\s*Name:\s*(.{1,64}?)\s*\|\s*MAC:\s*([0-9A-Fa-f:]{17})\s*\|\s*RSSI:\s*(-?\d+)"
-)
-
-# Power: Battery: ... | Charging: ... | Voltage: ...
-_RE_POWER = re.compile(
-    r"Power:\s*Battery:\s*(\d+%)\s*\|\s*Charging:\s*(\w+)\s*\|\s*Voltage:\s*([\d.]+V)",
-    re.IGNORECASE,
-)
+# --- The tagged formats no Flipper prints ---
+# No firmware source that was read (official 1.0.1 to 1.5.1, Unleashed, Momentum, RogueMaster)
+# prints any of them. The only way one reaches the app is text another device chose: a Sub-GHz
+# chat prints what it receives as it is. So a line that has one is named for what it looks like
+# and nothing else.
+# The captures that take a name are length-bounded ({1,64}?) so a long line MISSING the "|"
+# delimiter can't drive O(n^2) regex backtracking (the lazy dot and the following \s* overlap on
+# whitespace) and pin the serial-reader thread on a ~64 KiB un-terminated flush.
+_TAGGED = {
+    "subghz": re.compile(
+        r"SubGhz:\s*Protocol:\s*\w+\s*\|.*?Key:\s*\S+\s*\|\s*Freq:\s*[\d.]+\s*MHz"),
+    "nfc": re.compile(r"NFC:\s*Type:\s*.{1,64}?\s*\|\s*UID:\s*[0-9A-Fa-f:]+"),
+    "rfid": re.compile(r"RFID:\s*Type:\s*\w+\s*\|\s*Data:\s*.+"),
+    "ir": re.compile(r"IR:\s*Protocol:\s*\w+\s*\|\s*Address:\s*\S+\s*\|\s*Command:\s*\S+"),
+    "bt": re.compile(
+        r"BT:\s*Name:\s*.{1,64}?\s*\|\s*MAC:\s*[0-9A-Fa-f:]{17}\s*\|\s*RSSI:\s*-?\d+"),
+    "power": re.compile(
+        r"Power:\s*Battery:\s*\d+%\s*\|\s*Charging:\s*\w+\s*\|\s*Voltage:\s*[\d.]+V",
+        re.IGNORECASE),
+}
 
 
 #: A probe's word: small letters, which every firmware gives back unchanged in its sentence for a
@@ -132,104 +95,12 @@ class FlipperProtocol(BaseProtocol):
         line = line.strip()
         if not line:
             return None
-
-        # SubGHz signal
-        m = _RE_SUBGHZ.search(line)
-        if m:
-            rssi: float | None = None
-            rssi_m = _RE_SUBGHZ_RSSI.search(line)
-            if rssi_m:
-                # A huge-magnitude RSSI (e.g. hundreds of digits) makes float() return inf, and
-                # int(inf) raises OverflowError — which would kill the reader thread. Treat any
-                # unconvertible RSSI as "unknown" (None) rather than crashing the parse loop.
-                try:
-                    rssi = int(float(rssi_m.group(2)))
-                except (ValueError, OverflowError):
-                    rssi = None
-            data = {
-                "protocol": m.group(1),
-                "key": m.group(2),
-                "frequency": m.group(3).strip(),
-            }
-            if rssi is not None:
-                data["rssi"] = rssi
-            return ParsedEvent(event_type="subghz_found", data=data, raw=line)
-
-        # NFC tag (full with ATQA/SAK) — try before the basic pattern
-        m = _RE_NFC_FULL.search(line)
-        if m:
-            return ParsedEvent(
-                event_type="nfc_found",
-                data={
-                    "nfc_type": m.group(1).strip(),
-                    "uid": m.group(2),
-                    "atqa": m.group(3),
-                    "sak": m.group(4),
-                },
-                raw=line,
-            )
-
-        # NFC tag (basic)
-        m = _RE_NFC.search(line)
-        if m:
-            return ParsedEvent(
-                event_type="nfc_found",
-                data={"nfc_type": m.group(1).strip(), "uid": m.group(2)},
-                raw=line,
-            )
-
-        # RFID tag (125 kHz) — distinct from 13.56 MHz NFC; emit rfid_found so the ingestor keeps it as
-        # an RFID target (keyed by the tag serial) instead of dropping it for a missing NFC uid.
-        m = _RE_RFID.search(line)
-        if m:
-            serial = m.group(2).strip()
-            return ParsedEvent(
-                event_type="rfid_found",
-                data={"rfid_type": m.group(1), "data": serial, "uid": serial},
-                raw=line,
-            )
-
-        # IR signal
-        m = _RE_IR.search(line)
-        if m:
-            return ParsedEvent(
-                event_type="ir_found",
-                data={
-                    "protocol": m.group(1),
-                    "address": m.group(2),
-                    "command": m.group(3),
-                },
-                raw=line,
-            )
-
-        # Bluetooth device
-        m = _RE_BT.search(line)
-        if m:
-            return ParsedEvent(
-                event_type="ble_found",
-                data={
-                    "name": m.group(1).strip(),
-                    "mac": m.group(2),
-                    "rssi": int(m.group(3)),
-                },
-                raw=line,
-            )
-
-        # Power / battery status
-        m = _RE_POWER.search(line)
-        if m:
-            return ParsedEvent(
-                event_type="status",
-                data={
-                    "battery": m.group(1),
-                    "charging": m.group(2),
-                    "voltage": m.group(3),
-                },
-                raw=line,
-            )
-
-        # Unrecognised but non-empty
-        return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        data = {"message": line}
+        for looks_like, pattern in _TAGGED.items():
+            if pattern.search(line):
+                data["looks_like"] = looks_like
+                break
+        return ParsedEvent(event_type="info", data=data, raw=line)
 
     # ── Commands ─────────────────────────────────────────────────────
 

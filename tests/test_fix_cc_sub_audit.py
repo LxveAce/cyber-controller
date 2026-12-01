@@ -100,16 +100,16 @@ _SUBGHZ_BASE = "SubGhz: Protocol: Princeton | Bit: 24 | Key: 0x001234 | Freq: 43
 
 @pytest.mark.parametrize("rssi", ["9" * 400, "-" + "9" * 400])
 def test_huge_magnitude_subghz_rssi_does_not_raise(rssi: str) -> None:
-    # A few-hundred-digit RSSI is a valid float SHAPE, so it passes the RSSI regex — but float() of it
-    # is +/-inf and int(inf) raises OverflowError, which pre-fix killed the reader thread. It must
-    # degrade to "no rssi" while still reporting the signal.
+    # A few-hundred-digit RSSI is a valid float SHAPE, but float() of it is +/-inf and int(inf)
+    # raises OverflowError, which killed the reader thread when the parser read the number. The
+    # parser reads no number now: the line is named for what it looks like.
     from src.protocols.base import ParsedEvent
     from src.protocols.flipper import FlipperProtocol
 
     ev = FlipperProtocol().parse_line(_SUBGHZ_BASE + rssi)
     assert isinstance(ev, ParsedEvent)
-    assert ev.event_type == "subghz_found"
-    assert "rssi" not in ev.data  # unconvertible RSSI dropped, not crashed
+    assert ev.event_type == "info" and ev.data["looks_like"] == "subghz"
+    assert "rssi" not in ev.data
 
 
 # ── #3 cross_comm.TargetPool: bounded, evicts least-recently-seen ─────────────────────────────────

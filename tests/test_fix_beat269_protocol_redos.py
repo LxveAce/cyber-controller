@@ -80,11 +80,10 @@ def test_legit_lines_still_parse():
 
     nfc = FlipperProtocol().parse_line(
         "NFC: Type: Mifare Classic 1K | UID: 04:AB:CD:EF | ATQA: 0004 | SAK: 08")
-    assert nfc is not None and nfc.data["nfc_type"] == "Mifare Classic 1K"
-    assert nfc.data["sak"] == "08"
+    assert nfc is not None and nfc.data["looks_like"] == "nfc"
 
     bt = FlipperProtocol().parse_line("BT: Name: MyDevice | MAC: AA:BB:CC:DD:EE:FF | RSSI: -55")
-    assert bt is not None and bt.data["name"] == "MyDevice"
+    assert bt is not None and bt.data["looks_like"] == "bt"
 
     ap = MarauderProtocol().parse_line("AP: MyNet BSSID: aa:bb:cc:dd:ee:ff Ch: 6 RSSI: -42")
     assert ap is not None and ap.data["ssid"] == "MyNet" and ap.data["channel"] == 6

@@ -81,7 +81,7 @@ _SAMPLES = [
     (
         "flipper",
         "BT: Name: MyDevice | MAC: AA:BB:CC:DD:EE:FF | RSSI: -55",
-        "ble_found",
+        "info",
     ),
     (
         "halehound",
