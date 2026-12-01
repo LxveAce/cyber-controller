@@ -855,6 +855,9 @@ class TargetIngestor:
                 return None
             # No preceding capture on the port: a bare pcap with no announced BSSID. Log it so
             # the file is tracked/crackable (it collapses under the empty key — accepted edge case).
+            # With no path it names nothing, and an empty row would pass for a capture.
+            if not path:
+                return None
             return CaptureRecord(bssid="", capture_type="eapol", pcap_path=path,
                                  device_source=port, raw=raw)
 

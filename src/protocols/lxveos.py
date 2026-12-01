@@ -417,8 +417,10 @@ class LxveOSProtocol(BaseProtocol):
                 return ParsedEvent(event_type="info", data={"message": raw}, raw=raw)
         if etype == "pcap":
             # `id` and `bytes` (EVENT-PROTOCOL.md:46): the file is on the board, not on this
-            # computer.
+            # computer. One with no id names no file.
             kv.pop("path", None)
+            if not kv.get("id"):
+                return ParsedEvent(event_type="info", data={"message": raw}, raw=raw)
 
         cc_type, int_fields, hex_fields = mapping
         data = {"proto_version": version}
