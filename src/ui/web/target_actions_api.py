@@ -121,6 +121,7 @@ def _action(action: OfferedAction) -> dict:
         "needs_argument": action.needs_argument,
         "uses_index": action.uses_index,
         "doubt": action.doubt,
+        "names": [{"row": number, "name": name} for number, name in action.names],
     }
 
 

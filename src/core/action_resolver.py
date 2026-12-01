@@ -6,6 +6,7 @@ import copy
 import logging
 import re
 import threading
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -61,6 +62,10 @@ class OfferedAction:
     #: What the board's number is worth, in a person's words, said with every action on it
     #: (``NUMBER_NOTE`` of its protocol), or empty.
     note: str
+    #: What the board's list read at the rows *doubt* and *note* are about, each (number, name
+    #: as shown, :func:`shown_name`): those a doubt is about, then the target's own. Given
+    #: beside the words, never inside them.
+    names: tuple[tuple[int, str], ...]
 
 
 @dataclass(frozen=True)
@@ -152,7 +157,10 @@ class ActionResolver:
     def _offer(self, action: TargetAction, target: Target, firmware: str) -> OfferedAction:
         rendered = self._render_action(action, target)
         lines = (*rendered.pre_commands, rendered.command_template)
-        note = getattr(get_protocol_module(firmware), "NUMBER_NOTE", "")
+        uses_index = self._uses_index(action)
+        doubt = doubt_words(target, action.name) if uses_index else ""
+        note = (getattr(get_protocol_module(firmware), "NUMBER_NOTE", "")
+                .format(index=target.extra["index"]) if uses_index else "")
         return OfferedAction(
             name=action.name,
             category=action.category,
@@ -160,10 +168,11 @@ class ActionResolver:
             lines=lines,
             danger=action_danger(lines, action.category, firmware),
             needs_argument=action.needs_argument,
-            uses_index=self._uses_index(action),
+            uses_index=uses_index,
             chain_events=tuple(action.chain_events),
-            doubt=doubt_words(target, action.name) if self._uses_index(action) else "",
-            note=note.format(index=target.extra["index"]) if self._uses_index(action) else "",
+            doubt=doubt,
+            note=note,
+            names=names_read(target) if doubt or note else (),
         )
 
     @staticmethod
@@ -246,9 +255,8 @@ DOUBT_WORDS = {
               "after number {numbers[0]}, and its own list only rises, so a name sent by a device "
               "nearby may have printed a row. {action} acts on the board's own number {index}, "
               "whatever name it has."),
-    "twice": ('{port} printed two rows numbered {numbers[0]} in this scan, "{names[0]}" and '
-              '"{names[1]}". A name sent by a device nearby can print a row. The board acts on '
-              "its own row {index}."),
+    "twice": ("{port} printed two rows numbered {numbers[0]} in this scan. A name sent by a "
+              "device nearby can print a row. The board acts on its own row {index}."),
     "broken": ("In this scan {port} printed a line inside its list that is not a row. A network "
                "name with a line end in it does that, and such a name can print a row of its own. "
                "The board acts on its own row {index}, whatever name it has."),
@@ -261,25 +269,49 @@ SCAN_AGAIN = "Scan again to be sure."
 def doubt_words(target: Target, action: str) -> str:
     """Why the row of *target* may not be the board's own, said to a person about to run
     *action* on its number, each reason in turn, or ``""`` for a row whose scan is not
-    doubtful. A name is a network's, sent over the air: it is shown with no control
-    character."""
+    doubtful. The words name no network: the names a doubt is about are given beside them
+    (:func:`names_read`)."""
     doubts = target.extra.get("doubt")
     if not doubts:
         return ""
     said = [DOUBT_WORDS[doubt["reason"]].format(
         port=target.device_source, action=action, index=target.extra.get("index"),
-        numbers=doubt["numbers"], names=[_CTRL_RE.sub("", name) for name in doubt["names"]])
-        for doubt in doubts]
+        numbers=doubt["numbers"]) for doubt in doubts]
     return " ".join((*said, SCAN_AGAIN))
+
+
+#: The longest a network's name is, in characters: it has 32 bytes at most.
+LONGEST_NAME = 32
+#: The kinds of character a name from the air is shown without: controls, format and direction
+#: marks, and line and paragraph separators. Any of them can move or hide the text after it.
+_UNSHOWN = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
+def shown_name(name: str) -> str:
+    """*name*, a network's, sent over the air, as the app shows it beside its own words."""
+    return "".join(c for c in name if unicodedata.category(c) not in _UNSHOWN)[:LONGEST_NAME]
+
+
+def names_read(target: Target) -> tuple[tuple[int, str], ...]:
+    """What the board's list read at the rows the doubts of *target* are about, then at its own
+    row, each once, as (number, name as shown)."""
+    read = [(doubt["numbers"][0], name) for doubt in target.extra.get("doubt") or ()
+            for name in doubt["names"]]
+    read.append((target.extra["index"], target.ssid))
+    return tuple(dict.fromkeys((number, shown_name(name)) for number, name in read))
 
 
 def ask_words(action: OfferedAction) -> str:
     """The words a person is asked with before *action* runs: why its row may not be the
-    board's, what the board's number is worth, then the warning for its danger. Empty for an
-    action that has none of them."""
+    board's, what the board's number is worth, the warning for its danger, then what the
+    board's list read at the rows they are about, a line each. Empty for an action that has
+    none of them."""
     warning = (safety.lab_only_warning_text(as_one(action.lines), action.danger)
                if action.danger else "")
-    return "\n\n".join(filter(None, (action.doubt, action.note, warning)))
+    read = "\n".join(f"The board's list read at row {number}: {name}" if name else
+                     f"The board's list read no name at row {number}."
+                     for number, name in action.names)
+    return "\n\n".join(filter(None, (action.doubt, action.note, warning, read)))
 
 
 #: The most questions whose words the app keeps (:class:`AskedWords`).
