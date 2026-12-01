@@ -15,7 +15,7 @@ import re
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QLabel, QMessageBox
 
-_LINE_END = re.compile("\r\n|[\r\n  ]")
+_LINE_END = re.compile("\r\n|[\r\n\u2028\u2029]")
 
 
 def as_text(value: object) -> str:
