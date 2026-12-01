@@ -375,10 +375,15 @@ class DeviceManager:
     # ── Device registry ──────────────────────────────────────────────
 
     def add_device(self, device: Device) -> None:
-        """Add or update a device in the registry."""
+        """Add or update a device in the registry. A record put over another record of the port
+        takes what that one saw run and whether it said armed, as if its connection ended."""
         with self._lock:
-            if self._devices.get(device.port) is not device:
+            old = self._devices.get(device.port)
+            if old is not device:
                 self._probe_tokens.pop(device.port, None)
+                if old is not None:
+                    old.connection_ended()
+                    device.given_back(old, True)
             self._devices[device.port] = device
             self._give_back(device)
         log.info("Device added: %s", device.display_name)
@@ -1392,8 +1397,11 @@ class HotPlugMonitor(threading.Thread):
 
                 # New devices
                 for port in current_ports - self._known_ports:
-                    dev = current_map[port]
-                    self._manager.add_device(dev)
+                    # A record another path registered first (a person's Connect) stays.
+                    dev = self._manager.get_device(port)
+                    if dev is None:
+                        dev = current_map[port]
+                        self._manager.add_device(dev)
                     self._manager._fire_connected(dev)
                     log.info("HotPlug: device connected — %s", dev.display_name)
 

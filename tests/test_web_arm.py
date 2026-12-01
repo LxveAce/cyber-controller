@@ -1344,6 +1344,66 @@ def test_a_person_removing_the_board_takes_what_was_kept_with_it(ws, waits):
     assert [entry["why"] for entry in safety(ws)["not_known"]] == ["not_said"]
 
 
+@pytest.mark.parametrize("usb, words", [(USB, ENDED_RUNNING + HERE),
+                                        ({}, ENDED_RUNNING + HERE + ANOTHER)],
+                         ids=["the same board", "no serial number"])
+def test_a_board_connected_before_the_port_watcher_saw_its_port_again_keeps_the_warning(
+        ws, waits, usb, words):
+    portal_up_on_a_board_known_by_its_usb(ws)
+    lost(ws)
+    unplugged(ws)
+    # A person's Connect registers the port from the system's list and connects it.
+    ws.dm.add_device(Device(port="COM7", firmware="lxveos", **usb))
+    ws.connect()
+
+    plugged(ws, [], [Device(port="COM7", **usb)])
+
+    assert ws.dm.get_device("COM7").connected is True
+    assert safety(ws)["not_known"] == [not_known("COM7", "ended_running", words,
+                                                 what=["the evil portal"])]
+
+
+def test_the_port_watcher_says_a_port_registered_by_another_path_is_there(ws, waits):
+    ws.dm.add_device(Device(port="COM7", firmware="lxveos"))
+    record = ws.dm.get_device("COM7")
+    seen: list = []
+    ws.dm.on_device_connected(seen.append)
+
+    plugged(ws, [], [Device(port="COM7")])
+
+    assert ws.dm.get_device("COM7") is record
+    assert seen == [record]
+
+
+def test_a_record_put_over_a_record_of_its_port_takes_what_that_one_saw(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+
+    ws.dm.add_device(Device(port="COM7"))
+
+    record = ws.dm.get_device("COM7")
+    assert (record.running_when_ended, record.armed_when_ended, record.may_be_another) == (
+        ("the evil portal",), True, False)
+    assert safety(ws)["not_known"] == [not_known("COM7", "ended_running", AWAY,
+                                                 what=["the evil portal"])]
+
+
+def test_a_record_put_over_a_kept_warning_keeps_that_it_may_be_another_board(ws, waits):
+    ws.lxveos()
+    ws.start()
+    ws.stand_ins["COM7"].emit(PORTAL_UP)
+    lost(ws)
+    unplugged(ws)
+    plugged(ws, [], [Device(port="COM7")])
+
+    ws.dm.add_device(Device(port="COM7"))
+
+    assert safety(ws)["not_known"][0]["words"].endswith(ANOTHER)
+
+
 def test_a_port_back_by_a_flash_s_chip_reading_is_given_what_ran(ws, waits):
     portal_up_on_a_board_known_by_its_usb(ws)
     unplugged(ws)
