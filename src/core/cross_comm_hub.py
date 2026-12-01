@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 
 NOT_A_RELAY = "{port} is not an LxveNode, so it relays nothing."
 NOT_A_FIRMWARE = "{name} is not a firmware the app knows."
+NODE_ITSELF = "{name} is the node's own firmware. Name the firmware of the board behind it."
 
 
 class CrossCommHub:
@@ -433,7 +434,8 @@ class CrossCommHub:
         """Take *name* as the firmware of the board the LxveNode on *port* relays, as a person
         chose it, and read that board's lines with its parser from now on. An empty name reads
         them as plain text again. Gives the name as the app keeps it. ``ValueError`` with words
-        for a person when *port* is not an LxveNode or *name* is no firmware the app knows."""
+        for a person when *port* is not an LxveNode or *name* is no firmware the app knows or the
+        node's own: a node's parser would read the far board's text as the node's own lines."""
         from src.protocols import resolve_protocol_name
 
         dev = self.dm.get_device(port)
@@ -442,6 +444,8 @@ class CrossCommHub:
         known = resolve_protocol_name(name) if name else ""
         if known is None:
             raise ValueError(NOT_A_FIRMWARE.format(name=name))
+        if known == "lxvenode":
+            raise ValueError(NODE_ITSELF.format(name=name))
         dev.relayed_firmware = known
         conn = self.dm.get_connection(port)
         if conn is not None:

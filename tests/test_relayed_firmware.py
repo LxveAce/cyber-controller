@@ -101,6 +101,33 @@ def test_a_name_the_app_does_not_know_is_refused_and_changes_nothing(ws):
     assert (node.relayed_firmware, node.arm_state) == ("lxveos", "armed")
 
 
+NODE_ITSELF = "{} is the node's own firmware. Name the firmware of the board behind it."
+
+
+@pytest.mark.parametrize("name", ["lxvenode", "LxveNode"])
+def test_the_node_s_own_firmware_is_refused_as_the_far_board_s(ws, name):
+    node, conn = ws.node()
+    ws.hub.set_relayed_firmware("COM9", "lxveos")
+    with pytest.raises(ValueError) as refused:
+        ws.hub.set_relayed_firmware("COM9", name)
+    assert str(refused.value) == NODE_ITSELF.format(name)
+    conn.emit(rx("LXNODE/1 link tier=lora"))
+    assert (node.relayed_firmware, node.link) == ("lxveos", {})
+
+
+def test_the_route_refuses_the_node_s_own_firmware_in_the_same_words(ws):
+    ws.node()
+    ws.start()
+    answer = choose(ws, {"port": "COM9", "firmware": "lxvenode"})
+    assert (answer.status_code, answer.get_json()) == (
+        400, {"error": NODE_ITSELF.format("lxvenode")})
+    assert ws.dm.get_device("COM9").relayed_firmware == ""
+
+
+def rx(text: str) -> str:
+    return "LXNODE/1 rx payload=" + text.encode().hex()
+
+
 @pytest.mark.parametrize("firmware", ["marauder", ""])
 def test_a_port_that_is_not_an_lxvenode_is_refused(ws, firmware):
     board, _conn = ws.node("COM7", firmware)
