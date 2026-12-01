@@ -45,8 +45,11 @@ _RE_CLI_RESULT = re.compile(r"\[CLI\] Result: (TRUE|FALSE)")
 # What `help` and `info` begin with: "Bruce v<version>" (util_commands.cpp).
 _BANNER = "Bruce v"
 
-# Lines the app wrote that the board has not yet echoed. The board echoes at once, so a note
-# that is older than this many newer ones is not going to be matched.
+# Lines the app wrote that the board has not yet echoed. The board reads one typed line a pass
+# of its task and runs it to its end before it reads the next (serialcmds.cpp), so lines written
+# during a long command are echoed late. Past this many newer notes the oldest is let go, which
+# also ends the wait of a note whose echo never comes. The echo of a line let go is read
+# without its mark. That is no error, and nothing counts it.
 _NOTES_KEPT = 8
 
 
