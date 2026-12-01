@@ -101,6 +101,9 @@ class Recorder(RecordingSerial):
         self.events: list = []
         self._out = bytearray()
         self._ready = threading.Condition()
+        # Whether all it printed has been read off the port and reached every listener of the
+        # connection: the reader asks for more only once it handed on what it read before.
+        self._read_out = True
 
     def _set(self, line: str, value: bool) -> None:
         super()._set(line, value)
@@ -114,7 +117,12 @@ class Recorder(RecordingSerial):
     def print(self, text: str) -> None:
         with self._ready:
             self._out += text.encode()
+            self._read_out = False
             self._ready.notify_all()
+
+    def wait_read_out(self) -> bool:
+        with self._ready:
+            return self._ready.wait_for(lambda: self._read_out, 60)
 
     @property
     def in_waiting(self) -> int:
@@ -123,6 +131,8 @@ class Recorder(RecordingSerial):
     def read(self, size: int) -> bytes:
         with self._ready:
             if not self._out:
+                self._read_out = True
+                self._ready.notify_all()
                 self._ready.wait(0.01)
             chunk = bytes(self._out[:size])
             del self._out[:size]
@@ -185,9 +195,9 @@ class FlipperPort(Recorder):
 
 
 def no_waiting_past(monkeypatch, answered: threading.Event) -> None:
-    """Hand the probe its pauses. Once the answer reached every listener, the probe may pause
-    once more, for a look it began before; a second pause means it did not take the answer,
-    and fails at once instead of waiting out its time."""
+    """Count the pauses the probe takes on the clock handed to it. Once the answer reached every
+    listener, the probe may pause once more, for a look it began before; a second pause means
+    it did not take the answer, and fails at once instead of waiting out its time."""
     sleep, probing = handshake.time.sleep, threading.current_thread()
     after = []
 
@@ -309,21 +319,33 @@ class Lines:
             self.emit(line)
 
 
+class Clock:
+    """The probe's clock, handed in: its time moves only by the pauses the probe takes."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
 def answer_after_pauses(monkeypatch, conn: Lines, count: int) -> None:
-    """Hand the probe its pauses: the answer comes in the *count*-th. A probe that pauses again
-    once it came fails at once, instead of waiting out its time."""
+    """Hand the probe its clock: the answer comes in the *count*-th pause. A probe that pauses
+    again once it came fails at once, instead of waiting out its time."""
     pauses = []
-    sleep, probing = handshake.time.sleep, threading.current_thread()
 
-    def pause(seconds):
-        if threading.current_thread() is not probing:
-            return sleep(seconds)
-        assert len(pauses) < count, "the probe waited on after the answer came"
-        pauses.append(seconds)
-        if len(pauses) == count:
-            conn.emit(FROM_1_3.format(WORD))
+    class Answering(Clock):
+        def sleep(self, seconds):
+            assert len(pauses) < count, "the probe waited on after the answer came"
+            pauses.append(seconds)
+            if len(pauses) == count:
+                conn.emit(FROM_1_3.format(WORD))
+            super().sleep(seconds)
 
-    monkeypatch.setattr(handshake.time, "sleep", pause)
+    monkeypatch.setattr(handshake, "time", Answering())
 
 
 def ask_as_a_flipper(conn: Lines, admitted=lambda put: put()):
@@ -359,19 +381,6 @@ def test_the_answer_is_kept_as_no_banner(monkeypatch):
     assert result.identified and result.banner == ""
 
 
-class Clock:
-    """The probe's clock, handed in: its time moves only by the pauses the probe takes."""
-
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def monotonic(self) -> float:
-        return self.now
-
-    def sleep(self, seconds: float) -> None:
-        self.now += seconds
-
-
 def test_an_answer_from_before_the_question_proves_nothing(monkeypatch):
     monkeypatch.setattr(handshake, "time", Clock())
     conn = Lines()
@@ -402,10 +411,24 @@ class Noting(Board):
         super().write(text)
 
 
+class Quiet(Clock):
+    """The probe's clock, handed in: it moves on only once all *port* printed has reached every
+    listener of the connection."""
+
+    def __init__(self, port: Recorder) -> None:
+        super().__init__()
+        self.port = port
+
+    def sleep(self, seconds: float) -> None:
+        assert self.port.wait_read_out(), "what the board printed was never read"
+        super().sleep(seconds)
+
+
 def plug(monkeypatch, port: Recorder, firmware: str = "",
          board_type: BoardType = BoardType.FLIPPER_ZERO, word: str = WORD,
          setting: bool = False):
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    monkeypatch.setattr(handshake, "time", Quiet(port))
     if isinstance(port, FlipperPort):
         no_waiting_past(monkeypatch, port.answered)
     dm = DeviceManager(identify_on_connect=lambda: setting, probe_word=lambda: word)
@@ -461,6 +484,7 @@ def test_a_flipper_takes_its_line_end_from_then_on(monkeypatch, unplug):
 def test_each_probe_sends_a_word_of_its_own(monkeypatch, unplug):
     port = SilentPort()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    monkeypatch.setattr(handshake, "time", Quiet(port))
     dm = DeviceManager(identify_on_connect=lambda: False)
     unplug(dm)
     dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
@@ -526,6 +550,12 @@ def test_a_firmware_that_holds_no_line_set_after_a_flippers_answer_lowers_it(
     assert port.changes == [("dtr", True), ("dtr", False)] and port.dtr is False
 
 
+def lines_of(text: str) -> set[str]:
+    """The lines the app reads from *text*: it cuts the board's output at every run of line
+    ends."""
+    return {line for line in re.split(r"[\r\n]+", text) if line}
+
+
 @pytest.mark.parametrize("text", FROM_THE_AIR.values(), ids=FROM_THE_AIR.keys())
 def test_what_a_board_prints_from_the_air_does_not_make_a_flippers_port_a_flipper(
         monkeypatch, unplug, text):
@@ -535,6 +565,7 @@ def test_what_a_board_prints_from_the_air_does_not_make_a_flippers_port_a_flippe
 
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=0.2, settle=0)
 
+    assert lines_of(text) <= set(result.lines)
     assert not result.identified and result.note == SILENT
     assert dm.get_device("COM7").firmware == ""
     assert port.events == [("dtr", True), ("write", WORD.encode() + b"\r"), ("dtr", False)]
@@ -552,6 +583,7 @@ def test_what_a_board_prints_from_the_air_names_no_flipper_on_another_port(
 
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=0.2, settle=0)
 
+    assert lines_of(text) <= set(result.lines)
     assert result.firmware != "flipper" and dm.get_device("COM7").firmware != "flipper"
     assert ("dtr", True) not in port.events
     assert port.dtr is False and port.rts is False
@@ -627,6 +659,7 @@ def opened_twice(monkeypatch, opened: Opened, forced: bool = False):
     """A Flipper identified by the word on one connection, whose link is then lost, and the port
     opened again. Returns the manager."""
     monkeypatch.setattr(dm_module, "SerialConnection", opened)
+    monkeypatch.setattr(handshake, "time", Clock())
     no_waiting_past(monkeypatch, opened.answered)
     dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
     dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
@@ -683,6 +716,7 @@ def test_an_answer_holds_only_for_the_link_it_came_on(monkeypatch):
     # answers the word any more: the port can be the Flipper's bridge by then.
     opened = Opened("flipper")
     monkeypatch.setattr(dm_module, "SerialConnection", opened)
+    monkeypatch.setattr(handshake, "time", Clock())
     no_waiting_past(monkeypatch, opened.answered)
     dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
     dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
@@ -742,17 +776,16 @@ def test_the_line_falls_when_the_probe_ends_whatever_run_took_the_port(monkeypat
     wire = dm._wires["COM7"]
     lock = wire.lock
     wire.lock = NotWaitedFor(lock, asking, sent)
-    sleep = handshake.time.sleep
 
-    def pause(seconds):
-        # The probe's wait goes on once the run holds the port.
-        if threading.current_thread() is not asking:
-            return sleep(seconds)
-        assert run_holds.wait(60)
+    class RunHolds(Clock):
+        def sleep(self, seconds):
+            # The probe's wait goes on once the run holds the port.
+            assert run_holds.wait(60)
+            super().sleep(seconds)
 
-    monkeypatch.setattr(handshake.time, "sleep", pause)
+    monkeypatch.setattr(handshake, "time", RunHolds())
     try:
-        result = dm.identify("COM7", origin=Origin.PERSON, timeout=0.05, settle=0)
+        result = dm.identify("COM7", origin=Origin.PERSON, timeout=1, settle=0)
         assert not let_go.is_set() and run_holds.is_set()
         assert not result.identified and result.note == SILENT
         assert port.events[-1] == ("dtr", False) and port.dtr is False
@@ -766,12 +799,12 @@ WORD_B = "mnbvcxzlkjhgfdsapoiu"
 
 
 class LateFlipper(FlipperPort):
-    """A Flipper that reads the second probe's word only once *later* is set, and loses it when
-    DTR falls first, as a command line that DTR closes loses what it had not read."""
+    """A Flipper that reads the second probe's word only when told to (``answer_late``), and
+    loses it when DTR falls first, as a command line that DTR closes loses what it had not
+    read."""
 
-    def __init__(self, later: threading.Event) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self.later = later
         self.second_sent = threading.Event()
         self.pending: list[bytes] = []
         self._pending_lock = threading.Lock()
@@ -789,18 +822,16 @@ class LateFlipper(FlipperPort):
             self.pending.append(payload)
         self.second_sent.set()
 
-    def read(self, size: int) -> bytes:
-        if self.later.is_set():
-            with self._pending_lock:
-                waiting, self.pending = self.pending, []
-            for payload in waiting:
-                super().answer(payload)
-        return super().read(size)
+    def answer_late(self) -> None:
+        with self._pending_lock:
+            waiting, self.pending = self.pending, []
+        for payload in waiting:
+            super().answer(payload)
 
 
 def test_a_probe_that_no_longer_counts_leaves_the_line_to_the_newer_one(monkeypatch, unplug):
     later, abort = threading.Event(), threading.Event()
-    port = LateFlipper(later)
+    port = LateFlipper()
     words = iter([WORD, WORD_B])
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
     dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: next(words))
@@ -822,14 +853,18 @@ def test_a_probe_that_no_longer_counts_leaves_the_line_to_the_newer_one(monkeypa
             assert port.second_sent.wait(60)
 
     conn.on_line(on_line)
-    sleep = handshake.time.sleep
 
-    def pause(seconds):
-        if threading.current_thread() is newer and abort.is_set():
-            raise RuntimeError("the test failed; the second probe stops waiting")
-        return sleep(seconds)
+    class Later(Quiet):
+        def sleep(self, seconds):
+            # The Flipper reads the second word once the first identify has answered.
+            if threading.current_thread() is newer:
+                assert later.wait(60)
+                if abort.is_set():
+                    raise RuntimeError("the test failed; the second probe stops waiting")
+                port.answer_late()
+            super().sleep(seconds)
 
-    monkeypatch.setattr(handshake.time, "sleep", pause)
+    monkeypatch.setattr(handshake, "time", Later(port))
     try:
         first = dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0)
         assert first.stale
@@ -951,18 +986,19 @@ def test_an_older_probes_end_leaves_the_line_end_to_the_newer_one(monkeypatch):
             first_done.wait(60)
 
     port.on_end = on_end
-    sleep, pauses = handshake.time.sleep, []
+    pauses = []
 
-    def pause(seconds):
-        if threading.current_thread() is not asking:
-            return sleep(seconds)
-        assert not pauses, "the first probe waited on after its answer came"
-        pauses.append(seconds)
-        newer.start()
-        assert end_set.wait(60)
-        port.emit(FROM_1_3.format(WORD))  # the first probe's answer comes now
+    class Meanwhile(Clock):
+        def sleep(self, seconds):
+            if threading.current_thread() is asking:
+                assert not pauses, "the first probe waited on after its answer came"
+                pauses.append(seconds)
+                newer.start()
+                assert end_set.wait(60)
+                port.emit(FROM_1_3.format(WORD))  # the first probe's answer comes now
+            super().sleep(seconds)
 
-    monkeypatch.setattr(handshake.time, "sleep", pause)
+    monkeypatch.setattr(handshake, "time", Meanwhile())
     try:
         first = dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0)
     finally:
@@ -1007,6 +1043,7 @@ def plug_noted(monkeypatch, probe_word=lambda: WORD) -> tuple[DeviceManager, Not
         return built[-1]
 
     monkeypatch.setattr(dm_module, "SerialConnection", build)
+    monkeypatch.setattr(handshake, "time", Clock())
     dm = DeviceManager(identify_on_connect=lambda: False, probe_word=probe_word)
     dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
     dm.open_connection("COM7")
@@ -1169,6 +1206,7 @@ def test_a_link_the_app_did_not_open_is_asked_as_before_when_marked_a_flipper(
     # gateway's line is not its own.
     opened = Opened("bridge")
     monkeypatch.setattr(dm_module, "SerialConnection", opened)
+    monkeypatch.setattr(handshake, "time", Clock())
     dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
     board = Board(port="NODE1", answers={"help": []})
     if gateway:
@@ -1229,6 +1267,7 @@ def plug_noting(monkeypatch, board: Noting, firmware: str = "",
         return board
 
     monkeypatch.setattr(dm_module, "SerialConnection", build)
+    monkeypatch.setattr(handshake, "time", Clock())
     dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
     dm.add_device(Device(port="COM7", firmware=firmware, board_type=board_type))
     dm.open_connection("COM7")
@@ -1252,6 +1291,7 @@ def test_a_firmware_identify_names_is_told_when_nothing_else_about_the_board_cha
     # protocol are already what the probe finds: its firmware is all that changes.
     board = Board(answers={"help": MARAUDER_HELP})
     board.connect()
+    monkeypatch.setattr(handshake, "time", Clock())
     dm = DeviceManager(identify_on_connect=lambda: False)
     dm.attach_connection(Device(port="COM7", health="alive", fw_banner=MARAUDER_HELP[0],
                                 protocol=Protocol.MARAUDER), board)
