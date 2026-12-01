@@ -16,7 +16,7 @@ from src.core import broadcast
 from src.core.action_resolver import send_held
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import GateWatch
-from src.core.device_manager import CTRL_C, FLIPPER_NOT_LISTENING, DeviceManager
+from src.core.device_manager import CTRL_C, DeviceManager
 from src.core.wardrive import scan_commands_for
 from src.core.wardrive_multi import MultiWardriveController
 from src.models.device import BoardType, Device
@@ -267,12 +267,23 @@ def test_stop_all_waits_for_a_run_that_holds_a_flipper_and_presses_after_it(
 
 # -- the presses go with the DTR line as it stands --------------------------------------------
 
-def not_heard_words(port):
+def stop_all_line_low_words(port):
     return (
-        f"Ctrl+C went to {port} three times, but the Flipper's command line is not open on this "
-        "connection, because its DTR line is low, so the Flipper will not have heard it. Press "
-        "Identify while the Flipper is idle, or mark the board as a Flipper Zero, and press STOP "
-        "ALL again. Or stop it at the Flipper: press Back to leave an app.")
+        f"Ctrl+C went to {port} three times while the Flipper's command line was not open on "
+        "this connection, because the port's DTR line is low. A Flipper on firmware 1.3 or later "
+        "has not taken it. Whether the Flipper stopped is not known. Press Identify while the "
+        "Flipper is idle, or mark the board as a Flipper Zero, and press STOP ALL again. Or stop "
+        "it at the Flipper: press Back to leave an app.")
+
+
+def line_low_words(port):
+    return (
+        f"The Flipper's command line was not open on {port} when this was sent, because the "
+        "port's DTR line is low. A Flipper on firmware 1.3 or later has not run it, and whether "
+        "it runs it once the command line opens is not known. A Flipper on older firmware may "
+        "have run it without answering. Press Identify while the Flipper is idle, or mark the "
+        "board as a Flipper Zero, to open the command line. Before you send this again, check on "
+        "the Flipper whether it already ran.")
 
 
 class LineWatched(FlipperBoard):
@@ -283,7 +294,7 @@ class LineWatched(FlipperBoard):
         self.wire.append(("dtr", value))
 
 
-def test_a_flipper_whose_line_is_low_is_pressed_and_told_it_will_not_have_heard(
+def test_a_flipper_whose_line_is_low_is_pressed_and_told_its_line_was_low(
         bench):  # noqa: F811
     # A Flipper that fell silent is unknown again with its line low. A person's STOP ALL is
     # admitted to an unknown port, as a person's line is, and goes with the line as it is.
@@ -293,7 +304,7 @@ def test_a_flipper_whose_line_is_low_is_pressed_and_told_it_will_not_have_heard(
     results = eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
 
     assert [(r.status, r.detail, r.written, r.of) for r in results] == [
-        ("sent", not_heard_words("COM4"), 1, 1)]
+        ("sent", stop_all_line_low_words("COM4"), 1, 1)]
     assert board.wire == [PRESSES]
     assert board.dtr is False
 
@@ -324,8 +335,8 @@ def test_a_flipper_whose_write_is_refused_is_written_nothing_and_told_why(bench)
 
 
 def test_a_line_that_falls_as_the_presses_go_is_not_said_to_be_low(bench):  # noqa: F811
-    # Low only when it was low before the write and after it: the words never say "will not
-    # have heard" of presses that may have gone while it was high.
+    # Low only when it was low before the write and after it: the words never say the line
+    # was low of presses that may have gone while it was high.
     board = a_flipper(bench)
     board.on_write = lambda: bench.dm.set_firmware("COM4", "flipper", forced=False)
     eng = BroadcastEngine(bench.dm, _Bus())
@@ -347,7 +358,7 @@ def test_a_line_that_rises_as_the_presses_go_is_not_said_to_be_low(bench):  # no
     assert [(r.status, r.detail) for r in results] == [("sent", sent_words("COM4"))]
 
 
-def test_any_intent_to_a_flipper_whose_line_is_low_says_it_will_not_have_heard(bench):  # noqa: F811
+def test_any_intent_to_a_flipper_whose_line_is_low_says_so(bench):  # noqa: F811
     low = bench.plug("COM4", "flipper", board=FlipperBoard("COM4"), known=False)
     high = a_flipper(bench, "COM5")
     marauder = bench.plug("COM6", "marauder")
@@ -356,11 +367,11 @@ def test_any_intent_to_a_flipper_whose_line_is_low_says_it_will_not_have_heard(b
     results = eng.dispatch(eng.plan(BroadcastVerb.SUBGHZ_SCAN), origin=PERSON)
 
     assert [(r.port, r.status, r.detail) for r in results] == [
-        ("COM4", "sent", FLIPPER_NOT_LISTENING.format(port="COM4")), ("COM5", "sent", "")]
+        ("COM4", "sent", line_low_words("COM4")), ("COM5", "sent", "")]
     assert (low.wire, high.wire, marauder.wire) == (["subghz rx"], ["subghz rx"], [])
 
 
-def test_a_run_any_line_of_which_went_unheard_says_so(bench, monkeypatch):  # noqa: F811
+def test_a_run_any_line_of_which_went_with_the_line_low_says_so(bench, monkeypatch):  # noqa: F811
     # The first line goes with the line low. The person marks the board a Flipper while the run
     # waits for an answer to it, so the presses go with the line high. The wait is noted, and no
     # time passes.
@@ -373,16 +384,33 @@ def test_a_run_any_line_of_which_went_unheard_says_so(bench, monkeypatch):  # no
 
     run = send_held(bench.dm, "COM4", bench.dm.bind("COM4"), ("subghz rx", CTRL_C * 3), PERSON)
 
-    assert run == ("sent", 2, FLIPPER_NOT_LISTENING.format(port="COM4"))
+    assert run == ("sent", 2, line_low_words("COM4"))
     assert board.wire == ["subghz rx", PRESSES] and board.dtr is True
 
 
-def test_a_marauder_is_never_said_not_to_have_heard_whatever_its_line(bench):  # noqa: F811
+def test_a_marauder_is_never_said_to_have_a_low_line_whatever_its_line(bench):  # noqa: F811
     board = bench.plug("COM6", "marauder", known=False)
 
     run = send_held(bench.dm, "COM6", bench.dm.bind("COM6"), ("stopscan",), PERSON)
 
     assert (run, board.dtr) == (("sent", 1, ""), False)
+
+
+def test_no_text_for_a_low_line_says_the_flipper_did_not_hear(bench):  # noqa: F811
+    # A Flipper on firmware up to 1.2.0 reads what the host sends whether DTR is high or not,
+    # and runs it without answering. So no text says it did not hear, and none says to send
+    # again without saying that it may already have run.
+    bench.plug("COM4", "flipper", board=FlipperBoard("COM4"), known=False)
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    texts = [result.detail for verb in (BroadcastVerb.SUBGHZ_SCAN, BroadcastVerb.STOP_ALL)
+             for result in eng.dispatch(eng.plan(verb), origin=PERSON)]
+
+    assert texts == [line_low_words("COM4"), stop_all_line_low_words("COM4")]
+    for text in texts:
+        assert "not have heard" not in text and "did not hear" not in text
+        assert "firmware 1.3 or later" in text
+    assert "check on the Flipper whether it already ran" in texts[0]
 
 
 class HandedIn:
@@ -427,7 +455,7 @@ def test_no_case_of_a_flipper_s_stop_says_it_stopped(ws):  # noqa: F811
     high = send(ws, "stop_all").get_json()["results"]
 
     assert [result["detail"] for result in (*low, *high) if result["port"] == "COM8"] == [
-        not_heard_words("COM8"), sent_words("COM8")]
+        stop_all_line_low_words("COM8"), sent_words("COM8")]
     assert not any(says_it_stopped(result) for result in (*low, *high))
 
 

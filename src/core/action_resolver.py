@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from src.core import safety
 from src.core.command_secrets import lines_without_secrets
 from src.core.device_manager import (
-    FLIPPER_NOT_LISTENING,
+    FLIPPER_LINE_LOW,
     MOST_PRESSES,
     Origin,
     PortRunning,
@@ -91,7 +91,7 @@ RunOutcome = Literal[
 class ActionRun:
     """What became of one run of an action. *written* counts the lines the app saw written.
     *reason* says in plain words why the run did not start or stopped, and is empty when every
-    line went, unless the board cannot have heard them (see :func:`send_held`); for
+    line went, unless the board's command line was not open (see :func:`send_held`); for
     ``needs_confirm`` it holds the words to ask with."""
 
     port: str
@@ -406,8 +406,9 @@ def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
     made only of ``device_manager.CTRL_C`` is that many presses of the key, and every other
     line is sent as a line. Gives how many were written, the words of what stopped the rest,
     whether the line it stopped at may have reached the board all the same, and whether the
-    board can have heard every line written (see ``DeviceManager.send_text``). An error of
-    the write itself says nothing of that, whatever its type: only its receipt does."""
+    board's command line was open for every line written (see ``DeviceManager.send_text``).
+    An error of the write itself says nothing of that, whatever its type: only its receipt
+    does."""
     written, heard = 0, True
     for line in lines:
         try:
@@ -441,7 +442,8 @@ def send_held(dm: DeviceManager, port: str, binding: ConnectionBinding,
     Gives what became of them (``busy``: another run held the port and nothing was written;
     else ``refused``, ``partly``, ``sent`` or ``unknown``), how many lines the app saw written,
     and in plain words why the rest were not. When every line went the words are empty, or
-    ``device_manager.FLIPPER_NOT_LISTENING`` when the board cannot have heard one of them."""
+    ``device_manager.FLIPPER_LINE_LOW`` when the board's command line was not open for one of
+    them."""
     if refusal := next(filter(None, (_never_sent(port, line) for line in lines)), ""):
         return "refused", 0, refusal
     try:
@@ -455,7 +457,7 @@ def send_held(dm: DeviceManager, port: str, binding: ConnectionBinding,
             f"The app cannot tell whether command {written + 1} of {total} reached "
             f"{port}: {stop.rstrip('.')}. Nothing after it was sent.")
     if written == total:
-        return "sent", written, "" if heard else FLIPPER_NOT_LISTENING.format(port=port)
+        return "sent", written, "" if heard else FLIPPER_LINE_LOW.format(port=port)
     if written == 0:
         return "refused", written, stop
     # A refusal says that nothing was sent, which is true only of the line it refused.

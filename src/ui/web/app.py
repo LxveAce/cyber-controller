@@ -2759,7 +2759,7 @@ def create_app(
         return jsonify(_gps_tracker.snapshot())
 
     from src.core.device_manager import (
-        FLIPPER_NOT_LISTENING,
+        FLIPPER_LINE_LOW,
         Origin,
         PortGated,
         PortState,
@@ -3045,8 +3045,8 @@ def create_app(
 
     def _send(port: str, command: str, confirmed: bool) -> tuple[int, dict]:
         """Gate and send one command. Returns the HTTP status and body for the caller to relay.
-        A sent command's body has a ``note`` when the board cannot have heard it: a Flipper
-        whose command line is not open on this connection."""
+        A sent command's body has a ``note`` when the board's command line was not open for
+        it: a Flipper whose DTR line is low."""
         if device_manager.gate(port) is not None:
             return _gated(port)
         danger = safety.command_danger(command, _firmware_of(port))
@@ -3073,7 +3073,7 @@ def create_app(
         except Exception:
             log.exception("recording a command sent to %s failed", port)
         sent = {"status": "sent", "port": port, "command": command}
-        return 200, sent if heard else {**sent, "note": FLIPPER_NOT_LISTENING.format(port=port)}
+        return 200, sent if heard else {**sent, "note": FLIPPER_LINE_LOW.format(port=port)}
 
     @app.route("/api/command", methods=["POST"])
     @requires_auth

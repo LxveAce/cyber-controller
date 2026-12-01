@@ -359,9 +359,11 @@ STOP_ALL_SENT = (
     "the nfc shell. To leave an app, press Back on the Flipper. In a Sub-GHz chat the Flipper "
     "sends its leave message before it stops.")
 
-#: What STOP ALL says of a Flipper it sent its presses while the port's DTR line was low.
-STOP_ALL_NOT_HEARD = (
-    "Ctrl+C went to {port} three times, but the Flipper's command line is not open on this "
-    "connection, because its DTR line is low, so the Flipper will not have heard it. Press "
-    "Identify while the Flipper is idle, or mark the board as a Flipper Zero, and press STOP "
-    "ALL again. Or stop it at the Flipper: press Back to leave an app.")
+#: What STOP ALL says of a Flipper it sent its presses while the port's DTR line was low (see
+#: ``device_manager.FLIPPER_LINE_LOW``).
+STOP_ALL_LINE_LOW = (
+    "Ctrl+C went to {port} three times while the Flipper's command line was not open on this "
+    "connection, because the port's DTR line is low. A Flipper on firmware 1.3 or later has not "
+    "taken it. Whether the Flipper stopped is not known. Press Identify while the Flipper is "
+    "idle, or mark the board as a Flipper Zero, and press STOP ALL again. Or stop it at the "
+    "Flipper: press Back to leave an app.")

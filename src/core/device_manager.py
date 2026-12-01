@@ -68,10 +68,15 @@ FLIPPER_SILENT_AFTER_AN_ANSWER = (
 IDENTIFY_OVERTAKEN = "Another identify of this port started after this one and took its place."
 
 #: What a person is told of what went to a Flipper whose DTR line was low (see ``send_text``).
-FLIPPER_NOT_LISTENING = (
-    "The Flipper's command line is not open on {port} on this connection, because its DTR line "
-    "is low, so the Flipper will not have heard this. Press Identify while the Flipper is idle, "
-    "or mark the board as a Flipper Zero, to open it, and send it again.")
+#: Firmware from 1.3 on reads nothing from the port while DTR is low. Older firmware reads and
+#: runs it all the same, and only its answers wait for DTR.
+FLIPPER_LINE_LOW = (
+    "The Flipper's command line was not open on {port} when this was sent, because the port's "
+    "DTR line is low. A Flipper on firmware 1.3 or later has not run it, and whether it runs it "
+    "once the command line opens is not known. A Flipper on older firmware may have run it "
+    "without answering. Press Identify while the Flipper is idle, or mark the board as a "
+    "Flipper Zero, to open the command line. Before you send this again, check on the Flipper "
+    "whether it already ran.")
 
 
 class Origin(Enum):
@@ -1007,7 +1012,7 @@ class DeviceManager:
         A run of several sends passes the binding it got from :meth:`bind` as *bound*, and is
         then refused once the port has another connection.
 
-        Gives whether the board can have heard the line (see :meth:`_deliver`).
+        Gives whether the board's command line was open for the line (see :meth:`_deliver`).
 
         Raises:
             PortGated: The board is waiting at its Dead Man's Switch prompt.
@@ -1052,7 +1057,7 @@ class DeviceManager:
         Admitted as a line of :meth:`send_text` is, with the same refusals in the same words. No
         listener of :meth:`on_command_writing` or :meth:`on_command_sent` is told: a key is no
         command a parser keeps a note of. The DTR line is left as it stands. Gives whether the
-        board can have heard the presses (see :meth:`_deliver`).
+        board's command line was open for the presses (see :meth:`_deliver`).
 
         Raises:
             ValueError: *presses* is not an ``int`` from 1 to :data:`MOST_PRESSES`: a ``bool``
@@ -1072,12 +1077,12 @@ class DeviceManager:
         :meth:`_admitted`, which refuses a port with no connection. *deliver* gives whether the
         device's driver has a text command channel to write to.
 
-        Gives whether the board can have heard what was written: not when its firmware listens
-        only while the port's DTR line is high (a Flipper's, see ``holds_dtr_for``) and the
+        Gives whether the board's command line was open for what was written: not when its
+        firmware opens it only while the port's DTR line is high (a Flipper's, see ``holds_dtr_for``) and the
         line was low before the write and after it. The line is read under the write lock, so
         no probe raises it meanwhile, and is left as it stands. Only a serial port this manager
         opened has a line of its own: a link that rides another port, or one handed in, has
-        none, and its board is taken to hear.
+        none, and its board's is taken to be open.
 
         Raises:
             SendRefused: No live connection, not admitted, or no text command channel.

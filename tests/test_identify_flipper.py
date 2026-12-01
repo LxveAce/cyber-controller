@@ -27,7 +27,7 @@ from src.core.action_resolver import send_held
 from src.core.deadman_auth import GateWatch
 from src.core.device_manager import (
     CTRL_C,
-    FLIPPER_NOT_LISTENING,
+    FLIPPER_LINE_LOW,
     GATE_SETTLE_SECONDS,
     DeviceManager,
     NotIdentified,
@@ -1779,8 +1779,8 @@ def test_ctrl_c_goes_to_a_flipper_as_a_line_does_and_moves_no_dtr_line(monkeypat
     assert run(Origin.AUTOMATIC, "help") == refused
     assert port.events == []
 
-    # A person's lines go with the line low, and the run says the Flipper will not have heard.
+    # A person's lines go with the line low, and the run says the line was low.
     assert run(Origin.PERSON, "help", CTRL_C * 2) == (
-        "sent", 2, FLIPPER_NOT_LISTENING.format(port="COM7"))
+        "sent", 2, FLIPPER_LINE_LOW.format(port="COM7"))
     assert port.events == [("write", b"help\r"), ("write", b"\x03\x03")]
     assert paced == [GATE_SETTLE_SECONDS] and port.dtr is False

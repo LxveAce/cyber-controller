@@ -13,7 +13,7 @@ from src.core import safety
 from src.core.action_resolver import send_held
 from src.core.broadcast import BroadcastVerb
 from src.core.deadman_auth import GateWatch
-from src.core.device_manager import CTRL_C, FLIPPER_NOT_LISTENING, GATE_SETTLE_SECONDS, as_shown
+from src.core.device_manager import CTRL_C, FLIPPER_LINE_LOW, GATE_SETTLE_SECONDS, as_shown
 from src.core.serial_handler import (
     IncompleteSerialWrite,
     WriteDisposition,
@@ -51,14 +51,14 @@ def held(dm, port, *lines):
 # -- what is written ---------------------------------------------------------------------------
 
 #: What a run to a Flipper says while its DTR line is low, as a connection's opens.
-NOT_HEARD = FLIPPER_NOT_LISTENING.format(port="COM-TEST")
+LINE_LOW = FLIPPER_LINE_LOW.format(port="COM-TEST")
 
 
 def test_a_run_of_three_presses_is_one_write_and_goes():
     conn = real_connection()
     dm = managed(conn)
 
-    assert held(dm, conn.port, PRESSES) == ("sent", 1, NOT_HEARD)
+    assert held(dm, conn.port, PRESSES) == ("sent", 1, LINE_LOW)
     assert conn._serial.written == [b"\x03\x03\x03"]
 
 
@@ -66,7 +66,7 @@ def test_a_line_and_then_a_press_go_in_that_order_the_line_with_its_line_end():
     conn = real_connection()
     dm = managed(conn, "flipper")
 
-    assert held(dm, conn.port, "subghz rx", PRESSES) == ("sent", 2, NOT_HEARD)
+    assert held(dm, conn.port, "subghz rx", PRESSES) == ("sent", 2, LINE_LOW)
     assert conn._serial.written == [b"subghz rx\r", b"\x03\x03\x03"]
 
 
