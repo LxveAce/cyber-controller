@@ -2587,13 +2587,13 @@ def create_app(
                         "problem": listed.problem, "asked": listed.asked,
                         "not_asked": listed.not_asked, "wait_until": listed.wait_until})
 
-    # Live GPS position — one tracker fed by every connection's serial stream (see /api/connect), read
-    # by /api/gps so the Flock map can follow the operator's own location instead of a typed bbox.
-    from src.core.gps_tracker import get_tracker
+    # Live GPS position — one tracker fed by every connection's serial stream with its port (see
+    # /api/connect), read by /api/gps so the Flock map can follow the operator's own location instead
+    # of a typed bbox.
+    from src.core.gps_tracker import GpsTracker
 
-    _gps_tracker = get_tracker()
-    _gps_line_cb = callbacks.guard(_gps_tracker.update)
-    _gps_connections: dict[int, Any] = {}
+    _gps_tracker = GpsTracker()
+    _gps_connections: dict[int, tuple[Any, Callable[[str], None]]] = {}
     _gps_connections_lock = threading.Lock()
 
     @app.route("/api/gps")
@@ -2642,9 +2642,12 @@ def create_app(
         conn = device_manager.get_connection(port)
         if conn is not None and hasattr(conn, "on_line"):
             with _gps_connections_lock:
-                _gps_connections[id(conn)] = conn
-                conn.remove_line_callback(_gps_line_cb)  # remove only this app's registration
-                conn.on_line(_gps_line_cb)
+                earlier = _gps_connections.pop(id(conn), None)
+                if earlier is not None:
+                    conn.remove_line_callback(earlier[1])  # remove only this app's registration
+                feed = callbacks.guard(functools.partial(_gps_tracker.update, port=port))
+                _gps_connections[id(conn)] = (conn, feed)
+                conn.on_line(feed)
         # Listen first. A silent board may have printed its Dead Man's Switch prompt
         # before the port opened, and any line could count as a wrong password.
         # The device manager refuses automatic identification unless the user opted in.
@@ -4005,8 +4008,8 @@ def create_app(
                 conn.remove_line_callback(callback)
                 del _serial_subs[port]
         with _gps_connections_lock:
-            for ident, conn in tuple(_gps_connections.items()):
-                conn.remove_line_callback(_gps_line_cb)
+            for ident, (conn, feed) in tuple(_gps_connections.items()):
+                conn.remove_line_callback(feed)
                 del _gps_connections[ident]
 
     app.extensions["cc_begin_close"] = _begin_close
