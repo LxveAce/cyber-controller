@@ -482,6 +482,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A download that slows to almost nothing ends by itself. When less than 16 KB has come in the last minute and the file is not whole, the download stops, nothing is kept, and the words say the file stopped coming. Before, a host that sent a few bytes in each wait could keep a download going for ever.
 - Two manual installs of Rayhunter at once no longer write over each other's config and init script. Each install uses files of its own and removes them when it ends, also when it fails. The config is now pushed with unix line ends, as the init script already was.
 - A save of the settings that fails no longer leaves `settings.json.tmp` in the folder. The error is raised as before and the saved settings stay as they were.
+- LxveOS: a question the app sends while a line of the board's is being read counts as asked while the board printed, so a line a device nearby writes right after it is not taken as its answer, and the lamp says the board was printing. The line used to be counted as heard only once it had been read.
 
 ## [2.0.1] — 2026-09-04
 
