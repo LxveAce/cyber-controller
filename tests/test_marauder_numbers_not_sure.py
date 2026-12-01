@@ -697,6 +697,59 @@ def test_an_echo_nobody_wrote_behind_a_prompt_makes_the_number_unsure():
         "ap_info_not_sure", {"index": 7}, "> #info -a 7")
 
 
+def test_an_echo_of_info_inside_an_answer_ends_it_and_makes_both_numbers_unsure():
+    # Two questions out. The network at 3 has a name of 18 bytes that prints the echo of the
+    # second one inside the answer for 3, and the rest of that answer would follow it.
+    parser = scanning()
+    parser.note_command("info -a 3")
+    parser.note_command("info -a 5")
+    name = "\n#info -a 5\nESSID:"
+    assert len(name.encode()) == 18
+
+    events = parse(parser, read("#info -a 3\r\n", info_answer(name, A), "> #info -a 5\r\n",
+                                info_answer("Real", B)))
+
+    assert answers(events) == []
+    assert doubted(events) == [{"index": 3, "also": 5}, {"index": 5}]
+
+
+def test_two_questions_answered_one_after_the_other_give_two_answers():
+    parser = scanning()
+    parser.note_command("info -a 3")
+    parser.note_command("info -a 5")
+
+    events = parse(parser, read("#info -a 3\r\n", info_answer("x", A), "> #info -a 5\r\n",
+                                info_answer("y", B)))
+
+    assert answers(events) == [{"index": 3, "bssid": A, "channel": 6},
+                               {"index": 5, "bssid": B, "channel": 6}]
+    assert doubted(events) == []
+
+
+def test_an_echo_of_info_inside_an_answer_makes_its_number_unsure_whether_or_not_it_was_asked():
+    for echo, unsure in (("#info -a 7", {"index": 3, "also": 7}), ("#info -a 3", {"index": 3}),
+                         ("#info -a", {"index": 3})):
+        parser = scanning()
+        parser.note_command("info -a 3")
+
+        events = parse(parser, read("#info -a 3\r\n", info_answer(f"\n{echo}\nESSID:", A)))
+
+        assert answers(events) == [], echo
+        assert doubted(events) == [unsure], echo
+
+
+def test_an_echo_of_info_before_any_line_of_the_answer_is_read_as_any_echo():
+    # The answer for 3 ends with nothing given, and the echo of 5 starts the reading of its own.
+    parser = scanning()
+    parser.note_command("info -a 3")
+    parser.note_command("info -a 5")
+
+    events = parse(parser, read("#info -a 3\r\n#info -a 5\r\n", info_answer("y", B)))
+
+    assert doubted(events) == [{"index": 3}]
+    assert answers(events) == [{"index": 5, "bssid": B, "channel": 6}]
+
+
 def test_an_echo_nobody_wrote_with_no_number_in_it_is_plain_output():
     parser = scanning()
 

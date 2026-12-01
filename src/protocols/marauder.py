@@ -146,10 +146,15 @@ def _is_station(mac: str) -> bool:
     return not int(mac[:2], 16) & 1
 
 
+def _is_info_a(words: list[str]) -> bool:
+    """An `info -a` command, with or without a number. Any other `info` is about the board."""
+    return words[:1] == ["info"] and "-a" in words
+
+
 def _info_number(words: list[str]) -> int | None:
     """The n of an `info -a <n>` command, or None. The board takes the word after the first
     ``-a`` (CommandLine.cpp:1768-1774)."""
-    if words[:1] != ["info"] or "-a" not in words:
+    if not _is_info_a(words):
         return None
     number = words[words.index("-a") + 1:][:1]
     return int(number[0]) if number and number[0].isascii() and number[0].isdigit() else None
@@ -369,8 +374,7 @@ class MarauderProtocol(BaseProtocol):
             self._ip_listing = self._echo == "list -i"
             self._station_list = None
             words = self._echo.split()
-            self._answer = _info_number(words)
-            self._answer_lines = []
+            unsure = self._info_echo(command)
             self._stop_lines = _STOP_WITHIN_LINES if words[:1] == ["stopscan"] else 0
             # RunClearAPs empties the list, and a reboot loses it (WiFiScan.cpp:4442).
             if words[:1] == ["clearlist"] and "-a" in words[1:]:
@@ -382,11 +386,8 @@ class MarauderProtocol(BaseProtocol):
             # (CommandLine.cpp:1996-2099, WiFiScan.cpp:4166-4219).
             if words[:1] in (["add"], ["load"]) and "-a" in words[1:] and self._numbers_stand():
                 return self._not_sure("added", line)
-            # One of two echoes of this info was not the board's, and nothing tells which.
-            doubted = None if self._echo else _info_number(command.split())
-            if doubted is not None:
-                return ParsedEvent(event_type="ap_info_not_sure", data={"index": doubted},
-                                   raw=line)
+            if unsure is not None:
+                return ParsedEvent(event_type="ap_info_not_sure", data=unsure, raw=line)
             return plain        # an echo is never anything else, whatever text follows the #
         confirmed, self._echo = self._echo, ""
         stopping, self._stop_lines = self._stop_lines, max(0, self._stop_lines - 1)
@@ -485,6 +486,31 @@ class MarauderProtocol(BaseProtocol):
             return ParsedEvent(event_type="net_progress", raw=line, data={
                 "ip": progress.group(1), "port": int(progress.group(2))})
         return None
+
+    def _info_echo(self, command: str) -> dict[str, int] | None:
+        """What the echo of *command* does to the reading of an answer to `info -a`: it ends the
+        answer being read, and the echo of one the app wrote starts the reading of its own.
+        Gives the data of an ap_info_not_sure, or None.
+
+        The board prints no echo inside its own answer. So an echo of an `info -a` while an
+        answer is being read leaves that answer's number unsure. Once a line of the answer was
+        read, the echo cannot be the board's either: it starts no reading, and the number it
+        names is unsure too, whether or not it took a note. An echo of an `info -a` that took
+        no note makes its number unsure: one of two echoes was not the board's, and nothing
+        tells which."""
+        reading = self._answer
+        broken = reading is not None and bool(self._answer_lines)
+        self._answer, self._answer_lines = None, []
+        words = command.split()
+        if not _is_info_a(words):
+            return None
+        unsure = [reading]
+        if self._echo and not broken:
+            self._answer = _info_number(words)
+        else:
+            unsure.append(_info_number(words))
+        numbers = list(dict.fromkeys(number for number in unsure if number is not None))
+        return dict(zip(("index", "also"), numbers)) or None
 
     def _info_line(self, line: str) -> ParsedEvent | None:
         """A line of the answer to `info -a <n>` (see _INFO_ANSWER), read only behind the echo
