@@ -546,6 +546,27 @@ def test_the_next_scan_that_begins_cleanly_is_not_doubtful():
     assert [bench.ap(n).extra.get("doubt") for n in (0, 1)] == [None] * 2
 
 
+def test_a_scan_whose_write_failed_leaves_the_last_list_still_printing():
+    bench = Bench()
+    bench.scan(*rows(0, 1))
+    bench.writes("AT+SCAN")
+    bench.board.prints(*rows(2))
+
+    bench.ingest.note_command_writing(bench.board.port, "AT+SCAN")()
+    bench.board.prints("[SCAN] Starting...", "[SCAN] Complete.", HEAD, *rows(0, 1))
+
+    assert [bench.reasons(n) for n in (0, 1)] == [["still_listing"]] * 2
+
+
+def test_a_row_after_the_board_s_list_ended_says_nothing_of_a_list_still_printing():
+    bench = Bench()
+    bench.scan(*rows(0, 1), row(2, "\n[SCAN] Complete.\n", ch=11, rssi=-70), *rows(3))
+
+    bench.board.prints(HEAD, *rows(0))
+
+    assert (bench.reasons(3), bench.reasons(0)) == (["outside"], ["outside"])
+
+
 # -- a bracket row -----------------------------------------------------------------------------
 
 def test_a_bracket_row_is_kept_by_its_number_and_its_address_as_what_the_line_said():

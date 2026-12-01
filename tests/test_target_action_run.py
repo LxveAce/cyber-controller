@@ -885,6 +885,23 @@ def test_a_yes_whose_run_found_no_link_still_stands(bench):
     assert went.outcome == "sent" and board.wire == list(DEAUTH)
 
 
+@pytest.mark.parametrize("at, failure, outcome", [
+    (1, flush_failed(DEAUTH[0]), "unknown"),
+    (2, not_written(DEAUTH[1]), "partly"),
+])
+def test_a_yes_whose_run_may_have_written_is_taken(bench, at, failure, outcome):
+    board = bench.plug()
+    found = bench.found()
+    bench.ask(found)
+    board.fails(at, failure)
+    ran = say_yes(bench, found)
+
+    again = say_yes(bench, found)
+
+    assert (ran.outcome, again.outcome) == (outcome, "needs_confirm")
+    assert board.wire == list(DEAUTH[:at - 1])
+
+
 def test_the_app_keeps_the_words_of_its_newest_questions():
     asked = AskedWords()
     keys = [("ap:x", "COM3", str(n)) for n in range(action_resolver.MOST_ASKED + 1)]
