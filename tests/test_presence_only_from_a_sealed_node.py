@@ -207,7 +207,8 @@ def _on_a_node_link_gone_before_its_line_was_read(hub):
     (_on_a_node_link_as_the_app_registers_it, [], 0),
     (_on_that_node_link_once_an_identify_names_it, [], 1),
     (_on_a_node_link_gone_before_its_line_was_read, ["node:7"], 0),
-], ids=["plain-port", "gateways-port", "stand-in", "app-registered-link", "link-named-by-identify", "link-gone"])
+], ids=["plain-port", "gateways-port", "stand-in", "app-registered-link",
+        "link-named-by-identify", "link-gone"])
 def test_what_passes_the_presence_gate_and_what_does_not(on, not_taken, rows):
     """A reading is taken only when the port's connection is a NodeLink and the line reaches the
     model. A node link as the app registers it is read by the generic parser until an Identify

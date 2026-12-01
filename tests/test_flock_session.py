@@ -183,5 +183,7 @@ def test_multi_camera_independence():
 def test_float_rssi_through_observe():
     s = FlockSession()
     s.update_gps(FIX_A)
-    assert s.observe('{"event":"detection","mac_address":"AA:BB:CC:11:22:33","rssi":-61.5,"channel":6}') is True
-    assert s.cameras["aa:bb:cc:11:22:33"].rssi == -61    # float truncated by the parser, ingested cleanly
+    assert s.observe(
+        '{"event":"detection","mac_address":"AA:BB:CC:11:22:33","rssi":-61.5,"channel":6}') is True
+    # float truncated by the parser, ingested cleanly
+    assert s.cameras["aa:bb:cc:11:22:33"].rssi == -61
