@@ -37,7 +37,7 @@ def test_lxveos_identify_matches_lock_and_prompt():
     lp = LxveOSProtocol()
     assert lp.identify(_LXVEOS_LOCK_LINE) is True
     assert lp.identify("lxveos> ") is True
-    assert lp.identify("LXVEOS/1 status ok") is True
+    assert lp.identify("LXVEOS/1 status arm=safe") is True
 
 
 def test_detect_firmware_lxveos_not_flipper():

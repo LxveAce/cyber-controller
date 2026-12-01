@@ -66,9 +66,23 @@ _RE_PROMPT = re.compile(r"^lxveos>\s*$")
 # names other people choose (a scan's networks, probed names, what a portal's visitor typed),
 # and those can carry the same words anywhere in a line.
 _DASH = r"\s+\S{0,3}\s+"  # the firmware's U+2014, or what a wrong decoding made of it
-_WARN_LOG = r"(?:\x1b\[[0-9;]*m)?W \([^)]*\) "  # an ESP_LOGW, coloured or not, up to its TAG
+_COLOUR = r"(?:\x1b\[[0-9;]*m)?"  # what ESP-IDF puts before a log line when it colours it
+_WARN_LOG = _COLOUR + r"W \([^)]*\) "  # an ESP_LOGW, coloured or not, up to its TAG
 _GATE_LOG = _WARN_LOG + r"lxveos_arm: "
 _LOG_END = r"(?:\x1b\[0m)?"
+# The lines that name LxveOS when the app asks a board what it runs: the locked line a locked
+# board answers every command with (lxveos_cli.c:109), and its boot log (main/lxveos_main.c:29,
+# lxveos_cli.c:2947-2951).
+_CLI_LOG = r"\([^)]*\) lxveos_cli: "
+_RE_OWN = re.compile(
+    r"locked" + _DASH + r"type 'agree' to accept the authorized-use terms "
+    r"\(see RESPONSIBLE-USE\.md\) first\."
+    r"|" + _COLOUR + r"(?:I \([^)]*\) lxveos: LxveOS \S+" + _DASH + r"by LxveLabs, built by LxveAce"
+    r"|I " + _CLI_LOG + r"LxveOS ready on '[^']*' \(ui: [^,]*, boot #\d+\)\."
+    r"|W " + _CLI_LOG + r"Authorized, lawful security research & education only\. No jammer\. "
+    r"See RESPONSIBLE-USE\.md\."
+    r"|W " + _CLI_LOG + r"First run: commands are LOCKED until you type 'agree' to accept the "
+    r"authorized-use terms\.)" + _LOG_END)
 _RE_ARM_REQUEST = re.compile(r"^arm requested\. Confirm within \d+s:  arm (\d{1,20})$")
 _RE_ARM_TXOFF = re.compile(r"^offensive TX is compiled OUT of this build \(LXVEOS_TX_DISABLE set\)"
                            + _DASH + r"nothing to arm\.$")
@@ -516,18 +530,14 @@ class LxveOSProtocol(BaseProtocol):
     # ── Auto-detection ───────────────────────────────────────────────
 
     def identify(self, line: str) -> bool:
-        """Return True if the line looks like LxveOS output.
+        """True for a whole line of LxveOS's own: an event line, the ``lxveos>`` prompt, the
+        locked line or the boot log.
 
-        Beyond the ``LXVEOS/1`` machine line, the ``LxveOS`` banner, and the ``lxveos>`` prompt, also match the
-        definitive lock/consent line ("type 'agree' to accept the authorized-use terms" / "RESPONSIBLE-USE.md")
-        — a real locked LxveOS board answers ``info``/``caps``/``status`` with only that line + the prompt (no
-        ``LxveOS`` banner), so without it a locked board can fall through to a weaker false match (HW-confirmed).
-        """
+        A board prints names other people chose, so a word found in a line names nothing. A real
+        locked board answers ``status`` with only the locked line and the prompt (HW-confirmed),
+        so the locked line names it."""
         stripped = line.strip()
-        if line.startswith("LXVEOS/") or "LxveOS" in line or _RE_PROMPT.match(stripped):
-            return True
-        low = line.lower()
-        return "authorized-use terms" in low or "responsible-use.md" in low
+        return any(rule.fullmatch(stripped) for rule in (_RE_GRAMMAR, _RE_PROMPT, _RE_OWN))
 
 
 # --- Unified Action Broadcast capability map (verb -> (pre_commands, command)), from lxveos_cli.c.

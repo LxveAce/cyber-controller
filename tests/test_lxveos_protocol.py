@@ -221,7 +221,8 @@ def test_identify_matches_lxveos_output_only():
     p = LxveOSProtocol()
     assert p.identify(_STATUS) is True
     assert p.identify("lxveos>") is True
-    assert p.identify("fw    : LxveOS 0.1.0-m0") is True
+    # The `info` lines name nothing: identify asks `help` and `status`, and a name can hold it.
+    assert p.identify("fw    : LxveOS 0.1.0-m0") is False
     assert p.identify("I (27) boot: ESP-IDF v6.0.2 2nd stage bootloader") is False
     assert p.identify("-22 Ch: 1 b4:bf:e9:11:19:ad ESSID: ESP_1119AD") is False  # Marauder AP line
 
