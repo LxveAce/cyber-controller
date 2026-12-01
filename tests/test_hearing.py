@@ -600,7 +600,7 @@ def test_a_record_with_no_table_asks_nothing_and_proves_nothing():
     hearing.started(BEACON)
     for kind in ("said", "halt", "number"):
         assert doubt(hearing, clock, kind) is None
-    assert hearing.prints_from_air() == ()
+    assert hearing.prints_from_air() is None, "not known, which is not nothing"
 
 
 @pytest.mark.parametrize("data, why", [
