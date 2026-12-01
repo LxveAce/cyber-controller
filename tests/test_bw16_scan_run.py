@@ -239,6 +239,44 @@ def test_a_known_limit_a_name_that_closes_its_own_row_after_the_last_prints_a_ro
         ("X", None), ("E", None)]
 
 
+#: What a doubtful run says once the names of its older rows went.
+NAMES_WENT = {"reason": "names_went", "numbers": [256], "names": []}
+
+
+def test_a_run_keeps_the_names_of_its_newest_256_rows_and_says_when_older_ones_went():
+    proto = BW16Protocol()
+    proto.reset_scan_index()
+
+    events = found(read(proto, HEAD, *[row(n, f"Net{n}") for n in range(258)], row(1, "Home"),
+                        row(257, "Again")))
+
+    assert [d for d in events[-2].data["doubt"]] == [
+        {"reason": "order", "numbers": [257, 1], "names": []}, NAMES_WENT]
+    assert events[-1].data["doubt"] == [
+        {"reason": "order", "numbers": [257, 1], "names": []},
+        {"reason": "twice", "numbers": [257], "names": ["Net257", "Again"]}, NAMES_WENT]
+
+
+def test_a_run_with_no_doubt_says_nothing_of_the_names_that_went():
+    proto = BW16Protocol()
+    proto.reset_scan_index()
+
+    events = found(read(proto, HEAD, *[row(n, f"Net{n}") for n in range(300)]))
+
+    assert [ev.data.get("doubt") for ev in events] == [None] * 300
+
+
+def test_a_run_whose_names_went_says_so_from_the_line_that_makes_it_doubtful():
+    proto = BW16Protocol()
+    proto.reset_scan_index()
+
+    events = read(proto, HEAD, *[row(n, f"Net{n}") for n in range(257)], "7:")
+
+    assert events[-1].event_type == "scan_doubt"
+    assert events[-1].data["doubt"] == [
+        {"reason": "broken", "numbers": [], "names": []}, NAMES_WENT]
+
+
 def test_a_doubt_marks_no_row_of_an_earlier_scan():
     bench = Bench()
     bench.scan(*rows(0, 1))

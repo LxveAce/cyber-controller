@@ -89,6 +89,11 @@ _RE_STATUS = re.compile(r"^(OK|ERROR)\b\s*:?\s*(.*)$", re.IGNORECASE)
 _HEAD = "[SCAN] Results:"
 #: The doubt of a row that came with no run open.
 _OUTSIDE = {"reason": "outside", "numbers": [], "names": []}
+#: The most names a run keeps, of its newest rows. A number given again after its name went is
+#: still out of order, but not named twice.
+_MOST_NAMES = 256
+#: What a doubtful run says once the names of its older rows went.
+_NAMES_WENT = {"reason": "names_went", "numbers": [_MOST_NAMES], "names": []}
 
 
 @dataclass
@@ -99,13 +104,19 @@ class _Run:
     a row is a network's, sent over the air: one with a line end in it splits its own row and
     can print a row of its own. So a run whose numbers do not rise, that gives a number twice,
     or that holds a line which is no row, is doubtful as a whole: a row in it may be a name's.
-    Each reason is kept once, with the first numbers and names that gave it.
+    Each reason is kept once, with the first numbers and names that gave it. The names of the
+    newest :data:`_MOST_NAMES` rows are kept, and a doubtful run says when older ones went.
     """
 
     number: int
     doubts: list[dict] = field(default_factory=list)
     last: int | None = None  # the number of the row before
-    names: dict[int, str] = field(default_factory=dict)  # the name each number was given
+    names: dict[int, str] = field(default_factory=dict)  # the name each newest number was given
+    went: bool = False  # whether names of older rows went
+
+    def said(self) -> list[dict]:
+        """The run's doubts as a row of it carries them, and that older names went."""
+        return [*self.doubts, _NAMES_WENT] if self.went else list(self.doubts)
 
     def doubt(self, reason: str, numbers: tuple = (), names: tuple = ()) -> bool:
         """Mark the run doubtful for *reason*. False when it was already."""
@@ -121,6 +132,9 @@ class _Run:
         if number in self.names:
             self.doubt("twice", (number,), (self.names[number], name))
         self.names[number] = name
+        if len(self.names) > _MOST_NAMES:
+            del self.names[next(iter(self.names))]
+            self.went = True
         self.last = number
 
 
@@ -206,7 +220,7 @@ class BW16Protocol(BaseProtocol):
                 run.take(event.data["index"], event.data["ssid"])
                 event.data["run"] = run.number
                 if run.doubts:
-                    event.data["doubt"] = list(run.doubts)
+                    event.data["doubt"] = run.said()
                 return event
 
         # Bracketed status tags: [ERROR] -> failed status; [SCAN]/[SYS]/... -> info.
@@ -235,7 +249,7 @@ class BW16Protocol(BaseProtocol):
         # A real row never splits: a line inside the list that is no row was cut from one.
         if run is not None and run.doubt("broken"):
             return ParsedEvent(event_type="scan_doubt",
-                               data={"run": run.number, "doubt": list(run.doubts)}, raw=line)
+                               data={"run": run.number, "doubt": run.said()}, raw=line)
 
         # Bare AT acknowledgement: OK / ERROR.
         m = _RE_STATUS.match(line)

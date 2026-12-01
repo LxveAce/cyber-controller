@@ -350,6 +350,17 @@ def test_a_write_of_at_scan_that_failed_leaves_the_rest_of_the_board_s_list_in_i
         None, None, 2, 3]
 
 
+def test_a_scan_whose_older_names_went_says_so(bench):
+    bench.scan(*[row(n, f"Net{n}") for n in range(258)], row(1, "Home"))
+
+    assert bench.listed(1)["doubt"] == (
+        "This row may not be the board's. In this scan COM7 printed number 1 after number 257, "
+        "and its own list only rises, so a name sent by a device nearby may have printed a row. "
+        "Deauth (this index) acts on the board's own number 1, whatever name it has. The app "
+        "keeps the names of the newest 256 rows of a scan, and this one printed more, so it may "
+        "not name every number the scan gave twice. Scan again to be sure.")
+
+
 def test_a_name_with_control_bytes_is_named_without_them(bench):
     bench.scan(row(3, "Real"), row(3, "Ho\x1b[2Jme"))
 

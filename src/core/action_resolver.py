@@ -262,6 +262,8 @@ DOUBT_WORDS = {
                "The board acts on its own row {index}, whatever name it has."),
     "outside": ("This row did not come in a scan the app saw start. The board acts on its own "
                 "row {index}, whatever name it has."),
+    "names_went": ("The app keeps the names of the newest {numbers[0]} rows of a scan, and this "
+                   "one printed more, so it may not name every number the scan gave twice."),
 }
 SCAN_AGAIN = "Scan again to be sure."
 
