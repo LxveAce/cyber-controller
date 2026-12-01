@@ -34,9 +34,12 @@ from tests.test_serial_dtr import RecordingSerial
 
 SILENT = ("This port has a Flipper Zero's USB identity, but its command line did not answer. It "
           "may be in USB-UART bridge mode, or in use by qFlipper.")
-SILENT_AFTER_AN_ANSWER = SILENT + (
-    " It had answered earlier on this connection. Its DTR line is low again now, and that ends "
-    "any command the Flipper was still running.")
+SILENT_AFTER_AN_ANSWER = (
+    "This Flipper Zero answered earlier on this connection, but its command line did not answer "
+    "now. It may be busy with a command, in USB-UART bridge mode, or in use by another program. "
+    "The app treats it as an unknown board again and has set its DTR line low, so a command it "
+    "was running may have ended. It takes lines from the app again once it answers Identify, or "
+    "once you mark it as a Flipper Zero.")
 OVERTAKEN = "Another identify of this port started after this one and took its place."
 
 DRAWING = [

@@ -55,11 +55,14 @@ FLIPPER_SILENT = (
     "This port has a Flipper Zero's USB identity, but its command line did not answer. It may "
     "be in USB-UART bridge mode, or in use by qFlipper.")
 
-#: What identify says when such a port had answered on this connection and did not answer again:
-#: the DTR line its answer kept high is low again.
-FLIPPER_SILENT_AFTER_AN_ANSWER = FLIPPER_SILENT + (
-    " It had answered earlier on this connection. Its DTR line is low again now, and that ends "
-    "any command the Flipper was still running.")
+#: What identify says when such a port did not answer and its DTR line, high as it was asked,
+#: is low again: what may have happened, and how the person gets the board back.
+FLIPPER_SILENT_AFTER_AN_ANSWER = (
+    "This Flipper Zero answered earlier on this connection, but its command line did not answer "
+    "now. It may be busy with a command, in USB-UART bridge mode, or in use by another program. "
+    "The app treats it as an unknown board again and has set its DTR line low, so a command it "
+    "was running may have ended. It takes lines from the app again once it answers Identify, or "
+    "once you mark it as a Flipper Zero.")
 
 #: What identify says when a newer identify of the port started before it ended.
 IDENTIFY_OVERTAKEN = "Another identify of this port started after this one and took its place."
