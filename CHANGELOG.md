@@ -485,6 +485,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A save of the settings that fails no longer leaves `settings.json.tmp` in the folder. The error is raised as before and the saved settings stay as they were.
 - LxveOS: a question the app sends while a line of the board's is being read counts as asked while the board printed, so a line a device nearby writes right after it is not taken as its answer, and the lamp says the board was printing. The line used to be counted as heard only once it had been read.
 - A GPS sentence whose checksum is wrong is no position. Before, the app cut a sentence at the star without reading what stood after it, so a line the reader had cut or mixed moved the position all the same. A sentence with no checksum is read as before. A right checksum does not show who sent the line.
+- Text another device sent to a Flipper Zero no longer makes targets. A Flipper in a Sub-GHz chat prints what it receives as it is, and a message shaped like a Sub-GHz, NFC, RFID, infrared or Bluetooth reading made a target or a count in the signal totals. A Flipper's own command line prints no such format, so the app now shows these lines in the terminal and reads nothing from them. The Flipper's commands and its target actions stay, but no board makes an RFID target now, and its Sub-GHz action is offered only for a Sub-GHz target that another board found.
 
 ## [2.0.1] — 2026-09-04
 
