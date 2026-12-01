@@ -3583,12 +3583,15 @@ def create_app(
             )
 
         request_thread = threading.get_ident()
+        # A step that went while the board's command line was not open is told once, at the end.
+        line_low: list[str] = []
 
         def _complete(ok: bool, msg: str) -> None:
             # Playback reports from its own thread. A call on this one means play() declined, and
             # the HTTP answer already says so: no "done" event for a run that never started.
             if threading.get_ident() != request_thread:
-                socketio.emit("macro_done", {"macro": name, "success": bool(ok), "message": msg})
+                said = f"{msg.rstrip('.')}. {line_low[0]}" if line_low else msg
+                socketio.emit("macro_done", {"macro": name, "success": bool(ok), "message": said})
 
         # A step that expects a reply is checked against what the board prints after it. The
         # reader listens on the connection the run is bound to, for the length of the run. A
@@ -3603,7 +3606,8 @@ def create_app(
             # before a later step, that step is refused and the run ends.
             if replies is not None:
                 replies.clear()
-            device_manager.send_text(port, text, origin=Origin.PERSON, bound=bound)
+            if not device_manager.send_text(port, text, origin=Origin.PERSON, bound=bound):
+                line_low[:] = [FLIPPER_LINE_LOW.format(port=port)]
 
         with _start_lock:
             if _closing.is_set():

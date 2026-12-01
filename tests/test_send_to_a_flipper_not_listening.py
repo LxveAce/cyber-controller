@@ -3,16 +3,33 @@
 A Flipper reads its command line only while the port's DTR line is high, and the app raises it
 only on a person's word or the Flipper's own answer to identify. A line typed while it is low is
 written as before, and the answer says that the command line was not open, what that means
-for each firmware, and what opens it. The routes go through the real app over the stand-in ports of the send gate.
+for each firmware, and what opens it. The routes go through the real app over the stand-in ports
+of the send gate. Every route that sends a person's line says it where its answer has a place
+for words a person is shown.
 """
 from __future__ import annotations
+
+import threading
 
 import pytest
 
 pytest.importorskip("flask")
 
 from src.core.device_manager import FLIPPER_LINE_LOW  # noqa: E402
-from tests.test_web_send_gate import _creds, rig, settings, socket_handlers  # noqa: E402,F401
+from src.core.mission_runner import device_manager_sender, run_mission  # noqa: E402
+from src.models.action import ActionCategory, TargetAction  # noqa: E402
+from src.models.mission import Mission, MissionStep  # noqa: E402
+from tests.test_broadcast import bench  # noqa: E402,F401
+from tests.test_stop_all_reaches_a_flipper import FlipperBoard  # noqa: E402
+from tests.test_web_send_gate import (  # noqa: E402,F401
+    _creds,
+    _macros,
+    _steps,
+    rig,
+    settings,
+    socket_handlers,
+)
+from tests.test_web_target_actions import safety_settings, with_table, ws  # noqa: E402,F401
 
 LINE_LOW = FLIPPER_LINE_LOW.format(port="COM8")
 
@@ -101,3 +118,64 @@ def test_one_line_to_several_boards_says_it_of_the_flipper_alone(rig):  # noqa: 
     assert response.get_json()["results"] == [
         {"port": "COM7", "status": "sent"}, {"port": "COM8", "status": "sent", "note": LINE_LOW}]
     assert (marauder_wire.wire, flipper.wire) == (["help\n"], ["help\r"])
+
+
+# -- the other routes of a person's line ------------------------------------------------------
+
+LISTEN = TargetAction("Listen", "subghz rx", "Listen on Sub-GHz", ActionCategory.CAPTURE)
+
+
+@pytest.mark.parametrize("marked", [False, True], ids=["line low", "marked a Flipper"])
+def test_a_target_action_to_a_flipper_says_whether_its_line_was_low(
+        ws, monkeypatch, marked):  # noqa: F811
+    with_table(monkeypatch, LISTEN)
+    flipper = ws.board("COM8", firmware="flipper")
+    if marked:
+        ws.dm.set_firmware("COM8", "flipper", forced=True)
+    ws.start()
+
+    answer = ws.post("/api/targets/action", {
+        "target": ws.found("COM8"), "port": "COM8", "action": "Listen", "lines": ["subghz rx"]})
+
+    sent = {"status": "sent", "port": "COM8", "action": "Listen", "lines": ["subghz rx"]}
+    assert (answer.status_code, answer.get_json()) == (
+        200, sent if marked else {**sent, "note": LINE_LOW})
+    assert flipper.wire == ["subghz rx\r"]
+
+
+@pytest.mark.parametrize("marked", [False, True], ids=["line low", "marked a Flipper"])
+def test_a_macro_to_a_flipper_says_at_its_end_whether_its_line_was_low(
+        rig, tmp_path, monkeypatch, marked):  # noqa: F811
+    flipper = rig.open("COM8", firmware="flipper")
+    if marked:
+        rig.dm.set_firmware("COM8", "flipper", forced=True)
+    _recorder, done = _macros(rig, tmp_path, monkeypatch, _steps("device_info", "info power"))
+    emit, ended = rig.sio.emit, threading.Event()
+
+    def noted(event, data=None, **kwargs):
+        said = emit(event, data, **kwargs)
+        if event == "macro_done":
+            ended.set()
+        return said
+    monkeypatch.setattr(rig.sio, "emit", noted)
+
+    assert rig.post("/api/macros/run", {"name": "Recorded", "port": "COM8"}).status_code == 202
+    assert ended.wait(60), "playback did not finish"
+
+    assert done == [{"macro": "Recorded", "success": True, "message": "Playback complete" + (
+        "" if marked else f". {LINE_LOW}")}]
+    assert flipper.wire == ["device_info\r", "info power\r"]
+
+
+@pytest.mark.parametrize("marked", [False, True], ids=["line low", "marked a Flipper"])
+def test_a_mission_step_to_a_flipper_says_whether_its_line_was_low(bench, marked):  # noqa: F811
+    board = bench.plug("COM4", "flipper", board=FlipperBoard("COM4"), known=False)
+    if marked:
+        bench.dm.set_firmware("COM4", "flipper", forced=True)
+    mission = Mission(name="m", devices=["COM4"], steps=[MissionStep("COM4", "device_info")])
+
+    run = run_mission(mission, send=device_manager_sender(bench.dm), sleep=lambda _s: None)
+
+    assert [(result.status.value, result.detail) for result in run.results] == [
+        ("sent", "" if marked else FLIPPER_LINE_LOW.format(port="COM4"))]
+    assert board.wire == ["device_info"]

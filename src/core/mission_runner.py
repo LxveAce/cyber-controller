@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from src.core import safety
-from src.core.device_manager import Origin
+from src.core.device_manager import FLIPPER_LINE_LOW, Origin
 from src.core.diagnostics import first_word
 from src.core.mission_planner import (
     MissionContext,
@@ -41,8 +41,9 @@ from src.models.mission import Mission
 
 log = logging.getLogger(__name__)
 
-#: Sends one command string to one port. Returns nothing; raises on failure.
-Sender = Callable[[str, str], None]
+#: Sends one command string to one port. Returns what a person should know of a command that
+#: went, if anything; raises on failure.
+Sender = Callable[[str, str], str | None]
 #: True when a port is ARMED (offensive verbs allowed on it).
 ArmedCheck = Callable[[str], bool]
 #: Danger classifier — same contract as ``safety.classify(cmd) -> "" | "lab-only" | "illegal-tx"``.
@@ -167,14 +168,14 @@ class MissionRunner:
                 continue
 
             try:
-                self._send(port, command)
+                said = self._send(port, command)
             except Exception as exc:  # noqa: BLE001 — surface any sender error as a failed step
                 results.append(
                     StepResult(pstep, StepStatus.FAILED, f"{type(exc).__name__}: {exc}")
                 )
                 break  # a failed link breaks the chain — do not fire the rest
 
-            results.append(StepResult(pstep, StepStatus.SENT))
+            results.append(StepResult(pstep, StepStatus.SENT, said or ""))
             if step.delay_after > 0:
                 self._sleep(step.delay_after)
 
@@ -185,14 +186,17 @@ def device_manager_sender(device_manager) -> Sender:
     """Build a :data:`Sender` that writes over the device manager's open serial connections.
 
     Raises ``RuntimeError`` for a port with no open connection so the runner records it as a failed
-    step rather than silently dropping the command.
+    step rather than silently dropping the command. A command that went while the board's command
+    line was not open gives ``device_manager.FLIPPER_LINE_LOW``.
     """
 
-    def _send(port: str, command: str) -> None:
+    def _send(port: str, command: str) -> str:
         if device_manager.get_connection(port) is None:
             raise RuntimeError(f"No open connection to {port}")
         # A mission runs because a person started it.
-        device_manager.send_text(port, command, origin=Origin.PERSON)
+        if device_manager.send_text(port, command, origin=Origin.PERSON):
+            return ""
+        return FLIPPER_LINE_LOW.format(port=port)
 
     return _send
 

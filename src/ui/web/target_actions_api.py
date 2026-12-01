@@ -191,8 +191,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         if run.outcome in CUT_SHORT:
             return jsonify({"status": run.outcome, "written": run.written,
                             "of": len(run.lines), "error": run.reason}), 502
-        return jsonify({"status": "sent", "port": run.port, "action": run.name,
-                        "lines": list(run.lines)}), 200
+        sent = {"status": "sent", "port": run.port, "action": run.name, "lines": list(run.lines)}
+        # A sent run has words only when the board's command line was not open for it.
+        return jsonify({**sent, "note": run.reason} if run.reason else sent), 200
 
     @app.route("/api/targets/action", methods=["POST"])
     @requires_auth
