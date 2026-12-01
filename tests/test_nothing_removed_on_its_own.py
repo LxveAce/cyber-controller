@@ -13,6 +13,12 @@ assignment that keeps a slice of what it assigns to or the end of anything
 the name it moves to: ``os.replace``,
 ``os.rename``, ``os.renames``, ``shutil.move``, and the ``replace`` or ``rename`` of a path. A
 path's is told from a text's by its one argument: a text's ``replace`` takes two.
+
+What is not looked for, and so passes unseen: an entry taken out of a table in memory
+(``del seen[key]``, ``seen.pop(key)``), a ``clear()``, and a write that opens a kept file and
+writes over it (``open(path, "w")``, ``write_text``). There are about two hundred of them, nearly
+all the app's own bookkeeping, and nothing in the shape of the code tells which holds a person's
+data. A removal of one of these shapes is not found by these tests.
 """
 from __future__ import annotations
 
