@@ -125,6 +125,23 @@ def test_a_new_window_hands_out_only_a_web_address(shell, caplog):
     assert [r.getMessage() for r in caplog.records] == ["A link to smb was not opened."]
 
 
+def test_a_new_window_refuses_an_address_before_it_loads(shell, caplog):
+    page, opened = shell
+    share, local = page.createWindow(None), page.createWindow(None)
+    with caplog.at_level(logging.WARNING, logger=desktop_qt.log.name):
+        assert share.acceptNavigationRequest(QUrl("smb://no-such-host.invalid/s"), LINK, True) \
+            is False
+        assert local.acceptNavigationRequest(QUrl("http://127.0.0.1:5000/reform#hunt"), LINK,
+                                             True) is False
+        # Qt may tell of the same address once more as it changes: nothing more is done.
+        share.urlChanged.emit(QUrl("smb://no-such-host.invalid/s"))
+        local.urlChanged.emit(QUrl("http://127.0.0.1:5000/reform#hunt"))
+    assert share.asked == [] and local.asked == []
+    assert opened == ["http://127.0.0.1:5000/reform#hunt"]
+    assert share.deleted and local.deleted
+    assert [r.getMessage() for r in caplog.records] == ["A link to smb was not opened."]
+
+
 def test_the_real_page_class_refuses_a_share():
     try:
         from PyQt5.QtWebEngineWidgets import QWebEnginePage
