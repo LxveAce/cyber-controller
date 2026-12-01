@@ -107,18 +107,26 @@ def _saved(path: Path):
         return {}
 
 
-def _secrets_of(settings: Mapping) -> list:
-    """The value of every field of *settings*, at any depth, whose name says it holds a secret,
-    and each item of such a field that is a list. A value that is not set is none. A number of
-    four digits or more is given as its text, as a log prints it; any other value that is not
-    text is given as it is, for ``gathered`` to count."""
+def _secrets_of(settings: Mapping, above: bool = False) -> list:
+    """Every value of *settings*, at any depth of objects and lists, under a field whose own
+    name or whose parent's name says it holds a secret: *above* says the parent's does. An item
+    of a list stands under the list's name. A value that is not set is none. A number of four
+    digits or more is given as its text, as a log prints it; any other value that is not text
+    is given as it is, for ``gathered`` to count."""
     found = []
     for name, value in settings.items():
-        if isinstance(value, Mapping):
-            found += _secrets_of(value)
-        elif value is not None and _SECRET_NAME.search(name):
-            found += map(_as_printed, value if isinstance(value, list) else [value])
+        found += _under(value, bool(_SECRET_NAME.search(name)), above)
     return found
+
+
+def _under(value, named: bool, above: bool) -> list:
+    """What ``_secrets_of`` takes of *value*, the value of a field whose own name says it holds
+    a secret when *named* is true, and whose parent's name does when *above* is."""
+    if isinstance(value, Mapping):
+        return _secrets_of(value, named)
+    if isinstance(value, list):
+        return [found for item in value for found in _under(item, named, above)]
+    return [_as_printed(value)] if value is not None and (named or above) else []
 
 
 def _as_printed(value):
@@ -204,8 +212,8 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     the networks in the target pool and the capture store, the keys the capture store
     recovered with each capture's PMKID and hash line, the same of the saved rows the store
     holds apart and does not list, the devices' names, serial numbers, tags and ports, the web
-    user, a web password the app made, every field of the settings whose name says it holds a
-    secret, what a RuView address holds of the person's, the secrets of the environment, and
+    user, a web password the app made, every value of the settings under a field whose name or
+    whose parent's name says it holds a secret, what a RuView address holds of the person's, the secrets of the environment, and
     this computer's home, user and name. A value is handed over without the
     spaces around it, also when it is too short for the redactor to look for, so that the
     redactor counts it. A value that is not text, as a capture file written by hand can hold,

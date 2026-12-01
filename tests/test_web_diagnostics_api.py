@@ -815,7 +815,7 @@ def test_a_value_that_is_no_value_is_not_handed_over(rig, monkeypatch):
     (123, [], ("secret",)),
     (True, [], ("secret",)),
     (["token-in-a-list-of-the-test", 5, {"pin": 12345}, 98765, ["nested"], " "],
-     ["token-in-a-list-of-the-test", "98765"], ("secret",) * 3),
+     ["token-in-a-list-of-the-test", "12345", "98765", "nested"], ("secret",)),
     (None, [], ()),
     ({"key": 12345678}, ["12345678"], ()),
 ])
@@ -826,6 +826,32 @@ def test_a_secret_of_the_settings_that_is_not_text_is_handed_over_as_a_log_write
     _facts, known, not_listed, passed_over = made.gather()
     assert sorted(known.secrets) == sorted([*handed, "test-pass-123"])
     assert (not_listed, passed_over) == ((), passed)
+
+
+@pytest.mark.parametrize("extra, handed, passed", [
+    ({"accounts": [{"password": "hunter2-of-robin"}]}, ["hunter2-of-robin"], ()),
+    ({"api_key": {"value": "AbC123xyz"}}, ["AbC123xyz"], ()),
+    ({"tokens": [{"value": "AbC123xyz", "uses": 3}]}, ["AbC123xyz"], ("secret",)),
+    ({"api_key": {"value": {"note": "a note of the test"}}}, [], ()),
+    ({"api_key": {"enabled": True, "values": ["first-of-the-test", 12345]}},
+     ["first-of-the-test", "12345"], ("secret",)),
+    ({"accounts": [["robin", {"pass": "deep-pass-of-the-test"}]], "names": ["robin"]},
+     ["deep-pass-of-the-test"], ()),
+])
+def test_a_secret_is_found_wherever_the_settings_nest_it_and_what_is_not_text_is_counted(
+        rig, extra, handed, passed):
+    made = rig()
+    made.settings["extra"] = extra
+    _facts, known, not_listed, passed_over = made.gather()
+    assert sorted(known.secrets) == sorted([*handed, "test-pass-123"])
+    assert (not_listed, passed_over) == ((), passed)
+
+
+def test_a_password_in_a_list_of_accounts_is_taken_out_of_a_note(rig, ring):
+    made = rig()
+    made.settings["extra"] = {"accounts": [{"password": "hunter2-of-robin"}]}
+    got = made.make(note="I set hunter2-of-robin", logs="none").get_json()
+    assert "hunter2" not in got["text"] and got["removed"] == {"secret": 1}
 
 
 def test_a_number_under_a_secret_s_name_is_taken_out_and_a_yes_is_counted_in_the_head(
