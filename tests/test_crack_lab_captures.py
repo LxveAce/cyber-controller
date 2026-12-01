@@ -268,17 +268,33 @@ def test_a_line_is_staged_under_the_address_and_a_type_the_app_knows(qapp, monke
     assert (loaded, told) == (str(tmp_path / "caps" / "cc_inline_capture_aabbccddee0f.hc22000"), [])
 
 
-def test_a_line_whose_file_would_leave_the_captures_folder_is_not_staged(
+def test_a_capture_without_an_address_is_staged_under_a_name_made_from_its_own_key(
         qapp, monkeypatch, tmp_path):
-    import secrets
-    monkeypatch.setattr(secrets, "token_hex", lambda _n: "\\..\\..\\out")
+    loaded, told = _stage(monkeypatch, tmp_path, bssid="\\..\\..\\x", capture_type="pmkid")
 
-    loaded, told = _stage(monkeypatch, tmp_path, bssid="not an address", capture_type="pmkid")
+    assert (loaded, told) == (str(tmp_path / "caps" / "cc_inline_pmkid_def9b88e0ad6.hc22000"), [])
 
-    assert loaded == ""
-    assert told == [("Inline hashline", "This capture's line was not staged: its file would not be "
-                     f"in the captures folder ({tmp_path / 'caps'}). Nothing was written.")]
-    assert list(tmp_path.rglob("*.hc22000")) == []
+
+def test_the_same_capture_loaded_again_is_staged_in_the_same_file(qapp, monkeypatch, tmp_path):
+    told = []
+    monkeypatch.setenv("CC_CAPTURES_DIR", str(tmp_path / "caps"))
+    monkeypatch.setattr(QMessageBox, "information", lambda _parent, *said: told.append(said))
+    hub = _hub_with_store()
+    hub.captures.add(CaptureRecord(bssid="\\..\\..\\x", capture_type="pmkid",
+                                   hc22000_line=LINE))
+    hub.captures.add(CaptureRecord(bssid="not an address", capture_type="pmkid",
+                                   hc22000_line=LINE))
+    tab = CrackLabTab(hub)
+
+    staged = []
+    for row in (0, 1, 0, 1, 0):
+        tab._on_capture_activated(row, 0)
+        staged.append(os.path.basename(tab._capture_edit.text()))
+
+    assert told == []
+    assert staged[0] != staged[1]
+    assert staged == [staged[0], staged[1]] * 2 + [staged[0]]
+    assert sorted(p.name for p in (tmp_path / "caps").iterdir()) == sorted(staged[:2])
 
 
 def test_a_link_named_as_the_staged_file_that_leads_out_of_the_captures_folder_is_not_followed(

@@ -12,9 +12,9 @@ behind :func:`crack_pipeline.consent_prompt_text`. The heavy subprocess work run
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
-import secrets
 import tempfile
 import threading
 from pathlib import Path
@@ -680,7 +680,7 @@ class CrackLabTab(QWidget):
             from src.core.install import captures_dir
             folder = captures_dir()
             mac = rec.bssid.replace(":", "").replace("-", "").lower()
-            stem = mac if cp._is_mac_hex(mac) else secrets.token_hex(6)
+            stem = mac if cp._is_mac_hex(mac) else hashlib.sha256(rec.key.encode()).hexdigest()[:12]
             kind = rec.capture_type if rec.capture_type in ("pmkid", "eapol") else "capture"
             out = str(folder / f"cc_inline_{kind}_{stem}.hc22000")
             if Path(out).resolve().parent != folder.resolve():
