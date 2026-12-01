@@ -270,8 +270,10 @@ AFTER_LINES = ("COM7 printed ordinary output after the Dead Man's Switch prompt,
 # The gate's lines in answer to a line it was sent (GateInput_serial.cpp:369-370, :374-376,
 # :327-328, :153-170, :257-258), and the lock of a board on a low supply, as BootGate.cpp:289
 # prints it.
-ANSWERS = [wrong_line(1), "suicide-gate: locked for 0s.", CONFIRM, STATUS, ARM_ERROR]
-ANSWER_IDS = ["refusal", "lock", "erase question", "status", "arm answer"]
+# The app reads the gate's lines in any case, as gate_line does: a name can write them so.
+ANSWERS = [wrong_line(1), "suicide-gate: locked for 0s.", CONFIRM, STATUS, ARM_ERROR,
+           wrong_line(1).upper()]
+ANSWER_IDS = ["refusal", "lock", "erase question", "status", "arm answer", "in capitals"]
 
 
 def waived(air=None) -> GateWatch:
@@ -316,12 +318,14 @@ def test_a_real_gate_refuses_the_act_with_what_it_said_of_the_attempts_left():
                          ids=[*ANSWER_IDS, "prompt", "another line of the gate's"])
 def test_with_nothing_written_since_the_act_a_line_of_the_gate_s_own_is_a_new_gate_in_doubt(
         line):
-    watch = waived()
-    words, before = in_doubt().offer()
+    watch = in_doubt()
+    words, before = watch.offer()
+    watch.waive(before)
 
     watch.feed(line)
 
     assert (watch.gated, watch.real, watch.doubt) == (True, False, (PORTAL,))
+    assert watch.notice == ("" if line is PROMPT else line)
     if line is not CONFIRM:
         assert watch.offer()[0] == words and watch.offer()[1] != before
 
@@ -359,6 +363,22 @@ def test_with_no_act_an_answer_proves_nothing_and_the_gate_s_status_shuts_no_por
 
     assert (watch.real, watch.doubt) == (False, (PORTAL,))
     assert (open_board.gated, open_board.gatings) == (False, 0)
+    # A line the app wrote before any gate showed was typed into nothing.
+    open_board.feed(PROMPT)
+    open_board.feed(ROW)
+    assert open_board.notice == LIFTED_UNTYPED.format(port="COM7")
+
+
+def test_an_unlock_after_a_status_answer_shut_the_port_goes_after_unlock():
+    # Only the serial gate prints SM> lines, and it takes a password bare only when it does not
+    # begin with sm_ or wipe (GateInput_serial.cpp:305-321).
+    watch = waived()
+    watch.feed(STATUS)
+    sent: list[str] = []
+
+    watch.unlock("sm_secret", sent.append, timeout=0)
+
+    assert sent == ["unlock sm_secret"]
 
 
 def test_ordinary_output_after_the_act_keeps_the_port_open():

@@ -292,3 +292,15 @@ def test_a_name_that_says_unlocked_lifts_only_a_gate_that_is_up_and_holds_the_ap
 
     assert nothing == (False, False, 0)
     assert (watch(dm).gated, watch(dm).gatings, watch(dm).lifted_untyped) == (False, 1, True)
+
+
+@pytest.mark.parametrize("line", [b"LXNODES nearby", b"xSM>y", b"x suicide-gate: y"],
+                         ids=["a node's name with no slash", "status head further in",
+                              "gate words further in"])
+def test_a_line_that_only_looks_like_one_that_keeps_a_gate_lifts_it_in_the_same_name(
+        board, line):
+    port, dm = board
+
+    prints(port, named(b"\n" + PROMPT + b"\n" + line))
+
+    assert (watch(dm).gated, watch(dm).gatings) == (False, 1)
