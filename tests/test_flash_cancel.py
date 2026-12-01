@@ -4,6 +4,7 @@ boards without starting esptool or opening ports.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import sys
@@ -18,6 +19,7 @@ import pytest
 
 from src.core import (
     backup,
+    downloads,
     firmware_files,
     flash_backends,
     flash_core,
@@ -34,6 +36,7 @@ from src.core.flash_engine import (
     RestoreOutcome,
 )
 from tests.esp_image_vectors import esp_image_bytes
+from tests.github_stand_in import serve
 from tests.test_flash_app_alone import ESP32, MIN_SPIFFS, Bench, build
 from tests.test_flash_tool_ended import (
     BEFORE_THE_WRITE,
@@ -1480,3 +1483,65 @@ def test_a_flash_with_no_port_that_was_cancelled_leaves_nothing_held(monkeypatch
     assert not any(tool_process.NOT_SEEN_GONE in line for line in said)
     assert not engine.is_port_busy(held)
     assert (engine.active_ports(), engine.held_ports()) == ([], [])
+
+
+#: A raw binary that hackrf_spiflash takes, kept under a name of its own in the suite's store.
+RAW, RAW_NAME = b"\x5a" * 64 + b"a build of a cancelled flash", "fw-of-a-cancelled-flash.bin"
+
+
+class _ARelease:
+    """The release of a firmware that hackrf_spiflash writes, with one build."""
+
+    def __init__(self):
+        url = f"https://github.com/someone/firmware/releases/download/v1/{RAW_NAME}"
+        self.build = {"name": RAW_NAME, "url": url, "chip": "", "label": "the one build",
+                      "size": len(RAW), "digest": "sha256:" + hashlib.sha256(RAW).hexdigest()}
+
+    def latest_release(self):
+        return ("v1", [self.build])
+
+    def variants_for_chip(self, assets, chip):
+        return list(assets)
+
+
+@pytest.mark.parametrize("seen_gone", [True, False], ids=["seen gone", "not seen gone"])
+def test_a_download_a_cancelled_flash_used_can_be_deleted_however_its_tool_ended(
+        monkeypatch, seen_gone):
+    """The tool writes a private copy. The cached file must be free before launch, even if
+    cancellation leaves the tool's exit uncertain.
+    """
+    release = _ARelease()
+    serve(monkeypatch, {release.build["url"]: RAW})
+    monkeypatch.setattr(flash_core, "PROFILES", {"a-firmware": release})
+    monkeypatch.setattr(flash_core, "get_profile", lambda core_id: release)
+    monkeypatch.setattr(flash_engine.shutil, "which", lambda program: f"C:/tools/{program}.exe")
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0 if not seen_gone else tool_process.GONE_WAIT)
+    if not seen_gone:
+        monkeypatch.setattr(tool_process._Tree, "gone", lambda tree: False)
+    script = "\n".join([A_TOOL_OF_THESE_TESTS, "import time", "print('Writing', flush=True)",
+                        "time.sleep(600)"])
+    run = tool_process.run
+    monkeypatch.setattr(tool_process, "run", lambda argv, on_line, **how: run(
+        [sys.executable, "-c", script], on_line, **how))
+    hold = flash_core._path_lock(os.path.join(flash_core.cache_dir(), RAW_NAME))
+    engine = FlashEngine()
+    free_while_it_ran = []
+
+    def progress(percent, message):
+        if message == "Writing" and not free_while_it_ran:
+            free_while_it_ran.append(hold.acquire(blocking=False))
+            if free_while_it_ran[0]:
+                hold.release()
+            assert engine.cancel(PORT, WORK, meant=True) == "asked"
+
+    profile = FirmwareProfile(backend="hackrf_spiflash", core_id="a-firmware")
+    try:
+        outcome = within(lambda: engine.flash_outcome(PORT, profile, progress, work_id=WORK))
+    finally:
+        for process in tools_of_these_tests():
+            process.kill()
+
+    assert outcome.stopped == "cancelled"
+    assert free_while_it_ran == [True]
+    assert flash_core.delete_download(RAW_NAME) is True
+    assert not Path(downloads.folder(), RAW_NAME).exists()
