@@ -18,7 +18,6 @@ from src.core.ble_fact_projection import (
     project_report,
 )
 from src.core.crack_pipeline import bssid_from_hashline, essid_from_hashline, is_wpa_hashline
-from src.core.cross_comm import ROW_FACTS
 from src.core.wifi_analyzer import client_assoc_bssid
 from src.models.capture import CaptureRecord
 from src.models.target import Target, TargetType
@@ -26,6 +25,11 @@ from src.models.target import Target, TargetType
 # Only look up vendors for IEEE MACs. A hexadecimal tag serial or frequency could match an
 # unrelated manufacturer. ALPR already supplies a vendor.
 _MAC_TARGET_TYPES = (TargetType.AP, TargetType.CLIENT, TargetType.BLE)
+
+#: What a board's scan row says of an access point besides its number, kept in ``extra``: the
+#: run of the list it came in, what makes that run doubtful, and an address the line printed
+#: that is not taken as the access point's.
+ROW_FACTS = ("run", "doubt", "said_bssid")
 
 #: The most BLE reports the list shows. At the limit the oldest goes for a new one.
 BLE_REPORTS_KEPT = 200

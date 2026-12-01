@@ -62,10 +62,6 @@ class EventBus:
 _MAX_TARGETS = 5000
 TARGETS_FULL = ("The target list is full: it holds the {:,} targets seen most recently, and those "
                 "seen longest ago go from it.")
-#: What a board's scan row says of an access point besides its number, in ``extra``: the run
-#: of the list it came in, what makes that run doubtful, and an address the line printed that
-#: is not taken as the access point's. They come and go with the number.
-ROW_FACTS = ("run", "doubt", "said_bssid")
 
 
 def targets_went(state: dict[str, Any]) -> str | None:
@@ -149,14 +145,21 @@ class TargetPool:
                 self._targets[target.key] = latest
                 updated_payload = latest.to_dict()
                 self._targets.move_to_end(target.key)
+            elif existing and target.mac.startswith("idx:"):
+                # A target with no address, kept by the number a board gave it, is what the board
+                # last listed at that number, whole: its name also when it is empty, its run and
+                # its doubt. A name an earlier row gave is never shown beside a number the board
+                # now holds for another network.
+                latest = replace(target, timestamp=existing.timestamp)
+                self._targets[target.key] = latest
+                updated_payload = latest.to_dict()
+                self._targets.move_to_end(target.key)
             elif existing:
                 # Zero means unknown for channel and RSSI. Pass None to preserve a known value.
                 existing.update_seen(
                     rssi=target.rssi if target.rssi else None,
                     channel=target.channel if target.channel else None,
                 )
-                # Latest-wins on a non-empty SSID (never clobber a known SSID with an empty one). Also
-                # fixes synthetic idx:<port>:<index> keys keeping a stale SSID across re-ordered re-scans.
                 if target.ssid:
                     existing.ssid = target.ssid
                 # A scan index belongs to the reporting device. Keep the pair together or a
@@ -166,11 +169,6 @@ class TargetPool:
                 if incoming_extra.get("index") is not None:
                     existing.extra["index"] = incoming_extra["index"]
                     existing.device_source = target.device_source
-                    for fact in ROW_FACTS:
-                        if fact in incoming_extra:
-                            existing.extra[fact] = incoming_extra[fact]
-                        else:
-                            existing.extra.pop(fact, None)
                 updated_payload = existing.to_dict()
                 self._targets.move_to_end(target.key)
             else:
