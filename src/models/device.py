@@ -6,6 +6,8 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 
+from src.core.hearing import doubt_of
+
 
 class BoardType(Enum):
 
@@ -156,7 +158,8 @@ class Device:
         # through the same validator so a missing arm value leaves the current state intact.
         if data.get("arm"):
             changed = self.apply_arm_state(
-                {"state": data["arm"], "answer": data.get("answer")}) or changed
+                {"state": data["arm"], "answer": data.get("answer"), "air": data.get("air")}
+            ) or changed
         return changed
 
     #: Keep unknown states for display without assigning a color.
@@ -168,8 +171,9 @@ class Device:
         Returns True if it changed.
         A missing/blank ``state`` is ignored (leaves the prior state intact), so a malformed line can
         never silently clear a live "armed" indicator. A word that would make the app less careful
-        is taken only as the board's answer to the app (an ``answer`` its parser gave it, see
-        :meth:`_doubt`). An answer that is not taken is counted, and why is kept."""
+        is taken only as the board's answer to the app, as the record of its connection said
+        in the event (``src.core.hearing.doubt_of``). An answer that is not taken is counted,
+        and why is kept."""
         if not isinstance(data, dict):
             return False
         state = data.get("state")
@@ -178,7 +182,7 @@ class Device:
         # A name another device chose can carry a whole line of the board's. Such a line costs
         # only care when it makes the app more careful, so only that kind is taken unasked.
         if self._lowers(state):
-            doubt = self._doubt(data.get("answer"))
+            doubt = doubt_of(data)
             if doubt is None:
                 return False
             if doubt:
@@ -204,21 +208,6 @@ class Device:
         of those leads the app to say the board refuses an attack, or cannot make one."""
         return not (state == "armed"
                     or (state == "pending" and self.arm_state in ("safe", "tx_disabled")))
-
-    def _doubt(self, answer: dict | None) -> str | None:
-        """Why the app does not take *answer*, the board's answer to a question of the app's
-        that would make it less careful: "air" while it is seen to run something that prints
-        what other devices send and the app sent that no stop before the question, "printing"
-        when the board was printing as it was asked, "" when the app takes it. None for a word
-        nobody asked for, which changes nothing."""
-        if answer is None:
-            return None
-        from src.protocols.lxveos import PRINTS_FROM_AIR  # lazy: models stay free of parsers
-        stopped = answer.get("stopped", ())
-        if any(name in PRINTS_FROM_AIR and name not in stopped
-               for name in self.seen_running + self.running_when_ended):
-            return "air"
-        return "printing" if answer.get("printing") else ""
 
     def connection_ended(self) -> None:
         """A connection to the board ended, closed or lost. What the board said of its gate
@@ -250,10 +239,10 @@ class Device:
         """Absorb a parsed ``attack_seen`` event: an attack the board started, taken from
         anywhere, or those it ended, in this connection or before it. What ended is taken only
         as the board's answer to the app's own stop, as a word that would make the app less
-        careful is (:meth:`_doubt`)."""
+        careful is (:meth:`apply_arm_state`)."""
         stopped = data.get("stopped", ())
         if stopped:
-            doubt = self._doubt(data.get("answer"))
+            doubt = doubt_of(data)
             if doubt is None:
                 return
             self.not_taken = doubt
