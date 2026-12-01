@@ -216,14 +216,29 @@ def test_a_hidden_network_at_a_number_shows_no_name_an_earlier_scan_had_there():
     assert (hidden.extra["index"], hidden.extra["run"], hidden.extra.get("doubt")) == (3, 2, None)
 
 
-def test_a_number_listed_again_keeps_when_the_app_first_saw_it():
+def test_a_number_listed_again_with_its_name_keeps_when_the_app_first_saw_it():
     bench = Bench()
     bench.scan(*rows(0))
     bench.ap(0).timestamp = first = datetime(2020, 1, 2, tzinfo=timezone.utc)
 
-    bench.scan(row(0, "Other"))
+    bench.scan(*rows(0))
 
-    assert (bench.ap(0).ssid, bench.ap(0).timestamp) == ("Other", first)
+    assert (bench.ap(0).ssid, bench.ap(0).timestamp) == ("Net0", first)
+
+
+def test_another_network_at_a_number_is_first_seen_when_it_was_listed_there():
+    from src.core.target_export import targets_to_csv
+    from src.models.target import Target, TargetType
+    pool = TargetPool(EventBus())
+    home, office, hidden = (datetime(2020, 1, 2, hour, tzinfo=timezone.utc) for hour in (9, 14, 15))
+    pool.add(Target(mac="idx:COM4:3", target_type=TargetType.AP, ssid="Home", timestamp=home))
+
+    pool.add(Target(mac="idx:COM4:3", target_type=TargetType.AP, ssid="Office", timestamp=office))
+    office_row = targets_to_csv(pool.all()).splitlines()[1]
+    pool.add(Target(mac="idx:COM4:3", target_type=TargetType.AP, ssid="", timestamp=hidden))
+
+    assert office_row.split(",")[8] == office.isoformat()
+    assert pool.get("ap:idx:COM4:3").timestamp == hidden
 
 
 def test_a_known_limit_a_name_that_closes_its_own_row_after_the_last_prints_a_row_unseen():
