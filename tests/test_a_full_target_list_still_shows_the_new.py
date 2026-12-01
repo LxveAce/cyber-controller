@@ -118,7 +118,7 @@ def test_a_camera_a_board_found_has_a_row_with_the_list_full():
 
     rows = client.get("/api/targets").get_json()
     assert [(row["target_type"], row["mac"]) for row in rows if row["target_type"] == "alpr"] == [
-        ("alpr", "AA:BB:CC:11:22:33")]
+        ("alpr", "aa:bb:cc:11:22:33")]
     assert len(rows) == LIMIT
 
 

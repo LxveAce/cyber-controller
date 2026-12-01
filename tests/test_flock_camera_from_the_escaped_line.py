@@ -119,12 +119,30 @@ def test_a_value_the_firmware_never_prints_as_a_mac_is_no_camera():
         assert (ev.event_type, ev.data, ev.raw) == ("info", {"message": NO_MAC}, line), line
 
 
-def test_a_mac_is_kept_as_the_firmware_printed_it():
+def test_a_mac_is_kept_in_small_letters_whatever_its_case_in_the_line():
     proto = FlockYouProtocol()
     for field in ("mac_address", "mac", "bssid"):
-        for mac in ("aa:bb:cc:11:22:33", "AA:BB:CC:11:22:33"):
+        for mac in ("aa:bb:cc:11:22:33", "AA:BB:CC:11:22:33", "aA:Bb:cC:11:22:33"):
             ev = proto.parse_line(f'{{"event":"detection","{field}":"{mac}"}}')
-            assert (ev.event_type, ev.data["mac"]) == ("alpr_found", mac)
+            assert (ev.event_type, ev.data["mac"]) == ("alpr_found", "aa:bb:cc:11:22:33")
+
+
+def test_a_camera_printed_in_both_cases_is_one_camera_on_the_map_and_one_row_in_the_pool():
+    small = f'{{"event":"detection","mac_address":"{MAC}","rssi":-61,"channel":6}}'
+    capitals = small.replace(MAC, MAC.upper())
+    session = FlockSession()
+    session.update_gps("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47")
+    hub = CrossCommHub(DeviceManager())
+    board = Board()
+    hub.ingestor.attach(board, FlockYouProtocol())
+
+    for line in (small, capitals):
+        session.observe(line, now="2026-01-01 00:00:00")
+        board.feed(line)
+
+    assert [(cam.mac, cam.count) for cam in session.cameras.values()] == [(MAC, 2)]
+    assert [f["properties"]["mac"] for f in session.to_geojson()["features"]] == [MAC]
+    assert [t.mac for t in hub.pool.all()] == [MAC]
 
 
 def _ble_hit(name: str, mac: str = MAC) -> tuple[str, str]:

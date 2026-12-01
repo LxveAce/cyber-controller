@@ -34,7 +34,7 @@ def test_located_detection_recorded():
     assert s.has_fix
     assert s.observe(DET_WEAK, now="2026-07-04 00:00:00") is True
     assert s.camera_count == 1
-    cam = s.cameras["AA:BB:CC:DD:EE:FF"]
+    cam = s.cameras["aa:bb:cc:dd:ee:ff"]
     assert abs(cam.lat - 48.1173) < 1e-3 and abs(cam.lon - 11.51667) < 1e-3
     assert cam.rssi == -70 and cam.count == 1 and cam.oui == "AABBCC"
     assert cam.utc == "123519" and cam.first_seen == "2026-07-04 00:00:00"
@@ -49,7 +49,7 @@ def test_dedup_by_mac_keeps_strongest_and_relocates():
     assert s.observe(DET_STRONG) is True               # stronger (-40) -> relocate to B + refresh identity
     s.update_gps(FIX_A)
     assert s.observe(DET_WEAK) is False                # weaker again -> stays at B
-    cam = s.cameras["AA:BB:CC:DD:EE:FF"]
+    cam = s.cameras["aa:bb:cc:dd:ee:ff"]
     assert cam.rssi == -40                             # strongest kept
     assert abs(cam.lat - 48.1333) < 1e-3 and abs(cam.lon - 11.53333) < 1e-3   # located at the stronger fix
     assert cam.ssid == "FlockCam2"                     # identity refreshed from the stronger line
@@ -101,7 +101,7 @@ def test_geojson_shape_and_writer():
     assert len(gj["features"]) == 2
     macs = [f["properties"]["mac"] for f in gj["features"]]
     assert macs == sorted(macs)                          # deterministic, sorted by MAC
-    feat = gj["features"][macs.index("AA:BB:CC:DD:EE:FF")]
+    feat = gj["features"][macs.index("aa:bb:cc:dd:ee:ff")]
     assert feat["type"] == "Feature" and feat["geometry"]["type"] == "Point"
     lon, lat = feat["geometry"]["coordinates"]           # GeoJSON order is [lon, lat]
     assert abs(lon - 11.51667) < 1e-3 and abs(lat - 48.1173) < 1e-3
@@ -131,7 +131,7 @@ def test_no_rssi_sentinel_does_not_hijack_location():
     assert s.observe(DET_STRONG) is True                 # real -40 at A
     s.update_gps(FIX_B)
     assert s.observe(DET_NO_RSSI) is False               # no-rssi(->0) at B must NOT relocate
-    cam = s.cameras["AA:BB:CC:DD:EE:FF"]
+    cam = s.cameras["aa:bb:cc:dd:ee:ff"]
     assert cam.rssi == -40                               # real reading kept
     assert abs(cam.lat - 48.1173) < 1e-3                 # still at A, not hijacked to B
 
@@ -141,10 +141,10 @@ def test_real_reading_replaces_unknown_first_sighting():
     s = FlockSession()
     s.update_gps(FIX_A)
     assert s.observe(DET_NO_RSSI) is True                 # unknown-rssi first, at A
-    assert s.cameras["AA:BB:CC:DD:EE:FF"].rssi == 0
+    assert s.cameras["aa:bb:cc:dd:ee:ff"].rssi == 0
     s.update_gps(FIX_B)
     assert s.observe(DET_WEAK) is True                    # real -70 beats unknown -> relocate to B
-    cam = s.cameras["AA:BB:CC:DD:EE:FF"]
+    cam = s.cameras["aa:bb:cc:dd:ee:ff"]
     assert cam.rssi == -70 and abs(cam.lat - 48.1333) < 1e-3
 
 
@@ -153,7 +153,7 @@ def test_first_seen_immutable_last_seen_advances():
     s.update_gps(FIX_A)
     s.observe(DET_WEAK, now="2026-07-04 00:00:00")
     s.observe(DET_WEAK, now="2026-07-04 00:05:00")       # weaker/equal re-sighting, later time
-    cam = s.cameras["AA:BB:CC:DD:EE:FF"]
+    cam = s.cameras["aa:bb:cc:dd:ee:ff"]
     assert cam.first_seen == "2026-07-04 00:00:00"       # pinned to the first sighting
     assert cam.last_seen == "2026-07-04 00:05:00"        # advances
     assert cam.count == 2
@@ -165,7 +165,7 @@ def test_equal_rssi_at_new_fix_does_not_relocate():
     s.observe(DET_WEAK)                                   # -70 at A
     s.update_gps(FIX_B)
     assert s.observe(DET_WEAK) is False                  # SAME -70 at B must not move the camera
-    assert abs(s.cameras["AA:BB:CC:DD:EE:FF"].lat - 48.1173) < 1e-3   # stays at A
+    assert abs(s.cameras["aa:bb:cc:dd:ee:ff"].lat - 48.1173) < 1e-3   # stays at A
 
 
 def test_multi_camera_independence():
@@ -175,7 +175,7 @@ def test_multi_camera_independence():
     s.observe(DET_OTHER)                                  # camera 11... at A
     s.update_gps(FIX_B)
     s.observe(DET_STRONG)                                 # relocate ONLY AA... to B
-    assert abs(s.cameras["AA:BB:CC:DD:EE:FF"].lat - 48.1333) < 1e-3   # moved
+    assert abs(s.cameras["aa:bb:cc:dd:ee:ff"].lat - 48.1333) < 1e-3   # moved
     assert abs(s.cameras["11:22:33:44:55:66"].lat - 48.1173) < 1e-3   # untouched
     assert s.camera_count == 2
 
@@ -184,4 +184,4 @@ def test_float_rssi_through_observe():
     s = FlockSession()
     s.update_gps(FIX_A)
     assert s.observe('{"event":"detection","mac_address":"AA:BB:CC:11:22:33","rssi":-61.5,"channel":6}') is True
-    assert s.cameras["AA:BB:CC:11:22:33"].rssi == -61    # float truncated by the parser, ingested cleanly
+    assert s.cameras["aa:bb:cc:11:22:33"].rssi == -61    # float truncated by the parser, ingested cleanly

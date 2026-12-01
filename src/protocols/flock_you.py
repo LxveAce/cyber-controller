@@ -119,8 +119,9 @@ class FlockYouProtocol(BaseProtocol):
         mac = obj.get("mac_address") or obj.get("mac") or obj.get("bssid")
         if not (isinstance(mac, str) and _RE_MAC.fullmatch(mac)):
             return ParsedEvent(event_type="info", data={"message": _NO_MAC}, raw=line)
+        # The firmware prints small letters. Another source's capitals are the same camera.
         data = {
-            "mac": mac,
+            "mac": mac.lower(),
             "ssid": str(obj.get("ssid") or obj.get("device_name") or ""),
             "rssi": _to_int(obj.get("rssi")),
             "channel": _to_int(obj.get("channel")),

@@ -72,7 +72,7 @@ def test_profile_binds_the_parser():
 def test_json_detection_parses_to_alpr_found(proto):
     ev = proto.parse_line(JSON_LINE)
     assert ev is not None and ev.event_type == "alpr_found"
-    assert ev.data["mac"] == "AA:BB:CC:11:22:33"
+    assert ev.data["mac"] == "aa:bb:cc:11:22:33"
     assert ev.data["ssid"] == "FlockCam"
     assert ev.data["rssi"] == -61
     assert ev.data["channel"] == 6
@@ -84,7 +84,7 @@ def test_json_detection_parses_to_alpr_found(proto):
 def test_json_with_leading_whitespace(proto):
     ev = proto.parse_line("   " + JSON_LINE + "  ")
     assert ev is not None and ev.event_type == "alpr_found"
-    assert ev.data["mac"] == "AA:BB:CC:11:22:33"
+    assert ev.data["mac"] == "aa:bb:cc:11:22:33"
 
 
 def test_json_missing_optional_fields_degrades_not_raises(proto):
@@ -195,7 +195,7 @@ def test_end_to_end_line_to_target():
     proto = FlockYouProtocol()
     ev = proto.parse_line(JSON_LINE)
     t = TargetIngestor._event_to_target(ev, "COM9")
-    assert t is not None and t.target_type is TargetType.ALPR and t.mac == "AA:BB:CC:11:22:33"
+    assert t is not None and t.target_type is TargetType.ALPR and t.mac == "aa:bb:cc:11:22:33"
 
 
 # ── Graph kind (surveillance cameras are not APs) ────────────────────
