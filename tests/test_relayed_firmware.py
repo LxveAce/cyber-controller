@@ -4,6 +4,8 @@ attach. Until one is chosen they are read as plain text. Lines are LxveOS's as l
 3b1c401 prints them (:1881)."""
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 pytest.importorskip("flask")
@@ -128,6 +130,13 @@ def test_a_board_that_becomes_an_lxvenode_is_read_by_its_chosen_firmware(ws):
     assert node.arm_state == "armed"
 
 
+def test_a_board_that_is_no_lxvenode_is_attached_without_a_failure(ws, caplog):
+    with caplog.at_level(logging.ERROR, logger="src.core.cross_comm_hub"):
+        ws.node("COM7", "marauder")
+        ws.dm.set_firmware("COM7", "lxveos")
+    assert caplog.records == []
+
+
 def test_the_choice_is_kept_with_the_device_as_its_firmware_is():
     node = Device(port="COM9", firmware="lxvenode", relayed_firmware="lxveos")
     said = node.to_dict()
@@ -144,7 +153,7 @@ def choose(ws, body, headers=HDR):
 def test_the_route_sets_the_firmware_the_far_board_runs(ws):
     node, conn = ws.node()
     ws.start()
-    answer = choose(ws, {"port": "COM9", "firmware": "lxveos"})
+    answer = choose(ws, {"port": "COM9", "firmware": "LxveOS"})
     assert (answer.status_code, answer.get_json()) == (
         200, {"port": "COM9", "relayed_firmware": "lxveos"})
     conn.emit(ARMED)
@@ -169,6 +178,14 @@ def test_the_route_refuses_a_port_the_app_does_not_know(ws, monkeypatch):
     answer = choose(ws, {"port": "COM5", "firmware": "lxveos"})
     assert (answer.status_code, answer.get_json()) == (
         400, {"error": "Unknown/unregistered port: COM5"})
+
+
+def test_the_route_refuses_a_port_that_is_no_name(ws):
+    ws.node()
+    ws.start()
+    answer = choose(ws, {"port": ["COM9"], "firmware": "lxveos"})
+    assert (answer.status_code, answer.get_json()) == (
+        400, {"error": "Unknown/unregistered port: ['COM9']"})
 
 
 @pytest.mark.parametrize("firmware", [None, 3, ["lxveos"]])

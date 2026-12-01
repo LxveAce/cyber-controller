@@ -103,6 +103,26 @@ def test_a_node_line_inside_a_payload_is_the_far_board_s_and_sets_nothing():
     assert relayed(rx("scan\nLXNODE/0 node arm=armed")) == ["scan", "LXNODE/0 node arm=armed"]
 
 
+def test_an_rx_line_with_blanks_around_it_is_cut_too():
+    assert relayed("  " + rx("a\nb") + " ") == ["a", "b"]
+
+
+def test_the_parts_of_a_payload_are_rx_lines_of_their_own_and_none_is_empty():
+    parts = LxveNodeProtocol().frames(rx("\na\r\n\nb\n"))
+    assert parts == [rx("a"), rx("b")]
+
+
+def test_a_line_that_is_no_rx_line_is_one_record_as_it_came():
+    parser = LxveNodeProtocol()
+    for line in (" arm state: safe", "LXNODE/1 link tier=lora", "LXNODE/1 rx seq=4 payload="):
+        assert parser.frames(line) == [line]
+
+
+def test_a_node_line_of_another_type_with_a_payload_reaches_no_far_board():
+    payload = ("a\n" + ARM_STATE.format("armed")).encode().hex()
+    assert relayed(f"LXNODE/1 tele payload={payload}", f"LXNODE/1 txack payload={payload}") == []
+
+
 def test_a_payload_with_no_line_end_reaches_the_far_board_s_parser_whole():
     assert relayed(rx("arm state: safe"), "LXNODE/1 rx seq=4 payload=") == ["arm state: safe"]
 
