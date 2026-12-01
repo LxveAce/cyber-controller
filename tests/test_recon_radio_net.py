@@ -246,7 +246,8 @@ def test_a_stop_from_outside_ends_a_sweep_as_done_and_no_second_stop_is_sent():
     ran = Job(boards, PING, during=[host_up("192.168.1.7"), echo("stopscan"),
                                     ("scan_stopped", {}, STOP_LINE)])
 
-    assert (ran.result.state, ran.result.message) == ("done", radio_net.STOPPED_OUTSIDE)
+    assert (ran.result.state, ran.result.message) == (
+        "done", "A stopscan was sent to this board from outside this scan.")
     assert boards.sent == [("SIM7", "pingscan")]
     assert [key for key, *_rest in ran.hosts] == ["192.168.1.7"]
     assert len(ran.result.warnings) == 1
@@ -715,7 +716,7 @@ def test_every_port_that_was_stopped_from_outside_is_cancelled_and_says_both():
                                      ("scan_stopped", {}, STOP_LINE)])
 
     assert ran.result.state == "cancelled"
-    assert ran.result.message == ("The scan was stopped on the board from outside this one. "
+    assert ran.result.message == ("A stopscan was sent to this board from outside this scan. "
                                   "Stopped at port 3,000 of 65,535.")
     assert boards.sent[-1] == ("SIM7", "portscan -a -t 1"), "no second stop is sent"
 

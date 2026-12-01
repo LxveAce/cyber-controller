@@ -235,6 +235,20 @@ def test_a_stop_from_outside_the_survey_ends_it_and_is_not_sent_again():
     assert boards.sent == [("SIM7", "scanall")] and kinds(ran.taken) == ["ap_found"]
 
 
+def test_a_survey_ended_by_a_stop_line_says_a_stopscan_was_sent_and_not_that_the_board_stopped():
+    # The line a name can write: the app read "Stopping WiFi tran/recv" and cannot tell who
+    # printed it. What it knows is that the parser took it after a stopscan the app wrote.
+    boards = FakeBoards()
+
+    ran = Survey(boards, during=[("scan_stopped", {}, STOP_LINE)])
+
+    assert ran.result.message == (
+        "A stopscan was sent to this board from outside this survey, so the survey ended and "
+        "sent no stop of its own. If the board is still scanning, send stopscan from the "
+        "Console.")
+    assert "board stopped" not in ran.result.message.lower()
+
+
 def test_a_board_that_does_not_say_it_stopped_leaves_a_warning():
     boards = FakeBoards()
     boards.answers["stopscan"] = [echo("stopscan")]
