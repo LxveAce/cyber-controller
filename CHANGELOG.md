@@ -391,6 +391,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A crack started from the page removes the file it writes the capture's line to also when that write fails or the crack cannot be started. A crack that could not be started used to leave every later crack refused as already running until the app was restarted. A failed write now says "The capture's line could not be written to a file for the crack, so no crack was started."
 - On the page, a capture that cannot be cracked from here says that it has nothing this app can crack from, and that a file the board saved for it is on the board. It used to say it had no local capture and to retrieve its .pcap first, which nothing in the app does.
 - A crack from the page with the aircrack engine is refused at once, saying that aircrack reads a capture file, and which engines crack from the line: the native engine cracks a PMKID line, and hashcat cracks a PMKID line and an EAPOL line, so an EAPOL line is sent to hashcat alone. It used to start and end with "not a capture file" and the name of a temp file you never chose.
+- On Linux and macOS, the box that says why Cyber Controller did not start, the box that asks whether a wiped copy starts fresh, the unlock prompt and the interface chooser show a name a board or a network sent exactly as written. A name holding HTML could make them draw something else, and a link in a box opened when you clicked it.
 
 ## [2.0.1] — 2026-09-04
 
