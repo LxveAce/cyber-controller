@@ -139,12 +139,22 @@ class SendRefused(Exception):
     """Nothing was written to the device. The message says why in plain words."""
 
 
+#: Why nothing was sent to a board whose Dead Man's Switch gate is in doubt (``GateWatch.doubt``).
+GATE_IN_DOUBT = (
+    "{port} printed the Dead Man's Switch prompt while it was running {names}, which prints what "
+    "other devices send. It may be at its gate, and a line typed there counts as a wrong "
+    "password, so nothing was sent. STOP ALL still reaches it. Check the gate to know more.")
+
+
 class PortGated(SendRefused):
     """The board is waiting at its Dead Man's Switch gate. Only an unlock may be written, and
-    not even that while the gate asks to confirm an erase."""
+    not even that while the gate asks to confirm an erase. *doubt* is the gate's doubt, which
+    the words say first."""
 
-    def __init__(self, port: str, *, erase_asked: bool = False) -> None:
+    def __init__(self, port: str, *, erase_asked: bool = False,
+                 doubt: tuple[str, ...] = ()) -> None:
         super().__init__(
+            GATE_IN_DOUBT.format(port=port, names=" and ".join(doubt)) if doubt else
             f"{port} is asking for its password to confirm an erase. Nothing was sent. "
             "Restart the board to get its unlock prompt back." if erase_asked else
             f"{port} is waiting at its Dead Man's Switch prompt. Nothing was sent. "
@@ -1003,7 +1013,7 @@ class DeviceManager:
             doubt = wire.watch.doubt
             if stop and doubt:
                 return doubt
-            raise PortGated(port, erase_asked=wire.watch.erase_asked)
+            raise PortGated(port, erase_asked=wire.watch.erase_asked, doubt=doubt)
         if origin is Origin.IDENTIFY_ON_CONNECT:
             # The person's setting, whatever is known of the board already.
             if on_connect:

@@ -3052,9 +3052,10 @@ def create_app(
                 "attempts_left": gate.attempts_left, "erase_asked": gate.erase_asked}
 
     def _gated(port: str) -> tuple[int, dict]:
-        gate = _gate_body(port)
-        refusal = PortGated(port, erase_asked=bool(gate and gate["erase_asked"]))
-        return 409, {"error": str(refusal), "gated": True, "gate": gate}
+        watch = device_manager.gate(port)
+        refusal = PortGated(port, erase_asked=bool(watch and watch.erase_asked),
+                            doubt=watch.doubt if watch else ())
+        return 409, {"error": str(refusal), "gated": True, "gate": _gate_body(port)}
 
     def _send(port: str, command: str, confirmed: bool) -> tuple[int, dict]:
         """Gate and send one command. Returns the HTTP status and body for the caller to relay.

@@ -95,7 +95,7 @@ def test_a_lifted_gate_keeps_no_doubt():
     assert (watch.gated, watch.sure, watch.doubt) == (False, True, ())
 
 
-def test_a_board_seen_running_its_portal_shows_a_prompt_in_doubt(ws):
+def test_a_board_seen_running_its_portal_shows_a_prompt_in_doubt(ws):  # noqa: F811
     board = ws.lxveos()
     other = ws.lxveos("COM8")
     ws.start()
@@ -108,7 +108,7 @@ def test_a_board_seen_running_its_portal_shows_a_prompt_in_doubt(ws):
     assert (ws.dm.gate("COM8").sure, ws.dm.gate("COM8").doubt) == (True, ())
 
 
-def test_the_watch_does_not_wait_for_the_registry_to_ask_the_air_rule(ws):
+def test_the_watch_does_not_wait_for_the_registry_to_ask_the_air_rule(ws):  # noqa: F811
     board = ws.lxveos()
     ws.start()
     board.emit(PORTAL_UP)
@@ -127,10 +127,10 @@ def test_the_watch_does_not_wait_for_the_registry_to_ask_the_air_rule(ws):
 STOP_LINES = ["evilportal stop\n", "badble stop\n", "disarm\n"]
 
 
-def portal_then_prompt(ws, port="COM7", silent=False):
+def portal_then_prompt(workspace, port="COM7", silent=False):
     """An LxveOS board the app saw start its portal, which then prints the gate's prompt. A
     *silent* board answers nothing more, as a board at its gate would."""
-    board = ws.lxveos(port)
+    board = workspace.lxveos(port)
     board.emit(PORTAL_UP)
     board.silent = silent
     board.emit(PROMPT)
@@ -138,14 +138,14 @@ def portal_then_prompt(ws, port="COM7", silent=False):
     return board
 
 
-def stop_all(ws):
-    answer = ws.post("/api/broadcast/intent", {"verb": "stop_all"})
+def stop_all(workspace):
+    answer = workspace.post("/api/broadcast/intent", {"verb": "stop_all"})
     assert answer.status_code == 200
     return answer.get_json()
 
 
 @pytest.mark.parametrize("silent", [False, True], ids=["portal answers", "says nothing"])
-def test_stop_all_goes_to_a_gate_in_doubt_and_not_to_a_sure_one(ws, silent):
+def test_stop_all_goes_to_a_gate_in_doubt_and_not_to_a_sure_one(ws, silent):  # noqa: F811
     doubted = portal_then_prompt(ws, silent=silent)
     sure = ws.board("COM8", "marauder")
     ws.start()
@@ -161,7 +161,7 @@ def test_stop_all_goes_to_a_gate_in_doubt_and_not_to_a_sure_one(ws, silent):
                                        "reason": "waiting at its Dead Man's Switch prompt"}]
 
 
-def test_a_plan_leaves_out_only_a_sure_gate(ws):
+def test_a_plan_leaves_out_only_a_sure_gate(ws):  # noqa: F811
     portal_then_prompt(ws)
     sure = ws.board("COM8", "marauder")
     ws.start()
@@ -173,7 +173,7 @@ def test_a_plan_leaves_out_only_a_sure_gate(ws):
     assert plan.skipped == [("COM8", "marauder", AT_GATE)]
 
 
-def test_a_typed_stop_and_another_intent_are_refused_at_a_gate_in_doubt(ws):
+def test_a_typed_stop_and_another_intent_are_refused_at_a_gate_in_doubt(ws):  # noqa: F811
     board = portal_then_prompt(ws)
     ws.start()
 
@@ -188,7 +188,7 @@ def test_a_typed_stop_and_another_intent_are_refused_at_a_gate_in_doubt(ws):
     assert board.wire == []
 
 
-def test_a_stop_through_the_manager_passes_only_a_gate_in_doubt(ws):
+def test_a_stop_through_the_manager_passes_only_a_gate_in_doubt(ws):  # noqa: F811
     portal_then_prompt(ws, silent=True)
     sure = ws.board("COM8", "marauder")
     sure.emit(PROMPT)
@@ -212,7 +212,8 @@ def went_in_doubt(port: str, names: str, counted: str) -> str:
             f"it. If it is at its gate, {counted}")
 
 
-def test_the_account_of_stop_all_to_a_gate_in_doubt_says_what_each_line_may_have_cost(ws):
+def test_the_account_of_stop_all_to_a_gate_in_doubt_says_what_each_line_may_have_cost(
+        ws):  # noqa: F811
     portal_then_prompt(ws, silent=True)
     ws.start()
 
@@ -223,7 +224,7 @@ def test_the_account_of_stop_all_to_a_gate_in_doubt_says_what_each_line_may_have
         "COM7", PORTAL, "each of those 3 lines counted as one wrong password.")
 
 
-def test_the_account_of_a_one_line_stop_says_that_line_may_have_cost_one_password(ws):
+def test_the_account_of_a_one_line_stop_says_that_line_may_have_cost_one_password(ws):  # noqa: F811
     ws.dm._prints_from_air = lambda port: ("its scan", "its sniffer")
     board = ws.board("COM8", "marauder")
     ws.start()
@@ -236,7 +237,7 @@ def test_the_account_of_a_one_line_stop_says_that_line_may_have_cost_one_passwor
         "COM8", "its scan and its sniffer", "that line counted as one wrong password.")
 
 
-def test_a_stop_that_met_no_gate_says_nothing_of_one(ws):
+def test_a_stop_that_met_no_gate_says_nothing_of_one(ws):  # noqa: F811
     board = ws.lxveos()
     board.emit(PORTAL_UP)
     ws.start()
@@ -245,3 +246,48 @@ def test_a_stop_that_met_no_gate_says_nothing_of_one(ws):
 
     assert board.wire[-3:] == STOP_LINES
     assert (result["status"], result["detail"]) == ("sent", "")
+
+
+# -- every other write to a gate in doubt is refused, in words that say the doubt --------------
+
+REFUSED_IN_DOUBT = (
+    "COM7 printed the Dead Man's Switch prompt while it was running the evil portal, which "
+    "prints what other devices send. It may be at its gate, and a line typed there counts as a "
+    "wrong password, so nothing was sent. STOP ALL still reaches it. Check the gate to know "
+    "more.")
+REFUSED_AT_GATE = ("COM7 is waiting at its Dead Man's Switch prompt. Nothing was sent. Unlock "
+                   "the board first.")
+
+
+def test_a_typed_stop_to_a_gate_in_doubt_is_refused_in_words_that_say_the_doubt(ws):  # noqa: F811
+    board = portal_then_prompt(ws)
+    ws.start()
+
+    answer = ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"})
+
+    assert answer.status_code == 409
+    assert (answer.get_json()["error"], answer.get_json()["gated"]) == (REFUSED_IN_DOUBT, True)
+    assert board.wire == []
+
+
+def test_another_intent_s_account_at_a_gate_in_doubt_says_the_doubt(ws):  # noqa: F811
+    board = portal_then_prompt(ws)
+    ws.start()
+
+    answer = ws.post("/api/broadcast/intent", {
+        "verb": "find_aps", "signature": ws.hub.broadcast.plan(BroadcastVerb.FIND_APS).signature})
+
+    assert answer.get_json()["results"][0]["detail"] == REFUSED_IN_DOUBT
+    assert board.wire == []
+
+
+def test_a_sure_gate_keeps_its_words(ws):  # noqa: F811
+    board = ws.lxveos()
+    ws.start()
+    board.emit(PROMPT)
+
+    answer = ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"})
+
+    assert (answer.status_code, answer.get_json()["error"]) == (409, REFUSED_AT_GATE)
+    with pytest.raises(PortGated, match="^COM7 is waiting at its Dead Man's Switch prompt"):
+        ws.dm.send_text("COM7", "stopscan", origin=Origin.PERSON)
