@@ -1,15 +1,10 @@
-"""A firmware whose answer the air cannot write gets the strict record.
+"""This fictional board prints names in hex, so a nearby device cannot inject console lines.
+Strict matching applies only under that assumption. Boards that print raw names use
+air_writes.
 
-The firmware here is made up, in the shape of ESP32 Marauder's: `info -a <n>` and `list -a` ask
-for an access point's row, which an `AP:` line answers; `sniff` starts a sniffer that prints the
-names it hears; `halt` stops it for every halt it reads, and the board says `Sniffer stopped`
-once it has. Its parser
-uses the record as the author of such a table would: an answer line asks the record what it
-knows of it, a start line tells it what started. The connection stamps each read, as the serial
-reader does, and every time is handed in.
-
-For each of the three strict rules: a line a device nearby writes is not taken, and the board's
-own answer on a quiet line is.
+Queries and sniffer output share the AP: format. The parser tracks sniffer starts and stops,
+and the connection timestamps reads on the test clock. A known sniffer's rows must never
+count as replies. An untracked sniffer can still supply the first matching row.
 """
 from __future__ import annotations
 
@@ -27,7 +22,7 @@ TABLE = Hears(questions={("info", "-a"): "ap", ("list", "-a"): "ap"},
               stops={("halt",): Stop(frozenset({SNIFFER}), by_writing=True)},
               from_air=frozenset({SNIFFER}), starts={("sniff",): SNIFFER}, at_connect="",
               quiet_s=1.0, wait_s=1.5, air_writes=False)
-HOME, NAME = "AP: Home", "AP: Free WiFi"
+HOME, NAME = "AP: " + "Home".encode().hex(), "AP: " + "Free WiFi".encode().hex()
 STOPPED = "Sniffer stopped"
 
 
@@ -111,7 +106,7 @@ class Session:
         return doubt_of(self.said[-1])
 
 
-def test_a_name_s_line_after_the_board_printed_between_two_questions_is_not_taken():
+def test_a_row_after_the_board_printed_between_two_questions_is_not_taken():
     board = Session().at(100.0).ask("info -a 0")
     assert board.at(100.1).line(HOME) == ""
     board.at(100.5).ask("list -a")
@@ -125,7 +120,7 @@ def test_the_board_s_answer_to_a_question_on_a_quiet_line_is_taken():
     assert board.at(102.1).line(HOME) == ""
 
 
-def test_a_name_s_line_after_the_board_s_answer_to_two_questions_of_one_kind_is_not_taken():
+def test_a_row_after_the_board_s_answer_to_two_questions_of_one_kind_is_not_taken():
     board = Session().at(100.0).ask("info -a 0").at(100.2).ask("list -a")
     assert board.at(100.3).line(HOME) is None
     assert board.at(100.4).line(NAME) is None
@@ -161,3 +156,12 @@ def test_a_start_the_board_refused_is_not_named_and_still_doubts():
     assert board.at(100.1).line(HOME) == "air"
     board.conn.feed("Sniffing")
     assert board.ingest.prints_from_air("COM8") == (SNIFFER,), "the board's own line"
+
+
+def test_with_the_sniffer_running_unknown_the_first_row_in_the_wait_is_taken_whoever_printed_it():
+    """After an app restart the sniffer may still be running. Its first row can consume
+    the pending question before the board replies. Timing alone cannot distinguish them.
+    """
+    board = Session().at(100.0).ask("info -a 0")
+    assert board.at(100.05).line(NAME) == ""
+    assert board.at(100.1).line(HOME) is None
