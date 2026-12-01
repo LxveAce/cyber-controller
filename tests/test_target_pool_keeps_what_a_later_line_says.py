@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from src.core.cross_comm import AutoRouter, EventBus, RoutingRule, TargetPool
 from src.core.target_ingest import TargetIngestor
 from src.models.target import Target, TargetType
@@ -84,6 +86,56 @@ def test_a_sighting_with_no_encryption_or_vendor_leaves_what_the_row_has() -> No
     pool.add(ap(rssi=-30))
     target = pool.get(f"ap:{BSSID}")
     assert (target.encryption, target.vendor, target.rssi) == ("WPA3", "Espressif Inc.", -30)
+
+
+def test_a_c5_that_prints_security_unknown_leaves_the_security_another_board_gave() -> None:
+    # Any authmode outside the board's list prints `Security: Unknown` (ap_scan.c:160, 197-198).
+    pool = TargetPool(EventBus())
+    pool.add(ap(ssid="Home", encryption="OWE", device_source="COM7"))
+    conn = _Conn("COM4")
+    TargetIngestor(pool).attach(conn, GhostESPProtocol())
+    for line in board(f"[0] SSID: Home,\n     BSSID: {BSSID},\n     RSSI: -40,\n"
+                      "     Channel: 6,\n     Band: 2.4GHz,\n     Security: Unknown\n"):
+        conn.feed(line)
+    [target] = pool.all()
+    assert target.encryption == "OWE"
+    assert target.extra["index"] == 0
+
+
+# The board's word for a security or a vendor it does not know: `Unknown` (ap_scan.c:160,
+# 197-198, 938, 976; station_scan.c:182, 252; wifi_manager.c:4646).
+@pytest.mark.parametrize("word", ["Unknown", "unknown", "UNKNOWN"])
+def test_a_later_word_for_not_knowing_leaves_what_the_row_has(word: str) -> None:
+    pool = TargetPool(EventBus())
+    pool.add(ap(encryption="WPA2", vendor="Espressif Inc."))
+    pool.add(ap(encryption=word, vendor=word))
+    target = pool.get(f"ap:{BSSID}")
+    assert (target.encryption, target.vendor) == ("WPA2", "Espressif Inc.")
+
+
+@pytest.mark.parametrize("word", ["Unknown", "unknown"])
+def test_a_later_word_for_not_knowing_fills_a_field_that_is_empty(word: str) -> None:
+    pool = TargetPool(EventBus())
+    pool.add(ap(ssid="Home"))
+    pool.add(ap(encryption=word, vendor=word))
+    target = pool.get(f"ap:{BSSID}")
+    assert (target.encryption, target.vendor) == (word, word)
+
+
+def test_a_later_value_replaces_a_word_for_not_knowing() -> None:
+    pool = TargetPool(EventBus())
+    pool.add(ap(encryption="Unknown", vendor="Unknown"))
+    pool.add(ap(encryption="WPA3", vendor="Espressif Inc."))
+    target = pool.get(f"ap:{BSSID}")
+    assert (target.encryption, target.vendor) == ("WPA3", "Espressif Inc.")
+
+
+def test_a_value_that_holds_the_word_inside_it_still_replaces() -> None:
+    pool = TargetPool(EventBus())
+    pool.add(ap(encryption="WPA2", vendor="Old"))
+    pool.add(ap(encryption="Unknown-PSK", vendor="Unknown Devices Ltd"))
+    target = pool.get(f"ap:{BSSID}")
+    assert (target.encryption, target.vendor) == ("Unknown-PSK", "Unknown Devices Ltd")
 
 
 def test_a_sighting_that_says_otherwise_replaces_the_encryption_and_the_vendor() -> None:
