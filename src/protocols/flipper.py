@@ -238,3 +238,39 @@ STOP_ALL_LINE_LOW = (
     "taken it. Whether the Flipper stopped is not known. Press Identify while the Flipper is "
     "idle, or mark the board as a Flipper Zero, and press STOP ALL again. Or stop it at the "
     "Flipper: press Back to leave an app.")
+
+#: The whole lines a Flipper prints when a command ends or its prompt takes a press, each as the
+#: firmware prints it, and what a Flipper means by printing it. Sub-GHz receive and decode
+#: (subghz_cli.c:380, :545), an RFID read, write and emulation (lfrfid_cli.c:119, :225, :252), a
+#: Sub-GHz chat after it sent its leave message (subghz_cli.c:1119), the main prompt after a
+#: press, with the ``^C`` of firmware 1.3 and later or without it up to 1.2.0
+#: (cli_shell_line.c:137-147 and :43-47, 1.2.0-cli.c:143-147), and the nfc shell's prompt after
+#: a press (nfc_cli.c:13). A line is taken whole, as the serial reader hands it, and the colour
+#: codes only where the firmware prints them. A Sub-GHz chat prints what another device sent as it
+#: came, so each of these can be written by a device nearby: a meaning is not a state.
+STOP_LINES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(line), meaning) for line, meaning in (
+        (r"Packets received [0-9]+", "its Sub-GHz receive ends"),
+        (r"Packets received \x1b\[0;32m[0-9]+\x1b\[0m", "its Sub-GHz decode ends"),
+        (r"Reading stopped", "its RFID read ends"),
+        (r"Writing stopped", "its RFID write ends"),
+        (r"Emulation stopped", "its RFID emulation ends"),
+        (r"Exit chat", "its Sub-GHz chat ends, after it sent its leave message"),
+        (r">: \^C|>: ",
+         "its prompt takes a press, with no command running at its command line"),
+        (r"\[\x1b\[32mnfc\x1b\[0m\]>: \^C",
+         "its nfc shell takes a press, which does not leave that shell"),
+    ))
+
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def stop_answer(line: str) -> str | None:
+    """What a Flipper means by printing *line*, when *line* is, whole, one of ``STOP_LINES``, and
+    None for any other line. It says what the line means and never that the Flipper stopped."""
+    return next((meaning for pattern, meaning in STOP_LINES if pattern.fullmatch(line)), None)
+
+
+def without_colour(line: str) -> str:
+    """*line* as a person reads it, with the colour codes taken out."""
+    return _COLOUR.sub("", line)
