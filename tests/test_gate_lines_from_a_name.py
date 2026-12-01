@@ -255,3 +255,40 @@ def test_a_line_that_keeps_a_gate_keeps_one_a_name_wrote_in_the_same_name(board,
     assert watch(dm).gated is True
     prints(port, HOME)
     assert watch(dm).gated is False
+
+
+# -- every other line the watch waits for ------------------------------------------------------
+
+# The other prompts and refusals gate_line reads (deadman_auth.py, AUTH_PATTERNS and
+# AUTH_FAIL_PATTERNS), which no gate in the kept source prints, and the gate's own refusal and
+# lock at their shortest. Each fits a Wi-Fi name with a line end before it.
+SHUTS = [b"SM_AUTH_REQ", b"[LOCKED] Enter password", b"DMS: password required",
+         b"BOOTGATE: enter password", b"SM_AUTH_FAIL", b"BOOTGATE denied", b"DMS: wrong password",
+         b"suicide-gate: wrong", b"suicide-gate:locked"]
+UNLOCKS = [b"SM_AUTH_OK", b"BOOTGATE: unlocked", b"DMS: authenticated"]
+
+
+@pytest.mark.parametrize("line", SHUTS, ids=[line.decode() for line in SHUTS])
+def test_every_line_that_shuts_a_port_shuts_it_from_a_name_until_the_board_prints_on(
+        board, line):
+    port, dm = board
+
+    prints(port, HOME, named(b"\n" + line))
+    shut = (watch(dm).gated, watch(dm).gatings)
+    prints(port, HOME)
+
+    assert shut == (True, 1)
+    assert (watch(dm).gated, watch(dm).notice) == (False, LIFTED_UNTYPED.format(port="COM7"))
+
+
+@pytest.mark.parametrize("line", UNLOCKS, ids=[line.decode() for line in UNLOCKS])
+def test_a_name_that_says_unlocked_lifts_only_a_gate_that_is_up_and_holds_the_app_s_lines(
+        board, line):
+    port, dm = board
+
+    prints(port, named(b"\n" + line))
+    nothing = (watch(dm).gated, watch(dm).lifted_untyped, watch(dm).gatings)
+    prints(port, named(b"\n" + PROMPT + b"\n" + line))     # one Bluetooth name
+
+    assert nothing == (False, False, 0)
+    assert (watch(dm).gated, watch(dm).gatings, watch(dm).lifted_untyped) == (False, 1, True)
