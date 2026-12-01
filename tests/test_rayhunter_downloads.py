@@ -507,14 +507,35 @@ UNUSABLE = {
 ONLY_ON_WINDOWS = pytest.mark.skipif(os.name != "nt", reason="a drive is a folder elsewhere")
 UNUSABLE_CASES = [pytest.param(why, marks=ONLY_ON_WINDOWS) if "drive" in why else why
                   for why in sorted(UNUSABLE)]
+#: The member of each of those archives that Windows takes for a device.
+DEVICE_MEMBERS = {"a member that is a device": ("NUL.txt",),
+                  "a member in a folder that is a device": ("rayhunter/NUL/installer.exe",)}
+
+
+def keep_the_system_from(monkeypatch, *members: str) -> None:
+    """Stand in for the two calls of the unpack that are handed a member's name, so that a
+    member named for a device never reaches the system, also where the product's check of
+    device names is gone: ``os.path.realpath`` of the member's path, which opens it on
+    Windows, and the unpack itself. A call with such a name fails the test. Names that are no
+    device go through to the real ``realpath``."""
+    if not members:
+        return
+    real_path_of = os.path.realpath
+
+    def looked_at(path, **how):
+        if any(member in os.fspath(path) for member in members):
+            pytest.fail(f"the name of a device was handed to the system: {path!r}")
+        return real_path_of(path, **how)
+
+    monkeypatch.setattr(os.path, "realpath", looked_at)
+    monkeypatch.setattr(zipfile.ZipFile, "extractall", lambda *_: pytest.fail("it was unpacked"))
 
 
 @pytest.mark.parametrize("name", [
     "NUL", "com1.txt", "sub/COM3.bin", "Aux /x", "lpt9.a.b/x", "x/CON", "NUL.", "COM1 ."])
 def test_a_member_that_windows_takes_for_a_device_is_refused_before_anything_is_written(
         monkeypatch, tmp_path, name):
-    # Where it is not refused, nothing opens the device: the unpack is a stand-in.
-    monkeypatch.setattr(zipfile.ZipFile, "extractall", lambda *_: pytest.fail("it was unpacked"))
+    keep_the_system_from(monkeypatch, name)
     archive = tmp_path / "release.zip"
     archive.write_bytes(a_zip_of(**{"installer.exe": b"MZ an installer", name: b"to a device"}))
     unpacked = tmp_path / "unpacked"
@@ -525,6 +546,18 @@ def test_a_member_that_windows_takes_for_a_device_is_refused_before_anything_is_
 
     assert str(refusal.value) == f"refusing zip entry that Windows takes for a device: {name!r}"
     assert os.listdir(unpacked) == []
+
+
+def test_the_stand_in_takes_the_name_of_a_device_and_lets_another_name_through(
+        monkeypatch, tmp_path):
+    keep_the_system_from(monkeypatch, "COM3.bin")
+
+    assert os.path.realpath(str(tmp_path / "installer.exe")) == str(
+        (tmp_path / "installer.exe").resolve())
+    with pytest.raises(pytest.fail.Exception, match="the name of a device was handed"):
+        os.path.realpath(str(tmp_path / "sub" / "COM3.bin"))
+    with pytest.raises(pytest.fail.Exception, match="it was unpacked"):
+        zipfile.ZipFile.extractall(None, str(tmp_path))
 
 
 @pytest.mark.parametrize("name", ["COM", "COM10", "console.exe", "nulls", "a.com3", "x/auxiliary"])
@@ -552,17 +585,7 @@ def test_a_device_after_a_folder_and_a_backslash_is_refused_and_nothing_is_writt
     archive.write_bytes(held.getvalue())
     unpacked = tmp_path / "unpacked"
     unpacked.mkdir()
-    # The name never reaches the system, also where the check is gone: what would look at the
-    # member's path and what would write it are stand-ins.
-    real_path_of = os.path.realpath
-
-    def looked_at(path):
-        if "COM3" in path:
-            pytest.fail("the member's name was handed to the system")
-        return real_path_of(path)
-
-    monkeypatch.setattr(os.path, "realpath", looked_at)
-    monkeypatch.setattr(zipfile.ZipFile, "extractall", lambda *_: pytest.fail("it was unpacked"))
+    keep_the_system_from(monkeypatch, "COM3")
 
     with pytest.raises(ValueError) as refusal:
         adb_backend._extract_zip(str(archive), str(unpacked), lambda line: None)
@@ -576,6 +599,7 @@ def test_a_device_after_a_folder_and_a_backslash_is_refused_and_nothing_is_writt
 @pytest.mark.parametrize("why", UNUSABLE_CASES)
 def test_the_older_install_ends_on_an_archive_it_cannot_use_and_runs_nothing(
         monkeypatch, tmp_path, why):
+    keep_the_system_from(monkeypatch, *DEVICE_MEMBERS.get(why, ()))
     body, refusal = UNUSABLE[why]
     orbic = Orbic(monkeypatch, tmp_path, a_release_of(body))
     started = []
@@ -594,6 +618,7 @@ def test_the_older_install_ends_on_an_archive_it_cannot_use_and_runs_nothing(
 @pytest.mark.parametrize("why", UNUSABLE_CASES)
 def test_the_network_install_ends_on_an_archive_it_cannot_use_and_runs_nothing(
         monkeypatch, tmp_path, why):
+    keep_the_system_from(monkeypatch, *DEVICE_MEMBERS.get(why, ()))
     body, refusal = UNUSABLE[why]
     orbic = Orbic(monkeypatch, tmp_path, a_release_of(body))
 
@@ -607,6 +632,7 @@ def test_the_network_install_ends_on_an_archive_it_cannot_use_and_runs_nothing(
 @pytest.mark.parametrize("why", UNUSABLE_CASES)
 def test_an_archive_that_cannot_be_used_leaves_the_installer_there_was(
         monkeypatch, tmp_path, why):
+    keep_the_system_from(monkeypatch, *DEVICE_MEMBERS.get(why, ()))
     orbic = Orbic(monkeypatch, tmp_path, a_release_of(UNUSABLE[why][0]))
     before = orbic.tools / "v0.12.0" / "installer.exe"
     before.parent.mkdir(parents=True)
