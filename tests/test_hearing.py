@@ -1,0 +1,331 @@
+"""What a board printed and was asked, one record per connection (src/core/hearing.py).
+
+The table here is a firmware's in shape only: two questions answered by one kind of line, two
+stops, one thing that prints what other devices send. Every time is handed in: the record's
+clock, the stamp of the last bytes, the moment a line is read.
+"""
+from __future__ import annotations
+
+import pytest
+
+from src.core.hearing import Hearing, Hears, doubt_of
+
+BEACON, KEYS = "the beacon", "the keys"
+TABLE = Hears(
+    questions={("ask",): "said", ("tell", "me"): "said", ("count",): "number"},
+    stops={("halt",): frozenset({BEACON}), ("drop", "keys"): frozenset({KEYS})},
+    from_air=frozenset({BEACON}),
+    quiet_s=1.0, wait_s=1.5, air_writes=False)
+
+
+class Clock:
+    """The record's clock, handed in. It moves only when a test moves it."""
+
+    def __init__(self, now: float = 100.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Bytes:
+    """When the connection last brought bytes, handed in."""
+
+    def __init__(self, at: float | None = None) -> None:
+        self.at = at
+
+    def __call__(self) -> float | None:
+        return self.at
+
+
+def record(table: Hears | None = TABLE, *, running=(), stamp: Bytes | None = None):
+    """A record of a connection that opened long ago, on a clock that stands still."""
+    clock = Clock(0.0)
+    hearing = Hearing(table, clock)
+    hearing.seed(running, stamp or Bytes())
+    clock.now = 100.0
+    return hearing, clock
+
+
+def ask(hearing: Hearing, line: str) -> None:
+    hearing.note(line, line.split())
+
+
+def doubt(hearing: Hearing, clock: Clock, kind: str = "said", after: float = 0.1):
+    """What the record says of a line of *kind* read *after* seconds from now."""
+    return hearing.doubt(kind, clock.now + after)
+
+
+# -- when the board last sent bytes ----------------------------------------------------------
+
+@pytest.mark.parametrize("before, why", [(0.2, "printing"), (0.99, "printing"), (1.0, ""),
+                                         (1.1, "")])
+def test_bytes_with_no_line_end_before_a_question_make_its_answer_printing(before, why):
+    stamp = Bytes()
+    hearing, clock = record(stamp=stamp)
+    stamp.at = clock.now - before
+    ask(hearing, "ask")
+    assert doubt_of(doubt(hearing, clock)) == why
+
+
+def test_with_no_stamp_a_line_read_counts_as_heard():
+    hearing, clock = record()
+    hearing.heard(clock.now - 0.2)
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {"printing": True}}
+
+
+def test_the_later_of_the_stamp_and_the_last_line_read_counts():
+    stamp = Bytes(98.0)
+    hearing, clock = record(stamp=stamp)
+    hearing.heard(clock.now - 0.5)
+    ask(hearing, "ask")
+    assert doubt_of(doubt(hearing, clock)) == "printing"
+    hearing.heard(98.0)
+    stamp.at = clock.now - 0.5
+    ask(hearing, "ask")
+    assert doubt_of(doubt(hearing, clock)) == "printing"
+
+
+def test_the_connection_s_start_counts_as_heard():
+    clock = Clock(100.0)
+    hearing = Hearing(TABLE, clock)
+    hearing.seed((), Bytes())
+    clock.now += 0.99
+    ask(hearing, "ask")
+    assert doubt_of(doubt(hearing, clock)) == "printing"
+    clock.now += 1.0
+    ask(hearing, "ask")
+    assert doubt_of(doubt(hearing, clock)) == ""
+
+
+# -- which line answers ------------------------------------------------------------------------
+
+def test_a_line_of_a_kind_nobody_asked_about_changes_nothing():
+    hearing, clock = record()
+    assert doubt(hearing, clock) is None
+    ask(hearing, "count")
+    assert doubt(hearing, clock, "said") is None
+    assert doubt(hearing, clock, "number") == {"answer": {}}
+
+
+@pytest.mark.parametrize("line", ["ask", "ask me", "tell me", "tell me now"])
+def test_each_question_of_the_table_is_asked_by_its_first_words(line):
+    hearing, clock = record()
+    ask(hearing, line)
+    assert doubt(hearing, clock) == {"answer": {}}
+
+
+@pytest.mark.parametrize("line", ["asked", "tell", "Ask", "me ask", "", "tell them"])
+def test_a_line_that_does_not_begin_with_a_question_asks_nothing(line):
+    hearing, clock = record()
+    ask(hearing, line)
+    assert doubt(hearing, clock) is None
+
+
+def test_a_line_after_the_wait_answers_nothing():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    assert doubt(hearing, clock, after=1.5) == {"answer": {}}
+    ask(hearing, "ask")
+    assert doubt(hearing, clock, after=1.51) is None
+
+
+def test_a_question_taken_back_makes_no_answer():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    hearing.forget("ask")
+    assert doubt(hearing, clock) is None
+
+
+def test_one_question_takes_one_answer():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}}
+    assert doubt(hearing, clock) is None
+
+
+def test_an_answer_uses_up_the_newest_question_of_its_kind():
+    hearing, clock = record()
+    hearing.heard(clock.now)
+    ask(hearing, "ask")
+    clock.now += 1.0
+    ask(hearing, "tell me")
+    assert doubt(hearing, clock) == {"answer": {}}
+    assert doubt(hearing, clock) == {"answer": {"printing": True}}, "the first came right after"
+
+
+# -- a run of questions ------------------------------------------------------------------------
+
+def test_a_run_of_questions_that_began_quiet_is_quiet():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    hearing.heard(clock.now + 0.1)
+    clock.now += 0.2
+    ask(hearing, "count")
+    hearing.heard(clock.now + 0.1)
+    clock.now += 0.2
+    ask(hearing, "halt")
+    assert doubt(hearing, clock, "number") == {"answer": {}}
+    assert doubt(hearing, clock, "halt") == {"answer": {"stopped": [BEACON]}}
+
+
+def test_anything_else_sent_in_a_run_of_questions_ends_it():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    ask(hearing, "scan")
+    hearing.heard(clock.now)
+    ask(hearing, "count")
+    assert doubt(hearing, clock, "number") == {"answer": {"printing": True}}
+
+
+def test_a_run_ends_with_the_wait_of_its_last_question():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    clock.now += 1.5
+    hearing.heard(clock.now)
+    ask(hearing, "count")
+    assert doubt(hearing, clock, "number") == {"answer": {}}
+    clock.now += 1.51
+    hearing.heard(clock.now)
+    ask(hearing, "count")
+    assert doubt(hearing, clock, "number") == {"answer": {"printing": True}}
+
+
+def test_a_question_taken_back_ends_a_run():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    hearing.forget("ask")
+    hearing.heard(clock.now)
+    ask(hearing, "count")
+    assert doubt(hearing, clock, "number") == {"answer": {"printing": True}}
+
+
+def test_a_question_asked_while_the_board_printed_starts_no_run():
+    hearing, clock = record()
+    hearing.heard(clock.now)
+    ask(hearing, "ask")
+    ask(hearing, "count")
+    assert doubt(hearing, clock, "number") == {"answer": {"printing": True}}
+
+
+# -- what prints what other devices send ------------------------------------------------------
+
+def test_a_thing_seen_to_start_that_prints_from_the_air_doubts_every_answer():
+    hearing, clock = record()
+    hearing.started(BEACON)
+    ask(hearing, "ask")
+    fields = doubt(hearing, clock)
+    assert fields == {"answer": {}, "air": [BEACON]} and doubt_of(fields) == "air"
+    assert hearing.prints_from_air() == (BEACON,)
+
+
+def test_a_thing_that_prints_nothing_from_the_air_doubts_nothing():
+    hearing, clock = record()
+    hearing.started(KEYS)
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}}
+    assert hearing.prints_from_air() == ()
+
+
+def test_what_the_app_knew_to_run_before_the_connection_is_seeded():
+    hearing, clock = record(running=(KEYS, BEACON, BEACON))
+    assert hearing.prints_from_air() == (BEACON,)
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}
+
+
+def test_the_app_s_stop_sent_before_the_question_lets_its_answer_count():
+    hearing, clock = record(running=(BEACON,))
+    ask(hearing, "halt")
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {"stopped": [BEACON]}}
+    assert hearing.prints_from_air() == (BEACON,), "an unanswered stop ends nothing"
+
+
+def test_a_stop_sent_after_the_question_is_not_with_its_answer():
+    hearing, clock = record(running=(BEACON,))
+    ask(hearing, "ask")
+    ask(hearing, "halt")
+    assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}
+
+
+def test_a_start_after_the_question_doubts_its_answer_whatever_was_stopped():
+    hearing, clock = record()
+    ask(hearing, "halt")
+    ask(hearing, "ask")
+    hearing.started(BEACON)
+    assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}
+    hearing, clock = record()
+    ask(hearing, "ask")
+    hearing.started(BEACON)
+    assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}
+
+
+def test_a_start_after_its_stop_takes_it_out_of_the_stops():
+    hearing, clock = record()
+    ask(hearing, "drop keys")
+    ask(hearing, "halt")
+    hearing.started(KEYS)
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {"stopped": [BEACON]}}
+
+
+def test_the_board_s_answer_to_the_stop_ends_what_it_stops():
+    hearing, clock = record(running=(BEACON,))
+    ask(hearing, "halt")
+    assert doubt(hearing, clock, "halt") == {"answer": {"stopped": [BEACON]}}
+    assert hearing.prints_from_air() == ()
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {"stopped": [BEACON]}}
+
+
+def test_an_answer_to_the_stop_that_is_not_taken_ends_nothing():
+    hearing, clock = record(running=(BEACON,))
+    hearing.heard(clock.now)
+    ask(hearing, "halt")
+    assert doubt_of(doubt(hearing, clock, "halt")) == "printing"
+    assert hearing.prints_from_air() == (BEACON,)
+
+
+def test_an_answer_to_another_stop_ends_nothing_that_runs():
+    hearing, clock = record(running=(BEACON,))
+    ask(hearing, "drop keys")
+    assert doubt(hearing, clock, "drop keys") == {"answer": {"stopped": [KEYS]}, "air": [BEACON]}
+    assert hearing.prints_from_air() == (BEACON,)
+
+
+def test_a_stop_taken_back_is_not_among_the_stops():
+    hearing, clock = record(running=(BEACON,))
+    ask(hearing, "halt")
+    ask(hearing, "halt")
+    hearing.forget("halt")
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {"stopped": [BEACON]}}, "the first was written"
+    hearing.forget("halt")
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}
+
+
+# -- a firmware with no table ----------------------------------------------------------------
+
+def test_a_record_with_no_table_asks_nothing_and_proves_nothing():
+    hearing, clock = record(None, running=(BEACON,))
+    for line in ("ask", "halt", "count"):
+        ask(hearing, line)
+    hearing.started(BEACON)
+    for kind in ("said", "halt", "number"):
+        assert doubt(hearing, clock, kind) is None
+    assert hearing.prints_from_air() == ()
+
+
+# -- what an event's fields say ---------------------------------------------------------------
+
+@pytest.mark.parametrize("data, why", [
+    ({}, None), ({"state": "safe"}, None), ({"answer": None}, None),
+    ({"answer": {}}, ""), ({"answer": {"stopped": [BEACON]}}, ""),
+    ({"answer": {"printing": True}}, "printing"),
+    ({"answer": {}, "air": [BEACON]}, "air"),
+    ({"answer": {"printing": True}, "air": [BEACON]}, "air"), ({"answer": {}, "air": []}, "")])
+def test_what_the_fields_of_an_event_say(data, why):
+    assert doubt_of(data) == why
