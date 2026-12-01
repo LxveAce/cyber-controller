@@ -1732,6 +1732,52 @@ def test_a_record_the_system_takes_in_parts_is_written_whole(path, monkeypatch):
     assert trail.verify_integrity() == (True, -1)
 
 
+# -- a run that ends on a record's way ------------------------------------------------------------
+
+class Ended(BaseException):
+    """The app ends here, killed or with the power gone: nothing on a record's way catches it."""
+
+
+def test_a_log_a_run_left_between_two_moves_has_room_and_the_next_record_ends_the_moves(
+        path, monkeypatch):
+    trail = at_its_size_with_two_older_files(path)
+    kept = {file.name: file.read_bytes() for file in trail.files()}
+    real, moves = audit_trail.os.replace, []
+
+    def replace(source, target):
+        moves.append(Path(source).name)
+        if len(moves) == 2:
+            raise Ended
+        return real(source, target)
+
+    with monkeypatch.context() as ending:
+        ending.setattr(audit_trail.os, "replace", replace)
+        with pytest.raises(Ended):
+            trail.record("flash")
+    assert not path.with_name("audit-trail.2.jsonl").exists()
+
+    again = AuditTrail(path, max_bytes=2000, kept_files=3)
+
+    assert again.full is False
+    again.record("app_start")
+    assert {number: path.with_name(f"audit-trail.{number}.jsonl").read_bytes()
+            for number in (1, 2, 3)} == {1: kept["audit-trail.jsonl"],
+                                         2: kept["audit-trail.1.jsonl"],
+                                         3: kept["audit-trail.2.jsonl"]}
+    assert actions(again)[-2:] == [audit_trail.CONTINUED, "app_start"]
+    assert again.verify_integrity() == (True, -1)
+
+
+def test_a_log_is_full_only_when_every_place_holds_a_file(path):
+    trail = at_its_size_with_two_older_files(path)
+    place = path.with_name("audit-trail.3.jsonl")
+    place.write_bytes(path.with_name("audit-trail.2.jsonl").read_bytes())
+    assert trail.full is True
+    path.with_name("audit-trail.1.jsonl").rename(path.with_name("audit-trail.0.jsonl"))
+
+    assert trail.full is False
+
+
 # -- every call of the system on a record's way ---------------------------------------------------
 
 def at_its_size_with_a_count(path) -> AuditTrail:
@@ -1772,9 +1818,9 @@ WAY = {
         ("stat", C, "counted"), ("stat", C, "counted"),
         ("read", C, "counted"),                            # is its last line torn
         ("stat", C, "counted"),                            # its size
-        ("stat", "audit-trail.3.jsonl", "counted"),        # is the last place taken
+        ("stat", "audit-trail.1.jsonl", "counted"),        # the lowest empty place
+        ("stat", "audit-trail.2.jsonl", "counted"), ("stat", "audit-trail.3.jsonl", "counted"),
         ("stat", C, "counted"), ("read", C, "counted"),    # its last record
-        ("stat", "audit-trail.2.jsonl", "counted"), ("stat", "audit-trail.1.jsonl", "counted"),
         ("move", "audit-trail.2.jsonl -> audit-trail.3.jsonl", "counted"),
         ("move", "audit-trail.1.jsonl -> audit-trail.2.jsonl", "counted"),
         ("move", f"{C} -> audit-trail.1.jsonl", "counted"),
@@ -1799,7 +1845,8 @@ WAY = {
         ("open", C, "counted"), ("write", C, "counted"), ("fsync", C, "written")]),
     "a full log": (full_with_a_count, [
         ("stat", C, "counted"), ("stat", C, "counted"), ("read", C, "counted"),
-        ("stat", C, "counted"), ("stat", "audit-trail.2.jsonl", "counted"),
+        ("stat", C, "counted"), ("stat", "audit-trail.1.jsonl", "counted"),
+        ("stat", "audit-trail.2.jsonl", "counted"),
         ("read", T, "full, not known"),
         ("open", f"{T}.tmp", "full, in memory"), ("fsync", f"{T}.tmp", "full, in memory"),
         ("move", f"{T}.tmp -> {T}", "full, in memory")]),
