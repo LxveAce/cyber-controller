@@ -285,8 +285,12 @@ class Hearing:
                 self._stopped |= asked.pending
             return fields
 
-    def prints_from_air(self) -> tuple[str, ...]:
-        """What is known to run on the board that prints what other devices send, by name."""
+    def prints_from_air(self) -> tuple[str, ...] | None:
+        """What is known to run on the board that prints what other devices send, by name:
+        empty when nothing such is known to run. None for a record with no table, which knows
+        nothing of it."""
+        if self.table is None:
+            return None
         with self._lock:
             return self._running
 
