@@ -53,12 +53,14 @@ class Redacted:
     """A text with what it held taken out. ``removed`` counts the marks put in, by kind, a key
     that lines of other text cut in two once, and ``not_looked_for`` the values handed in that
     were not looked for, by kind. ``ports`` are the port names in the order of their marks, to
-    go on with in the next call."""
+    go on with in the next call. ``key_lines`` counts the lines that went under the marks of
+    private keys, each line a mark stands in once."""
 
     text: str
     removed: dict[str, int]
     not_looked_for: dict[str, int]
     ports: tuple[str, ...]
+    key_lines: int
 
 
 #: A place in a text that a rule takes out: where it starts and ends, the mark put in its place,
@@ -364,6 +366,7 @@ _EOL = r"(?:\r\n|\r|\n)"
 _KEY_HEADER = re.compile(rf"{_EOL}(?P<name>[A-Za-z][A-Za-z0-9-]*):[^\r\n]*")
 _KEY_FOLDED = re.compile(rf"{_EOL}[ \t]+\S[^\r\n]*")
 _KEY_LINE = re.compile(rf"{_EOL}(?P<line>[^\r\n]*)")
+_LINE_END = re.compile(_EOL)
 #: An escape a string in code writes in a line of a key, as ``"MIIE...\n"``: no letter of it.
 _ESCAPE = re.compile(r"\\[nrt]")
 #: A run of sixteen or more of base64's letters, which a line of prose does not hold.
@@ -381,15 +384,20 @@ _BLANKS = re.compile(r"[ \t]+")
 Dress = tuple[str, str]
 
 
-def _private_keys(text: str) -> Iterator[Found]:
-    """Each private key, from its BEGIN line. A key that steps over lines of other text is a
-    mark on each side of them, counted once."""
-    at = 0
-    while begin := _KEY_BEGIN.search(text, at):
-        places = _key(text, begin)
-        for number, (start, stop) in enumerate(places):
-            yield start, stop, "<private-key>", None if number else "private-key"
-        at = places[-1][1] if places else begin.end()
+def _private_keys(lines: list[int]) -> Rule:
+    """A rule that takes out each private key, from its BEGIN line, and adds to *lines* the
+    lines each of its marks takes. A key that steps over lines of other text is a mark on each
+    side of them, counted once."""
+
+    def rule(text: str) -> Iterator[Found]:
+        at = 0
+        while begin := _KEY_BEGIN.search(text, at):
+            places = _key(text, begin)
+            for number, (start, stop) in enumerate(places):
+                lines.append(1 + len(_LINE_END.findall(text, start, stop)))
+                yield start, stop, "<private-key>", None if number else "private-key"
+            at = places[-1][1] if places else begin.end()
+    return rule
 
 
 def _key(text: str, begin: re.Match[str]) -> list[tuple[int, int]]:
@@ -534,7 +542,6 @@ _PMKID = re.compile(r"(?:\[pmkid\]|(?<![A-Za-z0-9])[\"']?pmkid[\"']?[ \t]*[=:])[
                     r"(?P<v>\S[^\r\n]*)", re.IGNORECASE)
 
 _BEFORE_NAMES: tuple[Rule, ...] = (
-    _private_keys,
     # Before every rule that could take a part of their line, so that each is one mark.
     _marking("hash-line", _HASH_LINE),
     _marking("hash-line", _PMKID),
@@ -568,17 +575,20 @@ def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     """*text* with everything *known* holds and every rule finds taken out."""
     secrets, any_case, names, not_looked_for = _values(known)
     table = {name: number for number, name in enumerate(ports, 1)}
+    key_lines: list[int] = []
     # A signed query is read first: a secret handed in that stood in it would cut it in two. A
     # port is read before the names: a serial number in its name would cut it in two.
     rules = (_signed_queries, _by_value(secrets, SECRET_LEAST, folded=False),
-             _by_value(any_case, SECRET_LEAST, folded=True), *_BEFORE_NAMES, _home(known.homes),
+             _by_value(any_case, SECRET_LEAST, folded=True), _private_keys(key_lines),
+             *_BEFORE_NAMES, _home(known.homes),
              _ports(known.ports, table),
              _by_value(names, NAME_LEAST, folded=True), _paths, *_AFTER_NAMES)
     removed: dict[str, int] = {}
     pieces = [(text, False)]
     for rule in rules:
         pieces = _apply(rule, pieces, removed)
-    return Redacted("".join(piece for piece, _ in pieces), removed, not_looked_for, tuple(table))
+    return Redacted("".join(piece for piece, _ in pieces), removed, not_looked_for, tuple(table),
+                    sum(key_lines))
 
 
 def _values(known: Known) -> tuple[dict[str, str], dict[str, str], dict[str, str],

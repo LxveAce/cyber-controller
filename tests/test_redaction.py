@@ -101,7 +101,7 @@ def test_redact_reads_nothing_of_the_host(monkeypatch):
         monkeypatch.setattr(module, name, host)
     monkeypatch.setattr(os, "environ", {})
     done = redact("nothing private in this line", Known())
-    assert done == Redacted("nothing private in this line", {}, {}, ())
+    assert done == Redacted("nothing private in this line", {}, {}, (), 0)
     # A text in which every rule finds something, so that a rule that read the host would.
     done = redact("D:\\a\\b.bin and C:\\Users\\Robin\\x by Robin on COM5 from 10.1.2.3\n"
                   "aa:bb:cc:dd:ee:ff at 37.77490,-122.41940 in Lantern Cove\n"
@@ -1468,6 +1468,22 @@ def test_two_names_from_the_air_take_out_nothing_between_them(text):
     check(text, Known(), text, {})
 
 
+@pytest.mark.parametrize("text, lines", [
+    (f"{BEGIN}\n{KEY_LINES}\n-----END PRIVATE KEY-----\n{PROSE}", 5),
+    (f"{BEGIN}\r\n" + "\r\n".join(KEY_DATA) + f"\r\n\r\n{AFTER}", 4),
+    (f"{BEGIN}\r" + "\r".join(KEY_DATA) + f"\r{AFTER}", 4),
+    (f"{BEGIN}\n{KEY_DATA[0]}\n{OTHER_TASK}\n{KEY_DATA[1]}\n{AFTER}", 3),
+    (f"{BEGIN}\n{KEY_DATA[0]}\n{AFTER}\n{BEGIN}\n{KEY_DATA[1]}\n{AFTER}", 4),
+    ('{"pem": "-----BEGIN PRIVATE KEY-----\\nMIIE\\n-----END PRIVATE KEY-----\\n"}', 1),
+    (f"I (101) app: {BEGIN}\nI (102) app: {KEY_DATA[0]}\nI (103) app: flash ok", 2),
+    (f"no key here\n{PROSE}", 0),
+    (f"{PEM}\nfrom {WIGLE}", 4),
+])
+def test_the_lines_that_went_under_the_marks_of_private_keys_are_counted(text, lines):
+    # A secret handed in is no key, however many lines it is on.
+    assert redact(text, Known(secrets=(WIGLE,))).key_lines == lines
+
+
 def test_a_key_that_steps_over_a_line_keeps_its_end_line():
     text = (f"{BEGIN}\n{KEY_DATA[0]}\n{OTHER_TASK}\n{KEY_DATA[1]}\n-----END PRIVATE KEY-----\n"
             f"{AFTER}")
@@ -1585,7 +1601,7 @@ def test_each_pattern_of_a_key_is_handed_a_few_readings_of_the_text(shape, monke
     for name in _KEY_PATTERNS:
         noting = _ReadTo if name in ("_KEY_BEGIN", "_KEY_END") else _Handed
         monkeypatch.setattr(redaction, name, noting(getattr(redaction, name), handed[name]))
-    list(redaction._private_keys(shape))
+    list(redaction._private_keys([])(shape))
     readings = {name: sum(counts) / len(shape) for name, counts in handed.items()}
     assert all(readings[name] <= most for name, most in _KEY_PATTERNS.items()), readings
 
