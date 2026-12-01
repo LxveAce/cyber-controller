@@ -702,7 +702,9 @@ def create_app(
             "style-src 'self' 'unsafe-inline'; "
             "connect-src 'self' ws: wss:; "
             "img-src 'self' data:; "
-            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+            # Restrict even injected forms to same-origin submissions.
+            "form-action 'self'"
         )
         if request.path.startswith("/api/"):
             resp.headers["Cache-Control"] = "no-store"
