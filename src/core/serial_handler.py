@@ -9,6 +9,7 @@ import logging
 import math
 import re
 import threading
+import time
 import types
 from dataclasses import dataclass
 from enum import Enum
@@ -2329,6 +2330,7 @@ class SerialConnection:
                     continue
                 if chunk == b"":
                     continue
+                self.heard_at = time.monotonic()  # bytes with no line end count as heard
                 if self.raw:
                     # Binary/stream mode: hand the bytes over verbatim, no text decode, no line split.
                     self._emit_bytes(chunk)

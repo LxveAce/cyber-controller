@@ -172,6 +172,10 @@ class TargetIngestor:
         if type(firmware) is not str:
             firmware = ""
         source_ctx = {"port": port, "firmware": firmware, "connection_id": str(connection_epoch)}
+        hearing = getattr(protocol, "hearing", None)
+        if hearing is not None:
+            # A serial connection stamps every read that brought bytes, a line end or not.
+            hearing.seed((), lambda: getattr(conn, "heard_at", None))
 
         def current_attachment() -> bool:
             current = self._ble_sessions.get(port)
