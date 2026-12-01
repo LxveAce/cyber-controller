@@ -29,8 +29,10 @@ from src.security.desktop_bootstrap import DesktopBootstrap
 
 log = logging.getLogger(__name__)
 
-_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 _WEB_SCHEMES = ("http", "https")
+#: The incident report downloads through a blob URL inside the window.
+_PAGE_SCHEMES = ("blob",)
 
 # Limit background services and renderer processes without changing Chromium's security settings.
 _LEAN_CHROMIUM_FLAGS = (
@@ -91,11 +93,16 @@ def opens_outside(scheme: str, host: str) -> bool:
     return scheme.lower() in _WEB_SCHEMES and bool(host)
 
 
-def shell_page_class(page_class, open_url: Callable[[Any], Any]):
-    """The window's page, from Qt's ``QWebEnginePage`` class and the call that opens a link.
+def stays_in_window(scheme: str, host: str) -> bool:
+    """Whether the window follows a link itself: one of the app's own pages, or a scheme the page
+    needs. Any other link is decided by :func:`opens_outside`, whether or not it names a host."""
+    scheme = scheme.lower()
+    return scheme in _WEB_SCHEMES and host in _LOCAL_HOSTS or scheme in _PAGE_SCHEMES
 
-    A link on this machine stays with the window. A link to another host, and the first address
-    of a new window, are handed out when :func:`opens_outside` says so and refused otherwise.
+
+def shell_page_class(page_class, open_url: Callable[[Any], Any]):
+    """Build a QWebEnginePage that keeps links accepted by stays_in_window. For other links and the
+    first URL of a new window, call open_url only if opens_outside allows it.
     """
 
     def hand_out(qurl) -> None:
@@ -121,7 +128,7 @@ def shell_page_class(page_class, open_url: Callable[[Any], Any]):
 
     class ShellPage(page_class):
         def acceptNavigationRequest(self, qurl, nav_type, is_main_frame):  # noqa: N802 (Qt override)
-            if is_main_frame and qurl.host() not in _LOCAL_HOSTS:
+            if is_main_frame and not stays_in_window(qurl.scheme(), qurl.host()):
                 hand_out(qurl)
                 return False
             return super().acceptNavigationRequest(qurl, nav_type, is_main_frame)
