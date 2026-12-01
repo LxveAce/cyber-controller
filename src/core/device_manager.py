@@ -431,6 +431,21 @@ class DeviceManager:
         with self._lock:
             return list(self._devices.values())
 
+    def remove_warning(self, port: str) -> tuple[tuple[str, ...], bool] | None:
+        """Let go, at a person's word, of the warning kept for *port* while no board on it is
+        connected: the record kept while the port is gone, or what a registered record holds
+        of what ran when a connection ended and whether it said armed then. Gives what ran and
+        whether it said armed, or None when nothing is kept or the board is connected: then
+        nothing changes."""
+        with self._lock:
+            kept = self._gone.pop(port, None) or self._devices.get(port)
+            if kept is None or kept.connected or not (kept.running_when_ended
+                                                       or kept.armed_when_ended):
+                return None
+            warning = kept.running_when_ended, kept.armed_when_ended
+            kept.running_when_ended, kept.armed_when_ended, kept.may_be_another = (), False, False
+            return warning
+
     def list_gone(self) -> list[Device]:
         """The records kept of boards whose port the system no longer lists, while they may
         still be sending (:meth:`remove_device`)."""

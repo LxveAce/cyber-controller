@@ -4,6 +4,9 @@
 sends one step of the gate: ask for a code, send the code the person typed, ask the state, or
 disarm. Then it waits a moment for the board to say its state.
 
+``POST /api/arm/remove-warning`` lets a person remove the warning the app keeps of what ran on a
+board whose connection ended, while no board on the port is connected.
+
 The board is the gate. No step asks for consent: none transmits, and a disarm must never wait.
 A disarm is never refused by the limit on requests, and one disarm at a time goes to a port.
 
@@ -44,6 +47,10 @@ NOT_KNOWN = ("The app failed while sending to {port}. It cannot tell whether the
 NO_ANSWER = ("The board did not answer about its arm state. If it says it is locked, type agree "
              "in its terminal: the app does not accept its terms for you.")
 ALREADY_DISARMING = "Disarm is already being sent to {port}."
+NO_PORT = "port is required"
+CONNECTED = ("{port} is connected, and the app removes nothing of a connected board. Disconnect "
+             "it, then remove its warning.")
+NOTHING_KEPT = "No warning is kept for {port}."
 
 
 def answered_within(said: Callable[[], bool], seconds: float) -> bool:
@@ -162,3 +169,21 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
         if not answered:
             answer["words"] = NO_ANSWER
         return jsonify(answer)
+
+    @app.route("/api/arm/remove-warning", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_remove_warning():
+        port = body().get("port")
+        if not isinstance(port, str) or not port:
+            return jsonify({"error": NO_PORT}), 400
+        removed = dm.remove_warning(port)
+        if removed is None:
+            device = dm.get_device(port)
+            if device is not None and device.connected:
+                return jsonify({"error": CONNECTED.format(port=port)}), 409
+            return jsonify({"error": NOTHING_KEPT.format(port=port)}), 404
+        ran, armed = removed
+        audit("arm_warning_removed", user=session.get("user"), port=port, what=list(ran),
+              armed=armed)
+        return jsonify({"status": "removed", "port": port})

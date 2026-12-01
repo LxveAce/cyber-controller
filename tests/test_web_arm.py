@@ -1171,7 +1171,8 @@ def plugged_in(ws, port="COM7", **usb):
 USB = {"vid": "303A", "pid": "1001", "serial_number": "F4:12:FA:00:11:22"}
 AWAY = ENDED_RUNNING + "Stop it at the board, or connect it again."
 HERE = "Type evilportal stop in its terminal."
-ANOTHER =" The port went away in between, so the board on it now may be another one."
+ANOTHER = (" The port went away in between, so the board on it now may be another one. This "
+           "warning goes when the app is started again, or when you remove it in the app.")
 
 
 def portal_up_on_a_board_known_by_its_usb(ws):
@@ -1232,17 +1233,21 @@ def test_a_board_that_ran_nothing_and_said_safe_leaves_nothing_when_its_port_goe
     assert ws.dm.list_gone() == []
 
 
-def test_a_port_back_that_is_not_connected_yet_is_said_to_have_ended_armed(ws, waits):
-    ws.lxveos()
+@pytest.mark.parametrize("usb, words", [(USB, ENDED_ARMED), ({}, ENDED_ARMED + ANOTHER)],
+                         ids=["the same board", "no serial number"])
+def test_a_port_back_that_is_not_connected_yet_is_said_to_have_ended_armed(ws, waits, usb,
+                                                                          words):
+    ws.dm.add_device(Device(port="COM7", firmware="lxveos", **usb))
+    ws.connect()
     ws.start()
     step(ws, "request")
     step(ws, "confirm", code=CODE)
     unplugged(ws)
 
-    plugged(ws, [], [Device(port="COM7")])
+    plugged(ws, [], [Device(port="COM7", **usb)])
 
     assert ws.dm.list_gone() == []
-    assert safety(ws)["not_known"] == [not_known("COM7", "ended_armed", ENDED_ARMED)]
+    assert safety(ws)["not_known"] == [not_known("COM7", "ended_armed", words)]
 
 
 def test_what_runs_on_a_board_back_after_its_port_kept_only_that_it_was_armed_is_its_own(ws,
@@ -1402,6 +1407,98 @@ def test_a_record_put_over_a_kept_warning_keeps_that_it_may_be_another_board(ws,
     ws.dm.add_device(Device(port="COM7"))
 
     assert safety(ws)["not_known"][0]["words"].endswith(ANOTHER)
+
+
+def remove_warning(ws, port="COM7"):
+    return ws.post("/api/arm/remove-warning", {"port": port})
+
+
+def removals(ws):
+    return [details for action, details in ws.audit.records if action == "arm_warning_removed"]
+
+
+def test_a_person_removes_the_warning_kept_for_a_port_that_went_away(ws, waits):
+    portal_up_on_a_board_known_by_its_usb(ws)
+    unplugged(ws)
+
+    answer = remove_warning(ws)
+
+    assert (answer.status_code, answer.get_json()) == (200, {"status": "removed", "port": "COM7"})
+    assert (safety(ws)["sure"], safety(ws)["not_known"], ws.dm.list_gone()) == (True, [], [])
+    assert [{k: r[k] for k in ("user", "port", "what", "armed")} for r in removals(ws)] == [
+        {"user": "admin", "port": "COM7", "what": ["the evil portal"], "armed": True}]
+
+
+def test_a_warning_given_to_a_board_of_another_firmware_can_be_removed_once_it_is_not_connected(
+        ws, waits):
+    ws.lxveos()
+    ws.start()
+    ws.stand_ins["COM7"].emit(PORTAL_UP)
+    lost(ws)
+    unplugged(ws)
+    plugged(ws, [], [Device(port="COM7")])
+    ws.dm.set_firmware("COM7", "marauder")
+    ws.connect()
+    assert safety(ws)["not_known"][0]["words"] == ENDED_RUNNING[:-1] + ANOTHER
+
+    refused = remove_warning(ws)
+
+    assert (refused.status_code, refused.get_json()) == (409, {"error": (
+        "COM7 is connected, and the app removes nothing of a connected board. Disconnect it, "
+        "then remove its warning.")})
+    assert ws.dm.get_connection("COM7").is_connected
+    assert [entry["why"] for entry in safety(ws)["not_known"]] == ["ended_running"]
+    assert removals(ws) == []
+
+    closed(ws)
+    assert remove_warning(ws).status_code == 200
+    assert (safety(ws)["sure"], ws.dm.get_device("COM7").firmware) == (True, "marauder")
+    unplugged(ws)
+    assert ws.dm.list_gone() == []
+
+
+def test_a_board_back_and_not_connected_has_its_warning_removed_and_stays_listed(ws, waits):
+    portal_up_on_a_board_known_by_its_usb(ws)
+    unplugged(ws)
+    plugged(ws, [], [Device(port="COM7")])
+
+    assert remove_warning(ws).status_code == 200
+
+    record = ws.dm.get_device("COM7")
+    assert (record.running_when_ended, record.armed_when_ended, record.may_be_another) == (
+        (), False, False)
+    assert safety(ws)["not_known"] == []
+
+
+@pytest.mark.parametrize("registered", [False, True])
+def test_a_port_with_no_warning_kept_is_told_so(ws, waits, registered):
+    if registered:
+        ws.dm.add_device(Device(port="COM9"))
+    ws.start()
+
+    answer = remove_warning(ws, "COM9")
+
+    assert (answer.status_code, answer.get_json()) == (
+        404, {"error": "No warning is kept for COM9."})
+    assert removals(ws) == []
+
+
+@pytest.mark.parametrize("port", [None, "", 7, ["COM7"]])
+def test_a_removal_with_no_port_is_refused(ws, waits, port):
+    ws.start()
+    answer = ws.post("/api/arm/remove-warning", {"port": port})
+    assert (answer.status_code, answer.get_json()) == (400, {"error": "port is required"})
+
+
+def test_a_removal_needs_the_page_s_token_and_a_session(ws, waits):
+    portal_up_on_a_board_known_by_its_usb(ws)
+    unplugged(ws)
+
+    assert ws.client.post("/api/arm/remove-warning", json={"port": "COM7"}).status_code == 403
+    with ws.client.session_transaction() as sess:
+        sess.clear()
+    assert remove_warning(ws).status_code == 401
+    assert [d.port for d in ws.dm.list_gone()] == ["COM7"]
 
 
 def test_a_port_back_by_a_flash_s_chip_reading_is_given_what_ran(ws, waits):

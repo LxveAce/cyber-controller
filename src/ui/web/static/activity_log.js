@@ -252,6 +252,10 @@
         d.said === "pending" ? "it is waiting for its arm code" : d.said === "armed" ? "it is armed" :
         d.said === "tx_disabled" ? "it cannot transmit attacks" : "a state the app does not know") + "." :
       d.answered === false ? " The board did not answer about its arm state." : ""))(said(d.port) || "a board"),
+    arm_warning_removed: d => "Removed the warning kept for " + (said(d.port) || "a board") + "." +
+      (Array.isArray(d.what) && d.what.some(said) ? " The app had seen " + d.what.filter(said).join(" and ") +
+        " run there and not stop." : "") +
+      (d.armed === true ? " The board there had said it was armed." : ""),
   };
 
   function sent(d, how) {

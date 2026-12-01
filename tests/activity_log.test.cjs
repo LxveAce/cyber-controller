@@ -638,6 +638,21 @@ test('a step of the arm gate says what was asked of which board, and what the bo
   assert.equal(says('arm_step', {}), 'Sent a step of the arm gate to a board.');
 });
 
+test('a warning a person removed says for which port and what it held', () => {
+  const at = { ip: '127.0.0.1', user: 'admin', port: 'COM7' };
+  assert.equal(says('arm_warning_removed', { ...at, what: ['the evil portal', 'the BLE keyboard'], armed: true }),
+    'Removed the warning kept for COM7. The app had seen the evil portal and the BLE keyboard run there and ' +
+    'not stop. The board there had said it was armed.');
+  assert.equal(says('arm_warning_removed', { ...at, what: [], armed: true }),
+    'Removed the warning kept for COM7. The board there had said it was armed.');
+  assert.equal(says('arm_warning_removed', { ...at, what: ['the evil portal'], armed: false }),
+    'Removed the warning kept for COM7. The app had seen the evil portal run there and not stop.');
+  assert.equal(says('arm_warning_removed', { what: 'the evil portal', armed: 'yes' }),
+    'Removed the warning kept for a board.');
+  assert.equal(says('arm_warning_removed', { ...at, what: [{}, 7] }), 'Removed the warning kept for COM7. ' +
+    'The app had seen 7 run there and not stop.');
+});
+
 test('a disarm says what the board then said, and never that it is disarmed', () => {
   // A device near an LxveOS board can write the line that says it is not armed.
   const at = { ip: '127.0.0.1', user: 'admin', port: 'COM7' };

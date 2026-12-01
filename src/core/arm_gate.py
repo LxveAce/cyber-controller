@@ -79,10 +79,13 @@ NOT_SAID_YET = "{} has not said whether it is armed since it was connected. Ask 
 SAID_UNKNOWN = "{} said a state this app does not know. Ask it."
 ENDED_ARMED = "{} said it was armed when its connection ended. The app cannot see it now."
 ENDED_RUNNING = ("{} was running {} when its connection ended, and the app did not see {} stop. "
-                 "It may still be sending. {}")
+                 "It may still be sending.{}")
 STOP_AWAY = "Stop {} at the board, or connect it again."
 STOP_HERE = "Type {} in its terminal."
 MAY_BE_ANOTHER = "The port went away in between, so the board on it now may be another one."
+# How a warning kept for a board that may be another one goes, since its stop may never come.
+LET_GO = ("This warning goes when the app is started again, or when you remove it in the "
+          "app.")
 # Why the app does not take a board's word that would make it less careful (Device.not_taken).
 AIRBORNE = ("{} is running something that prints what other devices send ({}). A name sent by a "
             "device nearby can look like the board's own line, so the app does not take its word "
@@ -240,16 +243,22 @@ def not_known(device: Device) -> dict | None:
     nearby can write it, see :func:`_unsure`) or ``not_said`` (connected, and it has not said in
     this connection a state the app knows)."""
     port, running = device.port, device.running_when_ended
+    another = " " + MAY_BE_ANOTHER + " " + LET_GO if device.may_be_another else ""
     if running:
-        advice = (STOP_HERE.format(_stop_lines(running)) if device.connected
-                  else STOP_AWAY.format(_it(running)))
-        if device.may_be_another:
-            advice += " " + MAY_BE_ANOTHER
+        # The stop line is LxveOS's, so only a board known to run LxveOS is told to type it.
+        if not device.connected:
+            advice = " " + STOP_AWAY.format(_it(running))
+        elif resolve_protocol_name(device.firmware) == "lxveos":
+            advice = " " + STOP_HERE.format(_stop_lines(running))
+        else:
+            advice = ""
         return {"port": port, "why": "ended_running", "what": list(running),
-                "words": ENDED_RUNNING.format(port, _names(running), _it(running), advice)}
+                "words": ENDED_RUNNING.format(port, _names(running), _it(running),
+                                              advice + another)}
     if not device.connected:
         if device.armed_when_ended:
-            return {"port": port, "why": "ended_armed", "words": ENDED_ARMED.format(port)}
+            return {"port": port, "why": "ended_armed",
+                    "words": ENDED_ARMED.format(port) + another}
         return None
     doubted = _not_taken(device)
     if doubted is not None:

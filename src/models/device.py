@@ -122,9 +122,9 @@ class Device:
     #: in answer to the app's own stop: the app sees no stop while it is not connected, and a
     #: board that started again says nothing of what it ran. Not written out.
     running_when_ended: tuple[str, ...] = ()
-    #: Whether what running_when_ended holds was kept while the board's port was gone, and the
-    #: board on the port now may be another one: the app could not tell it by its USB identity.
-    #: Read only while running_when_ended holds something. Not written out.
+    #: Whether what running_when_ended or armed_when_ended holds was kept while the board's port
+    #: was gone, and the board on the port now may be another one: the app could not tell it by
+    #: its USB identity. Not written out.
     may_be_another: bool = False
     #: Why the board's last answer in this connection was not taken: "" (it was, or none came),
     #: "printing" (the board printed within the quiet time before it was asked) or "air" (it
@@ -256,6 +256,8 @@ class Device:
         and what it was seen to start, are kept: the app sees no change while it is away."""
         if self.arm_state:
             self.armed_when_ended = self.arm_state == "armed"
+            # That is this board's own word now. Only a run kept from before may be another's.
+            self.may_be_another = self.may_be_another and bool(self.running_when_ended)
         self.running_when_ended += tuple(
             name for name in self.seen_running if name not in self.running_when_ended)
         self.seen_running = ()

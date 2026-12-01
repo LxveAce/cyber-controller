@@ -500,6 +500,62 @@ def test_an_attack_running_when_a_connection_ended_comes_first(connected, advice
                  "not see it stop. It may still be sending. " + advice}
 
 
+ANOTHER = "The port went away in between, so the board on it now may be another one."
+LET_GO = ("This warning goes when the app is started again, or when you remove it in the "
+          "app.")
+RAN = ("COM23 was running the evil portal when its connection ended, and the app did not see it "
+       "stop. It may still be sending.")
+
+
+def test_a_board_that_ended_armed_and_may_be_another_says_so():
+    dev = _board(armed_when_ended=True, may_be_another=True)
+    assert arm_gate.not_known(dev)["words"] == (
+        "COM23 said it was armed when its connection ended. The app cannot see it now. "
+        f"{ANOTHER} {LET_GO}")
+
+
+@pytest.mark.parametrize("firmware, connected, advice", [
+    ("lxveos", True, " Type evilportal stop in its terminal."),
+    ("marauder", True, ""),
+    ("", True, ""),
+    ("marauder", False, " Stop it at the board, or connect it again.")])
+def test_what_ran_on_a_board_that_may_be_another_says_so_and_how_it_goes(firmware, connected,
+                                                                        advice):
+    dev = Device(port="COM23", firmware=firmware, connected=connected, may_be_another=True,
+                 running_when_ended=("the evil portal",))
+    assert arm_gate.not_known(dev)["words"] == f"{RAN}{advice} {ANOTHER} {LET_GO}"
+
+
+@pytest.mark.parametrize("firmware", ["marauder", ""])
+def test_a_board_not_known_to_run_lxveos_is_never_told_to_type_its_stop(firmware):
+    dev = Device(port="COM23", firmware=firmware, connected=True,
+                 running_when_ended=("the evil portal",))
+    assert arm_gate.not_known(dev)["words"] == RAN
+
+
+def test_what_a_board_said_when_its_own_connection_ended_is_its_own():
+    dev = _board("armed", 1.0, connected=True, armed_when_ended=True, may_be_another=True)
+    dev.connected = False
+    dev.connection_ended()
+    assert arm_gate.not_known(dev)["words"] == (
+        "COM23 said it was armed when its connection ended. The app cannot see it now.")
+
+
+def test_a_board_that_said_nothing_in_its_connection_keeps_that_it_may_be_another():
+    dev = _board(connected=True, armed_when_ended=True, may_be_another=True)
+    dev.connected = False
+    dev.connection_ended()
+    assert arm_gate.not_known(dev)["words"].endswith(f"{ANOTHER} {LET_GO}")
+
+
+def test_a_kept_run_keeps_that_the_board_may_be_another_when_its_own_connection_ends():
+    dev = _board("armed", 1.0, connected=True, may_be_another=True,
+                 running_when_ended=("the evil portal",))
+    dev.connected = False
+    dev.connection_ended()
+    assert arm_gate.not_known(dev)["words"].endswith(f"{ANOTHER} {LET_GO}")
+
+
 def test_the_words_for_what_still_runs_name_each_line_that_stops_it_once():
     dev = _board("armed", 1.0, connected=True,
                  running_when_ended=("the BLE keyboard", "the evil portal",
