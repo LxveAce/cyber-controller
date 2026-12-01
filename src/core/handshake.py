@@ -112,16 +112,17 @@ def probe_commands_for(device) -> list[str]:
 
 
 #: Said when an answer has a line of a firmware with no command line, and the app kept the
-#: firmware with a command line the board was known to run (``KEPT``).
+#: firmware with a command line the board was known to run (``KEPT``), or took one whose own
+#: lines are in the answer (``TOOK``).
 NAMES_NO_COMMAND_LINE = (
     "{port} printed a line that names {firmware}, which has no command line. A device nearby "
     "can send a name that looks like such a line. The app {did}.")
 KEPT = "kept {firmware}"
+TOOK = "took {firmware}, whose own lines are in the answer"
 #: Said when an answer has lines of two firmwares with a command line.
 NAMES_TWO = (
     "{port} printed lines that name both {taken} and {other}. A device nearby can send a name "
-    "that looks like a firmware's own line. The app took {taken}, which most of the lines name. "
-    "If that is wrong, choose the firmware by hand.")
+    "that looks like a firmware's own line. The app took {taken}, which most of the lines name.")
 
 
 def _said(lines, sent) -> "list[str]":
@@ -218,7 +219,8 @@ def _doubt(named: "dict[str, int]", firmware: str, *, had: str, port: str) -> "t
     """Pure. Why an answer whose lines *named* these firmwares, and that proved *firmware* on a
     board that had *had*, is doubtful, and the sentence for a person: ``("", "")`` when it is
     not. A board that keeps what it had, proven or not, was known to run a firmware with a
-    command line: lines of a firmware with none did not rename it, and that is said."""
+    command line: lines of a firmware with none did not rename it, and that is said. So is such
+    a line beside the lines of a firmware with a command line that the app took."""
     from src.protocols import PROTOCOL_DISPLAY_NAMES
 
     def shown(of) -> str:
@@ -227,15 +229,18 @@ def _doubt(named: "dict[str, int]", firmware: str, *, had: str, port: str) -> "t
         return PROTOCOL_DISPLAY_NAMES.get(most, most)
 
     if firmware in ("", had):
-        no_cli = [name for name in named if not _has_a_command_line(name)]
-        if no_cli:
-            return "no-cli", NAMES_NO_COMMAND_LINE.format(
-                port=port, firmware=shown(no_cli),
-                did=KEPT.format(firmware=PROTOCOL_DISPLAY_NAMES.get(had, had)))
-        return "", ""
-    others = [name for name in named if name != firmware and _has_a_command_line(name)]
-    if others:
-        return "two", NAMES_TWO.format(port=port, taken=shown([firmware]), other=shown(others))
+        did = KEPT.format(firmware=PROTOCOL_DISPLAY_NAMES.get(had, had))
+    else:
+        others = [name for name in named if name != firmware and _has_a_command_line(name)]
+        if others:
+            return "two", NAMES_TWO.format(port=port, taken=shown([firmware]),
+                                           other=shown(others))
+        if not _has_a_command_line(firmware):
+            return "", ""
+        did = TOOK.format(firmware=shown([firmware]))
+    no_cli = [name for name in named if not _has_a_command_line(name)]
+    if no_cli:
+        return "no-cli", NAMES_NO_COMMAND_LINE.format(port=port, firmware=shown(no_cli), did=did)
     return "", ""
 
 

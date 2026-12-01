@@ -103,7 +103,7 @@ def test_the_board_s_own_line_names_it_whatever_such_lines_outnumber_it(line, fi
     device = Device(port=PORT)
     result, _ = asked(device, line, line, line, "scanall")
     assert (result.identified, result.firmware, result.banner) == (True, "marauder", "scanall")
-    assert (result.not_sure, result.note) == ("", "")
+    assert (result.not_sure, result.note) == ("no-cli", took(display, "ESP32 Marauder"))
     assert (device.firmware, device.fw_banner, device.driver_type) == (
         "marauder", "scanall", "text-cli")
 
@@ -112,12 +112,28 @@ def test_the_board_s_own_line_names_it_whatever_such_lines_outnumber_it(line, fi
 def test_marauder_s_whole_answer_names_it_with_such_lines_in_it(line, firmware, display):
     device = Device(port=PORT)
     result, _ = asked(device, line, *HELP, line)
-    assert (result.firmware, result.not_sure) == ("marauder", "")
+    assert (result.firmware, result.not_sure) == ("marauder", "no-cli")
+    assert result.note == took(display, "ESP32 Marauder")
+
+
+def such_a_line(display: str) -> str:
+    return (f"{PORT} printed a line that names {display}, which has no command line. A device "
+            "nearby can send a name that looks like such a line. ")
 
 
 def kept(display: str, known: str) -> str:
-    return (f"{PORT} printed a line that names {display}, which has no command line. A device "
-            f"nearby can send a name that looks like such a line. The app kept {known}.")
+    return such_a_line(display) + f"The app kept {known}."
+
+
+def took(display: str, taken: str) -> str:
+    return such_a_line(display) + f"The app took {taken}, whose own lines are in the answer."
+
+
+def test_the_words_name_the_firmware_of_most_lines_and_promise_no_hand():
+    result, _ = asked(Device(port=PORT), row("ToRadio"), row("[DIV]"), row("[DIV]"), "AT+")
+    assert (result.firmware, result.not_sure) == ("bw16", "no-cli")
+    assert result.note == took("ESP32-DIV", "BW16 (RTL8720DN)")
+    assert "by hand" not in result.note
 
 
 @pytest.mark.parametrize("line, firmware, display", NAMED, ids=IDS)
