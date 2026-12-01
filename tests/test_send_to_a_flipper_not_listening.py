@@ -2,8 +2,8 @@
 
 A Flipper reads its command line only while the port's DTR line is high, and the app raises it
 only on a person's word or the Flipper's own answer to identify. A line typed while it is low is
-written as before, and the answer says that the Flipper will not have heard it and what opens
-its command line. The routes go through the real app over the stand-in ports of the send gate.
+written as before, and the answer says that the command line was not open, what that means
+for each firmware, and what opens it. The routes go through the real app over the stand-in ports of the send gate.
 """
 from __future__ import annotations
 
@@ -11,17 +11,20 @@ import pytest
 
 pytest.importorskip("flask")
 
-from src.core.device_manager import FLIPPER_NOT_LISTENING  # noqa: E402
+from src.core.device_manager import FLIPPER_LINE_LOW  # noqa: E402
 from tests.test_web_send_gate import _creds, rig, settings, socket_handlers  # noqa: E402,F401
 
-NOT_HEARD = FLIPPER_NOT_LISTENING.format(port="COM8")
+LINE_LOW = FLIPPER_LINE_LOW.format(port="COM8")
 
 
 def words():
     return (
-        "The Flipper's command line is not open on COM8 on this connection, because its DTR "
-        "line is low, so the Flipper will not have heard this. Press Identify while the Flipper "
-        "is idle, or mark the board as a Flipper Zero, to open it, and send it again.")
+        "The Flipper's command line was not open on COM8 when this was sent, because the "
+        "port's DTR line is low. A Flipper on firmware 1.3 or later has not run it, and whether "
+        "it runs it once the command line opens is not known. A Flipper on older firmware may "
+        "have run it without answering. Press Identify while the Flipper is idle, or mark the "
+        "board as a Flipper Zero, to open the command line. Before you send this again, check on "
+        "the Flipper whether it already ran.")
 
 
 def a_flipper(rig, *, marked: bool):  # noqa: F811
@@ -37,10 +40,10 @@ def a_flipper(rig, *, marked: bool):  # noqa: F811
 
 
 def test_the_words_say_what_is_wrong_and_what_opens_it():
-    assert NOT_HEARD == words()
+    assert LINE_LOW == words()
 
 
-def test_a_typed_line_to_a_flipper_whose_line_is_low_goes_and_says_it_was_not_heard(
+def test_a_typed_line_to_a_flipper_whose_line_is_low_goes_and_says_the_line_was_low(
         rig):  # noqa: F811
     flipper = a_flipper(rig, marked=False)
 
@@ -48,7 +51,7 @@ def test_a_typed_line_to_a_flipper_whose_line_is_low_goes_and_says_it_was_not_he
 
     assert response.status_code == 200
     assert response.get_json() == {"status": "sent", "port": "COM8", "command": "subghz rx",
-                                   "note": NOT_HEARD}
+                                   "note": LINE_LOW}
     assert flipper.wire == ["subghz rx\r"]
     assert [details["command"] for action, details in rig.audit.records
             if action == "serial_command"] == ["subghz rx"]
@@ -72,7 +75,7 @@ def test_a_line_from_the_terminal_shows_the_words_after_it(
                          {"port": "COM8", "command": "subghz rx"}, monkeypatch)
 
     assert [data for event, data in emitted if event == "serial_output"] == [
-        {"port": "COM8", "line": "> subghz rx"}, {"port": "COM8", "line": f"[{NOT_HEARD}]"}]
+        {"port": "COM8", "line": "> subghz rx"}, {"port": "COM8", "line": f"[{LINE_LOW}]"}]
     assert flipper.wire == ["subghz rx\r"]
 
 
@@ -96,5 +99,5 @@ def test_one_line_to_several_boards_says_it_of_the_flipper_alone(rig):  # noqa: 
 
     assert response.status_code == 200
     assert response.get_json()["results"] == [
-        {"port": "COM7", "status": "sent"}, {"port": "COM8", "status": "sent", "note": NOT_HEARD}]
+        {"port": "COM7", "status": "sent"}, {"port": "COM8", "status": "sent", "note": LINE_LOW}]
     assert (marauder_wire.wire, flipper.wire) == (["help\n"], ["help\r"])
