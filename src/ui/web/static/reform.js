@@ -568,10 +568,12 @@
     }
   })();
 
-  // ── live hydration ────────────────────────────────────────────────
+  // Escape values only when building markup for innerHTML.
+  // textContent already treats input as literal text and would
+  // show the escape sequences to the reader.
   function esc(s) {
-    return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
   }
   function ageOf(iso) {
