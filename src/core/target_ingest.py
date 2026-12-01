@@ -813,8 +813,10 @@ class TargetIngestor:
                 self._captures.attach_file(recent_key, pcap_path=path)
                 self._recent_capture.pop(port, None)
                 return None
-            # No preceding capture on the port: a bare pcap with no announced BSSID. Log it so
-            # the file is tracked/crackable (it collapses under the empty key — accepted edge case).
+            # Keep a standalone file under the empty BSSID key. Without a path there is no
+            # evidence of a capture.
+            if not path:
+                return None
             return CaptureRecord(bssid="", capture_type="eapol", pcap_path=path,
                                  device_source=port, raw=raw)
 
