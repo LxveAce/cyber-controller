@@ -14,10 +14,9 @@ from src.models.device import Device
 from tests.test_relayed_firmware import ws  # noqa: F401
 from tests.test_the_words_for_a_node_promise_only_what_the_app_does import SAID_ARMED, SAID_NOTHING
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
+from tests.test_what_a_relay_s_far_board_raises import NOT_READ
 
 NOT_SAID = "COM9 has not said whether it is armed since it was connected. Ask it."
-NOT_READ = ("COM9 is an LxveNode. The app does not know what the board behind it runs, so it "
-            "cannot say whether that board is armed. Say what it runs.")
 
 
 def node(behind: str = "", **said) -> Device:

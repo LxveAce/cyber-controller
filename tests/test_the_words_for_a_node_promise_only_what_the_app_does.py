@@ -15,7 +15,7 @@ from src.core.device_manager import Origin
 from src.models.device import Device
 from tests.test_relayed_firmware import ws  # noqa: F401
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
-from tests.test_what_a_relay_s_far_board_raises import ARMED, PORTAL, STOPPED
+from tests.test_what_a_relay_s_far_board_raises import ARMED, NOT_READ, PORTAL, STOPPED
 
 ATTACK = 'badble "STRING hi"'
 NOT_TAKEN = ("The app does not take the word of a board behind an LxveNode that it is safe or "
@@ -92,3 +92,12 @@ def test_a_far_lxveos_word_lower_than_armed_is_never_sure_through_a_node():
     unsure = arm_gate.UNSURE.format(arm_gate.LAST_SAID["safe"], arm_gate.WHEN_CONFIRMED)
     assert arm_gate.before_attack(direct, ATTACK, 0.0) == unsure
     assert arm_gate.before_attack(node(arm_state="safe"), ATTACK, 0.0) == unsure
+
+
+def test_a_node_with_nothing_named_says_what_a_person_can_truly_do(ws):  # noqa: F811
+    device, _conn = ws.node()
+    for name in ("generic", "nosuch"):
+        with pytest.raises(ValueError):
+            ws.hub.set_relayed_firmware("COM9", name)
+    assert arm_gate.not_known(device) == {"port": "COM9", "why": "not_read", "words": NOT_READ}
+    assert arm_gate.view(device, 0.0)["words"] == NOT_READ

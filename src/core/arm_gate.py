@@ -84,7 +84,9 @@ TO_BE_SURE = "Disarm it at the board, or unplug it, to be sure."
 NOT_SAID_YET = "{} has not said whether it is armed since it was connected. Ask it."
 SAID_UNKNOWN = "{} said a state this app does not know. Ask it."
 NOT_READ = ("{} is an LxveNode. The app does not know what the board behind it runs, so it "
-            "cannot say whether that board is armed. Say what it runs.")
+            "cannot say whether that board is armed. Name that board's firmware if it is one the "
+            "app knows. If it is not, or no board is behind the node, the app cannot say, and "
+            "this stays.")
 # The app takes no word of the board behind an LxveNode that would make it less careful: a
 # relay's lines carry no seal (lxnode_frame.h), so neither asking it nor typing its stop can
 # change what the app shows of it.

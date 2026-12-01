@@ -23,7 +23,9 @@ KARMA = f'karma AP up as "Home" {DASH} captive login at http://192.168.4.1/ (arm
 STOPPED = "evil-portal stopped (0 credential(s) captured)"
 ARMED = "arm state: armed"
 NOT_READ = ("COM9 is an LxveNode. The app does not know what the board behind it runs, so it "
-            "cannot say whether that board is armed. Say what it runs.")
+            "cannot say whether that board is armed. Name that board's firmware if it is one the "
+            "app knows. If it is not, or no board is behind the node, the app cannot say, and "
+            "this stays.")
 
 
 def framed(line: str, framing: str) -> str:
