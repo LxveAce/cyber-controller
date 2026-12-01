@@ -4,6 +4,7 @@ middle of a write leaves: a last line with no line end, or one that is not JSON.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 from pathlib import Path
@@ -812,3 +813,69 @@ def test_a_last_line_nested_too_deep_goes_at_a_start_as_one_that_is_not_json(pat
 
     assert trail.path == path, "the log went on in memory only"
     assert path.read_bytes() == whole
+
+
+# -- a record of the log's own is appended as every record is ------------------------------------
+
+def with_an_older_file_and_a_torn_end(path) -> AuditTrail:
+    """A log of one older file and a current one, which another process left torn once the log
+    was open."""
+    trail = small(path)
+    for number in range(300):
+        if older(path, 1).exists():
+            break
+        trail.record("flash", {"n": number})
+    trail.record("flash")
+    append(path, CUT)
+    return trail
+
+
+def refused_to_go(monkeypatch, name):
+    """The system does not let the file called *name* be removed or replaced, as while another
+    program has it open."""
+    real_unlink, real_replace = Path.unlink, audit_trail.os.replace
+
+    def unlink(self, missing_ok=False):
+        if self.name == name:
+            raise PermissionError(errno.EACCES, "The file is open in another program", str(self))
+        return real_unlink(self, missing_ok=missing_ok)
+
+    def replace(source, target):
+        if Path(target).name == name:
+            raise PermissionError(errno.EACCES, "Access is denied", str(target))
+        return real_replace(source, target)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(audit_trail.os, "replace", replace)
+
+
+@pytest.mark.parametrize("lock", ["taken", "not taken"])
+def test_the_record_of_a_clear_stopped_part_way_is_not_joined_to_a_torn_line(
+        path, monkeypatch, lock):
+    trail = with_an_older_file_and_a_torn_end(path)
+    refused_to_go(monkeypatch, older(path, 1).name)
+    if lock == "not taken":
+        monkeypatch.setattr(audit_trail, "advisory_lock", not_taken)
+
+    with pytest.raises(PermissionError):
+        trail.clear()
+
+    assert trail.entries[-1].action == audit_trail.CLEARED_IN_PART
+    data = path.read_bytes()
+    assert json.loads(data.splitlines()[-1])["action"] == audit_trail.CLEARED_IN_PART
+    if lock == "taken":
+        assert CUT not in data and trail.verify_integrity() == (True, -1)
+    else:
+        assert CUT + b"\n" in data, "the torn line was rewritten without the lock"
+
+
+def test_a_clear_stopped_at_a_held_current_file_with_a_torn_end_joins_nothing_to_it(
+        path, monkeypatch):
+    trail = with_an_older_file_and_a_torn_end(path)
+    before = path.read_bytes()
+    refused_to_go(monkeypatch, path.name)
+
+    with pytest.raises(audit_trail.NotRecorded):
+        trail.clear()
+
+    assert path.read_bytes() == before
