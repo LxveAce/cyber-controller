@@ -208,6 +208,104 @@ def test_the_line_s_file_is_gone_when_a_start_is_refused_and_when_the_crack_ends
     assert list(made_in.iterdir()) == []
 
 
+@pytest.fixture
+def made_in(monkeypatch, tmp_path):
+    """A temp folder of the test's own, for the crack's line file."""
+    import tempfile
+
+    folder = tmp_path / "temp"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
+def _a_crack_that_finds_nothing(monkeypatch):
+    from src.core import crack_pipeline
+
+    monkeypatch.setattr(crack_pipeline, "run_native", lambda *_args, **_kwargs: (
+        crack_pipeline.CrackResult(cracked=False, detail="key not in wordlist")))
+
+
+def test_the_line_s_file_is_gone_and_nothing_starts_when_it_cannot_be_written(
+        wordlist, monkeypatch, made_in):
+    from src.core import crack_pipeline
+
+    _a_crack_that_finds_nothing(monkeypatch)
+    write = crack_pipeline.write_hc22000
+
+    def disk_full(_line, _path):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(crack_pipeline, "write_hc22000", disk_full)
+    store = _ingested(CaptureStore(), "inline")
+    client, socketio = _client(store)
+    started: list = []
+    socketio.start_background_task = lambda work, *args: started.append(work)
+
+    failed = _crack(client, store, wordlist, "native")
+    left = list(made_in.iterdir())
+    monkeypatch.setattr(crack_pipeline, "write_hc22000", write)
+    again = _crack(client, store, wordlist, "native")
+
+    assert (failed.status_code, failed.get_json()) == (500, {"error": (
+        "The capture's line could not be written to a file for the crack, so no crack was "
+        "started.")})
+    assert left == []
+    assert (again.status_code, len(started)) == (202, 1)
+
+
+def test_the_line_s_file_is_gone_and_the_next_crack_starts_when_the_first_could_not_start(
+        wordlist, monkeypatch, made_in):
+    _a_crack_that_finds_nothing(monkeypatch)
+    store = _ingested(CaptureStore(), "inline")
+    client, socketio = _client(store)
+    socketio.emit = lambda *_args, **_kwargs: None
+
+    def no_thread(*_args):
+        raise RuntimeError("can't start new thread")
+
+    socketio.start_background_task = no_thread
+    failed = _crack(client, store, wordlist, "native")
+    left = list(made_in.iterdir())
+    started: list = []
+    socketio.start_background_task = lambda work, *args: started.append((work, args))
+    again = _crack(client, store, wordlist, "native")
+
+    assert (failed.status_code, left) == (500, [])
+    assert (again.status_code, len(started)) == (202, 1)
+
+
+def test_a_line_s_file_that_cannot_be_removed_is_said_in_the_log_and_hides_nothing(
+        wordlist, monkeypatch, made_in, caplog):
+    _a_crack_that_finds_nothing(monkeypatch)
+    store = _ingested(CaptureStore(), "inline")
+    client, socketio = _client(store)
+    said: list = []
+    socketio.emit = lambda event, data, *_args, **_kwargs: said.append((event, data))
+    started: list = []
+    socketio.start_background_task = lambda work, *args: started.append((work, args))
+    remove = os.remove
+
+    def held(path, *args, **kwargs):
+        if os.path.dirname(path) == str(made_in):
+            raise PermissionError(13, "The process cannot access the file")
+        return remove(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "remove", held)
+    first = _crack(client, store, wordlist, "native")
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="src.ui.web.app"):
+        for work, args in started:
+            work(*args)
+    again = _crack(client, store, wordlist, "native")
+
+    assert (first.status_code, again.status_code) == (202, 202)
+    assert ("crack_done", {"cracked": False, "key": store.all()[0].key,
+                           "detail": "key not in wordlist"}) in said
+    assert [r.getMessage() for r in caplog.records if r.name == "src.ui.web.app"] == [
+        "The crack's line file could not be removed: The process cannot access the file"]
+
+
 REFUSED = ("this capture has no local .pcap and no crackable inline PMKID — "
            "retrieve its capture file first")
 ENGINES = ("native", "aircrack", "hashcat")

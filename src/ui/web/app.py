@@ -58,7 +58,7 @@ from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
-from src.core.lifecycle import CallbackScope, ScopeClosedError
+from src.core.lifecycle import CallbackScope, ScopeClosedError, dispatch_owned
 from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, MacroNotFound
 from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
@@ -1923,17 +1923,26 @@ def create_app(
                             "PMKID — retrieve its capture file first"}), 400
         fd, hash_file = tempfile.mkstemp(prefix="cc-crack-", suffix=crack_pipeline.HASHFILE_EXT)
         os.close(fd)
-        crack_pipeline.write_hc22000(hashline, hash_file)
+
+        def _remove_hash_file() -> None:
+            try:
+                os.remove(hash_file)
+            except OSError as exc:
+                log.warning("The crack's line file could not be removed: %s", exc.strerror)
+
+        try:
+            crack_pipeline.write_hc22000(hashline, hash_file)
+        except OSError:
+            _remove_hash_file()
+            return jsonify({"error": "The capture's line could not be written to a file for the "
+                                     "crack, so no crack was started."}), 500
 
         with _start_lock, _crack_lock:
             # The capture is looked up again under the lock a delete takes: one deleted since
             # the lookup above is not cracked.
             held = capture_store.get(key) is rec
             if _closing.is_set() or _crack_run["busy"] or not held:
-                try:
-                    os.remove(hash_file)
-                except OSError:
-                    pass
+                _remove_hash_file()
                 if _closing.is_set():
                     return _closing_answer()
                 if not held:
@@ -1993,18 +2002,21 @@ def create_app(
             except Exception as exc:  # noqa: BLE001 — surface honestly to the log, never fake a result
                 _emit(f"[error] {exc}")
                 socketio.emit("crack_done", {"cracked": False, "key": key, "detail": str(exc)})
-            finally:
-                try:
-                    os.remove(hash_file)
-                except OSError:
-                    pass
-                with _crack_lock:
-                    _crack_run["busy"] = False
-                    _crack_run["proc"] = None
-                    _crack_run["key"] = ""
-                    _crack_run["wordlist"] = ""
 
-        work.dispatch(socketio.start_background_task, _worker, "crack")
+        release_work = work.reserve("crack")
+
+        def _end_crack() -> None:
+            # Once when the worker ends, or when it could not be started: either way the next
+            # crack can start and the line's file is gone.
+            _remove_hash_file()
+            with _crack_lock:
+                _crack_run["busy"] = False
+                _crack_run["proc"] = None
+                _crack_run["key"] = ""
+                _crack_run["wordlist"] = ""
+            release_work()
+
+        dispatch_owned(socketio.start_background_task, _worker, _end_crack)
         return jsonify({"started": True}), 202
 
     @app.route("/api/crack/stop", methods=["POST"])

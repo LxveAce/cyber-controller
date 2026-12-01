@@ -919,8 +919,9 @@ def a_crack_that_cannot_be_stopped(monkeypatch):
 
 def let_go_of(monkeypatch, label):
     """The event set once the app's tracker of running work has let go of the work *label*. It
-    does so when the work's thread has run to its end, after the work's own ``finally``. A
-    crack forgets its tool there, and a close before that would find the tool and fail on it."""
+    does so when the work's thread has run to its end, as the last step of the work's own end
+    (``_end_crack``). A crack forgets its tool there, and a close before that would find the tool
+    and fail on it."""
     gone, reserve = threading.Event(), WorkTracker.reserve
 
     def reserve_and_watch(tracker, name=server_lifecycle._UNNAMED_WORK, *, must_finish=False):
