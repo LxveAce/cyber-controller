@@ -16,6 +16,7 @@ import pytest
 
 pytest.importorskip("flask")
 
+from src.core.broadcast import BroadcastVerb
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.deadman_auth import LIFTED_UNTYPED, UNLOCKED, GateWatch
 from src.core.device_manager import Origin, PortGated, SendRefused, Stop
@@ -31,7 +32,14 @@ from tests.test_web_arm import (  # noqa: F401
     waits,
     ws,
 )
-from tests.test_web_send_gate import FakeSerial, _macros, _steps, rig, settings  # noqa: F401
+from tests.test_web_send_gate import (  # noqa: F401
+    FakeSerial,
+    _macros,
+    _steps,
+    rig,
+    settings,
+    socket_handlers,
+)
 
 # Marauder's row for a beacon it has not seen, with its two bytes of beacon interval, as the
 # reader cuts it at the line end of Serial.println() (WiFiScan.cpp:7582-7678, v1.20.0).
@@ -397,3 +405,74 @@ def test_a_name_that_says_unlocked_does_not_make_the_app_refuse_its_own_writes(r
     rig.dm.send_text("COM7", "stopscan", origin=Origin.STEP)
 
     assert conn.wire == ["scanap\n", "stopscan\n"]
+
+
+# -- only a person's own line to that board lets its steps go on --------------------------------
+
+def lifted_in_the_workspace(ws):  # noqa: F811
+    """COM7, a Marauder, and COM8 beside it. COM7 prints the prompt, then a row."""
+    board = ws.board("COM7", "marauder")
+    ws.board("COM8", "marauder")
+    ws.start()
+    board.emit(PROMPT)
+    board.emit(ROW)
+    identified(ws.dm, "COM7")
+    return board
+
+
+def stop_all(ws):  # noqa: F811
+    return ws.post("/api/broadcast/intent", {"verb": "stop_all"})
+
+
+def one_command(ws):  # noqa: F811
+    return ws.post("/api/broadcast", {"command": "stopscan", "ports": ["COM7", "COM8"]})
+
+
+def an_intent(ws):  # noqa: F811
+    return ws.post("/api/broadcast/intent", {
+        "verb": "find_aps", "signature": ws.hub.broadcast.plan(BroadcastVerb.FIND_APS).signature})
+
+
+@pytest.mark.parametrize("among_others", [stop_all, one_command, an_intent],
+                         ids=["STOP ALL", "a broadcast", "an intent"])
+def test_a_line_that_reached_the_board_among_others_does_not_let_its_steps_go(
+        ws, among_others):  # noqa: F811
+    board = lifted_in_the_workspace(ws)
+
+    assert among_others(ws).status_code == 200
+    went = list(board.wire)
+
+    with pytest.raises(SendRefused) as refused:
+        ws.dm.send_text("COM7", "scanap", origin=Origin.STEP)
+    assert went and board.wire == went
+    assert str(refused.value) == STEPS_WAIT
+
+
+def test_a_line_the_person_typed_to_that_board_lets_its_steps_go(ws):  # noqa: F811
+    board = lifted_in_the_workspace(ws)
+
+    assert ws.post("/api/command", {"port": "COM7", "command": "stopscan"}).status_code == 200
+    ws.dm.send_text("COM7", "scanap", origin=Origin.STEP)
+
+    assert board.wire == ["stopscan\n", "scanap\n"]
+
+
+def test_a_line_typed_in_the_terminal_lets_its_steps_go(
+        ws, socket_handlers, monkeypatch):  # noqa: F811
+    board = lifted_in_the_workspace(ws)
+
+    ws.socket(socket_handlers["send_command"], {"port": "COM7", "command": "stopscan"},
+              monkeypatch)
+    ws.dm.send_text("COM7", "scanap", origin=Origin.STEP)
+
+    assert board.wire == ["stopscan\n", "scanap\n"]
+
+
+def test_a_person_s_line_to_a_link_with_no_port_of_its_own_goes(rig):  # noqa: F811
+    link = FakeSerial("LINK1")
+    rig.dm.attach_connection(Device(port="LINK1", firmware="marauder"), link)
+    link.connect()
+
+    rig.dm.send_text("LINK1", "scanap", origin=Origin.PERSON)
+
+    assert link.wire == ["scanap\n"]

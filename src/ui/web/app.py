@@ -3076,7 +3076,7 @@ def create_app(
         """Gate and send one command. Returns the HTTP status and body for the caller to relay.
         A sent command's body has a ``note`` when the board's command line was not open for
         it: a Flipper whose DTR line is low. A survey's line is sent as a step of the run a
-        person started (*origin*)."""
+        person started, and a broadcast's as a line to several boards (*origin*)."""
         if device_manager.gate(port) is not None:
             return _gated(port)
         danger = safety.command_danger(command, _firmware_of(port))
@@ -3286,7 +3286,7 @@ def create_app(
                 results.append({"port": port, "error": "no active connection"})
                 continue
             # The batch was gated above on its worst danger, so each board's send is confirmed.
-            status, body = _send(port, command, True)
+            status, body = _send(port, command, True, origin=Origin.BROADCAST)
             if status == 200:
                 _audit_command("serial_broadcast", command, user=session.get("user"),
                                port=port, offensive=offensive)

@@ -94,6 +94,9 @@ class Origin(Enum):
     #: person's own line goes, but for a board whose gate lifted with nothing typed, until a
     #: person sends it a line themselves.
     STEP = "step"
+    #: A person's line to several boards at once: a broadcast, an intent, STOP ALL. It goes
+    #: where a person's own line goes, but it is no line they sent that one board (see STEP).
+    BROADCAST = "broadcast"
     #: The app's own initiative: a routing rule that fires, a timer, a device event.
     AUTOMATIC = "automatic"
     #: The probe straight after a connect, for a person who turned that setting on.
@@ -1034,15 +1037,15 @@ class DeviceManager:
         :meth:`_on_connect` gave for *origin*. Nothing goes to a gate, a *stop* neither: a line
         typed there counts as a wrong password. A stop held back at a gate in doubt keeps that
         doubt (``Stop.held``). On a connection whose gate was last lifted with nothing typed,
-        only a person's line and a stop go, and a step once a person has sent a line there
-        since."""
+        only a person's line, to that board or to several, and a stop go, and a step once a
+        person has sent a line to that board since."""
         if state is PortState.GATED:
             doubt = wire.watch.doubt
             if stop is not None:
                 stop.held = doubt
             raise PortGated(port, erase_asked=wire.watch.erase_asked, doubt=doubt)
-        if (wire is not None and wire.watch.lifted_untyped and origin is not Origin.PERSON
-                and stop is None):
+        if (wire is not None and wire.watch.lifted_untyped
+                and origin not in (Origin.PERSON, Origin.BROADCAST) and stop is None):
             if origin is not Origin.STEP:
                 raise SendRefused(NOTHING_ON_ITS_OWN.format(port=port))
             if wire.person_at != wire.watch.gatings:
@@ -1053,7 +1056,8 @@ class DeviceManager:
                 return
             raise SendRefused(
                 f"{port} was not identified on connect: that is turned off in Settings, Safety.")
-        if origin in (Origin.PERSON, Origin.STEP) or state is PortState.IDENTIFIED:
+        if origin in (Origin.PERSON, Origin.STEP, Origin.BROADCAST) or (
+                state is PortState.IDENTIFIED):
             return
         raise NotIdentified(port)
 

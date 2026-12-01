@@ -125,7 +125,7 @@ def _dispatched(engine: Any, plan: BroadcastPlan,
     handed is not known."""
     try:
         results = (engine.dispatch(replace(plan, concrete=boards), confirmed=True,
-                                   origin=Origin.PERSON) if boards else [])
+                                   origin=Origin.BROADCAST) if boards else [])
     except Exception as failure:  # noqa: BLE001 - every board written to gives an account
         log.warning("intent %s failed in the app (%s), boards not known: %d",
                     plan.action.verb.value, type(failure).__name__, len(boards))
