@@ -127,20 +127,74 @@ def test_a_mac_is_kept_as_the_firmware_printed_it():
             assert (ev.event_type, ev.data["mac"]) == ("alpr_found", mac)
 
 
-def test_a_device_name_of_control_bytes_stays_in_its_field():
-    name = "".join(chr(1 + n % 31) for n in range(32))
-    printed = (
-        f'[flockyou] DETECT-BLE method=ble_mfg mac={MAC} name="{name}" rssi=-70 count=1\n'
+def _ble_hit(name: str, mac: str = MAC) -> tuple[str, str]:
+    """What Flock-You prints for a device whose name holds a Xuntong maker id: the human line, then
+    the JSON line with its line end, as ``dualPrintf`` is handed them."""
+    human = f'[flockyou] DETECT-BLE method=ble_mfg mac={mac} name="{name}" rssi=-70 count=1\n'
+    json_line = (
         '{"event":"detection","detection_method":"ble_mfg","detection_tier":2,'
-        f'"protocol":"ble","mac_address":"{MAC}","oui":"{MAC[:8]}",'
+        f'"protocol":"ble","mac_address":"{mac}","oui":"{mac[:8]}",'
         f'"device_name":"{_json_escape(name)}","rssi":-70,"channel":255,"frequency":0,'
         '"ssid":""}\n')
+    return human, json_line
+
+
+# dualPrintf formats into 384 bytes: 383 characters and a NUL.
+FIRMWARE_BUFFER = 384
+
+
+def test_a_device_name_that_fits_the_firmwares_buffer_stays_in_its_field():
+    # A control byte is written as six characters, so 29 of them are the most a line holds.
+    name = "".join(chr(1 + n % 31) for n in range(29))
+    human, json_line = _ble_hit(name)
+    assert len(json_line) < FIRMWARE_BUFFER
     proto = FlockYouProtocol()
 
-    events = [proto.parse_line(line) for line in _as_the_reader_cuts(printed)]
+    events = [proto.parse_line(line) for line in _as_the_reader_cuts(human + json_line)]
     found = [ev for ev in events if ev is not None and ev.event_type == "alpr_found"]
 
     assert [(ev.data["mac"], ev.data["ssid"]) for ev in found] == [(MAC, name)]
+
+
+def test_a_name_with_a_quote_a_backslash_and_a_letter_beyond_ascii_comes_back_as_it_was():
+    name = 'a"b\\c\u00e9\x01d'
+    _human, json_line = _ble_hit(name)
+
+    found = FlockYouProtocol().parse_line(json_line.strip())
+
+    assert (found.event_type, found.data["ssid"]) == ("alpr_found", name)
+
+
+def test_a_device_named_with_32_control_bytes_is_not_listed_and_the_next_one_is():
+    """A 32-byte name of control bytes makes a JSON line longer than the buffer. ``vsnprintf``
+    writes 383 characters and a NUL, and ``Serial.write`` is given the whole length, so the board
+    sends the 383 characters, the NUL and the bytes that lie past the buffer, with no line end. The
+    next print follows on the same line. Nothing is known of the bytes past the buffer: letters
+    stand in for them."""
+    name = "".join(chr(1 + n % 31) for n in range(32))
+    other = "bb:cc:dd:44:55:66"
+    human, json_line = _ble_hit(name)
+    assert len(json_line) > FIRMWARE_BUFFER
+    stray = "x" * (len(json_line) - FIRMWARE_BUFFER)
+    written = json_line[:FIRMWARE_BUFFER - 1] + "\x00" + stray
+    next_human, next_json = _ble_hit("tag", other)
+    lines = _as_the_reader_cuts(human + written + next_human + next_json)
+    proto = FlockYouProtocol()
+
+    events = [proto.parse_line(line) for line in lines]
+
+    joined = next(ev for line, ev in zip(lines, events) if line.startswith('{"event"'))
+    assert joined.event_type == "info"
+    assert joined.data["message"].startswith("DETECT-BLE")
+    found = [ev for ev in events if ev is not None and ev.event_type == "alpr_found"]
+    assert [(ev.data["mac"], ev.data["ssid"]) for ev in found] == [(other, "tag")]
+
+    hub = CrossCommHub(DeviceManager())
+    board = Board()
+    hub.ingestor.attach(board, FlockYouProtocol())
+    for line in lines:
+        board.feed(line)
+    assert [t.mac for t in hub.pool.all()] == [other]
 
 
 def test_the_flock_map_places_one_camera_from_the_same_lines():
