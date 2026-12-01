@@ -340,7 +340,8 @@ def test_a_word_about_the_gate_after_the_wait_is_no_answer(board_time):
     assert _answer(parser, DISARMED) == "unasked"
 
 
-@pytest.mark.parametrize("sent", ["scan", "evilportal stop", "info", "Disarm", "armed", ""])
+@pytest.mark.parametrize("sent", ["scan", "evilportal stop", "info", "Disarm", "armed", "",
+                                  "badble status", "evilportal arm", "nvs get disarm"])
 def test_a_line_that_asks_nothing_of_the_gate_makes_no_answer(sent):
     parser = LxveOSProtocol()
     parser.note_command(sent)

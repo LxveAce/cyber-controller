@@ -1020,6 +1020,21 @@ def test_an_attack_seen_start_and_not_stop_keeps_the_lamp_armed_after_a_disarm(w
         "its terminal.")
 
 
+def test_an_attack_still_running_alone_arms_the_lamp(ws, waits, sure_answers):
+    # On a board taken at its word, nothing else makes the lamp armed or unsure here.
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(KEYBOARD_UP)
+    step(ws, "disarm")
+
+    state = safety(ws)
+
+    assert (state["armed_boards"], state["not_known"], state["sure"]) == ([], [], True)
+    assert state["armed"] is True
+
+
 def test_an_attack_seen_to_stop_leaves_the_lamp(ws, waits, sure_answers):
     board = ws.lxveos()
     ws.start()
@@ -1214,6 +1229,49 @@ def test_a_board_that_ran_nothing_and_said_safe_leaves_nothing_when_its_port_goe
     unplugged(ws)
 
     assert (safety(ws)["sure"], safety(ws)["not_known"]) == (True, [])
+    assert ws.dm.list_gone() == []
+
+
+def test_a_port_back_that_is_not_connected_yet_is_said_to_have_ended_armed(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    unplugged(ws)
+
+    plugged(ws, [], [Device(port="COM7")])
+
+    assert ws.dm.list_gone() == []
+    assert safety(ws)["not_known"] == [not_known("COM7", "ended_armed", ENDED_ARMED)]
+
+
+def test_what_runs_on_a_board_back_after_its_port_kept_only_that_it_was_armed_is_its_own(ws,
+                                                                                        waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    unplugged(ws)
+    board = plugged_in(ws)
+
+    board.emit(PORTAL_UP)
+    lost(ws)
+
+    assert safety(ws)["not_known"] == [not_known("COM7", "ended_running", AWAY,
+                                                 what=["the evil portal"])]
+
+
+def test_a_port_that_went_away_twice_may_still_be_another_board(ws, waits):
+    portal_up_on_a_board_known_by_its_usb(ws)
+    lost(ws)
+    unplugged(ws)
+    other = {**USB, "serial_number": "F4:12:FA:00:99:99"}
+    plugged(ws, [], [Device(port="COM7", **other)])
+    unplugged(ws)
+
+    plugged_in(ws, **other)
+
+    assert safety(ws)["not_known"][0]["words"] == ENDED_RUNNING + HERE + ANOTHER
 
 
 def test_the_same_board_back_on_its_port_is_given_what_ran(ws, waits):

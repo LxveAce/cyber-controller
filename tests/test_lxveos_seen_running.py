@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from src.core import arm_gate
 from src.models.device import Device
+from src.protocols import lxveos
 from src.protocols.lxveos import LxveOSProtocol
 from tests.test_lxveos_arm_prose import (  # noqa: F401
     LATER,
@@ -202,6 +203,15 @@ def test_a_stop_said_after_the_connection_came_back_ends_what_was_running():
     assert dev.running_when_ended == ("the BLE keyboard",)
     _fed(dev, Asked("badble stop"), KEYBOARD_STOPPED)
     assert dev.running_when_ended == ()
+
+
+def test_an_answer_the_portal_holds_is_kept_so_though_it_came_while_printing(monkeypatch):
+    # Asking again when it is quiet would not help: the portal may still print from the air.
+    monkeypatch.setattr(lxveos, "QUIET_S", 1.0)
+    dev = _fed(_ended_running("the evil portal"), Asked("disarm"), DISARMED)
+    assert (dev.arm_state, dev.not_taken) == ("", "air")
+    assert arm_gate.view(dev, now=1.0)["words"] == (
+        "The board has not said whether it is armed. Ask it.")
 
 
 def test_a_stop_the_app_did_not_send_ends_nothing():
