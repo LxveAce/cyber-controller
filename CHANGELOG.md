@@ -170,6 +170,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A picker takes the list of builds GitHub gave in the last ten minutes and sends nothing. A flash asks GitHub first. Each answer is kept on disk, so a new start of the app does not ask again within those ten minutes. Without a token GitHub allows 60 requests an hour, which the pickers alone could use up.
 - When GitHub cannot be asked, because its limit is used up, the network does not answer or its server cannot answer, a flash through esptool writes the copy of the build that was asked for kept on this computer, by the same steps as with the network, and says which release it was and when it was kept. Before, the only offline copy was the vault's, which only the Qt window could set, and the workspace ended in "Flash failed".
 - The firmware vault is folded into the kept downloads. Its folder and what is in it are left as they are, and the folder is no longer made at start. The Settings field is still read, checked and saved. `--check-firmware-updates` checks each firmware a download is kept of.
+- The workspace's rule that a name from a board, the air, a file or the network is shown as text, never as markup, is now held by a test, and so is the rule that an address on the page comes from the app or through a checker. The page's escaping also turns `'` into `&#39;`, and its policy lets a form post only to the app (`form-action 'self'`).
+- The Qt desktop window hands only `http` and `https` links to the system. A link of any other scheme to another host, such as a `file:` or `smb:` link to a share, is refused: the window stays where it is, nothing is opened, and the log says "A link to smb was not opened." without the address.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -393,6 +395,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A crack from the page with the aircrack engine is refused at once, saying that aircrack reads a capture file, and which engines crack from the line: the native engine cracks a PMKID line, and hashcat cracks a PMKID line and an EAPOL line, so an EAPOL line is sent to hashcat alone. It used to start and end with "not a capture file" and the name of a temp file you never chose.
 - On Linux and macOS, the box that says why Cyber Controller did not start, the box that asks whether a wiped copy starts fresh, the unlock prompt and the interface chooser show a name a board or a network sent exactly as written. A name holding HTML could make them draw something else, and a link in a box opened when you clicked it.
 - On Linux, the tray message of the Qt desktop window that says a key was recovered shows the network's name as written. The desktop's notification service could read a name holding HTML as markup and show bold text or a link the app did not write.
+- WiGLE's reply to an upload is shown as the server wrote it. A reply with `&` or `<` was shown as `&amp;` or `&lt;`.
 
 ## [2.0.1] — 2026-09-04
 
