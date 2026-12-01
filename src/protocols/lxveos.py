@@ -110,7 +110,9 @@ HEARS = Hears(
     # whole line of the board's, at a moment its sender chooses. No rule of when a line counts
     # tells that line from the board's answer. That can change only when the firmware's answer
     # carries something the app sent, which no device nearby knows.
-    air_writes=True)
+    air_writes=True,
+    # `reboot` calls esp_restart() (lxveos_cli.c:270-280).
+    restarts=frozenset({("reboot",)}))
 
 # Match the bit order in lxveos_cap_t. IR receive stays at bit 6 and transmit at bit 11 because
 # some boards only receive. A live board reported 0x007 for Wi-Fi, BLE and classic Bluetooth.

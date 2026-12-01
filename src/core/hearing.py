@@ -13,10 +13,17 @@ owns one :class:`Hearing`, so a new connection gets a new record. Nothing here i
 
 from __future__ import annotations
 
+import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+
+# The first lines an ESP32's boot ROM prints as the chip starts, from the line's start: a classic
+# ESP32's `ets Jun  8 2016 00:22:57`, a later chip's `ESP-ROM:esp32s2-rc4-20191025`, and on
+# each `rst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)` (arduino-esp32 2.0.11,
+# libraries/WiFi/examples/WPS/README.md:11-13, FTM/FTM_Initiator/README.md:67-69).
+_BOOT_ROM = re.compile(r"ets [A-Z][a-z]{2} [ \d]\d \d{4} |ESP-ROM:esp32|rst:0x[0-9a-f]+ \(")
 
 
 @dataclass(frozen=True)
@@ -55,6 +62,8 @@ class Hears:
     #: answer, and the app is never sure of a word of it that would make it less careful. Such a
     #: table keeps the looser record of :class:`Hearing`, which nothing it says is made sure by.
     air_writes: bool
+    #: Each command that restarts the board once it is written.
+    restarts: frozenset[tuple[str, ...]] = frozenset()
 
     @property
     def stop_lines(self) -> dict[str, str]:
@@ -63,7 +72,7 @@ class Hears:
                 for name in stop.ends}
 
 
-def _first(table: Mapping[tuple[str, ...], object], words: tuple[str, ...]):
+def _first(table: Collection[tuple[str, ...]], words: tuple[str, ...]):
     """The entry of *table* whose words *words* begin with, the longest of them, or None."""
     return max((key for key in table if words[:len(key)] == key), key=len, default=None)
 
@@ -134,6 +143,9 @@ class Hearing:
         self._stopped: frozenset[str] = frozenset()
         # What is known to run that prints what other devices send, in the order learnt.
         self._running: tuple[str, ...] = ()
+        # What the board itself said it started, on this connection, since the last sign that it
+        # restarted, and was not seen to end since. Only these are named.
+        self._shown: frozenset[str] = frozenset()
 
     def seed(self, running: Iterable[str], stamp: Callable[[], float | None]) -> None:
         """Begin the record of a connection: *running*, what the app knew to run on the board
@@ -174,6 +186,8 @@ class Hearing:
                 if started is not None:
                     # Taken back or not: a start the app may have written counts.
                     self._started(table.starts[started])
+                if _first(table.restarts, words) is not None:
+                    self._shown = frozenset()
                 return
             heard = self._heard()
             if table.air_writes:
@@ -193,7 +207,7 @@ class Hearing:
             ended: tuple[str, ...] = ()
             if ends.by_writing:
                 ended = tuple(name for name in self._running if name in ends.ends)
-                self._running = tuple(name for name in self._running if name not in ended)
+                self._end(ends.ends)
             entry = question if question is not None else stop
             kind = table.questions[question] if question is not None else " ".join(stop)
             asked = _Asked(line, now, entry, kind, ends.by_writing, quiet, self._stopped, newly,
@@ -209,10 +223,15 @@ class Hearing:
                     other.alone = asked.alone = False
             self._asked.append(asked)
 
+    def _end(self, names: frozenset[str]) -> None:
+        self._running = tuple(name for name in self._running if name not in names)
+        self._shown -= names
+
     def forget(self, line: str) -> None:
         """Take back the newest note of *line*: it was not written after all. A question it kept
         from taking an answer still takes none. A note whose answer was already read, or whose
-        wait is over, is gone and is not taken back: what that answer ended stays ended."""
+        wait is over, is gone and is not taken back: what that answer ended stays ended. What a
+        restart's note left unnamed, or a stop's note ended, is not named again."""
         with self._lock:
             self._run_until = None
             for at in range(len(self._asked) - 1, -1, -1):
@@ -228,6 +247,7 @@ class Hearing:
         more careful."""
         with self._lock:
             self._started(name)
+            self._shown |= {name}
 
     def _started(self, name: str) -> None:
         self._stopped -= {name}
@@ -236,12 +256,17 @@ class Hearing:
         if self.table is not None and name in self.table.from_air:
             self._run(name)
 
-    def heard(self) -> None:
-        """A line of the board's was read now. The ingestor says so of every line, before its
-        parser reads it. A parser marks a line it reads by :meth:`doubt`."""
+    def heard(self, line: str) -> None:
+        """A line of the board's, *line*, was read now. The ingestor says so of every line,
+        before its parser reads it. A parser marks a line it reads by :meth:`doubt`. A line
+        that an ESP32's boot ROM prints as the chip starts is a sign that the board restarted,
+        whoever wrote it."""
         now = self._clock()
+        restarted = _BOOT_ROM.match(line) is not None
         with self._lock:
             self._heard_at = now
+            if restarted:
+                self._shown = frozenset()
 
     def doubt(self, kind: str | None, now: float) -> dict | None:
         """A line of the board's was read at *now*, and it answers a question of *kind* (None:
@@ -285,19 +310,29 @@ class Hearing:
                 fields["air"] = list(air)
             elif "printing" not in answer and asked.entry in table.stops:
                 # The board's own answer to the app's stop: what it ends no longer runs.
-                ends = table.stops[asked.entry].ends
-                self._running = tuple(name for name in self._running if name not in ends)
+                self._end(table.stops[asked.entry].ends)
                 self._stopped |= asked.pending
             return fields
 
     def prints_from_air(self) -> tuple[str, ...] | None:
-        """What is known to run on the board that prints what other devices send, by name:
-        empty when nothing such is known to run. None for a record with no table, which knows
-        nothing of it."""
+        """What the board itself said it started, on this connection, since the last sign that
+        it restarted, that prints what other devices send and was not seen to end since, by
+        name. Empty when nothing such is known to run.
+
+        None when that is not known: the record knows of something such that runs, and the
+        board showed none of it start in that time. That is a name seeded from what ran before
+        the connection or taken to run at connect, a start learnt only from the app's own
+        write, which the board may have refused, and whatever was named before a sign of a
+        restart: the app's write of a command the table says restarts the board, or a line of
+        an ESP32's boot ROM. A name from the air can write such a line, and then this says only
+        "not known". None too for a record with no table.
+
+        None of this changes what :meth:`doubt` holds: all of those still doubt every answer."""
         if self.table is None:
             return None
         with self._lock:
-            return self._running
+            named = tuple(name for name in self._running if name in self._shown)
+            return named if named or not self._running else None
 
 
 def doubt_of(data: dict) -> str | None:
