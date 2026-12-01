@@ -91,6 +91,7 @@ def every_hold_let_go(monkeypatch):
         if path not in held:
             hold.release()
     assert held == [], "a hold is still taken"
+    assert not adb_backend._INSTALL_HOLD.locked(), "the hold of an install is still taken"
 
 
 class NoWaiting:
@@ -108,6 +109,9 @@ class NoWaiting:
     def release(self):
         self.hold.release()
 
+    def locked(self):
+        return self.hold.locked()
+
     def __enter__(self):
         self.acquire()
         return self
@@ -120,6 +124,7 @@ class NoWaiting:
 def no_wait_for_a_hold(monkeypatch):
     path_lock = flash_core._path_lock
     monkeypatch.setattr(flash_core, "_path_lock", lambda path: NoWaiting(path_lock(path)))
+    monkeypatch.setattr(adb_backend, "_INSTALL_HOLD", NoWaiting(adb_backend._INSTALL_HOLD))
 
 
 class Orbic:
@@ -661,8 +666,7 @@ class Trickling(AsItArrives):
         return super().read(most)
 
 
-BUSY = (f"An install of RayHunter {TAG} is already fetching or unpacking {ARCHIVE}. Try again "
-        "when it has ended.")
+UNDER_WAY = "[error] An install of RayHunter is already under way. Try again when it has ended."
 
 
 @pytest.mark.parametrize("second", ["the network install", "the older install"])
@@ -688,6 +692,7 @@ def test_a_second_install_while_the_first_fetches_the_archive_ends_at_once(
     try:
         trickling.arriving.wait()
         assert first == {}, "the first install is still fetching"
+        asked = list(orbic.github.asked)
         if second == "the network install":
             ended = adb_backend.install_orbic_network("a password", said.append, runner=orbic.run)
         else:
@@ -697,12 +702,99 @@ def test_a_second_install_while_the_first_fetches_the_archive_ends_at_once(
         fetching.join()
 
     assert ended == 1
-    assert said[-1] == ("[error] could not get the rayhunter installer: "
-                        if second == "the network install" else "[error] download failed: ") + BUSY
-    assert not any(line.startswith(("[download]", "[arriving]")) for line in said)
-    assert orbic.github.asked.count(address_of(ARCHIVE)) == 1
+    assert said == [UNDER_WAY]
+    assert orbic.github.asked == asked, "the second install asked for nothing"
     assert first == {"ended": 0} and len(orbic.ran) == 1
     assert in_the_store() == [ARCHIVE, ARCHIVE + ".meta"]
+
+
+class Installer:
+    """The installer, as the runner of installs: the first start ends only once the test lets it,
+    a later one at once, so that an install that starts a second does not wait for good. Every
+    start is noted."""
+
+    def __init__(self):
+        self.started, self.go = threading.Event(), threading.Event()
+        self.argvs: list = []
+
+    def __call__(self, argv, on_line, timeout=120) -> int:
+        self.argvs.append(list(argv))
+        if len(self.argvs) == 1:
+            self.started.set()
+            self.go.wait()
+        return 0
+
+    def run_adb(self, argv, on_line, timeout=120):
+        return self(argv, on_line, timeout), ""
+
+
+def installs(installer):
+    """The two installs, each as a function of the line-taker and the runner it is given."""
+    return {
+        "the network install": lambda on_line: adb_backend.install_orbic_network(
+            "a password", on_line, runner=installer),
+        "the older install": lambda on_line: adb_backend.install_rayhunter(on_line),
+    }
+
+
+@pytest.mark.parametrize("second", ["the network install", "the older install"])
+@pytest.mark.parametrize("first", ["the network install", "the older install"])
+def test_a_second_install_while_the_installer_of_the_first_runs_ends_at_once_and_runs_none(
+        monkeypatch, tmp_path, first, second):
+    body = an_archive()
+    files = a_release_of(body, archive=body)  # an answer is made new for each install
+    files[address_of(SHA256_FILE)] = sha256_file_of(body)
+    orbic = Orbic(monkeypatch, tmp_path, files)
+    installer = Installer()
+    monkeypatch.setattr(adb_backend, "_run_adb", installer.run_adb)
+    install = installs(installer)
+    ended: dict = {}
+
+    def the_first_install() -> None:
+        try:
+            ended["first"] = install[first](orbic.said.append)
+        finally:
+            installer.started.set()
+
+    running = threading.Thread(target=the_first_install)
+    running.start()
+    said: list = []
+    try:
+        installer.started.wait()
+        assert ended == {}, "the first install is still running its installer"
+        asked = list(orbic.github.asked)
+        ended["second"] = install[second](said.append)
+    finally:
+        installer.go.set()
+        running.join()
+
+    assert ended == {"second": 1, "first": 0}
+    assert said == [UNDER_WAY]
+    assert len(installer.argvs) == 1, "one installer was started"
+    assert orbic.github.asked == asked, "the second install asked for nothing"
+    assert install[second](said.append) == 0, "once the first has ended, one can be started"
+    assert len(installer.argvs) == 2
+
+
+@pytest.mark.parametrize("install", ["the network install", "the older install"])
+def test_an_install_whose_installer_fails_to_start_lets_the_hold_go(
+        monkeypatch, tmp_path, install):
+    body = an_archive()
+    files = a_release_of(body, archive=body)
+    files[address_of(SHA256_FILE)] = sha256_file_of(body)
+    orbic = Orbic(monkeypatch, tmp_path, files)
+    installer = Installer()
+
+    def does_not_start(argv, on_line, timeout=120):
+        raise OSError("the installer could not be started")
+
+    monkeypatch.setattr(adb_backend, "_run_adb", does_not_start)
+    with pytest.raises(OSError):
+        installs(does_not_start)[install](orbic.said.append)
+
+    installer.go.set()
+    monkeypatch.setattr(adb_backend, "_run_adb", installer.run_adb)
+    assert installs(installer)[install](orbic.said.append) == 0
 
 
 def test_the_words_of_an_install_under_way_name_the_archive_as_a_download_does(
