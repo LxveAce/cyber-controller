@@ -203,7 +203,8 @@ def _on_a_node_link_gone_before_its_line_was_read(hub):
     (_on_a_node_link_as_the_app_registers_it, [], 0),
     (_on_that_node_link_once_an_identify_names_it, [], 1),
     (_on_a_node_link_gone_before_its_line_was_read, ["node:7"], 0),
-], ids=["plain-port", "gateways-port", "stand-in", "app-registered-link", "link-named-by-identify", "link-gone"])
+], ids=["plain-port", "gateways-port", "stand-in", "app-registered-link",
+        "link-named-by-identify", "link-gone"])
 def test_what_passes_the_presence_gate_and_what_does_not(on, not_taken, rows):
     """New node links use the generic parser until identification. Until then no reading reaches
     the model, even to be counted as rejected.
