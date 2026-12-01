@@ -275,7 +275,7 @@ def test_app_failure_after_event_wiring_rolls_back_owned_callbacks(monkeypatch):
     def fail():
         raise RuntimeError("synthetic late app failure")
 
-    monkeypatch.setattr("src.core.gps_tracker.get_tracker", fail)
+    monkeypatch.setattr("src.core.gps_tracker.GpsTracker", fail)
     with pytest.raises(RuntimeError, match="synthetic"):
         webapp.create_desktop_server(dm, engine, bus, pool)
     assert dm._on_conn_opened == dm._on_connected == dm._on_disconnected == dm._on_changed == []
