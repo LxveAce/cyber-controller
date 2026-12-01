@@ -167,13 +167,13 @@ def _resolve_client_ip(remote_addr: str | None, forwarded_for: str,
     return peer  # XFF absent or all-trusted-proxy hops -> fall back to the proxy itself
 
 
-def _prints_from_air(port: str) -> "tuple[str, ...] | None":
-    """What the app knows of *port*: the names of what its board showed running that prints what
-    other devices send, an empty tuple when it is known that nothing such runs, None when not known.
-
-    The app knows nothing of any port yet, so a position is never taken as sure.
+def _prints_from_air(hub: Any, port: str) -> "tuple[str, ...] | None":
+    """What the hub's ingestor knows of *port*: the names of what its board showed running that
+    prints what other devices send, an empty tuple when it is known that nothing such runs, None
+    when not known. With no hub nothing is known, so no position is taken as sure.
     """
-    return None
+    ingestor = getattr(hub, "ingestor", None)
+    return None if ingestor is None else ingestor.prints_from_air(port)
 
 
 def create_app(
@@ -2755,7 +2755,7 @@ def create_app(
     # location instead of a typed bbox.
     from src.core.gps_tracker import GpsTracker
 
-    _gps_tracker = GpsTracker(_prints_from_air)
+    _gps_tracker = GpsTracker(lambda port: _prints_from_air(app.config.get("cc_hub"), port))
     _gps_connections: dict[int, tuple[Any, Callable[[str], None]]] = {}
     _gps_connections_lock = threading.Lock()
 
