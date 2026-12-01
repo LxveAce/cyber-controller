@@ -643,17 +643,17 @@ def test_an_answer_to_the_stop_doubted_by_a_start_after_it_ends_nothing():
 
 # -- a table the air cannot write takes no stop that what it stops could answer ----------------
 
-@pytest.mark.parametrize("stops, names", [
-    ({("halt",): Stop(frozenset({BEACON}), by_writing=False)}, BEACON),
+@pytest.mark.parametrize("stops, line, names", [
+    ({("halt",): Stop(frozenset({BEACON}), by_writing=False)}, "halt", BEACON),
     ({("drop", "keys"): Stop(frozenset({KEYS}), by_writing=False),
-      ("halt",): Stop(frozenset({KEYS, BEACON, SNIFF}), by_writing=False)},
-     f"{BEACON}, {SNIFF}")])
-def test_a_table_the_air_cannot_write_with_a_stop_its_thing_could_answer_is_refused(stops,
+      ("halt", "all"): Stop(frozenset({KEYS, BEACON, SNIFF}), by_writing=False)},
+     "halt all", f"{BEACON}, {SNIFF}")])
+def test_a_table_the_air_cannot_write_with_a_stop_its_thing_could_answer_is_refused(stops, line,
                                                                                     names):
     with pytest.raises(ValueError) as refused:
         replace(TABLE, stops=stops, from_air=frozenset({BEACON, SNIFF}))
     assert str(refused.value) == (
-        f"The stop 'halt' ends, by the board's answer, what prints what other devices send "
+        f"The stop '{line}' ends, by the board's answer, what prints what other devices send "
         f"({names}), which could print that answer itself. On a table whose answer the air "
         f"cannot write, such a stop has to end it by being written.")
 
