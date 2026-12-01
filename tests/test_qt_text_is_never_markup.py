@@ -9,8 +9,8 @@ only when it is
 - a literal, or a line built from literals,
 - ``as_text(...)``,
 - a line that starts with the app's own tag and in which every value is ``escaped(...)``,
-- handed to a label made plain in the same file (``plain(...)`` or
-  ``setTextFormat(Qt.PlainText)``),
+- handed to a label made plain (``plain(...)`` or ``setTextFormat(Qt.PlainText)``) earlier in
+  the same class, for ``self.label``, or in the same function, and not assigned again since,
 - or an entry of ``tests/qt_text_known_values.py``, which says why.
 
 No file a launch reaches holds an entry, whatever reason the entry gives: the reasons are a
@@ -161,28 +161,22 @@ def _is_text(node: ast.AST) -> bool:
 
 
 class _Module:
-    """What one module tells of its own widgets: their Qt class, and which labels are plain."""
+    """What one module tells of its own widgets: their Qt class, and which labels are made
+    plain where they are built."""
 
     def __init__(self, tree: ast.Module):
         self.classes = {node.name: _name(base) for node in ast.walk(tree)
                         if isinstance(node, ast.ClassDef)
                         for base in node.bases if _name(base) in QT_CLASSES}
         self.types: dict[str, str] = {}
-        self.plain: set[str] = set()
         self.plain_made: set[int] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and node.args and _called(node, "plain"):
                 self.plain_made.add(id(node.args[0]))
-                self.plain.update(filter(None, [_target(node.args[0])]))
-            if (isinstance(node, ast.Call) and node.args and _called(node, "setTextFormat")
-                    and isinstance(node.func, ast.Attribute)
-                    and _name(node.args[0]) == "PlainText"):
-                self.plain.update(filter(None, [_target(node.func.value)]))
             if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 value = node.value
                 if _called(value, "plain") and value.args:
-                    self.plain.update(filter(None, map(_target, targets)))
                     value = value.args[0]
                 kind = self.made(value)
                 for target in filter(None, map(_target, targets)) if kind else ():
@@ -235,6 +229,7 @@ class _Walk(ast.NodeVisitor):
         self.stack: list[ast.AST] = []
         self.shown: list[Shown] = []
         self.passing: dict[tuple, PassedOn] = {}
+        self.plain: set[tuple[str, str]] = set()
 
     def qualname(self) -> str:
         return ".".join(node.name for node in self.stack) or "<module>"
@@ -248,6 +243,40 @@ class _Walk(ast.NodeVisitor):
 
     def _class(self) -> str | None:
         return next((n.name for n in reversed(self.stack) if isinstance(n, ast.ClassDef)), None)
+
+    def _plain_key(self, node: ast.AST) -> tuple[str, str] | None:
+        """A label's name with the place where it being plain holds: its class for
+        ``self.label``, else the function it is in."""
+        target = _target(node)
+        if target is None:
+            return None
+        return (target.startswith("self.") and self._class()) or self.qualname(), target
+
+    def visit_Assign(self, node) -> None:
+        """A label assigned with ``plain(...)`` is plain from here on, in its place. Assigned
+        anything else, it is not."""
+        self.generic_visit(node)
+        if node.value is None:
+            return
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for key in filter(None, map(self._plain_key, targets)):
+            if _called(node.value, "plain"):
+                self.plain.add(key)
+            else:
+                self.plain.discard(key)
+
+    visit_AnnAssign = visit_Assign
+
+    def _made_plain(self, call: ast.Call) -> None:
+        """``plain(label)`` or ``label.setTextFormat(Qt.PlainText)``: *label* is plain from here."""
+        if _called(call, "plain") and call.args:
+            label = call.args[0]
+        elif (_called(call, "setTextFormat") and isinstance(call.func, ast.Attribute)
+                and call.args and _name(call.args[0]) == "PlainText"):
+            label = call.func.value
+        else:
+            return
+        self.plain.update(filter(None, [self._plain_key(label)]))
 
     def _passed_on_by(self, func: ast.AST):
         """The functions that pass text on which a call of *func* can be. ``self._log`` in a
@@ -282,7 +311,7 @@ class _Walk(ast.NodeVisitor):
                 return [(args[0], name)]
             if name in ("setText", "append") and args:
                 kind = self.module.type_of(receiver)
-                if ((_target(receiver) or "") in self.module.plain
+                if (self._plain_key(receiver) in self.plain
                         or (name == "append" and kind not in RICH_APPEND)
                         or (name == "setText" and kind in PLAIN_SET_TEXT)):
                     return []
@@ -295,6 +324,7 @@ class _Walk(ast.NodeVisitor):
         return list(found.values())
 
     def visit_Call(self, node: ast.Call) -> None:
+        self._made_plain(node)
         function = self.stack[-1] if self.stack else None
         if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
             function = None
@@ -649,6 +679,29 @@ def test_the_guard_finds_a_value_appended_to_a_text_edit():
 ])
 def test_the_guard_lets_text_through(lines):
     assert _found(_in_a_method(*lines)) == []
+
+
+@pytest.mark.parametrize("body", [
+    ("class A:\n    def __init__(self):\n        self._s = plain(QLabel())\n"
+     "class B:\n    def __init__(self):\n        self._s = QLabel()\n"
+     "    def f(self, w):\n        self._s.setText(w.name)\n"),
+    ("class A:\n    def __init__(self):\n        self._s = plain(QLabel())\n"
+     "    def rebuild(self):\n        self._s = QLabel()\n"
+     "    def f(self, w):\n        self._s.setText(w.name)\n"),
+    ("def f():\n    label = plain(QLabel())\n"
+     "def g(w):\n    label.setText(w.name)\n"),
+])
+def test_a_label_is_plain_only_where_it_was_made_plain_and_until_it_is_made_again(body):
+    assert _found(body) == ["setText(w.name)"]
+
+
+def test_a_label_made_plain_stays_plain_in_the_other_methods_of_its_class():
+    body = ("class A:\n    def __init__(self):\n        self._s = plain(QLabel())\n"
+            "        self._t = QLabel()\n        self._t.setTextFormat(Qt.PlainText)\n"
+            "    def f(self, w):\n        self._s.setText(w.name)\n"
+            "        self._t.setText(w.name)\n")
+
+    assert _found(body) == []
 
 
 def test_a_function_that_shows_its_own_parameter_is_checked_at_each_call_of_it():
