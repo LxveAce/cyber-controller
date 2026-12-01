@@ -403,11 +403,12 @@ class Noting(Board):
 
 
 def plug(monkeypatch, port: Recorder, firmware: str = "",
-         board_type: BoardType = BoardType.FLIPPER_ZERO, word: str = WORD):
+         board_type: BoardType = BoardType.FLIPPER_ZERO, word: str = WORD,
+         setting: bool = False):
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
     if isinstance(port, FlipperPort):
         no_waiting_past(monkeypatch, port.answered)
-    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: word)
+    dm = DeviceManager(identify_on_connect=lambda: setting, probe_word=lambda: word)
     dm.add_device(Device(port="COM7", firmware=firmware, board_type=board_type))
     conn = dm.open_connection("COM7")
     return dm, conn
@@ -1300,6 +1301,25 @@ def test_another_board_is_asked_as_before(monkeypatch, unplug):
 
     assert result.note == ""
     assert port.events == [("write", b"help\n")]
+
+
+@pytest.mark.parametrize("board_type, events, note", [
+    (BoardType.FLIPPER_ZERO,
+     [("dtr", True), ("write", WORD.encode() + b"\r"), ("dtr", False)], SILENT),
+    (BoardType.ESP32, [("write", b"help\n")], ""),
+    (BoardType.UNKNOWN, [("write", b"help\n")], ""),
+], ids=["a Flipper's identity", "ESP32", "unknown"])
+def test_identify_on_connect_with_the_setting_on_asks_only_a_flippers_port_the_word(
+        monkeypatch, unplug, board_type, events, note):
+    # A person turned on "Identify boards as soon as they connect". Nothing answers.
+    port = SilentPort()
+    dm, _conn = plug(monkeypatch, port, board_type=board_type, setting=True)
+    unplug(dm)
+
+    result = dm.identify("COM7", origin=Origin.IDENTIFY_ON_CONNECT, timeout=0, settle=0)
+
+    assert port.events == events and port.dtr is False and port.rts is False
+    assert not result.identified and result.note == note
 
 
 def test_a_probe_that_may_not_write_raises_no_line(monkeypatch, unplug):
