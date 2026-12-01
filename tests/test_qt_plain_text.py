@@ -85,7 +85,7 @@ def test_spaces_a_tab_and_a_line_end_are_kept_as_written(qapp):
     assert document.toPlainText() == "two  spaces\ta tab\nthe next line"
 
 
-@pytest.mark.parametrize("end", ["\r\n", "\r", "\n", " ", " "])
+@pytest.mark.parametrize("end", ["\r\n", "\r", "\n", "\u2028", "\u2029"])
 def test_every_kind_of_line_end_starts_a_new_line(qapp, end):
     document, _ = _shown(as_text(f"first{end}second"))
 
@@ -106,7 +106,7 @@ def test_a_name_inside_a_line_of_the_apps_own_markup_stays_text(qapp):
     assert document.toPlainText() == f"[target] {value}"
 
 
-@pytest.mark.parametrize("end", ["\r\n", "\r", "\n", " ", " "])
+@pytest.mark.parametrize("end", ["\r\n", "\r", "\n", "\u2028", "\u2029"])
 def test_a_piece_of_a_line_never_starts_a_line_of_its_own(end):
     assert escaped(f"a{end}<b>") == "a &lt;b&gt;"
 
