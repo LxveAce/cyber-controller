@@ -167,7 +167,7 @@ def test_a_name_with_a_quote_in_it_gets_no_beacon_clone():
     run = action_resolver.run_target_action(
         _boards(), said, "COM3", "Beacon Clone",
         lines=('ssid -a -n "Say "hi""', "attack -t beacon -l"), origin=Origin.PERSON,
-        confirmed=True, settings=None)
+        confirmed=True, settings=None, asked=action_resolver.AskedWords())
     assert (run.outcome, run.written) == ("missing", 0)
 
 
@@ -245,10 +245,14 @@ def test_a_verb_sent_bare_is_still_sent_when_confirmed():
     for firmware, target, name, line in _bare_verbs():
         dm = _boards(("COM5", firmware))
         port = dm._connections["COM5"] = _Port()
+        # The person says yes to the words the app asked with.
+        asked = action_resolver.AskedWords()
+        offered = _offered(target, ("COM5", firmware))["COM5"][name]
+        asked.ask((target.key, "COM5", name), action_resolver.ask_words(offered))
 
         run = action_resolver.run_target_action(
             dm, target, "COM5", name, lines=(line,), origin=Origin.PERSON, confirmed=True,
-            settings=None)
+            settings=None, asked=asked)
 
         assert (run.outcome, run.written) == ("sent", 1), name
         assert port.wire == [line], name

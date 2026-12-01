@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import logging
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
@@ -274,6 +276,38 @@ def ask_words(action: OfferedAction) -> str:
     return "\n\n".join(filter(None, (action.doubt, warning)))
 
 
+#: The most questions whose words the app keeps (:class:`AskedWords`).
+MOST_ASKED = 256
+
+
+class AskedWords:
+    """The words the app last asked a person with before each action it asked about, by the
+    target's key, the port and the action's name. A yes counts only for the words asked last,
+    so it never runs an action whose question changed since: another name at the number, or a
+    doubt that came. The newest :data:`MOST_ASKED` are kept, and a question goes once its
+    action has run."""
+
+    def __init__(self) -> None:
+        self._words: OrderedDict[tuple[str, str, str], str] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def ask(self, key: tuple[str, str, str], words: str) -> None:
+        with self._lock:
+            self._words[key] = words
+            self._words.move_to_end(key)
+            if len(self._words) > MOST_ASKED:
+                self._words.popitem(last=False)
+
+    def answered(self, key: tuple[str, str, str], words: str) -> bool:
+        """Whether *words* are the ones the app asked with last for *key*."""
+        with self._lock:
+            return self._words.get(key) == words
+
+    def ran(self, key: tuple[str, str, str]) -> None:
+        with self._lock:
+            self._words.pop(key, None)
+
+
 def _echo_routed(device_port: str, cmd: str) -> None:
     """Mirror a routed/AutoRouter serial write into the app-wide activity bus so the always-visible
     bottom terminal echoes programmatic sends too — not just hand-typed ones. Best-effort and fully
@@ -444,6 +478,7 @@ def run_target_action(
     origin: Origin,
     confirmed: bool,
     settings: dict[str, Any] | None,
+    asked: AskedWords,
     busy: Callable[[str], bool] | None = None,
     bus: EventBus | None = None,
 ) -> ActionRun:
@@ -454,7 +489,9 @@ def run_target_action(
     are the same, *busy* (a flash) does not hold the port, a dangerous action is *confirmed*, by
     a literal ``True``, where *settings* ask for that, and an action on the number of a doubtful
     row (:attr:`OfferedAction.doubt`) whatever they say, the port has a live connection, and no
-    other run holds it. Then each line goes through
+    other run holds it. A yes counts only for the words the app asked with last for this
+    action on this target (*asked*): with none, or other words, it asks with the words of now.
+    Then each line goes through
     :meth:`DeviceManager.send_text` as *origin*, bound to that connection, and the first refusal
     or failed write ends the run. A board the app has not identified is given time to answer
     each line before the next (:meth:`DeviceManager.wait_for_answer`), so a Dead Man's Switch
@@ -483,13 +520,17 @@ def run_target_action(
                                   "Look at the list again.")
     if busy is not None and busy(port):
         return not_run("busy", f"{port} is busy with a flash. Nothing was sent.")
-    if ((offered.doubt or safety.confirmation_required(offered.danger, settings))
-            and confirmed is not True):
-        return not_run("needs_confirm", ask_words(offered))
+    question = (target.key, port, name)
+    if offered.doubt or safety.confirmation_required(offered.danger, settings):
+        words = ask_words(offered)
+        if confirmed is not True or not asked.answered(question, words):
+            asked.ask(question, words)
+            return not_run("needs_confirm", words)
     binding = dm.bind(port)
     if binding is None:
         return not_run("refused", f"{port} has no live connection. Nothing was sent.")
     outcome, written, reason = send_held(dm, port, binding, offered.lines, origin)
+    asked.ran(question)
     if bus is not None and (written or outcome == "unknown"):
         bus.publish("action.executed", {
             "action": name,

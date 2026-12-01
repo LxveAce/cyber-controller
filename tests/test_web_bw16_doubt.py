@@ -116,9 +116,10 @@ def test_a_deauth_by_number_on_it_asks_with_the_doubt_first_whatever_the_setting
     assert bench.conns["COM7"].wire == ["AT+SCAN\n"]
 
 
-def test_once_confirmed_the_deauth_by_number_runs_as_before(bench, confirm):
+def test_once_the_doubt_was_asked_about_and_confirmed_the_deauth_by_number_runs(bench, confirm):
     forged_scan(bench)
     confirm(False)
+    assert bench.deauth(3).status_code == 403
 
     answer = bench.deauth(3, confirm=True)
 
@@ -185,6 +186,46 @@ def test_a_head_a_name_printed_makes_the_renamed_row_ask_again(bench, confirm):
         "A network name with a line end in it does that, and such a name can print a row of its "
         "own. The board acts on its own row 3, whatever name it has. Scan again to be sure."
         "\n\n" + WARNING)
+    assert bench.conns["COM7"].wire == ["AT+SCAN\n"]
+
+
+BROKEN_3 = (
+    "In this scan COM7 printed a line inside its list that is not a row. A network name with a "
+    "line end in it does that, and such a name can print a row of its own. The board acts on its "
+    "own row 3, whatever name it has. Scan again to be sure.")
+
+
+def test_a_yes_to_words_with_no_doubt_does_not_run_on_a_row_a_new_scan_made_doubtful(bench):
+    bench.scan(*rows(0, 1, 2), row(3, "Home"))
+    asked = bench.deauth(3)
+    assert (asked.status_code, asked.get_json()["label"]) == (403, WARNING)
+
+    bench.scan(*rows(0, 1, 2), row(3, "Neighbor"), "7:")
+    answer = bench.deauth(3, confirm=True)
+
+    assert (answer.status_code, answer.get_json()["needs_confirm"]) == (403, True)
+    assert answer.get_json()["label"] == BROKEN_3 + "\n\n" + WARNING
+    assert bench.conns["COM7"].wire == ["AT+SCAN\n", "AT+SCAN\n"]
+
+
+def test_a_yes_to_the_words_asked_last_runs_the_action_once(bench):
+    forged_scan(bench)
+    assert bench.deauth(3).status_code == 403
+
+    went = bench.deauth(3, confirm=True)
+    again = bench.deauth(3, confirm=True)
+
+    assert (went.status_code, again.status_code) == (200, 403)
+    assert again.get_json()["label"] == FORGED_WORDS + "\n\n" + WARNING
+    assert bench.conns["COM7"].wire == ["AT+SCAN\n", "AT+DEAUTHIDX=3\n"]
+
+
+def test_a_yes_the_app_did_not_ask_for_is_asked(bench):
+    bench.scan(*rows(0, 1, 2, 3))
+
+    answer = bench.deauth(3, confirm=True)
+
+    assert (answer.status_code, answer.get_json()["label"]) == (403, WARNING)
     assert bench.conns["COM7"].wire == ["AT+SCAN\n"]
 
 

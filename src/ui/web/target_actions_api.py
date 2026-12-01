@@ -8,7 +8,9 @@ A run is held to what ``/api/command`` is held to: a signed-in session, the requ
 limit on requests, a port the app knows, the board's Dead Man's Switch prompt and the consent
 the Safety settings ask for, given as a literal true. An action on the number of a row that a
 network's name may have printed is asked about whatever they say, with the reason given first
-(``doubt`` in the list). The core's run makes every check before
+(``doubt`` in the list). A yes counts only for the words this app asked with last for that
+action on that target, which it keeps itself: with none, or other words, it asks again. The
+core's run makes every check before
 anything is written, and writes each line bound to the connection the run began on, so it is
 the only way these routes reach a board. A run is never tried again here: a line that may have
 reached the board is said to be not known.
@@ -28,6 +30,7 @@ from flask import jsonify, request, session
 from src.core import safety
 from src.core.action_resolver import (
     ActionRun,
+    AskedWords,
     OfferedAction,
     PortActions,
     as_one,
@@ -141,6 +144,8 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     prompt, as every web send does. *firmware_of* names the firmware a command typed to a port
     is read with."""
 
+    asked = AskedWords()
+
     def layer():
         """The device layer, or the answer that says why there is none to act with."""
         found = hub()
@@ -209,7 +214,8 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             return jsonify({"error": GONE}), 404
         run = run_target_action(
             found.dm, target, port, data["action"], lines=data["lines"], origin=Origin.PERSON,
-            confirmed=confirmed(data), settings=load_settings(), busy=busy, bus=found.bus)
+            confirmed=confirmed(data), settings=load_settings(), asked=asked, busy=busy,
+            bus=found.bus)
         # A line whose write the app cannot be sure of may be on the board, so it is recorded,
         # apart from the lines that went.
         if reached(run):

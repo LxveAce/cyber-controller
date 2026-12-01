@@ -16,7 +16,12 @@ import serial
 from src.config import settings as app_settings
 from src.core import action_resolver, safety
 from src.core import device_manager as dm_module
-from src.core.action_resolver import ActionResolver, execute_action, run_target_action
+from src.core.action_resolver import (
+    ActionResolver,
+    AskedWords,
+    execute_action,
+    run_target_action,
+)
 from src.core.capture_correlate import CaptureCorrelator
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.deadman_auth import GateWatch
@@ -167,6 +172,7 @@ class Bench:
         self.dm = DeviceManager(identify_on_connect=lambda: False)
         self.bus = EventBus()
         self.pool = TargetPool(self.bus)
+        self.asked = AskedWords()
         self._next: dict[str, Board] = {}
         monkeypatch.setattr(dm_module, "SerialConnection",
                             lambda port, *args, **kwargs: self._next.pop(port))
@@ -209,13 +215,26 @@ class Bench:
         self.pool.add(seen)
         return self.pool.get(seen.key)
 
+    def ask(self, target: Target, name: str = "Deauth AP", port: str = "COM3") -> None:
+        """The app asks the person about *name* on *target* in the words it would ask with
+        now, as it does before a run they must confirm."""
+        for offer in ActionResolver(self.dm).offers(target):
+            for action in offer.actions:
+                if (offer.port, action.name) == (port, name):
+                    self.asked.ask((target.key, port, name), action_resolver.ask_words(action))
+
     def run(self, name: str = "Deauth AP", lines=DEAUTH, *, port: str = "COM3",
             confirmed: bool = True, settings: dict | None = None,
             origin: Origin = Origin.PERSON, busy=None, target: Target | None = None):
+        """Run *name* on *target*. A run *confirmed* is the person's yes to the words the app
+        asked with."""
+        target = target or self.found()
+        if confirmed is True:
+            self.ask(target, name, port)
         return run_target_action(
-            self.dm, target or self.found(), port, name, lines=lines, origin=origin,
-            confirmed=confirmed, settings=DEFAULTS if settings is None else settings, busy=busy,
-            bus=self.bus)
+            self.dm, target, port, name, lines=lines, origin=origin,
+            confirmed=confirmed, settings=DEFAULTS if settings is None else settings,
+            asked=self.asked, busy=busy, bus=self.bus)
 
     def told(self, topic: str) -> list[dict]:
         """What the bus will have been told on *topic* from here on."""
@@ -792,11 +811,45 @@ def test_a_run_that_wrote_nothing_tells_nothing(bench, windows):
 
 def test_a_run_with_no_bus_to_tell_still_sends(bench):
     board = bench.plug()
+    found = bench.found()
+    bench.ask(found)
 
-    run = run_target_action(bench.dm, bench.found(), "COM3", "Deauth AP", lines=DEAUTH,
-                            origin=Origin.PERSON, confirmed=True, settings=DEFAULTS)
+    run = run_target_action(bench.dm, found, "COM3", "Deauth AP", lines=DEAUTH,
+                            origin=Origin.PERSON, confirmed=True, settings=DEFAULTS,
+                            asked=bench.asked)
 
     assert run.outcome == "sent" and board.wire == list(DEAUTH)
+
+
+def test_a_yes_counts_only_for_the_words_the_app_asked_with_last(bench):
+    board = bench.plug()
+    found = bench.found()
+    bench.asked.ask((found.key, "COM3", "Deauth AP"), "Other words.")
+
+    told = run_target_action(bench.dm, found, "COM3", "Deauth AP", lines=DEAUTH,
+                             origin=Origin.PERSON, confirmed=True, settings=DEFAULTS,
+                             asked=bench.asked)
+    went = run_target_action(bench.dm, found, "COM3", "Deauth AP", lines=DEAUTH,
+                             origin=Origin.PERSON, confirmed=True, settings=DEFAULTS,
+                             asked=bench.asked)
+
+    assert (told.outcome, told.reason) == (
+        "needs_confirm", safety.lab_only_warning_text(" ; ".join(DEAUTH), "lab-only"))
+    assert went.outcome == "sent" and board.wire == list(DEAUTH)
+    assert not bench.asked.answered((found.key, "COM3", "Deauth AP"), told.reason)
+
+
+def test_the_app_keeps_the_words_of_its_newest_questions():
+    asked = AskedWords()
+    keys = [("ap:x", "COM3", str(n)) for n in range(action_resolver.MOST_ASKED + 1)]
+    for key in keys[:-1]:
+        asked.ask(key, "words")
+    asked.ask(keys[0], "words")  # asked again: now the newest
+
+    asked.ask(keys[-1], "words")
+
+    assert [asked.answered(key, "words") for key in (keys[0], keys[1], keys[2], keys[-1])] == [
+        True, False, True, True]
 
 
 # ── the run the Qt tabs make ──────────────────────────────────────────

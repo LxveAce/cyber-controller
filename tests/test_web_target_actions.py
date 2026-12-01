@@ -104,6 +104,14 @@ class Workspace(Rig):
     def actions(self, key):
         return self.client.get("/api/targets/actions", query_string={"target": key})
 
+    def run(self, body, word="confirm"):
+        """Run an action as a page does: the request goes once, and when the app asks, once
+        more with the person's yes (*word*) to the words it asked with."""
+        first = self.post("/api/targets/action", body)
+        if first.status_code != 403 or not first.get_json().get("needs_confirm"):
+            return first
+        return self.post("/api/targets/action", {**body, word: True})
+
 
 @pytest.fixture
 def ws(monkeypatch, safety_settings):
@@ -335,7 +343,7 @@ def test_a_confirmed_run_writes_every_line_with_the_firmware_s_terminator(ws, wo
     ran = []
     ws.bus.subscribe("action.executed", lambda _topic, payload: ran.append(payload))
 
-    answer = ws.post("/api/targets/action", run_body(ws.found(), **{word: True}))
+    answer = ws.run(run_body(ws.found()), word)
 
     assert answer.status_code == 200
     assert answer.get_json() == {"status": "sent", "port": "COM7", "action": "Deauth AP",
@@ -430,7 +438,7 @@ def test_a_port_running_another_action_is_not_written_to(ws):
     key = ws.found()
 
     with ws.dm.hold("COM7", ws.dm.bind("COM7")):
-        answer = ws.post("/api/targets/action", run_body(key, confirm=True))
+        answer = ws.run(run_body(key))
 
     assert answer.status_code == 409
     assert answer.get_json() == {"error": "COM7 is running another action. Nothing was sent.",
@@ -444,7 +452,7 @@ def test_a_board_at_its_dead_man_s_switch_prompt_gets_nothing(ws):
     key = ws.found()
     conn.emit(PROMPT_LINE)
 
-    answer = ws.post("/api/targets/action", run_body(key, confirm=True))
+    answer = ws.run(run_body(key))
 
     assert answer.status_code == 409
     body = answer.get_json()
@@ -460,7 +468,7 @@ def test_a_board_that_answers_the_first_line_with_its_prompt_gets_no_more(ws, mo
     conn = ws.open(reply=(PROMPT_LINE,))
     ws.start()
 
-    answer = ws.post("/api/targets/action", run_body(ws.found(), confirm=True))
+    answer = ws.run(run_body(ws.found()))
 
     assert answer.status_code == 502
     body = answer.get_json()
@@ -477,7 +485,7 @@ def test_a_board_whose_link_went_down_is_refused_in_words(ws):
     key = ws.found()
     conn.is_connected = False
 
-    answer = ws.post("/api/targets/action", run_body(key, confirm=True))
+    answer = ws.run(run_body(key))
 
     assert answer.status_code == 400
     assert answer.get_json() == {"error": "COM7 has no live connection. Nothing was sent."}
@@ -505,7 +513,7 @@ def test_a_run_cut_off_after_its_first_line_says_how_many_went(ws):
     key = ws.found()
     replacement = swap_after_first_line(ws, conn)
 
-    answer = ws.post("/api/targets/action", run_body(key, confirm=True))
+    answer = ws.run(run_body(key))
 
     assert answer.status_code == 502
     assert answer.get_json() == {
@@ -533,7 +541,7 @@ def test_a_line_that_may_have_reached_the_board_is_said_to_be_unknown(ws):
     key = ws.found()
     fail_after_first_line(conn, OSError("The port went away"))
 
-    answer = ws.post("/api/targets/action", run_body(key, confirm=True))
+    answer = ws.run(run_body(key))
 
     assert answer.status_code == 502
     assert answer.get_json() == {
@@ -578,7 +586,7 @@ def test_a_run_draws_on_the_same_limit_as_a_typed_command(ws, clock):
     assert last.status_code == 200
     sent = list(conn.wire)
 
-    over = ws.post("/api/targets/action", run_body(key, confirm=True))
+    over = ws.run(run_body(key))
 
     assert (over.status_code, over.get_json()) == (429, {"error": "rate limited"})
     assert conn.wire == sent
@@ -586,7 +594,7 @@ def test_a_run_draws_on_the_same_limit_as_a_typed_command(ws, clock):
 
     clock[0] += WINDOW
 
-    assert ws.post("/api/targets/action", run_body(key, confirm=True)).status_code == 200
+    assert ws.run(run_body(key)).status_code == 200
     assert conn.wire == [*sent, "select -a 3\n", "attack -t deauth\n"]
 
 
@@ -724,7 +732,7 @@ def test_a_run_goes_to_the_board_it_names_and_to_no_other(ws):
     assert (on_com8.status_code, on_com8.get_json()["port"]) == (200, "COM8")
     assert (com7.wire, com8.wire) == ([], ["channel -s 6\n", "sniffpmkid\n"])
 
-    on_com7 = ws.post("/api/targets/action", run_body(key, confirm=True))
+    on_com7 = ws.run(run_body(key))
 
     assert (on_com7.status_code, on_com7.get_json()["port"]) == (200, "COM7")
     assert com7.wire == ["select -a 3\n", "attack -t deauth\n"]
@@ -759,7 +767,7 @@ def test_a_board_at_its_prompt_stops_only_the_runs_that_name_it(ws):
     assert (refused.get_json()["gated"], refused.get_json()["gate"]["port"]) == (True, "COM8")
     assert (com7.wire, com8.wire, records(ws)) == ([], [], [])
 
-    went = ws.post("/api/targets/action", run_body(key, confirm=True))
+    went = ws.run(run_body(key))
 
     assert went.status_code == 200
     assert (com7.wire, com8.wire) == (["select -a 3\n", "attack -t deauth\n"], [])
@@ -774,7 +782,7 @@ def test_a_target_action_is_not_put_into_a_macro_being_recorded(ws, tmp_path):
     assert ws.post("/api/command", {"port": "COM7", "command": "scanap"}).status_code == 200
     assert recorder.recording_status()["steps"] == 1, "a typed command is recorded"
 
-    assert ws.post("/api/targets/action", run_body(ws.found(), confirm=True)).status_code == 200
+    assert ws.run(run_body(ws.found())).status_code == 200
 
     assert conn.wire == ["scanap\n", "select -a 3\n", "attack -t deauth\n"]
     assert recorder.recording_status()["steps"] == 1
@@ -791,7 +799,7 @@ def test_a_run_that_wrote_is_recorded_once_with_every_line(ws):
     ws.start()
     key = ws.found()
 
-    assert ws.post("/api/targets/action", run_body(key, confirm=True)).status_code == 200
+    assert ws.run(run_body(key)).status_code == 200
 
     [record] = records(ws)
     assert {name: value for name, value in record.items() if name != "ip"} == {
@@ -818,7 +826,7 @@ def test_a_run_that_wrote_nothing_is_not_recorded(ws):
     ws.post("/api/targets/action", run_body(key, lines=["select -a 5", "attack -t deauth"],
                                             confirm=True))
     conn.emit(PROMPT_LINE)
-    ws.post("/api/targets/action", run_body(key, confirm=True))
+    ws.run(run_body(key))
 
     assert records(ws) == []
 
@@ -829,7 +837,7 @@ def test_a_run_cut_off_part_way_is_recorded_with_only_the_lines_that_went(ws):
     key = ws.found()
     swap_after_first_line(ws, conn)
 
-    ws.post("/api/targets/action", run_body(key, confirm=True))
+    ws.run(run_body(key))
 
     assert conn.wire == ["select -a 3\n"]
     [record] = records(ws)
@@ -847,7 +855,7 @@ def test_a_line_cut_off_before_it_went_is_not_judged_but_one_that_went_is(ws):
     swap_after_first_line(ws, conn)
     lines = ["evilportal -c setap 3", "evilportal -c start"]
 
-    ws.post("/api/targets/action", run_body(key, action="Evil Portal", lines=lines, confirm=True))
+    ws.run(run_body(key, action="Evil Portal", lines=lines))
 
     assert conn.wire == ["evilportal -c setap 3\n"]
     [record] = records(ws)
@@ -880,9 +888,8 @@ def test_an_attack_whose_words_read_safe_is_recorded_as_transmitting_once_it_all
     ws.board()
     ws.start()
 
-    answer = ws.post("/api/targets/action", {"target": ws.found(), "port": "COM7",
-                                             "action": "Mark", "lines": ["select -a 3"],
-                                             "confirm": True})
+    answer = ws.run({"target": ws.found(), "port": "COM7", "action": "Mark",
+                     "lines": ["select -a 3"]})
 
     assert answer.status_code == 200
     [record] = records(ws)
@@ -899,9 +906,8 @@ def test_a_run_cut_off_transmits_if_one_line_that_reached_the_board_does_on_its_
     ws.start()
     fail_after_first_line(conn, OSError("The port went away"))
 
-    ws.post("/api/targets/action", {"target": ws.found(), "port": "COM7", "action": "Hide and go",
-                                    "lines": ["select -a 3", "randapmac", "attack -t deauth"],
-                                    "confirm": True})
+    ws.run({"target": ws.found(), "port": "COM7", "action": "Hide and go",
+            "lines": ["select -a 3", "randapmac", "attack -t deauth"]})
 
     [record] = records(ws)
     assert (record["command"], record["not_known"]) == ("select -a 3", "randapmac")
@@ -929,7 +935,7 @@ def test_a_line_that_may_have_gone_is_recorded_apart_as_not_known(
     else:
         fail_every_line(conn, OSError("The port went away"))
 
-    assert ws.post("/api/targets/action", run_body(key, confirm=True)).status_code == 502
+    assert ws.run(run_body(key)).status_code == 502
 
     [record] = records(ws)
     assert (record["command"], record["not_known"]) == (command, not_known)
