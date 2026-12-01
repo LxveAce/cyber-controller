@@ -9,10 +9,14 @@ from __future__ import annotations
 
 import builtins
 import csv
+import glob
 import io
 import json
 import os
+import pathlib
+import shutil
 import subprocess
+import webbrowser
 
 import pytest
 
@@ -39,26 +43,38 @@ def _creds(monkeypatch, tmp_path):
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
 
 
+_fspath = os.fspath
+
+
 def _names_the_host(value) -> bool:
     if isinstance(value, (list, tuple)):
         return any(_names_the_host(item) for item in value)
     if isinstance(value, bytes):
         value = value.decode("utf-8", "replace")
     if isinstance(value, os.PathLike):
-        value = os.fspath(value)
+        value = _fspath(value)
     return isinstance(value, str) and HOST in value.lower()
+
+
+#: The modules whose every function is a stand-in, and the methods of a path object that are.
+FILE_MODULES = (os, os.path, shutil, glob, subprocess, webbrowser)
+PATH_METHODS = ("stat", "lstat", "exists", "is_file", "is_dir", "is_symlink", "resolve", "open",
+                "read_text", "read_bytes", "write_text", "write_bytes", "iterdir", "glob",
+                "rglob", "samefile", "absolute", "owner", "readlink", "touch", "mkdir", "unlink",
+                "rename", "replace", "chmod")
 
 
 @pytest.fixture
 def share_calls(monkeypatch):
-    """Every call that could open a file or a share, each in place of the real one. A call that
-    names the made-up host is counted and answered as for a file that is not there. Every other
-    call goes to the real function."""
+    """Every call that could open a file or a share, each in place of the real one: every
+    function of os, os.path, shutil, glob, subprocess and webbrowser, open, and the methods of a
+    path object that touch the disk. A call that names the made-up host is counted and answered
+    as for a file that is not there. Every other call goes to the real function."""
     calls: list[tuple[str, tuple]] = []
 
-    def stand_in(name, real, answer):
+    def stand_in(name, real, answer, path_of=lambda *args, **kwargs: [*args, *kwargs.values()]):
         def call(*args, **kwargs):
-            if _names_the_host(list(args) + list(kwargs.values())):
+            if _names_the_host(path_of(*args, **kwargs)):
                 calls.append((name, args))
                 return answer()
             return real(*args, **kwargs)
@@ -67,13 +83,19 @@ def share_calls(monkeypatch):
     def not_there():
         raise FileNotFoundError(BOARD_PATH)
 
-    for module, name in ((os.path, "isfile"), (os.path, "exists"), (os.path, "isdir"),
-                         (os.path, "getsize")):
-        monkeypatch.setattr(module, name, stand_in(f"os.path.{name}", getattr(module, name),
-                                                   lambda: False))
-    for module, name in ((os, "stat"), (os, "lstat"), (builtins, "open"), (io, "open"),
-                         (subprocess, "Popen")):
+    for module in FILE_MODULES:
+        for name, real in list(vars(module).items()):
+            if name.startswith("_") or isinstance(real, type) or not callable(real):
+                continue
+            answer = (lambda: False) if name.startswith(("is", "exists", "lexists")) else not_there
+            monkeypatch.setattr(module, name, stand_in(f"{module.__name__}.{name}", real, answer))
+    for module, name in ((builtins, "open"), (io, "open"), (subprocess, "Popen")):
         monkeypatch.setattr(module, name, stand_in(name, getattr(module, name), not_there))
+    for name in PATH_METHODS:
+        # The path is the object the method is called on; what is written into it is not.
+        monkeypatch.setattr(pathlib.Path, name, stand_in(
+            f"Path.{name}", getattr(pathlib.Path, name), not_there,
+            path_of=lambda self, *_args, **_kwargs: self))
     return calls
 
 
@@ -394,18 +416,35 @@ def test_a_capture_with_an_inline_line_is_crackable_and_cracked_from_that_line(
     assert (inline.hc22000_line, inline.pcap_path) == (LINE, BOARD_PATH)
     client, socketio = _client(store)
     socketio.emit = lambda *_args, **_kwargs: None
-    handed: list[tuple[str, str]] = []
+    handed: list[tuple[str, str, str]] = []
+    stops: list[tuple] = []
+    tools = {"hashcat": crack_pipeline.ToolStatus("hashcat", path="hashcat-stand-in")}
+
+    class Tool:
+        terminated = False
+
+        def terminate(self):
+            self.terminated = True
 
     def engine_given(name):
-        def run(capture, *_args, **_kwargs):
-            with open(capture, encoding="utf-8") as given:
-                handed.append((name, given.read().strip()))
+        def run(capture, words, _on_line, **given):
+            with open(capture, encoding="utf-8") as staged:
+                handed.append((name, staged.read().strip(), words))
+            # What the engine is handed to stop: the tool it starts, or the flag it asks.
+            tool = Tool()
+            if "on_proc" in given:
+                given["on_proc"](tool)
+            should_stop = given.get("should_stop", lambda: None)
+            before = should_stop()
+            client.post("/api/crack/stop", headers=TOKEN)
+            stops.append((sorted(given), given.get("bssid"), given.get("tools") is tools,
+                          before, should_stop(), tool.terminated))
             return crack_pipeline.CrackResult(cracked=False, detail="key not in wordlist")
         return run
 
     for name in ("run_native", "run_aircrack", "run_hashcat", "convert_capture"):
         monkeypatch.setattr(crack_pipeline, name, engine_given(name))
-    monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
+    monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: tools)
     started: list = []
     socketio.start_background_task = lambda work, *args: started.append((work, args))
 
@@ -419,7 +458,11 @@ def test_a_capture_with_an_inline_line_is_crackable_and_cracked_from_that_line(
     assert {row["key"]: row["crackable"] for row in listed} == {
         inline.key: True, "eapol:" + BSSID.lower(): False}
     assert answer.status_code == 202
-    assert handed == [({"native": "run_native", "hashcat": "run_hashcat"}[engine], LINE)]
+    assert handed == [({"native": "run_native", "hashcat": "run_hashcat"}[engine], LINE,
+                       str(wordlist))]
+    assert stops == [{
+        "native": (["bssid", "should_stop"], BSSID, False, False, True, False),
+        "hashcat": (["on_proc", "tools"], None, True, None, None, True)}[engine]]
     assert share_calls == []
 
 
