@@ -483,7 +483,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Two manual installs of Rayhunter at once no longer write over each other's config and init script. Each install uses files of its own and removes them when it ends, also when it fails. The config is now pushed with unix line ends, as the init script already was.
 - A save of the settings that fails no longer leaves `settings.json.tmp` in the folder. The error is raised as before and the saved settings stay as they were.
 - LxveOS: a question the app sends while a line of the board's is being read counts as asked while the board printed, so a line a device nearby writes right after it is not taken as its answer, and the lamp says the board was printing. The line used to be counted as heard only once it had been read.
-- A network's name that an LxveOS board prints in a scan can no longer pass for one of the board's own event lines, and a karma portal is seen to start whatever name it took.
+- A network's name with no line end in it, printed first in an LxveOS board's scan row, can no longer pass for one of the board's own event lines or for a start. A name that holds a line end can still write such a line, and only the board's firmware can stop that. A karma portal is seen to start whatever name it took.
 - LxveOS: a network or a probed name that begins like the line of an evil portal or a karma access point starting no longer makes the app say that it runs. The board prints such a name two blanks into its row, and its own start lines from the first column.
 - An LxveOS pcap line that names no file no longer adds an empty row to the capture list.
 
