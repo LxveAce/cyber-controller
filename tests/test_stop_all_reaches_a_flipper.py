@@ -8,15 +8,20 @@ manager, and the routes go through the real app and hub.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import threading
 
 from src.core import broadcast
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
-from src.models.device import BoardType
+from src.core.device_manager import CTRL_C, DeviceManager
+from src.core.wardrive import scan_commands_for
+from src.core.wardrive_multi import MultiWardriveController
+from src.models.device import BoardType, Device
 from src.protocols import flipper
-from tests.ports import PERSON
+from tests.ports import PERSON, identified
 from tests.test_broadcast import _Bus, bench, plugged, released  # noqa: F401
+from tests.test_ctrl_c_press import real_connection
 from tests.test_target_action_run import Board
 from tests.test_web_broadcast_intents import (  # noqa: F401
     intents,
@@ -237,3 +242,27 @@ def test_stop_all_waits_for_a_run_that_holds_a_flipper_and_presses_after_it(
     assert [(r.port, r.status, r.detail) for r in stops[0]] == [
         ("COM4", "sent", sent_words("COM4"))]
     assert board.wire == ["subghz rx", PRESSES]
+
+
+# -- the end of a wardrive --------------------------------------------------------------------
+
+def test_a_wardrive_takes_a_flipper_s_presses_as_its_stop():
+    assert scan_commands_for("flipper").stop == CTRL_C * 3
+
+
+def test_the_end_of_a_wardrive_writes_nothing_to_a_flipper_and_raises_nothing():
+    conn = real_connection("COM4")
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.attach_connection(Device(port="COM4", firmware="flipper"), conn, owner="devices")
+    identified(dm, "COM4")
+    run = MultiWardriveController(dm, io.StringIO())
+    run.add_board("COM4", firmware="flipper")
+    run.start()
+    assert run.errors == []
+    conn._serial.written.clear()
+
+    run.stop()
+
+    # A line of presses is no line: the serial layer refuses it before it writes a byte.
+    assert conn._serial.written == []
+    assert conn.is_connected
