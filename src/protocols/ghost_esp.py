@@ -145,6 +145,14 @@ _RE_TRK_MAC = re.compile(r"^MAC:\s*([\da-fA-F:]{17})", re.IGNORECASE)
 _RE_TRK_NAME = re.compile(r"^Name:\s*([^,\n]*)", re.IGNORECASE)
 _RE_TRK_RSSI = re.compile(r"^RSSI:\s*(-?\d+)\s*dBm", re.IGNORECASE)
 
+# While `pineap` runs the board prints, twice, up to five names one transmitter sent, each up to
+# 32 bytes and raw but for trailing spaces and line ends, joined by ", " behind "SSIDs (<n>): "
+# (callbacks.c:112, 3196-3228, 3234-3255, 3322-3343). Names with line ends write whole lines
+# there, and the ", " gives each the comma a row's line ends in. So from that line on no line is
+# read as the board's own until more bytes have passed than the names and their joins can hold.
+_RE_NAMES_PRINT = re.compile(r"SSIDs \(([1-5])\): ?(.*)")
+_NAME_MOST = 32
+
 # The prompt is `ghost> ` or the name a person set and `> `, the name in colour codes unless colour
 # is off (cmd_shell.c:150-160); the console echoes a typed command behind it on the same line
 # (serial_manager.c:937-992), and what the board prints after a command starts behind it too.
@@ -170,6 +178,8 @@ class GhostESPProtocol(BaseProtocol):
         # to the list and the reader's thread takes from it.
         self._notes: list[str] = []
         self._notes_lock = threading.Lock()
+        # Bytes of a print of names from the air that may still come; below 0 when none can.
+        self._names_left = -1
         # In-progress BLE tracker-scan records (blescan -f / aerialscan). Flipper Zero prints a 4-line
         # record, AirTag a 3-line one; both close on the "RSSI: N dBm" line -> a ble_found. See _RE_FLIPPER_*
         # / _RE_AIRTAG_* / _RE_TRK_* below.
@@ -254,13 +264,30 @@ class GhostESPProtocol(BaseProtocol):
             data["bssid"] = data["ap_mac"]
         return ParsedEvent(event_type=record.event_type, data=data, raw=line)
 
+    @staticmethod
+    def _from_the_air(line: str) -> ParsedEvent:
+        """A line that may be a name the board heard, not a line it composed."""
+        return ParsedEvent(event_type="info", data={"message": line, "names_from_the_air": True},
+                           raw=line)
+
     def parse_line(self, line: str) -> ParsedEvent | None:
         line = line.strip()
         if not line:
             return None
         prompted = _RE_PROMPT.fullmatch(_RE_COLOUR.sub("", line))
+        rest = prompted.group(1).strip() if prompted else line
+        names = _RE_NAMES_PRINT.fullmatch(rest)
+        if names:
+            count = int(names.group(1))
+            # The line end is counted as one byte and a stripped space as none: what has passed
+            # is never counted as more than it was.
+            self._names_left = count * _NAME_MOST + (count - 1) * 2 - len(names.group(2)) - 1
+            self._record = None
+            return self._from_the_air(line)
+        if self._names_left >= 0:
+            self._names_left -= len(rest) + 1
+            return self._from_the_air(line)
         if prompted:
-            rest = prompted.group(1).strip()
             if self._echoed(rest):
                 self._record = None
                 return ParsedEvent(event_type="command_echo", data={"command": rest}, raw=line)
