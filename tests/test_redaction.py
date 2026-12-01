@@ -1302,6 +1302,16 @@ PPK_PRIVATE = ["AAAAIGJhc2U2NGRhdGFvZmFwcml2YXRla2V5", "ZGF0YW9mdGhlc2Vjb25k"]
      2),
     (f"Private-Lines: 1\n{PPK_PRIVATE[0]}", "<private-key>", 2),
     (f"Private-Lines: 1 \t\n{PPK_PRIVATE[0]}\nnext", "<private-key>\nnext", 2),
+    # Quoted, logged with a record head, in a list, and with blanks at the ends of its lines.
+    (f"> Private-Lines: 1\n> {PPK_PRIVATE[0]}\n> Private-MAC: 00",
+     "> <private-key>\n> Private-MAC: 00", 2),
+    (f"I (5) app: Private-Lines: 2\nI (6) app: {PPK_PRIVATE[0]}\nI (7) app: {PPK_PRIVATE[1]}\n"
+     "I (8) app: Private-MAC: 0a", "I (5) app: <private-key>\nI (8) app: Private-MAC: 0a", 3),
+    (f'"Private-Lines: 2",\n"{PPK_PRIVATE[0]}",\n"{PPK_PRIVATE[1]}",\n"Private-MAC: 0a"',
+     '"<private-key>",\n"Private-MAC: 0a"', 3),
+    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}  \nnext", "<private-key>  \nnext", 2),
+    (f"Private-Lines: 2\n  {PPK_PRIVATE[0]}\n\t{PPK_PRIVATE[1]}\t\nnext", "<private-key>\t\nnext",
+     3),
 ])
 def test_the_private_lines_of_a_putty_key_go_as_many_as_it_says(text, out, lines):
     done = check(text, Known(), out, {"private-key": 1, **({"secret": 1} if PPK_SAID in out
@@ -1312,7 +1322,11 @@ def test_the_private_lines_of_a_putty_key_go_as_many_as_it_says(text, out, lines
 @pytest.mark.parametrize("text", [f"ssid Private-Lines: 1\n{PPK_PRIVATE[0]}",
                                   "Private-Lines: 0\nAAAA", "Private-Lines: 1\nwrote 4 regions",
                                   "Private-Lines: 12345\nAAAA", "Private-Lines: x\nAAAA",
-                                  "Private-Lines: 1 more\nAAAA"])
+                                  "Private-Lines: 1 more\nAAAA",
+                                  f"I (5) app: Private-Lines: 1\nI (6) wifi: {PPK_PRIVATE[0]}",
+                                  f"> Private-Lines: 1\n{PPK_PRIVATE[0]}",
+                                  f"Private-Lines: 1\n{PPK_PRIVATE[0]} more",
+                                  f"Private-Lines: 1\nx {PPK_PRIVATE[0]}"])
 def test_a_private_lines_header_with_no_line_of_a_key_after_it_stays(text):
     check(text, Known(), text, {})
 
@@ -1344,23 +1358,30 @@ def test_a_key_between_four_dash_ssh2_lines_is_a_private_key(text, out):
 
 
 #: Long texts of PuTTY's private lines: a header that counts more lines than follow it, a
-#: header in every line, a header with blanks, and lines of base64 with no header.
+#: header in every line, a header with blanks, lines of base64 with no header, quoted keys, a
+#: long dress before a header, and headers that fail after their name.
 _PUTTY_SHAPES = {"more than follow": "Private-Lines: 9999\n" + "AAAA\n" * 200000,
                  "a header a line": "Private-Lines: 9999\n" * 50000,
                  "blanks": "Private-Lines:" + " " * 1000000,
                  "keys": ("Private-Lines: 2\nAAAA\nBBBB\nPrivate-MAC: 0a\n") * 30000,
-                 "no header": "AAAA\n" * 200000}
+                 "no header": "AAAA\n" * 200000,
+                 "quoted keys": ("> Private-Lines: 2\n> AAAA\n> BBBB\n> Private-MAC: 0a\n") * 30000,
+                 "a long dress": "x " * 500000 + "Private-Lines: 1\nAAAA",
+                 "names that fail": "Private-Lines: x " * 60000}
+#: The patterns the lines after a header are read with, and the readings of the text each may be
+#: handed: a line is read once, and what it wears before its letters once more.
+_PUTTY_PATTERNS = {"_KEY_LINE": 1, "_LAST_RUN": 1, "_DIGITS": 2, "_BLANKS": 2}
 
 
 @pytest.mark.parametrize("shape", _PUTTY_SHAPES.values(), ids=_PUTTY_SHAPES.keys())
 def test_each_line_after_a_putty_header_is_read_once(shape, monkeypatch):
-    # The letters the lines of base64 are read for, and the times they are asked for: a line
-    # read again from each header before it, or a header that asked for its whole count of lines
-    # after the first that is no line of base64, would pass the text's length.
-    read: list[int] = []
-    monkeypatch.setattr(redaction, "_BASE64_LINE", _Handed(redaction._BASE64_LINE, read))
+    # A line read again from each header before it, or a header that asked for its whole count
+    # of lines after the first that is no line of base64, would pass the text's length.
+    for name, most in _PUTTY_PATTERNS.items():
+        monkeypatch.setattr(redaction, name, _Handed(getattr(redaction, name),
+                                                     _AtMost(name, most * len(shape))))
     list(redaction._putty_keys(shape))
-    assert (sum(read) <= len(shape), len(read) <= shape.count("\n") + 1) == (True, True)
+    assert len(redaction._KEY_LINE.handed) <= shape.count("\n") + 1
 
 
 #: Words glued to near misses of an address and of a MAC, and words with no run after them.

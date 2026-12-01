@@ -409,24 +409,27 @@ def _private_keys(text: str) -> Iterator[Found]:
         yield from marks
 
 
-#: The ``Private-Lines`` header of a PuTTY key at the start of a line, with the number of lines
-#: of base64 after it that hold the private key (PuTTY's documentation, appendix C).
-_PUTTY_PRIVATE = re.compile(r"(?<![^\r\n])Private-Lines:[ \t]*(?P<count>[0-9]{1,4})[ \t]*")
-#: A line of base64's letters alone, with the line end before it.
-_BASE64_LINE = re.compile(rf"{_EOL}[A-Za-z0-9+/=]+(?=[\r\n]|\Z)")
+#: The ``Private-Lines`` header of a PuTTY key, with what its line wears before it and the
+#: number of lines of base64 after it that hold the private key (PuTTY's documentation,
+#: appendix C), and nothing but signs and blanks after the number.
+_PUTTY_PRIVATE = re.compile(r"(?<![^\r\n])(?P<dress>[^\r\n]*?)Private-Lines:[ \t]*"
+                            r"(?P<count>[0-9]{1,4})[^\w\r\n]*(?=[\r\n]|\Z)")
 
 
 def _putty_keys(text: str) -> Iterator[Found]:
-    """The private lines of each PuTTY key, with the header that counts them: as many lines of
-    base64 alone as it says, up to the first line of another sort."""
+    """The private lines of each PuTTY key, with the header that counts them: as many lines as
+    it says that hold base64's letters alone in what the header's line wears before it, with
+    only signs and blanks after them, up to the first line of another sort."""
     for found in _PUTTY_PRIVATE.finditer(text):
-        at = found.end()
+        dress, read, at = _shape(found["dress"]), found.end(), None
         for _ in range(int(found["count"])):
-            if not (line := _BASE64_LINE.match(text, at)):
+            line = _KEY_LINE.match(text, read)
+            run = line and _LAST_RUN.search(line["line"])
+            if not run or _shape(line["line"][:run.start("run")]) != dress:
                 break
-            at = line.end()
-        if at > found.end():
-            yield found.start(), at, "<private-key>", "private-key"
+            read, at = line.end(), line.start("line") + run.end("run")
+        if at:
+            yield found.end("dress"), at, "<private-key>", "private-key"
 
 
 def _key(text: str, begin: re.Match[str]) -> tuple[list[Found], int]:
