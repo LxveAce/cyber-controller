@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,11 +15,15 @@ from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.integrations.ruview import client
 from src.ui.web import app as webapp
+from src.ui.web import ruview_api
 from tests.ruview_fake import FakeRuView
 
 HDR = {"X-CSRF-Token": "tok"}
 ROUTES = ["/api/ruview/config", "/api/ruview/state", "/api/ruview/recordings"]
 POSTS = ["/api/ruview/config", "/api/ruview/recording/start", "/api/ruview/recording/stop"]
+#: The most a test waits for another thread to get somewhere. It ends a test that would hang, and
+#: no test is paced by it.
+HAND_OVER_LIMIT = 60.0
 
 
 class Audit:
@@ -248,9 +253,31 @@ def test_a_server_that_goes_away_in_the_middle_is_not_asked_for_the_rest(rig, fa
     assert state["nodes"] is None and state["vitals"] is None
 
 
-def test_two_state_requests_at_once_make_one_round(rig, fake):
+def test_two_state_requests_at_once_make_one_round(rig, fake, monkeypatch):
+    """The round asks the server only once the two other callers wait for it, so all three are
+    in it however late a thread starts. The server answers at once."""
     rig.point_at(fake)
-    fake.stall = 0.3
+    waiting, joined = threading.Condition(), []
+
+    class RoundEnd(threading.Event):
+        """The end of a round, which a caller that came while it ran waits on."""
+
+        def wait(self, timeout=None):
+            with waiting:
+                joined.append(threading.current_thread().name)
+                waiting.notify_all()
+            return super().wait(timeout)
+
+    read_status = client.read_status
+
+    def once_both_wait(target):
+        with waiting:
+            assert waiting.wait_for(lambda: len(joined) == 2, HAND_OVER_LIMIT), joined
+        return read_status(target)
+
+    monkeypatch.setattr(ruview_api, "threading", SimpleNamespace(Event=RoundEnd))
+    monkeypatch.setattr(client, "read_status", once_both_wait)
+    monkeypatch.setattr(client, "TIMEOUT_SECONDS", HAND_OVER_LIMIT)
     replies = []
 
     def ask():
@@ -264,7 +291,7 @@ def test_two_state_requests_at_once_make_one_round(rig, fake):
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(10)
+        thread.join(HAND_OVER_LIMIT)
 
     assert len(replies) == 3 and all(reply["reachable"] for reply in replies)
     assert replies[0] == replies[1] == replies[2]
