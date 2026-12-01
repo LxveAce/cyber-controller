@@ -1124,7 +1124,8 @@ class DeviceManager:
         back marked ``stale``: it changes nothing and proves nothing, and its ``sent`` still says
         what the probe had written by then. A probe writes nothing once a newer identify of the
         port has started or its firmware was set, and where a newer identify took its place the
-        result's ``note`` is :data:`IDENTIFY_OVERTAKEN`.
+        result's ``note`` is :data:`IDENTIFY_OVERTAKEN`. An identify that is refused takes no
+        other's place.
 
         The port first gets its settle time to show a prompt, and each probe line is admitted on
         its own, so a refusal that answers ``help`` stops ``status``.
@@ -1171,7 +1172,17 @@ class DeviceManager:
             if dev is None or conn is None or not conn.is_connected:
                 return None
             wire = self._wire_for(port)
-            state = self._state(conn, wire)
+            own = wire if wire is not None and wire.conn is conn else None
+            # Refused before it takes the port's turn: a refused identify writes nothing, and
+            # an identify waiting for its turn goes on.
+            self._admit(port, self._state(conn, wire), origin, wire)
+            if (origin is Origin.IDENTIFY_ON_CONNECT and own is not None
+                    and own.answered_on == own.epoch):
+                # Nothing to learn, and a Flipper busy with a command would not answer and so
+                # lose its line.
+                raise SendRefused(
+                    f"{port} answered as a Flipper Zero on this connection, so it was not asked "
+                    "again on connect. Nothing was sent.")
             gatings = wire.watch.gatings if wire is not None else 0
             # The probe belongs to the link it starts on. If that drops and returns, its
             # remaining lines are not written and its answer is not used.
@@ -1189,11 +1200,9 @@ class DeviceManager:
             # Only on a serial port this manager opened: a link that rides another port has no
             # DTR line of its own. And only where the probe writes a text line: that one line is
             # then the word, and nothing else the probe writes raises the line.
-            own = wire if wire is not None and wire.conn is conn else None
             ask_flipper = own is not None and bool(probe_commands_for(dev)) and (
                 (flipper_identity and not dev.firmware_forced)
                 or (dev.firmware == "flipper" and dev.firmware_forced))
-            answered = own is not None and own.answered_on == own.epoch
 
         expect = None
         if ask_flipper:
@@ -1229,13 +1238,6 @@ class DeviceManager:
 
         changed = moved = proven = False
         try:
-            self._admit(port, state, origin, wire)
-            if origin is Origin.IDENTIFY_ON_CONNECT and answered:
-                # Nothing to learn, and a Flipper busy with a command would not answer and so
-                # lose its line.
-                raise SendRefused(
-                    f"{port} answered as a Flipper Zero on this connection, so it was not asked "
-                    "again on connect. Nothing was sent.")
             result = probe_device(conn, candidate, admitted=admitted, timeout=timeout,
                                   expect=expect)
             with self._lock:

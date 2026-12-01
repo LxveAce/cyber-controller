@@ -1193,28 +1193,30 @@ class Waited:
         self.release()
 
 
-def refused_identify(dm: DeviceManager, done: threading.Event) -> threading.Thread:
-    """Another identify of the port, which the setting refuses: it writes nothing."""
+def newer_identify(dm: DeviceManager, done: threading.Event) -> threading.Thread:
+    """Another identify of the port, a person's, which takes the port's turn and asks."""
 
     def ask():
         try:
-            dm.identify("COM7", origin=Origin.IDENTIFY_ON_CONNECT, timeout=0, settle=0)
-        except SendRefused:
-            pass
+            dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
         finally:
             done.set()
 
     return threading.Thread(target=ask, daemon=True)
 
 
-@pytest.mark.parametrize("board_type", [BoardType.FLIPPER_ZERO, BoardType.ESP32],
-                         ids=["a Flipper's identity", "ESP32"])
+@pytest.mark.parametrize("board_type, newer_wrote", [
+    (BoardType.FLIPPER_ZERO, [("dtr", True), ("write", WORD), ("dtr", False)]),
+    (BoardType.ESP32, [("write", "help")]),
+], ids=["a Flipper's identity", "ESP32"])
 def test_a_probe_a_newer_identify_overtook_before_its_write_writes_nothing(
-        monkeypatch, board_type):
-    # Another identify starts after this one, and ends, before this one's line goes out.
+        monkeypatch, board_type, newer_wrote):
+    # Another identify starts after this one, asks, and ends, before this one's line goes
+    # out. Only a newer identify that was admitted takes the turn: one that is refused takes
+    # nothing (test_identify_refused_cancels_nothing.py).
     dm, port = plug_noted(monkeypatch, board_type=board_type)
     asking, done = threading.current_thread(), threading.Event()
-    other = refused_identify(dm, done)
+    other = newer_identify(dm, done)
 
     def on_listen():
         if threading.current_thread() is asking and not done.is_set():
@@ -1227,7 +1229,7 @@ def test_a_probe_a_newer_identify_overtook_before_its_write_writes_nothing(
 
     assert done.is_set() and result.stale and result.sent == 0
     assert result.note == OVERTAKEN
-    assert port.wire == [] and port.events == []
+    assert port.events == newer_wrote
     assert port.line_ending == "\n"
 
 
