@@ -1141,3 +1141,25 @@ def test_a_torn_line_a_full_disk_keeps_from_being_mended_is_not_said_to_be_held(
     assert shown["message"] == activity_api.REFUSED.format(
         "There is not enough space on the disk") + " 1 record was not written."
     assert "held" not in shown["message"]
+
+
+def test_a_refused_record_whose_count_another_process_wrote_meanwhile_is_still_said(
+        rig, monkeypatch):
+    rig.trail.record("app_start")
+    real = audit_trail.os.open
+
+    def refused(file, flags, mode=0o777):
+        if Path(file).name == rig.trail.path.name:
+            raise PermissionError(errno.EACCES, "Permission denied", str(file))
+        return real(file, flags, mode)
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(audit_trail.os, "open", refused)
+        rig.trail.record("flash")
+    # A gate command in a terminal wrote the record of the count, and let the count go.
+    rig.trail.path.with_name(rig.trail.path.name + ".unwritten").unlink()
+
+    shown = rig.log()
+
+    assert shown["not_written"] is None
+    assert shown["message"] == activity_api.REFUSED.format("Permission denied")

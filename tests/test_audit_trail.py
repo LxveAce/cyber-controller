@@ -1386,7 +1386,8 @@ def test_no_record_goes_uncounted_after_a_clear_stopped_at_a_held_file(path, mon
 
         for number in range(3):
             assert written_or_counted(trail, "flash", {"after": number}) == (False, True)
-            assert trail.full or trail.refusal == HELD, "a record went and nothing says the log stopped"
+            assert trail.full or trail.refusal == HELD, (
+                "a record went and nothing says the log stopped")
         assert [entry.entry_hash for entry in trail.entries] == stopped
         assert trail.verify_integrity() == (True, -1)
         counted = trail.not_written()
@@ -1577,7 +1578,7 @@ def test_a_record_the_system_took_and_did_not_put_on_the_disk_is_written_and_not
     assert "did not say that it is on the disk: Input/output error" in caplog.text
 
 
-# -- what is said of a refusal ----------------------------------------------------------------------
+# -- what is said of a refusal --------------------------------------------------------------------
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows's own numbers of an error")
 @pytest.mark.parametrize("number, held", [(32, True), (33, True), (5, False), (112, False),
@@ -1634,6 +1635,101 @@ def test_a_count_that_cannot_be_read_while_a_file_is_held_is_not_started_again(
     assert actions(trail)[-2:] == [audit_trail.UNWRITTEN, "app_start"]
     assert trail.entries[-2].details == {"records": None, "from": None, "to": None}
     assert trail.not_written() is None and trail.verify_integrity() == (True, -1)
+
+
+def test_a_count_kept_as_not_known_is_not_said_to_be_damaged_each_time_it_is_read(
+        path, caplog):
+    trail = small(path)
+    trail.record("app_start")
+    path.with_name("audit-trail.jsonl.unwritten").write_text(json.dumps(audit_trail.UNKNOWN),
+                                                             encoding="utf-8")
+
+    assert trail.not_written() == audit_trail.UNKNOWN
+    assert "could not be read" not in caplog.text
+
+
+def a_count_of_two(path) -> Path:
+    count = path.with_name("audit-trail.jsonl.unwritten")
+    count.write_text(json.dumps({"records": 2, "from": "2026-11-24T00:00:00+00:00",
+                                 "to": "2026-11-24T00:01:00+00:00"}), encoding="utf-8")
+    return count
+
+
+def test_a_record_counted_while_a_count_that_stands_in_the_log_is_kept_is_counted(
+        path, monkeypatch):
+    trail = small(path)
+    trail.record("app_start")
+    count = a_count_of_two(path)
+    with monkeypatch.context() as holding:
+        held_by_another_program(holding, count.name)
+        trail.record("flash")
+    assert actions(trail) == ["app_start", audit_trail.UNWRITTEN, "flash"] and count.exists()
+    with path.open("ab") as fh:
+        fh.write(b'{"timestamp": "torn')
+    real = audit_trail._atomic_write_bytes
+
+    def full_disk(where, data):
+        if where == path:
+            raise OSError(errno.ENOSPC, "There is not enough space on the disk", str(where))
+        return real(where, data)
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(audit_trail, "_atomic_write_bytes", full_disk)
+        entry = trail.record("erase")
+
+    assert trail.not_written() == {"records": 1, "from": entry.timestamp, "to": entry.timestamp}
+
+
+def test_a_count_another_process_keeps_after_a_held_count_went_is_read(path, monkeypatch):
+    trail = small(path)
+    trail.record("app_start")
+    count = a_count_of_two(path)
+    with monkeypatch.context() as holding:
+        held_by_another_program(holding, count.name)
+        trail.record("flash")
+    trail.record("flash")
+    assert not count.exists()
+    # A gate command in a terminal is another process with a trail of its own.
+    other = small(path)
+    with monkeypatch.context() as refusing:
+        refused_to_open(refusing, path.name)
+        entry = other.record("gate_unlock")
+
+    assert trail.not_written() == {"records": 1, "from": entry.timestamp, "to": entry.timestamp}
+    trail.record("app_start")
+    assert actions(trail)[-2:] == [audit_trail.UNWRITTEN, "app_start"]
+    assert trail.entries[-2].details["records"] == 1
+
+
+def test_a_count_kept_in_memory_is_written_once_while_its_file_cannot_go(path, monkeypatch):
+    trail = small(path)
+    trail.record("app_start")
+    count = a_count_of_two(path)
+    with monkeypatch.context() as holding:
+        held_by_another_program(holding, count.name)
+        with monkeypatch.context() as refusing:
+            refused_to_open(refusing, path.name)
+            trail.record("flash")
+        assert trail.not_written()["records"] == 3
+        assert trail.count_not_on_disk() == "Access is denied"
+        trail.record("erase")
+        trail.record("erase")
+
+    assert actions(trail) == ["app_start", audit_trail.UNWRITTEN, "erase", "erase"]
+    assert trail.entries[1].details["records"] == 3
+    assert trail.not_written() is None and trail.verify_integrity() == (True, -1)
+
+
+def test_a_record_the_system_takes_in_parts_is_written_whole(path, monkeypatch):
+    trail = small(path)
+    trail.record("app_start")
+    real = audit_trail.os.write
+    with monkeypatch.context() as parts:
+        parts.setattr(audit_trail.os, "write", lambda fd, data: real(fd, data[:7]))
+        assert written_or_counted(trail, "flash", {"n": 1}) == (True, False)
+
+    assert actions(trail) == ["app_start", "flash"]
+    assert trail.verify_integrity() == (True, -1)
 
 
 # -- every call of the system on a record's way ---------------------------------------------------

@@ -893,3 +893,33 @@ def test_a_key_is_kept_for_the_network_the_crack_named(tmp_path):
     assert store.other_keys(key) == [{"ssid": "FromTheFile", "password": "made-up-one",
                                       "password_hex": ""}]
     assert store.get(key).ssid == "Shown"
+
+
+def test_a_key_keeps_its_network_over_a_restart_and_a_new_name_of_the_capture(tmp_path):
+    path = tmp_path / "captures.json"
+    store = CaptureStore(persist_path=str(path))
+    store.add(_capture(1, ssid="Home"))
+    key = _capture(1).key
+    store.mark_cracked(key, "made-up-one")
+
+    again = CaptureStore(persist_path=str(path))
+    again.add(_capture(1, ssid="Home2"))
+    again.mark_cracked(key, "made-up-two")
+
+    assert again.get(key).cracked_ssid == "Home2"
+    assert again.other_keys(key) == [{"ssid": "Home", "password": "made-up-one",
+                                      "password_hex": ""}]
+
+
+def test_a_key_an_older_version_saved_is_kept_under_its_capture_s_name_when_replaced(tmp_path):
+    path = tmp_path / "captures.json"
+    row = _capture(1, ssid="Home", crack_status="cracked", password="made-up-one").to_dict()
+    path.write_text(json.dumps([{name: value for name, value in row.items()
+                                 if name != "cracked_ssid"}]), encoding="utf-8")
+    store = CaptureStore(persist_path=str(path))
+    key = _capture(1).key
+
+    store.mark_cracked(key, "made-up-two")
+
+    assert store.other_keys(key) == [{"ssid": "Home", "password": "made-up-one",
+                                      "password_hex": ""}]
