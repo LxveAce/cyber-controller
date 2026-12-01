@@ -8,7 +8,8 @@ disarm. Then it waits a moment for the board to say its state.
 board whose connection ended, while no board on the port is connected.
 
 The board is the gate. No step asks for consent: none transmits, and a disarm must never wait.
-A disarm is never refused by the limit on requests, and one disarm at a time goes to a port.
+A disarm is never refused by the limit on requests, and one disarm at a time goes to a port. A
+disarm is a stop: it also goes to a board whose Dead Man's Switch prompt is in doubt, and says so.
 
 An attack sent to an armed board starts its 2 minutes again, so each line the app sends to a
 board is noted for its arm gate.
@@ -25,7 +26,7 @@ from typing import Callable
 from flask import jsonify, request, session
 
 from src.core import arm_gate
-from src.core.device_manager import Origin, PortGated, SendRefused
+from src.core.device_manager import Origin, PortGated, SendRefused, Stop
 from src.protocols import resolve_protocol_name
 from src.protocols.lxveos import ANSWER_WAIT_S
 
@@ -145,8 +146,10 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
                 return jsonify({"status": "already_disarming", "step": step,
                                 "words": ALREADY_DISARMING.format(port=port)})
             before = device.arm_said
+            stopping = Stop()
             try:
-                dm.send_text(port, line, origin=Origin.PERSON)
+                dm.send_text(port, line, origin=Origin.PERSON,
+                             stop=stopping if step == "disarm" else None)
             except PortGated:
                 status, said = gated(port)
                 return jsonify(said), status
@@ -166,8 +169,9 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
               said=said)
         answer = {"status": "sent", "step": step, "answered": answered,
                   "arm": arm_gate.view(device, time.monotonic())}
-        if not answered:
-            answer["words"] = NO_ANSWER
+        words = " ".join(filter(None, (stopping.words(port, 1), "" if answered else NO_ANSWER)))
+        if words:
+            answer["words"] = words
         return jsonify(answer)
 
     @app.route("/api/arm/remove-warning", methods=["POST"])

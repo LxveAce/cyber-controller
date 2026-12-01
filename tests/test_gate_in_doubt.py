@@ -18,12 +18,15 @@ pytest.importorskip("flask")
 from src.core.broadcast import AT_GATE, BroadcastVerb
 from src.core.deadman_auth import GateWatch
 from src.core.device_manager import Origin, PortGated, Stop
+from src.ui.web.arm_api import NO_ANSWER
 from tests.support.sim_gate import CONFIRM, PROMPT, wrong_line
 from tests.test_gate_lifted_by_output import ROW
 from tests.test_web_arm import (  # noqa: F401
+    CODE,
     PORTAL_UP,
     _creds,
     safety_settings,
+    step,
     waits,
     ws,
 )
@@ -307,3 +310,56 @@ def test_the_body_of_a_gate_says_whether_the_app_is_sure_of_it_and_why_not(ws): 
     assert [(g["port"], g["sure"], g["why"]) for g in gates] == [
         ("COM7", False, REFUSED_IN_DOUBT), ("COM8", True, "")]
     assert (refused["gate"]["sure"], refused["gate"]["why"]) == (False, REFUSED_IN_DOUBT)
+
+
+# -- a disarm is a stop ------------------------------------------------------------------------
+
+def armed_portal_then_prompt(workspace):
+    """An armed LxveOS board runs its portal. A visitor's text prints the gate's prompt, and
+    the board says nothing more, as a board at its gate would."""
+    board = workspace.lxveos()
+    workspace.start()
+    step(workspace, "request")
+    step(workspace, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+    board.silent = True
+    board.emit(PROMPT)
+    del board.wire[:]
+    return board
+
+
+def test_a_disarm_and_stop_all_reach_an_armed_board_whose_prompt_came_from_its_portal(
+        ws, waits):  # noqa: F811
+    board = armed_portal_then_prompt(ws)
+
+    disarmed = step(ws, "disarm")
+    stopped = stop_all(ws)
+
+    assert board.wire == ["disarm\n", *STOP_LINES]
+    assert (disarmed.status_code, disarmed.get_json()["words"]) == (200, " ".join((
+        went_in_doubt("COM7", PORTAL, "that line counted as one wrong password."), NO_ANSWER)))
+    assert stopped["results"][0]["detail"] == went_in_doubt(
+        "COM7", PORTAL, "each of those 3 lines counted as one wrong password.")
+
+
+@pytest.mark.parametrize("name, fields", [
+    ("request", {}), ("confirm", {"code": CODE}), ("status", {})])
+def test_the_other_steps_of_the_arm_gate_are_refused_at_a_gate_in_doubt(
+        ws, waits, name, fields):  # noqa: F811
+    board = armed_portal_then_prompt(ws)
+
+    answer = step(ws, name, **fields)
+
+    assert (answer.status_code, answer.get_json()["error"]) == (409, REFUSED_IN_DOUBT)
+    assert board.wire == []
+
+
+def test_a_disarm_to_a_sure_gate_is_refused_as_before(ws, waits):  # noqa: F811
+    board = ws.lxveos()
+    ws.start()
+    board.emit(PROMPT)
+
+    answer = step(ws, "disarm")
+
+    assert (answer.status_code, answer.get_json()["error"]) == (409, REFUSED_AT_GATE)
+    assert board.wire == []

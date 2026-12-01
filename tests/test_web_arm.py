@@ -560,7 +560,7 @@ def test_a_refusal_of_the_device_layer_is_said_in_its_words(ws, waits, monkeypat
     board = ws.lxveos()
     ws.start()
 
-    def refuse(port, command, *, origin, bound=None):
+    def refuse(port, command, *, origin, bound=None, stop=None):
         raise dm_module.SendRefused(f"The device on {port} has no text command channel.")
     monkeypatch.setattr(ws.dm, "send_text", refuse)
 
