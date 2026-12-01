@@ -461,3 +461,33 @@ def test_after_a_line_that_is_not_json_the_next_record_begins_anew_in_its_own_fi
     assert before == b"not json\n", "no record that says the log went on in a new file"
     assert (json.loads(written)["action"], json.loads(written)["prev_hash"]) == (
         "app_start", GENESIS)
+
+
+# -- a record that is kept is not thereby trusted ----------------------------------------------
+
+def test_a_later_version_s_record_whose_record_before_was_taken_out_breaks_the_chain(path):
+    first, second, third = records(path).splitlines(keepends=True)
+    path.write_bytes(later(second) + third)
+
+    assert AuditTrail(path).verify_integrity() == (False, 0)
+
+
+def test_a_record_taken_out_before_a_later_version_s_in_the_middle_breaks_the_chain(path):
+    lines = records(path, 4).splitlines(keepends=True)
+    path.write_bytes(lines[0] + later(lines[2]) + lines[3])
+
+    assert AuditTrail(path).verify_integrity() == (False, 1)
+
+
+def test_an_oldest_file_that_begins_with_a_later_version_s_continued_record_checks(path):
+    trail = small(path)
+    for number in range(300):
+        if older(path, 1).exists():
+            break
+        trail.record("flash", {"n": number})
+    first, *rest = path.read_bytes().splitlines(keepends=True)
+    assert json.loads(first)["action"] == "log_continued"
+    path.write_bytes(later(first) + b"".join(rest))
+    older(path, 1).unlink()     # as a person's delete of the oldest file leaves it
+
+    assert small(path).verify_integrity() == (True, -1)

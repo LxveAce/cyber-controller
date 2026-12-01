@@ -153,17 +153,20 @@ class AuditEntry:
 @dataclass(frozen=True)
 class Unread:
     """A whole line of JSON that is no record this version can read, as a record a later version
-    wrote with a field this one does not know. It is kept as it is. ``entry_hash`` is what the
-    record after it continues from: the hash it carries as every record does, or the genesis
+    wrote with a field this one does not know. It is kept as it is. ``prev_hash`` is the link it
+    carries to the record before it, None when it carries none as text. ``entry_hash`` is what
+    the record after it continues from: the hash it carries as every record does, or the genesis
     hash when it carries none, so that the chain begins anew after it, as the log's first record
     begins it."""
 
+    action: Any
+    prev_hash: str | None
     entry_hash: str
 
 
 def _read(line: bytes) -> AuditEntry | Unread:
-    """The record on this line, or what the record after it needs of a line this version cannot
-    read.
+    """The record on this line, or what the records around it need of a line this version
+    cannot read.
 
     Raises:
         ValueError: the line is not JSON.
@@ -172,8 +175,11 @@ def _read(line: bytes) -> AuditEntry | Unread:
     try:
         return AuditEntry(**row)
     except TypeError:
-        carried = row.get("entry_hash") if type(row) is dict else None
-        return Unread(carried if type(carried) is str else _GENESIS_HASH)
+        if type(row) is not dict:
+            return Unread(None, None, _GENESIS_HASH)
+        link, carried = row.get("prev_hash"), row.get("entry_hash")
+        return Unread(row.get("action"), link if type(link) is str else None,
+                      carried if type(carried) is str else _GENESIS_HASH)
 
 
 def _holds_a_whole(line: bytes) -> bool:
@@ -958,9 +964,10 @@ class AuditTrail:
         The oldest kept file may begin with a record that continues a file since deleted. That
         record is taken as the start: what came before it cannot be checked any more.
 
-        A record this version cannot read (:class:`Unread`, counted by :meth:`unread`) does not
-        break the chain: the record after it goes on from the hash it carries, or from the
-        genesis hash when it carries none. Its own hashes cannot be checked here.
+        A record this version cannot read (:class:`Unread`, counted by :meth:`unread`) is a link
+        of the chain as any record is: it carries the hash of the record before it, or the chain
+        is broken there, and the record after it goes on from the hash it carries. One that
+        carries no link goes on from the genesis hash. Its own hash cannot be checked here.
 
         Returns:
             (is_valid, first_bad_index) — if valid, index is -1.
@@ -982,7 +989,7 @@ class AuditTrail:
                 if entry is None:
                     log.warning("Audit chain broken at index %d (the line is not a record)", idx)
                     return False, idx
-                if type(entry) is Unread:
+                if type(entry) is Unread and entry.prev_hash is None:
                     expected_prev = entry.entry_hash
                     continue
                 if idx == 0 and entry.action == CONTINUED:
@@ -990,7 +997,7 @@ class AuditTrail:
                 if entry.prev_hash != expected_prev:
                     log.warning("Audit chain broken at index %d (prev_hash mismatch)", idx)
                     return False, idx
-                if not entry.verify():
+                if type(entry) is AuditEntry and not entry.verify():
                     log.warning("Audit chain broken at index %d (self-hash mismatch)", idx)
                     return False, idx
                 expected_prev = entry.entry_hash
