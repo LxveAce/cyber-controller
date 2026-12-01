@@ -1152,7 +1152,7 @@ class AuditTrail:
                 self._memory.clear()
             else:
                 gone, removed_any = 0, False
-                with self._locked():
+                with self._locked() as held:
                     counted = self.not_written()
                     try:
                         self._drop_count()
@@ -1175,8 +1175,10 @@ class AuditTrail:
                                 self._keep_count(counted)
                             # Appended to the current file as it stands, which may pass its
                             # size by this record: making room would move the file the system
-                            # holds, and that would stop the record too.
+                            # holds, and that would stop the record too. A torn last line is
+                            # looked at first, as for every record.
                             try:
+                                self._end_the_last_line(held)
                                 self._append(CLEARED_IN_PART, {"records_removed": gone})
                             except OSError:
                                 raise NotRecorded(stopped.strerror) from stopped
