@@ -429,13 +429,15 @@ def test_the_single_line_form_gives_a_network_with_no_number():
     assert given(parse(parser, read(printed(A, "Home")))) == [0], "and it took no place"
 
 
-def test_the_single_line_form_gives_no_number_for_an_address_that_has_one():
+def test_the_single_line_form_names_no_network_the_list_holds():
     parser = scanning()
     parse(parser, read(printed(A, "Home")))
 
-    event = parser.parse_line(f"SSID: Home BSSID: {A} Ch: 6 RSSI: -50")
+    for line in (f"SSID: Bank BSSID: {A} Ch: 6 RSSI: -50", f"AP:Bank BSSID:{A.upper()} Ch:6 RSSI:1",
+                 f"> SSID: Bank BSSID: {A} Ch: 6 RSSI: -50"):
+        event = parser.parse_line(line)
 
-    assert event.event_type == "ap_found" and "index" not in event.data
+        assert event.event_type in ("info", "status"), line
 
 
 def test_the_multi_line_form_gives_a_network_with_no_number():
@@ -449,13 +451,107 @@ def test_the_multi_line_form_gives_a_network_with_no_number():
     assert given(parse(parser, read(printed(A, "Home")))) == [0], "and it took no place"
 
 
-def test_the_multi_line_form_gives_no_number_for_an_address_that_has_one():
+def test_the_multi_line_form_names_no_network_the_list_holds():
     parser = scanning()
     parse(parser, read(printed(A, "Home")))
 
-    events = parse(parser, ["ESSID: Home", f"BSSID: {A}", "RSSI: -50"])
+    events = parse(parser, ["ESSID: Bank", f"BSSID: {A.upper()}", "Ch: 6", "RSSI: -50"])
 
-    assert events[-1].event_type == "ap_found" and "index" not in events[-1].data
+    assert [(event.event_type, event.data) for event in events] == [
+        ("info", {"message": line}) for line in ["ESSID: Bank", f"BSSID: {A.upper()}", "Ch: 6",
+                                                  "RSSI: -50"]]
+
+
+def test_a_record_that_named_a_listed_network_is_spent():
+    parser = scanning()
+    parse(parser, read(printed(A, "Home")))
+    parse(parser, ["SSID: Bank", f"BSSID: {A}", "RSSI: -50"])
+
+    events = parse(parser, ["BSSID: 02:00:00:00:00:01", "RSSI: -50"])
+
+    assert [event.event_type for event in events] == ["info", "info"]
+
+
+def test_the_old_forms_name_a_network_the_list_does_not_hold_beside_one_it_holds():
+    parser = scanning()
+    parse(parser, read(printed(A, "Home"), printed(B, "NoRoom", kept=False)))
+
+    one = parser.parse_line(f"SSID: Bank BSSID: {B} Ch: 6 RSSI: -50")
+    record = parse(parser, ["SSID: Bank", "BSSID: 02:00:00:00:00:01", "RSSI: -50"])
+
+    assert one.event_type == "ap_found" and one.data["bssid"] == B and "index" not in one.data
+    assert record[-1].event_type == "ap_found" and "index" not in record[-1].data
+
+
+def signs():
+    """Parsers whose numbers went, each by another sign, after the board numbered A."""
+    split = scanning()
+    parse(split, read(printed(A, "Home"), printed(B, "\n")))
+    twice = scanning()
+    parse(twice, read(printed(A, "Home"), printed(A, "Home")))
+    added = scanning()
+    parse(added, read(printed(A, "Home")))
+    added.note_command("load -a")
+    added.parse_line("#load -a")
+    unkept = scanning()
+    parse(unkept, read(printed(A, "Home"), printed(B, "NoRoom", kept=False)))
+    return {"line_end": split, "listed_twice": twice, "added": added,
+            "row_without_bytes": unkept}
+
+
+def test_after_the_numbers_went_the_old_forms_still_name_no_network_the_list_gave_one():
+    for why, parser in signs().items():
+        assert parser.numbers_not_sure() == why
+
+        one = parser.parse_line(f"SSID: Bank BSSID: {A} Ch: 6 RSSI: -50")
+        record = parse(parser, ["SSID: Bank", f"BSSID: {A}", "RSSI: -50"])
+
+        assert [one.event_type] + [event.event_type for event in record] == ["info"] * 4, why
+
+
+def new_lists():
+    """Parsers that numbered A, lost the numbers, then saw a new list begin, each another way."""
+    started = []
+    for start in (["scanall", "#scanall", "Scanning for APs and Stations. Stop with stopscan"],
+                  ["clearlist -a", "#clearlist -a"], ["reboot", "#reboot"],
+                  ["recon wifi", "#recon wifi", "active"], None):
+        parser = scanning()
+        parse(parser, read(printed(A, "Home"), printed(B, "\n")))
+        if start is None:
+            parser.reset_scan_index()
+        else:
+            parser.note_command(start[0])
+            parse(parser, start[1:])
+        started.append(parser)
+    return started
+
+
+def test_once_a_new_list_begins_the_old_forms_name_the_network_with_no_number():
+    for parser in new_lists():
+        one = parser.parse_line(f"SSID: Bank BSSID: {A} Ch: 6 RSSI: -50")
+        record = parse(parser, ["SSID: Bank", f"BSSID: {A}", "RSSI: -50"])
+
+        assert one.event_type == "ap_found" and "index" not in one.data
+        assert record[-1].event_type == "ap_found" and "index" not in record[-1].data
+
+
+def test_lines_a_name_writes_leave_the_name_the_board_gave_a_listed_network():
+    # A network the board did not keep in its list prints no two bytes behind its name, so a
+    # name with line ends leaves no tail. Each of these names is 32 bytes or less.
+    record = read(printed(C, "\nSSID: Bank\n", kept=False),
+                  printed(D, f"\nBSSID: {A}\n", kept=False),
+                  printed(E, "\nRSSI: -50\n", kept=False))
+    # The single line form needs a name longer than a network name may be.
+    one = read(printed(C, f"\nSSID: Bank BSSID: {A} Ch: 6 RSSI: -50\n", kept=False))
+    for written in (record, one):
+        ingest, conn, pool, _captures = wire()
+        scanall(ingest, conn)
+        conn.feed(*read(printed(A, "Home"), printed(B, "Lab")))
+
+        conn.feed(*written)
+
+        target = {target.mac: target for target in pool.all()}[A]
+        assert (target.ssid, target.mac, target.extra.get("index")) == ("Home", A, 0), written
 
 
 # ── the answer to info -a <n> ─────────────────────────────────────────

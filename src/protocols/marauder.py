@@ -186,6 +186,9 @@ class MarauderProtocol(BaseProtocol):
         self._ap_index = 0
         self._ap_indices: dict[str, int] = {}
         self._ap_names: dict[int, str] = {}
+        # Every address the board's list in front of the parser gave a number to, kept when the
+        # numbers go, until a new list begins. Only the board's own row names such a network.
+        self._listed: set[str] = set()
         self._numbering = False
         # Why the numbers of the list went, until the next scanall start (see numbers_not_sure).
         self._doubt = ""
@@ -243,6 +246,7 @@ class MarauderProtocol(BaseProtocol):
         self._ap_index = 0
         self._ap_indices.clear()
         self._ap_names.clear()
+        self._listed = set()
         self._numbering = False
 
     def _restart(self, cause: str, raw: str, *, numbering: bool) -> ParsedEvent:
@@ -255,8 +259,11 @@ class MarauderProtocol(BaseProtocol):
         return ParsedEvent(event_type="ap_list_restarted", data={"cause": cause}, raw=raw)
 
     def _not_sure(self, why: str, raw: str) -> ParsedEvent:
-        """The count and the board's list may differ from here on, so every number goes."""
+        """The count and the board's list may differ from here on, so every number goes. The
+        networks that had one are still in the board's list."""
+        listed = self._listed
         event = self._restart("not_sure", raw, numbering=False)
+        self._listed = listed
         event.data["why"] = why
         self._doubt = why
         return event
@@ -283,6 +290,7 @@ class MarauderProtocol(BaseProtocol):
             return existing
         idx = self._ap_index
         self._ap_indices[key] = idx
+        self._listed.add(key)
         self._ap_names[idx] = name
         self._ap_index += 1
         return idx
@@ -698,13 +706,13 @@ class MarauderProtocol(BaseProtocol):
                 return event
 
         # The two forms below are printed by no Marauder of v1.12.3, v1.15.1, v1.20.0 or v1.21.0
-        # as a scan: only a name from the air can make them there. So they give no number.
+        # as a scan: only a name from the air can make them there (see _old_form).
         # AP discovered — legacy single-line form (kept for back-compat / other tools).
         # Explicit BLE envelopes are already handled above. Preserve the existing client exclusion;
         # BLE-shaped text occurring inside an AP's own name must not suppress that AP.
         m = _RE_AP.search(line)
         if m and not _RE_CLIENT.search(line):
-            return self._ap_event(line, m.group(2), m.group(1).strip(),
+            return self._old_form(line, m.group(2), m.group(1).strip(),
                                   channel=int(m.group(3)), rssi=int(m.group(4)))
 
         # AP discovered — multi-line form. Accumulate
@@ -809,7 +817,7 @@ class MarauderProtocol(BaseProtocol):
         return ParsedEvent(event_type="info", data={"message": line}, raw=line)
 
     def _complete_ap(self, raw: str) -> ParsedEvent | None:
-        """Emit an ``ap_found`` event iff the in-progress record is complete.
+        """The network of the in-progress record (see _old_form) iff the record is complete.
 
         Complete = an ESSID record exists and both BSSID and RSSI have been
         captured. (Channel is optional and included when present.) Resets the
@@ -821,8 +829,17 @@ class MarauderProtocol(BaseProtocol):
             if "channel" in rec:
                 fields["channel"] = rec["channel"]
             self._ap_record = None
-            return self._ap_event(raw, rec["bssid"], rec["ssid"], **fields)
+            return self._old_form(raw, rec["bssid"], rec["ssid"], **fields)
         return None
+
+    def _old_form(self, raw: str, bssid: str, ssid: str, **fields: Any) -> ParsedEvent:
+        """A network in a form no Marauder prints as a scan, so it gives no number. A name from
+        the air can write such lines, and the target list takes the name it brings for the
+        address. So for an address the board's list holds, only the board's own row names the
+        network, and the line is plain output."""
+        if bssid.lower() in self._listed:
+            return ParsedEvent(event_type="info", data={"message": raw}, raw=raw)
+        return self._ap_event(raw, bssid, ssid, **fields)
 
     # ── Commands ─────────────────────────────────────────────────────
 
