@@ -5,9 +5,11 @@ the call and the source text of the value, and why it is let through. It is matc
 three and not by line, and an entry that matches no call fails, so the list only shrinks.
 
 ``APP_OWN`` is a value the app makes itself: its own words and numbers. Every other reason is a
-debt: text that came from outside, shown raw in a Qt tab that no launch reaches. Such text has
-to go through ``src.ui.qt.plain_text`` before a launch reaches those tabs, and a test fails
-when one does first.
+debt: text that came from outside, shown raw in a Qt tab that no launch reaches.
+
+The reasons are a guide to what whoever mends a call would have to trace, read by hand, and
+they can be wrong. They are not what keeps text from outside off a window a person can open:
+the test fails when a launch reaches any file that holds an entry, whatever its reason.
 """
 
 APP_OWN = "the app's own words"
@@ -100,7 +102,7 @@ KNOWN = [
     ('src/ui/qt/crack_lab_tab.py', 'CrackLabTab._on_export_captures',
      "f'Wrote {n} capture(s) to {path}'", TYPED),
     ('src/ui/qt/crack_lab_tab.py', 'CrackLabTab._refresh_tools',
-     "'   '.join(parts) or 'no tools detected'", APP_OWN),
+     "'   '.join(parts) or 'no tools detected'", TOOL),
     ('src/ui/qt/crack_lab_tab.py', 'CrackLabTab._pick_byo_wordlist', 'str(exc)', ERROR),
     ('src/ui/qt/crack_lab_tab.py', 'CrackLabTab._on_run',
      "f'{who} was already cracked — the recovered key is:\\n\\n{done.password}\\n\\nRun the dictio"
@@ -197,7 +199,7 @@ KNOWN = [
      "f'Not a valid firmware profile ({p.name}): {exc}'", ERROR),
     ('src/ui/qt/flash_tab.py', 'FlashTab._on_detect',
      'f"Detection flashes a small probe to the board on {port} to read its display, OVERWRITING it'
-     's current firmware.\\n\\nYou\'ll re-flash real firmware afterward. Continue?"', APP_OWN),
+     's current firmware.\\n\\nYou\'ll re-flash real firmware afterward. Continue?"', BOARD),
     ('src/ui/qt/flash_tab.py', 'FlashTab._on_detect', "f'Detecting board on {port}…'", BOARD),
     ('src/ui/qt/flash_tab.py', 'FlashTab._on_detect', 'self._log', TOOL),
     ('src/ui/qt/flash_tab.py', 'FlashTab._on_detect_chip', "f'Reading chip on {port}…'", BOARD),
@@ -238,7 +240,7 @@ KNOWN = [
      "f'Backing up flash from {port} to {path}...'", BOARD),
     ('src/ui/qt/flash_tab.py', 'FlashTab._on_erase',
      "f'This will ERASE ALL flash on the device at {port}.\\n\\nThis is destructive and cannot be "
-     "undone. Continue?'", APP_OWN),
+     "undone. Continue?'", BOARD),
     ('src/ui/qt/flash_tab.py', 'FlashTab._on_erase', "f'Erasing flash on {port}...'", BOARD),
     ('src/ui/qt/flash_tab.py', 'FlashTab._on_flash_queue',
      "f'Batch: flashing {len(jobs)} queued device(s) sequentially...'", APP_OWN),
@@ -337,7 +339,7 @@ KNOWN = [
      "f'{macro.step_count} steps | {macro.total_duration_ms}ms | Protocol: {proto} | {desc}'",
      FILE),
     ('src/ui/qt/macro_tab.py', 'MacroTab._on_play',
-     "f'Not connected to {port}. Connect first in the Devices tab.'", APP_OWN),
+     "f'Not connected to {port}. Connect first in the Devices tab.'", BOARD),
     ('src/ui/qt/macro_tab.py', 'MacroTab._on_save', "f'Failed to save macro:\\n{exc}'", ERROR),
     # src/ui/qt/main_window.py
     ('src/ui/qt/main_window.py', 'CyberControllerWindow._sync_mode_chrome',
@@ -345,11 +347,11 @@ KNOWN = [
     ('src/ui/qt/main_window.py', 'CyberControllerWindow._pterm_on_connect',
      'f\'<span style="color:#f85149;">[{msg}]</span>\'', APP_OWN),
     ('src/ui/qt/main_window.py', 'CyberControllerWindow._pterm_on_connect',
-     'f\'<span style="color:{color};">[{port}] Connected</span>\'', APP_OWN),
+     'f\'<span style="color:{color};">[{port}] Connected</span>\'', BOARD),
     ('src/ui/qt/main_window.py', 'CyberControllerWindow._pterm_on_connect',
      'f\'<span style="color:#f85149;">[{port}] Connection error: {exc}</span>\'', ERROR),
     ('src/ui/qt/main_window.py', 'CyberControllerWindow._pterm_on_disconnect',
-     'f\'<span style="color:{color};">[{port}] Disconnected</span>\'', APP_OWN),
+     'f\'<span style="color:{color};">[{port}] Disconnected</span>\'', BOARD),
     ('src/ui/qt/main_window.py', 'CyberControllerWindow._pterm_on_send',
      'f\'<span style="color:#f85149;">[{first} is not a bundled tool — the Computer target runs on'
      'ly the crack tools (aircrack-ng/hashcat/…); switch to Device(s) to send it to a board]</span'
@@ -451,7 +453,7 @@ KNOWN = [
     ('src/ui/qt/operate_home.py', '_HomeSummary.set_summary',
      "f'{d} device' + ('' if d == 1 else 's') + ' connected'", APP_OWN),
     ('src/ui/qt/operate_home.py', '_HomeSummary.set_summary',
-     "f'·  Last capture: {lc}' if lc else ''", APP_OWN),
+     "f'·  Last capture: {lc}' if lc else ''", AIR),
     # src/ui/qt/operate_tab.py
     ('src/ui/qt/operate_tab.py', 'OperateTab._rebuild_grid', 'msg', APP_OWN),
     ('src/ui/qt/operate_tab.py', 'OperateTab._rebuild_grid', 'tip', APP_OWN),
@@ -511,10 +513,10 @@ KNOWN = [
      "f'Local image: {os.path.basename(path)}'", FILE),
     ('src/ui/qt/software_tab.py', 'SoftwareTab._on_resolved',
      "f'{resolved.version}  (source: {resolved.source}, verify: {resolved.verify_model})'",
-     APP_OWN),
+     REPLY),
     ('src/ui/qt/software_tab.py', 'SoftwareTab._on_flash',
      "f'This will ERASE EVERYTHING on:\\n\\n    {name}\\n\\nand write {e.name} {self._resolved.ver"
-     "sion}.\\n\\nContinue?'", APP_OWN),
+     "sion}.\\n\\nContinue?'", BOARD),
     ('src/ui/qt/software_tab.py', 'SoftwareTab._on_flash',
      "f'Flashing {e.name} {self._resolved.version} -> {device} …'", BOARD),
     ('src/ui/qt/software_tab.py', 'SoftwareTab._on_check', 'self._on_resolved', REPLY),

@@ -412,6 +412,32 @@ def test_every_entry_says_why_in_words_the_list_knows():
     assert {entry[3] for entry in KNOWN} <= {APP_OWN, *KINDS.values()}
 
 
+def _names_in(text: str) -> set[str]:
+    """The names and dotted names an entry's source text reads."""
+    return {ast.unparse(node) for node in ast.walk(ast.parse(text, mode="eval"))
+            if isinstance(node, (ast.Name, ast.Attribute))}
+
+
+@pytest.mark.parametrize("file, function, name, kind", [
+    ("src/ui/qt/operate_home.py", "_HomeSummary.set_summary", "lc", "AIR"),
+    ("src/ui/qt/software_tab.py", "SoftwareTab._on_flash", "name", "BOARD"),
+    ("src/ui/qt/software_tab.py", "SoftwareTab._on_resolved", "resolved.version", "REPLY"),
+    ("src/ui/qt/crack_lab_tab.py", "CrackLabTab._refresh_tools", "parts", "TOOL"),
+])
+def test_text_from_outside_is_not_called_the_apps_own_words(file, function, name, kind):
+    kinds = {entry[3] for entry in KNOWN
+             if entry[:2] == (file, function) and name in _names_in(entry[2])}
+
+    assert kinds == {KINDS[kind]}
+
+
+def test_a_port_is_text_from_a_board_wherever_it_is_shown():
+    kinds = {entry[3] for entry in KNOWN if "port" in _names_in(entry[2])}
+
+    assert KINDS["BOARD"] in kinds
+    assert kinds <= {KINDS["BOARD"], KINDS["ERROR"], KINDS["TYPED"]}
+
+
 # The files a launch reaches. None of them lets a value through by the list.
 
 #: The files of the packaging that name a module to start.
