@@ -65,7 +65,9 @@ class HandshakeResult:
     that was dropped because the connection or the firmware choice changed while the probe ran:
     it says nothing about the board, and still says what was written. ``health`` is the same
     vocabulary as ``Device.health``, plus ``"gated"`` and ``"stale"``. ``note`` is a sentence
-    for a person when there is more to say than these."""
+    for a person when there is more to say than these. ``not_sure`` says why the answer is
+    doubtful: ``"no-cli"``, it named only a firmware with no command line, which proves
+    nothing; else ``""``."""
 
     health: str
     banner: str = ""
@@ -78,6 +80,7 @@ class HandshakeResult:
     sent: int = 0
     stale: bool = False
     note: str = ""
+    not_sure: str = ""
 
     def dropped(self) -> "HandshakeResult":
         """This result once it no longer applies: only the count of what was written is kept."""
@@ -107,17 +110,29 @@ def probe_commands_for(device) -> list[str]:
     return list(DEFAULT_PROBE_COMMANDS)
 
 
+#: Said when the only firmware an answer names has no command line.
+NAMES_NO_COMMAND_LINE = (
+    "{port} printed a line that names {firmware}, which has no command line. An answer to help "
+    "proves nothing about it. Choose it by hand if that is what the board runs.")
+
+
+def _said(lines, sent) -> "list[str]":
+    """The lines of a reply that say something: not blank, and no echo of a probe command."""
+    echoes = {str(command).strip().lower() for command in sent}
+    said = [ln.strip() for ln in lines if ln and ln.strip()]
+    return [ln for ln in said if ln.lstrip("#>$ ").strip().lower() not in echoes]
+
+
 def firmware_proof(lines, device, sent=()) -> "tuple[str, str]":
     """Pure. ``(firmware, banner)`` when a reply line proves what the board runs, else ``("", "")``.
 
     Proof is a line a firmware's own ``protocol.identify()`` claims. The firmware already set on
     the device is asked first. If a person picked it by hand it is the only one asked: the choice
-    is kept and still has to be proven. Otherwise every protocol is asked and the one that claims
-    the most lines wins, so a firmware remembered from an earlier connection gives way to what the
-    board says now. A line that only repeats a probe command is an echo, not an answer."""
-    echoes = {str(command).strip().lower() for command in sent}
-    said = [ln.strip() for ln in lines if ln and ln.strip()]
-    said = [ln for ln in said if ln.lstrip("#>$ ").strip().lower() not in echoes]
+    is kept and still has to be proven. Otherwise every protocol with a command line is asked and
+    the one that claims the most lines wins, so a firmware remembered from an earlier connection
+    gives way to what the board says now. A line that only repeats a probe command is an echo,
+    not an answer."""
+    said = _said(lines, sent)
     if not said:
         return ("", "")
 
@@ -153,28 +168,41 @@ def _has_known_firmware(device) -> bool:
     return bool(fw) and fw not in ("generic", "raw", "unknown")
 
 
-def detect_firmware(lines) -> "str | None":
-    """Guess the firmware from the probe-reply *lines* by running each protocol's ``identify()`` over them and
-    returning the internal name of the best match (the protocol that claims the most lines), or ``None``. The
-    generic passthrough never claims a line, so it's excluded. This is how a shared-VID ESP32 board is
-    identified from what it actually prints, instead of trusting the USB VID alone."""
-    try:
-        from src.protocols import PROTOCOLS
-    except Exception:  # noqa: BLE001
-        return None
-    best_name, best_score = None, 0
+def _claims(lines) -> "dict[str, int]":
+    """Pure. Each firmware whose ``identify()`` claims a line of *lines*, with how many it
+    claims, in ``PROTOCOLS`` order."""
+    from src.protocols import PROTOCOLS
+
+    counts: dict[str, int] = {}
     for name, cls in PROTOCOLS.items():
-        if name in ("generic", "raw"):
-            continue
         proto = cls()
         score = 0
         for ln in lines:
             try:
                 if ln and proto.identify(ln):
                     score += 1
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 -- a parser that chokes on a line claims nothing
                 pass
-        if score > best_score:
+        if score:
+            counts[name] = score
+    return counts
+
+
+def _has_a_command_line(firmware: str) -> bool:
+    from src.protocols import driver_type_for
+
+    return driver_type_for(firmware) == "text-cli"
+
+
+def detect_firmware(lines) -> "str | None":
+    """The firmware the probe-reply *lines* name: of the firmwares with a command line, the one
+    whose ``identify()`` claims the most lines, ties to the first in ``PROTOCOLS``, or ``None``.
+    This is how a shared-VID ESP32 board is identified from what it actually prints, instead of
+    trusting the USB VID alone. A firmware with no command line cannot answer a probe, and a
+    name another device sent can hold its line, so its lines count for nothing."""
+    best_name, best_score = None, 0
+    for name, score in _claims(lines).items():
+        if score > best_score and _has_a_command_line(name):
             best_name, best_score = name, score
     return best_name
 
@@ -535,8 +563,18 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     # nothing more.
     alive = any(ln and ln.strip() for ln in lines)
     answers = lines[written_at[0]:] if sent else []
+    not_sure = note = ""
     if expect is None:
         firmware, banner = firmware_proof(answers, device, sent)
+        named = _claims(_said(answers, sent))
+        no_cli = [name for name in named if not _has_a_command_line(name)]
+        if not firmware and no_cli:
+            from src.protocols import PROTOCOL_DISPLAY_NAMES
+
+            most = max(no_cli, key=named.__getitem__)
+            not_sure = "no-cli"
+            note = NAMES_NO_COMMAND_LINE.format(
+                port=device.port, firmware=PROTOCOL_DISPLAY_NAMES.get(most, most))
     else:
         banner = ""
         firmware = expected if any(until(ln) for ln in answers) else ""
@@ -547,14 +585,6 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
             device.protocol = Protocol(firmware)
         except ValueError:
             pass  # the firmware string is the truth. Some names have no Protocol member
-    if firmware and getattr(device, "driver_type", "text-cli") == "stream":
-        # A text line named a stream firmware (a Meshtastic node logs its name as it boots). It
-        # has no text CLI: the canonical banner is what the rest of the app matches on.
-        device.health = "no-cli"
-        device.fw_banner = "meshtastic/firmware (StreamAPI)"
-        return HandshakeResult(
-            health="no-cli", banner=device.fw_banner, lines=tuple(lines), alive=True,
-            identified=True, firmware=firmware, sent=len(sent))
 
     health = "alive" if alive else "no-reply"
     vocab = learn_vocabulary(answers, device)
@@ -571,7 +601,8 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     )
     return HandshakeResult(
         health=health, banner=banner, live_commands=vocab, lines=tuple(lines), alive=alive,
-        identified=bool(firmware), firmware=firmware, sent=len(sent))
+        identified=bool(firmware), firmware=firmware, sent=len(sent), note=note,
+        not_sure=not_sure)
 
 
 def _wait_for_reply(lines, *, seen: int = 0, timeout: float, settle: float,
