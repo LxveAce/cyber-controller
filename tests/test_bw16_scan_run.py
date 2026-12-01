@@ -379,8 +379,9 @@ def test_the_vampire_s_ready_line_claims_the_board():
 def test_a_marker_inside_a_line_claims_nothing():
     proto = BW16Protocol()
 
-    for line in ("3: AT+ (CH 1, RSSI -50)", row(3, "AmebaD"), row(3, "rltk_wlan"), row(3, "x AT+SCAN"),
-                 "[SCAN] Results: AT+", "[Vampire Deauther Ready] x", "x [Vampire Deauther Ready]",
+    for line in ("3: AT+ (CH 1, RSSI -50)", row(3, "AmebaD"), row(3, "rltk_wlan"),
+                 row(3, "x AT+SCAN"), "[SCAN] Results: AT+", "[Vampire Deauther Ready] x",
+                 "x [Vampire Deauther Ready]",
                  "Booting AmebaD...", "[ERROR] Unknown command: help"):
         assert proto.identify(line) is False, line
 
