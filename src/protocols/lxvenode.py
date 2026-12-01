@@ -219,17 +219,18 @@ class LxveNodeProtocol(BaseProtocol):
                 for part in _LINE_ENDS.split(text) if part]
 
     def parse_line(self, line: str) -> ParsedEvent | None:
-        line = line.strip()
-        if not line:
+        stripped = line.strip()
+        if not stripped:
             return None
 
         # Outer layer: a `LXVENODE/<v> <type> ...` node line.
-        m = _RE_EVENT.match(line)
+        m = _RE_EVENT.match(stripped)
         if m:
-            return self._parse_event(int(m.group(1)), m.group(2), m.group(3), line)
+            return self._parse_event(int(m.group(1)), m.group(2), m.group(3), stripped)
 
         # Inner layer (bare passthrough): on Wi-Fi/ESP-NOW-near the target's console/`LXVEOS/1` lines arrive
         # UNWRAPPED (no node prefix). Delegate straight to the target's own parser — the node is transparent.
+        # It gets the line as the reader gave it: its rules may read a line only from its first column.
         return self._target().parse_line(line)
 
     def _parse_event(self, version: int, etype: str, rest: str, raw: str) -> ParsedEvent | None:
