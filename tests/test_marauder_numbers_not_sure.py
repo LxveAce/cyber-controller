@@ -475,7 +475,7 @@ SECURITY = ["Open", "WEP", "WPA", "WPA2", "WPA3", "WPA/WPA2 Mixed", "WPA2 Enterp
             "WPA3 Enterprise", "WAPI", "Unknown"]
 
 
-def asked(parser, number: int, *texts: str):
+def asked(parser, number: int | str, *texts: str):
     """The app sends `info -a <number>`, the board echoes it (CommandLine.cpp:270) and answers."""
     parser.note_command(f"info -a {number}")
     return parse(parser, read(f"#info -a {number}\r\n", *texts))
@@ -770,13 +770,62 @@ def test_an_echo_comes_within_64_lines_of_the_write_or_is_none_of_it():
 
 
 def test_info_with_a_flag_and_no_number_behind_it_is_no_answer():
+    # The board reads the missing word as 0 and answers for the network at 0
+    # (CommandLine.cpp:1772), so an answer comes that no number of the app's can be tied to.
     for command in ("info -a", "info -a -s"):
         parser = scanning()
         parser.note_command(command)
 
         events = parse(parser, ["#" + command, *read(info_answer("x"))])
 
-        assert answers(events) == [] and doubted(events) == [], command
+        assert answers(events) == [] and doubted(events) == [{}], command
+
+
+def test_info_with_two_spaces_before_the_number_is_answered_for_another_network():
+    # The board splits a command at every single space and keeps the empty word between two
+    # (CommandLine.cpp:90-128). The word after -a is then "", which it reads as 0.
+    parser = scanning()
+    parser.note_command("info -a  5")
+
+    events = parse(parser, ["#info -a  5", *read(info_answer("x", A))])
+
+    assert answers(events) == []
+    assert doubted(events) == [{}], "an answer came, and it names no number"
+
+
+def test_only_info_a_and_plain_digits_as_the_app_wrote_them_start_a_reading():
+    # The first six echoes are what the board prints for what the app wrote: the text it got,
+    # trimmed at both ends (CommandLine.cpp:71-79, 270). The last two differ from what the app
+    # wrote, so they are no echo of it the board printed.
+    for wrote, echo in (("info -a \x1c5", "#info -a \x1c5"), ("info -a 5 -s", "#info -a 5 -s"),
+                        ("INFO -a 5", "#INFO -a 5"), ('info -a "5"', '#info -a "5"'),
+                        ("info  -a 5", "#info  -a 5"), ("info -a\t5", "#info -a\t5"),
+                        ("info  -a 5", "#info -a 5"), ("info -a 5", "#info -a  5")):
+        parser = scanning()
+        parser.note_command(wrote)
+
+        events = parse(parser, [echo, *read(info_answer("x", A))])
+
+        assert answers(events) == [], repr(echo)
+        assert doubted(events) == [{}], repr(echo)
+
+
+def test_a_number_with_a_nought_in_front_is_read_as_the_board_reads_it():
+    events = asked(scanning(), "05", info_answer("x", A))
+
+    assert answers(events) == [{"index": 5, "bssid": A, "channel": 6}]
+
+
+def test_a_number_the_board_cannot_hold_in_16_bits_is_no_answer():
+    # RunAPInfo takes the number as 16 bits (WiFiScan.cpp:4871): 65541 is answered for 5.
+    for number, read_as in ((65535, 65535), (65536, None), (65541, None), ("9" * 5000, None)):
+        parser = scanning()
+
+        events = asked(parser, number, info_answer("x", A))
+
+        index = [each["index"] for each in answers(events)]
+        assert index == ([] if read_as is None else [read_as]), number
+        assert doubted(events) == ([] if read_as is not None else [{}]), number
 
 
 def test_info_without_a_number_is_no_answer_about_a_network():

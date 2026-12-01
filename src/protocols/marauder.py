@@ -136,6 +136,12 @@ _INFO_ANSWER = tuple(re.compile(line) for line in (
     r"Security: (?:Open|WEP|WPA|WPA2|WPA3|WPA/WPA2 Mixed|WPA2 Enterprise|WPA3 Enterprise|WAPI"
     r"|Unknown)",
 ))
+# The only echo of an `info -a <n>` whose n the app reads as the board does. The board splits a
+# command at every single space, keeps the empty word between two, and reads the word after -a as
+# a number that is 0 for whatever it cannot read (CommandLine.cpp:90-128, 1768-1774). It keeps 16
+# bits of that number (RunAPInfo, WiFiScan.cpp:4871), so a greater one is another network's.
+_RE_INFO_ASKED = re.compile(r"info -a ([0-9]{1,5})")
+_MAX_INFO_NUMBER = 65535
 _MAX_NAME = 32       # a network name is at most 32 octets
 _SENT_KEPT = 8       # commands remembered while their echo is awaited
 _ECHO_WITHIN_LINES = 64   # the echo comes at once, behind at most the rows already on the way
@@ -184,7 +190,8 @@ class MarauderProtocol(BaseProtocol):
         # Why the numbers of the list went, until the next scanall start (see numbers_not_sure).
         self._doubt = ""
         # Commands the host sent and has not yet seen echoed, each with the count of lines
-        # read when it was sent, and the command whose echo was the last line but one.
+        # read when it was sent and the text as written, and the command whose echo was the
+        # last line but one.
         # The sender's thread adds to the list and the reader's thread takes from it.
         self._lines = 0
         self._sent: list[tuple[str, int]] = []
@@ -219,7 +226,7 @@ class MarauderProtocol(BaseProtocol):
         norm = " ".join(command.strip().lower().split())
         if norm:
             with self._sent_lock:
-                self._sent = (self._sent + [(norm, self._lines)])[-_SENT_KEPT:]
+                self._sent = (self._sent + [(norm, self._lines, command.strip())])[-_SENT_KEPT:]
 
     def forget_command(self, command: str) -> None:
         """Take back the newest note of *command*: it was not written after all."""
@@ -346,21 +353,22 @@ class MarauderProtocol(BaseProtocol):
         with self._sent_lock:
             for at in (found for found, char in enumerate(row) if char == "#"):
                 norm = " ".join(row[at + 1:].strip().lower().split())
-                for index, (sent, _when) in enumerate(self._sent):
+                for index, (sent, _when, written) in enumerate(self._sent):
                     if sent == norm and at > 0:
-                        self._sent[index] = (sent, self._lines + rows)
+                        self._sent[index] = (sent, self._lines + rows, written)
                         return row[at:]
         return ""
 
-    def _echoed(self, command: str) -> bool:
-        """Take the echo of *command*, if the host sent it a moment ago."""
+    def _echoed(self, command: str) -> str:
+        """Take the echo of *command*, if the host sent it a moment ago: the command as the host
+        wrote it, or "" when it did not send it."""
         norm = " ".join(command.strip().lower().split())
         with self._sent_lock:
-            for at, (sent, when) in enumerate(self._sent):
+            for at, (sent, when, written) in enumerate(self._sent):
                 if sent == norm and self._lines - when <= _ECHO_WITHIN_LINES:
                     self._sent = self._sent[at + 1:]    # it, and the older ones never echoed
-                    return True
-        return False
+                    return written
+        return ""
 
     def _state_line(self, line: str) -> ParsedEvent | None:
         """Lines that say what the board is doing with its list. Each needs the echo of a
@@ -369,12 +377,13 @@ class MarauderProtocol(BaseProtocol):
         echo = _RE_ECHO.fullmatch(line)
         if echo:
             command = " ".join(echo.group(1).strip().lower().split())
-            self._echo = command if self._echoed(command) else ""
+            written = self._echoed(command)
+            self._echo = command if written else ""
             self._listing = self._echo == "list -c"
             self._ip_listing = self._echo == "list -i"
             self._station_list = None
             words = self._echo.split()
-            unsure = self._info_echo(command)
+            unsure = self._info_echo(echo.group(1), written)
             self._stop_lines = _STOP_WITHIN_LINES if words[:1] == ["stopscan"] else 0
             # RunClearAPs empties the list, and a reboot loses it (WiFiScan.cpp:4442).
             if words[:1] == ["clearlist"] and "-a" in words[1:]:
@@ -487,9 +496,14 @@ class MarauderProtocol(BaseProtocol):
                 "ip": progress.group(1), "port": int(progress.group(2))})
         return None
 
-    def _info_echo(self, command: str) -> dict[str, int] | None:
-        """What the echo of *command* does to the reading of an answer to `info -a`: it ends the
-        answer being read, and the echo of one the app wrote starts the reading of its own.
+    def _info_echo(self, text: str, written: str) -> dict[str, int] | None:
+        """What an echo does to the reading of an answer to `info -a`. *text* is the echo as the
+        board printed it behind the #, *written* the command of the app's it echoes, or "".
+
+        The echo ends the answer being read. The echo of an `info -a` the app wrote starts the
+        reading of its own only when the app wrote `info -a` and plain digits and the board
+        echoed just that (see _RE_INFO_ASKED). Any other form the app wrote is answered for a
+        number the app cannot know, so it gives an ap_info_not_sure that names no number.
         Gives the data of an ap_info_not_sure, or None.
 
         The board prints no echo inside its own answer. So an echo of an `info -a` while an
@@ -501,16 +515,19 @@ class MarauderProtocol(BaseProtocol):
         reading = self._answer
         broken = reading is not None and bool(self._answer_lines)
         self._answer, self._answer_lines = None, []
-        words = command.split()
+        words = text.lower().split()
         if not _is_info_a(words):
             return None
-        unsure = [reading]
-        if self._echo and not broken:
-            self._answer = _info_number(words)
+        unsure, said = [reading], False
+        if written and not broken:
+            asked = _RE_INFO_ASKED.fullmatch(text) if text == written else None
+            number = int(asked.group(1)) if asked else None
+            self._answer = number if number is not None and number <= _MAX_INFO_NUMBER else None
+            said = self._answer is None
         else:
             unsure.append(_info_number(words))
         numbers = list(dict.fromkeys(number for number in unsure if number is not None))
-        return dict(zip(("index", "also"), numbers)) or None
+        return dict(zip(("index", "also"), numbers)) if numbers or said else None
 
     def _info_line(self, line: str) -> ParsedEvent | None:
         """A line of the answer to `info -a <n>` (see _INFO_ANSWER), read only behind the echo
