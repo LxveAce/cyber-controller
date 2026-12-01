@@ -1781,6 +1781,13 @@ def test_a_begin_line_that_lost_its_dashes_begins_a_key(text, out):
      f"\nI (5) wifi: scan: {END}\nI (6) app: {MORE_DATA}\nI (7) app: {END}",
      f"I (1) app: {K}\nI (4) wifi: scan: {BEGIN}\nI (5) wifi: scan: {END}\nI (6) app: {K}"
      f"\nI (7) app: {END}"),
+    # An END and a BEGIN in the key's dress: the rest is a key of its own, written plainly. With
+    # an END after the BEGIN as well, that key goes on after its END.
+    (f"I (1) app: {BEGIN}\nI (2) app: {KEY_DATA[0]}\nI (3) app: {END}\nI (4) app: {BEGIN}"
+     f"\nI (5) app: {MORE_DATA}\nI (6) app: {END}", f"I (1) app: {K}\nI (4) app: {K}"),
+    (f"I (1) app: {BEGIN}\nI (2) app: {KEY_DATA[0]}\nI (3) app: {END}\nI (4) app: {BEGIN}"
+     f"\nI (5) app: {END}\nI (6) app: {MORE_DATA}\nI (7) app: {KEY_DATA[1]}\nI (8) app: {END}",
+     f"I (1) app: {K}\nI (4) app: {K}\nI (6) app: {K}\nI (7) app: {K}\nI (8) app: {END}"),
     # An END first and last stays: it starts nothing and closes nothing.
     (f"scan: {END}\n{PEM}\nscan: {END}", f"scan: {END}\n<private-key>\nscan: {END}"),
     # An END in the middle, in another dress than the key's: the key goes by its letters.
@@ -1824,8 +1831,46 @@ def test_an_end_line_a_name_wrote_in_a_key_s_dress_does_not_save_the_rest_of_the
      f"{K} wrote it\nsha {MORE_DATA}"),
     (f"{BEGIN} {KEY_DATA[0]} {END} build=a1b2c3d4e5f60718\nsha {MORE_DATA}",
      f"{K} build=a1b2c3d4e5f60718\nsha {MORE_DATA}"),
+    # The key that goes on is no longer written plainly: an END on the next line closes nothing.
+    (f"{BEGIN} {KEY_DATA[0]} {END} {MORE_DATA}\n{END}\n{AFTER}", f"{K} {K}\n{END}\n{AFTER}"),
 ])
 def test_an_end_a_name_wrote_in_a_key_on_one_line_does_not_save_the_rest_of_the_key(text, out):
+    done = redact(text, Known())
+    assert (done.text, done.removed) == (out, {"private-key": 1})
+
+
+def test_a_begin_on_a_later_line_starts_a_key_of_its_own_after_a_key_on_one_line():
+    text = f"{BEGIN} {KEY_DATA[0]} {END}\nwrote it {MORE_DATA}\n{BEGIN}\n{KEY_DATA[1]}"
+    done = redact(text, Known())
+    assert (done.text, done.removed) == (f"{K}\nwrote it {MORE_DATA}\n{K}\n{K}",
+                                         {"private-key": 2})
+
+
+#: Lines that each hold a run of sixteen letters and are no line of a key's data.
+PATHS = "loaded /spiffs/wifi/config.json\n"
+
+
+@pytest.mark.parametrize("text, out", [
+    # The lines after an END are counted from it: thirty-two of them are looked at, a line of
+    # data at the last of them lets the key go on, and one after them does not.
+    (f"{BEGIN}\n{KEY_DATA[0]}\n{MORE_DATA}\n{END}\n" + QUIET * 31 + MORE_DATA,
+     f"{K}\n" + QUIET * 31 + K),
+    (f"{BEGIN}\n{KEY_DATA[0]}\n{END}\n" + PATHS * 31 + MORE_DATA,
+     f"{K}\n" + f"loaded {K}.json\n" * 31 + K),
+    (f"{BEGIN}\n{KEY_DATA[0]}\n{END}\n" + PATHS * 32 + MORE_DATA,
+     f"{K}\n" + PATHS * 32 + MORE_DATA),
+    # The lines without a run before a key's END do not count toward the end of the look.
+    (f"{BEGIN}\n" + "\n" * 31 + f"{END}\nok\n{MORE_DATA}", f"{K}\nok\n{K}"),
+    # A short line right after the END is no line after a line of data.
+    (f"{BEGIN}\n{KEY_DATA[0]}\n{END}\n{KEY_DATA[2]}\n{MORE_DATA}", f"{K}\n{KEY_DATA[2]}\n{K}"),
+    # A run after the END on its own line goes, once the key goes on.
+    (f"{BEGIN}\n{KEY_DATA[0]}\n{END} {MORE_DATA}\n{KEY_DATA[1]}", f"{K} {K}\n{K}"),
+    # A BEGIN in another dress on a line with a run lets the key go on.
+    (f"{PEM}\nscan: {BEGIN} {MORE_DATA}\n{AFTER}", f"{K}\nscan: {BEGIN} {K}\n{AFTER}"),
+    # A line of data in another dress than the key's is not more of it.
+    (f"> {BEGIN}\n> {KEY_DATA[0]}\n> {END}\n{MORE_DATA}", f"> {K}\n{MORE_DATA}"),
+])
+def test_the_lines_after_a_key_s_end_are_looked_at_from_it_for_thirty_two_lines(text, out):
     done = redact(text, Known())
     assert (done.text, done.removed) == (out, {"private-key": 1})
 
