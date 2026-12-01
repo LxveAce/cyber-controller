@@ -1,15 +1,20 @@
-"""A firmware whose answer the air cannot write gets the strict record.
+"""A firmware whose answer the air cannot write gets the strict record, and what it holds.
 
-The firmware here is made up, in the shape of ESP32 Marauder's: `info -a <n>` and `list -a` ask
-for an access point's row, which an `AP:` line answers; `sniff` starts a sniffer that prints the
-names it hears; `halt` stops it for every halt it reads, and the board says `Sniffer stopped`
-once it has. Its parser
-uses the record as the author of such a table would: an answer line asks the record what it
-knows of it, a start line tells it what started. The connection stamps each read, as the serial
-reader does, and every time is handed in.
+The firmware here is made up, and it prints nothing from the air on its console as it came: a
+name it hears is printed in hex, so no name holds a line end and none can write a line of the
+board's. A firmware that prints names as they came on the console it answers on is not this
+one: its table says `air_writes`, and nothing here holds for it.
 
-For each of the three strict rules: a line a device nearby writes is not taken, and the board's
-own answer on a quiet line is.
+`info -a <n>` and `list -a` ask for an access point's row, which an `AP:` line answers. `sniff`
+starts a sniffer that prints such a row for each access point it hears, at moments the air
+chooses; `halt` stops it for every halt it reads, and the board says `Sniffer stopped` once it
+has. Its parser uses the record as the author of such a table would: an answer line asks the
+record what it knows of it, a start line tells it what started. The connection stamps each
+read, as the serial reader does, and every time is handed in.
+
+For each strict rule: a row the sniffer prints is not taken, and the board's own answer on a
+quiet line is. And the limit, held: with the sniffer running and not known to the record, the
+first row inside a question's wait is taken, whoever printed it.
 """
 from __future__ import annotations
 
@@ -27,7 +32,7 @@ TABLE = Hears(questions={("info", "-a"): "ap", ("list", "-a"): "ap"},
               stops={("halt",): Stop(frozenset({SNIFFER}), by_writing=True)},
               from_air=frozenset({SNIFFER}), starts={("sniff",): SNIFFER}, at_connect="",
               quiet_s=1.0, wait_s=1.5, air_writes=False)
-HOME, NAME = "AP: Home", "AP: Free WiFi"
+HOME, NAME = "AP: " + "Home".encode().hex(), "AP: " + "Free WiFi".encode().hex()
 STOPPED = "Sniffer stopped"
 
 
@@ -113,7 +118,7 @@ class Session:
 
 # -- no run of questions ----------------------------------------------------------------------
 
-def test_a_name_s_line_after_the_board_printed_between_two_questions_is_not_taken():
+def test_a_row_after_the_board_printed_between_two_questions_is_not_taken():
     board = Session().at(100.0).ask("info -a 0")
     assert board.at(100.1).line(HOME) == ""
     board.at(100.5).ask("list -a")
@@ -129,7 +134,7 @@ def test_the_board_s_answer_to_a_question_on_a_quiet_line_is_taken():
 
 # -- a kind is out once -----------------------------------------------------------------------
 
-def test_a_name_s_line_after_the_board_s_answer_to_two_questions_of_one_kind_is_not_taken():
+def test_a_row_after_the_board_s_answer_to_two_questions_of_one_kind_is_not_taken():
     board = Session().at(100.0).ask("info -a 0").at(100.2).ask("list -a")
     assert board.at(100.3).line(HOME) is None
     assert board.at(100.4).line(NAME) is None
@@ -169,3 +174,14 @@ def test_a_start_the_board_refused_is_not_named_and_still_doubts():
     assert board.at(100.1).line(HOME) == "air"
     board.conn.feed("Sniffing")
     assert board.ingest.prints_from_air("COM8") == (SNIFFER,), "the board's own line"
+
+
+# -- the limit: what the record does not know of ----------------------------------------------
+
+def test_with_the_sniffer_running_unknown_the_first_row_in_the_wait_is_taken_whoever_printed_it():
+    """The app started again while the board's sniffer ran, so nothing is known to run. Its row
+    lands first inside the question's wait and is taken as the answer, and the board's own
+    answer after it answers nothing. No rule of quiet and waiting can tell the two apart."""
+    board = Session().at(100.0).ask("info -a 0")
+    assert board.at(100.05).line(NAME) == ""
+    assert board.at(100.1).line(HOME) is None
