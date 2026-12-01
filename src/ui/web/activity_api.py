@@ -105,6 +105,7 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
             "files": trail.described_files(),
             "full": full,
             "not_written": trail.not_written(),
+            "unread": trail.unread(),
             "message": " ".join(said) or None,
             "kept": True,
             "path": where(trail.path, known),
@@ -129,7 +130,8 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
         if trail is None:
             return jsonify({"error": "not_kept", "message": "The app keeps no activity log."}), 404
         whole, first_bad = trail.verify_integrity()
-        return jsonify({"whole": whole, "first_bad": first_bad, "records": trail.length})
+        return jsonify({"whole": whole, "first_bad": first_bad, "records": trail.length,
+                        "unread": trail.unread()})
 
     @app.route("/api/activity-log/clear", methods=["POST"])
     @requires_auth

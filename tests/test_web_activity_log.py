@@ -432,7 +432,7 @@ def test_a_check_walks_the_chain_and_says_where_it_breaks(home, rig):
         rig.trail.record(name)
 
     whole = rig.client.post("/api/activity-log/check", headers=HDR).get_json()
-    assert whole == {"whole": True, "first_bad": -1, "records": 3}
+    assert whole == {"whole": True, "first_bad": -1, "records": 3, "unread": 0}
 
     path = home.root / "audit-trail.jsonl"
     lines = path.read_bytes().split(b"\n")
@@ -442,7 +442,7 @@ def test_a_check_walks_the_chain_and_says_where_it_breaks(home, rig):
     path.write_bytes(b"\n".join(lines))
 
     broken = rig.client.post("/api/activity-log/check", headers=HDR).get_json()
-    assert broken == {"whole": False, "first_bad": 1, "records": 3}
+    assert broken == {"whole": False, "first_bad": 1, "records": 3, "unread": 0}
 
 
 def test_a_check_needs_the_page_s_token(home, rig):

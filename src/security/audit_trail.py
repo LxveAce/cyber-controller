@@ -885,6 +885,23 @@ class AuditTrail:
                 return len(self._memory)
             return sum(1 for _ in self._lines())
 
+    def unread(self) -> int:
+        """How many records of the log this version cannot read (:class:`Unread`), as records a
+        later version wrote. Each is kept as it is, and is read through to count them."""
+        with self._lock:
+            found = 0
+            for path in self.files():
+                try:
+                    with open(path, "rb") as fh:
+                        for line in fh:
+                            try:
+                                found += type(_read(line)) is Unread
+                            except ValueError:
+                                continue
+                except OSError:
+                    continue    # cleared or set aside by another process meanwhile
+            return found
+
     def tail(self, count: int = 10) -> list[AuditEntry]:
         """The last *count* records that can be read, oldest first. They are read from the end
         of the files, so a long trail costs no more than a short one."""
@@ -919,18 +936,22 @@ class AuditTrail:
         The oldest kept file may begin with a record that continues a file since deleted. That
         record is taken as the start: what came before it cannot be checked any more.
 
+        A record this version cannot read (:class:`Unread`, counted by :meth:`unread`) does not
+        break the chain: the record after it goes on from the hash it carries, or from the
+        genesis hash when it carries none. Its own hashes cannot be checked here.
+
         Returns:
             (is_valid, first_bad_index) — if valid, index is -1.
         """
         with self._lock:
-            records: Iterator[AuditEntry | None]
+            records: Iterator[AuditEntry | Unread | None]
             if self._persist_path is None:
                 records = iter(list(self._memory))
             else:
-                def read() -> Iterator[AuditEntry | None]:
+                def read() -> Iterator[AuditEntry | Unread | None]:
                     for line in self._lines():
                         try:
-                            yield _entry(line)
+                            yield _read(line)
                         except ValueError:
                             yield None
                 records = read()
@@ -939,6 +960,9 @@ class AuditTrail:
                 if entry is None:
                     log.warning("Audit chain broken at index %d (the line is not a record)", idx)
                     return False, idx
+                if type(entry) is Unread:
+                    expected_prev = entry.entry_hash
+                    continue
                 if idx == 0 and entry.action == CONTINUED:
                     expected_prev = entry.prev_hash
                 if entry.prev_hash != expected_prev:

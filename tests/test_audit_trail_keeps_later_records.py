@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from src.security import audit_trail
 from src.security.audit_trail import AuditTrail
 
 
@@ -245,3 +246,85 @@ def test_a_new_file_after_a_later_version_s_record_continues_from_the_hash_it_ca
     small(path).record("flash")
 
     assert rows(path)[0]["action"] == "log_continued" and rows(path)[0]["prev_hash"] == carried
+
+
+# -- counted and said, not shown as tampering ---------------------------------------------------
+
+def test_the_check_counts_records_this_version_cannot_read_and_finds_the_chain_whole(path):
+    three_with_two_later(path)
+    trail = AuditTrail(path)
+    trail.record("app_start")
+
+    assert trail.verify_integrity() == (True, -1)
+    assert trail.unread() == 2
+
+
+@pytest.mark.parametrize("unread", [b"[1, 2, 3]\n", b'{"action": "x"}\n'],
+                         ids=["a list", "an object with no hash"])
+def test_the_check_takes_the_record_after_a_line_with_no_hash_as_a_new_start(path, unread):
+    records(path)
+    append(path, unread)
+    trail = AuditTrail(path)
+    trail.record("app_start")
+    trail.record("flash")
+
+    assert trail.verify_integrity() == (True, -1)
+    assert trail.unread() == 1
+
+
+def test_a_record_that_does_not_begin_anew_after_a_line_with_no_hash_breaks_the_chain(path):
+    whole = records(path)
+    last = rows(path)[-1]["entry_hash"]
+    path.write_bytes(whole + b"[1, 2, 3]\n")
+    AuditTrail(path).record("app_start")
+    lines = path.read_bytes().splitlines(keepends=True)
+    entry = json.loads(lines[-1])
+    entry = audit_trail.AuditEntry(entry["timestamp"], entry["action"], entry["details"], last)
+    path.write_bytes(b"".join(lines[:-1]) + json.dumps(
+        audit_trail.asdict(entry), separators=(",", ":")).encode() + b"\n")
+
+    assert AuditTrail(path).verify_integrity() == (False, 4)
+
+
+def test_a_record_that_does_not_go_on_from_a_later_version_s_hash_breaks_the_chain(path):
+    first, second, third = records(path).splitlines(keepends=True)
+    path.write_bytes(first + later(second) + later(third, entry_hash="f" * 64))
+
+    trail = AuditTrail(path)
+    trail.record("app_start")
+
+    assert rows(path)[-1]["prev_hash"] == "f" * 64
+    path.write_bytes(first + later(second) + later(third) + path.read_bytes().splitlines(
+        keepends=True)[-1])
+    assert trail.verify_integrity() == (False, 3)
+
+
+def test_the_check_is_whole_from_each_file_with_a_later_version_s_record_at_the_end(path):
+    at_its_size_ending_later(path)
+    trail = small(path)
+    trail.record("flash")
+    trail.record("flash")
+
+    assert trail.verify_integrity() == (True, -1)
+    path.parent.joinpath("from-1").mkdir()
+    copy = path.parent / "from-1" / path.name
+    copy.write_bytes(path.read_bytes())
+    assert AuditTrail(copy).verify_integrity() == (True, -1)
+    assert trail.unread() == 1
+
+
+def test_a_line_that_is_not_json_still_breaks_the_chain_and_is_not_counted(path):
+    records(path)
+    trail = AuditTrail(path)
+    append(path, b"not json\n")     # after the start: nothing mends it
+    trail.record("app_start")
+
+    assert trail.verify_integrity() == (False, 3)
+    assert trail.unread() == 0
+
+
+def test_a_log_kept_in_memory_holds_no_record_it_cannot_read():
+    trail = AuditTrail()
+    trail.record("app_start")
+
+    assert trail.unread() == 0
