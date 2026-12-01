@@ -166,6 +166,10 @@ class CrossCommHub:
             self.dm.on_command_writing, self.dm.remove_command_writing_callback,
             self.ingestor.note_command_writing,
         )
+        # A gate's watch asks what on its port prints from the air, by what the board showed.
+        self._callbacks.register(
+            self.dm.set_air_rule, self.dm.remove_air_rule, self.ingestor.prints_from_air,
+        )
 
         # Routing rules engine — subscribes to target.added and dispatches via our own send sink.
         self.router = AutoRouter(self.bus, self._route, needs_confirm=self._needs_confirm)
@@ -233,8 +237,10 @@ class CrossCommHub:
         canonical = resolve_protocol_name(fw)
 
         def is_current() -> bool:
-            return (self.dm.get_device(port) is dev and self.dm.get_connection(port) is conn
-                    and getattr(conn, "is_connected", False)
+            # Asked on the reader thread too, by a gate's watch as a prompt is read: it waits on
+            # no lock of the registry, so nothing delays the port's shutting.
+            device, held = self.dm.held_as_it_stands(port)
+            return (device is dev and held is conn and getattr(conn, "is_connected", False)
                     and resolve_protocol_name(getattr(dev, "firmware", "") or "marauder")
                     == canonical)
 

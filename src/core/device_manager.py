@@ -377,6 +377,8 @@ class DeviceManager:
         # Fired with (port, command) after send_text wrote a command.
         self._on_command_sent: list = []
         self._on_command_writing: list = []
+        # Asked by each port's gate watch through _prints_from_air. None: nothing is known.
+        self._air_rule: Callable[[str], tuple[str, ...] | None] | None = None
 
         self._hotplug: HotPlugMonitor | None = None
 
@@ -436,6 +438,21 @@ class DeviceManager:
 
     def remove_command_writing_callback(self, cb) -> None:
         self._remove_callback(self._on_command_writing, cb)
+
+    def set_air_rule(self, rule: Callable[[str], tuple[str, ...] | None]) -> None:
+        """Hand in ``rule(port)``, which each port's gate watch asks when the gate shows: the
+        names of what the board on the port showed running that prints what other devices send,
+        an empty tuple when it is known that nothing such runs, None when that is not known. The
+        cross-comm hub hands in its ingestor's ``prints_from_air``. The last one handed in is
+        asked."""
+        with self._callback_lock:
+            self._air_rule = rule
+
+    def remove_air_rule(self, rule) -> None:
+        """Take *rule* back if it is the one asked. Nothing is known then."""
+        with self._callback_lock:
+            if self._air_rule is rule:
+                self._air_rule = None
 
     def _remove_callback(self, callbacks: list, cb) -> None:
         """Remove one exact registration without disturbing another consumer."""
@@ -763,15 +780,16 @@ class DeviceManager:
             return conn
 
     def _prints_from_air(self, port: str) -> tuple[str, ...]:
-        """What the board on *port* is known to run that prints what other devices send, or
-        ``()`` when nothing is known: the attacks its record holds as seen running that do, as
-        the arm gate reads them before it takes a word. The gate watch of *port* asks this on
-        the reader thread, so it is read as it stands, with no lock to wait for."""
-        from src.protocols.lxveos import HEARS
-
-        device = self._devices.get(port)
-        return () if device is None else tuple(
-            name for name in device.seen_running if name in HEARS.from_air)
+        """What the board on *port* showed running that prints what other devices send, by name,
+        as the rule handed in by :meth:`set_air_rule` answers, or ``()``. Not known is ``()``
+        too, on purpose: a prompt that is the first line of a connection is read before the
+        ingestor has attached anything, it is most likely a real gate, and the app must be sure
+        of it. With no rule handed in nothing is known, and every gate is sure. The gate watch
+        of *port* asks this on the reader thread, and the rule waits on no lock of the registry
+        and on no line being read."""
+        rule = self._air_rule
+        names = None if rule is None else rule(port)
+        return names or ()
 
     def close_connection(self, port: str, owner: str | None = None) -> None:
         """Release the serial connection for *port*. With an *owner* tag only the LAST owner's release
@@ -799,6 +817,11 @@ class DeviceManager:
         """Return the active SerialConnection for *port*, if any."""
         with self._lock:
             return self._connections.get(port)
+
+    def held_as_it_stands(self, port: str) -> tuple[Device | None, Any]:
+        """The device record of *port* and its connection as they stand, each one read, with no
+        lock to wait for. For a check made on a reader thread while a gate's prompt is read."""
+        return self._devices.get(port), self._connections.get(port)
 
     def add_connection_owner(self, port: str, owner: str) -> bool:
         """Register an ADDITIONAL owner on an already-open *port* — a borrow, e.g. a NodeLink riding a
