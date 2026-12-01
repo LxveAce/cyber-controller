@@ -369,6 +369,40 @@ def test_a_marauder_is_never_said_not_to_have_heard_whatever_its_line(bench):  #
     assert (run, board.dtr) == (("sent", 1, ""), False)
 
 
+class HandedIn:
+    """A connection the manager did not open, such as a link to a node that rides another
+    port: it has no DTR line of its own, and no ``dtr``."""
+
+    is_connected = True
+    line_ending = "\n"
+
+    def __init__(self) -> None:
+        self.wire: list = []
+
+    def on_line(self, cb) -> None:
+        pass
+
+    def remove_line_callback(self, cb) -> None:
+        pass
+
+    def write(self, text: str) -> None:
+        self.wire.append(text)
+
+    def write_bytes(self, payload: bytes) -> None:
+        self.wire.append(payload)
+
+
+def test_a_connection_handed_in_has_no_line_of_its_own_to_be_low():
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    link = HandedIn()
+    dm.attach_connection(Device(port="NODE1", firmware="flipper"), link)
+
+    run = send_held(dm, "NODE1", dm.bind("NODE1"), ("subghz rx", CTRL_C * 3), PERSON)
+
+    assert run == ("sent", 2, "")
+    assert link.wire == ["subghz rx", PRESSES]
+
+
 def test_no_case_of_a_flipper_s_stop_says_it_stopped(ws):  # noqa: F811
     marauder_and_flipper(ws)
 

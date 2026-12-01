@@ -1075,7 +1075,9 @@ class DeviceManager:
         Gives whether the board can have heard what was written: not when its firmware listens
         only while the port's DTR line is high (a Flipper's, see ``holds_dtr_for``) and the
         line was low before the write and after it. The line is read under the write lock, so
-        no probe raises it meanwhile, and is left as it stands.
+        no probe raises it meanwhile, and is left as it stands. Only a serial port this manager
+        opened has a line of its own: a link that rides another port, or one handed in, has
+        none, and its board is taken to hear.
 
         Raises:
             SendRefused: No live connection, not admitted, or no text command channel.
@@ -1084,16 +1086,17 @@ class DeviceManager:
 
         conn = self.get_connection(port)
         dev = self.get_device(port)
-        heard = True
+        with self._lock:
+            wire = self._wires.get(port)
+        own = wire is not None and wire.conn is conn
 
-        def put() -> bool:
-            nonlocal heard
-            low = holds_dtr_for(dev.firmware) and not conn.dtr
+        def put() -> tuple[bool, bool]:
+            low = own and holds_dtr_for(dev.firmware) and not conn.dtr
             delivered = deliver(conn, dev)
-            heard = not (low and not conn.dtr)
-            return delivered
+            return delivered, not (low and not conn.dtr)
 
-        if not self._admitted(port, conn, origin, put, bound):
+        delivered, heard = self._admitted(port, conn, origin, put, bound)
+        if not delivered:
             raise SendRefused(f"The device on {port} has no text command channel.")
         return heard
 

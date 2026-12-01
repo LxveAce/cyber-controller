@@ -18,6 +18,9 @@ from tests.ports import identified
 class _FakeConn:
     """Minimal stand-in for a live SerialConnection: records writes + the terminator set on it."""
 
+    #: Its DTR line, low as a port opens unless a person said the board is a Flipper.
+    dtr = False
+
     def __init__(self, connected: bool = True) -> None:
         self.is_connected = connected
         self.line_ending = "\n"
