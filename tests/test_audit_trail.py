@@ -1778,6 +1778,55 @@ def test_a_log_is_full_only_when_every_place_holds_a_file(path):
     assert trail.full is False
 
 
+def test_a_current_file_a_run_left_without_its_first_record_still_checks_once_it_is_the_oldest(
+        path, monkeypatch):
+    trail = AuditTrail(path, max_bytes=2000, kept_files=3)
+    while not (path.with_name("audit-trail.1.jsonl").exists() and path.stat().st_size >= 2000):
+        trail.record("flash")
+    real = AuditTrail._write
+
+    def ended(self, file, entry):
+        if entry.action == audit_trail.CONTINUED:
+            raise Ended
+        return real(self, file, entry)
+
+    with monkeypatch.context() as ending:
+        ending.setattr(AuditTrail, "_write", ended)
+        with pytest.raises(Ended):
+            trail.record("flash")
+    assert not path.exists()
+    again = AuditTrail(path, max_bytes=2000, kept_files=3)
+    again.record("app_start")
+    while not path.with_name("audit-trail.3.jsonl").exists():
+        again.record("flash")
+    for name in ("audit-trail.3.jsonl", "audit-trail.2.jsonl"):
+        delete(again, name)
+
+    assert again.verify_integrity() == (True, -1)
+
+
+@pytest.mark.parametrize("emptied", ["removed by hand", "its only line torn"])
+def test_the_first_record_of_an_emptied_current_file_says_the_log_goes_on(path, emptied):
+    trail = small(path)
+    while not path.with_name("audit-trail.1.jsonl").exists():
+        trail.record("flash")
+    if emptied == "removed by hand":
+        path.unlink()
+    else:
+        path.write_bytes(b'{"timestamp": "torn')
+    last = trail.entries[-1].entry_hash     # the last record of the file before
+    again = small(path)
+
+    again.record("app_start")
+
+    lines = [json.loads(line) for line in path.read_bytes().splitlines()]
+    assert [line["action"] for line in lines] == [audit_trail.CONTINUED, "app_start"]
+    assert (lines[0]["details"], lines[0]["prev_hash"]) == (
+        {"file_before": "audit-trail.1.jsonl"}, last)
+    assert lines[1]["prev_hash"] == lines[0]["entry_hash"]
+    assert again.verify_integrity() == (True, -1)
+
+
 # -- every call of the system on a record's way ---------------------------------------------------
 
 def at_its_size_with_a_count(path) -> AuditTrail:
