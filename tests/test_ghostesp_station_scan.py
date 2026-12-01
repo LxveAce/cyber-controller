@@ -164,10 +164,21 @@ def test_a_line_between_new_station_and_its_station_line_ends_it() -> None:
     (2, "Associated AP: HomeNet"),
     (3, f"AP BSSID: {AP_BSSID}, x"),
     (3, f"AP BSSID: {AP_BSSID}:00,"),
+    (3, f"AP BSSID: {AP_BSSID}"),
     (4, "x AP Vendor: Espressif"),
 ])
 def test_a_line_that_is_more_or_less_than_the_board_prints_is_not_taken(at: int, line: str) -> None:
     lines = listed_station(0)
+    lines[at] = line
+    assert clients(lines) == []
+
+
+@pytest.mark.parametrize("at, line", [
+    (2, "     STA Vendor: Google"),
+    (4, f"     AP BSSID: {AP_BSSID}"),
+])
+def test_a_new_station_line_without_its_comma_is_not_taken(at: int, line: str) -> None:
+    lines = new_station()
     lines[at] = line
     assert clients(lines) == []
 
@@ -180,8 +191,7 @@ def test_a_name_with_a_comma_in_it_is_kept_whole() -> None:
 
 def test_a_station_and_an_access_point_in_a_row_each_give_their_own() -> None:
     kinds = [ev.event_type for ev in events(listed_ap(0) + listed_station(0))]
-    assert kinds.count("ap_found") >= 1
-    assert kinds[-1] == "client_found"
+    assert kinds == ["ap_found", "client_found"]
 
 
 def test_station_resolves_end_to_end_to_a_client_target() -> None:

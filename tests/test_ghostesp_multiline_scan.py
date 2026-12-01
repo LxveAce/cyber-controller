@@ -173,10 +173,13 @@ def test_lines_out_of_their_order_give_nothing() -> None:
 @pytest.mark.parametrize("at, line", [
     (0, "x [0] SSID: Net,"),
     (0, "[0] SSID: Net"),
+    (0, "[0] SSID: Net, x"),
     (1, "BSSID: AA:BB:CC:DD:EE:FF, x"),
     (1, "BSSID: AA:BB:CC:DD:EE:FF:00,"),
+    (1, "BSSID: AA:BB:CC:DD:EE:FF"),
     (2, "RSSI: -30"),
     (3, "Channel: 6, x"),
+    (3, "Channel: 6"),
 ])
 def test_a_line_that_is_more_or_less_than_the_board_prints_is_not_taken(at: int, line: str) -> None:
     lines = ap_lines(0)
