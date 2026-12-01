@@ -204,3 +204,23 @@ def test_a_sentence_inside_a_scan_row_is_no_fix(monkeypatch):
     rig = _Rig(monkeypatch, "COM9")
     rig.connect("COM9").say(f"RSSI: -50 Ch: 6 BSSID: aa:bb:cc:dd:ee:01 ESSID: {_NAMED}")
     assert rig.gps() == {"has_fix": False}
+
+
+def test_a_line_said_after_the_app_began_to_close_reaches_no_tracker(monkeypatch):
+    from src.core import gps_tracker
+
+    fed = []
+
+    class Spy(gps_tracker.GpsTracker):
+        def update(self, line, port):
+            fed.append((line, port))
+
+    monkeypatch.setattr(gps_tracker, "GpsTracker", Spy)
+    rig = _Rig(monkeypatch, "COM7")
+    board = rig.connect("COM7")
+    board.say(_NORTH)
+    assert fed == [(_NORTH, "COM7")]
+    rig.app.extensions["cc_begin_close"]()
+    board.say(_SOUTH)
+    assert fed == [(_NORTH, "COM7")]
+    rig.app.extensions["cc_finish_close"]()

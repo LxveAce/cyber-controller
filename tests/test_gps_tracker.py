@@ -114,7 +114,8 @@ def test_the_sum_may_be_written_in_small_letters():
     assert t.snapshot()["has_fix"] is True
 
 
-@pytest.mark.parametrize("tail", ["*", "*0", "*001", "*0G", "*01 x", "* 01"])
+@pytest.mark.parametrize(
+    "tail", ["*", "*0", "*1", "*001", "*0G", "*01 x", "* 01", "*01*2A", "*2A*01"])
 def test_a_star_with_something_other_than_two_hex_digits_is_no_fix(tail):
     t = _tracker()
     t.update(_SHORT + tail, "COM7")
@@ -234,6 +235,7 @@ def test_the_newest_sure_fix_is_answered_before_a_newer_one_that_is_not():
     assert snap["port"] == "COM7"
     assert snap["sure"] is True
     assert round(snap["lat"], 2) == 37.86
+    assert snap["age_s"] == 5.0
 
 
 def test_the_newer_of_two_sure_fixes_is_answered():
@@ -301,3 +303,24 @@ def test_the_answer_of_the_air_rule_is_kept_with_the_fix_it_was_asked_for():
     assert t.snapshot()["sure"] is True
     t.update(_GGA, "COM7")
     assert t.snapshot()["sure"] is False
+
+
+_BLANKED = [" " + _SHORT + "*01", _SHORT + "*01  ", "\t" + _SHORT + "*01\r\n"]
+
+
+@pytest.mark.parametrize("line", _BLANKED)
+def test_blanks_around_a_sentence_with_its_right_sum_leave_it_a_fix(line):
+    t = _tracker()
+    t.update(line, "COM7")
+    assert t.snapshot()["has_fix"] is True
+
+
+def test_a_sure_fix_exactly_as_old_as_the_limit_still_outranks_a_newer_one_that_is_not():
+    clock = _Clock()
+    t = _tracker(_air(COM7=(), COM9=None), clock)
+    t.update(_GGA, "COM7")
+    clock.now += 30
+    t.update(_GGA_SOUTH, "COM9")
+    snap = t.snapshot(max_age_s=30.0)
+    assert snap["port"] == "COM7"
+    assert snap["age_s"] == 30.0
