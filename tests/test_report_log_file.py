@@ -446,7 +446,7 @@ def test_a_path_in_windows_space_of_devices_is_not_read_and_nothing_is_asked_of_
     assert asked == [] and "pipe" not in text and "Serial0" not in text
 
 
-ELSEWHERE = ("## End of the log file\nThe log file is on another computer, so it was not read.\n")
+ELSEWHERE = "## End of the log file\nThe log file is on a network path, so it was not read.\n"
 
 
 def no_network(*_args, **_kwargs):
@@ -477,6 +477,18 @@ def test_on_linux_and_macos_a_path_that_begins_with_two_slashes_is_asked_of_the_
     path = "//server/share/cc.log"
     asked = asked_of(monkeypatch, path, stat.S_IFDIR | 0o755)
     assert of_the_log_file(monkeypatch, path).endswith(NOT_PLAIN) and asked == [path]
+
+
+@pytest.mark.parametrize("path", ["\\\\localhost\\C$\\cc.log", "\\\\127.0.0.1\\c$\\logs\\cc.log",
+                                  "\\\\wsl.localhost\\Ubuntu\\home\\robin\\cc.log",
+                                  "\\\\wsl$\\Ubuntu\\cc.log"])
+def test_a_share_of_this_computer_is_said_to_be_on_a_network_path_and_not_elsewhere(
+        monkeypatch, path):
+    # Windows reaches these through its network, so they are not read, but they are here.
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "name", "nt")
+        said = diagnostics._by_name(path)
+    assert said == "The log file is on a network path, so it was not read."
 
 
 def test_the_name_alone_says_nothing_of_two_slashes_on_linux_and_macos(monkeypatch):

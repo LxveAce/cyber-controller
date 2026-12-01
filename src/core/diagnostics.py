@@ -405,20 +405,21 @@ def _end_of_log_file() -> _Log:
 _DEVICE_SPACE = re.compile(r"[\\/]{2}(?:\.|\?(?![\\/][A-Za-z]:))[\\/]|[\\/]\?\?[\\/]")
 
 
-#: The start of a path on another computer, as Windows reads it: two slashes and a host, or
-#: ``\\?\UNC\``. On Linux and macOS a path that begins with two slashes is on this computer.
-_ANOTHER_COMPUTER = re.compile(r"[\\/]{2}(?:\?[\\/]UNC[\\/]|(?![.?][\\/]))[^\\/]", re.IGNORECASE)
+#: The start of a network path, as Windows reads it: two slashes and a host, or ``\\?\UNC\``.
+#: The host can be this computer, as ``localhost`` is, but the path goes through the network all
+#: the same. On Linux and macOS a path that begins with two slashes is on this computer.
+_NETWORK_PATH = re.compile(r"[\\/]{2}(?:\?[\\/]UNC[\\/]|(?![.?][\\/]))[^\\/]", re.IGNORECASE)
 
 
 def _by_name(path: str) -> str | None:
-    """Why a log file at *path* is not read by its name alone, or None. On Windows a file on
-    another computer is not read: a host that is gone can keep the question waiting, and the
+    """Why a log file at *path* is not read by its name alone, or None. On Windows a file on a
+    network path is not read: a host that is gone can keep the question waiting, and the
     network is not asked. A name Windows can take for a device, also before a colon as in
     ``COM3:``, and a path in its spaces of devices are not read on any system, and nothing is
     asked of the system for them: on Windows, to ask is to open the device, a serial port among
     them."""
-    if os.name == "nt" and _ANOTHER_COMPUTER.match(path):
-        return "The log file is on another computer, so it was not read."
+    if os.name == "nt" and _NETWORK_PATH.match(path):
+        return "The log file is on a network path, so it was not read."
     if (kept_files.is_device_name(os.path.basename(path).split(":", 1)[0])
             or _DEVICE_SPACE.match(path)):
         return "The log file has a name that Windows can take for a device, so it was not read."
