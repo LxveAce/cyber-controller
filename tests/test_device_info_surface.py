@@ -116,8 +116,9 @@ def test_status_arm_field_corrects_stale_arm_state(still):
     status = LxveOSProtocol()
     unasked = status.parse_line(_STATUS + " arm=safe tx=1").data
     status.note_command("status")
-    armed = status.parse_line(_STATUS + " arm=armed tx=1").data
     safe = status.parse_line(_STATUS + " arm=safe tx=1").data
+    status.note_command("status")
+    armed = status.parse_line(_STATUS + " arm=armed tx=1").data
     dev = Device(port="COM23", firmware="lxveos")
     dev.apply_arm_state({"state": "armed"})
     dev.apply_device_info(unasked)
@@ -160,6 +161,7 @@ def test_apply_arm_state_transitions_and_never_clears_on_a_blank(still):
     assert dev.apply_arm_state(p.parse_line("LXVEOS/1 arm state=armed").data) is True
     assert dev.arm_state == "armed"
     assert dev.apply_arm_state(p.parse_line("LXVEOS/1 arm state=armed").data) is False  # idempotent
+    p.note_command("disarm")
     assert dev.apply_arm_state(p.parse_line("LXVEOS/1 arm state=safe").data) is True
     assert dev.arm_state == "safe"
     # Malformed input must preserve the last known arm state.
