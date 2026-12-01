@@ -10,6 +10,7 @@ serial reader cuts them. No test reads the clock: the hub is handed one."""
 from __future__ import annotations
 
 import base64
+import copy
 import inspect
 import logging
 import re
@@ -18,10 +19,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.core import node_link
+from src.core import node_link, node_provision
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.node_link import NodeLink
+from src.core.nodes_controller import NodesController
 from src.core.serial_handler import ConnectionState
 from src.models.device import Device
 from src.protocols.base import ParsedEvent
@@ -73,12 +75,32 @@ def _hub(clock: Clock | None = None) -> CrossCommHub:
     return CrossCommHub(DeviceManager(), clock=clock or Clock())
 
 
-def _node_link(hub: CrossCommHub):
-    """A sensing node behind its relay: the node's side seals, the app's NodeLink unseals."""
-    gateway, far_end = Wire("COM5"), Wire("relay-air")
-    link = NodeLink(gateway, KEY, NODE_ID)
+class Vault:
+    """The node keys' store, in memory."""
+
+    def __init__(self) -> None:
+        self._table: dict = {}
+
+    def get(self, key, default=None):
+        return copy.deepcopy(self._table.get(key, default))
+
+    def set(self, key, value) -> None:
+        self._table[key] = copy.deepcopy(value)
+
+
+def _node_link(hub: CrossCommHub, gateway: Wire | None = None, *, named: bool = True):
+    """A sensing node behind its relay, registered as the app registers one: through the nodes
+    controller, as a device whose firmware is "node", which the generic parser reads. An Identify
+    that names it a sensing node is ``set_firmware``, and ``named`` does that. The node's side seals
+    with the app's own NodeLink in the node role, since no real node's frame opens today."""
+    gateway = gateway or Wire("COM5")
+    far_end = Wire("relay-air")
+    vault = Vault()
+    node_provision.provision_node(vault, NODE_ID, key=KEY)
+    link = NodesController(hub.dm, vault_getter=lambda: vault).attach(NODE_ID, gateway)
     node = NodeLink(far_end, KEY, NODE_ID, role="node")
-    hub.dm.attach_connection(Device(port=link.port, firmware="csi-sensor"), link)
+    if named:
+        hub.dm.set_firmware(link.port, "csi-sensor")
 
     def says(text: str) -> None:
         node.write_bytes(text.encode())
@@ -135,6 +157,79 @@ def test_a_name_on_a_plain_port_cannot_say_the_room_is_empty():
     row = hub.sensing.get("node")
     assert (row.presence, row.verdicts) == (True, 1)
     assert [entry["port"] for entry in hub.sensing.not_taken()[0]] == ["COM9"]
+
+
+SAYS = "csi presence=1 motion=0.42 conf=0.82"
+VERDICT = ParsedEvent(
+    "sensing_verdict", {"presence": True, "motion": 0.42, "confidence": 0.82, "node_id": ""}, SAYS)
+
+
+def _on_a_plain_serial_port(hub):
+    prints = _plain_port(hub, "COM9")
+    return lambda: prints(SAYS + "\n")
+
+
+def _on_the_gateways_own_port(hub):
+    gateway = Wire("COM5")
+    hub.dm.attach_connection(Device(port="COM5", firmware="csi-sensor"), gateway)
+    _node_link(hub, gateway)
+    return lambda: gateway.deliver(SAYS)
+
+
+def _on_a_stand_in_that_only_looks_like_a_node_link(hub):
+    class LooksLikeANodeLink(Wire):
+        pass
+
+    stand_in = LooksLikeANodeLink("node:7")
+    hub.dm.attach_connection(Device(port="node:7", firmware="csi-sensor"), stand_in)
+    return lambda: stand_in.deliver(SAYS)
+
+
+def _on_a_node_link_as_the_app_registers_it(hub):
+    _link, says = _node_link(hub, named=False)
+    return lambda: says(SAYS)
+
+
+def _on_that_node_link_once_an_identify_names_it(hub):
+    _link, says = _node_link(hub)
+    return lambda: says(SAYS)
+
+
+def _on_a_node_link_gone_before_its_line_was_read(hub):
+    return lambda: hub._on_parsed_event(VERDICT, "node:7")
+
+
+@pytest.mark.parametrize("on, not_taken, rows", [
+    (_on_a_plain_serial_port, ["COM9"], 0),
+    (_on_the_gateways_own_port, ["COM5"], 0),
+    (_on_a_stand_in_that_only_looks_like_a_node_link, ["node:7"], 0),
+    (_on_a_node_link_as_the_app_registers_it, [], 0),
+    (_on_that_node_link_once_an_identify_names_it, [], 1),
+    (_on_a_node_link_gone_before_its_line_was_read, ["node:7"], 0),
+], ids=["plain-port", "gateways-port", "stand-in", "app-registered-link", "link-named-by-identify", "link-gone"])
+def test_what_passes_the_presence_gate_and_what_does_not(on, not_taken, rows):
+    """A reading is taken only when the port's connection is a NodeLink and the line reaches the
+    model. A node link as the app registers it is read by the generic parser until an Identify
+    names it a sensing node, so its reading is neither taken nor listed as not taken."""
+    hub = _hub()
+
+    on(hub)()
+
+    assert hub.sensing.count == rows
+    assert [entry["port"] for entry in hub.sensing.not_taken()[0]] == not_taken
+
+
+def test_a_node_link_takes_the_lines_it_hands_on_and_the_line_names_its_own_row():
+    """What a node link passes is its sealed text, cut at every line end, and each line says which
+    node it is from: a link for node 7 can carry a line that names node 3."""
+    hub = _hub()
+    _link, says = _node_link(hub)
+
+    says("csi node=3 presence=1 motion=0.10 conf=0.50")
+    says("x\ncsi presence=0 motion=0.00 conf=0.00")
+
+    assert sorted((row.node_id, row.presence) for row in hub.sensing.nodes(now=0.0)) == [
+        ("3", True), ("node", False)]
 
 
 def test_what_else_a_plain_port_says_is_no_reading_not_taken():
