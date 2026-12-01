@@ -272,7 +272,7 @@ def test_constructor_failure_releases_bound_socket_and_partial_callbacks(monkeyp
 def test_app_failure_after_event_wiring_rolls_back_owned_callbacks(monkeypatch):
     dm, engine, bus, pool, _conn = environment()
 
-    def fail():
+    def fail(*_args):
         raise RuntimeError("synthetic late app failure")
 
     monkeypatch.setattr("src.core.gps_tracker.GpsTracker", fail)

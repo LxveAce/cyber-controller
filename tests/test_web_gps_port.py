@@ -13,6 +13,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.models.device import Device
+from src.ui.web import app as webapp
 from src.ui.web.app import create_app
 
 _NORTH = "$GPGGA,123519,3751.65,N,12212.00,W,1,08,0.9,545.4,M,46.9,M,,*56"
@@ -49,8 +50,14 @@ class _Board:
             callback(line)
 
 
+def _air(**by_port):
+    return lambda port: by_port[port]
+
+
 class _Rig:
-    def __init__(self, monkeypatch, *ports):
+    def __init__(self, monkeypatch, *ports, air=None):
+        if air is not None:
+            monkeypatch.setattr(webapp, "_prints_from_air", air)
         self.dm = DeviceManager()
         self.boards = {port: _Board() for port in ports}
         monkeypatch.setattr(
@@ -105,6 +112,40 @@ def test_two_ports_each_give_a_fix_and_the_newer_is_named(monkeypatch):
     data = rig.gps()
     assert data["port"] == "COM7"
     assert round(data["lat"], 2) == 37.86
+
+
+def test_today_every_position_is_marked_not_sure_with_its_port(monkeypatch):
+    rig = _Rig(monkeypatch, "COM7")
+    rig.connect("COM7").say(_NORTH)
+    data = rig.gps()
+    assert data["sure"] is False
+    assert data["why"] == (
+        "The position came from COM7. The app does not know what COM7 is running. "
+        "If it prints what other devices send, a device nearby could have sent this position "
+        "as a name.")
+
+
+def test_a_port_running_sniffbeacon_gives_way_to_the_other_ports_fix(monkeypatch):
+    rig = _Rig(monkeypatch, "COM7", "COM9", air=_air(COM7=(), COM9=("sniffbeacon",)))
+    north = rig.connect("COM7")
+    south = rig.connect("COM9")
+    north.say(_NORTH)
+    south.say(_SOUTH)
+    data = rig.gps()
+    assert data["port"] == "COM7"
+    assert data["sure"] is True
+    assert "why" not in data
+
+
+def test_with_only_the_port_running_sniffbeacon_its_fix_is_answered_marked(monkeypatch):
+    rig = _Rig(monkeypatch, "COM9", air=_air(COM9=("sniffbeacon",)))
+    rig.connect("COM9").say(_SOUTH)
+    data = rig.gps()
+    assert data["port"] == "COM9"
+    assert data["sure"] is False
+    assert data["why"] == (
+        "The position came from COM9, which is running sniffbeacon and prints what other devices "
+        "send. A device nearby could have sent it as a name.")
 
 
 def test_a_second_connect_on_one_board_feeds_the_tracker_once(monkeypatch):
