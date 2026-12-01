@@ -101,6 +101,9 @@ def test_any_other_line_is_not_read(line):
     f">: ^C{ESC}[0m",
     f"{ESC}[0m>: ^C",
     f"[{ESC}[31mnfc{ESC}[0m]>: ^C",
+    f"[{ESC}[32mnfcx{ESC}[0m]>: ^C",
+    f"[{ESC}[32mir{ESC}[0m]>: ^C",
+    f"[{ESC}[32m{ESC}[0m]>: ^C",
     f"[{ESC}[32mnfc]>: ^C",
     f"[{ESC}[32mnfc{ESC}[0m]: ^C",
 ])
