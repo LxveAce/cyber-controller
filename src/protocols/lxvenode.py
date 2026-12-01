@@ -230,7 +230,7 @@ class LxveNodeProtocol(BaseProtocol):
 
         # Inner layer (bare passthrough): on Wi-Fi/ESP-NOW-near the target's console/`LXVEOS/1` lines arrive
         # UNWRAPPED (no node prefix). Delegate straight to the target's own parser — the node is transparent.
-        # It gets the line as the reader gave it: its rules may read a line only from its first column.
+        # It gets the line as the reader gave it: a rule of its may read only a line's first column.
         return self._target().parse_line(line)
 
     def _parse_event(self, version: int, etype: str, rest: str, raw: str) -> ParsedEvent | None:

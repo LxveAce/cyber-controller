@@ -83,8 +83,8 @@ class CrossCommHub:
         self._mesh_heard: dict = {}
         self._mesh_attach_lock = threading.RLock()
         self._mesh_state_lock = threading.Lock()
-        # What a person named behind a node is written, and its parser bound from it, under this,
-        # so that the last choice is always the parser.
+        # A node's far board's parser is bound from what a person named under this. Each choice
+        # is followed by its own bind, so the last choice is always the parser.
         self._relay_lock = threading.Lock()
         self._captures_persist_path = captures_persist_path
         self._init_lock = threading.Lock()
@@ -450,8 +450,7 @@ class CrossCommHub:
             raise ValueError(NOT_A_FIRMWARE.format(name=name))
         if known == "lxvenode":
             raise ValueError(NODE_ITSELF.format(name=name))
-        with self._relay_lock:
-            dev.relayed_firmware = known
+        dev.relayed_firmware = known
         conn = self.dm.get_connection(port)
         if conn is not None:
             self._attach_ingestor(port, conn)
