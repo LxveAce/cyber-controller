@@ -37,6 +37,11 @@ from tests.qt_text_known_values import APP_OWN, KINDS, KNOWN
 
 ROOT = Path(__file__).resolve().parents[1]
 
+#: The modules a launch reaches. Every value in them goes through ``plain_text``.
+LAUNCHED = ("src/app.py", "src/ui/launcher.py", "src/ui/dialogs.py",
+            "src/ui/qt/access_gate_dialog.py", "src/ui/web/desktop_qt.py",
+            "src/ui/packaged_smoke.py")
+
 #: Methods that only pass their text on to a call that reads markup: (file, Class.method) ->
 #: the position of the text among the arguments after ``self``.
 WRAPPERS = {
@@ -389,6 +394,17 @@ def test_every_entry_says_why_in_words_the_list_knows():
     assert {entry[3] for entry in KNOWN} <= {APP_OWN, *KINDS.values()}
 
 
+# The windows a launch reaches.
+
+def launched_entries(known=KNOWN) -> list[tuple]:
+    """The entries of *known* in a module a launch reaches."""
+    return [entry for entry in known if entry[0] in LAUNCHED]
+
+
+def test_the_files_a_launch_reaches_have_no_entry():
+    assert launched_entries() == []
+
+
 # The guard itself, on made-up modules.
 
 TAB = "src/ui/qt/some_tab.py"
@@ -490,3 +506,9 @@ def test_an_entry_whose_call_went_away_is_named():
     entry = (TAB, "T.f", "name", APP_OWN)
 
     assert stale([], [entry]) == [entry]
+
+
+def test_an_entry_in_a_file_a_launch_reaches_is_named():
+    entry = ("src/app.py", "_message_box", "text", KINDS["ERROR"])
+
+    assert launched_entries([entry]) == [entry]
