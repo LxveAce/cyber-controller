@@ -1277,12 +1277,22 @@ def test_a_cut_off_key_hands_each_of_its_lines_to_each_pattern_once(shape, monke
     (r"\\\\nas\\share", "<path>"),
     (r"\\nas\share\x.pcap", "<path>.pcap"),
     (r'"\\nas\share\x.pcap"', '"<path>.pcap"'),
+    (r"saved to \\\\\\\\nas\\\\share\\\\x.pcap", "saved to <path>.pcap"),
+    (r"saved \\\\\\\\nas\\\\\\\\share\\\\\\\\x.pcap", "saved <path>.pcap"),
+    (r"\\\\\\nas\\\share", "<path>"),
+    (r"open \\?\UNC\nas\share\x.pcap failed", "open <path>.pcap failed"),
+    (r'{"file": "\\\\?\\UNC\\nas\\share\\x.pcap"}', '{"file": "<path>.pcap"}'),
+    (r"\\?\unc\nas\share", "<path>"),
+    ("copied //nas/share/x.pcap", "copied <path>.pcap"),
+    ('{"file": "//nas/share/x.pcap"}', '{"file": "<path>.pcap"}'),
 ])
-def test_a_share_is_a_path_with_its_backslashes_doubled_or_not(text, out):
+def test_a_share_is_a_path_in_every_way_it_is_written(text, out):
     check(text, Known(), out, {"path": 1})
 
 
-@pytest.mark.parametrize("text", [r"x\\\\nas\\y", r"\\\\\\nas", r"a \\\\ b", r"\\\\-x"])
+@pytest.mark.parametrize("text", [r"x\\\\nas\\y", r"a \\\\ b", r"\\\\-x", r"\\?\ x",
+                                  "https://nas.example/share", "file://nas/share", "a//b",
+                                  "///nas", "// a comment"])
 def test_doubled_backslashes_that_start_no_share_stay(text):
     check(text, Known(), text, {})
 
