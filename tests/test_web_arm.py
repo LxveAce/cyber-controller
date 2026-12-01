@@ -1124,6 +1124,177 @@ def test_an_attack_the_board_says_it_stopped_once_it_is_back_is_no_longer_named(
     assert [entry["why"] for entry in safety(ws)["not_known"]] == ["air_can_write"]
 
 
+# -- a board whose port went away ----------------------------------------------------------------
+
+def plugged(ws, *looks):
+    """The hot-plug monitor of the web runtime looks at the system's ports once for each of
+    *looks*, the ports it finds then, and ends after the last."""
+    monitor = dm_module.HotPlugMonitor(ws.dm, interval=0)
+    looks = list(looks)
+
+    def scan():
+        ports = looks.pop(0)
+        if not looks:
+            monitor._stop_event.set()
+        return ports
+    ws._monkeypatch.setattr(ws.dm, "scan_ports", scan)
+    monitor.run()
+
+
+def unplugged(ws, port="COM7"):
+    plugged(ws, [Device(port=port)], [])
+
+
+def plugged_in(ws, port="COM7", **usb):
+    """The port is there again, and the board on it is connected and identified as LxveOS."""
+    plugged(ws, [], [Device(port=port, **usb)])
+    ws.dm.set_firmware(port, "lxveos")
+    return ws.connect(port)
+
+
+USB = {"vid": "303A", "pid": "1001", "serial_number": "F4:12:FA:00:11:22"}
+AWAY = ENDED_RUNNING + "Stop it at the board, or connect it again."
+HERE = "Stop it from its terminal."
+ANOTHER =" The port went away in between, so the board on it now may be another one."
+
+
+def portal_up_on_a_board_known_by_its_usb(ws):
+    ws.dm.add_device(Device(port="COM7", firmware="lxveos", **USB))
+    board = ws.connect()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+    return board
+
+
+@pytest.mark.parametrize("end", [closed, lost, None])
+def test_what_ran_when_the_port_went_away_is_said_to_be_sending(ws, waits, end):
+    portal_up_on_a_board_known_by_its_usb(ws)
+    if end is not None:
+        end(ws)
+
+    unplugged(ws)
+
+    assert ws.dm.get_device("COM7") is None
+    lamp = safety(ws)
+    assert (lamp["armed"], lamp["sure"], lamp["still_running"]) == (True, False, [])
+    assert lamp["not_known"] == [not_known("COM7", "ended_running", AWAY,
+                                           what=["the evil portal"])]
+
+
+def test_the_lamp_names_what_ran_as_soon_as_the_link_of_a_port_gone_says_it_ended(ws, waits):
+    # Pages ask the lamp again when a link says it ended.
+    board = portal_up_on_a_board_known_by_its_usb(ws)
+    seen: list = []
+    board.on_state_change(lambda _state: seen.append(safety(ws)["not_known"]))
+
+    unplugged(ws)
+
+    assert seen == [[not_known("COM7", "ended_running", AWAY, what=["the evil portal"])]]
+
+
+def test_a_board_that_said_armed_when_its_port_went_away_is_said_so(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+
+    unplugged(ws)
+
+    assert safety(ws)["not_known"] == [not_known("COM7", "ended_armed", ENDED_ARMED)]
+
+
+def test_a_board_that_ran_nothing_and_said_safe_leaves_nothing_when_its_port_goes(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "status")
+
+    unplugged(ws)
+
+    assert (safety(ws)["sure"], safety(ws)["not_known"]) == (True, [])
+
+
+def test_the_same_board_back_on_its_port_is_given_what_ran(ws, waits):
+    portal_up_on_a_board_known_by_its_usb(ws)
+    lost(ws)
+    unplugged(ws)
+    board = plugged_in(ws, **USB)
+    board.state = "safe"  # it started again, or says so
+
+    body = step(ws, "status").get_json()
+
+    assert arm_state(ws).get_json()["state"] == "", "the portal may still print from the air"
+    assert (body["answered"], arm_records(ws)[-1]["said"]) == (True, None)
+    lamp = safety(ws)
+    assert lamp["not_known"] == [not_known(
+        "COM7", "ended_running", ENDED_RUNNING + HERE, what=["the evil portal"])]
+    assert ws.dm.list_gone() == []
+
+
+@pytest.mark.parametrize("usb", [{}, {**USB, "serial_number": "F4:12:FA:00:99:99"},
+                                 {**USB, "pid": "0002"}, {**USB, "serial_number": ""}])
+def test_a_board_on_the_port_that_may_be_another_is_given_the_warning_and_told_so(ws, waits,
+                                                                                usb):
+    portal_up_on_a_board_known_by_its_usb(ws)
+    lost(ws)
+    unplugged(ws)
+
+    plugged_in(ws, **usb)
+
+    [entry] = safety(ws)["not_known"]
+    assert (entry["why"], entry["what"]) == ("ended_running", ["the evil portal"])
+    assert entry["words"] == ENDED_RUNNING + HERE + ANOTHER
+
+
+def test_a_board_with_no_serial_number_is_never_known_to_be_the_same(ws, waits):
+    ws.lxveos()
+    ws.start()
+    ws.stand_ins["COM7"].emit(PORTAL_UP)
+    lost(ws)
+    unplugged(ws)
+
+    plugged_in(ws)
+
+    assert safety(ws)["not_known"][0]["words"].endswith(ANOTHER)
+
+
+def test_the_app_s_own_stop_answered_on_the_port_back_ends_what_ran(ws, waits):
+    portal_up_on_a_board_known_by_its_usb(ws)
+    lost(ws)
+    unplugged(ws)
+    plugged_in(ws)
+
+    assert ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"}
+                   ).status_code == 200
+
+    assert [entry["why"] for entry in safety(ws)["not_known"]] == ["not_said"]
+    ws.stand_ins["COM7"].emit(PORTAL_UP)
+    lost(ws)
+    assert not safety(ws)["not_known"][0]["words"].endswith(ANOTHER)
+
+
+def test_a_person_removing_the_board_takes_what_was_kept_with_it(ws, waits):
+    portal_up_on_a_board_known_by_its_usb(ws)
+    unplugged(ws)
+
+    ws.dm.remove_device("COM7")
+
+    assert (safety(ws)["sure"], safety(ws)["not_known"], ws.dm.list_gone()) == (True, [], [])
+    plugged_in(ws, **USB)
+    assert [entry["why"] for entry in safety(ws)["not_known"]] == ["not_said"]
+
+
+def test_a_port_back_by_a_flash_s_chip_reading_is_given_what_ran(ws, waits):
+    portal_up_on_a_board_known_by_its_usb(ws)
+    unplugged(ws)
+
+    ws.dm.set_detected_chip("COM7", "esp32s3")
+
+    assert ws.dm.list_gone() == []
+    assert ws.dm.get_device("COM7").running_when_ended == ("the evil portal",)
+
+
 # lxveos_cli.c:2947-2948, as ESP-IDF logs it at info.
 STARTED = "I (412) lxveos_cli: LxveOS ready on 'bare_esp32_headless' (ui: headless, boot #7)."
 

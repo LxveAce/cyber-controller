@@ -237,6 +237,14 @@ def _guess_board_type(info: ListPortInfo) -> BoardType:
     return BoardType.UNKNOWN
 
 
+def _same_board(gone: Device, device: Device) -> bool:
+    """Whether *device*, on a port that is there again, is known to be *gone*, the board that
+    was on it: the same USB vendor, product and serial number. A port name alone is no board,
+    and a board with no serial number cannot be told from another of its kind."""
+    return bool(gone.serial_number) and (
+        (gone.vid, gone.pid, gone.serial_number) == (device.vid, device.pid, device.serial_number))
+
+
 class DeviceManager:
     """Central registry for connected serial devices.
 
@@ -256,6 +264,9 @@ class DeviceManager:
         # one in.
         self._probe_word = probe_word
         self._devices: dict[str, Device] = {}  # keyed by port
+        # port -> the record of a board whose port the system no longer lists, kept while it may
+        # still be sending (remove_device, gone=True) until the port is there again.
+        self._gone: dict[str, Device] = {}
         self._connections: dict[str, SerialConnection] = {}
         self._conn_owners: dict[str, set[str]] = {}  # port -> UI owners sharing the connection
         self._lock = threading.Lock()
@@ -369,16 +380,35 @@ class DeviceManager:
             if self._devices.get(device.port) is not device:
                 self._probe_tokens.pop(device.port, None)
             self._devices[device.port] = device
+            self._give_back(device)
         log.info("Device added: %s", device.display_name)
 
-    def remove_device(self, port: str) -> Device | None:
-        """Remove a device by port, closing its connection if open."""
+    def _give_back(self, device: Device) -> None:
+        """Give *device*, the record of the board on a port that is there again, what was kept
+        of the board on it before the port went away. Call with the registry lock held."""
+        gone = self._gone.pop(device.port, None)
+        if gone is not None:
+            device.given_back(gone, _same_board(gone, device))
+
+    def remove_device(self, port: str, *, gone: bool = False) -> Device | None:
+        """Remove a device by port, closing its connection if open. *gone* says that the system
+        no longer lists the port (the hot-plug monitor): the board may still be sending, on a
+        battery, so what the app saw it run when its connection ended, and whether it said armed
+        then, are kept for the port until it is there again (:meth:`list_gone`). A person
+        removing a board takes that with it."""
         with self._lock:
             self._probe_tokens.pop(port, None)
             device = self._devices.pop(port, None)
             conn = self._connections.pop(port, None)
             wire = self._wires.pop(port, None)
             self._conn_owners.pop(port, None)  # a physical removal drops all owners
+            self._gone.pop(port, None)
+            if gone and device is not None:
+                # Its connection may not have said it ended yet, and now it never will.
+                device.connected = False
+                device.connection_ended()
+                if device.running_when_ended or device.armed_when_ended:
+                    self._gone[port] = device
         if conn:
             self._retire(wire)
             conn.disconnect()
@@ -395,6 +425,12 @@ class DeviceManager:
         """Return a snapshot of all registered devices."""
         with self._lock:
             return list(self._devices.values())
+
+    def list_gone(self) -> list[Device]:
+        """The records kept of boards whose port the system no longer lists, while they may
+        still be sending (:meth:`remove_device`)."""
+        with self._lock:
+            return list(self._gone.values())
 
     def list_connected(self) -> list[Device]:
         """Return only devices that are currently connected."""
@@ -466,6 +502,7 @@ class DeviceManager:
             if dev is None:
                 dev = Device(port=port)
                 self._devices[port] = dev
+                self._give_back(dev)
             changed = dev.detected_chip != chip
             dev.detected_chip = chip
         if changed:
@@ -1362,7 +1399,7 @@ class HotPlugMonitor(threading.Thread):
 
                 # Removed devices
                 for port in self._known_ports - current_ports:
-                    dev = self._manager.remove_device(port)
+                    dev = self._manager.remove_device(port, gone=True)
                     if dev:
                         self._manager._fire_disconnected(dev)
                         log.info("HotPlug: device disconnected — %s", port)

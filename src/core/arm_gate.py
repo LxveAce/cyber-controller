@@ -82,6 +82,7 @@ ENDED_RUNNING = ("{} was running {} when its connection ended, and the app did n
                  "It may still be sending. {}")
 STOP_AWAY = "Stop {} at the board, or connect it again."
 STOP_HERE = "Stop {} from its terminal."
+MAY_BE_ANOTHER = "The port went away in between, so the board on it now may be another one."
 # Why the app does not take a board's word that would make it less careful (Device.not_taken).
 AIRBORNE = ("{} is running something that prints what other devices send ({}). A name sent by a "
             "device nearby can look like the board's own line, so the app does not take its word "
@@ -234,6 +235,8 @@ def not_known(device: Device) -> dict | None:
     port, running = device.port, device.running_when_ended
     if running:
         advice = (STOP_HERE if device.connected else STOP_AWAY).format(_it(running))
+        if device.may_be_another:
+            advice += " " + MAY_BE_ANOTHER
         return {"port": port, "why": "ended_running", "what": list(running),
                 "words": ENDED_RUNNING.format(port, _names(running), _it(running), advice)}
     if not device.connected:

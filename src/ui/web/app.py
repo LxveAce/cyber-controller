@@ -637,8 +637,13 @@ def create_app(
     lamp_told: dict = {}
     lamp_lock = threading.Lock()
 
+    def _lamp_boards() -> dict:
+        # A board whose port went away may still be sending, so what was kept of it is named.
+        return arm_gate.lamp(device_manager.list_devices() + device_manager.list_gone(),
+                             time.monotonic())
+
     def _lamp_moved() -> None:
-        boards = arm_gate.lamp(device_manager.list_devices(), time.monotonic())
+        boards = _lamp_boards()
         for board in boards["armed_boards"]:
             del board["age_s"]
         with lamp_lock:
@@ -3143,7 +3148,7 @@ def create_app(
         armed_rules = _armed_rules()
         gates = [gate for gate in (_gate_body(d.port) for d in device_manager.list_devices())
                  if gate is not None]
-        boards = arm_gate.lamp(device_manager.list_devices(), time.monotonic())
+        boards = _lamp_boards()
         sure = not boards["not_known"]
         armed = (bool(armed_rules) or any(b["state"] == "armed" for b in boards["armed_boards"])
                  or bool(boards["still_running"]) or not sure)

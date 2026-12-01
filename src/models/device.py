@@ -122,6 +122,10 @@ class Device:
     #: in answer to the app's own stop: the app sees no stop while it is not connected, and a
     #: board that started again says nothing of what it ran. Not written out.
     running_when_ended: tuple[str, ...] = ()
+    #: Whether running_when_ended holds what was kept while the board's port was gone, and the
+    #: board on the port now may be another one: the app could not tell it by its USB identity.
+    #: Not written out.
+    may_be_another: bool = False
     #: Why the board's last answer in this connection was not taken: "" (it was, or none came),
     #: "printing" (the board printed within the quiet time before it was asked) or "air" (it
     #: runs something that prints what other devices send, and the app sent it no stop). Not
@@ -257,6 +261,15 @@ class Device:
         self.seen_running = ()
         self._forget_gate()
 
+    def given_back(self, gone: Device, same: bool) -> None:
+        """Take what the app saw *gone*, the record of the board on this port before the port
+        went away, run when its connection ended, and whether it said armed then. *same* is
+        whether this is known to be that board."""
+        self.running_when_ended += tuple(
+            name for name in gone.running_when_ended if name not in self.running_when_ended)
+        self.armed_when_ended = self.armed_when_ended or gone.armed_when_ended
+        self.may_be_another = bool(self.running_when_ended) and (gone.may_be_another or not same)
+
     def _forget_gate(self) -> None:
         self.arm_state = self.not_taken = ""
         self.arm_state_at = self.arm_state_since = self.attack_sent_at = None
@@ -276,6 +289,7 @@ class Device:
             if doubt:
                 return
         self.running_when_ended = tuple(n for n in self.running_when_ended if n not in stopped)
+        self.may_be_another = self.may_be_another and bool(self.running_when_ended)
         running = tuple(name for name in self.seen_running if name not in stopped)
         started = data.get("started")
         if started and started not in running:
