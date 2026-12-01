@@ -1113,7 +1113,7 @@
 
   // Address-bearing targets keep their existing shared-pool identity.
   function tile(cls, n, label) {
-    return '<div class="tile ' + cls + '"><div class="n">' + esc(n) + '</div><div class="l">' + esc(label) + "</div></div>";
+    return '<div class="tile ' + esc(cls) + '"><div class="n">' + esc(n) + '</div><div class="l">' + esc(label) + "</div></div>";
   }
   function targetSignalText(target) {
     var signal = target.target_type === "ble" ? window.CCTargetSnapshots.bleSignal(target.rssi) : target.rssi;
