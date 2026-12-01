@@ -7,8 +7,13 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
+
+#: The most a test waits for another thread to get somewhere. It ends a test that would hang, and
+#: no test is paced by it.
+HAND_OVER_LIMIT = 60.0
 
 
 @pytest.fixture
@@ -680,14 +685,25 @@ def test_cancel_during_forward_dns_keeps_completed_hosts(engine, monkeypatch):
 
 
 def test_forward_dns_deadline_warns_and_scans_next_literal(engine, monkeypatch):
+    """The lookup answers only once the test is over, and the scan looks at its deadline only
+    once the lookup has begun, however late the lookup's thread runs."""
     entered, released = threading.Event(), threading.Event()
     lookups = []
 
     def resolve(*args, **kwargs):
         lookups.append(threading.current_thread())
         entered.set()
-        released.wait(2)
+        released.wait(HAND_OVER_LIMIT)
         return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 0, 0, 0))]
+
+    class LookupBegun(threading.Thread):
+        def start(self):
+            super().start()
+            assert entered.wait(HAND_OVER_LIMIT), "the lookup did not begin"
+
+    monkeypatch.setattr(engine, "threading", SimpleNamespace(Thread=LookupBegun))
+    # Slots of its own: a lookup an earlier test left running holds a shared one until it returns.
+    monkeypatch.setattr(engine, "_DNS_SLOTS", threading.BoundedSemaphore(4))
 
     async def connection(host, port):
         assert host in ("127.0.0.1", "::1")
@@ -711,7 +727,7 @@ def test_forward_dns_deadline_warns_and_scans_next_literal(engine, monkeypatch):
     finally:
         released.set()
         for lookup in lookups:
-            lookup.join(2)
+            lookup.join(HAND_OVER_LIMIT)
 
 
 def test_dns_work_is_bounded_across_scans_and_recovers(engine, monkeypatch):
