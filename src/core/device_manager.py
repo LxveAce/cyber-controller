@@ -493,8 +493,8 @@ class DeviceManager:
         """Remove a device by port, closing its connection if open. *gone* says that the system
         no longer lists the port (the hot-plug monitor): the board may still be sending, on a
         battery, so what the app saw it run when its connection ended, and whether it said armed
-        then, are kept for the port until it is there again (:meth:`list_gone`), and so is what
-        a person said runs behind an LxveNode. A person removing a board takes that with it."""
+        then, are kept for the port until it is there again (:meth:`list_gone`). A person
+        removing a board takes that with it."""
         with self._lock:
             self._probe_tokens.pop(port, None)
             device = self._devices.pop(port, None)
@@ -506,8 +506,7 @@ class DeviceManager:
                 # Its connection may not have said it ended yet, and now it never will.
                 device.connected = False
                 device.connection_ended()
-                if (device.running_when_ended or device.armed_when_ended
-                        or device.relayed_firmware):
+                if device.running_when_ended or device.armed_when_ended:
                     self._gone[port] = device
         if conn:
             self._retire(wire)

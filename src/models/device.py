@@ -259,13 +259,10 @@ class Device:
     def given_back(self, gone: Device, same: bool) -> None:
         """Take, as the new record of a port, what the app saw *gone*, the record of the board on
         it before (its port went away, or this record is put over it), run when its connection
-        ended, and whether it said armed then. *same* is whether this is known to be that board:
-        then it also takes what a person said runs behind it, unless this record says its own."""
+        ended, and whether it said armed then. *same* is whether this is known to be that board."""
         self.running_when_ended = gone.running_when_ended
         self.armed_when_ended = gone.armed_when_ended
         self.may_be_another = gone.may_be_another or not same
-        if same:
-            self.relayed_firmware = self.relayed_firmware or gone.relayed_firmware
 
     def _forget_gate(self) -> None:
         self.arm_state = self.not_taken = ""
