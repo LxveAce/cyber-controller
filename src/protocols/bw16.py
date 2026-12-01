@@ -105,7 +105,7 @@ class _Run:
     number: int
     doubts: list[dict] = field(default_factory=list)
     last: int | None = None  # the number of the row before
-    names: dict[int, str] = field(default_factory=dict)  # the first name of each number
+    names: dict[int, str] = field(default_factory=dict)  # the name each number was given
 
     def doubt(self, reason: str, numbers: tuple = (), names: tuple = ()) -> bool:
         """Mark the run doubtful for *reason*. False when it was already."""
@@ -120,8 +120,7 @@ class _Run:
             self.doubt("order", (self.last, number))
         if number in self.names:
             self.doubt("twice", (number,), (self.names[number], name))
-        else:
-            self.names[number] = name
+        self.names[number] = name
         self.last = number
 
 
