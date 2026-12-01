@@ -354,6 +354,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The answers that set the Nmap program's path in Recon and the RuView server's address say as `problem` when the settings file could not be opened and the change holds only until the app closes, as the settings routes do.
 - A crack whose capture was deleted as it started says "That capture was deleted just now, so no crack was started. Choose another capture." It used to ask you to select a captured handshake first.
 - On Linux and macOS, the box that says why Cyber Controller did not start, the box that asks whether a wiped copy starts fresh, the unlock prompt and the interface chooser show a name a board or a network sent exactly as written. A name holding HTML could make them draw something else, and a link in a box opened when you clicked it.
+- On Linux, the tray message of the Qt desktop window that says a key was recovered shows the network's name as written. The desktop's notification service could read a name holding HTML as markup and show bold text or a link the app did not write.
 
 ## [2.0.1] — 2026-09-04
 
