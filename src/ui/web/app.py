@@ -1700,6 +1700,8 @@ def create_app(
                 "password": c.password if c.crack_status == "cracked" else "",
                 # Non-text keys use hex and leave password empty.
                 "password_hex": c.password_hex if c.crack_status == "cracked" else "",
+                # The capture name can differ from the network the key belongs to.
+                "cracked_ssid": c.cracked_ssid if c.crack_status == "cracked" else "",
                 "other_keys": capture_store.other_keys(c.key),
                 "crackable": crackable,
             })
