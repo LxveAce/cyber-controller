@@ -1659,6 +1659,25 @@ def test_a_record_the_system_took_and_did_not_put_on_the_disk_is_written_and_not
     assert "did not say that it is on the disk: Input/output error" in caplog.text
 
 
+def test_a_record_the_system_did_not_confirm_is_said_until_a_later_one_is(path, monkeypatch):
+    trail = small(path)
+    trail.record("app_start")
+
+    def unsure(fd):
+        raise OSError(errno.EIO, "Input/output error")
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(audit_trail.os, "fsync", unsure)
+        trail.record("flash")
+        assert trail.unconfirmed == "Input/output error"
+        trail.record("flash")
+    assert trail.unconfirmed == "Input/output error"
+
+    trail.record("app_start")
+
+    assert trail.unconfirmed is None and trail.not_written() is None
+
+
 # -- what is said of a refusal --------------------------------------------------------------------
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows's own numbers of an error")

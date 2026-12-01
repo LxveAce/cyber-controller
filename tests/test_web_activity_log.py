@@ -1149,6 +1149,25 @@ def test_the_page_is_told_what_the_system_said_when_it_refused_the_append_of_a_r
         "could not be written. The system said: Permission denied. 1 record was not written.")
 
 
+def test_the_page_is_told_when_the_system_did_not_confirm_the_last_record(rig, monkeypatch):
+    rig.trail.record("app_start")
+
+    def unsure(fd):
+        raise OSError(errno.EIO, "Input/output error")
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(audit_trail.os, "fsync", unsure)
+        rig.trail.record("flash")
+    shown = rig.log()
+
+    assert shown["message"] == (
+        "The activity log wrote its last record, and the system did not confirm that it is on "
+        "the disk. The system said: Input/output error.")
+    assert shown["not_written"] is None and shown["records"][0]["action"] == "flash"
+    rig.trail.record("flash")
+    assert rig.log()["message"] is None
+
+
 def test_a_torn_line_a_full_disk_keeps_from_being_mended_is_not_said_to_be_held(
         rig, monkeypatch):
     rig.trail.record("app_start")

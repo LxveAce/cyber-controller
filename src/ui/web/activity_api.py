@@ -37,6 +37,9 @@ HELD = ("The activity log could not write its last record: a file of the log was
 #: What the card is told when the system refused the last record for another reason.
 REFUSED = ("The activity log could not write its last record: a file of the log could not be "
            "written. The system said: {}.")
+#: What the card is told when the system did not confirm that the last record is on the disk.
+UNCONFIRMED = ("The activity log wrote its last record, and the system did not confirm that it "
+               "is on the disk. The system said: {}.")
 #: What a clear answers when a copy of the log that a mend left could not be removed.
 COPY_LEFT = ("The activity log was cleared, and a copy of it that the app made to mend it could "
              "not be removed: {}. It holds records from before the clear. Clearing again removes "
@@ -95,6 +98,8 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
         full, why = trail.full, trail.count_not_on_disk()
         said = ([FULL] if full else []) + ([NOT_ON_DISK.format(why)] if why is not None else [])
         said += _last_refused(trail.refusal, trail.not_written())
+        unsure = trail.unconfirmed
+        said += [UNCONFIRMED.format(unsure)] if unsure is not None else []
         known = Known.here()
         return {
             "files": trail.described_files(),

@@ -345,6 +345,7 @@ class AuditTrail:
         # A count's mark that no record carried while the current file had this id and size.
         self._unsaid: tuple[str, int, int] | None = None
         self._refusal: Refusal | None = None
+        self._unconfirmed: str | None = None
         self._repeats: dict[tuple[str, str], list] = {}
         if self._persist_path is not None:
             self._init_persistence()
@@ -682,8 +683,9 @@ class AuditTrail:
 
     def _write(self, path: Path, entry: AuditEntry) -> None:
         """Append the line of *entry*. Once the line is handed to the system it stands in the
-        file for every reader, so a refusal to put it on the disk after that is warned of and
-        not raised: the record is written, and must not be counted too."""
+        file for every reader, so a refusal to put it on the disk after that is not raised: the
+        record is written, and must not be counted too. It is said (:attr:`unconfirmed`) until
+        the system confirms a later record."""
         line = json.dumps(asdict(entry), separators=(",", ":")).encode("utf-8") + b"\n"
         # O_CREAT with 0o600 so a file made here is owner-only from its first byte on POSIX.
         fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0),
@@ -696,8 +698,18 @@ class AuditTrail:
             except OSError as unsure:
                 log.warning("A record of the activity log was written, and the system did not "
                             "say that it is on the disk: %s", unsure.strerror)
+                self._unconfirmed = unsure.strerror
+            else:
+                self._unconfirmed = None
         finally:
             os.close(fd)
+
+    @property
+    def unconfirmed(self) -> str | None:
+        """What the system said when it did not confirm that the last record written is on the
+        disk. None once it confirms a later one."""
+        with self._lock:
+            return self._unconfirmed
 
     # ── recording ────────────────────────────────────────────────────
 
