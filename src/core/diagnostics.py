@@ -219,17 +219,19 @@ class _Pass:
     facts not of the report's own and the log's records. The report's own words stand as
     written: a known name that is one of them would tell the reader the name by its mark. A
     port keeps the number it was given where it was first seen, and ``removed`` counts every
-    part."""
+    part, as ``key_lines`` counts the lines that lost something to a private key."""
 
     known: redaction.Known
     ports: tuple[str, ...] = ()
     removed: dict[str, int] = field(default_factory=dict)
+    key_lines: int = 0
 
     def __call__(self, text: str) -> str:
         done = _redacted(text, self.known, self.ports)
         self.ports = done.ports
         for kind, count in done.removed.items():
             self.removed[kind] = self.removed.get(kind, 0) + count
+        self.key_lines += done.key_lines
         return done.text
 
     def going_on(self) -> _Pass:
@@ -275,6 +277,11 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
             f"Taken out before you saw it: {_counted(handed.removed)}." if handed.removed
             else "Nothing that the app looked for was found." if not_looked_for
             else "Nothing private that the app knows of was found."]
+    keys = handed.removed.get("private-key", 0)
+    if handed.key_lines > keys:
+        head.append(f"The private key took {handed.key_lines} lines of the text with it."
+                    if keys == 1 else
+                    f"The private keys took {handed.key_lines} lines of the text with them.")
     if not_looked_for:
         head.append("Not looked for, as shorter than three letters (four for a secret), not "
                     f"text, past the first {redaction.MOST_VALUES:,} values, or a part of an "

@@ -330,6 +330,43 @@ def test_the_head_names_each_kind_the_app_could_not_list_once_in_the_order_of_it
     ]
 
 
+#: A private key written whole, of 28 lines: its BEGIN line, 26 lines of data made of fixed
+#: letters in the shape of a key's, and its END line.
+KEY_OF_28_LINES = "\n".join([
+    "-----BEGIN PRIVATE KEY-----",
+    *(f"MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC{number:02d}" for number in range(26)),
+    "-----END PRIVATE KEY-----"])
+#: A private key on one line, as a JSON log line writes it.
+KEY_ON_ONE_LINE = ('{"log": "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\\n'
+                   '-----END PRIVATE KEY-----\\n"}')
+
+
+def test_the_head_says_how_many_lines_a_private_key_took_with_it(ring):
+    made = report(f"pasted the key:\n{KEY_OF_28_LINES}\nand the flash stopped", known=Known(),
+                  logs="none")
+    assert made.text.splitlines()[3:6] == [
+        "Taken out before you saw it: 1 private key.",
+        "The private key took 28 lines of the text with it.",
+        CANNOT,
+    ]
+    assert "and the flash stopped" in made.text
+
+
+def test_the_lines_the_private_keys_took_are_counted_over_the_note_and_the_log(ring):
+    said(ring, KEY_ON_ONE_LINE)
+    made = report(f"pasted the key:\n{KEY_OF_28_LINES}", known=Known())
+    assert made.text.splitlines()[3:5] == [
+        "Taken out before you saw it: 2 private keys.",
+        "The private keys took 29 lines of the text with them.",
+    ]
+
+
+def test_a_private_key_on_one_line_took_no_more_lines_than_itself_and_the_head_says_nothing_of_it(
+        ring):
+    made = report(KEY_ON_ONE_LINE, known=Known(), logs="none")
+    assert made.text.splitlines()[3:5] == ["Taken out before you saw it: 1 private key.", CANNOT]
+
+
 EACH_KIND = "\n".join([
     "password=hunter2",
     "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----",
