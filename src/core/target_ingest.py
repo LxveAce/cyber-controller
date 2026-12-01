@@ -478,7 +478,8 @@ class TargetIngestor:
     def note_command_sent(self, port: str, command: str) -> None:
         """Tell the ingestor a *command* was just written to *port* by ANY send path, so the port's
         parser can flush its scan ordinals when the command clears the device's list (`clearlist -a`
-        / `-s`) or reboots it. Then the NEXT scan restarts `select ... {index}` at 0 and a Deauth-AP
+        / `-s`), reboots it, or is one the parser says starts the list again (``restarts_list``,
+        the BW16's `AT+SCAN`). Then the NEXT scan restarts `select ... {index}` at 0 and a Deauth-AP
         index binds to the right row. This lives on the ingestor (which owns the per-port parser) so
         EVERY door into the device shares it: the routed command sink (`CrossCommHub.send_to_port`)
         AND the Devices-tab terminal Send — a hand-typed clear would otherwise leave the ordinals
@@ -496,7 +497,9 @@ class TargetIngestor:
                 if current is not None:
                     self._ble_epoch += 1
                     self._ble_sessions[port] = (current[0], self._ble_epoch, current[2])
-        if is_reboot or norm.startswith("clearlist -a"):
+        restarts_list = getattr(parser, "restarts_list", None)
+        if (is_reboot or norm.startswith("clearlist -a")
+                or (callable(restarts_list) and restarts_list(command))):
             fn = getattr(parser, "reset_scan_index", None)
             if callable(fn):
                 fn()

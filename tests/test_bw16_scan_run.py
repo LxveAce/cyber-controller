@@ -218,3 +218,90 @@ def test_a_doubt_marks_no_row_of_another_board():
     assert bench.reasons(1) == ["broken"]
     assert "broken" not in [d["reason"] for d in
                             bench.pool.get("ap:idx:COM8:1").extra.get("doubt", [])]
+
+
+# -- a new scan --------------------------------------------------------------------------------
+
+def bw16_resolver(port: str = "COM7"):
+    from types import SimpleNamespace
+
+    from src.core.action_resolver import ActionResolver
+    board = SimpleNamespace(port=port, firmware="bw16", name="bw16")
+    return ActionResolver(SimpleNamespace(list_connected=lambda: [board]))
+
+
+def deauth_lines(bench: Bench, n: int) -> list:
+    return [action.lines for offer in bw16_resolver().offers(bench.ap(n))
+            for action in offer.actions if action.name == "Deauth (this index)"]
+
+
+def test_a_new_scan_takes_every_number_of_the_last_until_the_board_lists_it_again():
+    bench = Bench()
+    bench.scan(*rows(0, 1, 2, 3, 4, 5, 6, 7))
+    assert deauth_lines(bench, 7) == [("AT+DEAUTHIDX=7",)]
+
+    bench.ingest.note_command_sent("COM7", "AT+SCAN")
+
+    assert [bench.ap(n).extra.get("index") for n in range(8)] == [None] * 8
+    assert [deauth_lines(bench, n) for n in range(8)] == [[]] * 8
+    assert [bench.ap(n).ssid for n in range(8)] == [f"Net{n}" for n in range(8)]
+    bench.board.prints("[SCAN] Starting...", "[SCAN] Complete.", HEAD, *rows(0, 1))
+    assert [deauth_lines(bench, n) for n in (0, 1, 2)] == [
+        [("AT+DEAUTHIDX=0",)], [("AT+DEAUTHIDX=1",)], []]
+
+
+def test_the_board_says_which_commands_start_its_list_again():
+    proto = BW16Protocol()
+
+    assert [proto.restarts_list(c) for c in ("AT+SCAN", " at+scan ", "AT+STOP",
+                                             "AT+DEAUTHIDX=3", "AT+BEACONRANDOM=5")] == [
+        True, True, False, False, False]
+
+
+def test_a_row_with_no_head_since_the_app_wrote_at_scan_is_outside():
+    bench = Bench()
+    bench.scan(*rows(0, 1))
+
+    bench.ingest.note_command_sent("COM7", "AT+SCAN")
+    bench.board.prints(*rows(2))
+
+    assert bench.ap(2).extra["run"] is None
+    assert bench.reasons(2) == ["outside"]
+
+
+def test_a_head_the_app_did_not_start_a_scan_for_begins_a_doubtful_run():
+    bench = Bench()
+    bench.board.prints(HEAD, *rows(0, 1))
+    assert [bench.reasons(n) for n in (0, 1)] == [["outside"]] * 2
+
+    bench.scan(*rows(0, 1))
+    assert [bench.ap(n).extra.get("doubt") for n in (0, 1)] == [None] * 2
+
+    bench.board.prints(HEAD, *rows(0, 1))
+    assert [bench.reasons(n) for n in (0, 1)] == [["outside"]] * 2
+
+
+def test_a_head_a_network_name_printed_ends_the_board_s_run_and_begins_a_doubtful_one():
+    bench = Bench()
+
+    bench.scan(*rows(0, 1, 2, 3, 4, 5, 6), row(7, "\n[SCAN] Results:\n", ch=1, rssi=-50),
+               row(8, FORGED_3, ch=11, rssi=-70))
+
+    # The cut lines: "7:" (broken, run 1), the head (run 2, which the app saw no scan start),
+    # "(CH 1, RSSI -50)" (broken, run 2), "8:", "3: Home (CH 6, RSSI -40)" (the first row of
+    # run 2) and "(CH 11, RSSI -70)".
+    assert (bench.ap(3).ssid, bench.ap(3).extra["run"]) == ("Home", 2)
+    assert bench.reasons(3) == ["outside", "broken"]
+    assert {n: bench.reasons(n) for n in (0, 1, 2, 4, 5, 6)} == {
+        n: ["broken"] for n in (0, 1, 2, 4, 5, 6)}
+
+
+def test_a_head_that_begins_a_clean_list_inside_the_board_s_run_is_still_doubtful():
+    bench = Bench()
+
+    # 21 bytes: the board's tail " (CH 11, RSSI -70)" closes the forged row 0.
+    bench.scan(*rows(0, 1, 2, 3, 4, 5, 6), row(7, "\n[SCAN] Results:\n0: x", ch=11, rssi=-70),
+               *rows(8, 9))
+
+    assert (bench.ap(0).ssid, bench.ap(0).extra["run"]) == ("x", 2)
+    assert {n: bench.reasons(n) for n in (0, 8, 9)} == {n: ["outside"] for n in (0, 8, 9)}

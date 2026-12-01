@@ -141,6 +141,20 @@ class BW16Protocol(BaseProtocol):
     def __init__(self) -> None:
         self._runs = 0  # the runs begun since this parser took the port
         self._run: _Run | None = None  # the run that is open, if one is
+        # Whether the board's list started again since the last head. The board prints one head
+        # for each scan, before any name, so only the first head after a restart is its own.
+        self._head_expected = False
+
+    def restarts_list(self, command: str) -> bool:
+        """Whether *command*, written to the board, makes it list its scan again from the
+        start: ``AT+SCAN``."""
+        return command.strip().upper().startswith("AT+SCAN")
+
+    def reset_scan_index(self) -> None:
+        """The board's list starts again: the open run ends, and the next head is the board's
+        own. Called once the app wrote a command that restarts the list, or a reboot."""
+        self._run = None
+        self._head_expected = True
 
     # ── Parsing ──────────────────────────────────────────────────────
 
@@ -152,7 +166,9 @@ class BW16Protocol(BaseProtocol):
         ``info`` event for any other non-empty line (boot / SDK noise, unknown
         output). Blank lines return ``None``.
 
-        A whole line ``[SCAN] Results:`` begins a run and the next tag line ends it. Each
+        A whole line ``[SCAN] Results:`` begins a run, and the next tag line or a restart of
+        the list (:meth:`reset_scan_index`) ends it. A run whose head is not the first since a
+        restart is doubtful from its start, with the reason ``outside``. Each
         ``ap_found`` carries ``run``: the count of the run it came in, or ``None`` outside one.
         A row of a doubtful run, or one outside any run, carries ``doubt``: the reasons, each
         ``{reason, numbers, names}`` (see :class:`_Run`). The line that first makes a run
@@ -184,6 +200,10 @@ class BW16Protocol(BaseProtocol):
             if line == _HEAD:
                 self._runs += 1
                 self._run = _Run(self._runs)
+                # A second head, or one the app started no scan for, may be a name's.
+                if not self._head_expected:
+                    self._run.doubt("outside")
+                self._head_expected = False
             tag = m.group("tag").upper()
             msg = m.group("msg").strip()
             if tag == "ERROR":
