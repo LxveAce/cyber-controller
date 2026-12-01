@@ -47,6 +47,9 @@ from tests.recon_fakes import (  # noqa: E402
 
 HDR = {"X-CSRF-Token": "tok"}
 BUILTIN = {"engine": "builtin", "targets": "127.0.0.1"}
+#: The most a test waits for a scan's thread to get somewhere. It ends a test that would hang,
+#: and no test is paced by it.
+HAND_OVER_LIMIT = 60.0
 
 
 class Audit:
@@ -136,12 +139,12 @@ class Rig:
     def first_call(self):
         """What the engine was handed. The scan's thread says when it has called the engine,
         which on a busy machine is later than the answer to the request that started it."""
-        assert self.engine.entered.wait(5), "the engine was not called"
+        assert self.engine.entered.wait(HAND_OVER_LIMIT), "the engine was not called"
         return self.engine.calls[0]
 
     def finish(self, scan_id, state="done"):
         self.engine.release.set()
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + HAND_OVER_LIMIT
         while time.monotonic() < deadline:
             if scan_id not in self.service._live:
                 scan = self.get(f"/api/recon/scans/{scan_id}").get_json()["scan"]
@@ -571,7 +574,7 @@ def test_nothing_starts_once_the_app_has_begun_closing(tmp_path):
 def test_a_running_scan_is_read_with_its_hosts_and_progress(rig):
     rig.engine.hosts, rig.engine.progress = [host("10.0.0.5", 22)], 25
     scan_id = rig.start(BUILTIN)["scan"]["id"]
-    assert rig.engine.entered.wait(5)
+    assert rig.engine.entered.wait(HAND_OVER_LIMIT)
 
     body = rig.get(f"/api/recon/scans/{scan_id}").get_json()
     assert body["scan"]["state"] == "running" and len(body["scan"]["hosts"]) == 1
@@ -596,7 +599,7 @@ def test_the_history_is_newest_first_without_hosts(rig):
 def test_output_is_read_once_and_done_only_after_the_scan_ends(rig):
     rig.engine.lines = ["Starting scan\n", "10.0.0.5 is up\n"]
     scan_id = rig.start(BUILTIN)["scan"]["id"]
-    assert rig.engine.entered.wait(5)
+    assert rig.engine.entered.wait(HAND_OVER_LIMIT)
 
     first = rig.get(f"/api/recon/scans/{scan_id}/output").get_json()
     assert first["text"] == "Starting scan\n10.0.0.5 is up\n" and first["done"] is False
@@ -625,11 +628,11 @@ def test_an_unknown_scan_is_not_found(rig, scan_id):
 def test_cancel_stops_a_running_scan_and_keeps_what_it_found(rig):
     rig.engine.hosts = [host("10.0.0.5", 22)]
     scan_id = rig.start(BUILTIN)["scan"]["id"]
-    assert rig.engine.entered.wait(5)
+    assert rig.engine.entered.wait(HAND_OVER_LIMIT)
 
     response = rig.post(f"/api/recon/scans/{scan_id}/cancel")
     assert response.status_code == 200 and response.get_json() == {"cancelled": True}
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + HAND_OVER_LIMIT
     while scan_id in rig.service._live and time.monotonic() < deadline:
         time.sleep(0.01)
     scan = rig.get(f"/api/recon/scans/{scan_id}").get_json()["scan"]
@@ -820,7 +823,7 @@ def plugged(rig):
     return rig
 
 
-def wait_until(true, seconds=5.0):
+def wait_until(true, seconds=HAND_OVER_LIMIT):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if true():
@@ -1163,7 +1166,7 @@ def test_every_port_of_an_address_is_started_from_the_board_s_list(rig):
 def test_an_address_the_board_does_not_list_fails_the_scan_with_what_to_do(rig):
     joined(rig)
     scan = rig.start({**PORTS, "address": "192.168.1.99"})["scan"]
-    wait_until(lambda: scan["id"] not in rig.service._live, seconds=10)
+    wait_until(lambda: scan["id"] not in rig.service._live)
 
     done = rig.get(f"/api/recon/scans/{scan['id']}").get_json()["scan"]
 
