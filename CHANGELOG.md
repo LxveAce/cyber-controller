@@ -447,6 +447,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A copy of the activity log that a mend of a torn line left, because the system kept it or the app ended, is removed by the next mend and by a clear. When the system does not let it go, the clear's answer says that a copy holding records from before the clear is still there, names it, and says that clearing again removes it once the system lets it go. Before, nothing removed it, and records a person had cleared stayed on the disk.
 - When the system does not confirm that the activity log's last record is on the disk, `/api/activity-log` says so in `message`, in the system's own words with no path, until a later record is confirmed. The record is not counted. Before, only the app's own log was told.
 - A record of the activity log whose details JSON cannot hold, such as a set, is written with the details it can hold, and names the others in `left_out`. It used to raise an error, was neither written nor counted, and stopped the action that asked for it.
+- The activity log no longer deletes records written by a newer version of the app when an older version opens it.
+- The check of the activity log no longer calls the log broken at a record this version cannot read, such as one a newer version wrote. The record after it goes on from the hash it carries, or begins the chain anew when it carries none. `/api/activity-log` and the check's answer give `unread`, how many such records the log holds.
 
 ## [2.0.1] — 2026-09-04
 
