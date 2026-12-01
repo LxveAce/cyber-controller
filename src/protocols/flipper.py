@@ -21,6 +21,7 @@ import secrets
 import string
 from collections.abc import Callable
 
+from src.core.hearing import Hears
 from src.models.action import PRINTS_USAGE, ActionCategory, TargetAction
 from src.models.target import TargetType
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
@@ -73,6 +74,33 @@ def answers(word: str) -> Callable[[str], bool]:
     return lambda line: pattern.fullmatch(line) is not None
 
 
+# What a Flipper's command line prints that other devices chose, by the command the app writes
+# to start it. A Sub-GHz chat prints what it receives as it came, a line end and an escape among
+# it (subghz_cli.c:1050-1065), on the console the Flipper answers on. The others are counted
+# until their text is read: each Sub-GHz decoder's own text (subghz_cli.c:285-296), the nfc
+# shell's commands, the system log, and the bytes of a file (storage_cli.c:199). From firmware
+# 1.3 on the command line starts when DTR goes high, so only what the app wrote on this
+# connection runs there. Nothing the app writes ends any of them in this record: three presses
+# end a command only if the Flipper took them, which the app cannot know. And a Flipper prints
+# no line that says one of them started, so none is read.
+_CHAT = "a Sub-GHz chat"
+_RECEIVE = "Sub-GHz receive"
+_DECODE = "Sub-GHz decode"
+_NFC = "the nfc shell"
+_LOG = "the system log"
+_FILE = "a file read from storage"
+HEARS = Hears(
+    questions={}, stops={},
+    from_air=frozenset({_CHAT, _RECEIVE, _DECODE, _NFC, _LOG, _FILE}),
+    starts={("subghz", "chat"): _CHAT, ("subghz", "rx"): _RECEIVE,
+            ("subghz", "decode_raw"): _DECODE, ("nfc",): _NFC, ("log",): _LOG,
+            ("storage", "read"): _FILE},
+    at_connect="", quiet_s=0, wait_s=0,
+    # A chat's line is the Flipper's answer on the same console, so a name from the air can
+    # write any line of its own.
+    air_writes=True)
+
+
 class FlipperProtocol(BaseProtocol):
     """Parser and command formatter for Flipper Zero CLI."""
 
@@ -82,6 +110,7 @@ class FlipperProtocol(BaseProtocol):
     # From firmware 1.3 on the USB serial service starts the command line when DTR goes high and
     # ends it when DTR goes low, and reads nothing the host sends while there is none.
     holds_dtr = True
+    HEARS = HEARS
 
     @property
     def protocol_name(self) -> str:
