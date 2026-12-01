@@ -4,6 +4,7 @@ middle of a write leaves: a last line with no line end, or one that is not JSON.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -584,3 +585,60 @@ def test_the_count_is_said_in_the_app_s_log_once_while_it_stands(path, caplog):
         trail.unread()
 
     assert len(said(caplog)) == 1
+
+
+# -- what breaking the count's reading and the mend's words on purpose asked for ----------------
+
+def test_a_line_end_given_back_is_not_said_as_a_line_taken_off(path, caplog):
+    whole = records(path)
+    path.write_bytes(whole[:-1])
+
+    with caplog.at_level("WARNING", logger="src.security.audit_trail"):
+        AuditTrail(path)
+
+    assert said(caplog) == []
+
+
+def counted_once(path) -> tuple[AuditTrail, os.stat_result]:
+    """A log of three records, the middle one a later version's and checked, counted once. The
+    trail, and what the system said of its file then."""
+    trail = middle_later(path)
+    assert (trail.unread(), trail.unchecked()) == (1, 0)
+    return trail, path.stat()
+
+
+def changed(path) -> bytes:
+    """The file with the later version's details changed, at the same size."""
+    data = path.read_bytes()
+    assert data.count(b'"n": 1') == 1
+    return data.replace(b'"n": 1', b'"n": 7')
+
+
+def test_the_count_is_read_again_when_only_the_size_of_a_file_changed(path):
+    trail, seen = counted_once(path)
+    append(path, later(path.read_bytes().splitlines(keepends=True)[-1]))
+    os.utime(path, ns=(seen.st_atime_ns, seen.st_mtime_ns))
+
+    assert (trail.unread(), trail.unchecked()) == (2, 0)
+
+
+def test_the_count_is_read_again_when_only_the_id_of_a_file_changed(path):
+    trail, seen = counted_once(path)
+    other = path.with_name("other")
+    other.write_bytes(changed(path))
+    os.replace(other, path)     # as a mend or another process replaces the file
+    os.utime(path, ns=(seen.st_atime_ns, seen.st_mtime_ns))
+    assert path.stat().st_size == seen.st_size
+
+    assert (trail.unread(), trail.unchecked()) == (1, 1)
+
+
+def test_the_count_is_read_again_when_only_the_time_of_a_file_changed(path):
+    trail, seen = counted_once(path)
+    data = changed(path)
+    with path.open("r+b") as out:   # as a person's editor that writes the file in place
+        out.write(data)
+    os.utime(path, ns=(seen.st_atime_ns, seen.st_mtime_ns + 10**9))
+    assert (path.stat().st_ino, path.stat().st_size) == (seen.st_ino, seen.st_size)
+
+    assert (trail.unread(), trail.unchecked()) == (1, 1)
