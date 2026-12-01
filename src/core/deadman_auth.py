@@ -248,6 +248,7 @@ class GateWatch:
                  air: Optional[Callable[[str], tuple[str, ...]]] = None) -> None:
         self.port = port
         self._air = air
+        self._air_failed = False
         # This connection's own: a token made with it answers no gate of another connection.
         self._key = os.urandom(16)
         self._changed = threading.Condition()
@@ -292,12 +293,26 @@ class GateWatch:
         kind = gate_line(line)
         shuts = self._shuts(kind, line)
         # Asked before the watch's lock is taken: what the air rule holds now, never a wait.
-        doubt = self._air(self.port) if shuts and self._air is not None else ()
+        doubt = self._air_names() if shuts else ()
         with self._changed:
             self._take(kind, line, doubt)
         if shuts and self._barrier is not None:
             with self._barrier:
                 pass
+
+    def _air_names(self) -> tuple[str, ...]:
+        """What the air rule names for the port now. Nothing is known with no air rule, and
+        when it fails, which is said once in the log: the gate shuts whatever it gives."""
+        if self._air is None:
+            return ()
+        try:
+            return self._air(self.port)
+        except Exception:  # noqa: BLE001 - another unit's code; a gate is never left open
+            if not self._air_failed:
+                self._air_failed = True
+                log.exception("the air rule failed for %s: its gate is taken as one the app is "
+                              "sure of", self.port)
+            return ()
 
     def _shuts(self, kind: Optional[str], line: str) -> bool:
         """Whether *line*, of *kind*, shuts the port: a line only a gate prints, or, after a

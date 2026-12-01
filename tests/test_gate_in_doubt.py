@@ -9,6 +9,7 @@ Every line here is a line as the app's reader cuts it from what the firmware pri
 """
 from __future__ import annotations
 
+import logging
 import threading
 
 import pytest
@@ -616,3 +617,34 @@ def test_a_typed_line_to_a_gate_in_doubt_that_asks_to_confirm_an_erase_is_told_o
         "to get its unlock prompt back."))
     assert answer.get_json()["gate"]["why"] == answer.get_json()["error"]
     assert board.wire == []
+
+
+# -- an air rule that fails leaves the gate shut, and sure -------------------------------------
+
+def air_that_fails(port: str) -> tuple[str, ...]:
+    raise KeyError(port)
+
+
+@pytest.mark.parametrize("line", [PROMPT, wrong_line(1), CONFIRM],
+                         ids=["prompt", "refusal", "erase question"])
+def test_a_gate_read_while_the_air_rule_fails_is_shut_and_sure_and_said_once(line, caplog):
+    watch = GateWatch("COM7", air=air_that_fails)
+
+    with caplog.at_level(logging.ERROR, logger="src.core.deadman_auth"):
+        watch.feed(line)
+        watch.feed(line)
+
+    assert (watch.gated, watch.sure, watch.doubt, watch.gatings) == (True, True, (), 1)
+    assert [r.getMessage() for r in caplog.records] == [
+        "the air rule failed for COM7: its gate is taken as one the app is sure of"]
+
+
+def test_a_board_whose_air_rule_fails_takes_no_line_at_its_prompt(rig):  # noqa: F811
+    rig.dm._prints_from_air = air_that_fails
+    conn = rig.open()
+
+    conn.emit(PROMPT)
+
+    with pytest.raises(PortGated, match="^COM7 is waiting at its Dead Man's Switch prompt"):
+        rig.dm.send_text("COM7", "stopscan", origin=Origin.PERSON)
+    assert conn.wire == []
