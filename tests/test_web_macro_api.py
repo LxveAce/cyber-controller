@@ -16,6 +16,7 @@ from src.core import macro_recorder as recorder_module
 from src.core.macro_recorder import MacroRecorder, ReplyReader
 from src.security import access_gate, secure_store
 from tests import test_web_send_gate as send_gate
+from tests.test_fix_audit3_macro import CHECK_MET_WORDS
 from tests.test_macro_catalog import FakeVault, macro
 
 HDR = send_gate.HDR
@@ -517,7 +518,7 @@ def test_a_step_whose_reply_matches_lets_the_macro_go_on(rig, recorder, monkeypa
     assert rig.post("/api/macros/run", {"id": entry["id"], "port": "COM7"}).status_code == 202
 
     assert finished(done) == {"macro": "Checked", "success": True,
-                              "message": "Playback complete"}
+                              "message": CHECK_MET_WORDS}
     assert conn.wire == ["scanall\n", "stopscan\n"]
     assert listeners(conn) == []
 

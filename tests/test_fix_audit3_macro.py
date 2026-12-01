@@ -20,6 +20,11 @@ import pytest
 
 from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
 
+CHECK_MET_WORDS = (
+    "Playback complete. A step's check was met by a line read from the board's port. A board "
+    "that prints what other devices send can print a name from a device nearby that reads like "
+    "that line, so the app cannot be sure the board itself answered.")
+
 
 def _recon(**kw) -> Macro:
     return Macro(name=kw.pop("name", "Recon Scan"), device_protocol=kw.pop("protocol", "marauder"),
@@ -85,7 +90,78 @@ def test_expected_response_match_passes(tmp_path):
              read_response=lambda _t: "AP: 00:11:22:33:44:55",
              complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False)
     assert done and done[0][0] is True
-    assert done[0][1] == "Playback complete"  # verified -> clean success, no caveat
+    # A line a name can write meets the check, so the run goes on and says it cannot be sure.
+    assert done[0][1] == CHECK_MET_WORDS
+
+
+def _played(tmp_path, macro, reply=None):
+    """What a play of *macro* sent, what the reader was asked, and how it ended."""
+    sent, asked, done = [], [], []
+
+    def read(timeout):
+        asked.append(timeout)
+        return reply(len(sent))
+
+    MacroRecorder(macros_dir=tmp_path).play(
+        macro, send_command=sent.append, read_response=read if reply else None,
+        complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False)
+    return sent, asked, done
+
+
+def test_every_check_that_was_met_is_said_once_at_the_end(tmp_path):
+    macro = _recon(steps=[MacroStep(command="one", expected_response="AP"),
+                          MacroStep(command="two", expected_response="AP")])
+
+    sent, asked, done = _played(tmp_path, macro, lambda _n: "AP: 00:11:22:33:44:55")
+
+    assert (sent, len(asked)) == (["one", "two"], 2)
+    assert done == [(True, CHECK_MET_WORDS)]
+
+
+def test_a_macro_with_no_check_ends_as_before_and_reads_no_reply(tmp_path):
+    blank = MacroStep(command="two", expected_response="  ")
+    macro = _recon(steps=[MacroStep(command="one"), blank])
+
+    sent, asked, done = _played(tmp_path, macro, lambda _n: "AP: 00:11:22:33:44:55")
+
+    assert (sent, asked) == (["one", "two"], [])
+    assert done == [(True, "Playback complete")]
+
+
+def test_a_check_that_was_not_met_leaves_out_the_words_about_met_checks(tmp_path):
+    macro = _recon(steps=[MacroStep(command="one", expected_response="AP"),
+                          MacroStep(command="two", expected_response="AP")])
+
+    sent, _asked, done = _played(tmp_path, macro,
+                                 lambda n: "AP: 00:11:22:33:44:55" if n == 1 else "nothing")
+
+    assert sent == ["one", "two"]
+    assert done == [(False, "step 2/2: response did not match 'AP'")]
+
+
+def test_a_stop_after_a_met_check_leaves_out_the_words_about_met_checks(tmp_path):
+    recorder = MacroRecorder(macros_dir=tmp_path)
+    macro = _recon(steps=[MacroStep(command="one", expected_response="AP"),
+                          MacroStep(command="two")])
+    done = []
+
+    def read(_timeout):
+        recorder.stop_playback()
+        return "AP"
+
+    recorder.play(macro, send_command=lambda _c: None, read_response=read,
+                  complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False)
+
+    assert done == [(False, "Stopped at step 2/2")]
+
+
+def test_a_check_with_no_reader_is_still_reported_as_not_checked_and_not_as_met(tmp_path):
+    macro = _recon(steps=[MacroStep(command="one", expected_response="AP")])
+
+    _sent, _asked, done = _played(tmp_path, macro)
+
+    assert done == [(True, "Playback complete — 1 step(s) NOT response-verified "
+                           "(no response channel wired)")]
 
 
 def test_expected_response_mismatch_fails(tmp_path):

@@ -124,6 +124,13 @@ MAX_STEPS = 128
 #: ``expected_response`` regex.
 _RESPONSE_TIMEOUT_S = 2.0
 
+#: How a run ends when a step's check was met. The check reads lines of the board's port, and a
+#: board that prints names from the air can print a name that reads like the line it waits for.
+CHECK_MET_NOT_SURE = (
+    "Playback complete. A step's check was met by a line read from the board's port. A board "
+    "that prints what other devices send can print a name from a device nearby that reads like "
+    "that line, so the app cannot be sure the board itself answered.")
+
 
 def file_stem(name: str) -> str:
     """The file name a macro's name gives, without the extension. An empty or all-separator name
@@ -607,6 +614,7 @@ class MacroRecorder:
         total = len(macro.steps)
         log.info("Macro playback: %s (%d steps, speed=%.1fx)", macro.name, total, speed)
         unverified = 0  # steps that declared expected_response but had no response channel to check
+        met = 0  # steps whose check a line read from the board's port met
 
         try:
             for i, step in enumerate(macro.steps):
@@ -665,6 +673,7 @@ class MacroRecorder:
                                     f"step {i + 1}/{total}: response did not match {pattern!r}",
                                 )
                             return
+                        met += 1
                     else:
                         unverified += 1
 
@@ -675,6 +684,8 @@ class MacroRecorder:
                 if unverified:
                     complete(True, f"Playback complete — {unverified} step(s) NOT "
                                    "response-verified (no response channel wired)")
+                elif met:
+                    complete(True, CHECK_MET_NOT_SURE)
                 else:
                     complete(True, "Playback complete")
 
