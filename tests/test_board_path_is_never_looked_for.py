@@ -516,4 +516,5 @@ def test_the_engines_the_refusal_names_are_the_ones_the_pipeline_says_crack_the_
 
     answer = _crack(client, store, wordlist, "aircrack")
 
-    assert answer.get_json()["error"].endswith("Choose the hashcat engine: it cracks from the line.")
+    assert answer.get_json()["error"].endswith(
+        "Choose the hashcat engine: it cracks from the line.")
