@@ -148,10 +148,12 @@ def test_the_board_s_own_start_and_stop_are_read_through_the_reader(monkeypatch)
 # the survey's time is up, in a build with a screen (a line end after the row) and in one without.
 WHERE = {"first": 1, "middle": 3, "last": 6}
 NAMES = {"inside its row": FORGED_IN_ROW, "whole": FORGED_WHOLE}
+# With no echo in front of it, a stop line alone is no stop either.
+UNASKED = {**NAMES, "the stop line alone": b"\n" + STOP_LINE + b"\n"}
 
 
 @pytest.mark.parametrize("screen", [True, False], ids=["a screen", "no screen"])
-@pytest.mark.parametrize("name", NAMES.values(), ids=NAMES.keys())
+@pytest.mark.parametrize("name", UNASKED.values(), ids=UNASKED.keys())
 @pytest.mark.parametrize("look", WHERE.values(), ids=WHERE.keys())
 def test_a_name_that_writes_a_stop_with_no_stopscan_of_the_app_s_is_no_stop(
         monkeypatch, look, name, screen):
