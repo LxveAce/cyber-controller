@@ -94,6 +94,7 @@ def test_parse_bracket_format_full(proto: BW16Protocol) -> None:
         "channel": 6,
         "rssi": -42,
         "bssid": "AA:BB:CC:DD:EE:FF",
+        "run": None,
     }
 
 
@@ -115,7 +116,7 @@ def test_parse_bracket_minimal_index_and_ssid_only(proto: BW16Protocol) -> None:
     event = proto.parse_line("[12] OpenNet")
     assert event is not None
     assert event.event_type == "ap_found"
-    assert event.data == {"index": 12, "ssid": "OpenNet"}
+    assert event.data == {"index": 12, "ssid": "OpenNet", "run": None}
 
 
 def test_parse_bracket_double_digit_index(proto: BW16Protocol) -> None:

@@ -40,6 +40,7 @@ Parsing notes:
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import TargetType
@@ -81,6 +82,17 @@ _RE_BRACKET_TAG = re.compile(r"^\[(?P<tag>[A-Za-z0-9_]+)\]\s*(?P<msg>.*)$")
 # Bare AT acknowledgements seen on some forks: "OK" / "ERROR: reason".
 _RE_STATUS = re.compile(r"^(OK|ERROR)\b\s*:?\s*(.*)$", re.IGNORECASE)
 
+# The line the Vampire prints before the rows of a scan. A run of rows begins at it and ends at
+# the board's next tag line.
+_HEAD = "[SCAN] Results:"
+
+
+@dataclass
+class _Run:
+    """The rows the board printed after one head line, so far."""
+
+    number: int
+
 
 class BW16Protocol(BaseProtocol):
     """Parser and command formatter for the BW16 Vampire Deauther firmware.
@@ -97,6 +109,10 @@ class BW16Protocol(BaseProtocol):
 
     capabilities = frozenset({"deauth", "wifi"})
 
+    def __init__(self) -> None:
+        self._runs = 0  # the runs begun since this parser took the port
+        self._run: _Run | None = None  # the run that is open, if one is
+
     # ── Parsing ──────────────────────────────────────────────────────
 
     def parse_line(self, line: str) -> ParsedEvent | None:
@@ -106,6 +122,9 @@ class BW16Protocol(BaseProtocol):
         ``status`` event for ``OK`` / ``ERROR`` acknowledgements, and an
         ``info`` event for any other non-empty line (boot / SDK noise, unknown
         output). Blank lines return ``None``.
+
+        A whole line ``[SCAN] Results:`` begins a run and the next tag line ends it. Each
+        ``ap_found`` carries ``run``: the count of the run it came in, or ``None`` outside one.
         """
         line = line.strip()
         if not line:
@@ -115,11 +134,17 @@ class BW16Protocol(BaseProtocol):
         for pattern in (_RE_AP_VAMPIRE, _RE_AP_BRACKET):
             m = pattern.match(line)
             if m:
-                return self._ap_event(m, line)
+                event = self._ap_event(m, line)
+                event.data["run"] = self._run.number if self._run else None
+                return event
 
         # Bracketed status tags: [ERROR] -> failed status; [SCAN]/[SYS]/... -> info.
         m = _RE_BRACKET_TAG.match(line)
         if m:
+            self._run = None
+            if line == _HEAD:
+                self._runs += 1
+                self._run = _Run(self._runs)
             tag = m.group("tag").upper()
             msg = m.group("msg").strip()
             if tag == "ERROR":
