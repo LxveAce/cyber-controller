@@ -905,6 +905,61 @@ def test_where_two_secrets_overlap_the_longer_goes_whole(text, secrets):
     check(text, Known(secrets=secrets), "x <secret> y", {"secret": 1})
 
 
+@pytest.mark.parametrize("text, known, out, counts", [
+    ("x abcd1234567890abcdef0123 y", Known(secrets=("abcd1234", "1234567890abcdef0123")),
+     "x <secret> y", {"secret": 1}),
+    ("x ABCD1234567890abcdef0123 y", Known(secrets=("abcd1234567890ab", "567890ABCDEF0123")),
+     "x <secret> y", {"secret": 1}),
+    ("x aaaa1bbbb2cccc y", Known(secrets=("aaaa1bb", "1bbbb2c", "b2cccc")), "x <secret> y",
+     {"secret": 1}),
+    ("joined Lantern Cove Light", Known(network_names=("Lantern Cove", "Cove Light")),
+     "joined <network-name>", {"network-name": 1}),
+    ("x abcd1234wxyz5678 y", Known(secrets=("abcd1234", "wxyz5678")), "x <secret><secret> y",
+     {"secret": 2}),
+    ("xLantern Cove Light", Known(network_names=("Lantern Cove", "Cove Light")),
+     "xLantern <network-name>", {"network-name": 1}),
+])
+def test_two_values_that_overlap_without_one_holding_the_other_go_whole(text, known, out, counts):
+    check(text, known, out, counts)
+
+
+class _Asked(dict):
+    """Values with their kinds, which fail the test as soon as they are asked for more than
+    *most* times in all."""
+
+    def __init__(self, values: dict[str, str], asked: list[int], most: int):
+        super().__init__(values)
+        self.asked, self.most = asked, most
+
+    def get(self, key, default=None):
+        self.asked.append(1)
+        assert len(self.asked) <= self.most, f"asked more than {self.most} times"
+        return super().get(key, default)
+
+
+#: Texts where values handed in overlap at every place, and the values: as they are written, and
+#: folded. No start of a value has more than two lengths.
+_OVERLAPS = {
+    "secrets a letter apart": ("abcd" * 250000, {"abcdabcd": "secret", "bcdabcda": "secret"}, {}),
+    "a run of one letter": ("a" * 1000000, {"aaaa": "secret", "aaaaaaaaaa": "secret"}, {}),
+    "hex secrets in any case": ("0a1B" * 250000, {}, {"0a1b0a1b0a1b0a1b": "secret",
+                                                     "a1b0a1b0a1b0a1b0": "secret"}),
+    "names in a word": ("ab" * 500000, {}, {"abab": "network-name", "baba": "user"}),
+}
+
+
+@pytest.mark.parametrize("shape", _OVERLAPS.values(), ids=_OVERLAPS.keys())
+def test_values_are_asked_for_at_each_place_once_for_each_length(shape):
+    # Each place is tried for each length of the values that start as it does, as it is
+    # written and folded: a place tried again from each value found before it would pass this.
+    text, exact, folded = shape
+    asked: list[int] = []
+    most = 2 * 2 * len(text)
+    found = list(redaction._by_value(_Asked(exact, asked, most), _Asked(folded, asked, most),
+                                     redaction.SECRET_LEAST)(text))
+    assert len(found) <= 1
+
+
 def test_a_serial_number_alone_still_goes_as_a_device_name():
     check("board AAAA1111 on /dev/ttyUSB0", Known(device_names=("AAAA1111",)),
           "board <device-name> on <port-1>", {"device-name": 1, "port": 1})

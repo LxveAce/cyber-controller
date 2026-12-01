@@ -680,8 +680,8 @@ def _placing(handed: Iterable[tuple[str, str]]) -> Iterator[tuple[str, str, Plac
 
 def _by_value(exact: dict[str, str], folded: dict[str, str], least: int) -> Rule:
     """A rule that takes out each of *exact* as it is written and each of *folded* with case
-    ignored, the longest first wherever two of them overlap. A name is not taken inside a longer
-    word, and a secret is.
+    ignored, the longest found at each place. Values that overlap go whole as one mark, of the
+    kind of the first. A name is not taken inside a longer word, and a secret is.
 
     A place in the text is tried only where the values have a start like it, and there once for
     each length those values have, so a text is read once however many values there are."""
@@ -694,17 +694,24 @@ def _by_value(exact: dict[str, str], folded: dict[str, str], least: int) -> Rule
     def rule(text: str) -> Iterator[Found]:
         seen = _fold(text)
         escapes = {escape.end() for escape in _ESCAPE_OF_A_URL.finditer(text)} if names else set()
-        at = 0
-        while at <= len(text) - least:
+        start = stop = 0
+        first = None
+        for at in range(len(text) - least + 1):
             for size in longest_first.get(seen[at:at + least], ()):
                 end = at + size
                 kind = exact.get(text[at:end]) or folded.get(seen[at:end])
                 if kind and not (kind != "secret" and _in_a_word(text, at, end, escapes)):
-                    yield at, end, f"<{kind}>", kind
-                    at = end
                     break
             else:
-                at += 1
+                continue
+            if first and at < stop:
+                stop = max(stop, end)
+                continue
+            if first:
+                yield start, stop, f"<{first}>", first
+            start, stop, first = at, end, kind
+        if first:
+            yield start, stop, f"<{first}>", first
     return rule
 
 
