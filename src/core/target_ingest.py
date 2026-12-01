@@ -24,6 +24,7 @@ from src.core.ble_fact_projection import (
     project_report,
 )
 from src.core.crack_pipeline import bssid_from_hashline, essid_from_hashline, is_wpa_hashline
+from src.core.cross_comm import ROW_FACTS
 from src.core.wifi_analyzer import client_assoc_bssid
 from src.models.capture import CaptureRecord
 from src.models.target import Target, TargetType
@@ -549,6 +550,10 @@ class TargetIngestor:
                 # fabricate a vendor for a MAC-less target — the no-phantom-vendor invariant.
                 target.vendor = oui.lookup_vendor(target.mac)
             self._pool.add(target)  # publishes 'target.added' -> AutoRouter
+        # A scan found doubtful marks the rows it listed before, as well as the one just added.
+        data = getattr(ev, "data", {}) or {}
+        if data.get("doubt") and data.get("run") is not None:
+            self._pool.mark_doubt(port, data["run"], data["doubt"])
         # Capture log — runs in addition to the target branch (a pcap_saved line has no Target
         # but still registers a capture). Only when a CaptureStore is given (the hub ingestor).
         if self._captures is not None:
@@ -619,6 +624,7 @@ class TargetIngestor:
                 # {index}-based TARGET_ACTIONS (source-restricted in the resolver). Firmwares that don't
                 # emit an index leave this unset, so their index actions are dropped rather than guessed.
                 t.extra["index"] = idx
+                t.extra.update((fact, d[fact]) for fact in ROW_FACTS if fact in d)
             if et == "rogue_ap":
                 t.extra["rogue"] = True  # HaleHound Guardian flagged this as a rogue/evil-twin
             return t

@@ -40,7 +40,7 @@ Parsing notes:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import TargetType
@@ -85,13 +85,42 @@ _RE_STATUS = re.compile(r"^(OK|ERROR)\b\s*:?\s*(.*)$", re.IGNORECASE)
 # The line the Vampire prints before the rows of a scan. A run of rows begins at it and ends at
 # the board's next tag line.
 _HEAD = "[SCAN] Results:"
+#: The doubt of a row that came with no run open.
+_OUTSIDE = {"reason": "outside", "numbers": [], "names": []}
 
 
 @dataclass
 class _Run:
-    """The rows the board printed after one head line, so far."""
+    """The rows the board printed after one head line, so far.
+
+    The board numbers its own list and prints it in order, one row a line. A name it prints in
+    a row is a network's, sent over the air: one with a line end in it splits its own row and
+    can print a row of its own. So a run whose numbers do not rise, that gives a number twice,
+    or that holds a line which is no row, is doubtful as a whole: a row in it may be a name's.
+    Each reason is kept once, with the first numbers and names that gave it.
+    """
 
     number: int
+    doubts: list[dict] = field(default_factory=list)
+    last: int | None = None  # the number of the row before
+    names: dict[int, str] = field(default_factory=dict)  # the first name of each number
+
+    def doubt(self, reason: str, numbers: tuple = (), names: tuple = ()) -> bool:
+        """Mark the run doubtful for *reason*. False when it was already."""
+        if any(doubt["reason"] == reason for doubt in self.doubts):
+            return False
+        self.doubts.append({"reason": reason, "numbers": list(numbers), "names": list(names)})
+        return True
+
+    def take(self, number: int, name: str) -> None:
+        """Take the row *number*, named *name*, into the run."""
+        if self.last is not None and number <= self.last:
+            self.doubt("order", (self.last, number))
+        if number in self.names:
+            self.doubt("twice", (number,), (self.names[number], name))
+        else:
+            self.names[number] = name
+        self.last = number
 
 
 class BW16Protocol(BaseProtocol):
@@ -125,17 +154,27 @@ class BW16Protocol(BaseProtocol):
 
         A whole line ``[SCAN] Results:`` begins a run and the next tag line ends it. Each
         ``ap_found`` carries ``run``: the count of the run it came in, or ``None`` outside one.
+        A row of a doubtful run, or one outside any run, carries ``doubt``: the reasons, each
+        ``{reason, numbers, names}`` (see :class:`_Run`). The line that first makes a run
+        doubtful without being a row gives a ``scan_doubt`` event with ``run`` and ``doubt``.
         """
         line = line.strip()
         if not line:
             return None
 
+        run = self._run
         # Scan-list AP entry (confirmed Vampire format first, then fork fallback).
         for pattern in (_RE_AP_VAMPIRE, _RE_AP_BRACKET):
             m = pattern.match(line)
             if m:
                 event = self._ap_event(m, line)
-                event.data["run"] = self._run.number if self._run else None
+                if run is None:
+                    event.data.update(run=None, doubt=[_OUTSIDE])
+                    return event
+                run.take(event.data["index"], event.data["ssid"])
+                event.data["run"] = run.number
+                if run.doubts:
+                    event.data["doubt"] = list(run.doubts)
                 return event
 
         # Bracketed status tags: [ERROR] -> failed status; [SCAN]/[SYS]/... -> info.
@@ -156,6 +195,11 @@ class BW16Protocol(BaseProtocol):
             if msg:
                 info["message"] = msg
             return ParsedEvent(event_type="info", data=info, raw=line)
+
+        # A real row never splits: a line inside the list that is no row was cut from one.
+        if run is not None and run.doubt("broken"):
+            return ParsedEvent(event_type="scan_doubt",
+                               data={"run": run.number, "doubt": list(run.doubts)}, raw=line)
 
         # Bare AT acknowledgement: OK / ERROR.
         m = _RE_STATUS.match(line)

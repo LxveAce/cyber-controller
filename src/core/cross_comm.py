@@ -74,6 +74,9 @@ class EventBus:
 _MAX_TARGETS = 5000
 TARGETS_FULL = ("The target list is full: it holds the {:,} targets seen most recently, and those "
                 "seen longest ago go from it.")
+#: What a board's scan row says of an access point besides its number, in ``extra``: the run
+#: of the list it came in and what makes that run doubtful. They come and go with the number.
+ROW_FACTS = ("run", "doubt")
 
 
 def targets_went(state: dict[str, Any]) -> str | None:
@@ -195,6 +198,11 @@ class TargetPool:
                 if incoming_extra.get("index") is not None:
                     existing.extra["index"] = incoming_extra["index"]
                     existing.device_source = target.device_source
+                    for fact in ROW_FACTS:
+                        if fact in incoming_extra:
+                            existing.extra[fact] = incoming_extra[fact]
+                        else:
+                            existing.extra.pop(fact, None)
                 updated_payload = existing.to_dict()
                 self._targets.move_to_end(target.key)
             else:
@@ -261,6 +269,22 @@ class TargetPool:
         for payload in changed:
             self.bus.publish("target.updated", payload)
         return len(changed)
+
+    def mark_doubt(self, device_source: str, run: int, doubt: list[dict]) -> None:
+        """Give *doubt* as ``extra['doubt']`` to every access point whose newest row came in the
+        scan *run* of *device_source* and that still holds its number. A number is dropped when
+        that board's list starts again or another parser takes the port, and a parser counts its
+        runs from one, so a target with no number may be of another run of the same count."""
+        changed: list[dict] = []
+        with self._lock:
+            for t in self._targets.values():
+                if (t.target_type is TargetType.AP and t.device_source == device_source
+                        and t.extra.get("run") == run and t.extra.get("index") is not None
+                        and t.extra.get("doubt") != doubt):
+                    t.extra["doubt"] = doubt
+                    changed.append(t.to_dict())
+        for payload in changed:
+            self.bus.publish("target.updated", payload)
 
 
 # ── Auto Router ──────────────────────────────────────────────────────

@@ -26,6 +26,9 @@ pytest.importorskip("src.protocols")
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent  # noqa: E402
 from src.protocols.bw16 import BW16Protocol  # noqa: E402
 
+#: What a row printed with no scan list open carries.
+OUTSIDE = {"reason": "outside", "numbers": [], "names": []}
+
 
 @pytest.fixture()
 def proto() -> BW16Protocol:
@@ -95,6 +98,7 @@ def test_parse_bracket_format_full(proto: BW16Protocol) -> None:
         "rssi": -42,
         "bssid": "AA:BB:CC:DD:EE:FF",
         "run": None,
+        "doubt": [OUTSIDE],
     }
 
 
@@ -116,7 +120,8 @@ def test_parse_bracket_minimal_index_and_ssid_only(proto: BW16Protocol) -> None:
     event = proto.parse_line("[12] OpenNet")
     assert event is not None
     assert event.event_type == "ap_found"
-    assert event.data == {"index": 12, "ssid": "OpenNet", "run": None}
+    assert event.data == {"index": 12, "ssid": "OpenNet", "run": None,
+                          "doubt": [OUTSIDE]}
 
 
 def test_parse_bracket_double_digit_index(proto: BW16Protocol) -> None:
