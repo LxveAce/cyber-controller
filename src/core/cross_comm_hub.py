@@ -83,6 +83,9 @@ class CrossCommHub:
         self._mesh_heard: dict = {}
         self._mesh_attach_lock = threading.RLock()
         self._mesh_state_lock = threading.Lock()
+        # What a person named behind a node is written, and its parser bound from it, under this,
+        # so that the last choice is always the parser.
+        self._relay_lock = threading.Lock()
         self._captures_persist_path = captures_persist_path
         self._init_lock = threading.Lock()
         self._initialized = False
@@ -255,8 +258,9 @@ class CrossCommHub:
                 return
             if canonical == "lxvenode":
                 # The far board's parser is the one a person chose, and plain text until then.
-                self.ingestor.parser_for(port).set_target_protocol(
-                    dev.relayed_firmware or "generic")
+                with self._relay_lock:
+                    self.ingestor.parser_for(port).set_target_protocol(
+                        dev.relayed_firmware or "generic")
         except Exception:
             log.exception("cross-comm: ingestor auto-attach failed for %s", port)
             return
@@ -446,7 +450,8 @@ class CrossCommHub:
             raise ValueError(NOT_A_FIRMWARE.format(name=name))
         if known == "lxvenode":
             raise ValueError(NODE_ITSELF.format(name=name))
-        dev.relayed_firmware = known
+        with self._relay_lock:
+            dev.relayed_firmware = known
         conn = self.dm.get_connection(port)
         if conn is not None:
             self._attach_ingestor(port, conn)
