@@ -437,19 +437,27 @@ class AuditTrail:
             _atomic_write_bytes(path, mended)
             self._harden_perms(path)  # re-assert 0600 after rewriting the chain
 
-    def _head_hash(self) -> str:
+    def _head(self) -> tuple[str, bool]:
         """The hash the next record continues from: the last record's, in this file or in the
-        one set aside before it. A file the system does not let be read raises: the next
-        record must not continue the chain from another one."""
+        one set aside before it, and whether it is that one's. The next record is then the first
+        of this file. A file the system does not let be read raises: the next record must not
+        continue the chain from another one."""
         assert self._persist_path is not None
         for path in (self._persist_path, self._older(1)):
             try:
                 line = next(_lines_from_the_end(path), None) if path.exists() else None
                 if line is not None:
-                    return _entry(line).entry_hash
+                    return _entry(line).entry_hash, path != self._persist_path
             except ValueError:
                 log.warning("The last record of %s could not be read", path)
-        return _GENESIS_HASH
+        return _GENESIS_HASH, False
+
+    def _continue(self, last: str) -> str:
+        """Write the first record of the current file, which says that the log goes on from
+        the file before it, whose last record is *last*. Gives its hash."""
+        entry = AuditEntry(self._now(), CONTINUED, {"file_before": self._older(1).name}, last)
+        self._write(self._persist_path, entry)
+        return entry.entry_hash
 
     def _room(self) -> bool:
         """Whether the log takes another record. At the limit each file up to the lowest empty
@@ -474,15 +482,14 @@ class AuditTrail:
         empty = self._empty_place()
         if empty is None:
             return False
-        last = self._head_hash()
+        last, _first = self._head()
         places = [path, *(self._older(number) for number in range(1, empty + 1))]
         moved = []
         try:
             for source, target in reversed(list(zip(places, places[1:]))):
                 os.replace(source, target)
                 moved.append((source, target))
-            self._write(path, AuditEntry(self._now(), CONTINUED,
-                                         {"file_before": self._older(1).name}, last))
+            self._continue(last)
         except OSError:
             for source, target in reversed(moved):
                 os.replace(target, source)
@@ -674,7 +681,10 @@ class AuditTrail:
                                self._memory[-1].entry_hash if self._memory else _GENESIS_HASH)
             self._memory.append(entry)
         else:
-            entry = AuditEntry(self._now(), action, details, self._head_hash())
+            last, first = self._head()
+            if first:   # a run that ended, a torn line or a hand left this file empty
+                last = self._continue(last)
+            entry = AuditEntry(self._now(), action, details, last)
             self._write(self._persist_path, entry)
         return entry
 
