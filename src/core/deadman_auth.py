@@ -91,6 +91,9 @@ _GATE_SPEAKS = (PROMPT, REFUSED, ERASE_ASKED)
 #: 863bf3a, SPEC.md:143, :175-177).
 MOST_WRONG = "2 by default, or as few as 1"
 
+#: What the port's other readers get in place of the password while an unlock is unanswered.
+REMOVED = "[removed]"
+
 
 class GateNotShowing(Exception):
     """An unlock found the gate already lifted. Nothing was written."""
@@ -111,7 +114,7 @@ def unlock_line(password: str, said: str) -> str:
 
 
 class _Echo:
-    """Recognises a password in a later line without keeping the password.
+    """Recognises a password in a later line, and takes it out, without keeping the password.
 
     A board, or a cable, that repeats what was typed has not booted, so the watch has to tell
     that echo from boot text for as long as the unlock is unanswered. That can be long after the
@@ -127,10 +130,24 @@ class _Echo:
         return hashlib.blake2b(
             text.encode("utf-8", "surrogatepass"), key=self._key, digest_size=16).digest()
 
-    def in_line(self, line: str) -> bool:
+    def _starts(self, line: str):
+        """Every place in *line* where the password starts, from the left."""
         size = self._length
-        return any(hmac.compare_digest(self._of(line[start:start + size]), self._print)
-                   for start in range(len(line) - size + 1))
+        return (start for start in range(len(line) - size + 1)
+                if hmac.compare_digest(self._of(line[start:start + size]), self._print))
+
+    def in_line(self, line: str) -> bool:
+        return next(self._starts(line), None) is not None
+
+    def removed(self, line: str) -> str:
+        """*line* with the password replaced by :data:`REMOVED` wherever it stands, from the
+        left, as ``str.replace`` would. *line* itself when it holds none."""
+        parts, end = [], 0
+        for start in self._starts(line):
+            if start >= end:
+                parts += (line[end:start], REMOVED)
+                end = start + self._length
+        return "".join(parts) + line[end:] if parts else line
 
 
 def gate_line(line: str) -> Optional[str]:
@@ -218,8 +235,14 @@ class GateWatch:
         self._answer: Optional[str] = None
         self._said = ""  # the gate's last line: it decides the form of the unlock
 
-    def feed(self, line: str) -> None:
-        """Take one line from the device. Called on the serial reader thread.
+    def feed(self, line: str) -> str:
+        """Take one line from the device, as it came, and give the line the port's other
+        readers get. Called on the serial reader thread, before those readers.
+
+        While an unlock is unanswered, a board that is not at its gate can print the password
+        back: Marauder prints every command it reads after a ``#`` (CommandLine.cpp:263-270,
+        v1.20.0). So the line given then has the password replaced by :data:`REMOVED`.
+        Otherwise it is *line* itself.
 
         The port is gated before this returns, and any write admitted before the line was read
         has finished. It cannot do more than that: a line still unread in the serial driver is
@@ -229,10 +252,14 @@ class GateWatch:
         # Asked before the watch's lock is taken: what the air rule holds now, never a wait.
         doubt = self._air_names() if shuts else ()
         with self._changed:
+            # Read before the line moves the gate: the line that answers the unlock was printed
+            # while it waited.
+            passed_on = line if self._echo is None else self._echo.removed(line)
             self._take(kind, line, doubt)
         if shuts and self._barrier is not None:
             with self._barrier:
                 pass
+        return passed_on
 
     def _air_names(self) -> tuple[str, ...]:
         """What the air rule names for the port now. Nothing is known with no air rule, and
