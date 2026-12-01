@@ -88,11 +88,14 @@ def test_bytes_with_no_line_end_before_a_disarm_are_the_board_printing(board_tim
     assert (dev.arm_state, dev.not_taken) == (state, not_taken)
 
 
-def test_a_new_connection_gets_a_new_record_seeded_with_what_the_device_saw_run():
+def test_a_new_connection_gets_a_new_record_seeded_with_what_the_device_saw_run(board_time):
     dev = Device(port="COM23", firmware="lxveos", seen_running=(KARMA, KEYBOARD),
                  running_when_ended=(PORTAL, KEYBOARD))
     _ingest, _conn, first = _connected(dev)
     assert first.hearing.prints_from_air() is None, "seeded, and not shown on this connection"
+    board_time.now += 5.0
+    first.note_command("status")
+    assert first.hearing.doubt("the arm gate", board_time.now)["air"] == [KARMA, PORTAL]
     _ingest, _conn, second = _connected(Device(port="COM23", firmware="lxveos"))
     assert second.hearing is not first.hearing and second.hearing.prints_from_air() == ()
 

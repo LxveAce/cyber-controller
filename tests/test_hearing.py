@@ -664,6 +664,20 @@ def test_such_a_stop_is_kept_where_the_air_writes_or_where_it_ends_by_writing():
     assert TABLE.stops[("drop", "keys")] == Stop(frozenset({KEYS}), by_writing=False)
 
 
+def test_a_stop_that_ends_by_its_answer_is_not_among_the_stops_until_then():
+    hearing, clock = record()
+    ask(hearing, "drop keys")
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}}
+
+
+def test_a_start_seen_before_the_stop_s_answer_leaves_its_thing_unstopped_by_it():
+    hearing, clock = record()
+    ask(hearing, "drop keys")
+    hearing.started(KEYS)
+    assert doubt(hearing, clock, "drop keys") == {"answer": {}}
+
+
 def test_a_stop_of_a_thing_that_prints_nothing_from_the_air_may_end_by_its_answer():
     hearing, clock = record()
     ask(hearing, "drop keys")
