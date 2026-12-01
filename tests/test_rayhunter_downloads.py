@@ -24,7 +24,7 @@ import pytest
 
 from src.core import downloads, flash_core, releases
 from src.core.backends import adb_backend
-from tests.github_stand_in import GitHub, asset, refusal_sent_at
+from tests.github_stand_in import Answer, GitHub, asset, refusal_sent_at
 
 REPO = "EFForg/rayhunter"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -146,6 +146,184 @@ def test_why_github_gave_no_release_reaches_the_orbic_card_and_nothing_is_fetche
     assert orbic.github.asked == [API, API], "the answer kept before stands in for nothing"
     assert orbic.ran == [] and os.listdir(orbic.tools) == []
     assert os.listdir(downloads.folder()) == []
+
+
+# -- the archive ---------------------------------------------------------------------------------
+
+#: Where the older folder of RayHunter's downloads would be, in the suite's throwaway home.
+OLD_FOLDER = os.path.join(os.path.expanduser("~"), ".cyber-controller", "rayhunter-downloads")
+
+
+@pytest.fixture(autouse=True)
+def no_old_folder():
+    assert Path(conftest.TEST_HOME).resolve() in Path(OLD_FOLDER).resolve().parents
+    shutil.rmtree(OLD_FOLDER, ignore_errors=True)
+
+
+class AsItArrives(Answer):
+    """An answer that is read in pieces only: a read of all there is fails the test."""
+
+    def read(self, most: int = -1) -> bytes:
+        if most is None or most < 0:
+            pytest.fail("the archive was read whole")
+        return super().read(most)
+
+
+class Endless(Answer):
+    """An answer that declares no length and never ends."""
+
+    def __init__(self):
+        super().__init__(b"", declares=None)
+
+    def read(self, most: int = -1) -> bytes:
+        if most is None or most < 0:
+            pytest.fail("an endless answer was read whole")
+        self.given += most
+        return b"\0" * most
+
+
+def a_release_of(body: bytes, *, sha256_file: bytes | None = None, archive=None, **listed):
+    """What GitHub serves for a release of the archive *body*: the list, the archive (*archive*
+    where a test gives another answer), and its ``.sha256`` file (*sha256_file* where a test
+    gives another, and none where it gives ``b""``)."""
+    files = {API: release(body, sha256_file=sha256_file != b"", **listed),
+             address_of(ARCHIVE): AsItArrives(body) if archive is None else archive}
+    if sha256_file != b"":
+        files[address_of(SHA256_FILE)] = sha256_file or sha256_file_of(body)
+    return files
+
+
+def in_the_store() -> list:
+    return sorted(os.listdir(downloads.folder()))
+
+
+def test_the_archive_arrives_into_the_store_of_downloads_with_its_record(monkeypatch, tmp_path):
+    body = an_archive()
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(body))
+
+    assert orbic.install() == 0
+
+    assert in_the_store() == [ARCHIVE, ARCHIVE + ".meta"]
+    record = downloads.record_of(os.path.join(downloads.folder(), ARCHIVE))
+    listed = json.loads(release(body))["assets"][0]
+    assert record._replace(fetched="") == downloads.Record(
+        address_of(ARCHIVE), hashlib.sha256(body).hexdigest(), len(body), "",
+        digest=listed["digest"], updated_at=listed["updated_at"], release=TAG)
+    assert [name for name, _record in downloads.kept()] == [ARCHIVE]
+    assert not os.path.exists(OLD_FOLDER)
+    installer = orbic.tools / TAG / f"rayhunter-{TAG}-windows-x86_64" / "installer.exe"
+    assert orbic.ran == [[str(installer), "orbic", "--admin-ip", "192.168.1.1",
+                          "--admin-username", "admin", "--admin-password", "a password"]]
+    assert orbic.github.asked == [API, address_of(SHA256_FILE), address_of(ARCHIVE)]
+
+
+def test_the_update_check_says_the_archive_is_kept_and_of_no_firmware_it_knows(
+        monkeypatch, tmp_path, capsys):
+    from src.core import firmware_vault
+
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(an_archive()))
+    assert orbic.install() == 0
+    capsys.readouterr()
+
+    assert firmware_vault.check_updates_cli() == 0
+
+    assert capsys.readouterr().out.splitlines() == [
+        f"[firmware] {ARCHIVE} is kept, and the firmware it is of is not known."]
+
+
+def test_the_older_install_keeps_the_archive_in_the_store_and_unpacks_it_where_it_did(
+        monkeypatch, tmp_path):
+    body = an_archive()
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(body))
+    started = []
+    monkeypatch.setattr(adb_backend, "_run_adb",
+                        lambda argv, on_line, timeout=120: started.append(argv) or (0, ""))
+
+    assert adb_backend.install_rayhunter(orbic.said.append) == 0
+
+    assert in_the_store() == [ARCHIVE, ARCHIVE + ".meta"]
+    assert os.listdir(OLD_FOLDER) == [f"rayhunter-{TAG}"]
+    assert started == [[os.path.join(OLD_FOLDER, f"rayhunter-{TAG}",
+                                     f"rayhunter-{TAG}-windows-x86_64", "installer.exe"),
+                        "orbic"]]
+
+
+def refused(words: str) -> str:
+    return f"[error] could not get the rayhunter installer: Nothing was written. {words}"
+
+
+NOT_THE_FILE = refused(f"The download of {ARCHIVE} is not the file the release lists. Its "
+                       "SHA-256 differs. Try again.")
+
+
+def nothing_was_installed(orbic) -> None:
+    assert in_the_store() == []
+    assert orbic.ran == [] and os.listdir(orbic.tools) == []
+    assert not os.path.exists(OLD_FOLDER)
+
+
+@pytest.mark.parametrize("which", ["the release's digest", "the .sha256 file", "the pin"])
+def test_an_archive_that_does_not_match_is_refused_as_it_arrives_and_nothing_is_kept(
+        monkeypatch, tmp_path, which):
+    body, another = an_archive(), b"another archive"
+    if which == "the release's digest":
+        files = a_release_of(body, digest="sha256:" + hashlib.sha256(another).hexdigest())
+    elif which == "the .sha256 file":
+        files = a_release_of(body, sha256_file=sha256_file_of(another))
+    else:
+        files = a_release_of(body, sha256_file=b"")
+        monkeypatch.setenv("CC_RAYHUNTER_SHA256", hashlib.sha256(another).hexdigest())
+    orbic = Orbic(monkeypatch, tmp_path, files)
+
+    assert orbic.install() == 1
+
+    assert orbic.said[-1] == NOT_THE_FILE
+    nothing_was_installed(orbic)
+
+
+def test_an_endless_archive_is_refused_at_the_limit_and_nothing_is_kept(monkeypatch, tmp_path):
+    monkeypatch.setattr(downloads, "MOST_ARCHIVE_BYTES", downloads.MIB)
+    endless = Endless()
+    orbic = Orbic(monkeypatch, tmp_path,
+                  a_release_of(an_archive(), archive=endless, size=None, digest=None))
+
+    assert orbic.install() == 1
+
+    assert orbic.said[-1] == refused(f"{ARCHIVE} is larger than 1 MB, and the app takes a "
+                                     "download of 1 MB at most.")
+    assert endless.given <= downloads.MIB + 1
+    nothing_was_installed(orbic)
+
+
+def test_an_archive_listed_over_the_limit_is_refused_before_it_is_asked_for(
+        monkeypatch, tmp_path):
+    orbic = Orbic(monkeypatch, tmp_path,
+                  a_release_of(an_archive(), size=downloads.MOST_ARCHIVE_BYTES + 1))
+
+    assert orbic.install() == 1
+
+    assert orbic.said[-1] == refused(f"{ARCHIVE} is 257 MB, and the app takes a download of "
+                                     "256 MB at most.")
+    assert address_of(ARCHIVE) not in orbic.github.asked
+    nothing_was_installed(orbic)
+
+
+@pytest.mark.parametrize("name", [
+    f"../{ARCHIVE}", f"..\\{ARCHIVE}", f"C:{ARCHIVE}", f"a/{ARCHIVE}"],
+    ids=["a folder up", "a folder up on windows", "a drive", "a folder"])
+def test_an_archive_whose_name_is_no_plain_file_name_is_refused_and_not_asked_for(
+        monkeypatch, tmp_path, name):
+    body = an_archive()
+    monkeypatch.setenv("CC_RAYHUNTER_SHA256", hashlib.sha256(body).hexdigest())
+    listed = json.dumps({"tag_name": TAG, "assets": [
+        asset(name, body, repo=REPO, tag=TAG)]}).encode()
+    orbic = Orbic(monkeypatch, tmp_path, {API: listed})
+
+    assert orbic.install() == 1
+
+    assert orbic.said[-1] == refused(f"{name!r} is not a name the app keeps a file under.")
+    assert orbic.github.asked == [API]
+    nothing_was_installed(orbic)
 
 
 def test_the_older_install_says_why_github_gave_no_release(monkeypatch, tmp_path):

@@ -14,7 +14,9 @@ import zipfile
 
 import pytest
 
+from src.core import downloads
 from src.core.backends import adb_backend
+from tests.github_stand_in import Answer
 
 TAG = "v0.13.0"
 PLATFORMS = ("linux-aarch64", "linux-armv7", "linux-x64", "macos-arm", "macos-intel",
@@ -185,7 +187,9 @@ def an_archive() -> bytes:
 
 class OlderInstall:
     """``install_rayhunter`` on a Windows computer, with the release, the download and the
-    installer stood in for. What may not be reached is told by ``forbid``."""
+    installer stood in for. What may not be reached is told by ``forbid``. The archive is
+    served by a stand-in for the backend's opener, and is kept in the store of downloads of
+    the suite's throwaway home."""
 
     def __init__(self, monkeypatch, tmp_path, assets, sidecar=b""):
         self.archive = an_archive()
@@ -202,7 +206,7 @@ class OlderInstall:
         monkeypatch.setattr(adb_backend.platform, "machine", lambda: "AMD64")
         monkeypatch.setattr(adb_backend, "_github_latest", lambda repo: (TAG, assets))
         monkeypatch.setattr(adb_backend, "cache_dir", self.cache_dir)
-        monkeypatch.setattr(adb_backend, "_download_to", self.download)
+        monkeypatch.setattr(adb_backend, "_OPENER", self)
         monkeypatch.setattr(adb_backend, "_http_get", self.fetch)
         monkeypatch.setattr(adb_backend, "_run_adb", self.run)
         real_extract = adb_backend._extract_zip
@@ -217,12 +221,11 @@ class OlderInstall:
         self.cache.mkdir(exist_ok=True)
         return str(self.cache)
 
-    def download(self, url, folder, name, on_line):
-        self.downloaded.append(url)
-        path = os.path.join(folder, name)
-        with open(path, "wb") as file:
-            file.write(self.archive)
-        return path
+    def open(self, request, timeout=None):
+        """The backend's opener: it serves the archive and nothing else."""
+        assert request.full_url == url_of(ARCHIVE), request.full_url
+        self.downloaded.append(request.full_url)
+        return Answer(self.archive)
 
     def fetch(self, url):
         self.fetched.append(url)
@@ -245,12 +248,15 @@ class OlderInstall:
 
 NO_CHECKSUM = (f"[error] The release has no .sha256 file for {ARCHIVE} and no "
                "CC_RAYHUNTER_SHA256 pin is set, so the installer is not run.")
+#: What the older install says of an archive that is not the one its checksum names.
+NOT_THE_FILE = (f"[error] download failed: Nothing was written. The download of {ARCHIVE} is "
+                "not the file the release lists. Its SHA-256 differs. Try again.")
 
 
 def test_with_no_sha256_file_and_no_pin_the_older_install_refuses_before_any_download(
         monkeypatch, tmp_path):
     older = OlderInstall(monkeypatch, tmp_path, listing(sidecars=False))
-    older.forbid("cache_dir", "_download_to", "_http_get", "_extract_zip", "_run_adb")
+    older.forbid("cache_dir", "_kept_archive", "_http_get", "_extract_zip", "_run_adb")
 
     assert older.install() == 1
     assert older.said[-1] == NO_CHECKSUM
@@ -274,7 +280,7 @@ def test_with_no_sha256_file_a_pin_that_does_not_match_refuses(monkeypatch, tmp_
     older.forbid("_http_get", "_extract_zip", "_run_adb")
 
     assert older.install() == 1
-    assert older.said[-1] == f"[error] sha256 mismatch: expected {'0' * 64}, got {older.digest}"
+    assert older.said[-1] == NOT_THE_FILE
 
 
 def test_a_sha256_file_that_matches_lets_the_installer_run(monkeypatch, tmp_path):
@@ -291,7 +297,7 @@ def test_a_sha256_file_that_does_not_match_refuses(monkeypatch, tmp_path):
     older.forbid("_extract_zip", "_run_adb")
 
     assert older.install() == 1
-    assert older.said[-1] == f"[error] sha256 mismatch: expected {'1' * 64}, got {older.digest}"
+    assert older.said[-1] == NOT_THE_FILE
 
 
 @pytest.mark.parametrize("held", ["sha256 file", "pin"])
@@ -317,7 +323,7 @@ def test_a_listed_sha256_file_that_gives_no_digest_refuses_before_the_download(
     if pin != "unset":
         monkeypatch.setenv("CC_RAYHUNTER_SHA256", older.digest)
     monkeypatch.setattr(adb_backend, "_http_get", fetch_giving(body))
-    older.forbid("cache_dir", "_download_to", "_extract_zip", "_run_adb")
+    older.forbid("cache_dir", "_kept_archive", "_extract_zip", "_run_adb")
 
     assert older.install() == 1
     assert older.said[-2:] == [f"[error] sha256 verification could not complete: {words}",
@@ -336,44 +342,13 @@ def test_an_install_that_is_held_says_it_verifies_then_that_it_matched_then_unpa
                                      f"[extract] {ARCHIVE}"]
 
 
-def test_an_install_that_does_not_match_says_it_verified_and_what_was_expected_and_got(
+def test_an_install_that_does_not_match_says_the_download_is_not_the_file_listed(
         monkeypatch, tmp_path):
     older = OlderInstall(monkeypatch, tmp_path, listing(), sidecar=sidecar_of("6" * 64))
+    older.forbid("_extract_zip", "_run_adb")
 
     assert older.install() == 1
-    assert older.said[-2:] == ["[rayhunter] verifying sha256...",
-                               f"[error] sha256 mismatch: expected {'6' * 64}, got {older.digest}"]
-
-
-def another_archive() -> bytes:
-    held = io.BytesIO()
-    with zipfile.ZipFile(held, "w") as archive:
-        archive.writestr("installer-of-another.exe", b"MZ another installer")
-    return held.getvalue()
-
-
-def downloaded_elsewhere(install, monkeypatch):
-    """The download puts the archive in a folder of its own and gives that path, and another
-    archive lies where the archive's name in the download folder would be."""
-    def download(url, folder, name, on_line):
-        os.makedirs(os.path.join(folder, "elsewhere"), exist_ok=True)
-        with open(os.path.join(folder, name), "wb") as file:
-            file.write(another_archive())
-        path = os.path.join(folder, "elsewhere", name)
-        with open(path, "wb") as file:
-            file.write(install.archive)
-        return path
-
-    monkeypatch.setattr(adb_backend, "_download_to", download)
-
-
-def test_the_older_install_hashes_and_unpacks_the_very_file_the_download_gave(
-        monkeypatch, tmp_path):
-    older = OlderInstall(monkeypatch, tmp_path, listing())
-    older.sidecar = sidecar_of(older.digest)
-    downloaded_elsewhere(older, monkeypatch)
-
-    assert older.install() == 0 and older.ran_the_installer()
+    assert older.said[-2:] == [f"[download] {ARCHIVE}", NOT_THE_FILE]
 
 
 # -- the network install -------------------------------------------------------------------------
@@ -384,7 +359,7 @@ def a_provision(monkeypatch, assets, body):
     monkeypatch.setattr(adb_backend.platform, "machine", lambda: "AMD64")
     monkeypatch.setattr(adb_backend, "_github_latest", lambda repo: (TAG, assets))
     monkeypatch.setattr(adb_backend, "_http_get", fetch_giving(body))
-    for name in ("cache_dir", "_download_to", "_extract_zip"):
+    for name in ("cache_dir", "_kept_archive", "_extract_zip"):
         monkeypatch.setattr(adb_backend, name, fails(name))
 
 
@@ -459,19 +434,10 @@ def test_the_network_install_with_a_pin_that_does_not_match_unpacks_nothing(
     monkeypatch.setenv("CC_RAYHUNTER_SHA256", "4" * 64)
     provision.forbid("_http_get", "_extract_zip")
 
-    with pytest.raises(RuntimeError, match="SHA-256 mismatch"):
+    with pytest.raises(downloads.Refused, match="Its SHA-256 differs"):
         provision.provision()
 
     assert PIN_SAID in provision.said and provision.versions() == []
-
-
-def test_the_network_install_hashes_and_unpacks_the_very_file_the_download_gave(
-        monkeypatch, tmp_path):
-    provision = NetworkProvision(monkeypatch, tmp_path, listing())
-    provision.sidecar = sidecar_of(provision.digest)
-    downloaded_elsewhere(provision, monkeypatch)
-
-    assert os.path.basename(provision.provision()) == "installer.exe"
 
 
 @pytest.mark.parametrize("held", ["sha256 file", "pin"])
@@ -484,7 +450,7 @@ def test_the_network_install_holds_the_sha256_file_over_a_pin(monkeypatch, tmp_p
     if held == "sha256 file":
         assert provision.provision().endswith("installer.exe") and provision.versions() == [TAG]
     else:
-        with pytest.raises(RuntimeError, match="SHA-256 mismatch"):
+        with pytest.raises(downloads.Refused, match="Its SHA-256 differs"):
             provision.provision()
         assert provision.versions() == []
     assert PIN_SAID not in provision.said
@@ -495,7 +461,7 @@ def test_the_network_install_holds_the_sha256_file_over_a_pin(monkeypatch, tmp_p
 def test_the_whole_older_install_with_no_checksum_ends_before_the_forward_and_the_check(
         monkeypatch, tmp_path):
     older = OlderInstall(monkeypatch, tmp_path, listing(sidecars=False))
-    older.forbid("cache_dir", "_download_to", "_http_get", "_extract_zip", "_run_adb",
+    older.forbid("cache_dir", "_kept_archive", "_http_get", "_extract_zip", "_run_adb",
                  "setup_forward", "check_status")
 
     assert adb_backend.full_install(older.said.append) == 1
@@ -548,9 +514,11 @@ def through(path, monkeypatch, tmp_path, assets):
         except ValueError as exc:
             return str(exc)
     if path == "the older install":
+        opener = adb_backend._OPENER
         older = OlderInstall(monkeypatch, tmp_path, assets)
+        monkeypatch.setattr(adb_backend, "_OPENER", opener)
         monkeypatch.setattr(adb_backend, "_http_get", REAL_HTTP_GET)
-        older.forbid("cache_dir", "_download_to", "_extract_zip", "_run_adb")
+        older.forbid("cache_dir", "_kept_archive", "_extract_zip", "_run_adb")
         assert older.install() == 1 and older.said[-1] == UNVERIFIED
         return older.said[-2].removeprefix("[error] sha256 verification could not complete: ")
     a_provision(monkeypatch, assets, REAL_HTTP_GET)
@@ -591,13 +559,3 @@ def test_a_sha256_file_on_the_release_s_own_host_is_fetched(monkeypatch):
     assert adb_backend._checksum_for(listing(), ARCHIVE, lambda _line: None) == LISTED
     assert opener.asked == [url_of(ARCHIVE + ".sha256")]
 
-
-def test_an_archive_that_cannot_be_read_back_refuses(monkeypatch, tmp_path):
-    older = OlderInstall(monkeypatch, tmp_path, listing(), sidecar=sidecar_of("3" * 64))
-    monkeypatch.setattr(adb_backend, "_download_to",
-                        lambda url, folder, name, on_line: os.path.join(folder, "gone.zip"))
-    older.forbid("_extract_zip", "_run_adb")
-
-    assert older.install() == 1
-    assert older.said[-2].startswith("[error] sha256 verification could not complete: ")
-    assert older.said[-1] == UNVERIFIED

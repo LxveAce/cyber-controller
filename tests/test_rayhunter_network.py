@@ -245,10 +245,8 @@ def test_provision_installer_requires_a_checksum(tmp_path, monkeypatch):
     monkeypatch.setattr(a, "_github_latest", lambda repo: ("v9", [
         {"name": "pkg-windows-x86_64.zip", "browser_download_url": "https://github.com/x/pkg-windows-x86_64.zip"}]))
     monkeypatch.setattr(a, "_pick_platform_asset", lambda assets: assets[0])
-    z = tmp_path / "z.zip"
-    z.write_text("zip")
-    monkeypatch.setattr(a, "_download_to", lambda *args, **kw: str(z))
     import pytest
+    monkeypatch.setattr(a, "_kept_archive", lambda *args, **kw: pytest.fail("it was fetched"))
     with pytest.raises(RuntimeError, match="refusing to extract"):
         a.provision_installer(lambda s: None, directory=str(tmp_path / "rh"))
 
@@ -268,7 +266,8 @@ def test_provision_installer_failure_keeps_existing(tmp_path, monkeypatch):
     monkeypatch.setattr(a, "_pick_platform_asset", lambda assets: assets[0])
     z = tmp_path / "z.zip"
     z.write_text("zip")
-    monkeypatch.setattr(a, "_download_to", lambda *args, **kw: str(z))
+    import contextlib
+    monkeypatch.setattr(a, "_kept_archive", lambda *args, **kw: contextlib.nullcontext(str(z)))
     monkeypatch.setattr(a, "_http_get", lambda url: b"deadbeef" * 8 + b"  pkg.zip\n")
     monkeypatch.setattr(a, "_sha256_file", lambda p: "deadbeef" * 8)  # matches the sidecar digest
 

@@ -135,9 +135,8 @@ def test_install_rayhunter_refuses_when_published_checksum_unverifiable(monkeypa
     monkeypatch.setattr(adb, "_github_latest", lambda repo: ("v1.0", assets))
     monkeypatch.setattr(adb, "_pick_platform_asset", lambda a: assets[0])
     monkeypatch.setattr(adb, "cache_dir", lambda: str(tmp_path))
-    zip_path = tmp_path / zip_name
-    zip_path.write_bytes(b"not a real zip")
-    monkeypatch.setattr(adb, "_download_to", lambda url, cache, name, on_line: str(zip_path))
+    import pytest
+    monkeypatch.setattr(adb, "_kept_archive", lambda *a, **k: pytest.fail("it was fetched"))
     # A published but empty/malformed checksum: expected_raw.split()[0] raises IndexError.
     monkeypatch.setattr(adb, "_http_get", lambda url: b"")
     called = {"extract": False, "run": False}

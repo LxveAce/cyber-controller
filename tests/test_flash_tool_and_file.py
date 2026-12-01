@@ -821,7 +821,7 @@ def the_adb_install_fails_the_test(monkeypatch):
     from src.core.backends import adb_backend
 
     for name in ("find_adb", "full_install", "install_rayhunter", "provision_installer",
-                 "install_orbic_network", "_github_latest", "_http_get", "_download_to",
+                 "install_orbic_network", "_github_latest", "_http_get", "_kept_archive",
                  "_run_adb"):
         monkeypatch.setattr(adb_backend, name,
                             lambda *_a, _name=name, **_k: pytest.fail(f"{_name} was called"))
