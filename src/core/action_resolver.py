@@ -68,6 +68,9 @@ class OfferedAction:
     #: as shown, :func:`shown_name`, ``None`` for a name the app cannot show): those a doubt is
     #: about, then the target's own. Given beside the words, never inside them.
     names: tuple[tuple[int, str | None], ...]
+    #: The question the app writes to the board before the lines, to learn which network the
+    #: board holds at the number (``NUMBER_CHECK`` of its protocol), or empty.
+    check: str
 
 
 @dataclass(frozen=True)
@@ -162,8 +165,11 @@ class ActionResolver:
         lines = (*rendered.pre_commands, rendered.command_template)
         uses_index = self._uses_index(action)
         doubt = doubt_words(target, action.name) if uses_index else ""
-        note = (getattr(get_protocol_module(firmware), "NUMBER_NOTE", "")
-                .format(index=target.extra["index"]) if uses_index else "")
+        protocol = get_protocol_module(firmware)
+        note = (getattr(protocol, "NUMBER_NOTE", "").format(index=target.extra["index"])
+                if uses_index else "")
+        check = (getattr(protocol, "NUMBER_CHECK", "").format(index=target.extra["index"])
+                 if uses_index else "")
         return OfferedAction(
             name=action.name,
             category=action.category,
@@ -176,6 +182,7 @@ class ActionResolver:
             doubt=doubt,
             note=note,
             names=names_read(target) if doubt or note else (),
+            check=check,
         )
 
     @staticmethod

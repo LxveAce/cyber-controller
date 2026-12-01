@@ -42,6 +42,7 @@ from src.core.serial_handler import (
 from src.models.action import ActionCategory, TargetAction
 from src.models.device import Device
 from src.models.target import Target, TargetType
+from tests.marauder_answers import asked_words
 from tests.ports import identified
 from tests.support.sim_gate import PROMPT, Gate
 
@@ -352,8 +353,7 @@ def test_a_dangerous_action_waits_for_a_confirmation_and_writes_nothing(bench):
     run = bench.run(confirmed=False)
 
     assert (run.outcome, run.written, run.danger) == ("needs_confirm", 0, "lab-only")
-    assert run.reason == safety.lab_only_warning_text(
-        "select -a 3 ; attack -t deauth", "lab-only")
+    assert run.reason == asked_words("select -a 3 ; attack -t deauth")
     assert "Command:  select -a 3 ; attack -t deauth" in run.reason
     assert board.wire == []
 
@@ -841,8 +841,7 @@ def test_a_yes_counts_only_for_the_words_the_app_asked_with_last(bench):
                              origin=Origin.PERSON, confirmed=True, settings=DEFAULTS,
                              asked=bench.asked)
 
-    assert (told.outcome, told.reason) == (
-        "needs_confirm", safety.lab_only_warning_text(" ; ".join(DEAUTH), "lab-only"))
+    assert (told.outcome, told.reason) == ("needs_confirm", asked_words(" ; ".join(DEAUTH)))
     assert went.outcome == "sent" and board.wire == list(DEAUTH)
     assert not bench.asked.take((found.key, "COM3", "Deauth AP"), told.reason)
 

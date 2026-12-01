@@ -24,6 +24,7 @@ from src.models.device import Device
 from src.models.target import Target, TargetType
 from src.security import web_auth
 from src.ui.web import app as webapp
+from tests.marauder_answers import asked_words
 from tests.ports import identified
 from tests.test_web_send_gate import HDR, PROMPT_LINE, Rig
 
@@ -152,8 +153,7 @@ def test_a_network_lists_what_the_board_that_found_it_can_do(ws):
     assert (board["port"], board["firmware"]) == ("COM7", "marauder")
     deauth = _action(board, "Deauth AP")
     assert (deauth["category"], deauth["lines"], deauth["danger"]) == ("attack", DEAUTH, "lab-only")
-    assert deauth["label"] == safety.lab_only_warning_text("select -a 3 ; attack -t deauth",
-                                                           "lab-only")
+    assert deauth["label"] == asked_words("select -a 3 ; attack -t deauth")
     assert (deauth["uses_index"], deauth["needs_argument"]) == (True, False)
     assert deauth["description"].startswith("Disconnect all clients from this AP.")
     pmkid = _action(board, "Sniff PMKID")
@@ -320,8 +320,7 @@ def test_a_dangerous_action_asks_first_and_sends_nothing(ws):
     body = answer.get_json()
     assert (body["needs_confirm"], body["danger"]) == (True, "lab-only")
     assert body["error"] == "This action transmits. Confirm authorized use to run it."
-    assert body["label"] == safety.lab_only_warning_text("select -a 3 ; attack -t deauth",
-                                                         "lab-only")
+    assert body["label"] == asked_words("select -a 3 ; attack -t deauth")
     assert conn.wire == []
 
 

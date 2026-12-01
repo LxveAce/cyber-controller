@@ -1072,6 +1072,19 @@ class MarauderProtocol(BaseProtocol):
 _SELECT_SWITCHES = ("Marauder's select switches this network's mark. If it was marked before, it "
                     "is unmarked, and the attack goes to every network still marked.")
 
+#: Said with every action that sends the board a number. The board acts on its own list, which
+#: the app's count can miss (a name over 32 bytes, an add that failed after its row was printed,
+#: a scan started on the board's screen), so the app asks the board first. The answer prints a
+#: name from the air before the address, so an answer that names the network is not sure.
+NUMBER_NOTE = ("The board acts on its own number {index}. Before the action, the app asks the "
+               "board which network that is (info -a {index}) and sends nothing more if the board "
+               "names another network or gives no whole answer. A device nearby can write the "
+               "board's answer, so an answer that names this network is not sure.")
+#: The question written before an action by number: the board prints the network it holds at
+#: that number, its address among it (WiFiScan.cpp:4880-4910). It transmits nothing. The number
+#: is always one the app counted in the board's list (see NUMBER_NOTE for what that misses).
+NUMBER_CHECK = "info -a {index}"
+
 TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
     TargetType.AP: [
         TargetAction("Deauth AP", "attack -t deauth",

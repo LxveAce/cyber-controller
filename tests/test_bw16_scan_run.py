@@ -769,11 +769,12 @@ def test_an_action_on_a_name_carries_no_note(monkeypatch):
         ("By name", False), ("By number", True)]
 
 
-def test_an_action_on_the_number_another_firmware_gave_carries_no_note():
+def test_an_action_on_the_number_another_firmware_gave_carries_that_firmware_s_own_note():
     from types import SimpleNamespace
 
     from src.core.action_resolver import ActionResolver
     from src.models.target import Target, TargetType
+    from src.protocols.marauder import NUMBER_NOTE as MARAUDER_NOTE
     board = SimpleNamespace(port="COM3", firmware="marauder", name="marauder")
     seen = Target(mac="AA:BB:CC:DD:EE:01", target_type=TargetType.AP, ssid="Lab",
                   device_source="COM3", extra={"index": 3})
@@ -781,4 +782,4 @@ def test_an_action_on_the_number_another_firmware_gave_carries_no_note():
     [offer] = ActionResolver(SimpleNamespace(list_connected=lambda: [board])).offers(seen)
 
     assert {a.name: (a.note, a.names) for a in offer.actions if a.uses_index}["Deauth AP"] == (
-        "", ())
+        MARAUDER_NOTE.format(index=3), ((3, "Lab"),))
