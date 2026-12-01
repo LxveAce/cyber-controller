@@ -219,8 +219,13 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             found.dm, target, port, data["action"], lines=data["lines"], origin=Origin.PERSON,
             confirmed=confirmed(data), settings=load_settings(), asked=asked, busy=busy,
             bus=found.bus, hear=found.ingestor)
-        # A line whose write the app cannot be sure of may be on the board, so it is recorded,
-        # apart from the lines that went.
+        # A write with no receipt may have reached the board. Keep it separate from
+        # confirmed writes. Log the initial check even if the action never ran.
+        if run.check:
+            audit_command("target_action", [run.check] if run.check_seen else [],
+                          user=session.get("user"), port=port, target=target.key,
+                          name=run.name, offensive=False, written=int(run.check_seen), of=1,
+                          **({} if run.check_seen else {"not_known": [run.check]}))
         if reached(run):
             audit_command("target_action", run.lines[:run.written],
                           user=session.get("user"), port=port, target=target.key,
