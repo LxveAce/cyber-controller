@@ -241,7 +241,9 @@ REMOVALS = {
         "_atomic_promote": Removal(NOT_DATA, {"rmtree": 1},
                                    "The earlier install of qFlipper, once the new one is in "
                                    "its place."),
-        "_rm": Removal(NEVER_FINISHED, {"os.remove": 1}, "The archive of qFlipper in temp."),
+        "_rm": Removal(NEVER_FINISHED, {"os.remove": 1},
+                       "The archive of qFlipper, downloaded beside its install, once it is "
+                       "unpacked or the install stopped."),
         "flash_bundle": Removal(NEVER_FINISHED, {"rmtree": 1},
                                 "The folder a bundle was unpacked into for one flash."),
     },
