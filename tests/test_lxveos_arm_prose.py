@@ -470,6 +470,14 @@ def test_a_start_seen_after_its_stop_takes_it_out_of_the_stops():
     assert _answer(parser, ASKED.format("safe")) == {"stopped": ["the karma access point"]}
 
 
+def test_a_start_seen_between_a_question_and_its_answer_takes_it_out_of_the_stops():
+    parser = LxveOSProtocol()
+    parser.note_command("evilportal stop")
+    parser.note_command("arm status")
+    parser.parse_line(PORTAL_UP)
+    assert _answer(parser, ASKED.format("safe")) == {"stopped": ["the karma access point"]}
+
+
 def test_a_stop_that_was_not_written_after_all_is_not_among_the_stops():
     parser = LxveOSProtocol()
     parser.note_command("evilportal stop")

@@ -178,6 +178,19 @@ def test_the_window_of_a_code_goes_with_its_connection(monkeypatch, end):
 
 
 @pytest.mark.parametrize("end", [_closed, _lost])
+def test_why_an_answer_was_not_taken_goes_with_its_connection(monkeypatch, end):
+    dm = _dm(monkeypatch)
+    conn = dm.open_connection("COM7", owner="devices_tab")
+    dev = dm.get_device("COM7")
+    dev.apply_arm_state({"state": "safe", "answer": {"printing": True}})
+    assert dev.not_taken == "printing"
+
+    end(dm, conn)
+
+    assert dev.not_taken == ""
+
+
+@pytest.mark.parametrize("end", [_closed, _lost])
 def test_attacks_seen_running_are_kept_apart_when_the_link_ends(monkeypatch, end):
     dm = _dm(monkeypatch)
     conn = dm.open_connection("COM7", owner="devices_tab")
