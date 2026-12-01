@@ -1,0 +1,825 @@
+"""Nothing a person keeps is removed or dropped by the app on its own.
+
+These tests read the app's source for every way it removes a file or a folder, or drops what a
+list or a log holds, and hold each against one list, ``REMOVALS``, with its reason. A new way
+fails until somebody reads it and says which kind it is, and a way that is gone fails until its
+entry goes. The Qt, Tk and terminal trees are not read: nothing new is built there.
+
+What is looked for: ``os.remove``, ``unlink``, ``rmtree``, ``rmdir``, ``removedirs``,
+``truncate``, a ``deque`` with a ``maxlen``, ``popitem(last=False)``, ``pop(0)``, the rotating
+handlers of ``logging``, a function whose name holds ``prune`` or ``evict``, an assignment that
+keeps a slice of what it assigns to or the end of anything (``rows = rows[-500:]``), and ``del``
+of a slice. A file replaced by a newer one (``os.replace``) is how every store writes, and is not
+looked for.
+"""
+from __future__ import annotations
+
+import ast
+from collections import Counter
+from pathlib import Path
+from typing import NamedTuple
+
+ROOT = Path(__file__).resolve().parent.parent
+#: The trees that are not read.
+NOT_READ = ("src/ui/qt/", "src/ui/tk/", "src/ui/tui/")
+
+# -- the reasons ----------------------------------------------------------------------------------
+
+#: A person deletes it, by a route or by a wipe they armed.
+A_PERSONS_ACT = "A_PERSONS_ACT"
+#: The app's own temp, staging, part, marker or scratch file, or what a failed piece of work left.
+NEVER_FINISHED = "NEVER_FINISHED"
+#: A figure that fades by design and is no record a person made.
+WORKING_STATE = "WORKING_STATE"
+#: Not a person's data at all.
+NOT_DATA = "NOT_DATA"
+#: A view of what is around now, which the world outside fills. It keeps the newest, counts what
+#: went since it was last cleared, and gives that count as ``dropped``.
+A_LIVE_LIST = "A_LIVE_LIST"
+REASONS = (A_PERSONS_ACT, NEVER_FINISHED, WORKING_STATE, NOT_DATA, A_LIVE_LIST)
+
+#: What a removal that nobody has listed is asked.
+QUESTION = ("Is this a person's data? If it is, the app may not remove it on its own. "
+            "Add it to REMOVALS with its reason.")
+
+
+class Removal(NamedTuple):
+    """Why one place removes or drops, and how many of each kind it has. A live list names the
+    count of what went (``count``)."""
+
+    reason: str
+    kinds: dict
+    why: str
+    count: str = ""
+
+
+# -- the list -------------------------------------------------------------------------------------
+
+REMOVALS = {
+    "src/core/action_resolver.py": {
+        "AskedWords.ask": Removal(WORKING_STATE, {"popitem(last=False)": 1},
+                                  "The words of the newest questions the app asked. A yes to "
+                                  "an older one is asked again."),
+    },
+    "src/core/antenna_calc.py": {
+        "normalize_freq": Removal(NOT_DATA, {"a slice kept": 1},
+                                  "The unit is cut off a frequency typed as text."),
+    },
+    "src/core/backends/adb_backend.py": {
+        "install_rayhunter": Removal(NEVER_FINISHED, {"rmtree": 1},
+                                     "The folder an earlier or cut-off extract left, emptied "
+                                     "before the checked archive is unpacked into it."),
+        "install_manual": Removal(NEVER_FINISHED, {"unlink": 2},
+                                  "The config and init files written to temp to be pushed."),
+        "_write_active_pointer": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                         "The temp file of a pointer that was not written."),
+        "provision_installer": Removal(NOT_DATA, {"rmtree": 2},
+                                       "A staging folder that was not promoted, and the older "
+                                       "unpacked installers once a newer one is in place. The "
+                                       "archives stay kept in the downloads."),
+        "_atomic_promote": Removal(NOT_DATA, {"rmtree": 1},
+                                   "The earlier unpacked installer, once the new one is in "
+                                   "its place."),
+    },
+    "src/core/backends/sd_backend.py": {
+        "download_image": Removal(NEVER_FINISHED, {"unlink": 1},
+                                  "The part file of a download that failed or came short."),
+    },
+    "src/core/backup.py": {
+        "let_go": Removal(NEVER_FINISHED, {"os.remove": 1},
+                          "What a backup that failed left under the name held for it."),
+    },
+    "src/core/ble_analyzer.py": {
+        "BleAnalyzerModel.observe": Removal(WORKING_STATE, {"del a slice": 1},
+                                            "The oldest signal samples of a device past the "
+                                            "graph's length."),
+        "BleAnalyzerModel._evict_stalest": Removal(WORKING_STATE, {"evict": 1},
+                                                   "The device heard longest ago in a view the "
+                                                   "Qt tab alone builds."),
+        "BleAnalyzerModel.prune": Removal(WORKING_STATE, {"prune": 1},
+                                          "Devices not heard for a while, in the same view."),
+    },
+    "src/core/ble_journal.py": {
+        "BleJournal._run_writer": Removal(WORKING_STATE, {"pop(0)": 1},
+                                          "The next row taken off the queue to be written. "
+                                          "Nothing is lost."),
+        "BleJournal.delete_segment": Removal(A_PERSONS_ACT, {"os.remove": 1},
+                                             "One segment a person names, never the one being "
+                                             "written. Nothing calls it yet."),
+    },
+    "src/core/ble_numbers.py": {
+        "normalize_uuid": Removal(NOT_DATA, {"a slice kept": 1},
+                                  "The 16-bit part of a UUID read off its text."),
+    },
+    "src/core/capture_store.py": {
+        "CaptureStore.save": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                     "The temp file of a save that failed."),
+    },
+    "src/core/cross_comm.py": {
+        "TargetPool.add": Removal(A_LIVE_LIST, {"popitem(last=False)": 1},
+                                  "The target seen longest ago goes for a new one at the limit.",
+                                  "_dropped"),
+    },
+    "src/core/cyd_detect.py": {
+        "_flash_probe": Removal(NOT_DATA, {"a slice kept": 1},
+                                "The end of a tool's output, said in an error."),
+    },
+    "src/core/defender.py": {
+        "add_exclusion_elevated": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                          "The temp script handed to PowerShell."),
+    },
+    "src/core/diagnostics.py": {
+        "RingLogHandler.__init__": Removal(WORKING_STATE, {"maxlen": 1},
+                                           "The last lines of the log in memory, for a report."),
+    },
+    "src/core/downloads.py": {
+        "_remove_what_an_interrupted_download_left": Removal(
+            NEVER_FINISHED, {"os.remove": 1},
+            "A download's part file that has not changed for more than an hour."),
+        "keep": Removal(NEVER_FINISHED, {"os.remove": 1},
+                        "What a download that was refused or failed left, and its record."),
+        "_put_in_place": Removal(A_PERSONS_ACT, {"os.remove": 2},
+                                 "A download a person started takes the place of the kept file "
+                                 "of its name. A new file whose record failed goes again."),
+    },
+    "src/core/drone_watch.py": {
+        "DroneWatchModel._evict_stalest": Removal(WORKING_STATE, {"evict": 1},
+                                                  "The drone seen longest ago in a view nothing "
+                                                  "builds."),
+    },
+    "src/core/esp_image_semantics.py": {
+        "_parse_number": Removal(NOT_DATA, {"a slice kept": 1},
+                                 "A size's K or M read off its text."),
+    },
+    "src/core/firmware_artifact.py": {
+        "_copy_verified_file": Removal(NOT_DATA, {"a slice kept": 1},
+                                       "The bytes of a copy that are still to be written."),
+        "ArtifactStore.import_set": Removal(NEVER_FINISHED, {"rmtree": 1},
+                                            "The staging folder of an import not published."),
+    },
+    "src/core/firmware_files.py": {
+        "_stem": Removal(NOT_DATA, {"a slice kept": 1}, "The .bin cut off a file's name."),
+        "_remove_what_an_interrupted_arrival_left": Removal(
+            NEVER_FINISHED, {"os.remove": 1},
+            "A file still arriving that has not changed for more than an hour."),
+        "take": Removal(NEVER_FINISHED, {"os.remove": 1},
+                        "What a file that did not arrive whole left."),
+    },
+    "src/core/flash_core.py": {
+        "flash_suicide": Removal(NEVER_FINISHED, {"rmtree": 1},
+                                 "The staging folder of one flash."),
+    },
+    "src/core/flash_engine.py": {
+        "_remove_what_flashes_left": Removal(NEVER_FINISHED, {"rmtree": 1},
+                                             "Scratch folders of the app's names that earlier "
+                                             "flashes left, more than a day old."),
+        "_in_a_scratch_folder": Removal(NEVER_FINISHED, {"rmtree": 1},
+                                        "The scratch folder of one flash, when it ends."),
+    },
+    "src/core/flock.py": {
+        "FlockSession.checkpoint": Removal(NEVER_FINISHED, {"unlink": 1},
+                                           "The temp file of a checkpoint that failed."),
+    },
+    "src/core/handshake.py": {
+        "_probe_meshtastic_stream.put": Removal(NOT_DATA, {"del a slice": 1},
+                                                "What a node sent before a probe asked it."),
+        "_probe_meshtastic_stream": Removal(NOT_DATA, {"del a slice": 1},
+                                            "What arrived when the probe could not ask."),
+    },
+    "src/core/incident_import.py": {
+        "import_incidents": Removal(NOT_DATA, {"a slice kept": 2},
+                                    "The lines of a file read in memory. Past the limit the "
+                                    "report says it was cut, and the file is not touched."),
+    },
+    "src/core/kept_files.py": {
+        "remove_file": Removal(A_PERSONS_ACT, {"os.remove": 1},
+                               "The delete of a backup, a firmware file, a download, a log "
+                               "file or a wordlist, each by its route."),
+        "_remove_old_markers": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                       "Markers of names more than a day old."),
+        "Kept.take_name": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                  "Its own marker, for a name another file has."),
+        "Kept.let_go": Removal(NEVER_FINISHED, {"os.remove": 1}, "The marker of a held name."),
+        "Kept.delete": Removal(A_PERSONS_ACT, {"os.remove": 1},
+                               "The files beside one a person deletes by its route."),
+    },
+    "src/core/log_files.py": {
+        "KeptLogHandler._set_aside": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                             "The empty file that held a name for a set-aside "
+                                             "the system refused."),
+    },
+    "src/core/macro_catalog.py": {
+        "_atomic_write": Removal(NEVER_FINISHED, {"unlink": 1},
+                                 "The temp file of a write that failed."),
+        "MacroCatalog._remove": Removal(A_PERSONS_ACT, {"unlink": 1},
+                                        "A macro a person deletes, or its old file when they "
+                                        "rename it."),
+    },
+    "src/core/macro_recorder.py": {
+        "MacroRecorder.delete_macro": Removal(A_PERSONS_ACT, {"unlink": 1},
+                                              "A recorded macro a person deletes in the Qt "
+                                              "tab."),
+    },
+    "src/core/mesh_messages.py": {
+        "MeshMessages._keep": Removal(A_LIVE_LIST, {"pop(0)": 1},
+                                      "The oldest message of a port's list goes for a new one "
+                                      "at the limit.", "dropped"),
+    },
+    "src/core/native_crack.py": {
+        "_iter_wordlist_lines": Removal(NOT_DATA, {"a slice kept": 1},
+                                        "A run with no line end longer than any key, in memory. "
+                                        "The wordlist is not touched."),
+    },
+    "src/core/node_provision.py": {
+        "_acquire_file_lock": Removal(NEVER_FINISHED, {"unlink": 1},
+                                      "A lock file a holder that was stopped left."),
+        "_release_file_lock": Removal(NEVER_FINISHED, {"unlink": 1}, "Its own lock file."),
+    },
+    "src/core/qflipper_tool.py": {
+        "provision_qflipper": Removal(NEVER_FINISHED, {"rmtree": 1},
+                                      "The staging folder of an install not promoted."),
+        "_atomic_promote": Removal(NOT_DATA, {"rmtree": 1},
+                                   "The earlier install of qFlipper, once the new one is in "
+                                   "its place."),
+        "_rm": Removal(NEVER_FINISHED, {"os.remove": 1}, "The archive of qFlipper in temp."),
+        "flash_bundle": Removal(NEVER_FINISHED, {"rmtree": 1},
+                                "The folder a bundle was unpacked into for one flash."),
+    },
+    "src/core/rayhunter_monitor.py": {
+        "parse_analysis_report": Removal(NOT_DATA, {"a slice kept": 1},
+                                         "A report read in memory, past its limit, said as cut."),
+    },
+    "src/core/recon/nmap_command.py": {
+        "parse_command": Removal(NOT_DATA, {"pop(0)": 1}, "The word nmap at a command's start."),
+    },
+    "src/core/recon/scan_store.py": {
+        "_atomic_write": Removal(NEVER_FINISHED, {"unlink": 1},
+                                 "The temp file of a write that failed."),
+        "ScanStore._create": Removal(NEVER_FINISHED, {"rmtree": 1},
+                                     "The staging folder of a scan not made."),
+        "ScanStore.delete": Removal(A_PERSONS_ACT, {"rmtree": 1},
+                                    "A scan a person deletes by its route, or the folder of one "
+                                    "the service just made and could not start."),
+    },
+    "src/core/relaunch_args.py": {
+        "_quiet_remove": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                 "The relaunch's own file, when it could not be written or read."),
+        "_delete_or_raise": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                    "The relaunch's own file, once its arguments are read."),
+    },
+    "src/core/releases.py": {
+        "_keep": Removal(NEVER_FINISHED, {"os.remove": 1},
+                         "The part file of an answer that could not be kept."),
+    },
+    "src/core/self_update.py": {
+        "_quiet_remove": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                 "An update's own part file, swap script or relaunch file "
+                                 "when the update stopped, and the notice of a failed update "
+                                 "a person dismisses."),
+    },
+    "src/core/sensing_model.py": {
+        "SensingModel.observe": Removal(WORKING_STATE, {"del a slice": 1},
+                                        "The oldest motion readings of a node past the graph's "
+                                        "length."),
+        "SensingModel.not_taken_from": Removal(WORKING_STATE, {"popitem(last=False)": 1},
+                                               "The app's own note of a presence reading it did "
+                                               "not take, one for each of the newest 16 ports. "
+                                               "The note of the port heard from longest ago "
+                                               "goes, and is counted."),
+        "SensingModel._evict_stalest": Removal(WORKING_STATE, {"evict": 1},
+                                               "The node heard longest ago in a rollup."),
+    },
+    "src/core/session_activity.py": {
+        "SessionActivityStore._record_return": Removal(WORKING_STATE, {"a slice kept": 1},
+                                                       "The newest returns of this run's "
+                                                       "writes, with a count of the rest."),
+    },
+    "src/core/tail_detect.py": {
+        "PersistenceTracker.prune": Removal(WORKING_STATE, {"prune": 1},
+                                            "Sightings older than the windows tail detection "
+                                            "looks at."),
+    },
+    "src/core/target_ingest.py": {
+        "TargetIngestor.__init__": Removal(A_LIVE_LIST, {"maxlen": 1},
+                                           "The oldest BLE report goes for a new one at the "
+                                           "limit.", "_ble_dropped"),
+    },
+    "src/core/tool_bundle.py": {
+        "_extract_pack_transaction": Removal(NOT_DATA, {"rmtree": 2},
+                                             "The staging folder of a tool's install, and the "
+                                             "earlier install once the new one is in place."),
+    },
+    "src/core/tool_installer.py": {
+        "_install_tool_download": Removal(NOT_DATA, {"rmtree": 2},
+                                          "The staging folder of a tool's install, and the "
+                                          "earlier install once the new one is in place."),
+    },
+    "src/core/tool_jobs.py": {
+        "_Job": Removal(WORKING_STATE, {"maxlen": 1}, "The last lines of a job's log."),
+        "JobRegistry.start": Removal(WORKING_STATE, {"maxlen": 1},
+                                     "The last lines of a job's log."),
+    },
+    "src/core/wardrive.py": {
+        "scan_row": Removal(NOT_DATA, {"a slice kept": 1},
+                            "The two bytes a board prints after a name."),
+        "_atomic_write_text": Removal(NEVER_FINISHED, {"unlink": 1},
+                                      "The part file of an export that failed."),
+    },
+    "src/core/wardrive_import.py": {
+        "iter_wigle_rows": Removal(NOT_DATA, {"a slice kept": 1},
+                                   "The byte order mark at a file's start."),
+    },
+    "src/core/wifi_analyzer.py": {
+        "WifiAnalyzerModel._evict_stalest": Removal(WORKING_STATE, {"evict": 1},
+                                                    "The access point heard longest ago in a "
+                                                    "view the Qt tab alone builds."),
+        "WifiAnalyzerModel.prune": Removal(WORKING_STATE, {"prune": 1},
+                                           "Access points not heard for a while, in the same "
+                                           "view."),
+    },
+    "src/core/wordlist_manager.py": {
+        "filename_for": Removal(NOT_DATA, {"a slice kept": 1}, "The .gz cut off a file's name."),
+        "_rm": Removal(NEVER_FINISHED, {"os.remove": 1},
+                       "The part files of a download that failed or did not check."),
+    },
+    "src/protocols/bruce.py": {
+        "BruceProtocol.note_command": Removal(WORKING_STATE, {"a slice kept": 1},
+                                              "The newest commands written, to know their "
+                                              "echo."),
+    },
+    "src/protocols/ghost_esp.py": {
+        "GhostESPProtocol.note_command": Removal(WORKING_STATE, {"a slice kept": 1},
+                                                 "The newest commands written, to know their "
+                                                 "echo."),
+        "GhostESPProtocol._take": Removal(NOT_DATA, {"a slice kept": 1},
+                                          "The fields of a record still to come."),
+    },
+    "src/protocols/marauder.py": {
+        "MarauderProtocol.note_command": Removal(WORKING_STATE, {"a slice kept": 1},
+                                                 "The newest commands written, to know their "
+                                                 "echo."),
+        "MarauderProtocol._echoed": Removal(WORKING_STATE, {"a slice kept": 1},
+                                            "A command whose echo came, and older ones never "
+                                            "echoed."),
+    },
+    "src/protocols/meshtastic_stream.py": {
+        "MeshtasticBackend._on_skipped_bytes": Removal(NOT_DATA, {"del a slice": 1},
+                                                       "A line of a node's text, taken off the "
+                                                       "buffer to be handed on."),
+    },
+    "src/protocols/stream_framer.py": {
+        "StreamFramer._extract_one": Removal(NOT_DATA, {"del a slice": 4},
+                                             "Bytes taken off the front of the buffer, as a "
+                                             "frame or as text handed on."),
+    },
+    "src/security/audit_trail.py": {
+        "_atomic_write_bytes": Removal(NEVER_FINISHED, {"unlink": 2},
+                                       "The temp copy of a write, and copies earlier writes "
+                                       "left, whose records the file still holds."),
+        "AuditTrail._drop_count": Removal(NEVER_FINISHED, {"unlink": 1},
+                                          "The file of the count of unwritten records, once its "
+                                          "record stands in the log, or by a clear."),
+        "AuditTrail._write": Removal(NOT_DATA, {"a slice kept": 1},
+                                     "The bytes of a record still to be written."),
+        "AuditTrail.delete_oldest": Removal(A_PERSONS_ACT, {"unlink": 1},
+                                            "The oldest older file, which a person deletes by "
+                                            "its route."),
+        "AuditTrail.clear": Removal(A_PERSONS_ACT, {"unlink": 1}, "A clear a person asks for."),
+    },
+    "src/security/duress_wipe.py": {
+        "_remove_container": Removal(A_PERSONS_ACT, {"rmtree": 1},
+                                     "The wipe a person armed, or its reset."),
+    },
+    "src/security/encrypted_storage.py": {
+        "SecureStorage._stage": Removal(NEVER_FINISHED, {"unlink": 1},
+                                        "The temp file of a staged write."),
+    },
+    "src/security/physical_key.py": {
+        "save_config": Removal(NEVER_FINISHED, {"unlink": 1},
+                               "The temp file of a write that failed."),
+        "_secure_delete": Removal(A_PERSONS_ACT, {"a slice kept": 1, "os.remove": 1, "unlink": 1},
+                                  "A macro a person deletes, or a file of the wipe they "
+                                  "armed."),
+        "clear_wiped": Removal(A_PERSONS_ACT, {"unlink": 1},
+                               "The mark of a wipe, when a person resets the wiped copy."),
+        "stage_key_file": Removal(NEVER_FINISHED, {"unlink": 2},
+                                  "A staged key that an attempt cut short left, or that does "
+                                  "not read back."),
+        "discard_key_file": Removal(NEVER_FINISHED, {"unlink": 1},
+                                    "A staged key that was not taken."),
+    },
+    "src/security/vault.py": {
+        "_atomic_write": Removal(NEVER_FINISHED, {"unlink": 1},
+                                 "The temp file of a write that failed."),
+    },
+    "src/security/web_auth.py": {
+        "_write_record": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                 "The temp file of a write that failed."),
+        "_unlink_web_auth_file": Removal(A_PERSONS_ACT, {"unlink": 1},
+                                         "The saved web password a person clears."),
+    },
+    "src/security/web_lockout.py": {
+        "_write": Removal(NEVER_FINISHED, {"unlink": 1}, "The temp file of a write that failed."),
+    },
+    "src/ui/packaged_smoke.py": {
+        "_emit": Removal(NOT_DATA, {"a slice kept": 1},
+                         "The bytes of a line still to be written."),
+    },
+    "src/ui/web/app.py": {
+        "create_app.api_crack_job_status": Removal(NOT_DATA, {"a slice kept": 1},
+                                                   "The last lines of a job's log in one "
+                                                   "answer. The job keeps its own."),
+        "create_app.api_crack_run._remove_hash_file": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                                              "The temp file of one crack's "
+                                                              "hash line."),
+    },
+    "src/ui/web/diagnostics_api.py": {
+        "_Held.put": Removal(WORKING_STATE, {"popitem(last=False)": 1},
+                             "The newest reports, held to be saved after the page was given "
+                             "each whole. One that went says to make it again."),
+    },
+}
+
+# -- the reading ----------------------------------------------------------------------------------
+
+#: The handlers of ``logging`` that delete the oldest file of a log when it rolls over.
+HANDLERS = ("RotatingFileHandler", "TimedRotatingFileHandler")
+
+
+def _is_false(node) -> bool:
+    return isinstance(node, ast.Constant) and node.value is False
+
+
+def _is_zero(node) -> bool:
+    return isinstance(node, ast.Constant) and type(node.value) is int and node.value == 0
+
+
+def _is_a_slice(node) -> bool:
+    return isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice)
+
+
+def _keeps_a_part(target, value) -> bool:
+    """True when *value* keeps a part of what it is assigned to (``rows = rows[-500:]``,
+    ``self.rows = (self.rows + [row])[:500]``), or keeps the end of anything (``[-500:]``)."""
+    if not _is_a_slice(value):
+        return False
+    if _is_a_slice(target):
+        target = target.value
+    named = ast.unparse(target)
+    if any(ast.unparse(node) == named for node in ast.walk(value.value)
+           if isinstance(node, (ast.Name, ast.Attribute, ast.Subscript))):
+        return True
+    cut = value.slice
+    return cut.upper is None and cut.step is None and (
+        isinstance(cut.lower, ast.UnaryOp) and isinstance(cut.lower.op, ast.USub))
+
+
+def _kinds_of_a_call(call: ast.Call):
+    called = call.func
+    if isinstance(called, ast.Name):
+        if called.id == "deque" and len(call.args) > 1:
+            yield "maxlen"
+        return
+    if not isinstance(called, ast.Attribute):
+        return
+    name, of = called.attr, called.value
+    if name == "remove" and isinstance(of, ast.Name) and of.id == "os":
+        yield "os.remove"
+    elif name in ("unlink", "rmtree", "rmdir", "removedirs", "truncate"):
+        yield name
+    elif name == "popitem" and (any(_is_false(arg) for arg in call.args[:1]) or any(
+            word.arg == "last" and _is_false(word.value) for word in call.keywords)):
+        yield "popitem(last=False)"
+    elif name == "pop" and call.args and _is_zero(call.args[0]):
+        yield "pop(0)"
+    elif name == "deque" and len(call.args) > 1:
+        yield "maxlen"
+
+
+def _kinds_of(node):
+    """The ways one node removes or drops something, by the names ``REMOVALS`` uses."""
+    if isinstance(node, ast.Call):
+        yield from _kinds_of_a_call(node)
+        if any(word.arg == "maxlen" for word in node.keywords):
+            yield "maxlen"
+    elif isinstance(node, ast.Name) and node.id in HANDLERS:
+        yield node.id
+    elif isinstance(node, ast.Attribute) and node.attr in HANDLERS:
+        yield node.attr
+    elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+        if _keeps_a_part(node.targets[0], node.value):
+            yield "a slice kept"
+    elif isinstance(node, ast.AnnAssign) and node.value is not None:
+        if _keeps_a_part(node.target, node.value):
+            yield "a slice kept"
+    elif isinstance(node, ast.Delete):
+        yield from ("del a slice" for target in node.targets if _is_a_slice(target))
+    elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        yield from (word for word in ("prune", "evict") if word in node.name.lower())
+
+
+def removals_in_source(source: str) -> dict[str, Counter]:
+    """For each place of *source*, how many of each kind it has. A place is a function or the
+    body of a class, by its name inside the file (``Class.method``), or ``<module>`` for what is
+    outside them all. A function named for a removal (``prune``, ``evict``) is one in itself."""
+    found: dict[str, Counter] = {}
+
+    def walk(node, place: str):
+        for child in ast.iter_child_nodes(node):
+            inside = place
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                inside = child.name if place == "<module>" else f"{place}.{child.name}"
+            for kind in _kinds_of(child):
+                found.setdefault(inside, Counter())[kind] += 1
+            walk(child, inside)
+
+    walk(ast.parse(source), "<module>")
+    return found
+
+
+def removals_under(root: Path) -> dict[str, dict[str, Counter]]:
+    """Every removal of every ``.py`` under ``root/src``, but the trees not read, by the file's
+    path from *root* and the place it is in."""
+    found = {}
+    for path in sorted((root / "src").rglob("*.py")):
+        file = path.relative_to(root).as_posix()
+        if not file.startswith(NOT_READ):
+            in_file = removals_in_source(path.read_text(encoding="utf-8"))
+            if in_file:
+                found[file] = in_file
+    return found
+
+
+def what_is_wrong(found: dict, listed: dict) -> list[str]:
+    """Each place where *found* and *listed* part, in words that say what to do."""
+    wrong = []
+    for file in sorted(set(found) | set(listed)):
+        here, said = found.get(file, {}), listed.get(file, {})
+        for place in sorted(set(here) | set(said)):
+            kinds = dict(sorted(here.get(place, {}).items()))
+            if place not in said:
+                wrong.append(f'{file}, in {place}: {kinds}. {QUESTION} Under "{file}" add\n'
+                             f'    "{place}": Removal(<{", ".join(REASONS)}>, {kinds}, '
+                             '"<why, in one sentence>"),')
+            elif not kinds:
+                wrong.append(f"{file}, in {place}: listed in REMOVALS, and the source has no "
+                             "removal there now. Take the entry out of REMOVALS.")
+            elif kinds != said[place].kinds:
+                wrong.append(f"{file}, in {place}: the source has {kinds} where REMOVALS says "
+                             f"{said[place].kinds}. {QUESTION} Write the counts the source has, "
+                             "and a reason that holds for each.")
+    return wrong
+
+
+def gives_the_count(source: str, count: str) -> bool:
+    """True when *source* adds to *count* (``self._dropped += 1``) and gives what went under
+    the key ``dropped``."""
+    tree = ast.parse(source)
+    counted = any(isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add) and (
+        getattr(node.target, "id", None) == count or getattr(node.target, "attr", None) == count)
+        for node in ast.walk(tree))
+    given = any(isinstance(node, ast.Dict) and any(
+        isinstance(key, ast.Constant) and key.value == "dropped" for key in node.keys)
+        for node in ast.walk(tree))
+    return counted and given
+
+
+# -- the app --------------------------------------------------------------------------------------
+
+def test_every_way_the_app_removes_or_drops_is_listed_with_its_reason():
+    wrong = what_is_wrong(removals_under(ROOT), REMOVALS)
+
+    assert not wrong, "\n".join(wrong)
+
+
+def test_each_entry_has_one_of_the_reasons_and_a_sentence():
+    for file, places in REMOVALS.items():
+        for place, entry in places.items():
+            assert entry.reason in REASONS, (file, place)
+            assert entry.why.endswith(".") and len(entry.why.split()) > 2, (file, place)
+            assert all(type(n) is int and n > 0 for n in entry.kinds.values()), (file, place)
+            assert bool(entry.count) == (entry.reason == A_LIVE_LIST), (
+                file, place, "a live list names its count, and nothing else does")
+
+
+def test_a_live_list_counts_what_went_and_gives_the_count():
+    """A list the world outside fills may let its oldest go only when it counts what went and
+    gives that count. An entry of this kind whose file does neither fails."""
+    lists = [(file, place, entry.count) for file, places in REMOVALS.items()
+             for place, entry in places.items() if entry.reason == A_LIVE_LIST]
+
+    without = [(file, place, count) for file, place, count in lists
+               if not gives_the_count((ROOT / file).read_text(encoding="utf-8"), count)]
+
+    assert not without, f"a live list with no count of what went, given as 'dropped': {without}"
+    assert len(lists) == 3, "the targets, the BLE reports and the Meshtastic messages"
+
+
+# -- the reading, tried ---------------------------------------------------------------------------
+
+def test_the_reading_finds_each_kind_by_its_place():
+    found = removals_in_source(
+        "import collections, logging, os, shutil\n"
+        "from collections import deque\n"
+        "from logging.handlers import RotatingFileHandler\n"
+        "os.remove('a')\n"
+        "class Store:\n"
+        "    held = deque(maxlen=4)\n"
+        "    def save(self, path):\n"
+        "        os.unlink(path)\n"
+        "        path.unlink(missing_ok=True)\n"
+        "        shutil.rmtree(path)\n"
+        "        os.rmdir(path)\n"
+        "        path.rmdir()\n"
+        "        os.removedirs(path)\n"
+        "        open(path, 'r+').truncate(0)\n"
+        "    async def gather(self):\n"
+        "        def one():\n"
+        "            self.rows.pop(0)\n"
+        "        self.seen.popitem(last=False)\n"
+        "        self.seen.popitem(False)\n"
+        "    def _evict_oldest(self):\n"
+        "        pass\n"
+        "    def prune(self):\n"
+        "        pass\n"
+        "def logs(path):\n"
+        "    RotatingFileHandler(path)\n"
+        "    logging.handlers.TimedRotatingFileHandler(path)\n"
+        "    collections.deque([], 10)\n"
+        "    deque((), 10)\n"
+        "    rows = rows[-500:]\n"
+        "    self.rows = self.rows[:500]\n"
+        "    self.notes = (self.notes + [path])[-5:]\n"
+        "    kept = (*rows, path)[-5:]\n"
+        "    rows[:] = rows[1:]\n"
+        "    first[0] = first[0][1:]\n"
+        "    held: list = held[2:]\n"
+        "    del rows[:3]\n")
+
+    assert found == {
+        "<module>": Counter({"os.remove": 1}),
+        "Store": Counter({"maxlen": 1}),
+        "Store.save": Counter({"unlink": 2, "rmtree": 1, "rmdir": 2, "removedirs": 1,
+                               "truncate": 1}),
+        "Store.gather.one": Counter({"pop(0)": 1}),
+        "Store.gather": Counter({"popitem(last=False)": 2}),
+        "Store._evict_oldest": Counter({"evict": 1}),
+        "Store.prune": Counter({"prune": 1}),
+        "logs": Counter({"RotatingFileHandler": 1, "TimedRotatingFileHandler": 1, "maxlen": 2,
+                         "a slice kept": 7, "del a slice": 1}),
+    }
+
+
+def test_the_reading_passes_over_what_keeps_or_removes_nothing():
+    """A comment and a text that name a removal, a removal of another module or of one item,
+    an unbounded deque, a slice kept under another name, and a call that keeps the newest."""
+    found = removals_in_source(
+        '"""A docstring that says os.remove(path) and shutil.rmtree(path)."""\n'
+        "import os\n"
+        "def f(path, rows, seen, text):\n"
+        '    """Calls os.remove(path), deque(maxlen=3) and rows = rows[-5:]."""\n'
+        "    # os.remove(path); del rows[:3]; seen.popitem(last=False)\n"
+        "    note = 'os.unlink(path)'\n"
+        "    rows.remove(path)\n"
+        "    seen.remove(path)\n"
+        "    other.os.remove(path)\n"
+        "    rows.pop()\n"
+        "    rows.pop(1)\n"
+        "    rows.pop(False)\n"
+        "    rows.pop(key=0)\n"
+        "    seen.popitem()\n"
+        "    seen.popitem(last=True)\n"
+        "    seen.popitem(True)\n"
+        "    deque(rows)\n"
+        "    word = text[:4]\n"
+        "    stem = path[:-4]\n"
+        "    tail = path[1:]\n"
+        "    every = rows[-5:-1]\n"
+        "    step = rows[-5::2]\n"
+        "    del rows[0]\n"
+        "    del seen[path]\n"
+        "    x = y\n"
+        "    held: list\n"
+        "    def remove_all():\n"
+        "        pass\n")
+
+    assert found == {}
+
+
+def test_the_trees_that_are_not_read(tmp_path):
+    for folder in ("qt", "tk", "tui", "web"):
+        (tmp_path / "src" / "ui" / folder).mkdir(parents=True)
+        (tmp_path / "src" / "ui" / folder / "tab.py").write_text("import os\nos.remove('a')\n")
+    (tmp_path / "src" / "ui" / "qtlike.py").write_text("import os\nos.remove('a')\n")
+
+    assert removals_under(tmp_path) == {
+        "src/ui/web/tab.py": {"<module>": Counter({"os.remove": 1})},
+        "src/ui/qtlike.py": {"<module>": Counter({"os.remove": 1})},
+    }
+
+
+def test_a_live_list_with_no_count_is_known():
+    counted = "class L:\n    def add(self):\n        self._dropped += 1\n"
+    given = "class G:\n    def state(self):\n        return {'dropped': self._dropped}\n"
+
+    assert gives_the_count(counted + given, "_dropped")
+    assert gives_the_count("held.dropped += 1\nd = {'dropped': held.dropped}\n", "dropped")
+    assert not gives_the_count(counted, "_dropped"), "counted and not given"
+    assert not gives_the_count(given, "_dropped"), "given and never counted"
+    assert not gives_the_count(counted + given, "_gone"), "another count"
+    assert not gives_the_count(counted.replace("+=", "-=") + given, "_dropped")
+    assert not gives_the_count(counted + given.replace("'dropped'", "'gone'"), "_dropped")
+
+
+# -- a copy of one file, changed ------------------------------------------------------------------
+
+#: The file that is copied, and its place that removes one file.
+FILE, PLACE = "src/core/backup.py", "let_go"
+
+
+def _wrong_in_a_copy(tmp_path, change) -> list[str]:
+    """What the test says of a copy of ``FILE`` that *change* made, read in a folder of its own
+    and held against that file's entries."""
+    copy = tmp_path / FILE
+    copy.parent.mkdir(parents=True)
+    source = (ROOT / FILE).read_text(encoding="utf-8")
+    changed = change(source)
+    assert changed != source, "the change is made"
+    copy.write_text(changed, encoding="utf-8")
+    return what_is_wrong(removals_under(tmp_path), {FILE: REMOVALS[FILE]})
+
+
+def _new_function(body: str):
+    return lambda source: source + f"\n\ndef a_new_place(path, rows):\n{body}\n"
+
+
+def _asked(place: str, kinds: dict) -> str:
+    return (f'{FILE}, in {place}: {kinds}. {QUESTION} Under "{FILE}" add\n'
+            f'    "{place}": Removal(<A_PERSONS_ACT, NEVER_FINISHED, WORKING_STATE, NOT_DATA, '
+            f'A_LIVE_LIST>, {kinds}, "<why, in one sentence>"),')
+
+
+def test_the_copy_as_it_is_has_nothing_wrong(tmp_path):
+    assert _wrong_in_a_copy(tmp_path, lambda source: source + "\n") == []
+
+
+def test_a_new_removal_in_a_function_the_list_does_not_hold_fails(tmp_path):
+    wrong = _wrong_in_a_copy(tmp_path, _new_function("    os.remove(path)"))
+
+    assert wrong == [_asked("a_new_place", {"os.remove": 1})]
+
+
+def test_a_second_removal_in_a_function_the_list_holds_with_one_fails(tmp_path):
+    wrong = _wrong_in_a_copy(tmp_path, lambda source: source.replace(
+        "    _STORE.let_go(path)", "    os.remove(path)\n    _STORE.let_go(path)"))
+
+    assert wrong == [
+        f"{FILE}, in {PLACE}: the source has {{'os.remove': 2}} where REMOVALS says "
+        f"{{'os.remove': 1}}. {QUESTION} Write the counts the source has, and a reason that "
+        "holds for each."]
+
+
+def test_a_new_bounded_deque_fails(tmp_path):
+    wrong = _wrong_in_a_copy(tmp_path, _new_function("    return deque(maxlen=10)"))
+
+    assert wrong == [_asked("a_new_place", {"maxlen": 1})]
+
+
+def test_a_new_rotating_log_fails(tmp_path):
+    wrong = _wrong_in_a_copy(
+        tmp_path, _new_function("    return logging.handlers.RotatingFileHandler(path)"))
+
+    assert wrong == [_asked("a_new_place", {"RotatingFileHandler": 1})]
+
+
+def test_a_new_slice_that_keeps_the_newest_fails(tmp_path):
+    wrong = _wrong_in_a_copy(tmp_path, _new_function("    rows = rows[-500:]\n    return rows"))
+
+    assert wrong == [_asked("a_new_place", {"a slice kept": 1})]
+
+
+def test_an_entry_whose_function_is_gone_fails(tmp_path):
+    wrong = _wrong_in_a_copy(tmp_path, lambda source: source.replace(
+        "def let_go(", "def let_it_go("))
+
+    assert wrong == [
+        f"{FILE}, in {PLACE}: listed in REMOVALS, and the source has no removal there now. "
+        "Take the entry out of REMOVALS.",
+        _asked("let_it_go", {"os.remove": 1})]
+
+
+def test_an_entry_of_a_file_that_is_gone_fails(tmp_path):
+    (tmp_path / "src").mkdir()
+
+    assert what_is_wrong(removals_under(tmp_path), {FILE: REMOVALS[FILE]}) == [
+        f"{FILE}, in {PLACE}: listed in REMOVALS, and the source has no removal there now. "
+        "Take the entry out of REMOVALS."]
+
+
+def test_a_comment_and_a_docstring_that_name_a_removal_are_not_one(tmp_path):
+    wrong = _wrong_in_a_copy(tmp_path, _new_function(
+        '    """Calls os.remove(path) when it is done."""\n'
+        "    # os.remove(path)\n"
+        "    return shutil"))
+
+    assert wrong == []
