@@ -477,6 +477,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Opening the activity log no longer takes off a last record that lost only its line end, as when an editor saves the file without one, or a record written on to the end of a torn line. The record is kept, and given back its line end.
 - After a line of the activity log that is not a record, the next record no longer says that the log went on in a new file.
 - Looking at the activity log no longer reads all of its files each time to count the records this version cannot read, and the app's own log says that count once while it stands.
+- The activity log keeps its last record after a power cut that left NUL bytes at the end of its file. Opening the log used to take the record off with them. A line of the log nested too deep to be read no longer stops the log: it is kept as a line that is not a record, and the records after it are written, where they used to be lost and the log could go on in memory only. A torn last line is mended only while the log's lock is held, so a record another copy of the app writes meanwhile is not lost, and the record of a clear stopped part way no longer runs on to a torn line.
 
 ## [2.0.1] — 2026-09-04
 
