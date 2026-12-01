@@ -219,12 +219,14 @@ class _Pass:
     facts not of the report's own and the log's records. The report's own words stand as
     written: a known name that is one of them would tell the reader the name by its mark. A
     port keeps the number it was given where it was first seen, and ``removed`` counts every
-    part, as ``key_lines`` counts the lines that lost something to a private key."""
+    part, as ``key_lines`` counts the lines that lost something to a private key and
+    ``key_runs`` what was taken out after a key that did not end plainly."""
 
     known: redaction.Known
     ports: tuple[str, ...] = ()
     removed: dict[str, int] = field(default_factory=dict)
     key_lines: int = 0
+    key_runs: int = 0
 
     def __call__(self, text: str) -> str:
         done = _redacted(text, self.known, self.ports)
@@ -232,6 +234,7 @@ class _Pass:
         for kind, count in done.removed.items():
             self.removed[kind] = self.removed.get(kind, 0) + count
         self.key_lines += done.key_lines
+        self.key_runs += done.key_runs
         return done.text
 
     def going_on(self) -> _Pass:
@@ -282,6 +285,11 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
         head.append(f"The private key took {handed.key_lines} lines of the text with it."
                     if keys == 1 else
                     f"The private keys took {handed.key_lines} lines of the text with them.")
+    if handed.key_runs:
+        head.append("After a private key that did not end as a key ends, "
+                    + ("1 piece of text that could be part of it was" if handed.key_runs == 1 else
+                       f"{handed.key_runs} pieces of text that could be part of it were")
+                    + " taken out of the lines after it.")
     if not_looked_for:
         head.append("Not looked for, as shorter than three letters (four for a secret), not "
                     f"text, past the first {redaction.MOST_VALUES:,} values, or a part of an "

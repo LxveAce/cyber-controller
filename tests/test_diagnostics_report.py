@@ -367,6 +367,43 @@ def test_a_private_key_on_one_line_took_no_more_lines_than_itself_and_the_head_s
     assert made.text.splitlines()[3:5] == ["Taken out before you saw it: 1 private key.", CANNOT]
 
 
+KEY_START = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"
+
+
+@pytest.mark.parametrize("text, lines, after", [
+    # Cut off: the key goes by its letters, and a line after it with none stays.
+    (KEY_START + "wrote 4 regions", "The private key took 2 lines of the text with it.",
+     "After a private key that did not end as a key ends, 1 piece of text that could be part of "
+     "it was taken out of the lines after it."),
+    # Cut off, with the lines of another task between those of the key.
+    (KEY_START + "flash failed\nI (100) app: BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n"
+     "I (101) app: AoIBAQC7VJTUt9Us8cKjMIIEvQIB",
+     "The private key took 4 lines of the text with it.",
+     "After a private key that did not end as a key ends, 3 pieces of text that could be part of "
+     "it were taken out of the lines after it."),
+    # An END line a name wrote, with more of the key after it: the key went on by its letters.
+    (KEY_START + "-----END PRIVATE KEY-----\nBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n"
+     "-----END PRIVATE KEY-----", "The private key took 4 lines of the text with it.",
+     "After a private key that did not end as a key ends, 1 piece of text that could be part of "
+     "it was taken out of the lines after it."),
+], ids=["cut off", "other lines between", "an END a name wrote"])
+def test_the_head_says_how_many_pieces_after_a_key_that_did_not_end_were_taken_out(
+        ring, text, lines, after):
+    made = report(text, known=Known(), logs="none")
+    assert made.text.splitlines()[3:7] == [
+        "Taken out before you saw it: 1 private key.", lines, after, CANNOT]
+
+
+def test_a_private_key_that_ended_as_a_key_ends_says_nothing_of_pieces_after_it(ring):
+    made = report(KEY_START + "-----END PRIVATE KEY-----\nwrote 4 regions", known=Known(),
+                  logs="none")
+    assert made.text.splitlines()[3:6] == [
+        "Taken out before you saw it: 1 private key.",
+        "The private key took 3 lines of the text with it.",
+        CANNOT,
+    ]
+
+
 EACH_KIND = "\n".join([
     "password=hunter2",
     "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----",
