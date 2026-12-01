@@ -119,6 +119,28 @@ def test_a_value_the_firmware_never_prints_as_a_mac_is_no_camera():
         assert (ev.event_type, ev.data, ev.raw) == ("info", {"message": NO_MAC}, line), line
 
 
+def test_the_first_field_that_is_there_decides_what_the_mac_is():
+    proto = FlockYouProtocol()
+    for line in ('{"event":"detection","mac_address":"x","mac":"aa:bb:cc:11:22:33"}',
+                 '{"event":"detection","mac_address":"x","bssid":"aa:bb:cc:11:22:33"}',
+                 '{"event":"detection","mac":"x","bssid":"aa:bb:cc:11:22:33"}'):
+        ev = proto.parse_line(line)
+        assert (ev.event_type, ev.data) == ("info", {"message": NO_MAC}), line
+    ev = proto.parse_line('{"event":"detection","mac_address":"aa:bb:cc:11:22:33","mac":"x"}')
+    assert (ev.event_type, ev.data["mac"]) == ("alpr_found", "aa:bb:cc:11:22:33")
+
+
+def test_a_pair_of_one_digit_or_three_is_no_mac_wherever_it_stands():
+    proto = FlockYouProtocol()
+    for place in range(6):
+        for bad in ("a", "aaa", ""):
+            pairs = ["aa"] * 6
+            pairs[place] = bad
+            line = '{"event":"detection","mac_address":"' + ":".join(pairs) + '"}'
+            ev = proto.parse_line(line)
+            assert (ev.event_type, ev.data) == ("info", {"message": NO_MAC}), line
+
+
 def test_a_mac_is_kept_in_small_letters_whatever_its_case_in_the_line():
     proto = FlockYouProtocol()
     for field in ("mac_address", "mac", "bssid"):

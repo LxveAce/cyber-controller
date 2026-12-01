@@ -15,6 +15,7 @@ import inspect
 import logging
 import re
 import time
+from collections import OrderedDict
 from types import SimpleNamespace
 
 import pytest
@@ -254,6 +255,65 @@ def test_an_event_of_another_kind_goes_through_the_observer_and_is_no_reading():
 
     assert hub.sensing.count == 0
     assert hub.sensing.not_taken() == ([], 0)
+
+
+def test_a_taken_reading_is_stamped_with_the_monotonic_clock_and_not_the_hubs():
+    """The answer of /api/sensing judges how fresh a row is against the monotonic clock. The hub's
+    own clock is the wall clock, which is far past it."""
+    hub = _hub(Clock(1e12))
+    _link, says = _node_link(hub)
+
+    says(SAYS)
+
+    assert 0 < hub.sensing.get("node").last_seen <= time.monotonic()
+
+
+class _OnlyUnderItsLock(OrderedDict):
+    """The list of readings not taken, failing any touch made while its lock is not held."""
+
+    def __init__(self, lock) -> None:
+        super().__init__()
+        self._lock = lock
+
+    def _held(self) -> None:
+        assert self._lock.locked(), "the list was touched without its lock"
+
+    def __contains__(self, key):
+        self._held()
+        return super().__contains__(key)
+
+    def __len__(self):
+        self._held()
+        return super().__len__()
+
+    def __setitem__(self, key, value):
+        self._held()
+        super().__setitem__(key, value)
+
+    def move_to_end(self, key, last=True):
+        self._held()
+        super().move_to_end(key, last)
+
+    def popitem(self, last=True):
+        self._held()
+        return super().popitem(last)
+
+    def items(self):
+        self._held()
+        return super().items()
+
+
+def test_the_list_of_readings_not_taken_is_touched_only_under_its_lock():
+    """Ports are heard from on the serial reader threads and listed by the web server's, and no
+    sequence of calls on one thread shows a lock that is missing."""
+    model = _hub().sensing
+    model._not_taken = _OnlyUnderItsLock(model._not_taken_lock)
+
+    for n in range(20):
+        model.not_taken_from(f"COM{n}", float(n), "words")
+    listed, went = model.not_taken()
+
+    assert (len(listed), went) == (16, 4)
 
 
 def test_a_hub_not_handed_a_clock_keeps_the_time_of_the_wall_clock():
