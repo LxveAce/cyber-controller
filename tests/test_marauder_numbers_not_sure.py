@@ -785,9 +785,9 @@ def test_an_echo_of_info_before_any_line_of_the_answer_is_read_as_any_echo():
 def test_an_echo_nobody_wrote_with_no_number_in_it_is_plain_output():
     parser = scanning()
 
-    events = parse(parser, ["#info", "#info -a", "#info -a 3x", "#select -a 3"])
+    events = parse(parser, ["#info", "#info -a", "#info -a 3x", "#info -a ٣", "#select -a 3"])
 
-    assert [event.event_type for event in events] == ["info"] * 4
+    assert [event.event_type for event in events] == ["info"] * 5
 
 
 def test_an_echo_comes_within_64_lines_of_the_write_or_is_none_of_it():
@@ -840,6 +840,21 @@ def test_only_info_a_and_plain_digits_as_the_app_wrote_them_start_a_reading():
 
         assert answers(events) == [], repr(echo)
         assert doubted(events) == [{}], repr(echo)
+
+
+def test_an_echo_behind_a_bluetooth_row_is_held_against_what_the_app_wrote():
+    # A build with no screen prints a live Bluetooth row with no line end (WiFiScan.cpp:1455-1469),
+    # so the echo of a command can arrive behind one.
+    for wrote, given in (("info -a 5", [{"index": 5, "bssid": A, "channel": 6}]),
+                         ("info  -a 5", [])):
+        parser = scanning()
+        parser.note_command(wrote)
+        records = parser.frames("-50 Device: x#info -a 5")
+        assert records == ["-50 Device: x", "#info -a 5"], wrote
+
+        events = parse(parser, records + read(info_answer("x", A)))
+
+        assert answers(events) == given, wrote
 
 
 def test_a_number_with_a_nought_in_front_is_read_as_the_board_reads_it():
