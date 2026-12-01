@@ -91,18 +91,18 @@ def missing_variables(macro: Macro, variables: dict[str, str] | None) -> list[st
     return missing
 
 
-def macro_danger(macro: Macro, firmware: str) -> str:
-    """Worst danger class among the macro's steps as *firmware* reads them
-    (:func:`src.core.safety.command_danger`). Pass the firmware of the port the macro will run on:
-    a recorded macro often has no protocol of its own, and the same word means different things on
-    different boards. A macro that declares itself an attack (an ``-attack`` protocol or a
-    ``[TEMPLATE`` name) is at least lab-only whatever its steps are."""
+def macro_danger(macro: Macro, firmware: str, relayed: str = "") -> str:
+    """Worst danger class among the macro's steps as *firmware*, and *relayed* behind an
+    LxveNode, read them (:func:`src.core.safety.command_danger`). Pass those of the port the
+    macro will run on: a recorded macro often has no protocol of its own, and the same word means
+    different things on different boards. A macro that declares itself an attack (an
+    ``-attack`` protocol or a ``[TEMPLATE`` name) is at least lab-only whatever its steps are."""
     from src.core import safety
 
     declared = macro.device_protocol.endswith("-attack") or macro.name.startswith("[TEMPLATE")
     return safety.worst_of(
         safety.LAB_ONLY if declared else safety.SAFE,
-        *(safety.command_danger(step.command.strip(), firmware) for step in macro.steps),
+        *(safety.command_danger(step.command.strip(), firmware, relayed) for step in macro.steps),
     )
 
 

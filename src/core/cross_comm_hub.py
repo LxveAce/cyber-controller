@@ -512,7 +512,8 @@ class CrossCommHub:
         from src.core import safety
 
         dev = self.dm.get_device(port)
-        danger = safety.command_danger(text, dev.firmware if dev is not None else "")
+        danger = (safety.command_danger(text) if dev is None
+                  else safety.command_danger(text, dev.firmware, dev.relays))
         return safety.confirmation_required(danger, load_settings())
 
     def _note_command_sent(self, port: str, command: str) -> None:

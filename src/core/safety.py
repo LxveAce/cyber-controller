@@ -278,18 +278,25 @@ _TRANSMIT_PREFIXES: tuple[str, ...] = (
 )
 
 
-def command_danger(command: str, firmware: str = "") -> str:
-    """Danger class of the exact text about to be sent to a device running *firmware*.
+def command_danger(command: str, firmware: str = "", relayed: str = "") -> str:
+    """Danger class of the exact text about to be sent to a device running *firmware*. Every
+    gate of a line to a port asks this.
 
     The firmware's catalog entry for the command supplies its label (see
     :meth:`~src.protocols.base.BaseProtocol.command_info`); :func:`classify` adds the keyword
     scan. A command that is not itself a catalog name also gets the transmit-prefix floor, so
     typing more after a short safe entry (``nfc`` then ``emulate ...``) is not read as that entry.
+
+    *relayed* is the firmware a person said runs on the board an LxveNode passes the line on to
+    (:attr:`~src.models.device.Device.relays`). A command that firmware's catalog has is judged
+    as that firmware judges it, as it would be on that board connected directly.
     """
     from src.protocols import get_protocol
 
     typed = " ".join(command.split())
-    info = get_protocol(firmware).command_info(command)
+    info = get_protocol(relayed).command_info(command) if relayed else None
+    if info is None:
+        info = get_protocol(firmware).command_info(command)
     danger = classify(command, info)
     is_catalog_name = info is not None and info.name == typed
     if not danger and not is_catalog_name and typed.lower().startswith(_TRANSMIT_PREFIXES):

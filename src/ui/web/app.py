@@ -3024,6 +3024,11 @@ def create_app(
         dev = device_manager.get_device(port) if port else None
         return getattr(dev, "firmware", "") if dev is not None else ""
 
+    def _relayed_of(port: str) -> str:
+        """What a person said runs on the board the LxveNode on *port* relays, or ""."""
+        dev = device_manager.get_device(port) if port else None
+        return dev.relays if dev is not None else ""
+
     # ── One gate and one send for every path that writes to a device ──
     # Dangerous commands are kept and labelled, never removed. The server asks for a confirmation
     # the client must send back as a literal true, and the two Safety settings decide whether it
@@ -3080,7 +3085,7 @@ def create_app(
         person started, and a broadcast's as a line to several boards (*origin*)."""
         if device_manager.gate(port) is not None:
             return _gated(port)
-        danger = safety.command_danger(command, _firmware_of(port))
+        danger = safety.command_danger(command, _firmware_of(port), _relayed_of(port))
         if _needs_confirm(danger) and not confirmed:
             return 403, _confirm_body(
                 danger, command, "This command is dangerous. Confirm it to send it.", port)
@@ -3235,7 +3240,8 @@ def create_app(
                          "was sent to any device. Unlock it or leave it out.",
                 "gated": True, "ports": gated, "gates": [_gate_body(port) for port in gated],
             }), 409
-        danger = safety.worst_of(*(safety.command_danger(command, _firmware_of(p)) for p in ports))
+        danger = safety.worst_of(*(safety.command_danger(command, _firmware_of(p), _relayed_of(p))
+                                   for p in ports))
         offensive = bool(danger)
         if _needs_confirm(danger) and not _confirmed(data):
             return jsonify(_confirm_body(
@@ -3601,7 +3607,7 @@ def create_app(
                 "missing": missing,
             }), 400
         resolved = resolve_macro(macro, variables)
-        danger = macro_danger(resolved, _firmware_of(port))
+        danger = macro_danger(resolved, _firmware_of(port), _relayed_of(port))
         offensive = bool(danger)
         if _needs_confirm(danger) and not _confirmed(data):
             return jsonify(_confirm_body(
@@ -3686,7 +3692,8 @@ def create_app(
     # confirmed rule may send a dangerous command when it fires (AutoRouter judges the command
     # again with the target's values filled in). Recon rules add + enable freely.
     def _rule_danger(rule: Any) -> str:
-        return safety.command_danger(rule.command_template, _firmware_of(rule.device_port))
+        port = rule.device_port
+        return safety.command_danger(rule.command_template, _firmware_of(port), _relayed_of(port))
 
     def _rule_to_dict(r: Any) -> dict:
         tt = r.target_type.value if getattr(r, "target_type", None) is not None else ""
@@ -3739,7 +3746,7 @@ def create_app(
         port = str(data.get("device_port", "")).strip()
         if not name or not command or not port:
             return jsonify({"error": "name, command_template and device_port are required"}), 400
-        danger = safety.command_danger(command, _firmware_of(port))
+        danger = safety.command_danger(command, _firmware_of(port), _relayed_of(port))
         offensive = bool(danger)
         if _needs_confirm(danger) and not _confirmed(data):
             return jsonify(_confirm_body(
