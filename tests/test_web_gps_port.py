@@ -51,7 +51,7 @@ class _Board:
 
 
 def _air(**by_port):
-    return lambda port: by_port[port]
+    return lambda _hub, port: by_port[port]
 
 
 class _Rig:
@@ -114,7 +114,7 @@ def test_two_ports_each_give_a_fix_and_the_newer_is_named(monkeypatch):
     assert round(data["lat"], 2) == 37.86
 
 
-def test_today_every_position_is_marked_not_sure_with_its_port(monkeypatch):
+def test_with_no_hub_every_position_is_marked_not_sure_with_its_port(monkeypatch):
     rig = _Rig(monkeypatch, "COM7")
     rig.connect("COM7").say(_NORTH)
     data = rig.gps()
