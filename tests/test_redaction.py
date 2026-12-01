@@ -1279,9 +1279,17 @@ def test_each_private_key_cut_off_is_one_mark_and_the_prose_between_them_stays()
 
 @pytest.mark.parametrize("text, out", [
     (f"{PEM}\n{PROSE}", f"<private-key>\n{PROSE}"),
-    (f"-----BEGIN PRIVATE KEY-----\n{KEY_LINES}\nnot base64 here\n-----END PRIVATE KEY-----\n"
-     f"{PROSE}", f"<private-key>\n{PROSE}"),
     ("-----BEGIN PRIVATE KEY----- MIIEvQ -----END PRIVATE KEY----- then", "<private-key> then"),
+    (f"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B\n\n"
+     f"{KEY_LINES}\n-----END RSA PRIVATE KEY-----\n{PROSE}", f"<private-key>\n{PROSE}"),
+    ("-----BEGIN PRIVATE KEY-----\n\n-----END PRIVATE KEY----- then", "<private-key> then"),
+    ("-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: 1\n-----END PGP PRIVATE KEY BLOCK-----",
+     "<private-key>"),
+    (f"-----BEGIN PRIVATE KEY\n{KEY_LINES}\n-----END PRIVATE KEY-----\n{PROSE}",
+     f"<private-key>\n{PROSE}"),
+    ("I (101) app: -----BEGIN PRIVATE KEY-----\nI (102) app: \nI (103) app: MIIEvQIBADANBgkqhkiG\n"
+     "I (104) app: -----END PRIVATE KEY-----\nI (105) app: done",
+     "I (101) app: <private-key>\nI (105) app: done"),
 ])
 def test_a_private_key_with_its_end_line_goes_to_it(text, out):
     check(text, Known(), out, {"private-key": 1})
@@ -1294,17 +1302,11 @@ def test_each_key_goes_to_its_own_end_line_and_the_prose_between_keys_stays():
 
 
 def test_the_end_line_of_private_keys_is_looked_for_once_over_the_text(monkeypatch):
-    # Many keys with no END line: the END line is not looked for again from each of them, so a
-    # text is read once however many keys it holds.
+    # Many keys with no END line: the END line is looked for in each line once, and not again
+    # from each key to the end of the text, so a text is read once however many keys it holds.
     text = f"-----BEGIN PRIVATE KEY-----\n{KEY_LINES}\n{PROSE}\n" * 2000
-    pattern, read = redaction._KEY_END, []
-
-    def search(text, at=0):
-        found = pattern.search(text, at)
-        read.append((found.end() if found else len(text)) - at)
-        return found
-
-    monkeypatch.setattr(redaction, "_KEY_END", SimpleNamespace(search=search))
+    read: list[int] = []
+    monkeypatch.setattr(redaction, "_KEY_END", _ReadTo(redaction._KEY_END, read))
     assert redact(text, Known()).removed == {"private-key": 2000}
     assert sum(read) <= len(text)
 
@@ -1386,6 +1388,7 @@ def test_no_letters_of_a_cut_off_key_stay_with_a_line_in_its_dress_between_its_l
     done = redact(dress([*lines[:-1], between, lines[-1]]), Known())
     assert not [piece for piece in _pieces_of(KEY_DATA) if piece in done.text], done.text
     assert done.text.endswith(AFTER) and done.removed == {"private-key": 1}, done.text
+    assert between in done.text
 
 
 #: Keys whose data is dressed as the lines around it: a blank line quoted, in a list, in a
@@ -1443,12 +1446,44 @@ def test_two_lines_that_are_not_the_key_are_stepped_over_when_its_data_follows_i
 
 
 @pytest.mark.parametrize("text, out", [
+    (f"-----BEGIN PRIVATE KEY-----\n{KEY_LINES}\nnot base64 here\n-----END PRIVATE KEY-----\n"
+     f"{PROSE}", f"<private-key>\nnot base64 here\n-----END PRIVATE KEY-----\n{PROSE}"),
+    ("scan: -----BEGIN PRIVATE KEY-----\nflash failed at 0x10000\nerase ok\n"
+     "scan: -----END PRIVATE KEY-----", "scan: <private-key>\nflash failed at 0x10000\nerase ok\n"
+                                        "scan: -----END PRIVATE KEY-----"),
+    (f"{BEGIN}\n{OTHER_TASK}\n-----END PRIVATE KEY-----",
+     f"<private-key>\n{OTHER_TASK}\n-----END PRIVATE KEY-----"),
+])
+def test_an_end_line_after_a_line_that_is_not_the_key_stays_and_so_does_that_line(text, out):
+    check(text, Known(), out, {"private-key": 1})
+
+
+@pytest.mark.parametrize("text", [
+    "scan: -----BEGIN PRIVATE KEY\nflash failed at 0x10000\nerase ok\n"
+    "scan: -----END PRIVATE KEY-----",
+    "-----BEGIN PRIVATE KEY\n-----END PRIVATE KEY-----",
+])
+def test_two_names_from_the_air_take_out_nothing_between_them(text):
+    # A BEGIN line that lost its dashes counts only where the key's data follows it at once.
+    check(text, Known(), text, {})
+
+
+def test_a_key_that_steps_over_a_line_keeps_its_end_line():
+    text = (f"{BEGIN}\n{KEY_DATA[0]}\n{OTHER_TASK}\n{KEY_DATA[1]}\n-----END PRIVATE KEY-----\n"
+            f"{AFTER}")
+    done = redact(text, Known())
+    assert done.text == (f"<private-key>\n{OTHER_TASK}\n<private-key>\n"
+                         f"-----END PRIVATE KEY-----\n{AFTER}")
+    assert done.removed == {"private-key": 1}
+
+
+@pytest.mark.parametrize("text, out", [
     (f"-----BEGIN PRIVATE KEY\n{AFTER}", f"-----BEGIN PRIVATE KEY\n{AFTER}"),
     (f"-----BEGIN RSA PRIVATE KEY--\n\n{AFTER}", f"-----BEGIN RSA PRIVATE KEY--\n\n{AFTER}"),
     (f"-----BEGIN PRIVATE KEY {KEY_DATA[0]}\n{AFTER}", f"<private-key>\n{AFTER}"),
     (f"-----BEGIN PRIVATE KEY\n{KEY_DATA[2]}\n{AFTER}", f"<private-key>\n{AFTER}"),
     (f"-----BEGIN PRIVATE KEY is the first line\n{AFTER}\n-----END PRIVATE KEY-----",
-     "<private-key>"),
+     f"-----BEGIN PRIVATE KEY is the first line\n{AFTER}\n-----END PRIVATE KEY-----"),
 ])
 def test_a_begin_line_that_lost_its_dashes_is_one_when_a_key_follows_it(text, out):
     check(text, Known(), out, {"private-key": 1} if "<" in out else {})
@@ -1527,28 +1562,32 @@ _KEY_SHAPES = {
     "another task between": BEGIN + "\n" + f"{KEY_DATA[0]}\n{OTHER_TASK}\n" * 18000,
     "a BEGIN in every line": f"x: {BEGIN}\n" * 30000, "digits": BEGIN + "\n" + "1 " * 500000,
     "BEGIN lines after a key": f"{BEGIN}\n{KEY_DATA[0]}\n" + f"{BEGIN}\n\n" * 30000 + "x y",
+    "END lines": BEGIN + "\n" + "x: -----END PRIVATE KEY-----\n" * 30000,
+    "names from the air": ("scan: -----BEGIN PRIVATE KEY\nflash ok\n"
+                           "scan: -----END PRIVATE KEY-----\n") * 12000,
 }
-#: The patterns a cut-off key reads its lines with.
-_KEY_PATTERNS = ("_LONG_RUN", "_LAST_RUN", "_SIGNS", "_DIGITS", "_BLANKS", "_HEADER_NAME",
-                 "_KEY_BEGIN")
+#: The patterns a key reads its lines with, and the readings of the text each may be handed. A
+#: BEGIN is looked for in the text, in each line a key reads, and once more in the lines a key
+#: read and did not take, by the BEGIN lines among them.
+_KEY_PATTERNS = {"_LONG_RUN": 2, "_LAST_RUN": 2, "_SIGNS": 2, "_DIGITS": 2, "_BLANKS": 2,
+                 "_HEADER_NAME": 2, "_KEY_BEGIN": 3, "_KEY_END": 2}
 
 
 @pytest.mark.parametrize("shape", _KEY_SHAPES.values(), ids=_KEY_SHAPES.keys())
-def test_each_pattern_of_a_cut_off_key_is_handed_at_most_two_readings_of_the_text(shape,
-                                                                                  monkeypatch):
+def test_each_pattern_of_a_key_is_handed_a_few_readings_of_the_text(shape, monkeypatch):
     # The letters each pattern is handed: a line read again from each line before it, or from
-    # each BEGIN line, would pass the two readings of the text this allows. A BEGIN is looked
-    # for in the text and in each line of a key, and the digits of a data line are read in the
-    # line and in its dress. The last run of a line is tried from the first letter of a run only.
+    # each BEGIN line, would pass the readings of the text this allows. The digits of a data
+    # line are read in the line and in its dress. The last run of a line is tried from the first
+    # letter of a run only.
     assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 0)
     assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 1) is None
     handed: dict[str, list[int]] = {name: [] for name in _KEY_PATTERNS}
     for name in _KEY_PATTERNS:
-        noting = _ReadTo if name == "_KEY_BEGIN" else _Handed
+        noting = _ReadTo if name in ("_KEY_BEGIN", "_KEY_END") else _Handed
         monkeypatch.setattr(redaction, name, noting(getattr(redaction, name), handed[name]))
     list(redaction._private_keys(shape))
     readings = {name: sum(counts) / len(shape) for name, counts in handed.items()}
-    assert max(readings.values()) <= 2, readings
+    assert all(readings[name] <= most for name, most in _KEY_PATTERNS.items()), readings
 
 
 @pytest.mark.parametrize("text, out", [
