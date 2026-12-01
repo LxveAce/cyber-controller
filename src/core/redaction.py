@@ -257,13 +257,15 @@ def _on_earth(first: float, second: float) -> bool:
 def _home(homes: tuple[str, ...]) -> Rule:
     """A rule that puts ``~`` in the place of each home folder, in either slash and any case,
     the longer first. The home ends at a separator, which goes into the mark so that what is
-    below the home folder is not read again as a path of its own, or at the end of its path: a
-    quote or the end of the line. A folder whose name only begins with the home's, as
-    ``Jane.old`` or ``Jane old`` beside ``Jane``, is left to the rule for a path. A home that is
-    a drive, a root or nothing is not looked for."""
+    below the home folder is not read again as a path of its own, or where its name ends: before
+    anything but a letter, a digit, an underscore, or a dot or a dash with one of those after
+    it. So a folder whose name only goes on from the home's, as ``Jane.old``, ``Jane-old`` or
+    ``Jane2`` beside ``Jane``, is left to the rule for a path, and a home before a blank, a
+    comma, a bracket or a dot that ends a sentence is the home. A home that is a drive, a root
+    or nothing is not looked for."""
     homes = tuple(filter(_below_a_root, homes))
     ways = sorted(map(_written, homes), key=len, reverse=True)
-    pattern = re.compile(rf"(?:{'|'.join(ways)})(?:(?P<sep>[\\/]+)|(?![^\r\n\"']))",
+    pattern = re.compile(rf"(?:{'|'.join(ways)})(?:(?P<sep>[\\/]+)|(?!\w|[.-]\w))",
                          re.IGNORECASE)
 
     def rule(text: str) -> Iterator[Found]:

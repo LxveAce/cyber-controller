@@ -695,8 +695,7 @@ ROBIN = Known(homes=("C:\\Users\\Robin", "/home/robin"), user_names=("Robin", "r
     ("c:/users/robin/x", "~/x", {"home": 1}),
     ("C:\\USERS\\ROBIN", "~", {"home": 1}),
     ('{"path": "C:\\\\Users\\\\Robin\\\\fw.bin"}', '{"path": "~\\\\fw.bin"}', {"home": 1}),
-    ("/home/robin/media/x.bin and /home/robin.", "~/media/x.bin and <path><user>.",
-     {"home": 1, "path": 1, "user": 1}),
+    ("/home/robin/media/x.bin and /home/robin.", "~/media/x.bin and ~.", {"home": 2}),
     ("/home/robin//media/x", "~//media/x", {"home": 1}),
     ("C:\\Users\\Robin\\x by Robin", "~\\x by <user>", {"home": 1, "user": 1}),
     ("D:\\Users\\Other\\fw.bin", "<path>.bin", {"path": 1}),
@@ -1479,26 +1478,66 @@ JANE = Known(homes=("C:\\Users\\Jane", "/home/jane"))
 @pytest.mark.parametrize("text, out, counts", [
     ("C:\\Users\\Jane.old\\x.bin", "<path>.bin", {"path": 1}),
     ("C:\\Users\\Jane-old\\x.bin", "<path>.bin", {"path": 1}),
-    ("C:\\Users\\Jane old\\x.bin", "<path>.bin", {"path": 1}),
+    ("C:\\Users\\Jane2\\x.bin", "<path>.bin", {"path": 1}),
     ("/home/jane.bak/x and /home/jane_2/y", "<path>", {"path": 1}),
     ("saved to C:\\Users\\Jane.old", "saved to <path>", {"path": 1}),
-    ("in C:\\Users\\Jane and more", "in <path> and more", {"path": 1}),
-    ("/home/jane.", "<path>", {"path": 1}),
+    ("C:\\Users\\Jané\\x.bin", "<path>.bin", {"path": 1}),
 ])
 def test_a_folder_whose_name_only_begins_with_the_homes_is_a_path(text, out, counts):
     check(text, JANE, out, counts)
 
 
-@pytest.mark.parametrize("text, out", [
+#: A home folder and what it is written as, wherever its name ends: at a separator, a quote, a
+#: line's end, a blank, a comma, a bracket, or a dot or a dash with no name after it.
+HOME_ENDS = [
     ("C:\\Users\\Jane", "~"),
     ("C:\\Users\\Jane\\x", "~\\x"),
     ("C:\\Users\\Jane\nnext", "~\nnext"),
+    ("C:\\Users\\Jane\rnext", "~\rnext"),
     ("C:\\Users\\Jane\r\nnext", "~\r\nnext"),
     ('{"home": "C:\\\\Users\\\\Jane"}', '{"home": "~"}'),
     ("'/home/jane'", "'~'"),
-])
-def test_the_home_folder_ends_at_a_separator_or_at_the_end_of_its_path(text, out):
-    check(text, JANE, out, {"home": 1})
+    ("in C:\\Users\\Jane and more", "in ~ and more"),
+    ("C:\\Users\\Jane\tthen", "~\tthen"),
+    ("from C:\\Users\\Jane, then", "from ~, then"),
+    ("(C:\\Users\\Jane) [/home/jane]", "(~) [~]"),
+    ("it is in /home/jane.", "it is in ~."),
+    ("/home/jane. Then", "~. Then"),
+    ("/home/jane- the home", "~- the home"),
+    ("C:\\Users\\Jane old\\x.bin", "~ old\\x.bin"),
+    ("C:\\Users\\Jane;D:\\x", "~;<path>"),
+]
+
+
+@pytest.mark.parametrize("text, out", HOME_ENDS)
+def test_the_home_folder_ends_where_its_name_ends(text, out):
+    check(text, JANE, out, {"home": out.count("~"), **({"path": 1} if "<path>" in out else {})})
+
+
+USER_HOME = "C:\\Users\\Jane Q. Example"
+#: Texts of a record of the activity log, and what the home rule alone makes of each.
+ALONE = {
+    USER_HOME: "~",
+    USER_HOME + "\\": "~\\",
+    USER_HOME.replace("\\", "/") + "/": "~/",
+    USER_HOME.upper() + "\\a.bin": "~\\a.bin",
+    f"copied {USER_HOME}\\a.bin to {USER_HOME}\\b.bin": "copied ~\\a.bin to ~\\b.bin",
+    f'"{USER_HOME}"': '"~"',
+    "~": "~", " ": " ", "0": "0", "-": "-", "": "", "D:\\tools\\nmap.exe": "D:\\tools\\nmap.exe",
+    f"copied {USER_HOME}\\a.bin to D:\\b.bin": "copied ~\\a.bin to D:\\b.bin",
+    f"{USER_HOME}\\.cyber-controller\\audit-trail.jsonl": "~\\.cyber-controller\\audit-trail.jsonl",
+    f"{USER_HOME}\\a\\..\\b\\audit-trail.jsonl": "~\\a\\..\\b\\audit-trail.jsonl",
+    f"saved in {USER_HOME} and {USER_HOME}, ({USER_HOME}) and {USER_HOME}.":
+        "saved in ~ and ~, (~) and ~.",
+    f"{USER_HOME}-files\\x": f"{USER_HOME}-files\\x",
+    f"{USER_HOME}.old\\x": f"{USER_HOME}.old\\x",
+    f"{USER_HOME}2\\x": f"{USER_HOME}2\\x",
+}
+
+
+@pytest.mark.parametrize("text, out", ALONE.items())
+def test_the_home_rule_asked_alone_writes_each_home_as_a_tilde(text, out):
+    assert redaction.from_home(text, (USER_HOME,)) == out
 
 
 def _short_names(monkeypatch, answers: dict[str, str]):
