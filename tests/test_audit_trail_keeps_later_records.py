@@ -7,7 +7,6 @@ import json
 
 import pytest
 
-from src.security import audit_trail
 from src.security.audit_trail import AuditTrail
 
 
@@ -220,9 +219,10 @@ def test_a_record_after_one_without_a_field_continues_from_the_hash_it_carries(p
 
 
 @pytest.mark.parametrize("last", [b"[1, 2, 3]\n", b"42\n", b'{"action": "x"}\n',
-                                  b'{"action": "x", "entry_hash": 7}\n'],
+                                  b'{"action": "x", "entry_hash": 7}\n',
+                                  b'{"action": "x", "entry_hash": "' + b"a" * 64 + b'"}\n'],
                          ids=["a list", "a number", "an object with no hash",
-                              "an object whose hash is no text"])
+                              "an object whose hash is no text", "an object with no link"])
 def test_after_a_line_that_carries_no_hash_the_chain_begins_anew(path, last):
     trail = small(path)
     for number in range(300):
@@ -259,31 +259,17 @@ def test_the_check_counts_records_this_version_cannot_read_and_finds_the_chain_w
     assert trail.unread() == 2
 
 
-@pytest.mark.parametrize("unread", [b"[1, 2, 3]\n", b'{"action": "x"}\n'],
+@pytest.mark.parametrize("line", [b"[1, 2, 3]\n", b'{"action": "x"}\n'],
                          ids=["a list", "an object with no hash"])
-def test_the_check_takes_the_record_after_a_line_with_no_hash_as_a_new_start(path, unread):
+def test_the_check_is_broken_at_a_line_with_no_hash_with_records_after_it(path, line):
     records(path)
-    append(path, unread)
+    append(path, line)
     trail = AuditTrail(path)
     trail.record("app_start")
     trail.record("flash")
 
-    assert trail.verify_integrity() == (True, -1)
-    assert trail.unread() == 1
-
-
-def test_a_record_that_does_not_begin_anew_after_a_line_with_no_hash_breaks_the_chain(path):
-    whole = records(path)
-    last = rows(path)[-1]["entry_hash"]
-    path.write_bytes(whole + b"[1, 2, 3]\n")
-    AuditTrail(path).record("app_start")
-    lines = path.read_bytes().splitlines(keepends=True)
-    entry = json.loads(lines[-1])
-    entry = audit_trail.AuditEntry(entry["timestamp"], entry["action"], entry["details"], last)
-    path.write_bytes(b"".join(lines[:-1]) + json.dumps(
-        audit_trail.asdict(entry), separators=(",", ":")).encode() + b"\n")
-
-    assert AuditTrail(path).verify_integrity() == (False, 4)
+    assert trail.verify_integrity() == (False, 3)
+    assert trail.unread() == 0
 
 
 def test_a_record_that_does_not_go_on_from_a_later_version_s_hash_breaks_the_chain(path):
@@ -491,3 +477,25 @@ def test_an_oldest_file_that_begins_with_a_later_version_s_continued_record_chec
     older(path, 1).unlink()     # as a person's delete of the oldest file leaves it
 
     assert small(path).verify_integrity() == (True, -1)
+
+
+NO_HASHES = [b'{"action": "x"}\n', b"[1, 2, 3]\n", b"42\n",
+             b'{"action": "x", "entry_hash": "' + b"a" * 64 + b'"}\n',
+             b'{"action": "x", "prev_hash": "' + b"a" * 64 + b'", "entry_hash": 7}\n']
+NO_HASHES_IDS = ["an object with no hash", "a list", "a number", "an object with no link",
+                 "an object whose hash is no text"]
+
+
+@pytest.mark.parametrize("line", NO_HASHES, ids=NO_HASHES_IDS)
+def test_a_line_of_json_with_no_hashes_is_kept_and_the_check_is_broken_at_it(path, line):
+    first, second, third = records(path).splitlines(keepends=True)
+    whole = first + line + second + third
+    path.write_bytes(whole)
+
+    trail = AuditTrail(path)
+    trail.record("app_start")
+
+    assert path.read_bytes().startswith(whole)
+    assert path.read_bytes().count(b"\n") == 5
+    assert trail.verify_integrity() == (False, 1)
+    assert trail.unread() == 0
