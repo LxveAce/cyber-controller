@@ -127,13 +127,10 @@ class _Module:
 
 
 class Analysis:
-    """The flow of values between labels, over every file it is given.
-
-    A label is ``("member", name)`` for an attribute or a dict key of that name,
-    ``("param", qualname, name)`` for a parameter, ``("ret", qualname)`` for what a function
-    returns, ``("dict", key)`` for a dict literal with that key, ``("read", where)`` for what a
-    read of a dict by a key held in a name gives, and ``EVENT_PATH``. An edge says a value of one label can become a value of another. A call that can
-    reach the file system, the network or a process notes the labels of what it is handed."""
+    """Edges track possible value flow between members, parameters, returns, dictionary
+    keys, indirect reads and EVENT_PATH. File, network and process calls record the
+    labels of their arguments.
+    """
 
     def __init__(self, sources: dict[str, str]) -> None:
         self.modules = [_Module(path, ast.parse(text, filename=path))
