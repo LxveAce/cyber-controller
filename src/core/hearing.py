@@ -79,8 +79,8 @@ class _Asked:
     kind: str
     #: A stop whose writing ended what it ends: its answer is never doubted.
     by_writing: bool
-    #: The board had sent nothing for the quiet time before it, or it came in a run of
-    #: questions that began so.
+    #: The board had sent nothing for the quiet time before it, nor since a question still in
+    #: its wait; where the air writes, or it came in a run of questions that began so.
     quiet: bool
     #: What the app's stops on this connection had ended by then.
     stopped: frozenset[str]
@@ -88,8 +88,8 @@ class _Asked:
     newly: frozenset[str]
     #: What its writing ended of what ran.
     ended: tuple[str, ...]
-    #: No other question of its words was out beside it. With two out, no line can be told the
-    #: answer to one and not the other.
+    #: No other question of its kind (where the air writes, of its words) was out beside it.
+    #: With two out, no line can be told the answer to one and not the other.
     alone: bool = True
     #: What a stop that ends by its answer ends, as long as nothing of it was seen to start
     #: since: it counts as stopped for this stop's own answer only.
