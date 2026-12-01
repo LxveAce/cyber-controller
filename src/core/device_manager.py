@@ -1119,12 +1119,13 @@ class DeviceManager:
         return heard
 
     def send_interrupt(self, port: str, presses: int, *, origin: Origin,
-                       bound: ConnectionBinding | None = None) -> bool:
+                       bound: ConnectionBinding | None = None, stop: Stop | None = None) -> bool:
         """Press Ctrl+C *presses* times on the board on *port*: that many bytes 0x03 in one
         write, and nothing after them. A line end after a press is read as the next key, and a
         command that read it goes on.
 
-        Admitted as a line of :meth:`send_text` is, with the same refusals in the same words. No
+        Admitted as a line of :meth:`send_text` is, with the same refusals in the same words,
+        and the presses of STOP ALL as its lines are, with their run's *stop*. No
         listener of :meth:`on_command_writing` or :meth:`on_command_sent` is told: a key is no
         command a parser keeps a note of. The DTR line is left as it stands. Gives whether the
         board's command line was open for the presses (see :meth:`_deliver`).
@@ -1139,7 +1140,7 @@ class DeviceManager:
                 f"Ctrl+C is pressed 1 to {MOST_PRESSES} times in one write, not {presses!r}.")
         return self._deliver(
             port, origin, bound,
-            lambda conn, dev: driver_for(dev).deliver_interrupt(conn, dev, presses))
+            lambda conn, dev: driver_for(dev).deliver_interrupt(conn, dev, presses), stop)
 
     def _deliver(self, port: str, origin: Origin, bound: ConnectionBinding | None,
                  deliver: Callable[[Any, Device | None], bool], stop: Stop | None = None) -> bool:

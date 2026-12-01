@@ -418,7 +418,8 @@ def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
             if written:
                 dm.wait_for_answer(binding)
             if presses := presses_in(line):
-                went = dm.send_interrupt(port, presses, origin=origin, bound=binding)
+                went = dm.send_interrupt(port, presses, origin=origin, bound=binding,
+                                         stop=stopping)
             else:
                 went = dm.send_text(port, line, origin=origin, bound=binding, stop=stopping)
         except SendRefused as refusal:

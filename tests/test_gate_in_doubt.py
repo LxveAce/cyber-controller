@@ -15,11 +15,12 @@ import pytest
 
 pytest.importorskip("flask")
 
-from src.core.broadcast import AT_GATE, BroadcastVerb
+from src.core.broadcast import AT_GATE, BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import GateWatch
 from src.core.device_manager import Origin, PortGated, Stop
 from src.ui.web.arm_api import NO_ANSWER
 from tests.support.sim_gate import CONFIRM, PROMPT, wrong_line
+from tests.test_broadcast import _Bus, bench  # noqa: F401
 from tests.test_gate_lifted_by_output import ROW
 from tests.test_web_arm import (  # noqa: F401
     CODE,
@@ -352,6 +353,23 @@ def test_the_other_steps_of_the_arm_gate_are_refused_at_a_gate_in_doubt(
 
     assert (answer.status_code, answer.get_json()["error"]) == (409, REFUSED_IN_DOUBT)
     assert board.wire == []
+
+
+def test_stop_all_s_presses_reach_a_flipper_whose_gate_is_in_doubt_and_a_persons_do_not(
+        bench):  # noqa: F811
+    bench.dm._prints_from_air = lambda port: ("its Sub-GHz chat",)
+    flipper_board = bench.plug("COM4", "flipper")
+    flipper_board.prints(PROMPT)
+    engine = BroadcastEngine(bench.dm, _Bus())
+
+    with pytest.raises(PortGated):
+        bench.dm.send_interrupt("COM4", 3, origin=Origin.PERSON)
+    result, = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.PERSON)
+
+    assert flipper_board.wire == [b"\x03\x03\x03"]
+    assert (result.status, result.written) == ("sent", 1)
+    assert result.detail.startswith(went_in_doubt(
+        "COM4", "its Sub-GHz chat", "that line counted as one wrong password. "))
 
 
 def test_a_disarm_to_a_sure_gate_is_refused_as_before(ws, waits):  # noqa: F811
