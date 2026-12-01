@@ -64,8 +64,8 @@ class Hears:
 
 
 def _first(table: Mapping[tuple[str, ...], object], words: tuple[str, ...]):
-    """The entry of *table* whose words *words* begin with, or None."""
-    return next((key for key in table if words[:len(key)] == key), None)
+    """The entry of *table* whose words *words* begin with, the longest of them, or None."""
+    return max((key for key in table if words[:len(key)] == key), key=len, default=None)
 
 
 @dataclass
@@ -197,17 +197,21 @@ class Hearing:
             kind = table.questions[question] if question is not None else " ".join(stop)
             asked = _Asked(line, now, entry, kind, ends.by_writing, quiet, self._stopped, newly,
                            ended, pending=ends.ends - counted)
+            # A question whose wait is over takes no answer: it goes as the next one is noted,
+            # so that a board that never answers keeps no list of what it was asked.
+            self._asked = [other for other in self._asked if now - other.at <= table.wait_s]
             # A question of its kind (where the air writes, of its words) still out, unanswered
             # and in its wait, takes no answer now, and neither does this one, though one of the
             # two was not written after all.
             for other in self._asked:
-                if ((other.entry == entry if table.air_writes else other.kind == kind)
-                        and now - other.at <= table.wait_s):
+                if other.entry == entry if table.air_writes else other.kind == kind:
                     other.alone = asked.alone = False
             self._asked.append(asked)
 
     def forget(self, line: str) -> None:
-        """Take back the newest note of *line*: it was not written after all."""
+        """Take back the newest note of *line*: it was not written after all. A question it kept
+        from taking an answer still takes none. A note whose answer was already read, or whose
+        wait is over, is gone and is not taken back: what that answer ended stays ended."""
         with self._lock:
             self._run_until = None
             for at in range(len(self._asked) - 1, -1, -1):
