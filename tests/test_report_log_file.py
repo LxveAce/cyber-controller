@@ -9,10 +9,12 @@ ring and its log file are put back as they were, and so are the root logger's ha
 
 from __future__ import annotations
 
+import errno
 import logging
 import logging.handlers
 import os
 import stat
+import sys
 import threading
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -633,10 +635,13 @@ def test_what_was_put_in_the_file_s_place_after_it_was_asked_is_not_read(
     write(path, [record(1, message="swapped")])
     handler = Watched()
     opened = swapped_once_asked(monkeypatch, str(path), mode, attributes)
+    files = files_opened(monkeypatch)
     monkeypatch.setattr(diagnostics, "_LOG_FILE", (str(path), handler))
     text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
     assert text.endswith(said) and "swapped" not in text
     assert len(opened) == 1 and free_to_another_thread(handler)
+    # On Windows a file left open would hold the log file against its rollover.
+    assert [file.closed for file in files] == [True]
 
 
 def test_on_linux_and_macos_a_link_is_not_followed_a_pipe_not_waited_on_and_no_terminal_taken(
@@ -666,6 +671,83 @@ def test_on_windows_a_link_is_opened_itself_and_never_followed(tmp_path, monkeyp
     assert (name, access, disposition) == (str(path), _winapi.GENERIC_READ, _winapi.OPEN_EXISTING)
     # FILE_FLAG_OPEN_REPARSE_POINT, and every other program may read, write and delete meanwhile.
     assert (flags, share) == (0x00200000, 0x7)
+
+
+def files_opened(monkeypatch) -> list:
+    """Each file the report opens, as it was opened."""
+    files = []
+
+    def opening(*args, **kwargs):
+        files.append(open(*args, **kwargs))
+        return files[-1]
+    monkeypatch.setattr(diagnostics, "open", opening, raising=False)
+    return files
+
+
+HANDLE = 77
+
+
+def windows_stood_in(monkeypatch, *, created=HANDLE, made=None) -> list:
+    """Stand in for Windows' ``_winapi`` and ``msvcrt``, so that the report opens the log file
+    the Windows way on any system: ``CreateFile`` gives *created* or raises it, and
+    ``open_osfhandle`` gives what *made* makes of the handle or raises it. Each call is noted."""
+    calls = []
+
+    def create(*args):
+        calls.append(("CreateFile", *args))
+        if isinstance(created, BaseException):
+            raise created
+        return created
+
+    def descriptor_of(handle, flags):
+        calls.append(("open_osfhandle", handle, flags))
+        if isinstance(made, BaseException):
+            raise made
+        return made(handle)
+    monkeypatch.setitem(sys.modules, "_winapi", SimpleNamespace(
+        CreateFile=create, GENERIC_READ="read", OPEN_EXISTING="existing",
+        CloseHandle=lambda handle: calls.append(("CloseHandle", handle))))
+    monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(open_osfhandle=descriptor_of))
+    monkeypatch.setattr(diagnostics, "_opened", diagnostics._opened_on_windows)
+    return calls
+
+
+def test_a_handle_no_descriptor_could_be_made_of_is_closed_and_the_file_could_not_be_read(
+        tmp_path, monkeypatch):
+    path = tmp_path / "cc.log"
+    write(path, [record(1, message="unread")])
+    calls = windows_stood_in(monkeypatch, made=OSError(errno.EMFILE, "too many open files"))
+    handler = Watched()
+    monkeypatch.setattr(diagnostics, "_LOG_FILE", (str(path), handler))
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert text.endswith(UNREAD)
+    assert [call for call in calls if call[0] == "CloseHandle"] == [("CloseHandle", HANDLE)]
+    assert free_to_another_thread(handler)
+
+
+def test_no_handle_is_closed_when_none_was_made(tmp_path, monkeypatch):
+    path = tmp_path / "cc.log"
+    write(path, [record(1, message="unread")])
+    calls = windows_stood_in(monkeypatch, created=FileNotFoundError(2, "gone"))
+    note(path)
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert text.endswith(UNREAD) and [call[0] for call in calls] == ["CreateFile"]
+
+
+def test_a_handle_the_file_was_made_of_is_the_file_s_and_is_closed_with_it(tmp_path, monkeypatch):
+    path = tmp_path / "cc.log"
+    write(path, [record(1, message="read")])
+    calls = windows_stood_in(monkeypatch, made=lambda _handle: os.open(
+        path, os.O_RDONLY | getattr(os, "O_BINARY", 0)))
+    files = files_opened(monkeypatch)
+    note(path)
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert log_section(text) == record(1, message="read") + "\n"
+    # Read only, of a file that is there, opened itself, and every other program may read,
+    # write and delete it meanwhile.
+    assert calls == [("CreateFile", str(path), "read", 0x7, 0, "existing", 0x00200000, 0),
+                     ("open_osfhandle", HANDLE, os.O_RDONLY)]
+    assert [file.closed for file in files] == [True]
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipe on this system")

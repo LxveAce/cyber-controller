@@ -463,12 +463,17 @@ _OPEN_REPARSE_POINT, _SHARE_ALL = 0x00200000, 0x7
 
 def _opened_on_windows(path: str, _flags: int) -> int:
     """A descriptor of *path* to read, for ``open``: a link put at the path is opened itself and
-    not followed. No pipe or terminal is kept at a path on a drive."""
+    not followed. No pipe or terminal is kept at a path on a drive. The handle is the
+    descriptor's once it is made, and closed here when it cannot be."""
     import _winapi
     import msvcrt
     handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, _SHARE_ALL, 0, _winapi.OPEN_EXISTING,
                                 _OPEN_REPARSE_POINT, 0)
-    return msvcrt.open_osfhandle(handle, os.O_RDONLY)
+    try:
+        return msvcrt.open_osfhandle(handle, os.O_RDONLY)
+    except BaseException:
+        _winapi.CloseHandle(handle)
+        raise
 
 
 _opened = _opened_on_windows if os.name == "nt" else _opened_on_posix
