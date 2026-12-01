@@ -227,6 +227,22 @@ def test_a_stop_line_a_name_writes_after_the_survey_s_own_stop_changes_nothing(m
         real_run.result.state, real_run.result.message, real_run.result.warnings, real_run.rows())
 
 
+@pytest.mark.parametrize("line", [b"X" + STOP_LINE, STOP_LINE + b"X", b"Tracker " + STOP_LINE,
+                                  STOP_LINE + b" 4 04"],
+                         ids=["text before", "text after", "a name before", "a row's tail after"])
+def test_a_line_that_holds_the_stop_line_with_more_is_no_answer_to_the_survey_s_stop(
+        monkeypatch, line):
+    # The stop line is the board's own only as a whole line. A name or a row's tail beside it
+    # makes another line.
+    board = Board(monkeypatch)
+    board.answers["stopscan"] = b"#stopscan\r\n" + line + b"\r\n"
+
+    ran = Survey(board, {2: row(b"Early")})
+
+    assert board.sent == ["sniffbt", "stopscan"]
+    assert (ran.result.state, ran.result.warnings) == ("done", [radio.NOT_CONFIRMED])
+
+
 def test_a_stop_line_with_no_echo_before_it_is_no_answer_to_the_survey_s_stop(monkeypatch):
     board = Board(monkeypatch)
     board.answers["stopscan"] = row(b"Tracker\n" + STOP_LINE)
