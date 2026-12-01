@@ -488,6 +488,12 @@ def handshake_from_hashline(text: str) -> Optional[Any]:
         return None
 
 
+def engines_for_hashline(hashline: str) -> tuple[str, ...]:
+    """The engines that crack from *hashline* itself: hashcat cracks both kinds of line, the native
+    engine only a PMKID line (see :func:`handshake_from_hashline`)."""
+    return ("native", "hashcat") if handshake_from_hashline(hashline) else ("hashcat",)
+
+
 def write_hc22000(hashline: str, out_path: str) -> str:
     """Materialize a single inline 22000 *hashline* to a ``.hc22000`` file at *out_path* so hashcat
     (which reads a file, not a string) can crack it. Validates the line first; returns *out_path*.

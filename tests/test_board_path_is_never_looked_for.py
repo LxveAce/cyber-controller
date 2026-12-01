@@ -124,6 +124,9 @@ class _Port:
 
 #: A PMKID line as the cracker reads it, for the network of BSSID.
 LINE = "WPA*01*2582a8281bf9d4308d6f5731d0e61c61*aabbccddeeff*112233445566*546573744e6574***"
+#: An EAPOL line of the same network: type 02, with the nonce and the frame after the MIC.
+EAPOL_LINE = ("WPA*02*3f8b2a9c1d4e5f60718293a4b5c6d7e8*aabbccddeeff*112233445566*546573744e6574*"
+              + "ab" * 32 + "*0103007502010a" + "00" * 8 + "*02")
 #: What the board's lines are read as: a handshake, a handshake with an inline line, and a line
 #: naming the share as where the board wrote the capture before it.
 EVENTS = {
@@ -131,6 +134,9 @@ EVENTS = {
                              raw="handshake"),
     "inline": ParsedEvent(event_type="handshake_captured",
                           data={"bssid": BSSID, "line": LINE, "kind": "pmkid"}, raw="inline"),
+    "inline eapol": ParsedEvent(event_type="handshake_captured",
+                                data={"bssid": BSSID, "line": EAPOL_LINE, "kind": "eapol"},
+                                raw="inline eapol"),
     "saved": ParsedEvent(event_type="pcap_saved", data={"path": BOARD_PATH},
                          raw="PCAP saved to " + BOARD_PATH),
 }
@@ -466,12 +472,16 @@ def test_a_capture_with_an_inline_line_is_crackable_and_cracked_from_that_line(
     assert share_calls == []
 
 
+@pytest.mark.parametrize("line, engines", [
+    ("inline", "native or hashcat engine: they crack"),
+    ("inline eapol", "hashcat engine: it cracks"),
+], ids=["a PMKID line", "an EAPOL line"])
 def test_aircrack_is_refused_for_a_capture_that_has_only_its_line_before_anything_is_written(
-        share_calls, wordlist, monkeypatch, made_in):
+        share_calls, wordlist, monkeypatch, made_in, line, engines):
     """The real aircrack engine, up to the start of its tool, which is a stand-in."""
     from src.core import crack_pipeline
 
-    store = _ingested(CaptureStore(), "inline")
+    store = _ingested(CaptureStore(), line)
     client, socketio = _client(store)
     said: list = []
     socketio.emit = lambda event, data, *_args, **_kwargs: said.append((event, data))
@@ -491,6 +501,19 @@ def test_aircrack_is_refused_for_a_capture_that_has_only_its_line_before_anythin
 
     assert (answer.status_code, answer.get_json()) == (400, {"error": (
         "The aircrack engine reads a capture file, and this capture has only its hash line. "
-        "Choose the native or hashcat engine: they crack from the line.")})
+        f"Choose the {engines} from the line.")})
     assert (made, started, tool_runs, said) == ([], [], [], [])
     assert share_calls == []
+
+
+def test_the_engines_the_refusal_names_are_the_ones_the_pipeline_says_crack_the_line(
+        wordlist, monkeypatch):
+    from src.core import crack_pipeline
+
+    store = _ingested(CaptureStore(), "inline")
+    client, _socketio = _client(store)
+    monkeypatch.setattr(crack_pipeline, "engines_for_hashline", lambda _line: ("hashcat",))
+
+    answer = _crack(client, store, wordlist, "aircrack")
+
+    assert answer.get_json()["error"].endswith("Choose the hashcat engine: it cracks from the line.")

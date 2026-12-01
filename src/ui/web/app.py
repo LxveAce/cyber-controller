@@ -1924,9 +1924,12 @@ def create_app(
         engine = str(data.get("engine", "native")).strip().lower() or "native"
         if engine == "aircrack":
             # aircrack-ng reads a capture file and refuses a .hc22000 (validate_capture).
+            engines = crack_pipeline.engines_for_hashline(hashline)
+            cracks = "they crack" if len(engines) > 1 else "it cracks"
             return jsonify({"error": "The aircrack engine reads a capture file, and this capture "
-                                     "has only its hash line. Choose the native or hashcat "
-                                     "engine: they crack from the line."}), 400
+                                     "has only its hash line. Choose the "
+                                     f"{' or '.join(engines)} engine: {cracks} from the "
+                                     "line."}), 400
         fd, hash_file = tempfile.mkstemp(prefix="cc-crack-", suffix=crack_pipeline.HASHFILE_EXT)
         os.close(fd)
 

@@ -24,6 +24,7 @@ from src.core.crack_pipeline import (  # noqa: E402
     consent_prompt_text,
     count_extractable,
     detect_tools,
+    engines_for_hashline,
     handshake_from_hashline,
     hashline_from_capture,
     is_wpa_hashline,
@@ -553,3 +554,11 @@ def test_validate_crack_input_accepts_hc22000_for_native(tmp_path) -> None:
     assert validate_crack_input(str(hc), "hashcat") == str(hc)
     with pytest.raises(ValueError):
         validate_crack_input(str(hc), "aircrack")   # aircrack still needs a raw capture
+
+
+def test_the_engines_that_crack_a_line_are_read_from_the_line() -> None:
+    assert engines_for_hashline(_HASHLINE) == ("native", "hashcat")
+    assert engines_for_hashline(_HASHLINE.replace("*01*", "*02*")) == ("hashcat",)
+    # A PMKID that is not sixteen bytes is no PMKID the native engine can check.
+    assert engines_for_hashline(
+        "WPA*01*dead*aabbccddeeff*112233445566*546573744e6574***") == ("hashcat",)
