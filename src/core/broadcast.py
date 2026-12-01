@@ -407,8 +407,10 @@ class BroadcastEngine:
                                                          origin, wait=wait)
                     status = _STATUS[outcome]
                     if outcome == "sent" and stop:
-                        # What the firmware can tell of its own stop, or nothing.
-                        detail = getattr(get_protocol_module(cc.firmware), "STOP_ALL_SENT",
+                        # What the firmware can tell of its own stop, or nothing. A sent run
+                        # has words only when the board cannot have heard it.
+                        detail = getattr(get_protocol_module(cc.firmware),
+                                         "STOP_ALL_NOT_HEARD" if detail else "STOP_ALL_SENT",
                                          "").format(port=cc.port)
                     elif outcome == "busy" and stop:
                         status, detail = "failed", (

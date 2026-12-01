@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from src.core import safety
 from src.core.command_secrets import lines_without_secrets
 from src.core.device_manager import (
+    FLIPPER_NOT_LISTENING,
     MOST_PRESSES,
     Origin,
     PortRunning,
@@ -90,7 +91,8 @@ RunOutcome = Literal[
 class ActionRun:
     """What became of one run of an action. *written* counts the lines the app saw written.
     *reason* says in plain words why the run did not start or stopped, and is empty when every
-    line went; for ``needs_confirm`` it holds the words to ask with."""
+    line went, unless the board cannot have heard them (see :func:`send_held`); for
+    ``needs_confirm`` it holds the words to ask with."""
 
     port: str
     name: str
@@ -399,28 +401,30 @@ def _never_sent(port: str, line: str) -> str:
 
 
 def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
-                 lines: tuple[str, ...], origin: Origin) -> tuple[int, str, bool]:
+                 lines: tuple[str, ...], origin: Origin) -> tuple[int, str, bool, bool]:
     """Write *lines* to *port* in order, bound to *binding*, until one is not written. A line
     made only of ``device_manager.CTRL_C`` is that many presses of the key, and every other
     line is sent as a line. Gives how many were written, the words of what stopped the rest,
-    and whether the line it stopped at may have reached the board all the same. An error of
+    whether the line it stopped at may have reached the board all the same, and whether the
+    board can have heard every line written (see ``DeviceManager.send_text``). An error of
     the write itself says nothing of that, whatever its type: only its receipt does."""
-    written = 0
+    written, heard = 0, True
     for line in lines:
         try:
             if written:
                 dm.wait_for_answer(binding)
             if presses := presses_in(line):
-                dm.send_interrupt(port, presses, origin=origin, bound=binding)
+                went = dm.send_interrupt(port, presses, origin=origin, bound=binding)
             else:
-                dm.send_text(port, line, origin=origin, bound=binding)
+                went = dm.send_text(port, line, origin=origin, bound=binding)
         except SendRefused as refusal:
-            return written, str(refusal), False
+            return written, str(refusal), False, heard
         except Exception as failure:  # noqa: BLE001 - the run gives its account whatever failed
-            return written, str(failure), not _not_written(failure)
+            return written, str(failure), not _not_written(failure), heard
         _echo_routed(port, line)
         written += 1
-    return written, "", False
+        heard = heard and went
+    return written, "", False, heard
 
 
 def send_held(dm: DeviceManager, port: str, binding: ConnectionBinding,
@@ -436,12 +440,13 @@ def send_held(dm: DeviceManager, port: str, binding: ConnectionBinding,
 
     Gives what became of them (``busy``: another run held the port and nothing was written;
     else ``refused``, ``partly``, ``sent`` or ``unknown``), how many lines the app saw written,
-    and in plain words why the rest were not, empty when every line went."""
+    and in plain words why the rest were not. When every line went the words are empty, or
+    ``device_manager.FLIPPER_NOT_LISTENING`` when the board cannot have heard one of them."""
     if refusal := next(filter(None, (_never_sent(port, line) for line in lines)), ""):
         return "refused", 0, refusal
     try:
         with dm.hold(port, binding, wait=wait):
-            written, stop, uncertain = _write_lines(dm, port, binding, lines, origin)
+            written, stop, uncertain, heard = _write_lines(dm, port, binding, lines, origin)
     except PortRunning as running:
         return "busy", 0, str(running)
     total = len(lines)
@@ -450,7 +455,7 @@ def send_held(dm: DeviceManager, port: str, binding: ConnectionBinding,
             f"The app cannot tell whether command {written + 1} of {total} reached "
             f"{port}: {stop.rstrip('.')}. Nothing after it was sent.")
     if written == total:
-        return "sent", written, ""
+        return "sent", written, "" if heard else FLIPPER_NOT_LISTENING.format(port=port)
     if written == 0:
         return "refused", written, stop
     # A refusal says that nothing was sent, which is true only of the line it refused.

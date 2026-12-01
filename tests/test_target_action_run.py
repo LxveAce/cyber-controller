@@ -82,6 +82,9 @@ class Board:
     """Stands in for a serial port with a board on it. ``wire`` keeps every line that reached
     the board, and each write of bytes as one item."""
 
+    #: Its DTR line, low as a port opens unless a person said the board is a Flipper.
+    dtr = False
+
     def __init__(self, port: str) -> None:
         self.port = port
         self.line_ending = "\n"

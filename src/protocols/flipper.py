@@ -358,3 +358,10 @@ STOP_ALL_SENT = (
     "rfid emulate or ir rx. It does not close an app open on the Flipper, and it does not leave "
     "the nfc shell. To leave an app, press Back on the Flipper. In a Sub-GHz chat the Flipper "
     "sends its leave message before it stops.")
+
+#: What STOP ALL says of a Flipper it sent its presses while the port's DTR line was low.
+STOP_ALL_NOT_HEARD = (
+    "Ctrl+C went to {port} three times, but the Flipper's command line is not open on this "
+    "connection, because its DTR line is low, so the Flipper will not have heard it. Press "
+    "Identify while the Flipper is idle, or mark the board as a Flipper Zero, and press STOP "
+    "ALL again. Or stop it at the Flipper: press Back to leave an app.")

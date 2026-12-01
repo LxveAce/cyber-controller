@@ -67,6 +67,12 @@ FLIPPER_SILENT_AFTER_AN_ANSWER = (
 #: What identify says when a newer identify of the port started before it ended.
 IDENTIFY_OVERTAKEN = "Another identify of this port started after this one and took its place."
 
+#: What a person is told of what went to a Flipper whose DTR line was low (see ``send_text``).
+FLIPPER_NOT_LISTENING = (
+    "The Flipper's command line is not open on {port} on this connection, because its DTR line "
+    "is low, so the Flipper will not have heard this. Press Identify while the Flipper is idle, "
+    "or mark the board as a Flipper Zero, to open it, and send it again.")
+
 
 class Origin(Enum):
     """Who decided that a line should be written to a board. Every send names one.
@@ -988,7 +994,7 @@ class DeviceManager:
             return put()
 
     def send_text(self, port: str, command: str, *, origin: Origin,
-                  bound: ConnectionBinding | None = None) -> None:
+                  bound: ConnectionBinding | None = None) -> bool:
         """Write one command line to the device on *port*. Every surface sends through here, and
         every caller says who decided to send (see :class:`Origin`).
 
@@ -1000,6 +1006,8 @@ class DeviceManager:
 
         A run of several sends passes the binding it got from :meth:`bind` as *bound*, and is
         then refused once the port has another connection.
+
+        Gives whether the board can have heard the line (see :meth:`_deliver`).
 
         Raises:
             PortGated: The board is waiting at its Dead Man's Switch prompt.
@@ -1025,7 +1033,7 @@ class DeviceManager:
                             undo()
             return written
 
-        self._deliver(port, origin, bound, write)
+        heard = self._deliver(port, origin, bound, write)
         for cb in self._callback_snapshot(self._on_command_sent):
             try:
                 cb(port, command)
@@ -1033,16 +1041,18 @@ class DeviceManager:
                 # The command is already on the wire. A listener bug must not report it unsent
                 # and invite a retry of something that may not be safe to repeat.
                 log.exception("on_command_sent callback error")
+        return heard
 
     def send_interrupt(self, port: str, presses: int, *, origin: Origin,
-                       bound: ConnectionBinding | None = None) -> None:
+                       bound: ConnectionBinding | None = None) -> bool:
         """Press Ctrl+C *presses* times on the board on *port*: that many bytes 0x03 in one
         write, and nothing after them. A line end after a press is read as the next key, and a
         command that read it goes on.
 
         Admitted as a line of :meth:`send_text` is, with the same refusals in the same words. No
         listener of :meth:`on_command_writing` or :meth:`on_command_sent` is told: a key is no
-        command a parser keeps a note of.
+        command a parser keeps a note of. The DTR line is left as it stands. Gives whether the
+        board can have heard the presses (see :meth:`_deliver`).
 
         Raises:
             ValueError: *presses* is not an ``int`` from 1 to :data:`MOST_PRESSES`: a ``bool``
@@ -1052,22 +1062,40 @@ class DeviceManager:
         if type(presses) is not int or not 1 <= presses <= MOST_PRESSES:
             raise ValueError(
                 f"Ctrl+C is pressed 1 to {MOST_PRESSES} times in one write, not {presses!r}.")
-        self._deliver(port, origin, bound,
-                      lambda conn, dev: driver_for(dev).deliver_interrupt(conn, dev, presses))
+        return self._deliver(
+            port, origin, bound,
+            lambda conn, dev: driver_for(dev).deliver_interrupt(conn, dev, presses))
 
     def _deliver(self, port: str, origin: Origin, bound: ConnectionBinding | None,
-                 deliver: Callable[[Any, Device | None], bool]) -> None:
+                 deliver: Callable[[Any, Device | None], bool]) -> bool:
         """Run *deliver* with the live connection of *port* and its device, admitted by
         :meth:`_admitted`, which refuses a port with no connection. *deliver* gives whether the
         device's driver has a text command channel to write to.
 
+        Gives whether the board can have heard what was written: not when its firmware listens
+        only while the port's DTR line is high (a Flipper's, see ``holds_dtr_for``) and the
+        line was low before the write and after it. The line is read under the write lock, so
+        no probe raises it meanwhile, and is left as it stands.
+
         Raises:
             SendRefused: No live connection, not admitted, or no text command channel.
         """
+        from src.protocols import holds_dtr_for
+
         conn = self.get_connection(port)
         dev = self.get_device(port)
-        if not self._admitted(port, conn, origin, lambda: deliver(conn, dev), bound):
+        heard = True
+
+        def put() -> bool:
+            nonlocal heard
+            low = holds_dtr_for(dev.firmware) and not conn.dtr
+            delivered = deliver(conn, dev)
+            heard = not (low and not conn.dtr)
+            return delivered
+
+        if not self._admitted(port, conn, origin, put, bound):
             raise SendRefused(f"The device on {port} has no text command channel.")
+        return heard
 
     def send_bytes(self, port: str, conn: Any, payload: bytes, *, origin: Origin) -> None:
         """Write raw bytes to the stream device on *conn*, the live connection of *port*, under
