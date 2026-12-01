@@ -216,8 +216,8 @@ class CrossCommHub:
             if isinstance(self.dm.get_connection(port), NodeLink):
                 self.sensing.observe(getattr(ev, "data", None), time.monotonic())
             else:
-                words = (f"A presence reading came from {port}, which is not a sealed node link, "
-                         "so the app does not take it.")
+                words = (f"A presence reading came from {port}, which is not a node link. A plain "
+                         "port can carry a name heard from the air, so the app does not take it.")
                 if self.sensing.not_taken_from(port, self._clock(), words):
                     log.warning(words)
         elif etype in arm_gate.SAID_EVENTS:
