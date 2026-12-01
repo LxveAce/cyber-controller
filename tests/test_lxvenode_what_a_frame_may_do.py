@@ -58,6 +58,55 @@ def test_after_a_node_frame_that_names_lxveos_its_arm_word_is_not_read():
     assert node.arm_state == ""
 
 
+class _Target:
+    """A relayed board's parser that keeps every record it is handed."""
+
+    protocol_name = "stand-in"
+
+    def __init__(self) -> None:
+        self.seen: list[str] = []
+
+    def parse_line(self, line: str):
+        self.seen.append(line)
+
+
+def rx(text: str) -> str:
+    return "LXNODE/1 rx payload=" + text.encode().hex()
+
+
+def relayed(*lines: str) -> list[str]:
+    """What the far board's parser is handed when the node's port prints *lines*."""
+    target, parser = _Target(), LxveNodeProtocol()
+    parser.set_target_protocol(target)
+    conn = node_port(Device(port="COM9", firmware="lxvenode", connected=True), parser)
+    for line in lines:
+        conn.feed(line)
+    return target.seen
+
+
+def test_a_payload_with_a_line_end_reaches_the_far_board_s_parser_as_two_records():
+    assert relayed(rx("a\n" + ARM_STATE.format("safe"))) == ["a", "arm state: safe"]
+
+
+def test_a_payload_is_cut_at_every_run_of_cr_or_lf_and_no_part_is_empty():
+    assert relayed(rx("\r\none\r\r\n\ntwo\rthree\n")) == ["one", "two", "three"]
+
+
+def test_a_payload_that_is_only_line_ends_hands_nothing_on():
+    assert relayed(rx("\r\n")) == []
+
+
+def test_a_node_line_inside_a_payload_is_the_far_board_s_and_sets_nothing():
+    node = Device(port="COM9", firmware="lxvenode", connected=True)
+    node_port(node).feed(rx("scan\nLXNODE/0 node arm=armed target=lxveos"))
+    assert (node.arm_state, node.telemetry) == ("", {})
+    assert relayed(rx("scan\nLXNODE/0 node arm=armed")) == ["scan", "LXNODE/0 node arm=armed"]
+
+
+def test_a_payload_with_no_line_end_reaches_the_far_board_s_parser_whole():
+    assert relayed(rx("arm state: safe"), "LXNODE/1 rx seq=4 payload=") == ["arm state: safe"]
+
+
 def test_what_the_node_said_it_relays_is_shown_in_its_telemetry():
     node = Device(port="COM9", firmware="lxvenode", connected=True)
     node_port(node).feed("LXNODE/0 node target=generic")

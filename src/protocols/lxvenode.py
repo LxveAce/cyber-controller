@@ -55,6 +55,8 @@ from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 _RE_EVENT = re.compile(r"^LX(?:VE)?NODE/(\d{1,20})\s+(\w+)\s*(.*)$")
 # key=value pairs; value may be EMPTY (e.g. a hidden peer emits `peer=`), so `\S*` not `\S+`.
 _RE_KV = re.compile(r"(\w+)=(\S*)")
+# Where the serial reader cuts a board's output into lines (SerialConnection's reader loop).
+_LINE_ENDS = re.compile(r"[\r\n]+")
 
 # LxveNode capability bitmask -> slug, in the DESIGN bit order (see TODO(HW) above): WIFI=bit0, BLE=1,
 # ESPNOW=2, LORA=3, NRF24=4, GPS=5. A set bit beyond this range surfaces as `capN` (forward-compat).
@@ -200,6 +202,21 @@ class LxveNodeProtocol(BaseProtocol):
         return self._target_name
 
     # ── Parsing ──────────────────────────────────────────────────────
+
+    def frames(self, line: str) -> list[str]:
+        """The records of one line. An ``rx`` line's payload is text the far board printed, and
+        a name in it can hold a line end the reader never saw. It is cut where the reader would
+        cut it, and each part that is not empty is a ``rx`` line of its own, read by the far
+        board's parser alone."""
+        m = _RE_EVENT.match(line.strip())
+        if m is None or m.group(2) != "rx":
+            return [line]
+        payload = dict(_RE_KV.findall(m.group(3))).get("payload", "")
+        if not payload:
+            return [line]
+        text, _hex = _hex_field(payload)
+        return [f"LXNODE/{m.group(1)} rx payload={part.encode().hex()}"
+                for part in _LINE_ENDS.split(text) if part]
 
     def parse_line(self, line: str) -> ParsedEvent | None:
         line = line.strip()
