@@ -491,6 +491,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A network's name with no line end in it, printed first in an LxveOS board's scan row, can no longer pass for one of the board's own event lines or for a start. A name that holds a line end can still write such a line, and only the board's firmware can stop that. A karma portal is seen to start whatever name it took.
 - LxveOS: a network's name with no line end in it, printed in a scan row, starts nothing. It no longer makes the app say that an evil portal or a karma access point runs.
 - An LxveOS pcap line that names no file no longer adds an empty row to the capture list.
+- A board that prints the Dead Man's Switch password back no longer shows it. A prompt a network's name wrote can get the unlock typed into a board that is not at its gate, and Marauder prints every command it reads back after a `#`, so `#unlock <password>` went to the terminal on the page, the parsers, a macro's reply check and every other reader of the port's lines. While an unlock is unanswered, each of them now gets the line with the password replaced by `[removed]`, wherever its text stands: a short password inside a network's name read in that time is replaced there too, and the network is listed under that name. The gate's watch still reads each line as the board printed it.
 
 ## [2.0.1] — 2026-09-04
 
