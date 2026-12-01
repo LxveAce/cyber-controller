@@ -203,6 +203,8 @@ class TargetIngestor:
             with self._attachment_lock:
                 if not current_attachment():
                     return
+            if hearing is not None:
+                hearing.heard()  # whatever the parser makes of the line
             try:
                 ev = protocol.parse_line(line)
             except Exception:

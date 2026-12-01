@@ -295,7 +295,7 @@ class LxveOSProtocol(BaseProtocol):
         now = time.monotonic()
         if ev is not None:
             self._mark(ev, now)
-        self.hearing.heard(now)
+        self.hearing.heard()
         return ev
 
     def _read(self, line: str) -> ParsedEvent | None:

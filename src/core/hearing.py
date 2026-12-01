@@ -231,8 +231,10 @@ class Hearing:
         if self.table is not None and name in self.table.from_air:
             self._run(name)
 
-    def heard(self, now: float) -> None:
-        """A line of the board's was read at *now*."""
+    def heard(self) -> None:
+        """A line of the board's was read now. The ingestor says so of every line, before its
+        parser reads it."""
+        now = self._clock()
         with self._lock:
             self._heard_at = now
 

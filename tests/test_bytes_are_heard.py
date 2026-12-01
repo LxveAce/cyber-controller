@@ -129,9 +129,42 @@ def test_the_ingestor_hands_the_record_the_stamp_of_its_connection():
     assert doubt_of(hearing.doubt("said", 100.1)) == ""
 
 
-def test_a_connection_that_gives_no_stamp_counts_its_lines():
-    conn = _Conn("COM7")
-    hearing = _attached(conn)
-    hearing.heard(99.5)
-    hearing.note("ask", ["ask"])
-    assert doubt_of(hearing.doubt("said", 100.1)) == "printing"
+class _Fed(_Conn):
+    """A connection that gives no stamp, and hands each line to its callbacks."""
+
+    def __init__(self, port: str) -> None:
+        super().__init__(port)
+        self._callbacks: list = []
+
+    def on_line(self, callback) -> None:
+        self._callbacks.append(callback)
+
+    def feed(self, line: str) -> None:
+        for callback in list(self._callbacks):
+            callback(line)
+
+
+class _Answers(_Parser):
+    """A parser with a table that reads its answer line, and marks no line heard itself."""
+
+    def __init__(self, hearing: Hearing, clock) -> None:
+        super().__init__(hearing)
+        self._clock, self.said = clock, []
+
+    def parse_line(self, line: str):
+        if line == "said":
+            self.said.append(self.hearing.doubt("said", self._clock.now))
+        return None
+
+
+def test_a_connection_that_gives_no_stamp_counts_every_line_the_ingestor_reads():
+    clock = SimpleNamespace(now=0.0)
+    conn, parser = _Fed("COM7"), _Answers(Hearing(TABLE, lambda: clock.now), clock)
+    TargetIngestor(pool=_Pool()).attach(conn, parser)
+    clock.now = 10.0
+    conn.feed("a row of a scan")
+    clock.now = 10.2
+    parser.hearing.note("ask", ["ask"])
+    clock.now = 10.3
+    conn.feed("said")
+    assert doubt_of(parser.said[-1]) == "printing"
