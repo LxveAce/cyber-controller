@@ -322,3 +322,11 @@ BROADCAST_CAPABILITIES = {
     # Adapter information lists no nearby devices, so exclude Flipper from BLE scans. The stock
     # CLI also lacks BLE spam.
 }
+
+#: What STOP ALL says of a Flipper it sent its presses, for its port. The app reads nothing back.
+STOP_ALL_SENT = (
+    "Ctrl+C went to {port} three times. Whether the Flipper stopped is not known: the app does "
+    "not read its answer. Ctrl+C ends a command running at its command line, such as subghz rx, "
+    "rfid emulate or ir rx. It does not close an app open on the Flipper, and it does not leave "
+    "the nfc shell. To leave an app, press Back on the Flipper. In a Sub-GHz chat the Flipper "
+    "sends its leave message before it stops.")

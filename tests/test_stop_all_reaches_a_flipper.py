@@ -95,3 +95,39 @@ def test_the_answer_the_record_and_the_event_show_the_key_and_no_byte_of_it(ws):
         ("COM7", "stopscan"), ("COM8", SHOWN)]
     for said in (answer.get_json(), records(ws), events):
         assert "\x03" not in json.dumps(said, ensure_ascii=False)
+
+
+def sent_words(port):
+    return (
+        f"Ctrl+C went to {port} three times. Whether the Flipper stopped is not known: the app "
+        "does not read its answer. Ctrl+C ends a command running at its command line, such as "
+        "subghz rx, rfid emulate or ir rx. It does not close an app open on the Flipper, and it "
+        "does not leave the nfc shell. To leave an app, press Back on the Flipper. In a Sub-GHz "
+        "chat the Flipper sends its leave message before it stops.")
+
+
+def says_it_stopped(result: dict) -> bool:
+    """Check for a claim that the Flipper stopped, excluding warnings about uncertainty."""
+    words = result["detail"].replace("Whether the Flipper stopped is not known", "")
+    return result["status"] == "stopped" or "stopped" in words.lower()
+
+
+def marked_a_flipper(ws, port="COM8"):
+    """The person said the board on *port* is a Flipper Zero, so its DTR line is high."""
+    ws.dm.set_firmware(port, "flipper", forced=True)
+    assert ws.conns[port].dtr is True
+
+
+def test_a_flipper_sent_its_stop_is_said_to_have_been_sent_it_and_no_more(ws):
+    marauder_and_flipper(ws)
+    marked_a_flipper(ws)
+
+    answer = send(ws, "stop_all")
+
+    assert answer.status_code == 200
+    assert answer.get_json()["results"] == [
+        {"port": "COM7", "firmware": "marauder", "lines": ["stopscan"], "status": "sent",
+         "written": 1, "of": 1, "detail": ""},
+        {"port": "COM8", "firmware": "flipper", "lines": [SHOWN], "status": "sent",
+         "written": 1, "of": 1, "detail": sent_words("COM8")}]
+    assert not any(says_it_stopped(result) for result in answer.get_json()["results"])
