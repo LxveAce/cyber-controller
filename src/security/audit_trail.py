@@ -204,17 +204,44 @@ def _read(line: bytes) -> AuditEntry | Unread:
                   hashed is not None and hashed.entry_hash == row["entry_hash"])
 
 
+def _last_object_begins(line: bytes) -> int:
+    """Where the object that *line* ends in begins, or -1 when it ends in none. Read from the
+    end in one pass, with the strings of the object left out, so that no start has to be tried
+    to find it: a line of ``{`` is not read once for each."""
+    end = len(line.rstrip(b" \t\r\n"))
+    if not end or line[end - 1] != ord("}"):
+        return -1
+    depth, in_string, at = 0, False, end
+    while at:
+        at -= 1
+        byte = line[at]
+        if byte == ord('"'):
+            before = at
+            while before and line[before - 1] == ord("\\"):
+                before -= 1
+            in_string ^= (at - before) % 2 == 0
+        elif in_string:
+            continue
+        elif byte in b"}]":
+            depth += 1
+        elif byte in b"{[":
+            depth -= 1
+            if not depth:
+                return at if byte == ord("{") else -1
+    return -1
+
+
 def _holds_a_whole(line: bytes) -> bool:
     """Whether *line* is whole JSON, or ends in a whole object that a write ran on to the start
     of a record a crash tore. What a crash leaves of a record is neither: a record is an object,
-    and a cut takes off its end."""
-    at = 0
-    while at != -1:
+    and a cut takes off its end. It is read twice at most: whole, and from the start of the
+    object it ends in."""
+    for at in sorted({0, _last_object_begins(line)} - {-1}):
         try:
             _json(line[at:])
             return True
         except ValueError:
-            at = line.find(b"{", at + 1)
+            pass
     return False
 
 
