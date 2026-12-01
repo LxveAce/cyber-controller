@@ -231,6 +231,56 @@ def test_double_click_inline_hashline_materializes_a_crackable_hc22000(qapp, mon
     assert tab._active_capture_key == "pmkid:aa:bb:cc:dd:ee:ff"
 
 
+LINE = "WPA*01*2582a8281bf9d4308d6f5731d0e61c61*aabbccddeeff*112233445566*546573744e6574***"
+
+
+def _stage(monkeypatch, tmp_path, **record):
+    """Point the captures folder at tmp/caps, double-click a capture with an inline line, and
+    give back the field's text and what the person was told."""
+    told = []
+    monkeypatch.setenv("CC_CAPTURES_DIR", str(tmp_path / "caps"))
+    monkeypatch.setattr(QMessageBox, "information", lambda _parent, *said: told.append(said))
+    hub = _hub_with_store()
+    hub.captures.add(CaptureRecord(hc22000_line=LINE, **record))
+    tab = CrackLabTab(hub)
+    tab._on_capture_activated(0, 0)
+    return tab._capture_edit.text(), told
+
+
+@pytest.mark.parametrize("bssid", ["\\..\\..\\escape", "..\\..\\out", "../../out", "", "aabb"])
+def test_a_line_is_staged_in_the_captures_folder_under_a_name_no_board_chose(
+        qapp, monkeypatch, tmp_path, bssid):
+    import re
+
+    loaded, told = _stage(monkeypatch, tmp_path, bssid=bssid, capture_type="pmkid")
+
+    staged = os.path.basename(loaded)
+    assert (os.path.dirname(loaded), told) == (str(tmp_path / "caps"), [])
+    assert re.fullmatch(r"cc_inline_pmkid_[0-9a-f]{12}\.hc22000", staged), staged
+    assert [str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*.hc22000")] == [
+        os.path.join("caps", staged)]
+
+
+def test_a_line_is_staged_under_the_address_and_a_type_the_app_knows(qapp, monkeypatch, tmp_path):
+    loaded, told = _stage(monkeypatch, tmp_path, bssid="AA-BB-CC-DD-EE-0F",
+                          capture_type="..\\..\\pmkid")
+
+    assert (loaded, told) == (str(tmp_path / "caps" / "cc_inline_capture_aabbccddee0f.hc22000"), [])
+
+
+def test_a_line_whose_file_would_leave_the_captures_folder_is_not_staged(
+        qapp, monkeypatch, tmp_path):
+    import secrets
+    monkeypatch.setattr(secrets, "token_hex", lambda _n: "\\..\\..\\out")
+
+    loaded, told = _stage(monkeypatch, tmp_path, bssid="not an address", capture_type="pmkid")
+
+    assert loaded == ""
+    assert told == [("Inline hashline", "This capture's line was not staged: its file would not be "
+                     f"in the captures folder ({tmp_path / 'caps'}). Nothing was written.")]
+    assert list(tmp_path.rglob("*.hc22000")) == []
+
+
 def test_run_on_already_cracked_capture_surfaces_key_without_re_running(qapp, monkeypatch):
     # Now that cracked captures persist, hitting Run on a solved one must surface the STORED key —
     # not re-run the dictionary (which, with a different wordlist, could falsely report "not in

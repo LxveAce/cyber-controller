@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import tempfile
 import threading
+from pathlib import Path
 
 from PyQt5.QtCore import QObject, Qt, QThread, pyqtSignal
 from PyQt5.QtWidgets import (
@@ -674,9 +676,19 @@ class CrackLabTab(QWidget):
             # bare ESP32-DIV PMKID (no station MAC → uncrackable), this line is complete, so
             # materialize it to a .hc22000 in the captures dir and load it. The built-in native
             # engine cracks the resulting PMKID line with no install; hashcat works too.
+            # The file's name is the app's own: a board's bssid is whatever it printed.
             from src.core.install import captures_dir
-            stem = (rec.bssid.replace(":", "") or "capture").lower()
-            out = str(captures_dir() / f"cc_inline_{rec.capture_type}_{stem}.hc22000")
+            folder = captures_dir()
+            mac = rec.bssid.replace(":", "").replace("-", "").lower()
+            stem = mac if cp._is_mac_hex(mac) else secrets.token_hex(6)
+            kind = rec.capture_type if rec.capture_type in ("pmkid", "eapol") else "capture"
+            out = str(folder / f"cc_inline_{kind}_{stem}.hc22000")
+            if Path(out).resolve().parent != folder.resolve():
+                QMessageBox.information(
+                    self, "Inline hashline",
+                    "This capture's line was not staged: its file would not be in the captures "
+                    f"folder ({folder}). Nothing was written.")
+                return
             try:
                 cp.write_hc22000(rec.hc22000_line, out)
             except (ValueError, OSError) as exc:
