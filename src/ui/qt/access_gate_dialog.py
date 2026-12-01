@@ -22,6 +22,7 @@ from PyQt5.QtWidgets import (
 )
 
 from src.security.gate_prompt import Unlock
+from src.ui.qt.plain_text import plain
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ class _GateDialog(QDialog):
         head = QLabel("This Cyber Controller is locked.")
         head.setStyleSheet("font-weight: bold; font-size: 11pt;")
         layout.addWidget(head)
-        layout.addWidget(QLabel(asks.policy))
+        layout.addWidget(plain(QLabel(asks.policy)))
 
         self._pw_edit = None
         if asks.password:
@@ -53,7 +54,7 @@ class _GateDialog(QDialog):
         self._key_label = None
         if asks.key:
             row = QHBoxLayout()
-            self._key_label = QLabel()
+            self._key_label = plain(QLabel())
             row.addWidget(self._key_label, 1)
             recheck = QPushButton("Recheck key")
             recheck.clicked.connect(self._refresh_key)
@@ -69,7 +70,7 @@ class _GateDialog(QDialog):
             self._code_edit.returnPressed.connect(self._attempt)
             layout.addWidget(self._code_edit)
 
-        self._status = QLabel("")
+        self._status = plain(QLabel(""))
         self._status.setStyleSheet("color: #d9534f;")
         self._status.setWordWrap(True)
         layout.addWidget(self._status)
