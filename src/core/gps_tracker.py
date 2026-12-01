@@ -10,11 +10,29 @@ parse, so attaching this to a busy serial stream costs almost nothing.
 """
 from __future__ import annotations
 
+import re
 import threading
 import time
+from functools import reduce
+from operator import xor
 from typing import Optional
 
 from src.core.wardrive import GpsFix, parse_nmea
+
+_SUM = re.compile(r"[0-9A-Fa-f]{2}")
+
+
+def sum_is_right(line: str) -> bool:
+    """False when the sentence carries a checksum and it is not the XOR of the characters between
+    ``$`` and the first ``*``, written as two hex digits. A sentence with no ``*`` has none to fail.
+
+    A device can compute the sum, so a right one says nothing of who sent the line: it drops a line
+    the reader cut or mixed.
+    """
+    body, star, written = line.strip()[1:].partition("*")
+    if not star:
+        return True
+    return _SUM.fullmatch(written) is not None and int(written, 16) == reduce(xor, map(ord, body), 0)
 
 
 class GpsTracker:
@@ -31,7 +49,7 @@ class GpsTracker:
         Fast-rejects anything that isn't a GGA/RMC sentence before the parser runs, so this stays
         cheap on a firmware pumping scan/attack chatter that has nothing to do with GPS.
         """
-        if not line or ("GGA" not in line and "RMC" not in line):
+        if not line or ("GGA" not in line and "RMC" not in line) or not sum_is_right(line):
             return
         try:
             fix = parse_nmea(line)

@@ -856,7 +856,7 @@ def test_api_gps_returns_a_fed_fix():
     tr = get_tracker()
     tr.reset()
     try:
-        tr.update("$GPGGA,123519,3751.65,N,12212.00,W,1,08,0.9,545.4,M,46.9,M,,*47")
+        tr.update("$GPGGA,123519,3751.65,N,12212.00,W,1,08,0.9,545.4,M,46.9,M,,*56")
         data = _client(DeviceManager()).get("/api/gps").get_json()
         assert data["has_fix"] is True
         assert round(data["lat"], 2) == 37.86
