@@ -602,8 +602,12 @@ def _checksum_for(assets: List[Dict], name: str, on_line: Line) -> Optional[str]
     try:
         body = downloads.whole(lambda: _open(url), file, _MOST_SHA256_FILE_BYTES)
     except downloads.Refused as exc:
-        if str(exc) in (downloads._ended_early(file), downloads._longer_than_listed(file)):
+        if str(exc) == downloads._ended_early(file):
             raise ValueError(str(exc)) from exc
+        # The release lists no length for this file: only the answer's header gave one.
+        if str(exc) == downloads._longer_than_listed(file):
+            raise ValueError(f"Nothing was written. The answer with {file} was longer than it "
+                             "said. Try again.") from exc
         # Longer than the most: the store's words for that count in MB.
         raise ValueError(f"{file} could not be read whole within {_MOST_SHA256_FILE_BYTES} "
                          "bytes, the most the app takes of a .sha256 file") from exc

@@ -871,8 +871,8 @@ NOT_WHOLE = {
         "again."),
     "it ran past its length": (
         overrunning,
-        f"Nothing was written. The download of the release's {SHA256_FILE} is not the file the "
-        "release lists. It is longer than the release says. Try again."),
+        f"Nothing was written. The answer with the release's {SHA256_FILE} was longer than it "
+        "said. Try again."),
     "its connection dropped": (
         lambda body: Dropped(body, piece=50),
         f"the release's {SHA256_FILE} could not be fetched: [Errno 10054] An existing "
