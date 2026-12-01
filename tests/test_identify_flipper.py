@@ -779,6 +779,63 @@ def test_an_answer_holds_only_for_the_link_it_came_on(monkeypatch):
     assert board.dtr is False
 
 
+def answered_then_relinked(monkeypatch, setting: bool = False):
+    """A Flipper that answered identify, whose serial link then dropped and came back on the
+    same connection object, where nothing answers any more. Returns the manager and its board."""
+    opened = Opened("flipper")
+    monkeypatch.setattr(dm_module, "SerialConnection", opened)
+    monkeypatch.setattr(handshake, "time", Clock())
+    no_waiting_past(monkeypatch, opened.answered)
+    dm = DeviceManager(identify_on_connect=lambda: setting, probe_word=lambda: WORD)
+    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    dm.open_connection("COM7")
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0).identified
+    board = opened.boards[0]
+    board.answers = {}
+    board.relink()
+    return dm, board
+
+
+def test_a_mark_taken_back_after_the_link_came_back_lowers_the_line(monkeypatch):
+    # The answer came on the link before; only the person's mark held the line since.
+    dm, board = answered_then_relinked(monkeypatch)
+    dm.set_firmware("COM7", "flipper", forced=True)
+
+    dm.set_firmware("COM7", "flipper", forced=False)
+
+    assert board.dtr is False
+
+
+def test_identify_on_connect_asks_a_flipper_again_once_its_link_came_back(monkeypatch):
+    # The port can be the Flipper's USB-UART bridge by now: its earlier answer proves nothing.
+    dm, board = answered_then_relinked(monkeypatch, setting=True)
+
+    result = dm.identify("COM7", origin=Origin.IDENTIFY_ON_CONNECT, timeout=0, settle=0)
+
+    assert board.wire == [WORD, WORD]
+    assert not result.identified and board.dtr is False
+
+
+def test_identify_on_connect_asks_a_node_behind_a_flipper_that_answered(monkeypatch):
+    # A node link rides the port of a Flipper that answered: the node is another board.
+    opened = Opened("flipper")
+    monkeypatch.setattr(dm_module, "SerialConnection", opened)
+    monkeypatch.setattr(handshake, "time", Clock())
+    no_waiting_past(monkeypatch, opened.answered)
+    dm = DeviceManager(identify_on_connect=lambda: True, probe_word=lambda: WORD)
+    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    dm.open_connection("COM7")
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0).identified
+    node = Board(port="NODE1", answers={"help": []})
+    node.gateway_port = "COM7"
+    node.connect()
+    dm.attach_connection(Device(port="NODE1"), node)
+
+    dm.identify("NODE1", origin=Origin.IDENTIFY_ON_CONNECT, timeout=0, settle=0)
+
+    assert node.wire == ["help"]
+
+
 class NotWaitedFor:
     """The port's write lock. The thread that asks the board fails at once when it asks for
     the lock again once its line went out, instead of waiting for the run that holds it."""
@@ -979,12 +1036,14 @@ def test_an_older_probes_end_lowers_the_line_under_an_identify_that_waits_behind
 class Ending(Board):
     """A Flipper's port, stood in for as a whole connection. It notes the line end each line
     went with, runs a line only on CR, and answers the words in ``answering`` at once. Each line
-    end set on it is handed to ``on_end``."""
+    end set on it is handed to ``on_end``, and each line is handed to ``before`` as it is
+    written."""
 
     def __init__(self, port, baud=115200, line_ending="\n", dtr=False):
         self.went: list[tuple[str, str]] = []
         self.answering: set[str] = set()
         self.on_end = lambda value: None
+        self.before = lambda text: None
         super().__init__(port, baud, line_ending)
         self.dtr = dtr
 
@@ -998,6 +1057,7 @@ class Ending(Board):
         self.on_end(value)
 
     def write(self, text):
+        self.before(text)
         self.went.append((text, self._end))
         super().write(text)
         if self._end == "\r" and text in self.answering:
@@ -1027,13 +1087,13 @@ def test_an_older_probes_end_leaves_the_line_end_to_the_newer_one(monkeypatch):
 
     newer = threading.Thread(target=ask_again, daemon=True)
 
-    def on_end(value):
-        # The second probe has set the Flipper's line end and not yet written its word.
-        if threading.current_thread() is newer and value == "\r":
+    def before(text):
+        # The second probe has set the Flipper's line end, and its word is about to go out.
+        if threading.current_thread() is newer:
             end_set.set()
             first_done.wait(60)
 
-    port.on_end = on_end
+    port.before = before
     pauses = []
 
     class Meanwhile(Clock):
@@ -1599,9 +1659,11 @@ def test_identify_on_connect_with_the_setting_on_asks_only_a_flippers_port_the_w
     assert not result.identified and result.note == note
 
 
-@pytest.mark.parametrize("setting", [False, True], ids=["setting off", "setting on"])
+@pytest.mark.parametrize("setting, why", [
+    (False, "turned off in Settings"), (True, "answered as a Flipper Zero on this connection")],
+    ids=["setting off", "setting on"])
 def test_identify_on_connect_does_not_ask_a_flipper_that_answered_on_this_connection(
-        monkeypatch, unplug, setting):
+        monkeypatch, unplug, setting, why):
     # The Flipper answered Identify, and is now busy with a command that keeps it from
     # answering. The person presses Connect in a second panel on the port the first one holds.
     port = Bridging()
@@ -1610,7 +1672,7 @@ def test_identify_on_connect_does_not_ask_a_flipper_that_answered_on_this_connec
     assert dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0).identified
     port.bridge = True
 
-    with pytest.raises(SendRefused):
+    with pytest.raises(SendRefused, match=why):
         dm.identify("COM7", origin=Origin.IDENTIFY_ON_CONNECT, timeout=0, settle=0)
 
     assert port.written() == WORD.encode() + b"\r"
