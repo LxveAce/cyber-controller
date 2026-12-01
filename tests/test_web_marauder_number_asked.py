@@ -285,3 +285,58 @@ def test_a_board_at_its_gate_is_written_no_question_from_the_workspace(ws):
     assert answer.status_code == 409
     assert answer.get_json()["gated"] is True
     assert conn.wire == []
+    assert records(ws) == []
+
+
+# -- the records ------------------------------------------------------------------------------
+
+def records(ws):
+    """The records of target actions, without the address the request came from."""
+    return [{name: value for name, value in details.items() if name != "ip"}
+            for action, details in ws.audit.records if action == "target_action"]
+
+
+QUESTION = {"command": "info -a 2", "user": "admin", "port": "COM7", "target": "ap:" + C,
+            "name": "Deauth AP", "offensive": False, "written": 1, "of": 1}
+
+
+def test_the_question_is_recorded_on_its_own_before_the_action(ws):
+    ws.start()
+    conn = ws.board()
+    ws.holds = {0: A, 1: B, 2: C}
+    scanned(ws, conn, printed(A, "Home"), printed(B, "Shop"), printed(C, "Lab"))
+
+    assert ws.run(deauth_c()).status_code == 200
+
+    assert records(ws) == [QUESTION, QUESTION, {
+        "command": "select -a 2 ; attack -t deauth", "user": "admin", "port": "COM7",
+        "target": "ap:" + C, "name": "Deauth AP", "offensive": True, "written": 2, "of": 2}]
+
+
+def test_a_run_the_board_s_answer_stopped_records_only_its_question(ws):
+    ws.start()
+    conn = ws.board()
+    ws.holds = {0: A, 1: C, 2: B}
+    scanned(ws, conn, printed(A, "Home"), printed(B, "Shop"), printed(C, "Lab"))
+
+    assert ws.run(deauth_c()).status_code == 409
+
+    assert records(ws) == [QUESTION]
+
+
+def test_a_question_that_may_have_gone_is_recorded_as_not_known(ws):
+    ws.start()
+    conn = ws.board()
+    ws.holds = {0: A, 1: B, 2: C}
+    scanned(ws, conn, printed(A, "Home"), printed(B, "Shop"), printed(C, "Lab"))
+
+    def write(text):
+        raise OSError("The port went away")
+    conn.write = write
+
+    answer = ws.run(deauth_c())
+
+    assert (answer.status_code, answer.get_json()) == (409, {
+        "error": "The app cannot tell whether the question info -a 2 reached COM7: The port went "
+                 "away. It sent nothing of the action. Run the action again.", "sent": 0})
+    assert records(ws) == [{**QUESTION, "command": "", "written": 0, "not_known": "info -a 2"}]

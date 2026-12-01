@@ -506,7 +506,8 @@ def test_a_board_that_answers_the_first_line_with_its_prompt_gets_no_more(ws, mo
     assert (body["status"], body["written"], body["of"]) == ("partly", 1, 2)
     assert "gated" not in body and "Dead Man's Switch" in body["error"]
     assert conn.wire == [ASKED, ASKED, "select -a 3\n"]
-    [record] = records(ws)
+    *asked, record = records(ws)
+    assert [question["command"] for question in asked] == ["info -a 3"] * 2
     assert (record["command"], record["offensive"]) == ("select -a 3", False)
 
 
@@ -776,7 +777,7 @@ def test_a_run_goes_to_the_board_it_names_and_to_no_other(ws):
     assert com7.wire == [ASKED, ASKED, "select -a 3\n", "attack -t deauth\n"]
     assert com8.wire == ["channel -s 6\n", "sniffpmkid\n"]
     assert [(record["port"], record["name"]) for record in records(ws)] == [
-        ("COM8", "Sniff PMKID"), ("COM7", "Deauth AP")]
+        ("COM8", "Sniff PMKID"), *[("COM7", "Deauth AP")] * 3]
 
 
 def test_a_run_cut_off_on_the_board_it_names_leaves_the_other_alone(ws):
@@ -839,7 +840,8 @@ def test_a_run_that_wrote_is_recorded_once_with_every_line(ws):
 
     assert ws.run(run_body(key)).status_code == 200
 
-    [record] = records(ws)
+    *asked, record = records(ws)
+    assert [question["command"] for question in asked] == ["info -a 3"] * 2
     assert {name: value for name, value in record.items() if name != "ip"} == {
         "command": "select -a 3 ; attack -t deauth", "user": "admin", "port": "COM7",
         "target": key, "name": "Deauth AP", "offensive": True, "written": 2, "of": 2}
@@ -866,7 +868,7 @@ def test_a_run_that_wrote_nothing_is_not_recorded(ws):
     conn.emit(PROMPT_LINE)
     ws.run(run_body(key))
 
-    assert records(ws) == []
+    assert [record["command"] for record in records(ws)] == ["info -a 3"]
 
 
 def test_a_run_cut_off_part_way_is_recorded_with_only_the_lines_that_went(ws):
@@ -878,7 +880,8 @@ def test_a_run_cut_off_part_way_is_recorded_with_only_the_lines_that_went(ws):
     ws.run(run_body(key))
 
     assert conn.wire == [ASKED, ASKED, "select -a 3\n"]
-    [record] = records(ws)
+    *asked, record = records(ws)
+    assert [question["command"] for question in asked] == ["info -a 3"] * 2
     assert (record["command"], record["written"], record["of"]) == ("select -a 3", 1, 2)
     assert record["offensive"] is False, "only the selection went, and it transmits nothing"
     assert "not_known" not in record
@@ -896,7 +899,8 @@ def test_a_line_cut_off_before_it_went_is_not_judged_but_one_that_went_is(ws):
     ws.run(run_body(key, action="Evil Portal", lines=lines))
 
     assert conn.wire == [ASKED, ASKED, "evilportal -c setap 3\n"]
-    [record] = records(ws)
+    *asked, record = records(ws)
+    assert [question["command"] for question in asked] == ["info -a 3"] * 2
     assert (record["command"], record["offensive"]) == ("evilportal -c setap 3", True)
 
 
@@ -979,7 +983,8 @@ def test_a_line_that_may_have_gone_is_recorded_apart_as_not_known(
 
     assert ws.run(run_body(key)).status_code == 502
 
-    [record] = records(ws)
+    *asked, record = records(ws)
+    assert [question["command"] for question in asked] == ["info -a 3"] * 2
     assert (record["command"], record["not_known"]) == (command, not_known)
     assert (record["written"], record["of"], record["offensive"]) == (seen, 2, offensive)
 

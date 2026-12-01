@@ -224,7 +224,13 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             confirmed=confirmed(data), settings=load_settings(), asked=asked, busy=busy,
             bus=found.bus, hear=found.ingestor)
         # A line whose write the app cannot be sure of may be on the board, so it is recorded,
-        # apart from the lines that went.
+        # apart from the lines that went. The question the run asked the board first is a
+        # record of its own: it went whatever became of the action.
+        if run.check:
+            audit_command("target_action", [run.check] if run.check_seen else [],
+                          user=session.get("user"), port=port, target=target.key,
+                          name=run.name, offensive=False, written=int(run.check_seen), of=1,
+                          **({} if run.check_seen else {"not_known": [run.check]}))
         if reached(run):
             audit_command("target_action", run.lines[:run.written],
                           user=session.get("user"), port=port, target=target.key,
