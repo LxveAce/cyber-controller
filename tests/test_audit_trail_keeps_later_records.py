@@ -411,3 +411,35 @@ def test_a_file_set_aside_between_listing_and_counting_leaves_the_others_counted
     monkeypatch.setattr(AuditTrail, "files", lambda self: [gone, path])
 
     assert trail.unread() == 2
+
+
+# -- a last line that holds a whole record is no torn line --------------------------------------
+
+def test_a_last_record_whose_line_end_was_lost_is_kept_and_given_it(path):
+    whole = records(path)
+    path.write_bytes(whole[:-1])    # as an editor that drops the last line end saves the file
+
+    AuditTrail(path).record("app_start")
+
+    assert path.read_bytes().startswith(whole)
+    assert path.read_bytes().count(b"\n") == 4
+    assert AuditTrail(path).verify_integrity() == (True, -1)
+
+
+def test_a_later_version_s_last_record_whose_line_end_was_lost_is_kept(path):
+    whole = three_with_two_later(path)
+    path.write_bytes(whole[:-1])
+
+    AuditTrail(path)
+
+    assert path.read_bytes() == whole
+
+
+@pytest.mark.parametrize("ends", [b"\n", b""], ids=["with its line end", "without one"])
+def test_a_record_run_on_to_a_torn_one_at_the_end_is_kept(path, ends):
+    first, second, third = records(path).splitlines(keepends=True)
+    path.write_bytes(first + second + CUT + third.rstrip(b"\n") + ends)
+
+    AuditTrail(path)
+
+    assert path.read_bytes() == first + second + CUT + third

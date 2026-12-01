@@ -176,6 +176,20 @@ def _read(line: bytes) -> AuditEntry | Unread:
         return Unread(carried if type(carried) is str else _GENESIS_HASH)
 
 
+def _holds_a_whole(line: bytes) -> bool:
+    """Whether *line* is whole JSON, or ends in a whole object that a write ran on to the start
+    of a record a crash tore. What a crash leaves of a record is neither: a record is an object,
+    and a cut takes off its end."""
+    at = 0
+    while at != -1:
+        try:
+            json.loads(line[at:])
+            return True
+        except ValueError:
+            at = line.find(b"{", at + 1)
+    return False
+
+
 def _entry(line: bytes) -> AuditEntry:
     """The record on this line.
 
@@ -491,8 +505,10 @@ class AuditTrail:
     def _mend_torn_tail(self, path: Path) -> None:
         """Take off the last line when a crash or a power loss cut its append off: when it has no
         line end, or is not JSON. That one line, and nothing before it: a whole line of JSON that
-        is no record this version can read, as one a later version wrote, is kept as it is. The
-        next append then lands on a line boundary.
+        is no record this version can read, as one a later version wrote, is kept as it is. A
+        last line that holds a whole record is no torn line either (:func:`_holds_a_whole`): it
+        is kept, and given back its line end when that alone was lost. The next append then
+        lands on a line boundary.
 
         Only the end of the file is looked at. It is read whole when the end is torn, and then
         rewritten atomically (temp -> fsync -> replace), never truncated in place: a second crash
@@ -505,18 +521,17 @@ class AuditTrail:
         if ends:
             with closing(_lines_from_the_end(path)) as lines:
                 last = next(lines, None)
-            if last is None:
+            if last is None or _holds_a_whole(last):
                 return
-            try:
-                json.loads(last)
-                return
-            except ValueError:
-                pass
         data = path.read_bytes()
         body = data.rstrip() if ends else data
-        mended = body[:body.rfind(b"\n") + 1]
-        log.warning("A torn last line of %s was taken off: %d bytes", path.name,
-                    len(data) - len(mended))
+        cut = body.rfind(b"\n") + 1
+        if not ends and _holds_a_whole(body[cut:]):
+            mended = data + b"\n"
+        else:
+            mended = body[:cut]
+            log.warning("A torn last line of %s was taken off: %d bytes", path.name,
+                        len(data) - len(mended))
         _atomic_write_bytes(path, mended)
         self._harden_perms(path)  # re-assert 0600 after rewriting the chain
 
