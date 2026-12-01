@@ -5,24 +5,10 @@ single-use token opens a session without credentials in the URL so relative fetc
 WebSocket work. Open external web links in the system browser to keep the app in view, refuse
 other external schemes and use a native Save dialog for downloads.
 
-Native-shell features (so it behaves like a real desktop app, not a bare browser frame):
-  * leanness — trims Chromium's background services + caps render processes (owner: responsive, not
-    heavy on hardware). No fidelity or security loss.
-  * adaptive sizing — the minimum/launch size clamps to the actual screen, so a small cyberdeck panel
-    (800x480 / 1024x600) is usable instead of stuck behind a 900-wide floor.
-  * window identity — organisation/app name + the CC icon (also the base for QSettings later).
-  * external-link + download handling — off-box links open in the system browser (never white-screen
-    the app), and downloads route to a native Save dialog.
-
-Security posture is identical to ``desktop.py``: binds 127.0.0.1 on an ephemeral port (no LAN
-listener), the web auth gate is untouched, and a single-use bootstrap token establishes the session
-on a clean URL (credentials never ride in the address, so relative ``fetch()`` / WebSocket work).
-
-Why this over ``desktop.py`` (pywebview): the owner wants a genuine PyQt application. The trade-off is
-weight — QtWebEngine bundles Chromium — most noticeable on the Raspberry-Pi (ARM) target, where
-PyQtWebEngine wheels are unreliable; the Pi path stays pywebview / ``--ui web`` until that's validated.
-
-PyQtWebEngine is an optional dependency; if it is missing we say so and point at the other UIs.
+Limit Chromium services and renderers without changing security settings. Fit both launch and
+minimum sizes to small screens. PyQtWebEngine bundles Chromium and its ARM wheels are unreliable
+on Raspberry Pi, where pywebview or --ui web remain the alternatives. Report a missing optional
+dependency and point to the other UIs.
 """
 
 from __future__ import annotations
@@ -44,6 +30,7 @@ from src.security.desktop_bootstrap import DesktopBootstrap
 log = logging.getLogger(__name__)
 
 _LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
+_WEB_SCHEMES = ("http", "https")
 
 # Limit background services and renderer processes without changing Chromium's security settings.
 _LEAN_CHROMIUM_FLAGS = (
@@ -95,6 +82,42 @@ def start_signal_pump(timer_class) -> Callable[[], None]:
     timer.timeout.connect(lambda: None)  # Give Python a chance to run signal handlers.
     timer.start(_SIGNAL_PUMP_MS)
     return timer.stop
+
+
+def opens_outside(scheme: str, host: str) -> bool:
+    """Hand only web URLs with a host to the system. Opening file: or smb: could contact a remote
+    share, and other schemes could launch programs.
+    """
+    return scheme.lower() in _WEB_SCHEMES and bool(host)
+
+
+def shell_page_class(page_class, open_url: Callable[[Any], Any]):
+    """The window's page, from Qt's ``QWebEnginePage`` class and the call that opens a link.
+
+    A link on this machine stays with the window. A link to another host, and the first address
+    of a new window, are handed out when :func:`opens_outside` says so and refused otherwise.
+    """
+
+    def hand_out(qurl) -> None:
+        if opens_outside(qurl.scheme(), qurl.host()):
+            open_url(qurl)
+        else:
+            log.warning("A link to %s was not opened.", qurl.scheme())
+
+    class ShellPage(page_class):
+        def acceptNavigationRequest(self, qurl, nav_type, is_main_frame):  # noqa: N802 (Qt override)
+            if is_main_frame and qurl.host() not in _LOCAL_HOSTS:
+                hand_out(qurl)
+                return False
+            return super().acceptNavigationRequest(qurl, nav_type, is_main_frame)
+
+        def createWindow(self, _wtype):  # noqa: N802 (Qt override)
+            # A link asked for a new window: its first address goes out, and the page is dropped.
+            tmp = page_class(self)
+            tmp.urlChanged.connect(lambda u, p=tmp: (hand_out(u), p.deleteLater()))
+            return tmp
+
+    return ShellPage
 
 
 def launch_desktop_qt(
@@ -164,21 +187,8 @@ def launch_desktop_qt(
         # /desktop-auth trades the single-use token for a cookie and redirects to /reform.
         url = f"http://127.0.0.1:{port}/desktop-auth?token={quote(token, safe='')}"
 
-        # External-link + new-window interception: keep the app itself always on the loopback origin;
-        # any off-box link (GitHub, Sponsors, docs) opens in the system browser instead of navigating — or
-        # white-screening — the app. `createWindow` (target=_blank) routes out the same way.
-        class _ShellPage(QWebEnginePage):
-            def acceptNavigationRequest(self, qurl, nav_type, is_main_frame):  # noqa: N802 (Qt override)
-                if is_main_frame and qurl.host() not in _LOCAL_HOSTS:
-                    QDesktopServices.openUrl(qurl)
-                    return False
-                return super().acceptNavigationRequest(qurl, nav_type, is_main_frame)
-
-            def createWindow(self, _wtype):  # noqa: N802 (Qt override)
-                # A link asked for a new window; open its first navigation externally, then discard.
-                tmp = QWebEnginePage(self)
-                tmp.urlChanged.connect(lambda u, p=tmp: (QDesktopServices.openUrl(u), p.deleteLater()))
-                return tmp
+        # Open external links in the browser so the app stays on its loopback origin.
+        _ShellPage = shell_page_class(QWebEnginePage, QDesktopServices.openUrl)
 
         # Qt reads the DPI and shared OpenGL settings when QApplication starts.
         # Direct desktop launches skip the launcher that sets them for Linux and ARM.
