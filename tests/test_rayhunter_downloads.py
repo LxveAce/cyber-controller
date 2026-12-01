@@ -298,9 +298,16 @@ def test_the_older_install_keeps_the_archive_in_the_store_and_unpacks_it_where_i
 def test_the_archive_is_held_to_its_checksum_once_as_it_arrives(monkeypatch, tmp_path, install):
     body = an_archive()
     orbic = Orbic(monkeypatch, tmp_path, a_release_of(body))
-    monkeypatch.setattr(adb_backend, "_sha256_file", lambda path: pytest.fail(
-        "a file was hashed after it arrived"), raising=False)
     monkeypatch.setattr(adb_backend, "_run_adb", lambda argv, on_line, timeout=120: (0, ""))
+    kept, opened, open_ = os.path.join(downloads.folder(), ARCHIVE), [], io.open
+
+    def noting(file, mode="r", *args, **kwargs):
+        if isinstance(file, (str, os.PathLike)) and os.path.abspath(file) == kept:
+            opened.append(mode)
+        return open_(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(io, "open", noting)
+    monkeypatch.setattr("builtins.open", noting)
 
     if install == "the network install":
         assert orbic.install() == 0
@@ -309,6 +316,7 @@ def test_the_archive_is_held_to_its_checksum_once_as_it_arrives(monkeypatch, tmp
         assert adb_backend.install_rayhunter(orbic.said.append) == 0
         held = "[rayhunter] sha256 OK"
 
+    assert opened == ["rb"], "the kept archive is opened once, to be unpacked, and not read back"
     at = orbic.said.index(f"[download] {ARCHIVE}")
     assert orbic.said[at:at + 4] == [f"[download] {ARCHIVE}",
                                      f"[download] {len(body)} bytes -> {ARCHIVE}", held,
@@ -354,6 +362,22 @@ def test_the_lines_name_the_archive_as_a_download_does_and_the_bytes_that_came(
     at = orbic.said.index(f"[download] {shown}")
     assert orbic.said[at:at + 2] == [f"[download] {shown}",
                                      f"[download] {len(body)} bytes -> {shown}"]
+
+
+def test_the_card_s_log_says_how_much_of_the_archive_has_come_while_it_comes(
+        monkeypatch, tmp_path):
+    monkeypatch.setattr(downloads, "_SAY_EVERY_SECONDS", 0)
+    body = an_archive()
+    files = a_release_of(body)
+    files[address_of(ARCHIVE)] = AsItArrives(body, piece=50)
+    orbic = Orbic(monkeypatch, tmp_path, files)
+
+    assert orbic.install() == 0
+
+    at = orbic.said.index(f"[download] {ARCHIVE}") + 1
+    pieces = -(-len(body) // 50)
+    assert orbic.said[at:at + pieces + 1] == [f"[arriving] {ARCHIVE}: 0 MB of 1 MB"] * pieces + [
+        f"[download] {len(body)} bytes -> {ARCHIVE}"]
 
 
 def refused(words: str) -> str:
@@ -428,10 +452,14 @@ def test_an_archive_whose_name_is_no_plain_file_name_is_refused_and_not_asked_fo
     orbic = Orbic(monkeypatch, tmp_path, {API: listed})
 
     assert orbic.install() == 1
-
     assert orbic.said[-1] == refused(f"{name!r} is not a name the app keeps a file under.")
-    assert orbic.github.asked == [API]
-    nothing_was_installed(orbic)
+    assert adb_backend.install_rayhunter(orbic.said.append) == 1
+    assert orbic.said[-1] == (f"[error] download failed: Nothing was written. {name!r} is not "
+                              "a name the app keeps a file under.")
+
+    assert orbic.github.asked == [API, API]
+    assert in_the_store() == [] and os.listdir(OLD_FOLDER) == []
+    assert orbic.ran == [] and os.listdir(orbic.tools) == []
 
 
 # -- an archive that cannot be used --------------------------------------------------------------
