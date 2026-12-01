@@ -74,8 +74,10 @@ ALLOWED = [
      'path)',
      OWN_FILE),
     ('src/security/audit_trail.py',
-     'log.warning("Dropping an unreadable last line of %s", path)',
-     OWN_FILE),
+     'log.warning("A torn last line of %s was taken off: %d bytes", path.name, len(data) - '
+     'len(mended))',
+     "The name of a file of the activity log, with no folder, and how many bytes were taken "
+     "off. No text of the line."),
     ('src/security/audit_trail.py',
      'log.warning("The last record of %s could not be read", path)',
      OWN_FILE),
