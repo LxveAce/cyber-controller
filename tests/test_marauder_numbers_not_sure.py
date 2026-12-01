@@ -141,6 +141,23 @@ def test_a_line_that_does_not_end_in_two_bytes_behind_a_space_is_no_tail():
         assert given(parse(parser, read(printed(B, "Lab")))) == [1], line
 
 
+def test_a_name_longer_than_a_network_name_may_be_writes_a_second_row_and_later_numbers_are_wrong():
+    # The numbers after such a name are wrong, and the parser cannot tell: two lines that are
+    # each a whole kept row are two networks to it. Only a check of a number before an action
+    # can catch it. The board prints a name of any length it is handed (WiFiScan.cpp:7600-7609);
+    # whether the radio hands it one longer than 32 bytes is not known.
+    for name in (" 31 04\n-50 Ch: 6 02:00:00:00:00:99 ESSID: x",
+                 "y 31 04\n-1 Ch: 1 02:00:00:00:00:01 ESSID: z"):
+        assert len(name.encode()) > 32
+        parser = scanning()
+
+        events = parse(parser, read(printed(A, name), printed(B, "Lab")))
+
+        # The board's list holds A at 0 and B at 1.
+        assert given(events) == [0, 1, 2], name
+        assert not_sure(events) == [] and parser.numbers_not_sure() == "", name
+
+
 def test_the_tail_of_a_row_means_nothing_while_no_number_stands():
     parser = MarauderProtocol()
 
