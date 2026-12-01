@@ -425,17 +425,26 @@ _CRACKED = re.compile(r"(?<!\w)(?:RECOVERED|KEY FOUND)(?!\w)[^\r\n:\[]{0,100}[:\
 #: line. It needs no scheme before it: urllib3 names only the path and the query in "Max retries
 #: exceeded with url: /...?...". Nothing after the ``?`` can fail, so a text is read once.
 _QUERY = re.compile(r"\?[^\s\"'>]*")
+#: The rest of a query that goes on after a line end, with the ampersand of its next field.
+_QUERY_GOES_ON = re.compile(r"(?:\r\n|\r|\n)&[^\s\"'>]*")
 #: The fields of a query that sign a link: ``sig`` and ``jwt``, as a GitHub release download is
-#: redirected with, ``signature``, and S3's ``X-Amz-Signature`` and ``X-Amz-Credential``.
-_SIGNED = re.compile(r"[?&](?:sig|signature|jwt|x-amz-signature|x-amz-credential)=",
-                     re.IGNORECASE)
+#: redirected with, ``signature``, S3's ``X-Amz-Signature`` and ``X-Amz-Credential``, and Google
+#: Cloud Storage's ``X-Goog-Signature`` and ``X-Goog-Credential``. The ampersand before one may
+#: be written as HTML, JSON or a URL escapes it.
+_SIGNED = re.compile(r"(?:[?&]|&amp;|\\u0026|%26)(?:sig|signature|jwt|x-amz-signature"
+                     r"|x-amz-credential|x-goog-signature|x-goog-credential)=", re.IGNORECASE)
 
 
 def _signed_queries(text: str) -> Iterator[Found]:
-    """The whole query of each signed link. Its host and its path stay."""
-    for found in _QUERY.finditer(text):
-        if _SIGNED.search(found.group()):
-            yield found.start(), found.end(), "<secret>", "secret"
+    """The whole query of each signed link, also over the lines it goes on to. Its host and its
+    path stay."""
+    at = 0
+    while found := _QUERY.search(text, at):
+        at = found.end()
+        while more := _QUERY_GOES_ON.match(text, at):
+            at = more.end()
+        if _SIGNED.search(text, found.start(), at):
+            yield found.start(), at, "<secret>", "secret"
 
 
 #: A WPA hash line, in any case and wherever it starts, to the end of its line.

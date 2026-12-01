@@ -54,6 +54,9 @@ MISSES = [
     ("HTTPSConnectionPool(host='objects.githubusercontent.com', port=443): Max retries exceeded "
      "with url: /a/b?X-Amz-Credential=AKIAEXAMPLE&X-Amz-Signature=0a1b2c3d (Caused by x)",
      ["AKIAEXAMPLE", "0a1b2c3d"], ["Max retries exceeded", "/a/b", "(Caused by x)"], "secret"),
+    ("got https://storage.googleapis.com/b/fw.bin?X-Goog-Credential=svc9&amp;"
+     "X-Goog-Signature=0a1b2c3d done", ["svc9", "0a1b2c3d"],
+     ["got", "storage.googleapis.com/b/fw.bin", "done"], "secret"),
     ("copied from C:\\Users\\robin.old\\fw.bin", ["robin", "~.old"], ["copied from", ".bin"],
      "path"),
 ]

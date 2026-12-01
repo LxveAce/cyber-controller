@@ -1412,6 +1412,51 @@ def test_a_signed_link_loses_its_query_and_keeps_its_host_and_path(text, out):
     check(text, Known(), out, {"secret": 1})
 
 
+GCS = "https://storage.googleapis.com/b/fw.bin"
+#: An ampersand as a JSON text may escape it: a backslash, a u and its number.
+JSON_AMP = chr(92) + "u0026"
+
+
+@pytest.mark.parametrize("text, out", [
+    (f"{GCS}?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261124"
+     "&X-Goog-Signature=0a1b2c", f"{GCS}<secret>"),
+    (f"{GCS}?x-goog-credential=svc%2F20261124", f"{GCS}<secret>"),
+    (f"{GCS}?X-Goog-Expires=60&X-Goog-Signature=0a1b2c then", f"{GCS}<secret> then"),
+    (f"{ASSET}?sp=r&amp;sig=AbCd", f"{ASSET}<secret>"),
+    (f"{ASSET}?sp=r&AMP;jwt=eyJ0", f"{ASSET}<secret>"),
+    (f'{{"url": "{ASSET}?sp=r{JSON_AMP}sig=AbCd"}}', f'{{"url": "{ASSET}<secret>"}}'),
+    (f"{ASSET}?sp=r%26sig=AbCd", f"{ASSET}<secret>"),
+    (f"{ASSET}?sp=r%26X-Amz-Signature=0a1b", f"{ASSET}<secret>"),
+    (f"{ASSET}?sp=r&sv=1\n&sig=AbCd\nnext", f"{ASSET}<secret>\nnext"),
+    (f"{ASSET}?sp=r\r\n&sv=1\r&jwt=eyJ0 then", f"{ASSET}<secret> then"),
+    (f"{ASSET}?sig=AbCd\n&sv=1\n&sp=r", f"{ASSET}<secret>"),
+])
+def test_a_signed_link_in_other_dress_loses_its_whole_query(text, out):
+    check(text, Known(), out, {"secret": 1})
+
+
+@pytest.mark.parametrize("text", [f"{ASSET}?sp=r\nsig=AbCd", f"{ASSET}?sp=r&amp;design=1",
+                                  f"{ASSET}?x=1&amp;mysig=2", f"{ASSET}?x=1\n &sig=2",
+                                  f"{GCS}?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Date=1",
+                                  f"{ASSET}?sp=r%2Fsig=1"])
+def test_a_query_in_other_dress_with_no_signed_field_stays(text):
+    check(text, Known(), text, {})
+
+
+_QUERY_SHAPES = {"a long query": "?" + "a=1&" * 100000, "many lines": "?a" + "\n&b=1" * 100000,
+                 "many queries": "?a=1 " * 100000, "escapes": "?" + "&amp;sign=1" * 50000}
+
+
+@pytest.mark.parametrize("shape", _QUERY_SHAPES.values(), ids=_QUERY_SHAPES.keys())
+def test_each_query_is_read_once_for_its_signed_fields(shape, monkeypatch):
+    # The letters each query is searched over, summed: a query read again from each of its
+    # lines, or to the end of the text, would pass the length of the text.
+    handed: list[int] = []
+    monkeypatch.setattr(redaction, "_SIGNED", _Handed(redaction._SIGNED, handed))
+    assert list(redaction._signed_queries(shape)) == []
+    assert sum(handed) <= len(shape)
+
+
 @pytest.mark.parametrize("text", [
     f"{ASSET}?sp=r&sv=2018-11-09&rscd=attachment",
     f"{ASSET}?mysig=1&signed=2&jwt_x=3&design=4",
