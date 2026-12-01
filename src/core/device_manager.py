@@ -14,7 +14,7 @@ from typing import Any, Callable, Iterator
 import serial.tools.list_ports
 from serial.tools.list_ports_common import ListPortInfo
 
-from src.core.deadman_auth import EraseAsked, GateNotShowing, GateWatch
+from src.core.deadman_auth import MOST_WRONG, EraseAsked, GateNotShowing, GateWatch
 from src.core.drivers import driver_for
 from src.core.serial_handler import SerialConnection
 from src.models.device import BoardType, Device
@@ -99,11 +99,6 @@ class Origin(Enum):
     #: The probe straight after a connect, for a person who turned that setting on.
     IDENTIFY_ON_CONNECT = "identify-on-connect"
 
-
-#: How many wrong passwords a gate takes before it erases the board, as far as the app knows
-#: without the gate's own status: its default, and the least it can be set to (deadmans-switch
-#: 863bf3a, SPEC.md:143, :175-177).
-MOST_WRONG = "2 by default, or as few as 1"
 
 #: What the account of a board says when its stop was held back at a gate in doubt.
 STOP_HELD = (

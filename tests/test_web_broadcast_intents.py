@@ -693,7 +693,7 @@ GATED = ("COM8 is waiting at its Dead Man's Switch prompt. Nothing was sent to a
 def at_gate(port: str) -> dict:
     """What the 409 of an intent says of a board at its prompt, sure of it."""
     return {"port": port, "prompt": PROMPT_LINE, "notice": "", "attempts_left": None,
-            "erase_asked": False, "sure": True, "why": ""}
+            "erase_asked": False, "sure": True, "why": "", "not_at_gate": None}
 
 
 def test_a_board_at_its_prompt_stops_an_intent_for_every_board(ws):

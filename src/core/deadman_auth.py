@@ -83,9 +83,39 @@ LIFTED_UNTYPED = (
 # The kinds of line only a board at its gate prints.
 _GATE_SPEAKS = (PROMPT, REFUSED, ERASE_ASKED)
 
+#: How many wrong passwords a gate takes before it erases the board, as far as the app knows
+#: without the gate's own status: its default, and the least it can be set to (deadmans-switch
+#: 863bf3a, SPEC.md:143, :175-177).
+MOST_WRONG = "2 by default, or as few as 1"
+
+#: What a person is told before they say that a board whose gate is in doubt is not at it.
+NOT_AT_GATE = (
+    "{port} printed the Dead Man's Switch prompt while it was running {names}, which prints what "
+    "other devices send. A device nearby may have sent that prompt as a name. If you say {port} "
+    "is not at its gate, the app sends it what you and it send any board. If it is at its gate "
+    "after all, every such line counts as a wrong password, and the gate erases the board after "
+    "{most} wrong ones.")
+#: Why the app does not take a person's word that a board is not at a gate it is sure of.
+SURE_OF_IT = (
+    "{port} printed the Dead Man's Switch prompt while nothing it runs was known to print what "
+    "other devices send, so the app takes it to be at its gate. Unlock it to use it.")
+#: Why it does not take it while the gate asks to confirm an erase.
+ERASE_STANDS = (
+    "{port} is asking for its password to confirm an erase, and a line sent to it there could "
+    "erase the board. The app does not take it as not at its gate. Restart the board to get its "
+    "unlock prompt back.")
+#: Why there is nothing to take.
+NOT_SHOWN = "{port} is not waiting at a Dead Man's Switch prompt."
+
 
 class GateNotShowing(Exception):
     """An unlock found the gate already lifted. Nothing was written."""
+
+
+class NotWaived(Exception):
+    """A person's word that a board is not at its gate was not taken. The message says why, or
+    is what they are told before they say it, for a word that did not answer the gate as it
+    stands. Nothing changed."""
 
 
 class EraseAsked(Exception):
@@ -165,7 +195,8 @@ class GateWatch:
     Each time the gate shows, the watch asks *air*, the air rule for its port, what the board is
     known to run that prints what other devices send, and keeps the answer as :attr:`doubt`. A
     gate read while it names something may be such a name, and is not :attr:`sure`. No *air*
-    means nothing is known.
+    means nothing is known. A person can say that a board whose gate is in doubt is not at it
+    (:meth:`offer`, :meth:`waive`), which lifts that gating.
 
     A gate that asks to confirm an erase takes no unlock: the password would erase the board.
     The firmware drops the question after two minutes, or on an empty line, and prints nothing
@@ -177,6 +208,8 @@ class GateWatch:
                  air: Optional[Callable[[str], tuple[str, ...]]] = None) -> None:
         self.port = port
         self._air = air
+        # This connection's own: a token made with it answers no gate of another connection.
+        self._key = os.urandom(16)
         self._changed = threading.Condition()
         self._one_unlock = threading.Lock()
         # The lock every write to this board's port is made under. The watch passes through it
@@ -271,6 +304,39 @@ class GateWatch:
         self.lifted_untyped = untyped
         self.erase_asked, self._said, self.doubt = False, "", ()
         self.lifted_at = time.monotonic()
+
+    def offer(self) -> Optional[tuple[str, str]]:
+        """What a person is told before they say that the board is not at its gate, and the
+        token of those words for this port, this connection and this gating. ``None`` for no
+        gate, a sure one, or one asking to confirm an erase: none of those is offered."""
+        with self._changed:
+            return self._offered()
+
+    def _offered(self) -> Optional[tuple[str, str]]:
+        if not self.gated or self.sure or self.erase_asked:
+            return None
+        words = NOT_AT_GATE.format(port=self.port, names=" and ".join(self.doubt),
+                                   most=MOST_WRONG)
+        made = hmac.new(self._key, f"{self.port}\n{self.gatings}\n{words}".encode("utf-8"),
+                        hashlib.sha256)
+        return words, made.hexdigest()
+
+    def waive(self, token: str) -> None:
+        """Lift the gate because a person said the board is not at it, with *token*, the one
+        :meth:`offer` gives for the gate as it stands. It holds for this gating only.
+
+        Raises:
+            NotWaived: No gate, a sure one, the erase question, or another token. Nothing
+                changed."""
+        with self._changed:
+            offered = self._offered()
+            if offered is None:
+                raise NotWaived((NOT_SHOWN if not self.gated else ERASE_STANDS if self.erase_asked
+                                 else SURE_OF_IT).format(port=self.port))
+            words, made = offered
+            if not hmac.compare_digest(token.encode("utf-8", "surrogatepass"), made.encode()):
+                raise NotWaived(words)
+            self._lift("", untyped=False)
 
     def forget(self) -> None:
         """Forget an unlock the board never answered. For a closed connection."""
