@@ -323,6 +323,13 @@ class Device:
         return capabilities_for(self.firmware or self.protocol.value)
 
     @property
+    def relays(self) -> str:
+        """The firmware a person said runs on the board this LxveNode relays, or "" when none was
+        chosen or this board is no LxveNode."""
+        from src.protocols import resolve_protocol_name
+        return self.relayed_firmware if resolve_protocol_name(self.firmware) == "lxvenode" else ""
+
+    @property
     def driver_type(self) -> str:
         """Read-only driver type by firmware ID, falling back to the protocol enum. The
         default text-cli accepts line commands. A stream such as Meshtastic uses binary

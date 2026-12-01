@@ -172,7 +172,7 @@ def note_sent(device: Device, command: str, now: float) -> None:
     (lxveos_arm.c, lxveos_arm_can_emit)."""
     began = _armed_from(device)
     if (device.arm_state == "armed" and began is not None and now - began < IDLE_DISARM_S
-            and safety.command_danger(command, device.firmware)):
+            and safety.command_danger(command, device.firmware, device.relays)):
         device.attack_sent_at = now
 
 
