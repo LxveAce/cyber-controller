@@ -569,9 +569,11 @@
   })();
 
   // ── live hydration ────────────────────────────────────────────────
+  // The one way a value becomes markup on this page. Every value that goes into innerHTML goes
+  // through it, and nothing that goes into textContent does: that is shown as written already.
   function esc(s) {
-    return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
   }
   function ageOf(iso) {
