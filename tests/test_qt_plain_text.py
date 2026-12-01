@@ -15,7 +15,7 @@ import pytest
 pytest.importorskip("PyQt5.QtWidgets")
 from PyQt5.QtCore import Qt  # noqa: E402
 from PyQt5.QtGui import QImage, QPainter, QTextDocument  # noqa: E402
-from PyQt5.QtWidgets import QApplication, QLabel, QMessageBox  # noqa: E402
+from PyQt5.QtWidgets import QApplication, QLabel, QMessageBox, QWidget  # noqa: E402
 
 from src.ui.qt import plain_text  # noqa: E402
 from src.ui.qt.plain_text import as_text, escaped, plain  # noqa: E402
@@ -153,6 +153,28 @@ def test_a_box_without_a_default_button_takes_the_first_that_accepts_as_qt_does(
                           QMessageBox.Cancel | QMessageBox.Save | QMessageBox.Discard)
 
     assert made.defaultButton() is made.button(QMessageBox.Save)
+
+
+def test_of_two_buttons_that_accept_the_first_is_the_default_as_qt_makes_it(qapp):
+    made = plain_text.box(QMessageBox.Question, None, "t", "x",
+                          QMessageBox.Ok | QMessageBox.Save)
+
+    assert made.defaultButton() is made.button(QMessageBox.Ok)
+
+
+def test_a_box_takes_the_last_kind_of_button_qt_has(qapp):
+    made = plain_text.box(QMessageBox.Question, None, "t", "x",
+                          QMessageBox.Ok | QMessageBox.RestoreDefaults)
+
+    assert _names(made) == {QMessageBox.Ok, QMessageBox.RestoreDefaults}
+
+
+def test_a_box_is_made_over_the_window_it_is_given(qapp):
+    window = QWidget()
+
+    made = plain_text.box(QMessageBox.Warning, window, "t", "x")
+
+    assert made.parent() is window
 
 
 @pytest.fixture

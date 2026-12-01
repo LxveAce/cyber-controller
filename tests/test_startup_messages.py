@@ -223,6 +223,9 @@ def qt_doubles(request, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setitem(sys.modules, "PyQt5.QtWidgets", widgets)
     monkeypatch.setitem(sys.modules, "src.ui.qt.plain_text", plain_text)
+    # A box of the other branch would wait for a click on this machine: it fails instead.
+    native = SimpleNamespace(MessageBoxW=lambda *args: pytest.fail("the native box was shown"))
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=native), raising=False)
     doubles = SimpleNamespace(asked=asked, created=FakeApplication.created, made=not request.param,
                               yes=yes, no=no, pressed=yes)
     return doubles
