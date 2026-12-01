@@ -289,14 +289,25 @@ def command_danger(command: str, firmware: str = "", relayed: str = "") -> str:
 
     *relayed* is the firmware a person said runs on the board an LxveNode passes the line on to
     (:attr:`~src.models.device.Device.relays`). A command that firmware's catalog has is judged
-    as that firmware judges it, as it would be on that board connected directly.
+    as that firmware judges it, as it would be on that board connected directly. Any other line
+    to an LxveNode may reach a board the app does not know, so the most dangerous reading of
+    every firmware's catalog holds, the node's own among them.
     """
-    from src.protocols import get_protocol
+    from src.protocols import PROTOCOLS, get_protocol, resolve_protocol_name
 
+    if relayed:
+        info = get_protocol(relayed).command_info(command)
+        if info is not None:
+            return _reading(command, info)
+    if resolve_protocol_name(firmware) == "lxvenode":
+        return worst_of(*(_reading(command, cls().command_info(command))
+                          for cls in dict.fromkeys(PROTOCOLS.values())))
+    return _reading(command, get_protocol(firmware).command_info(command))
+
+
+def _reading(command: str, info: CommandInfo | None) -> str:
+    """Danger class of *command* by its catalog entry *info*, with the transmit floor."""
     typed = " ".join(command.split())
-    info = get_protocol(relayed).command_info(command) if relayed else None
-    if info is None:
-        info = get_protocol(firmware).command_info(command)
     danger = classify(command, info)
     is_catalog_name = info is not None and info.name == typed
     if not danger and not is_catalog_name and typed.lower().startswith(_TRANSMIT_PREFIXES):

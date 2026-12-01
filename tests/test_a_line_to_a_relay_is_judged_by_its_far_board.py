@@ -1,9 +1,9 @@
 """A line typed to an LxveNode goes on to the board behind it (lxvenode_main.c:71-75 of 5e38ac0).
 When a person said what that board runs, a line that firmware's catalog has is judged as that
 firmware judges it: its attack asks, as it does on that board connected directly, and its stop
-goes without a question. Any other line is judged as the node's, and a node with nothing chosen,
-or a board that is no node, is judged as before. Nothing here is refused that went before: this
-is the question and its label, never a block."""
+goes without a question. Any other line, and every line to a node with nothing chosen, is judged
+by the worst reading of every firmware's catalog. A board that is no node is judged as before.
+Nothing here is refused that went before: this is the question and its label, never a block."""
 from __future__ import annotations
 
 import pytest
@@ -64,7 +64,7 @@ def test_the_far_board_s_stop_goes_without_a_question(ws, relay):  # noqa: F811
         assert wire.wire == [STOP + "\n"]
 
 
-def test_a_line_the_far_board_s_catalog_lacks_is_judged_as_the_node_s(ws, relay):  # noqa: F811
+def test_a_line_the_far_board_s_catalog_lacks_is_judged_by_the_worst_reading(ws, relay):  # noqa: F811
     conn, _direct = relay
     ws.start()
     assert typed(ws, "COM9", NODE_LINE)[0] == 200
@@ -73,13 +73,13 @@ def test_a_line_the_far_board_s_catalog_lacks_is_judged_as_the_node_s(ws, relay)
     assert conn.wire == [NODE_LINE + "\n"]
 
 
-def test_a_node_with_nothing_chosen_is_judged_as_before(ws):  # noqa: F811
+def test_a_node_with_nothing_chosen_asks_for_the_attack_and_the_stop(ws):  # noqa: F811
     _node, conn = ws.node()
     ws.start()
-    assert typed(ws, "COM9", ATTACK)[0] == 200
-    status, body = typed(ws, "COM9", STOP)
-    assert (status, body["danger"]) == (403, "lab-only")
-    assert conn.wire == [ATTACK + "\n"]
+    for line in (ATTACK, STOP):
+        status, body = typed(ws, "COM9", line)
+        assert (status, body["danger"]) == (403, "lab-only"), line
+    assert conn.wire == []
 
 
 def test_a_broadcast_to_a_relay_asks_for_the_far_board_s_attack(ws, relay):  # noqa: F811
@@ -165,14 +165,6 @@ def test_a_line_of_the_chosen_firmware_s_catalog_is_judged_as_on_that_board(firm
                 == safety.command_danger(line, firmware)), line
 
 
-def test_a_node_with_nothing_chosen_is_judged_as_the_node_for_every_line():
-    node = Device(port="COM9", firmware="lxvenode")
-    for _firmware, lines in CATALOGS:
-        for line in lines:
-            assert (safety.command_danger(line, node.firmware, node.relays)
-                    == safety.command_danger(line, "lxvenode")), line
-
-
 def test_a_relay_spelled_another_way_is_still_a_relay():
     node = Device(port="COM9", firmware="LxveNode", relayed_firmware="lxveos")
     assert node.relays == "lxveos"
@@ -190,4 +182,4 @@ def test_a_line_the_far_board_s_catalog_lacks_keeps_the_node_s_own_label(monkeyp
 def test_a_macro_for_a_relay_is_judged_by_the_far_board_step_by_step():
     macro = Macro(name="m", steps=[MacroStep(command="scan"), MacroStep(command=ATTACK)])
     assert macro_danger(macro, "lxvenode", "lxveos") == "lab-only"
-    assert macro_danger(macro, "lxvenode") == ""
+    assert macro_danger(macro, "lxvenode") == "lab-only"
