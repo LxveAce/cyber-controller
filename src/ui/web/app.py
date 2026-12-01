@@ -2768,12 +2768,14 @@ def create_app(
         """
         return jsonify(_gps_tracker.snapshot())
 
+    from src.core.action_resolver import AskedWords
     from src.core.device_manager import (
         FLIPPER_LINE_LOW,
         Origin,
         PortGated,
         PortState,
         SendRefused,
+        Stop,
     )
 
     @app.route("/api/connect", methods=["POST"])
@@ -3061,19 +3063,48 @@ def create_app(
                             doubt=watch.doubt if watch else ())
         return 409, {"error": str(refusal), "gated": True, "gate": _gate_body(port)}
 
-    def _send(port: str, command: str, confirmed: bool) -> tuple[int, dict]:
+    #: What a person's typed line refused at a gate in doubt ends with.
+    line_anyway = "Or send this line anyway: 1 line."
+    #: What each typed line refused at a gate in doubt was told last, for a yes to it.
+    typed_asked = AskedWords()
+
+    def _send_typed(port: str, command: str, confirmed: bool,
+                    anyway: bool) -> tuple[int, dict]:
+        """Gate and send a line a person typed (:func:`_send`). At a gate in doubt it is refused
+        with words that end with how to send it anyway, and the same line goes with *anyway*,
+        a yes that counts once and only for those words."""
+        watch = device_manager.gate(port)
+        doubt = () if watch is None else watch.doubt
+        question = ("gate", port, command)
+        words = f"{PortGated(port, doubt=doubt)} {line_anyway}" if doubt else ""
+        past = doubt if anyway and doubt and typed_asked.take(question, words) else ()
+        status, body = _send(port, command, confirmed, past=past)
+        why = (body.get("gate") or {}).get("why") if body.get("gated") else ""
+        if why:
+            body["error"] = f"{why} {line_anyway}"
+            typed_asked.ask(question, body["error"])
+        elif past and status == 403:
+            # Nothing was written: the yes stands for the line once its danger is confirmed.
+            typed_asked.ask(question, words)
+        return status, body
+
+    def _send(port: str, command: str, confirmed: bool, *,
+              past: tuple[str, ...] = ()) -> tuple[int, dict]:
         """Gate and send one command. Returns the HTTP status and body for the caller to relay.
         A sent command's body has a ``note`` when the board's command line was not open for
-        it: a Flipper whose DTR line is low."""
-        if device_manager.gate(port) is not None:
+        it: a Flipper whose DTR line is low. A line a person said to send *past* the doubt of
+        its board's gate goes there, and its body's ``words`` say what it may have cost."""
+        if device_manager.gate(port) is not None and not past:
             return _gated(port)
         danger = safety.command_danger(command, _firmware_of(port))
         if _needs_confirm(danger) and not confirmed:
             return 403, _confirm_body(
                 danger, command, "This command is dangerous. Confirm it to send it.", port)
+        stopping = Stop(anyway=past)
         try:
             # Every path through here starts at a person's own request.
-            heard = device_manager.send_text(port, command, origin=Origin.PERSON)
+            heard = device_manager.send_text(port, command, origin=Origin.PERSON,
+                                             stop=stopping if past else None)
         except PortGated:
             return _gated(port)
         except (SendRefused, ValueError) as refusal:
@@ -3091,6 +3122,8 @@ def create_app(
         except Exception:
             log.exception("recording a command sent to %s failed", port)
         sent = {"status": "sent", "port": port, "command": command}
+        if stopping.doubt:
+            sent["words"] = stopping.words(port, 1)
         return 200, sent if heard else {**sent, "note": FLIPPER_LINE_LOW.format(port=port)}
 
     @app.route("/api/command", methods=["POST"])
@@ -3119,7 +3152,7 @@ def create_app(
         if not conn or not conn.is_connected:
             return jsonify({"error": f"No active connection on {port}"}), 400
 
-        status, body = _send(port, command, _confirmed(data))
+        status, body = _send_typed(port, command, _confirmed(data), data.get("anyway") is True)
         if status == 200:
             _audit_command("serial_command", command, user=session.get("user"), port=port)
         return jsonify(body), status
@@ -4051,10 +4084,12 @@ def create_app(
             return
         # The same gate and send as /api/command. A socket has no status code, so a dangerous
         # command comes back as its own event for the page to confirm and resend.
-        status, body = _send(port, command, _confirmed(data))
+        status, body = _send_typed(port, command, _confirmed(data), data.get("anyway") is True)
         if status == 200:
             _audit_command("serial_command_ws", command, user=session.get("user"), port=port)
             emit("serial_output", {"port": port, "line": f"> {command}"})
+            if "words" in body:
+                emit("serial_output", {"port": port, "line": f"[{body['words']}]"})
             if "note" in body:
                 emit("serial_output", {"port": port, "line": f"[{body['note']}]"})
         elif body.get("needs_confirm"):

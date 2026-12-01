@@ -22,6 +22,7 @@ from src.ui.web.arm_api import NO_ANSWER
 from tests.support.sim_gate import CONFIRM, PROMPT, wrong_line
 from tests.test_broadcast import _Bus, bench  # noqa: F401
 from tests.test_gate_lifted_by_output import ROW
+from tests.test_web_send_gate import rig, settings, socket_handlers  # noqa: F401
 from tests.test_web_arm import (  # noqa: F401
     CODE,
     KEYBOARD_UP,
@@ -478,8 +479,90 @@ def test_a_typed_stop_to_a_gate_in_doubt_is_refused_in_words_that_say_the_doubt(
     answer = ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"})
 
     assert answer.status_code == 409
-    assert (answer.get_json()["error"], answer.get_json()["gated"]) == (REFUSED_IN_DOUBT, True)
+    assert (answer.get_json()["error"], answer.get_json()["gated"]) == (TYPED_IN_DOUBT, True)
+    assert answer.get_json()["gate"]["why"] == REFUSED_IN_DOUBT
     assert board.wire == []
+
+
+# -- a person's own typed line: refused, and sent with a yes for that port ---------------------
+
+TYPED_IN_DOUBT = REFUSED_IN_DOUBT + " Or send this line anyway: 1 line."
+
+
+def typed(workspace, command, **fields):
+    return workspace.post("/api/command", {"port": "COM7", "command": command, **fields})
+
+
+def test_a_typed_line_to_a_gate_in_doubt_says_its_price_and_how_to_send_it_anyway(
+        ws):  # noqa: F811
+    board = portal_then_prompt(ws, silent=True)
+    ws.start()
+
+    refused = typed(ws, "evilportal stop")
+    sent = typed(ws, "evilportal stop", anyway=True)
+    again = typed(ws, "evilportal stop", anyway=True)
+
+    assert (refused.status_code, refused.get_json()["error"]) == (409, TYPED_IN_DOUBT)
+    assert (sent.status_code, sent.get_json()["words"]) == (200, went_in_doubt(
+        "COM7", PORTAL, "that line counted as one wrong password."))
+    assert again.status_code == 409
+    assert board.wire == ["evilportal stop\n"]
+
+
+def test_a_yes_to_one_typed_line_sends_no_other_line(ws):  # noqa: F811
+    board = portal_then_prompt(ws, silent=True)
+    ws.start()
+
+    typed(ws, "evilportal stop")
+    other = typed(ws, "badble stop", anyway=True)
+    unasked = typed(ws, "status", anyway=True)
+
+    assert (other.status_code, unasked.status_code) == (409, 409)
+    assert board.wire == []
+
+
+def test_a_yes_spent_on_a_line_that_asks_for_its_danger_first_still_stands(ws):  # noqa: F811
+    board = portal_then_prompt(ws, silent=True)
+    ws.start()
+    typed(ws, "evilportal karma")
+
+    asked = typed(ws, "evilportal karma", anyway=True)
+    sent = typed(ws, "evilportal karma", anyway=True, confirm=True)
+
+    assert (asked.status_code, sent.status_code) == (403, 200)
+    assert board.wire == ["evilportal karma\n"]
+
+
+def test_a_yes_does_not_open_a_gate_the_app_is_sure_of(ws):  # noqa: F811
+    board = ws.lxveos()
+    ws.start()
+    board.emit(PROMPT)
+    typed(ws, "status")
+
+    answer = typed(ws, "status", anyway=True)
+
+    assert (answer.status_code, answer.get_json()["error"]) == (409, REFUSED_AT_GATE)
+    assert board.wire == []
+
+
+def test_a_line_typed_in_the_terminal_goes_with_a_yes_too(  # noqa: F811
+        rig, socket_handlers, monkeypatch):  # noqa: F811
+    rig.dm._prints_from_air = lambda port: ("its scan",)
+    conn = rig.open()
+    rig.start()
+    conn.emit(PROMPT)
+    handler = socket_handlers["send_command"]
+
+    refused = rig.socket(handler, {"port": "COM7", "command": "stopscan"}, monkeypatch)
+    sent = rig.socket(handler, {"port": "COM7", "command": "stopscan", "anyway": True},
+                      monkeypatch)
+
+    assert conn.wire == ["stopscan\n"]
+    assert refused[-1][1]["line"].endswith("Or send this line anyway: 1 line.]")
+    assert [data["line"] for _event, data in sent][:2] == ["> stopscan", "[" + (
+        "COM7 printed the Dead Man's Switch prompt while it was running its scan, which prints "
+        "what other devices send. It may not be at its gate, and you said to send it anyway. If "
+        "it is at its gate, that line counted as one wrong password.]")]
 
 
 def test_a_routing_rule_s_line_to_a_gate_in_doubt_is_refused(ws):  # noqa: F811
