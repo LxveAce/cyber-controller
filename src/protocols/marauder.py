@@ -382,6 +382,11 @@ class MarauderProtocol(BaseProtocol):
             # (CommandLine.cpp:1996-2099, WiFiScan.cpp:4166-4219).
             if words[:1] in (["add"], ["load"]) and "-a" in words[1:] and self._numbers_stand():
                 return self._not_sure("added", line)
+            # One of two echoes of this info was not the board's, and nothing tells which.
+            doubted = None if self._echo else _info_number(command.split())
+            if doubted is not None:
+                return ParsedEvent(event_type="ap_info_not_sure", data={"index": doubted},
+                                   raw=line)
             return plain        # an echo is never anything else, whatever text follows the #
         confirmed, self._echo = self._echo, ""
         stopping, self._stop_lines = self._stop_lines, max(0, self._stop_lines - 1)

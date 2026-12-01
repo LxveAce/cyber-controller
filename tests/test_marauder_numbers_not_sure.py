@@ -514,13 +514,59 @@ def test_the_answer_ends_at_the_next_echo():
     assert answers(events) == []
 
 
-def test_an_info_the_app_did_not_send_is_no_answer():
+def doubted(events):
+    return [event.data for event in events if event.event_type == "ap_info_not_sure"]
+
+
+def test_an_info_the_app_did_not_send_is_no_answer_and_makes_its_number_unsure():
     parser = scanning()
 
     events = parse(parser, read("#info -a 3\r\n", info_answer("x")))
 
     assert answers(events) == []
-    assert all("index" not in event.data for event in events)
+    assert doubted(events) == [{"index": 3}]
+    assert [event.data for event in events if "index" in event.data] == [{"index": 3}]
+
+
+def test_an_echo_a_name_wrote_first_leaves_the_board_s_answer_unsure_and_unread():
+    # Rows already on their way when the app wrote are read after it. Each name here is
+    # 32 bytes or less. The first writes the echo and takes the app's note, so the board's
+    # own echo finds none and nothing behind it can be told from a name's lines.
+    parser = scanning()
+    parser.note_command("info -a 3")
+    rows = read(printed(A, "\n#info -a 3\n"), printed(B, "\nBSSID: 02:00:00:00:00:09\n"),
+                printed(C, "\nChannel: 1\n"))
+    assert "#info -a 3" in rows and "BSSID: 02:00:00:00:00:09" in rows
+
+    events = parse(parser, rows + read("#info -a 3\r\n", info_answer("Real", A)))
+
+    assert answers(events) == []
+    assert doubted(events) == [{"index": 3}]
+
+
+def test_an_echo_nobody_wrote_after_the_board_s_answer_makes_the_number_unsure():
+    parser = scanning()
+    first = asked(parser, 3, info_answer("x"))
+
+    events = parse(parser, read("#info -a 3\r\n", info_answer("y", B)))
+
+    assert answers(first) == [{"index": 3, "bssid": "02:00:00:00:00:01", "channel": 6}]
+    assert answers(events) == [] and doubted(events) == [{"index": 3}]
+
+
+def test_an_echo_nobody_wrote_behind_a_prompt_makes_the_number_unsure():
+    event = scanning().parse_line("> #info -a 7")
+
+    assert (event.event_type, event.data, event.raw) == (
+        "ap_info_not_sure", {"index": 7}, "> #info -a 7")
+
+
+def test_an_echo_nobody_wrote_with_no_number_in_it_is_plain_output():
+    parser = scanning()
+
+    events = parse(parser, ["#info", "#info -a", "#info -a 3x", "#select -a 3"])
+
+    assert [event.event_type for event in events] == ["info"] * 4
 
 
 def test_info_without_a_number_is_no_answer_about_a_network():
