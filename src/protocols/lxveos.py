@@ -132,7 +132,9 @@ HEARS = Hears(
     # whole line of the board's, at a moment its sender chooses. No rule of when a line counts
     # tells that line from the board's answer. That can change only when the firmware's answer
     # carries something the app sent, which no device nearby knows.
-    air_writes=True)
+    air_writes=True,
+    # `reboot` calls esp_restart() (lxveos_cli.c:270-280).
+    restarts=frozenset({("reboot",)}))
 
 # LxveOS capability bitmask -> slug, in the EXACT bit order of the firmware's `lxveos_cap_t` enum
 # (components/lxveos_caps: WIFI=bit0, BLE=1, BT_CLASSIC=2, DISPLAY=3, STORAGE=4, GPS=5, IR_RX=6,

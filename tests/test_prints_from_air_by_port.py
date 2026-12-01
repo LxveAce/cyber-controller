@@ -1,7 +1,8 @@
 """What a port's board is known to run that prints what other devices send, asked by the
 port's name, by code that holds no parser: the watch of a gate's prompt asks it at the moment it
 reads a prompt. The answer is one of three: not known (None), known and nothing runs (empty),
-or the names. Lines are as lxveos_cli.c of 3b1c401 prints them (kept source)."""
+or the names, of what the board itself showed start on this connection since the last sign
+that it restarted. Lines are as lxveos_cli.c of 3b1c401 prints them (kept source)."""
 from __future__ import annotations
 
 import gc
@@ -11,13 +12,41 @@ import pytest
 
 from src.core.target_ingest import TargetIngestor
 from src.models.device import Device
-from src.protocols import get_protocol
+from src.protocols import get_protocol, lxveos
 
 # lxveos_cli.c:2027
 PORTAL_UP = 'evil-portal up: OPEN AP "Free_WiFi" — captive login at http://192.168.4.1/  (armed)'
 # lxveos_cli.c:2007
 KARMA_UP = 'karma AP up as "HomeNet" — captive login at http://192.168.4.1/ (armed)'
+# lxveos_cli.c:277, before esp_restart()
+REBOOTING = "rebooting..."
+# lxveos_cli.c:200-212
+STATUS_SAFE = ("LXVEOS/1 status board=bare_esp32_headless chip=esp32 ui=headless fw=0.1.0-m0 "
+               "panel=none caps=0x007 ops=12/3/6 heap=184988 arm=safe tx=1")
+# What an ESP32's boot ROM prints first as the chip starts (arduino-esp32 2.0.11,
+# libraries/WiFi/examples/WPS/README.md:11-13, FTM/FTM_Initiator/README.md:67-69).
+ROM = ("ets Jun  8 2016 00:22:57", "rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)",
+       "ESP-ROM:esp32s2-rc4-20191025")
+# The Dead Man's Switch gate, as its watch knows it.
+GATE_PROMPT = "suicide-gate: enter `unlock <password>` (or just the password). `wipe` to erase."
 PORTAL = "the evil portal"
+
+
+class _Still:
+    """The clock LxveOS's parser reads, handed in. It moves only when a test moves it."""
+
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def board_time(monkeypatch):
+    clock = _Still()
+    monkeypatch.setattr(lxveos, "time", clock)
+    return clock
 
 
 class _Conn:
@@ -79,11 +108,55 @@ def test_what_a_port_s_board_runs_that_prints_from_the_air_is_named():
     assert ingest.prints_from_air("COM7") == ("the karma access point", PORTAL)
 
 
-def test_what_ran_before_the_connection_is_named_from_its_start():
+def test_what_ran_before_the_connection_is_not_named_on_it():
     dev = Device(port="COM7", firmware="lxveos", running_when_ended=(PORTAL,))
-    ingest = TargetIngestor(pool=_Pool(), devices=_Devices(dev))
-    ingest.attach(_Conn("COM7"), get_protocol("lxveos"))
-    assert ingest.prints_from_air("COM7") == (PORTAL,)
+    ingest, conn = TargetIngestor(pool=_Pool(), devices=_Devices(dev)), _Conn("COM7")
+    ingest.attach(conn, get_protocol("lxveos"))
+    assert ingest.prints_from_air("COM7") is None
+    conn.feed(PORTAL_UP)
+    assert ingest.prints_from_air("COM7") == (PORTAL,), "the board showed it on this one"
+
+
+def test_a_board_the_app_told_to_restart_is_not_answered_from_before():
+    ingest, conn = TargetIngestor(pool=_Pool()), _Conn("COM7")
+    ingest.attach(conn, get_protocol("lxveos"))
+    conn.feed(PORTAL_UP)
+    ingest.note_command_writing("COM7", "reboot")
+    conn.feed(REBOOTING)
+    conn.feed(GATE_PROMPT)
+    assert ingest.prints_from_air("COM7") is None
+
+
+@pytest.mark.parametrize("rom", ROM)
+def test_a_board_whose_boot_rom_printed_on_an_open_port_is_not_answered_from_before(rom):
+    ingest, conn = TargetIngestor(pool=_Pool()), _Conn("COM7")
+    ingest.attach(conn, get_protocol("lxveos"))
+    conn.feed(PORTAL_UP)
+    conn.feed(rom)
+    conn.feed(GATE_PROMPT)
+    assert ingest.prints_from_air("COM7") is None
+
+
+def test_a_boot_line_a_name_writes_first_between_or_last_only_makes_the_call_say_less(
+        board_time):
+    """Whatever wrote it, a boot line makes the call say no more than before it, and the
+    record no less careful."""
+    dev = Device(port="COM7", firmware="lxveos", connected=True)
+    ingest, conn = TargetIngestor(pool=_Pool(), devices=_Devices(dev)), _Conn("COM7")
+    ingest.attach(conn, get_protocol("lxveos"))
+    conn.feed(ROM[1])
+    assert ingest.prints_from_air("COM7") == (), "first: nothing was known to run"
+    conn.feed(PORTAL_UP)
+    conn.feed(ROM[1])
+    assert ingest.prints_from_air("COM7") is None, "between"
+    conn.feed(PORTAL_UP)
+    assert ingest.prints_from_air("COM7") == (PORTAL,), "shown after it"
+    conn.feed(ROM[1])
+    assert ingest.prints_from_air("COM7") is None, "last"
+    board_time.now += 5.0
+    ingest.note_command_writing("COM7", "status")
+    conn.feed(STATUS_SAFE)
+    assert (dev.arm_state, dev.not_taken) == ("", "air"), "the record is no less careful"
 
 
 def test_not_known_is_told_apart_from_nothing_runs():
@@ -150,7 +223,7 @@ def test_the_first_line_of_a_new_connection_finds_nothing_known(owner_holds):
     assert answers == [None]
 
 
-def test_a_portal_that_ran_when_the_connection_ended_is_named_on_the_next():
+def test_a_portal_that_ran_when_the_connection_ended_is_not_named_on_the_next():
     dev = Device(port="COM7", firmware="lxveos", connected=True)
     ingest, first = TargetIngestor(pool=_Pool(), devices=_Devices(dev)), _Conn("COM7")
     ingest.attach(first, get_protocol("lxveos"))
@@ -159,8 +232,10 @@ def test_a_portal_that_ran_when_the_connection_ended_is_named_on_the_next():
     first.is_connected = False
     ingest.detach(first)
     assert ingest.prints_from_air("COM7") is None
-    ingest.attach(_Conn("COM7"), get_protocol("lxveos"))
-    assert ingest.prints_from_air("COM7") == (PORTAL,)
+    second = _Conn("COM7")
+    ingest.attach(second, get_protocol("lxveos"))
+    second.feed(GATE_PROMPT)
+    assert ingest.prints_from_air("COM7") is None, "the board may be at its real gate"
 
 
 def test_the_ingestor_keeps_no_connection_it_detached():

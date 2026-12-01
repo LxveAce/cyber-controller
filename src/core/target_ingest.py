@@ -212,7 +212,7 @@ class TargetIngestor:
                 if not current_attachment():
                     return
             if hearing is not None:
-                hearing.heard()  # whatever the parser makes of the line
+                hearing.heard(line)  # whatever the parser makes of the line
             try:
                 ev = protocol.parse_line(line)
             except Exception:
@@ -488,18 +488,21 @@ class TargetIngestor:
         return self._parsers.get(port)
 
     def prints_from_air(self, port: str) -> tuple[str, ...] | None:
-        """What the board on *port* is known to run that prints what other devices send, by
-        name, as the record of its parser's connection holds it at this moment: empty when it
-        is known that nothing such runs, None when that is not known.
+        """What the board on *port* itself said it started, on its connection, since the last
+        sign that it restarted, that prints what other devices send and was not seen to end
+        since, by name (:meth:`Hearing.prints_from_air`): empty when it is known that nothing
+        such runs, None when that is not known.
 
         Not known is the answer for a port with no parser, a parser with no record or no table
         (a relay's parser among them, whose inner board's parser holds the record), and a
-        record that is not of the port's connection as it is now. The record is that
+        record that is not of the port's current connection. A record is the current
         connection's while its attachment is the port's last one, the attachment's owner still
         holds it for the port (the hub: the device manager's connection of the port is this
         one, open), and the connection says it is connected. So the first line of a new
-        connection, read before the ingestor attaches to it, finds nothing known. It takes no
-        lock of the ingestor's, so it never waits on a line being read."""
+        connection, read before the ingestor attaches to it, finds nothing known. A board that
+        restarts while its port stays open is still that connection: what it showed before is
+        no longer named only after a sign of the restart, and a restart that gives none is not
+        seen. It takes no lock of the ingestor's, so it never waits on a line being read."""
         record = self._records.get(port)
         if record is None:
             return None

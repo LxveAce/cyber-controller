@@ -31,6 +31,14 @@ WRITTEN = replace(
     from_air=frozenset({BEACON, SNIFF, BEFORE}), starts={("sniff",): SNIFF})
 #: The same firmware, answering on the line on which it prints what other devices send.
 AIR = replace(TABLE, air_writes=True)
+#: A firmware whose `reboot` restarts the board once it is written.
+RESTARTS = replace(WRITTEN, restarts=frozenset({("reboot",)}))
+#: The first lines an ESP32's boot ROM prints as the chip starts: a classic ESP32's, then an
+#: ESP32-S2's (arduino-esp32 2.0.11, libraries/WiFi/examples/WPS/README.md:11-13 and
+#: FTM/FTM_Initiator/README.md:67-69).
+ROM_LINES = ["ets Jun  8 2016 00:22:57",
+             "rst:0x10 (RTCWDT_RTC_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)",
+             "ESP-ROM:esp32s2-rc4-20191025", "rst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)"]
 
 
 class Clock:
@@ -70,7 +78,7 @@ def heard(hearing: Hearing, clock: Clock, at: float) -> None:
     """A line of the board's read at *at*, on the record's clock, which then stands where it
     stood."""
     now, clock.now = clock.now, at
-    hearing.heard()
+    hearing.heard("AP: Home")
     clock.now = now
 
 
@@ -297,7 +305,7 @@ def test_a_stop_sent_again_while_the_first_is_out_ends_nothing_by_its_answer(tab
     ask(hearing, "halt")
     ask(hearing, "halt")
     assert doubt(hearing, clock, "halt") is None
-    assert hearing.prints_from_air() == (BEACON,)
+    assert hearing.prints_from_air() is None
     clock.now += 5.0
     ask(hearing, "ask")
     assert doubt(hearing, clock) == after, "written, and ended only where the air writes"
@@ -437,11 +445,13 @@ def test_a_thing_that_prints_nothing_from_the_air_doubts_nothing():
     assert hearing.prints_from_air() == ()
 
 
-def test_what_the_app_knew_to_run_before_the_connection_is_seeded():
+def test_what_the_app_knew_to_run_before_the_connection_is_seeded_and_not_named():
     hearing, clock = record(running=(KEYS, BEACON, BEACON))
-    assert hearing.prints_from_air() == (BEACON,)
+    assert hearing.prints_from_air() is None, "the board has not shown it on this connection"
     ask(hearing, "ask")
     assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}
+    hearing.started(BEACON)
+    assert hearing.prints_from_air() == (BEACON,)
 
 
 def test_the_app_s_stop_sent_before_the_question_lets_its_answer_count_where_air_writes():
@@ -449,7 +459,7 @@ def test_the_app_s_stop_sent_before_the_question_lets_its_answer_count_where_air
     ask(hearing, "halt")
     ask(hearing, "ask")
     assert doubt(hearing, clock) == {"answer": {"stopped": [BEACON]}}
-    assert hearing.prints_from_air() == (BEACON,), "an unanswered stop ends nothing"
+    assert hearing.prints_from_air() is None, "an unanswered stop ends nothing"
 
 
 def test_a_stop_that_ends_by_its_answer_leaves_its_things_in_the_air_until_then():
@@ -458,7 +468,7 @@ def test_a_stop_that_ends_by_its_answer_leaves_its_things_in_the_air_until_then(
     clock.now += 0.1
     ask(hearing, "ask")
     assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}
-    assert hearing.prints_from_air() == (BEACON,)
+    assert hearing.prints_from_air() is None
 
 
 def test_a_thing_started_then_stopped_prints_from_the_air_until_its_stop_is_answered():
@@ -529,14 +539,14 @@ def test_an_answer_to_the_stop_that_is_not_taken_ends_nothing():
     heard(hearing, clock, clock.now)
     ask(hearing, "halt")
     assert doubt_of(doubt(hearing, clock, "halt")) == "printing"
-    assert hearing.prints_from_air() == (BEACON,)
+    assert hearing.prints_from_air() is None
 
 
 def test_an_answer_to_another_stop_ends_nothing_that_runs():
     hearing, clock = record(running=(BEACON,))
     ask(hearing, "drop keys")
     assert doubt(hearing, clock, "drop keys") == {"answer": {"stopped": [KEYS]}, "air": [BEACON]}
-    assert hearing.prints_from_air() == (BEACON,)
+    assert hearing.prints_from_air() is None
 
 
 def test_a_stop_taken_back_is_not_among_the_stops():
@@ -554,13 +564,15 @@ def test_a_stop_taken_back_is_not_among_the_stops():
 
 # -- what runs, learnt as the command is written, and at connect ------------------------------
 
-def test_a_thing_a_written_command_starts_doubts_every_answer_and_is_named():
+def test_a_thing_a_written_command_starts_doubts_every_answer_and_is_named_once_shown():
     hearing, clock = record(WRITTEN)
     ask(hearing, "sniff -c 6")
-    assert hearing.prints_from_air() == (SNIFF,)
+    assert hearing.prints_from_air() is None, "the board may have refused it"
     ask(hearing, "ask")
     fields = doubt(hearing, clock)
     assert fields == {"answer": {}, "air": [SNIFF]} and doubt_of(fields) == "air"
+    hearing.started(SNIFF)
+    assert hearing.prints_from_air() == (SNIFF,)
 
 
 def test_a_written_start_is_another_line_in_a_run_of_questions():
@@ -584,12 +596,14 @@ def test_a_start_not_written_after_all_still_counts():
     hearing, clock = record(WRITTEN)
     ask(hearing, "sniff")
     hearing.forget("sniff")
-    assert hearing.prints_from_air() == (SNIFF,)
+    assert hearing.prints_from_air() is None
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}, "air": [SNIFF]}
 
 
 def test_what_the_table_takes_to_run_at_connect_doubts_every_answer():
     hearing, clock = record(replace(WRITTEN, at_connect=BEFORE), running=(BEACON,))
-    assert hearing.prints_from_air() == (BEACON, BEFORE)
+    assert hearing.prints_from_air() is None
     ask(hearing, "ask")
     assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON, BEFORE]}
 
@@ -610,7 +624,7 @@ def test_the_answer_to_a_stop_that_ends_by_being_written_is_never_doubted():
     heard(hearing, clock, clock.now)
     ask(hearing, "off")
     assert doubt(hearing, clock, "off") == {"answer": {"stopped": [SNIFF, BEFORE]}}
-    assert hearing.prints_from_air() == (BEACON,), "it ends only what it ends"
+    assert hearing.prints_from_air() is None, "it ends only what it ends"
 
 
 def test_a_stop_that_ends_by_being_written_taken_back_ends_nothing():
@@ -618,7 +632,7 @@ def test_a_stop_that_ends_by_being_written_taken_back_ends_nothing():
     ask(hearing, "sniff")
     ask(hearing, "off")
     hearing.forget("off")
-    assert hearing.prints_from_air() == (BEFORE, SNIFF)
+    assert hearing.prints_from_air() is None
     ask(hearing, "ask")
     assert doubt(hearing, clock) == {"answer": {}, "air": [BEFORE, SNIFF]}
 
@@ -660,6 +674,94 @@ def test_an_answer_to_the_stop_doubted_by_a_start_after_it_ends_nothing():
     assert hearing.prints_from_air() == (BEACON,)
 
 
+# -- what is named: what the board showed start, since the last sign that it restarted ---------
+
+def test_what_the_board_showed_start_is_named_beside_what_it_did_not_show():
+    hearing, clock = record(WRITTEN, running=(BEACON,))
+    hearing.started(SNIFF)
+    assert hearing.prints_from_air() == (SNIFF,)
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON, SNIFF]}
+
+
+def test_a_thing_ended_and_started_again_by_the_app_s_write_alone_is_not_named():
+    hearing, _clock = record(WRITTEN)
+    hearing.started(SNIFF)
+    ask(hearing, "off")
+    assert hearing.prints_from_air() == ()
+    ask(hearing, "sniff")
+    assert hearing.prints_from_air() is None
+
+
+def test_a_thing_the_board_showed_whose_written_stop_is_taken_back_is_not_named():
+    hearing, _clock = record(WRITTEN)
+    hearing.started(SNIFF)
+    ask(hearing, "off")
+    hearing.forget("off")
+    assert hearing.prints_from_air() is None
+
+
+@pytest.mark.parametrize("line", ["reboot", "reboot now"])
+def test_a_command_that_restarts_the_board_unnames_what_it_showed(line):
+    hearing, clock = record(RESTARTS)
+    hearing.started(BEACON)
+    ask(hearing, line)
+    assert hearing.prints_from_air() is None
+    hearing.forget(line)
+    assert hearing.prints_from_air() is None, "a restart is not taken back"
+    clock.now += 5.0
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}, "no less careful"
+    hearing.started(BEACON)
+    assert hearing.prints_from_air() == (BEACON,), "shown again after it"
+
+
+@pytest.mark.parametrize("line", ["rebooted", "Reboot", "now reboot", "ask"])
+def test_a_line_that_does_not_begin_with_a_restart_unnames_nothing(line):
+    hearing, _clock = record(RESTARTS)
+    hearing.started(BEACON)
+    ask(hearing, line)
+    assert hearing.prints_from_air() == (BEACON,)
+
+
+def test_a_table_that_names_no_restart_restarts_on_no_line():
+    hearing, _clock = record(WRITTEN)
+    hearing.started(BEACON)
+    ask(hearing, "reboot")
+    assert hearing.prints_from_air() == (BEACON,)
+
+
+@pytest.mark.parametrize("line", ROM_LINES)
+def test_a_line_of_the_boot_rom_unnames_what_the_board_showed(line):
+    hearing, clock = record(WRITTEN)
+    hearing.started(BEACON)
+    hearing.heard(line)
+    assert hearing.prints_from_air() is None
+    clock.now += 5.0
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}, "no less careful"
+    hearing.started(BEACON)
+    assert hearing.prints_from_air() == (BEACON,), "shown again after it"
+
+
+@pytest.mark.parametrize("line", [
+    "AP: rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)", " ets Jun  8 2016 00:22:57",
+    "said ESP-ROM:esp32s3-20210327", "rst:0x1", "rst: 0x1 (POWERON)", "ets Jun 8",
+    "ESP-ROM:", "esp-rom:esp32s3-20210327", "ets jun  8 2016 00:22:57", "RST:0x1 (POWERON)"])
+def test_the_boot_rom_s_words_anywhere_but_at_a_line_s_start_unname_nothing(line):
+    hearing, _clock = record(WRITTEN)
+    hearing.started(BEACON)
+    hearing.heard(line)
+    assert hearing.prints_from_air() == (BEACON,)
+
+
+def test_a_restart_with_nothing_known_to_run_leaves_nothing_known_to_run():
+    hearing, _clock = record(RESTARTS)
+    hearing.heard(ROM_LINES[1])
+    ask(hearing, "reboot")
+    assert hearing.prints_from_air() == ()
+
+
 # -- a firmware with no table ----------------------------------------------------------------
 
 def test_a_record_with_no_table_asks_nothing_and_proves_nothing():
@@ -695,7 +797,7 @@ class _Held:
     lambda hearing: hearing.note("ask", ["ask"]),
     lambda hearing: hearing.forget("ask"),
     lambda hearing: hearing.started(BEACON),
-    lambda hearing: hearing.heard(),
+    lambda hearing: hearing.heard(ROM_LINES[0]),
     lambda hearing: hearing.doubt("said", 100.1),
     lambda hearing: hearing.prints_from_air()],
     ids=["seed", "note", "forget", "started", "heard", "doubt", "prints_from_air"])

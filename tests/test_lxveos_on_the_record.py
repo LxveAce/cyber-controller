@@ -92,7 +92,7 @@ def test_a_new_connection_gets_a_new_record_seeded_with_what_the_device_saw_run(
     dev = Device(port="COM23", firmware="lxveos", seen_running=(KARMA, KEYBOARD),
                  running_when_ended=(PORTAL, KEYBOARD))
     _ingest, _conn, first = _connected(dev)
-    assert first.hearing.prints_from_air() == (KARMA, PORTAL)
+    assert first.hearing.prints_from_air() is None, "seeded, and not shown on this connection"
     _ingest, _conn, second = _connected(Device(port="COM23", firmware="lxveos"))
     assert second.hearing is not first.hearing and second.hearing.prints_from_air() == ()
 

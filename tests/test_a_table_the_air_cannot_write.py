@@ -142,7 +142,7 @@ def test_a_name_s_line_after_a_stop_the_board_has_not_answered_is_not_taken():
     board = Session().at(10.0).ask("sniff")
     board.at(100.0).ask("halt").at(100.1).ask("info -a 0")
     assert board.at(100.2).line(NAME) == "air"
-    assert board.ingest.prints_from_air("COM8") == (SNIFFER,)
+    assert board.ingest.prints_from_air("COM8") is None, "the board did not show it start"
 
 
 def test_the_board_s_answer_to_the_stop_on_a_quiet_line_is_taken_and_ends_the_sniffer():
@@ -152,3 +152,15 @@ def test_the_board_s_answer_to_the_stop_on_a_quiet_line_is_taken_and_ends_the_sn
     assert board.ingest.prints_from_air("COM8") == ()
     board.at(102.0).ask("info -a 0")
     assert board.at(102.1).line(HOME) == ""
+
+
+# -- what the port call names ------------------------------------------------------------------
+
+def test_a_start_the_board_refused_is_not_named_and_still_doubts():
+    board = Session().at(10.0).ask("sniff")
+    board.conn.feed("Unknown command")
+    assert board.ingest.prints_from_air("COM8") is None
+    board.at(100.0).ask("info -a 0")
+    assert board.at(100.1).line(HOME) == "air"
+    board.conn.feed("Sniffing")
+    assert board.ingest.prints_from_air("COM8") == (SNIFFER,), "the board's own line"
