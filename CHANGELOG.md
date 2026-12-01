@@ -353,7 +353,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A clear of the BLE history asked for while a page of it is read waits until the page is answered, so the page's rows, cursor and status are of one run, and the next read is told the cursor is of an earlier run. A page used to carry the old run's rows with the new run's status, and could skip the first reports after the clear.
 - The answers that set the Nmap program's path in Recon and the RuView server's address say as `problem` when the settings file could not be opened and the change holds only until the app closes, as the settings routes do.
 - A crack whose capture was deleted as it started says "That capture was deleted just now, so no crack was started. Choose another capture." It used to ask you to select a captured handshake first.
-- Identify no longer takes another board for a Bruce board because a network near it has Bruce in its name. A board is Bruce only when a line it prints begins with "Bruce v", as the answers to `help` and `info` do, or is a whole `[CLI] Result: TRUE` or `FALSE` line. A word inside a line proves nothing.
+- Identify no longer takes another board for a Bruce board because a word inside one of its lines, such as a network's name in a scan's row, holds Bruce. A board is read as Bruce from a line that begins with Bruce's own words.
 
 ## [2.0.1] — 2026-09-04
 
