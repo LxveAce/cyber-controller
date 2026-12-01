@@ -39,6 +39,7 @@ def _here(monkeypatch, *, home, environment, login, node, hostname):
 
 
 def test_here_reads_the_home_folder_the_user_and_the_computer(monkeypatch):
+    _short_names(monkeypatch, {})
     monkeypatch.setattr(os.path, "realpath", lambda path: path.replace("C:\\Users", "F:\\Real"))
     known = _here(monkeypatch, home="C:\\Users\\Robin",
                   environment={"USERPROFILE": "D:\\Profiles\\rob", "HOME": "E:\\Home\\robhome",
@@ -52,11 +53,13 @@ def test_here_reads_the_home_folder_the_user_and_the_computer(monkeypatch):
 
 
 def test_here_keeps_a_drive_with_one_folder(monkeypatch):
+    _short_names(monkeypatch, {})
     known = _here(monkeypatch, home="D:\\quill", environment={}, login="", node="", hostname="")
     assert "D:\\quill" in known.homes
 
 
 def test_here_leaves_out_what_names_no_folder_below_a_root(monkeypatch):
+    _short_names(monkeypatch, {})
     known = _here(monkeypatch, home="~", environment={"USERPROFILE": "C:\\", "HOME": "/"},
                   login="", node="", hostname="")
     assert known.homes == ()
@@ -64,6 +67,7 @@ def test_here_leaves_out_what_names_no_folder_below_a_root(monkeypatch):
 
 
 def test_here_keeps_a_home_folder_one_below_the_root(monkeypatch):
+    _short_names(monkeypatch, {})
     known = _here(monkeypatch, home="/root", environment={}, login="root", node="box",
                   hostname="box")
     assert "/root" in known.homes
@@ -73,6 +77,7 @@ def test_here_keeps_a_home_folder_one_below_the_root(monkeypatch):
                                      ImportError("no module named pwd"),
                                      OSError("no login name")])
 def test_here_reads_on_when_the_system_knows_no_login(monkeypatch, failure):
+    _short_names(monkeypatch, {})
     def no_login():
         raise failure
 
@@ -963,7 +968,8 @@ _NEAR_WORDS = ["password", "--password,", "token=,", "Basic,", "Bearer,", "://ca
                "github_pat_" + "a" * 19, "a@b", "C:x", "/homes/x", "/home", "aaaa.bbbb.ccc",
                "aa:bb:cc:dd:ee", "1.2.3", "fe80:", "37.77490,", "lat", "lat=", "WPA*03*",
                "WPA*0", "COM", "COMx", "/dev/", "/dev/sda", "Lantern Cov", "aaa0000", "join -a",
-               "KEY FOUND!", "RECOVERED"]
+               "KEY FOUND!", "RECOVERED", "//", "\\\\?\\UNC", "2026-11-24-10-20", "std::x",
+               "&amp;sig=", "%26jwt=", "?a=1\n&", "Jane2"]
 
 
 def _near_misses() -> str:
@@ -996,8 +1002,8 @@ def test_any_text_comes_back_without_an_exception(text):
 
 
 #: What a word may end in right before an address or a MAC: letters, digits and an underscore,
-#: hex letters and digits among them.
-GLUED = ["ip_", "x", "7", "_", "id12345", "dead"]
+#: hex letters and digits among them, and a letter and a digit that are not ASCII.
+GLUED = ["ip_", "x", "7", "_", "id12345", "dead", "é", "ünit" + chr(0x663)]
 
 
 @pytest.mark.parametrize("glue", GLUED)
@@ -1050,6 +1056,23 @@ def test_a_loopback_or_unspecified_address_right_after_a_word_stays_with_the_wor
     for around in AROUND:
         text = around.format(glue + written)
         check(text, Known(), text, {})
+
+
+@pytest.mark.parametrize("glue", ["dead", "deadbeef", "7", "x_7", "_f"])
+@pytest.mark.parametrize("written", ["::1", "::", "::ffff:127.0.0.1"])
+def test_a_loopback_or_unspecified_address_right_after_a_hex_word_is_the_end_of_another(written,
+                                                                                         glue):
+    for around in AROUND:
+        check(around.format(glue + written), Known(), around.format("<address>"),
+              {"address": 1})
+
+
+@pytest.mark.parametrize("text, out", [
+    ("é0a:1b:2c:3d:4e:5f and ünit" + chr(0x663) + "0a:1b:2c:3d:4e:5f", "<mac> and <mac>"),
+    ("é0a1b.2c3d.4e5f and ünit0a-1b-2c-3d-4e-5f", "<mac> and <mac>"),
+])
+def test_a_mac_right_after_a_word_that_is_not_ascii_goes_with_the_word(text, out):
+    check(text, Known(), out, {"mac": 2})
 
 
 @pytest.mark.parametrize("text", ["at14:05:09 the flash ended", "2026-11-24T14:05:09.123Z",
@@ -1421,6 +1444,12 @@ A_PMKID = "0a1b2c3d4e5f60718293a4b5c6d7e8f9"
     (f'{{"bssid": "x", "pmkid": "{A_PMKID}"}}', '{"bssid": "x", "pmkid": <hash-line>',
      {"hash-line": 1}),
     (f"ap_pmkid = {A_PMKID}", "ap_pmkid = <hash-line>", {"hash-line": 1}),
+    (f"{{'bssid': 'AA:BB:CC:DD:EE:FF', 'pmkid': '{A_PMKID}'}}",
+     "{'bssid': '<mac>', 'pmkid': <hash-line>", {"mac": 1, "hash-line": 1}),
+    (f"pmkid : {A_PMKID}", "pmkid : <hash-line>", {"hash-line": 1}),
+    (f"pmkid:{A_PMKID}", "pmkid:<hash-line>", {"hash-line": 1}),
+    (f"PMKID={A_PMKID}", "PMKID=<hash-line>", {"hash-line": 1}),
+    (f"pmkid\t=\t{A_PMKID}", "pmkid\t=\t<hash-line>", {"hash-line": 1}),
     (f"{HASH_LINE.lower()}\nnext", "<hash-line>\nnext", {"hash-line": 1}),
     (f"xWPA*01*{A_PMKID}*aabb and on", "x<hash-line>", {"hash-line": 1}),
     (f"hash:Wpa*02*{A_PMKID}", "hash:<hash-line>", {"hash-line": 1}),
@@ -1619,6 +1648,16 @@ def test_here_reads_the_short_form_of_every_home_it_knows(monkeypatch):
     assert {"C:\\Users\\JANEQ~1.EXA", "D:\\PROFIL~1\\JANEQ~1.EXA"} <= set(known.homes)
 
 
+def test_here_knows_the_short_form_of_the_folder_a_home_is_linked_to(monkeypatch):
+    monkeypatch.setattr(os.path, "realpath",
+                        lambda path: path.replace("C:\\Users", "F:\\Real"))
+    _short_names(monkeypatch, {"F:\\Real\\Jane Q. Example": "F:\\Real\\JANEQ~1.EXA"})
+    known = _here(monkeypatch, home="C:\\Users\\Jane Q. Example", environment={}, login="",
+                  node="", hostname="")
+    assert set(known.homes) == {"C:\\Users\\Jane Q. Example", "F:\\Real\\Jane Q. Example",
+                                "F:\\Real\\JANEQ~1.EXA"}
+
+
 @pytest.mark.parametrize("system", [None, SimpleNamespace()])
 def test_here_guesses_no_short_form_where_the_system_gives_none(monkeypatch, system):
     # None: a system with no _winapi, as Linux and macOS. An empty one: a Python without the
@@ -1661,6 +1700,7 @@ def test_a_cut_off_private_key_takes_data_with_blanks_before_it_and_no_prose(tex
 
 @pytest.mark.parametrize("text", ["pmkid start", "pmkid stop", "Capture PMKID hashes",
                                   "pmkid=", "pmkid:  \nnext", "[PMKID]", "xpmkid=1",
-                                  "PMKID capture started", "WPA*03*not a hash line"])
+                                  "PMKID capture started", "WPA*03*not a hash line",
+                                  "1pmkid=0a1b", "my-pmkid start"])
 def test_a_pmkid_named_with_no_value_after_it_stays(text):
     check(text, Known(), text, {})
