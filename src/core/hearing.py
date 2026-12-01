@@ -52,7 +52,8 @@ class Hears:
     wait_s: float
     #: Whether the firmware answers on the line on which it prints, as it came, what other
     #: devices send. Then no rule of when a line counts tells a name's line from the board's
-    #: answer, and the app is never sure of a word of it that would make it less careful.
+    #: answer, and the app is never sure of a word of it that would make it less careful. Such a
+    #: table keeps the looser record of :class:`Hearing`, which nothing it says is made sure by.
     air_writes: bool
 
     @property
@@ -90,13 +91,30 @@ class _Asked:
     #: No other question of its words was out beside it. With two out, no line can be told the
     #: answer to one and not the other.
     alone: bool = True
+    #: What a stop that ends by its answer ends, as long as nothing of it was seen to start
+    #: since: it counts as stopped for this stop's own answer only.
+    pending: frozenset[str] = frozenset()
 
 
 class Hearing:
     """What one connection's board printed and was asked: when the board last sent bytes, the
     questions out and until when an answer may come, and what is known to run that prints what
     other devices send, each with whether the app sent its stop. A record with no table asks
-    nothing and proves nothing."""
+    nothing and proves nothing.
+
+    There are two kinds of table. For a table whose line the air can write (``air_writes``)
+    nothing the board says is made sure, and the record keeps a looser bookkeeping: questions
+    asked one after another on a quiet line are a run, each of them quiet, while the app sends
+    nothing else; a question is out once by its words; a stop counts as sent from its writing.
+    Every other table gets the strict record:
+
+    - A question is quiet only when the board sent nothing for the quiet time before it, and
+      nothing since a question still in its wait. There is no run of questions.
+    - A question of a kind is out once: a second of its kind within the first one's wait leaves
+      neither an answer, whatever words each was asked by.
+    - A stop that does not end by being written ends nothing until its own answer is taken. What
+      it ends prints from the air for every later question until then.
+    """
 
     def __init__(self, table: Hears | None,
                  clock: Callable[[], float] = time.monotonic) -> None:
@@ -110,6 +128,8 @@ class Hearing:
         # The end of the wait of the last question in a run that began on a quiet line, while
         # the app has sent nothing but questions.
         self._run_until: float | None = None
+        # When the questions still in their wait were sent, answered or not.
+        self._asked_at: list[float] = []
         # What the app's stops ended on this connection, each since it was last seen to start.
         self._stopped: frozenset[str] = frozenset()
         # What is known to run that prints what other devices send, in the order learnt.
@@ -155,11 +175,19 @@ class Hearing:
                     # Taken back or not: a start the app may have written counts.
                     self._started(table.starts[started])
                 return
-            quiet = (now - self._heard() >= table.quiet_s
-                     or (self._run_until is not None and now <= self._run_until))
-            self._run_until = now + table.wait_s if quiet else None
+            heard = self._heard()
+            if table.air_writes:
+                quiet = (now - heard >= table.quiet_s
+                         or (self._run_until is not None and now <= self._run_until))
+                self._run_until = now + table.wait_s if quiet else None
+            else:
+                self._asked_at = [at for at in self._asked_at if now - at <= table.wait_s]
+                quiet = (now - heard >= table.quiet_s
+                         and not any(heard > at for at in self._asked_at))
+                self._asked_at.append(now)
             ends = table.stops[stop] if stop is not None else Stop(frozenset(), False)
-            newly = ends.ends - self._stopped
+            counted = ends.ends if table.air_writes or ends.by_writing else frozenset()
+            newly = counted - self._stopped
             self._stopped |= newly
             ended: tuple[str, ...] = ()
             if ends.by_writing:
@@ -168,11 +196,13 @@ class Hearing:
             entry = question if question is not None else stop
             kind = table.questions[question] if question is not None else " ".join(stop)
             asked = _Asked(line, now, entry, kind, ends.by_writing, quiet, self._stopped, newly,
-                           ended)
-            # A question of its words still out, unanswered and in its wait, takes no answer
-            # now, and neither does this one, though one of the two was not written after all.
+                           ended, pending=ends.ends - counted)
+            # A question of its kind (where the air writes, of its words) still out, unanswered
+            # and in its wait, takes no answer now, and neither does this one, though one of the
+            # two was not written after all.
             for other in self._asked:
-                if other.entry == entry and now - other.at <= table.wait_s:
+                if ((other.entry == entry if table.air_writes else other.kind == kind)
+                        and now - other.at <= table.wait_s):
                     other.alone = asked.alone = False
             self._asked.append(asked)
 
@@ -196,6 +226,8 @@ class Hearing:
 
     def _started(self, name: str) -> None:
         self._stopped -= {name}
+        for asked in self._asked:
+            asked.pending -= {name}
         if self.table is not None and name in self.table.from_air:
             self._run(name)
 
@@ -211,7 +243,8 @@ class Hearing:
         with ``printing`` when the board sent bytes within the quiet time before the question
         and ``stopped``, what the app's stops on this connection had ended by then and that
         was not seen to start since; and ``air``, what runs that prints what other devices send
-        and that the app had sent no stop for before the question, or that started after it.
+        and that the app's stops had not ended before the question (as the class says, by
+        the table's kind), or that started after it.
         :func:`doubt_of` reads them. The answer to a stop that ends by being written is never
         doubted: what it ends does not hang on it. A record with no table notes no question,
         so no line answers one."""
@@ -227,7 +260,7 @@ class Hearing:
             asked = self._asked.pop(at)
             if not asked.alone:
                 return None
-            stopped = asked.stopped & self._stopped
+            stopped = asked.stopped & self._stopped | asked.pending
             answer: dict = {}
             if not asked.quiet and not asked.by_writing:
                 answer["printing"] = True
@@ -242,6 +275,7 @@ class Hearing:
                 # The board's own answer to the app's stop: what it ends no longer runs.
                 ends = table.stops[asked.entry].ends
                 self._running = tuple(name for name in self._running if name not in ends)
+                self._stopped |= asked.pending
             return fields
 
     def prints_from_air(self) -> tuple[str, ...]:
