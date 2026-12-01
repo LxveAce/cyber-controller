@@ -328,3 +328,52 @@ def test_a_log_kept_in_memory_holds_no_record_it_cannot_read():
     trail.record("app_start")
 
     assert trail.unread() == 0
+
+
+# -- the warning says what happened ---------------------------------------------------------------
+
+def said(caplog) -> list[str]:
+    return [record.getMessage() for record in caplog.records
+            if record.name == "src.security.audit_trail"]
+
+
+@pytest.mark.parametrize("torn", [b'{"action":"flash","details":{"password":"hunter2"',
+                                  b'{"password": "hunter2"} and then\n'],
+                         ids=["no line end", "not JSON"])
+def test_a_torn_line_taken_off_is_said_by_its_file_and_its_bytes_and_not_its_text(
+        path, caplog, torn):
+    records(path)
+    append(path, torn)
+    caplog.clear()
+
+    with caplog.at_level("WARNING", logger="src.security.audit_trail"):
+        AuditTrail(path)
+
+    assert said(caplog) == [
+        f"A torn last line of audit-trail.jsonl was taken off: {len(torn)} bytes"]
+    assert "hunter2" not in caplog.text and str(path.parent) not in caplog.text
+
+
+def test_records_this_version_cannot_read_are_said_by_their_count_and_not_their_text(
+        path, caplog):
+    first, second, third = records(path).splitlines(keepends=True)
+    path.write_bytes(first + later(second, password="hunter2") + later(third))
+    trail = AuditTrail(path)
+    caplog.clear()
+
+    with caplog.at_level("WARNING", logger="src.security.audit_trail"):
+        trail.unread()
+
+    assert said(caplog) == ["The activity log holds 2 records that this version of the app "
+                            "cannot read. They are kept as they are."]
+    assert "hunter2" not in caplog.text
+
+
+def test_a_log_whose_records_this_version_reads_says_nothing_of_them(path, caplog):
+    trail = AuditTrail(path)
+    trail.record("flash")
+
+    with caplog.at_level("WARNING", logger="src.security.audit_trail"):
+        trail.unread()
+
+    assert said(caplog) == []

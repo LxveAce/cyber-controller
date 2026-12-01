@@ -515,7 +515,8 @@ class AuditTrail:
         data = path.read_bytes()
         body = data.rstrip() if ends else data
         mended = body[:body.rfind(b"\n") + 1]
-        log.warning("Dropping an unreadable last line of %s", path)
+        log.warning("A torn last line of %s was taken off: %d bytes", path.name,
+                    len(data) - len(mended))
         _atomic_write_bytes(path, mended)
         self._harden_perms(path)  # re-assert 0600 after rewriting the chain
 
@@ -900,6 +901,9 @@ class AuditTrail:
                                 continue
                 except OSError:
                     continue    # cleared or set aside by another process meanwhile
+            if found:
+                log.warning("The activity log holds %d records that this version of the app "
+                            "cannot read. They are kept as they are.", found)
             return found
 
     def tail(self, count: int = 10) -> list[AuditEntry]:
