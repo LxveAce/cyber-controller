@@ -58,7 +58,7 @@ NOT_LISTED = ("The board does not have {address} in its list of addresses. It tr
 OTHER_ADDRESS = ("The board started on {found}, not on {address}: its list changed in between. "
                  "The scan was stopped.")
 REPLACED = "Another scan was started on the board from outside this one, which ended it."
-STOPPED_OUTSIDE = "The scan was stopped on the board from outside this one."
+STOPPED_OUTSIDE = "A stopscan was sent to this board from outside this scan."
 SWEEP_END = ("The board does not say when a sweep is finished, so this app cannot tell whether "
              "every address was reached. This sweep was stopped after {seconds}.")
 ARP_END = ("The board does not say when a sweep is finished. This one was stopped after "

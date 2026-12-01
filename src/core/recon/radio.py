@@ -87,7 +87,11 @@ MODES = {
 STOPPED = ("scan_stopped", "", "")
 NOT_STARTED = ("The board did not start the scan. It starts none while another one is running. "
                "Stop that one (stopscan in the Console) and try again.")
-STOPPED_ELSEWHERE = "The scan was stopped on the board from outside this survey."
+# The stop line is one a name can write, so the words say what the app knows: a stopscan it
+# wrote went to the board, and the parser then read a stop line.
+STOPPED_ELSEWHERE = ("A stopscan was sent to this board from outside this survey, so the survey "
+                     "ended and sent no stop of its own. If the board is still scanning, send "
+                     "stopscan from the Console.")
 NOT_CONFIRMED = ("The board did not say that it stopped. Send stopscan from the Console if it "
                  "is still scanning.")
 # WiFiScan.cpp:1455-1469: the line end of a Bluetooth row is inside #ifdef HAS_SCREEN.
