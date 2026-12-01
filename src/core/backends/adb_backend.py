@@ -603,7 +603,6 @@ def install_rayhunter(on_line: Line, serial: Optional[str] = None,
     """
     # M-4: admin_ip flows into a "--admin-ip" argv element and a "http://{admin_ip}:8080" URL.
     # Validate it as a literal IP so a future caller can't smuggle a host / SSRF target through it.
-    import ipaddress
     try:
         ipaddress.ip_address(admin_ip)
     except ValueError:
@@ -1036,8 +1035,8 @@ def full_install(on_line: Line, serial: Optional[str] = None,
 # Orbic's admin over its RNDIS/Wi-Fi link, enables telnet, pushes the daemon + config + init scripts,
 # and reboots. There is no ADB and no root shell left behind afterward. CC DRIVES that official
 # installer (provisioned like qFlipper) rather than reimplementing the login/telnet/push handshake, so
-# it tracks upstream and never claims an install the real tool did not perform. The legacy ADB path
-# above (install_rayhunter) is kept for the USB+ADB case but is no longer the default.
+# it tracks upstream and never claims an install the real tool did not perform. The older install
+# over adb above (install_rayhunter) is kept, and nothing in the app starts it.
 #
 # Note (Orbic reachability): the installer talks to the admin at 192.168.1.1. If the host is also on
 # another 192.168.1.0/24 network, that address is contested and the installer reaches the wrong device
