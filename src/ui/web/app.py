@@ -3044,12 +3044,16 @@ def create_app(
     def _gate_body(port: str) -> dict | None:
         """What a board waiting at its Dead Man's Switch prompt has said, for the unlock panel.
         ``erase_asked`` is true while it asks for its password to confirm an erase. The app
-        sends it nothing then, the unlock included."""
+        sends it nothing then, the unlock included. ``sure`` is false when the gate showed
+        while the board ran something that prints what other devices send, and ``why`` then
+        says so in words, else is empty."""
         gate = device_manager.gate(port)
         if gate is None:
             return None
         return {"port": port, "prompt": gate.prompt, "notice": gate.notice,
-                "attempts_left": gate.attempts_left, "erase_asked": gate.erase_asked}
+                "attempts_left": gate.attempts_left, "erase_asked": gate.erase_asked,
+                "sure": gate.sure,
+                "why": str(PortGated(port, doubt=gate.doubt)) if gate.doubt else ""}
 
     def _gated(port: str) -> tuple[int, dict]:
         watch = device_manager.gate(port)

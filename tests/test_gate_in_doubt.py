@@ -291,3 +291,19 @@ def test_a_sure_gate_keeps_its_words(ws):  # noqa: F811
     assert (answer.status_code, answer.get_json()["error"]) == (409, REFUSED_AT_GATE)
     with pytest.raises(PortGated, match="^COM7 is waiting at its Dead Man's Switch prompt"):
         ws.dm.send_text("COM7", "stopscan", origin=Origin.PERSON)
+
+
+# -- what the routes give about a gate carries the doubt ---------------------------------------
+
+def test_the_body_of_a_gate_says_whether_the_app_is_sure_of_it_and_why_not(ws):  # noqa: F811
+    portal_then_prompt(ws)
+    sure = ws.lxveos("COM8")
+    ws.start()
+    sure.emit(PROMPT)
+
+    gates = ws.client.get("/api/safety-state").get_json()["gates"]
+    refused = ws.post("/api/command", {"port": "COM7", "command": "status"}).get_json()
+
+    assert [(g["port"], g["sure"], g["why"]) for g in gates] == [
+        ("COM7", False, REFUSED_IN_DOUBT), ("COM8", True, "")]
+    assert (refused["gate"]["sure"], refused["gate"]["why"]) == (False, REFUSED_IN_DOUBT)
