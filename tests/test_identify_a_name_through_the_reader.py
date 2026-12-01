@@ -123,8 +123,10 @@ def answer(name: bytes, place: str) -> "tuple[bytes, bytes]":
 
 def named_after(claimant: str, place: str) -> "tuple[str, str]":
     """The firmware Identify names and why it is not sure, for a name *claimant* claims."""
-    if not claimant or claimant == "marauder" or driver_type_for(claimant) != "text-cli":
+    if not claimant or claimant == "marauder":
         return "marauder", ""
+    if driver_type_for(claimant) != "text-cli":
+        return "marauder", "no-cli"
     return (claimant if place == "in all three" else "marauder"), "two"
 
 
@@ -157,9 +159,10 @@ def test_a_name_cut_out_whole_by_its_line_ends(monkeypatch, claim, in_row, whole
 
 
 def test_marauder_s_answer_after_a_line_just_before_help_still_names_it(monkeypatch):
+    # The row printed just before status falls inside the answer, and is said.
     result, device, _ = identify(monkeypatch, *answer(b"HomeNet", "middle"),
                                  before_each=HEAD + b"[DIV]" + TAIL)
-    assert (result.identified, result.firmware, result.not_sure) == (True, "marauder", "")
+    assert (result.identified, result.firmware, result.not_sure) == (True, "marauder", "no-cli")
     assert device.firmware == "marauder"
 
 
