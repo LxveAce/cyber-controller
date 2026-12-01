@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 
+from src.core import broadcast
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
+from src.models.device import BoardType
 from src.protocols import flipper
 from tests.ports import PERSON
-from tests.test_broadcast import _Bus, bench, plugged  # noqa: F401
+from tests.test_broadcast import _Bus, bench, plugged, released  # noqa: F401
+from tests.test_target_action_run import Board
 from tests.test_web_broadcast_intents import (  # noqa: F401
     intents,
     marauder_and_flipper,
@@ -141,3 +145,95 @@ def test_a_flipper_sent_its_stop_is_said_to_have_been_sent_it_and_no_more(ws):
         {"port": "COM8", "firmware": "flipper", "lines": [SHOWN], "status": "sent",
          "written": 1, "of": 1, "detail": sent_words("COM8")}]
     assert not any(says_it_stopped(result) for result in answer.get_json()["results"])
+
+
+# -- every way to STOP ALL --------------------------------------------------------------------
+
+class FlipperBoard(Board):
+    """A Flipper's port: what reached it, and its DTR line as the app last set it."""
+
+    dtr = False
+
+    def set_dtr(self, value: bool) -> None:
+        self.dtr = value
+
+
+def a_flipper(bench, port="COM4", *, marked=True) -> FlipperBoard:
+    """A Flipper on *port*, connected and identified. *marked*: a person said it is a Flipper
+    Zero, so its DTR line is high."""
+    board = bench.plug(port, "flipper", board=FlipperBoard(port))
+    if marked:
+        bench.dm.set_firmware(port, "flipper", forced=True)
+        assert board.dtr is True
+    return board
+
+
+def test_a_flipper_s_own_stop_all_is_the_same_presses_and_words(bench):
+    board = a_flipper(bench)
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    plan = eng.plan_for_port("COM4", BroadcastVerb.STOP_ALL)
+    results = eng.dispatch(plan, origin=PERSON)
+
+    assert [(c.port, c.lines, c.danger) for c in plan.concrete] == [
+        ("COM4", ("\x03\x03\x03",), "")]
+    assert [(r.status, r.detail, r.written, r.of) for r in results] == [
+        ("sent", sent_words("COM4"), 1, 1)]
+    assert board.wire == [PRESSES]
+
+
+def test_stop_all_named_for_a_flipper_alone_goes_to_it_alone(ws):
+    marauder, flipper_board = marauder_and_flipper(ws)
+    marked_a_flipper(ws)
+
+    answer = send(ws, "stop_all", ports=["COM8"])
+
+    assert [(result["port"], result["status"], result["detail"])
+            for result in answer.get_json()["results"]] == [
+        ("COM8", "sent", sent_words("COM8"))]
+    assert (marauder.wire, flipper_board.wire) == ([], [PRESSES])
+
+
+def test_a_flipper_whose_firmware_is_not_known_is_still_left_out(bench):
+    board = bench.plug("COM4", "", board=FlipperBoard("COM4"))
+    bench.dm.get_device("COM4").board_type = BoardType.FLIPPER_ZERO
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    plan = eng.plan(BroadcastVerb.STOP_ALL)
+    results = eng.dispatch(plan, origin=PERSON)
+
+    assert (plan.concrete, plan.skipped, results) == (
+        [], [("COM4", "(unknown)", "firmware unknown")], [])
+    assert board.wire == []
+
+
+def test_stop_all_waits_for_a_run_that_holds_a_flipper_and_presses_after_it(
+        bench, monkeypatch, released):
+    board = a_flipper(bench)
+    # The limit is handed in, and it is never reached here: the stop waits for the run.
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 3600.0)
+    eng = BroadcastEngine(bench.dm, _Bus())
+    stops: list = []
+
+    def stop_all() -> None:
+        try:
+            stops.append(eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON))
+        finally:
+            released.waiting.set()
+
+    stopping = threading.Thread(target=stop_all)
+
+    def stop_pressed_while_the_scan_holds_the_port() -> None:
+        stopping.start()
+        released.waiting.wait()
+
+    board.on_write = stop_pressed_while_the_scan_holds_the_port
+
+    scan = eng.dispatch(eng.plan(BroadcastVerb.SUBGHZ_SCAN), origin=PERSON)
+    stopping.join()
+
+    assert [(r.status, r.written) for r in scan] == [("sent", 1)]
+    assert released.asked[-1] == 3600.0
+    assert [(r.port, r.status, r.detail) for r in stops[0]] == [
+        ("COM4", "sent", sent_words("COM4"))]
+    assert board.wire == ["subghz rx", PRESSES]
