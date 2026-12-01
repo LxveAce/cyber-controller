@@ -2596,9 +2596,7 @@ def create_app(
                         "problem": listed.problem, "asked": listed.asked,
                         "not_asked": listed.not_asked, "wait_until": listed.wait_until})
 
-    # Live GPS position — one tracker fed by every connection's serial stream with its port (see
-    # /api/connect), read by /api/gps so the Flock map can follow the operator's own location instead
-    # of a typed bbox.
+    # One tracker combines serial updates by port so the map can follow live GPS.
     from src.core.gps_tracker import GpsTracker
 
     _gps_tracker = GpsTracker(_prints_from_air)
