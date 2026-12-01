@@ -188,7 +188,8 @@ def test_a_text_answer_naming_meshtastic_names_a_board_not_known_as_before():
         True, "meshtastic", "no-cli", STREAM_BANNER)
     assert (device.firmware, device.driver_type, device.health) == (
         "meshtastic", "stream", "no-cli")
-    assert board.written == ["help", "status"]
+    # What was written is counted: a result with nothing written proves nothing.
+    assert board.written == ["help", "status"] and result.sent == 2
 
 
 def test_a_text_answer_naming_meshtastic_leaves_a_board_known_as_marauder_a_text_board():
