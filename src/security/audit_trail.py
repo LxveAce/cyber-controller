@@ -166,6 +166,20 @@ class Unread:
     checked: bool
 
 
+def _json(line: bytes) -> Any:
+    """What the JSON on a line of the log holds.
+
+    Raises:
+        ValueError: the line is not JSON, or is nested deeper than the parser goes, which it
+            says with RecursionError. Bytes that are not text say UnicodeDecodeError, which is a
+            ValueError.
+    """
+    try:
+        return json.loads(line)
+    except RecursionError:
+        raise ValueError("a line nested too deep") from None
+
+
 def _read(line: bytes) -> AuditEntry | Unread:
     """The record on this line, or what the records around it need of a record this version
     cannot read.
@@ -175,7 +189,7 @@ def _read(line: bytes) -> AuditEntry | Unread:
             both hashes as text. It is kept, the chain is broken at it, and the record after it
             begins the chain anew (:meth:`AuditTrail._head`).
     """
-    row = json.loads(line)
+    row = _json(line)
     try:
         return AuditEntry(**row)
     except TypeError:
@@ -197,7 +211,7 @@ def _holds_a_whole(line: bytes) -> bool:
     at = 0
     while at != -1:
         try:
-            json.loads(line[at:])
+            _json(line[at:])
             return True
         except ValueError:
             at = line.find(b"{", at + 1)

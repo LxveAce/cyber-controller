@@ -763,3 +763,52 @@ def test_without_the_lock_a_record_that_lost_only_its_line_end_is_kept_and_conti
 
     assert path.read_bytes().startswith(whole)
     assert AuditTrail(path).verify_integrity() == (True, -1)
+
+
+# -- a line nested deeper than the reader goes ---------------------------------------------------
+
+#: JSON nested deeper than the parser goes: it raises RecursionError for it, not ValueError.
+DEEP = b"[" * 100_000 + b"]" * 100_000 + b"\n"
+
+
+def test_a_line_nested_too_deep_in_the_middle_is_kept_and_breaks_the_chain(path):
+    first, second, third = records(path).splitlines(keepends=True)
+    whole = first + DEEP + second + third
+    path.write_bytes(whole)
+
+    trail = AuditTrail(path)
+    trail.record("app_start")
+
+    assert trail.path == path, "the log went on in memory only"
+    assert path.read_bytes().startswith(whole) and path.read_bytes().count(b"\n") == 5
+    assert trail.verify_integrity() == (False, 1)
+    assert [entry.action for entry in trail.entries] == ["flash"] * 3 + ["app_start"]
+    assert [entry.action for entry in trail.tail(2)] == ["flash", "app_start"]
+    assert (trail.unread(), trail.unchecked()) == (0, 0)
+    assert trail.described_files()[0]["to"] == trail.entries[-1].timestamp
+
+
+def test_after_a_line_nested_too_deep_the_next_record_is_written_and_begins_anew(path):
+    whole = records(path)
+    trail = AuditTrail(path)
+    append(path, DEEP)      # once the log is open: nothing mends it
+
+    trail.record("app_start")
+
+    data = path.read_bytes()
+    assert data.startswith(whole + DEEP)
+    assert data.count(b"\n") == 5, "the record was neither written nor counted"
+    written = json.loads(data.splitlines()[-1])
+    assert (written["action"], written["prev_hash"]) == ("app_start", GENESIS)
+    assert trail.not_written() is None
+
+
+@pytest.mark.parametrize("ends", [b"\n", b""], ids=["with a line end", "without one"])
+def test_a_last_line_nested_too_deep_goes_at_a_start_as_one_that_is_not_json(path, ends):
+    whole = records(path)
+    append(path, DEEP.rstrip(b"\n") + ends)
+
+    trail = AuditTrail(path)
+
+    assert trail.path == path, "the log went on in memory only"
+    assert path.read_bytes() == whole
