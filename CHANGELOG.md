@@ -353,6 +353,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A clear of the BLE history asked for while a page of it is read waits until the page is answered, so the page's rows, cursor and status are of one run, and the next read is told the cursor is of an earlier run. A page used to carry the old run's rows with the new run's status, and could skip the first reports after the clear.
 - The answers that set the Nmap program's path in Recon and the RuView server's address say as `problem` when the settings file could not be opened and the change holds only until the app closes, as the settings routes do.
 - A crack whose capture was deleted as it started says "That capture was deleted just now, so no crack was started. Choose another capture." It used to ask you to select a captured handshake first.
+- On Linux and macOS, the box that says why Cyber Controller did not start, the box that asks whether a wiped copy starts fresh, the unlock prompt and the interface chooser show a name a board or a network sent exactly as written. A name holding HTML could make them draw something else, and a link in a box opened when you clicked it.
 
 ## [2.0.1] — 2026-09-04
 
