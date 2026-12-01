@@ -29,7 +29,7 @@ from src.models.device import BoardType, Device, Protocol
 from src.protocols import flipper
 from src.protocols.flipper import answers, new_word
 from tests.test_device_manager_dtr import WatchedLock
-from tests.test_port_identity import Board
+from tests.test_port_identity import FROM_RADIO, Board
 from tests.test_serial_dtr import RecordingSerial
 
 SILENT = ("This port has a Flipper Zero's USB identity, but its command line did not answer. It "
@@ -1191,6 +1191,22 @@ def test_a_firmware_identify_names_is_told_when_nothing_else_about_the_board_cha
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
 
     assert result.identified and told == ["marauder"]
+
+
+def test_a_stream_firmwares_frame_raises_no_line_and_is_no_flippers_answer(monkeypatch):
+    # A Meshtastic node behind a Flipper's USB-UART bridge, its firmware set by the app and not
+    # by a person. It answers the frame, which is no Flipper's answer.
+    dm, port = plug_noted(monkeypatch)
+    port._frame = FROM_RADIO
+    dm.set_firmware("COM7", "meshtastic")
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert result.identified and result.firmware == "meshtastic"
+    assert len(port.frames) == 1 and port.wire == []
+    assert ("dtr", True) not in port.events
+    dm.set_firmware("COM7", "flipper")
+    assert port.dtr is False
 
 
 def test_a_firmware_set_on_a_flippers_usb_identity_is_asked_as_that_firmware(

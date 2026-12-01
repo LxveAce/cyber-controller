@@ -1016,9 +1016,11 @@ class DeviceManager:
         its own, so a refusal that answers ``help`` stops ``status``.
 
         A port that is a Flipper Zero's by its USB identity, with no firmware a person chose, is
-        asked as a Flipper, also when a probe named it one on an earlier connection. Its command
-        line starts only once DTR is high and takes a line only on CR, but its USB-UART bridge
-        has the same identity and hands DTR on to a pin. So DTR goes high with the probe's one
+        asked as a Flipper, also when a probe named it one on an earlier connection, unless its
+        firmware has no text command line: a stream device's frame goes with the line as it
+        stands, and its answer says nothing of a Flipper. A Flipper's command line starts only
+        once DTR is high and takes a line only on CR, but its USB-UART bridge has the same
+        identity and hands DTR on to a pin. So DTR goes high with the probe's one
         line: a fresh random word that is no command, sent with CR. The probe waits *timeout*
         for the command line's own sentence for a line that is no command, whole, with that
         word in it. That alone makes the port a Flipper's, and the line stays high on this
@@ -1038,6 +1040,10 @@ class DeviceManager:
         """
         if not isinstance(origin, Origin):
             raise TypeError("origin must be a device_manager.Origin: who decided to send this")
+        from src.core.handshake import NOT_WRITTEN, probe_commands_for, probe_device
+        from src.protocols import line_ending_for
+        from src.protocols.flipper import answers, new_word
+
         self.listen(port, settle=settle)
         with self._lock:
             dev = self._devices.get(port)
@@ -1058,14 +1064,12 @@ class DeviceManager:
             self._probe_tokens[port] = token
             flipper_identity = dev.board_type is BoardType.FLIPPER_ZERO
             # Only on a serial port this manager opened: a link that rides another port has no
-            # DTR line of its own.
+            # DTR line of its own. And only where the probe writes a text line: that one line is
+            # then the word, and nothing else the probe writes raises the line.
             own = wire if wire is not None and wire.conn is conn else None
-            ask_flipper = own is not None and (
+            ask_flipper = own is not None and bool(probe_commands_for(dev)) and (
                 (flipper_identity and not dev.firmware_forced)
                 or (dev.firmware == "flipper" and dev.firmware_forced))
-        from src.core.handshake import NOT_WRITTEN, probe_device
-        from src.protocols import line_ending_for
-        from src.protocols.flipper import answers, new_word
 
         expect = None
         if ask_flipper:
