@@ -417,6 +417,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Connect no longer asks a Flipper Zero that has answered Identify on that connection. With "Identify boards as soon as they connect" turned off, a second Connect, such as one in another panel on a port the first one holds, asked it again, and a Flipper busy with a command did not answer and lost its DTR line and the command. With the setting off, Connect now writes nothing to any board, and with it on it does not ask a Flipper that has answered.
 - An identify that a newer identify of the same port overtook writes nothing to the board, and says that another identify took its place. Pressed twice, Identify could put the Flipper question into the board twice, and a Dead Man's Switch gate behind a Flipper's USB-UART bridge took each for a wrong password.
 - A firmware you set for a board moves the port's DTR line and line end also while a macro or a broadcast holds the port. It used to wait until the run let the port go, and the run's lines went out with the line a Flipper question had raised.
+- STOP ALL now reaches a connected Flipper Zero. It presses Ctrl+C, which ends a command running at the Flipper's command line, and it says that the app cannot tell whether the Flipper stopped.
+- A line typed to a Flipper Zero whose DTR line is low, an intent sent to it and its STOP ALL still go, and now say that the Flipper will not have heard them and that Identify, or marking the board as a Flipper Zero, opens its command line.
+- The end of a wardrive no longer sends a Flipper Zero `stopscan`, a command it does not know.
+- An Identify waiting behind a running action is no longer cancelled by the probe on connect when that probe is refused, because its setting is off or the Flipper already answered on that connection.
 
 ## [2.0.1] — 2026-09-04
 
