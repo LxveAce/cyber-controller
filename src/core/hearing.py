@@ -20,18 +20,32 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class Stop:
+    """A line the app sends to end something the board runs."""
+
+    #: What it ends, by name.
+    ends: frozenset[str]
+    #: Whether the firmware ends them for every such line it reads, so that writing it is
+    #: enough. Otherwise they end when the board's answer to it is taken.
+    by_writing: bool
+
+
+@dataclass(frozen=True)
 class Hears:
     """What a firmware is asked, and what it runs that prints what other devices send, by its
-    own source. Values only. A question and a stop are known by their first words."""
+    own source. Values only. A question, a stop and a start are known by their first words."""
 
     #: Each question, and the kind of line that answers it.
     questions: Mapping[tuple[str, ...], str]
-    #: Each stop, and what it ends, by name. A stop is a question too: the line that says it
-    #: stopped answers it, and its kind is its words, joined by a space. What it ends ends when
-    #: the board's answer to it is taken.
-    stops: Mapping[tuple[str, ...], frozenset[str]]
+    #: Each stop. A stop is a question too: the line that says it stopped answers it, and its
+    #: kind is its words, joined by a space.
+    stops: Mapping[tuple[str, ...], Stop]
     #: What prints what other devices send, at any time while it runs, by name.
     from_air: frozenset[str]
+    #: Each command that starts such a thing once it is written, and the thing's name.
+    starts: Mapping[tuple[str, ...], str]
+    #: What is taken to run when a connection opens, before the app saw anything: a name, or "".
+    at_connect: str
     #: How long the board must have sent nothing before a question, for its answer to count.
     quiet_s: float
     #: How long after a question a line can still answer it.
@@ -44,7 +58,8 @@ class Hears:
     @property
     def stop_lines(self) -> dict[str, str]:
         """The line that stops each thing a stop ends, by the thing's name."""
-        return {name: " ".join(words) for words, ends in self.stops.items() for name in ends}
+        return {name: " ".join(words) for words, stop in self.stops.items()
+                for name in stop.ends}
 
 
 def _first(table: Mapping[tuple[str, ...], object], words: tuple[str, ...]):
@@ -61,6 +76,8 @@ class _Asked:
     #: The question's words in the table, and the kind of line that answers it.
     entry: tuple[str, ...]
     kind: str
+    #: A stop whose writing ended what it ends: its answer is never doubted.
+    by_writing: bool
     #: The board had sent nothing for the quiet time before it, or it came in a run of
     #: questions that began so.
     quiet: bool
@@ -68,6 +85,8 @@ class _Asked:
     stopped: frozenset[str]
     #: What this line itself added to them.
     newly: frozenset[str]
+    #: What its writing ended of what ran.
+    ended: tuple[str, ...]
 
 
 class Hearing:
@@ -96,7 +115,7 @@ class Hearing:
     def seed(self, running: Iterable[str], stamp: Callable[[], float | None]) -> None:
         """Begin the record of a connection: *running*, what the app knew to run on the board
         before, and *stamp*, which gives when the connection last brought bytes (None before
-        any came)."""
+        any came). The table's ``at_connect`` is taken to run too."""
         with self._lock:
             self._stamp = stamp
             if self.table is None:
@@ -104,6 +123,8 @@ class Hearing:
             for name in running:
                 if name in self.table.from_air:
                     self._run(name)
+            if self.table.at_connect:
+                self._run(self.table.at_connect)
 
     def _run(self, name: str) -> None:
         if name not in self._running:
@@ -126,15 +147,25 @@ class Hearing:
             if question is None and stop is None:
                 # Anything else can print what other devices chose.
                 self._run_until = None
+                started = _first(table.starts, words)
+                if started is not None:
+                    # Taken back or not: a start the app may have written counts.
+                    self._started(table.starts[started])
                 return
             quiet = (now - self._heard() >= table.quiet_s
                      or (self._run_until is not None and now <= self._run_until))
             self._run_until = now + table.wait_s if quiet else None
-            newly = (table.stops[stop] if stop is not None else frozenset()) - self._stopped
+            ends = table.stops[stop] if stop is not None else Stop(frozenset(), False)
+            newly = ends.ends - self._stopped
             self._stopped |= newly
+            ended: tuple[str, ...] = ()
+            if ends.by_writing:
+                ended = tuple(name for name in self._running if name in ends.ends)
+                self._running = tuple(name for name in self._running if name not in ended)
             entry = question if question is not None else stop
             kind = table.questions[question] if question is not None else " ".join(stop)
-            self._asked.append(_Asked(line, now, entry, kind, quiet, self._stopped, newly))
+            self._asked.append(_Asked(line, now, entry, kind, ends.by_writing, quiet,
+                                      self._stopped, newly, ended))
 
     def forget(self, line: str) -> None:
         """Take back the newest note of *line*: it was not written after all."""
@@ -142,16 +173,22 @@ class Hearing:
             self._run_until = None
             for at in range(len(self._asked) - 1, -1, -1):
                 if self._asked[at].line == line:
-                    self._stopped -= self._asked.pop(at).newly
+                    asked = self._asked.pop(at)
+                    self._stopped -= asked.newly
+                    for name in asked.ended:
+                        self._run(name)
                     return
 
     def started(self, name: str) -> None:
         """The board said it started *name*. That is taken from any line: it makes the app
         more careful."""
         with self._lock:
-            self._stopped -= {name}
-            if self.table is not None and name in self.table.from_air:
-                self._run(name)
+            self._started(name)
+
+    def _started(self, name: str) -> None:
+        self._stopped -= {name}
+        if self.table is not None and name in self.table.from_air:
+            self._run(name)
 
     def heard(self, now: float) -> None:
         """A line of the board's was read at *now*."""
@@ -166,7 +203,8 @@ class Hearing:
         and ``stopped``, what the app's stops on this connection had ended by then and that
         was not seen to start since; and ``air``, what runs that prints what other devices send
         and that the app had sent no stop for before the question, or that started after it.
-        :func:`doubt_of` reads them."""
+        :func:`doubt_of` reads them. The answer to a stop that ends by being written is never
+        doubted: what it ends does not hang on it."""
         table = self.table
         if table is None:
             return None
@@ -181,17 +219,18 @@ class Hearing:
             asked = self._asked.pop(at)
             stopped = asked.stopped & self._stopped
             answer: dict = {}
-            if not asked.quiet:
+            if not asked.quiet and not asked.by_writing:
                 answer["printing"] = True
             if stopped:
                 answer["stopped"] = sorted(stopped)
             fields = {"answer": answer}
-            air = tuple(name for name in self._running if name not in stopped)
+            air = () if asked.by_writing else tuple(
+                name for name in self._running if name not in stopped)
             if air:
                 fields["air"] = list(air)
-            elif asked.quiet and asked.entry in table.stops:
+            elif "printing" not in answer and asked.entry in table.stops:
                 # The board's own answer to the app's stop: what it ends no longer runs.
-                ends = table.stops[asked.entry]
+                ends = table.stops[asked.entry].ends
                 self._running = tuple(name for name in self._running if name not in ends)
             return fields
 
