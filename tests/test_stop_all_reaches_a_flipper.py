@@ -22,8 +22,8 @@ from src.core.wardrive_multi import MultiWardriveController
 from src.models.device import BoardType, Device
 from src.protocols import flipper
 from tests.ports import PERSON, identified
-from tests.test_broadcast import _Bus, bench, plugged, released  # noqa: F401
 from tests.support.sim_gate import PROMPT
+from tests.test_broadcast import _Bus, bench, plugged, released  # noqa: F401
 from tests.test_ctrl_c_press import real_connection
 from tests.test_identify_flipper import Noting, plug_noting
 from tests.test_target_action_run import Board
@@ -45,7 +45,8 @@ def test_a_flipper_s_stop_is_three_presses_of_ctrl_c_and_nothing_else():
     assert flipper.BROADCAST_CAPABILITIES[BroadcastVerb.STOP_ALL] == ((), "\x03\x03\x03")
 
 
-def test_stop_all_writes_three_presses_to_a_flipper_in_one_write_and_asks_nothing(bench):
+def test_stop_all_writes_three_presses_to_a_flipper_in_one_write_and_asks_nothing(
+        bench):  # noqa: F811
     boards = plugged(bench, ("COM3", "marauder"), ("COM4", "flipper"))
     eng = BroadcastEngine(bench.dm, _Bus())
 
@@ -60,7 +61,7 @@ def test_stop_all_writes_three_presses_to_a_flipper_in_one_write_and_asks_nothin
     assert (boards["COM3"].wire, boards["COM4"].wire) == (["stopscan"], [PRESSES])
 
 
-def test_stop_all_from_the_workspace_reaches_a_marauder_and_a_flipper(ws):
+def test_stop_all_from_the_workspace_reaches_a_marauder_and_a_flipper(ws):  # noqa: F811
     marauder, flipper_board = marauder_and_flipper(ws)
 
     answer = send(ws, "stop_all")
@@ -77,7 +78,7 @@ def test_stop_all_from_the_workspace_reaches_a_marauder_and_a_flipper(ws):
 SHOWN = "Ctrl+C Ctrl+C Ctrl+C"
 
 
-def test_the_list_of_intents_shows_the_key_and_signs_the_presses_themselves(ws):
+def test_the_list_of_intents_shows_the_key_and_signs_the_presses_themselves(ws):  # noqa: F811
     marauder_and_flipper(ws)
 
     stop = intents(ws)["stop_all"]
@@ -91,7 +92,7 @@ def test_the_list_of_intents_shows_the_key_and_signs_the_presses_themselves(ws):
     assert "\x03" not in json.dumps(stop["plan"], ensure_ascii=False)
 
 
-def test_what_a_person_is_asked_about_shows_the_key(bench):
+def test_what_a_person_is_asked_about_shows_the_key(bench):  # noqa: F811
     plugged(bench, ("COM3", "marauder"), ("COM4", "flipper"))
 
     plan = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.STOP_ALL)
@@ -99,7 +100,7 @@ def test_what_a_person_is_asked_about_shows_the_key(bench):
     assert plan.to_send == f"STOP ALL\nCOM3 (marauder): stopscan\nCOM4 (flipper): {SHOWN}"
 
 
-def test_the_answer_the_record_and_the_event_show_the_key_and_no_byte_of_it(ws):
+def test_the_answer_the_record_and_the_event_show_the_key_and_no_byte_of_it(ws):  # noqa: F811
     marauder_and_flipper(ws)
     events = []
     ws.bus.subscribe("action.executed", lambda topic, payload: events.append(payload))
@@ -135,13 +136,13 @@ def says_it_stopped(result: dict) -> bool:
     return result["status"] == "stopped" or "stopped" in words.lower()
 
 
-def marked_a_flipper(ws, port="COM8"):
+def marked_a_flipper(ws, port="COM8"):  # noqa: F811
     """The person said the board on *port* is a Flipper Zero, so its DTR line is high."""
     ws.dm.set_firmware(port, "flipper", forced=True)
     assert ws.conns[port].dtr is True
 
 
-def test_a_flipper_sent_its_stop_is_said_to_have_been_sent_it_and_no_more(ws):
+def test_a_flipper_sent_its_stop_is_said_to_have_been_sent_it_and_no_more(ws):  # noqa: F811
     marauder_and_flipper(ws)
     marked_a_flipper(ws)
 
@@ -167,7 +168,7 @@ class FlipperBoard(Board):
         self.dtr = value
 
 
-def a_flipper(bench, port="COM4", *, marked=True) -> FlipperBoard:
+def a_flipper(bench, port="COM4", *, marked=True) -> FlipperBoard:  # noqa: F811
     """A Flipper on *port*, connected and identified. *marked*: a person said it is a Flipper
     Zero, so its DTR line is high."""
     board = bench.plug(port, "flipper", board=FlipperBoard(port))
@@ -177,7 +178,7 @@ def a_flipper(bench, port="COM4", *, marked=True) -> FlipperBoard:
     return board
 
 
-def test_a_flipper_s_own_stop_all_is_the_same_presses_and_words(bench):
+def test_a_flipper_s_own_stop_all_is_the_same_presses_and_words(bench):  # noqa: F811
     board = a_flipper(bench)
     eng = BroadcastEngine(bench.dm, _Bus())
 
@@ -191,7 +192,7 @@ def test_a_flipper_s_own_stop_all_is_the_same_presses_and_words(bench):
     assert board.wire == [PRESSES]
 
 
-def test_stop_all_named_for_a_flipper_alone_goes_to_it_alone(ws):
+def test_stop_all_named_for_a_flipper_alone_goes_to_it_alone(ws):  # noqa: F811
     marauder, flipper_board = marauder_and_flipper(ws)
     marked_a_flipper(ws)
 
@@ -203,7 +204,7 @@ def test_stop_all_named_for_a_flipper_alone_goes_to_it_alone(ws):
     assert (marauder.wire, flipper_board.wire) == ([], [PRESSES])
 
 
-def test_a_flipper_whose_firmware_is_not_known_is_still_left_out(bench):
+def test_a_flipper_whose_firmware_is_not_known_is_still_left_out(bench):  # noqa: F811
     board = bench.plug("COM4", "", board=FlipperBoard("COM4"))
     bench.dm.get_device("COM4").board_type = BoardType.FLIPPER_ZERO
     eng = BroadcastEngine(bench.dm, _Bus())
@@ -217,7 +218,7 @@ def test_a_flipper_whose_firmware_is_not_known_is_still_left_out(bench):
 
 
 def test_stop_all_waits_for_a_run_that_holds_a_flipper_and_presses_after_it(
-        bench, monkeypatch, released):
+        bench, monkeypatch, released):  # noqa: F811
     board = a_flipper(bench)
     # The limit is handed in, and it is never reached here: the stop waits for the run.
     monkeypatch.setattr(broadcast, "WAIT_SECONDS", 3600.0)
@@ -266,7 +267,8 @@ class LineWatched(FlipperBoard):
         self.wire.append(("dtr", value))
 
 
-def test_a_flipper_whose_line_is_low_is_pressed_and_told_it_will_not_have_heard(bench):
+def test_a_flipper_whose_line_is_low_is_pressed_and_told_it_will_not_have_heard(
+        bench):  # noqa: F811
     # A Flipper that fell silent is unknown again with its line low. A person's STOP ALL is
     # admitted to an unknown port, as a person's line is, and goes with the line as it is.
     board = bench.plug("COM4", "flipper", board=LineWatched("COM4"), known=False)
@@ -280,7 +282,7 @@ def test_a_flipper_whose_line_is_low_is_pressed_and_told_it_will_not_have_heard(
     assert board.dtr is False
 
 
-def test_a_flipper_whose_line_is_high_is_pressed_and_its_line_is_left_high(bench):
+def test_a_flipper_whose_line_is_high_is_pressed_and_its_line_is_left_high(bench):  # noqa: F811
     board = bench.plug("COM4", "flipper", board=LineWatched("COM4"))
     bench.dm.set_firmware("COM4", "flipper", forced=True)
     eng = BroadcastEngine(bench.dm, _Bus())
@@ -291,7 +293,7 @@ def test_a_flipper_whose_line_is_high_is_pressed_and_its_line_is_left_high(bench
     assert board.wire == [("dtr", True), PRESSES]
 
 
-def test_a_flipper_whose_write_is_refused_is_written_nothing_and_told_why(bench):
+def test_a_flipper_whose_write_is_refused_is_written_nothing_and_told_why(bench):  # noqa: F811
     board = a_flipper(bench)
     eng = BroadcastEngine(bench.dm, _Bus())
     plan = eng.plan(BroadcastVerb.STOP_ALL)
@@ -305,7 +307,7 @@ def test_a_flipper_whose_write_is_refused_is_written_nothing_and_told_why(bench)
     assert board.wire == []
 
 
-def test_a_line_that_falls_as_the_presses_go_is_not_said_to_be_low(bench):
+def test_a_line_that_falls_as_the_presses_go_is_not_said_to_be_low(bench):  # noqa: F811
     # Low only when it was low before the write and after it: the words never say "will not
     # have heard" of presses that may have gone while it was high.
     board = a_flipper(bench)
@@ -318,7 +320,7 @@ def test_a_line_that_falls_as_the_presses_go_is_not_said_to_be_low(bench):
     assert [(r.status, r.detail) for r in results] == [("sent", sent_words("COM4"))]
 
 
-def test_a_line_that_rises_as_the_presses_go_is_not_said_to_be_low(bench):
+def test_a_line_that_rises_as_the_presses_go_is_not_said_to_be_low(bench):  # noqa: F811
     board = bench.plug("COM4", "flipper", board=FlipperBoard("COM4"), known=False)
     board.on_write = lambda: bench.dm.set_firmware("COM4", "flipper", forced=True)
     eng = BroadcastEngine(bench.dm, _Bus())
@@ -329,7 +331,7 @@ def test_a_line_that_rises_as_the_presses_go_is_not_said_to_be_low(bench):
     assert [(r.status, r.detail) for r in results] == [("sent", sent_words("COM4"))]
 
 
-def test_any_intent_to_a_flipper_whose_line_is_low_says_it_will_not_have_heard(bench):
+def test_any_intent_to_a_flipper_whose_line_is_low_says_it_will_not_have_heard(bench):  # noqa: F811
     low = bench.plug("COM4", "flipper", board=FlipperBoard("COM4"), known=False)
     high = a_flipper(bench, "COM5")
     marauder = bench.plug("COM6", "marauder")
@@ -342,7 +344,7 @@ def test_any_intent_to_a_flipper_whose_line_is_low_says_it_will_not_have_heard(b
     assert (low.wire, high.wire, marauder.wire) == (["subghz rx"], ["subghz rx"], [])
 
 
-def test_a_run_any_line_of_which_went_unheard_says_so(bench, monkeypatch):
+def test_a_run_any_line_of_which_went_unheard_says_so(bench, monkeypatch):  # noqa: F811
     # The first line goes with the line low. The person marks the board a Flipper while the run
     # waits for an answer to it, so the presses go with the line high. The wait is noted, and no
     # time passes.
@@ -359,7 +361,7 @@ def test_a_run_any_line_of_which_went_unheard_says_so(bench, monkeypatch):
     assert board.wire == ["subghz rx", PRESSES] and board.dtr is True
 
 
-def test_a_marauder_is_never_said_not_to_have_heard_whatever_its_line(bench):
+def test_a_marauder_is_never_said_not_to_have_heard_whatever_its_line(bench):  # noqa: F811
     board = bench.plug("COM6", "marauder", known=False)
 
     run = send_held(bench.dm, "COM6", bench.dm.bind("COM6"), ("stopscan",), PERSON)
@@ -367,7 +369,7 @@ def test_a_marauder_is_never_said_not_to_have_heard_whatever_its_line(bench):
     assert (run, board.dtr) == (("sent", 1, ""), False)
 
 
-def test_no_case_of_a_flipper_s_stop_says_it_stopped(ws):
+def test_no_case_of_a_flipper_s_stop_says_it_stopped(ws):  # noqa: F811
     marauder_and_flipper(ws)
 
     low = send(ws, "stop_all").get_json()["results"]
