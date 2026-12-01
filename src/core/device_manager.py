@@ -1054,8 +1054,8 @@ class DeviceManager:
         returns, also when the port answered an earlier question: the same silence is what an
         ESP32 behind the bridge looks like. The port is then unknown again, and the result's
         ``note`` is :data:`FLIPPER_SILENT`, or :data:`FLIPPER_SILENT_AFTER_AN_ANSWER` where the
-        line was high as the question went out and is low at its end. The word goes to the board and into no log,
-        record or error.
+        line was high as the question went out and is low at its end. The word goes to the
+        board and into no log, record or error.
         RTS is never raised. A port a person marked a Flipper is asked the same word, its line
         high on their word, since no line a board prints by itself names a Flipper. A probe holds
         the line from the write that raises it to its end. The end of an older probe leaves the
