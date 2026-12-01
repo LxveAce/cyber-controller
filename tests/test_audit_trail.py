@@ -37,6 +37,16 @@ def actions(trail) -> list[str]:
     return [entry.action for entry in trail.entries]
 
 
+def until(done, step) -> None:
+    """Take *step* until *done* holds, and fail when it never does: a log that cannot set its
+    files aside must not keep a test waiting for good."""
+    for number in range(300):
+        if done():
+            return
+        step(number)
+    pytest.fail("the log never got there")
+
+
 def unmarked(counted: dict) -> dict:
     """A count of records not written, without the mark it was given when it began."""
     return {name: value for name, value in counted.items() if name != "mark"}
@@ -1545,10 +1555,8 @@ def at_its_size_with_two_older_files(path) -> AuditTrail:
     """A log of three older places whose current file is at its size, with ``.1`` and ``.2``:
     the next record moves every file."""
     trail = AuditTrail(path, max_bytes=2000, kept_files=3)
-    number = 0
-    while not (path.with_name("audit-trail.2.jsonl").exists() and path.stat().st_size >= 2000):
-        trail.record("flash", {"n": number})
-        number += 1
+    until(lambda: path.with_name("audit-trail.2.jsonl").exists() and path.stat().st_size >= 2000,
+          lambda number: trail.record("flash", {"n": number}))
     return trail
 
 
@@ -1986,8 +1994,8 @@ def test_a_log_is_full_only_when_every_place_holds_a_file(path):
 def test_a_current_file_a_run_left_without_its_first_record_still_checks_once_it_is_the_oldest(
         path, monkeypatch):
     trail = AuditTrail(path, max_bytes=2000, kept_files=3)
-    while not (path.with_name("audit-trail.1.jsonl").exists() and path.stat().st_size >= 2000):
-        trail.record("flash")
+    until(lambda: path.with_name("audit-trail.1.jsonl").exists() and path.stat().st_size >= 2000,
+          lambda _number: trail.record("flash"))
     real = AuditTrail._write
 
     def ended(self, file, entry):
@@ -2002,8 +2010,7 @@ def test_a_current_file_a_run_left_without_its_first_record_still_checks_once_it
     assert not path.exists()
     again = AuditTrail(path, max_bytes=2000, kept_files=3)
     again.record("app_start")
-    while not path.with_name("audit-trail.3.jsonl").exists():
-        again.record("flash")
+    until(path.with_name("audit-trail.3.jsonl").exists, lambda _number: again.record("flash"))
     for name in ("audit-trail.3.jsonl", "audit-trail.2.jsonl"):
         delete(again, name)
 
@@ -2013,8 +2020,7 @@ def test_a_current_file_a_run_left_without_its_first_record_still_checks_once_it
 @pytest.mark.parametrize("emptied", ["removed by hand", "its only line torn"])
 def test_the_first_record_of_an_emptied_current_file_says_the_log_goes_on(path, emptied):
     trail = small(path)
-    while not path.with_name("audit-trail.1.jsonl").exists():
-        trail.record("flash")
+    until(path.with_name("audit-trail.1.jsonl").exists, lambda _number: trail.record("flash"))
     if emptied == "removed by hand":
         path.unlink()
     else:
@@ -2086,8 +2092,7 @@ def with_a_torn_line(path) -> AuditTrail:
 def full_with_a_count(path) -> AuditTrail:
     """A full log with a count, opened again: the next record looks for the count's record."""
     trail = small(path)
-    while not trail.full:
-        trail.record("flash")
+    until(lambda: trail.full, lambda _number: trail.record("flash"))
     trail.record("flash")
     return small(path)
 
