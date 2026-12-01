@@ -163,8 +163,18 @@ def _entry(line: bytes) -> AuditEntry:
 
 
 def _fit(details: dict[str, Any]) -> dict[str, Any]:
-    return {name: value[:_MAX_TEXT] + " [cut]" if type(value) is str and len(value) > _MAX_TEXT
-            else value for name, value in details.items()}
+    """*details* as a record holds them: a long text cut, and a value JSON cannot hold left out
+    and named in ``left_out``, so that the record is written all the same."""
+    fitted, left_out = {}, []
+    for name, value in details.items():
+        try:
+            json.dumps(value, sort_keys=True)
+        except (TypeError, ValueError):
+            left_out.append(name)
+            continue
+        fitted[name] = (value[:_MAX_TEXT] + " [cut]" if type(value) is str
+                        and len(value) > _MAX_TEXT else value)
+    return {**fitted, "left_out": left_out} if left_out else fitted
 
 
 #: What a full log counted and did not write: how many records, the times of the first and of
