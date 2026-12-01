@@ -473,7 +473,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Whether a Flipper Zero's command line was open is read from the DTR line the port took, not the one the app asked for. A port that refused the line, such as one that is going away, was taken to have it high, and STOP ALL said its presses went to an open command line.
 - A line or a STOP ALL to a board no longer waits while a board that has just connected reads the setting "Identify boards as soon as they connect". With a damaged settings file that took seconds.
 - The activity log no longer deletes records written by a newer version of the app when an older version opens it.
-- The check of the activity log no longer calls the log broken at a record this version cannot read, such as one a newer version wrote. The record after it goes on from the hash it carries, or begins the chain anew when it carries none. `/api/activity-log` and the check's answer give `unread`, how many such records the log holds.
+- The check of the activity log no longer calls the log broken at a record this version cannot read, such as one a newer version wrote, for that alone. Such a record must still carry the hash of the record before it, and the record after it goes on from the hash it carries. Its own hash is checked where it is the one this version computes. Where it is not, the check cannot tell a newer way of hashing from a change: the links hold, and the check's answer counts that record in `unchecked`. `/api/activity-log` and the check's answer give `unread`, how many such records the log holds. A line of JSON that carries no hashes is no record, and the check is broken at it.
+- Opening the activity log no longer takes off a last record that lost only its line end, as when an editor saves the file without one, or a record written on to the end of a torn line. The record is kept, and given back its line end.
+- After a line of the activity log that is not a record, the next record no longer says that the log went on in a new file.
+- Looking at the activity log no longer reads all of its files each time to count the records this version cannot read, and the app's own log says that count once while it stands.
 
 ## [2.0.1] — 2026-09-04
 
