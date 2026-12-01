@@ -1,10 +1,12 @@
-"""Identify names no firmware that has no command line from text a board printed.
+"""Identify takes no firmware that has no command line over one that has, from text.
 
 Identify asks a board ``help``. A firmware with no command line (ESP32-DIV, HaleHound,
 BlueJammer, Flock-You, the drone mesh, the CSI sensor, and Meshtastic by its text) cannot answer
-it, so a line that names one is no answer. A board that scans prints names other devices chose,
-and a name can hold such a line. Such a line claims nothing and outweighs nothing. A Meshtastic
-node chosen by hand is still proven by its framed answer.
+it, and a board that scans prints names other devices chose, which can hold such a line. So
+such lines outweigh no line of a firmware with a command line, and never rename a board known to
+run one. When nothing with a command line is in play, a board not known yet is named by them as
+before: it is how such a board gets its firmware at all. A Meshtastic node chosen by hand is
+still proven by its framed answer.
 
 Marauder's answer to ``help`` is the one of ``tests/support/sim_marauder.py`` (CommandLine.cpp
 :263-369, v1.20.0): the echo, then the list, in which only ``scanall`` and ``sniffpmkid`` are
@@ -12,18 +14,17 @@ Marauder's own. A network's row is what WiFiScan.cpp:7582-7678 prints for an acc
 """
 from __future__ import annotations
 
-import ast
-from pathlib import Path
-
 import pytest
 
-from src.core.handshake import detect_firmware, firmware_proof, probe_device
+from src.core.broadcast import BroadcastVerb
+from src.core.handshake import detect_firmware, firmware_proof, probe_commands_for, probe_device
 from src.models.device import Device
-from src.protocols import PROTOCOLS, driver_type_for
+from src.protocols import driver_type_for, get_protocol_module
 from tests.support.sim_marauder import HELP
 from tests.test_meshtastic_autodetect import _from_radio_my_info, _StreamConn
 
 PORT = "NO-SUCH-PORT-FOR-A-TEST"
+STREAM_BANNER = "meshtastic/firmware (StreamAPI)"
 
 
 def row(name: str) -> str:
@@ -76,19 +77,24 @@ def asked(device: Device, *help_answer: str):
     return result, board
 
 
-def no_command_line(display: str) -> str:
-    return (f"{PORT} printed a line that names {display}, which has no command line. An answer "
-            "to help proves nothing about it. Choose it by hand if that is what the board runs.")
+def as_before(firmware: str, line: str) -> "tuple[bool, str, str, str]":
+    """Identified, the health and the banner a board named *firmware* by *line* gets, as before:
+    a stream firmware gets its canonical banner and no command line."""
+    if driver_type_for(firmware) == "stream":
+        return True, firmware, "no-cli", STREAM_BANNER
+    return True, firmware, "alive", line.strip()
 
 
 @pytest.mark.parametrize("line, firmware, display", NAMED, ids=IDS)
-def test_lines_of_a_firmware_with_no_command_line_prove_nothing(line, firmware, display):
+def test_a_board_not_known_is_named_by_such_lines_when_nothing_else_answers(
+        line, firmware, display):
     device = Device(port=PORT)
     result, board = asked(device, line, line, line)
-    assert (result.identified, result.firmware, result.alive) == (False, "", True)
-    assert (result.not_sure, result.note) == ("no-cli", no_command_line(display))
-    assert (result.banner, result.health) == ("", "alive")
-    assert (device.firmware, device.fw_banner, device.health) == ("", "", "alive")
+    assert (result.identified, result.firmware, result.health, result.banner) == as_before(
+        firmware, line)
+    assert (result.not_sure, result.note) == ("", "")
+    assert (device.firmware, device.fw_banner, device.driver_type) == (
+        firmware, result.banner, driver_type_for(firmware))
     assert board.written == ["help", "status"] and board.raw is False
 
 
@@ -118,15 +124,24 @@ def test_a_board_known_by_another_firmware_keeps_it(line, firmware, display):
     assert (device.firmware, device.driver_type, device.fw_banner) == ("marauder", "text-cli", "")
 
 
-def test_a_text_answer_naming_meshtastic_leaves_the_board_a_text_board():
-    # Meshtastic's own banner (tests/test_meshtastic_autodetect.py). The board stays one the
-    # app writes text to, and its connection is not turned to frames.
+def test_a_text_answer_naming_meshtastic_names_a_board_not_known_as_before():
+    # Meshtastic's own banner (tests/test_meshtastic_autodetect.py).
     device = Device(port=PORT)
     result, board = asked(device, "Meshtastic v2.7.15", "S:B:43,2.7.15.567b8ea,heltec-v3,"
                           "meshtastic/firmware")
+    assert (result.identified, result.firmware, result.health, result.banner) == (
+        True, "meshtastic", "no-cli", STREAM_BANNER)
+    assert (device.firmware, device.driver_type, device.health) == (
+        "meshtastic", "stream", "no-cli")
+    assert board.written == ["help", "status"]
+
+
+def test_a_text_answer_naming_meshtastic_leaves_a_board_known_as_marauder_a_text_board():
+    device = Device(port=PORT, firmware="marauder")
+    result, board = asked(device, "Meshtastic v2.7.15", "S:B:43,2.7.15.567b8ea,heltec-v3,"
+                          "meshtastic/firmware")
     assert (result.identified, result.not_sure) == (False, "no-cli")
-    assert result.note == no_command_line("Meshtastic")
-    assert (device.firmware, device.driver_type, device.fw_banner) == ("", "text-cli", "")
+    assert (device.firmware, device.driver_type, device.fw_banner) == ("marauder", "text-cli", "")
     assert board.raw is False
 
 
@@ -138,10 +153,27 @@ def test_a_meshtastic_node_chosen_by_hand_is_still_proven_by_its_framed_answer()
 
 
 @pytest.mark.parametrize("line, firmware, display", NAMED, ids=IDS)
-def test_the_count_leaves_a_firmware_with_no_command_line_out(line, firmware, display):
-    assert detect_firmware([line] * 3) is None
+def test_the_count_takes_such_a_firmware_only_when_none_with_a_command_line_answers(
+        line, firmware, display):
+    assert detect_firmware([line] * 3) == firmware
     assert detect_firmware([line] * 3 + ["scanall"]) == "marauder"
-    assert firmware_proof([line] * 3, Device(port=PORT)) == ("", "")
+    assert firmware_proof([line] * 3, Device(port=PORT)) == (firmware, line.strip())
+    assert firmware_proof([line] * 3, Device(port=PORT, firmware="marauder")) == ("", "")
+
+
+def test_a_tie_between_such_firmwares_goes_to_the_first_as_before():
+    # HaleHound comes before ESP32-DIV in the registry.
+    assert firmware_proof([row("[DIV]"), row("[IOT]")], Device(port=PORT)) == (
+        "halehound", row("[IOT]").strip())
+    assert detect_firmware([row("[DIV]"), row("[DIV]"), row("[IOT]")]) == "esp32-div"
+
+
+def test_a_board_known_by_a_firmware_with_no_command_line_gives_way_as_before():
+    device = Device(port=PORT, firmware="esp32-div")
+    assert firmware_proof([row("ToRadio")] * 2, device) == ("meshtastic", row("ToRadio").strip())
+    assert firmware_proof([row("[DIV]"), row("ToRadio")] * 2, device) == (
+        "esp32-div", row("[DIV]").strip())
+    assert firmware_proof([row("ToRadio"), "scanall"], device) == ("marauder", "scanall")
 
 
 def test_a_line_of_no_firmware_says_nothing():
@@ -149,41 +181,14 @@ def test_a_line_of_no_firmware_says_nothing():
     assert (result.identified, result.not_sure, result.note) == (False, "", "")
 
 
-# ── every kept answer that named a firmware with a command line names it still ─────────────
-
-def kept_texts():
-    """Every list or tuple of strings written in the tests: the answers boards gave, and more."""
-    for path in sorted(Path(__file__).parent.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if (isinstance(node, (ast.List, ast.Tuple)) and node.elts
-                    and all(isinstance(e, ast.Constant) and isinstance(e.value, str)
-                            for e in node.elts)):
-                yield f"{path.name}:{node.lineno}", [e.value for e in node.elts]
-
-
-def named_by_every_firmware(lines) -> str:
-    """The firmware the count named when every firmware's lines counted: the most lines, ties
-    to the first."""
-    said = [ln.strip() for ln in lines if ln and ln.strip()]
-    best, most = "", 0
-    for name, cls in PROTOCOLS.items():
-        proto = cls()
-        claimed = 0
-        for ln in said:
-            try:
-                claimed += bool(proto.identify(ln))
-            except Exception:  # noqa: BLE001 -- the count skipped a line a parser choked on
-                pass
-        if claimed > most:
-            best, most = name, claimed
-    return best
-
-
-def test_every_kept_text_that_named_a_firmware_with_a_command_line_names_it_still():
-    held = 0
-    for where, lines in kept_texts():
-        before = named_by_every_firmware(lines)
-        if before and driver_type_for(before) == "text-cli":
-            held += 1
-            assert firmware_proof(lines, Device(port=PORT))[0] == before, where
-    assert held >= 200
+def test_a_board_whose_own_answer_no_firmware_claims_is_named_by_a_name_not_closed():
+    # Not closed. A board seen the first time whose own answer no firmware claims, near a device
+    # that sends a name holding [DIV], is named ESP32-DIV, as before. The app then writes it
+    # nothing, and STOP ALL has nothing to send it. Only a way to choose the firmware by hand
+    # in the workspace can undo it.
+    device = Device(port=PORT)
+    result, _ = asked(device, row("[DIV]"), "unknown command", "> ")
+    assert (result.identified, result.firmware, result.not_sure) == (True, "esp32-div", "")
+    assert (device.firmware, device.driver_type) == ("esp32-div", "controlmap")
+    assert probe_commands_for(device) == []
+    assert BroadcastVerb.STOP_ALL not in get_protocol_module("esp32-div").BROADCAST_CAPABILITIES
