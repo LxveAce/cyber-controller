@@ -757,12 +757,13 @@ def test_an_answer_holds_only_for_the_link_it_came_on(monkeypatch):
 class NotWaitedFor:
     """Fail if the probe tries to reacquire the write lock while a run holds it after the write."""
 
-    def __init__(self, lock, asking: threading.Thread, sent: threading.Event) -> None:
-        self._lock, self._asking, self._sent = lock, asking, sent
+    def __init__(self, lock, asking: threading.Thread, sent: threading.Event,
+                 said: str = "the probe's end waited for the run that holds the port") -> None:
+        self._lock, self._asking, self._sent, self._said = lock, asking, sent, said
 
     def acquire(self, *args, **kwargs):
         if threading.current_thread() is self._asking and self._sent.is_set():
-            raise AssertionError("the probe's end waited for the run that holds the port")
+            raise AssertionError(self._said)
         return self._lock.acquire(*args, **kwargs)
 
     def release(self):
@@ -1330,6 +1331,77 @@ def test_a_persons_word_during_identifys_wait_moves_the_line_at_once(monkeypatch
     # The probe the person overtook leaves the line alone at its end.
     assert port.events == [("dtr", True), ("write", WORD), ("dtr", False)]
     assert port.line_ending == "\n"
+
+
+def test_a_persons_word_moves_the_line_at_once_while_a_run_holds_the_port(monkeypatch):
+    # As identify waits for a Flipper's answer, a person's macro takes the port, and the person
+    # marks the board a Marauder.
+    dm, port = plug_noted(monkeypatch)
+    asking, seen, failed = threading.current_thread(), [], []
+    run_holds, let_go, always = threading.Event(), threading.Event(), threading.Event()
+    always.set()
+
+    def run():
+        with dm.hold("COM7", dm.bind("COM7")):
+            run_holds.set()
+            let_go.wait(60)
+
+    def mark():
+        try:
+            dm.set_firmware("COM7", "marauder", forced=True)
+        except AssertionError as failure:
+            failed.append(str(failure))
+
+    runner = threading.Thread(target=run, daemon=True)
+    person = threading.Thread(target=mark, daemon=True)
+    wire = dm._wires["COM7"]
+    lock = wire.lock
+    wire.lock = NotWaitedFor(lock, person, always, "the person's word waited for the run")
+
+    class Marked(Clock):
+        def sleep(self, seconds):
+            if threading.current_thread() is asking and not seen:
+                runner.start()
+                assert run_holds.wait(60)
+                person.start()
+                person.join(60)
+                seen.append((port.dtr, port.line_ending))
+            super().sleep(seconds)
+
+    monkeypatch.setattr(handshake, "time", Marked())
+    try:
+        result = dm.identify("COM7", origin=Origin.PERSON, timeout=1, settle=0)
+        assert not let_go.is_set()
+    finally:
+        let_go.set()
+        runner.join(60)
+        wire.lock = lock
+    assert failed == []
+    assert seen == [(False, "\n")]
+    assert result.stale
+    assert port.events == [("dtr", True), ("write", WORD), ("dtr", False)]
+
+
+def test_a_probe_sets_a_flippers_line_end_with_its_line(monkeypatch):
+    # Setting the line ending after releasing the lock could undo the user's choice.
+    built: list[Ending] = []
+
+    def build(port, baud=115200, line_ending="\n", dtr=False):
+        built.append(Ending(port, baud, line_ending, dtr))
+        return built[-1]
+
+    monkeypatch.setattr(dm_module, "SerialConnection", build)
+    monkeypatch.setattr(handshake, "time", Clock())
+    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
+    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    dm.open_connection("COM7")
+    port, wire = built[0], dm._wires["COM7"]
+    held = []
+    port.on_end = lambda value: held.append((value, wire.line_lock.locked()))
+
+    dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert held == [("\r", True), ("\n", True)]
 
 
 @pytest.mark.parametrize("gateway", [False, True],
