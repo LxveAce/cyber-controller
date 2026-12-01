@@ -448,7 +448,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - When the system does not confirm that the activity log's last record is on the disk, `/api/activity-log` says so in `message`, in the system's own words with no path, until a later record is confirmed. The record is not counted. Before, only the app's own log was told.
 - A record of the activity log whose details JSON cannot hold, such as a set, is written with the details it can hold, and names the others in `left_out`. It used to raise an error, was neither written nor counted, and stopped the action that asked for it.
 - The activity log no longer deletes records written by a newer version of the app when an older version opens it.
-- The check of the activity log no longer calls the log broken at a record this version cannot read, such as one a newer version wrote. The record after it goes on from the hash it carries, or begins the chain anew when it carries none. `/api/activity-log` and the check's answer give `unread`, how many such records the log holds.
+- The check of the activity log no longer calls the log broken at a record this version cannot read, such as one a newer version wrote, for that alone. Such a record must still carry the hash of the record before it, and the record after it goes on from the hash it carries. Its own hash is checked where it is the one this version computes. Where it is not, the check cannot tell a newer way of hashing from a change: the links hold, and the check's answer counts that record in `unchecked`. `/api/activity-log` and the check's answer give `unread`, how many such records the log holds. A line of JSON that carries no hashes is no record, and the check is broken at it.
+- Opening the activity log no longer takes off a last record that lost only its line end, as when an editor saves the file without one, or a record written on to the end of a torn line. The record is kept, and given back its line end.
+- After a line of the activity log that is not a record, the next record no longer says that the log went on in a new file.
+- Looking at the activity log no longer reads all of its files each time to count the records this version cannot read, and the app's own log says that count once while it stands.
 
 ## [2.0.1] — 2026-09-04
 
