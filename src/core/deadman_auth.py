@@ -347,7 +347,7 @@ class GateWatch:
                 self._changed.notify_all()
                 return
             answer = ERASE_ASKED
-        elif kind == UNLOCKED or (self._unlock_sent and self._moved_on(line)):
+        elif self.gated and (kind == UNLOCKED or (self._unlock_sent and self._moved_on(line))):
             self._lift("", untyped=not self._unlock_sent)
             answer = UNLOCKED
         elif self.gated and not self._unlock_sent and _printed_on(line):

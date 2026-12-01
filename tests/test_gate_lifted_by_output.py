@@ -374,3 +374,26 @@ def test_a_line_that_begins_as_the_gate_s_own_keeps_it(line):
     watch.feed(line)
 
     assert watch.gated is True
+
+
+# -- only a gate that was up can be lifted -----------------------------------------------------
+
+@pytest.mark.parametrize("line", ["SM_AUTH_OK", "BOOTGATE: unlocked", "DMS: authenticated"])
+def test_a_line_that_says_unlocked_on_a_board_that_showed_no_gate_marks_nothing(line):
+    watch = GateWatch("COM7")
+
+    watch.feed(line)
+
+    assert (watch.gated, watch.notice, watch.lifted_untyped, watch.lifted_at) == (
+        False, "", False, 0.0)
+
+
+def test_a_name_that_says_unlocked_does_not_make_the_app_refuse_its_own_writes(rig):  # noqa: F811
+    conn = rig.open()
+    conn.emit("SM_AUTH_OK")
+    identified(rig.dm, "COM7")
+
+    rig.dm.send_text("COM7", "scanap", origin=Origin.AUTOMATIC)
+    rig.dm.send_text("COM7", "stopscan", origin=Origin.STEP)
+
+    assert conn.wire == ["scanap\n", "stopscan\n"]
