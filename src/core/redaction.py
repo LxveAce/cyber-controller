@@ -238,8 +238,10 @@ _PLACE = re.compile(
 #: near the ground they name a few hundred metres.
 _MAP_TILE = re.compile(r"/api/map-tiles/[^/\s?#\"']+/(?P<v>[0-9]+/[0-9]+/[0-9]+)")
 #: The box of coordinates the page asks cameras for, ``bbox=S,W,N,E``, whatever their decimals,
-#: and with its commas or spaces as a URL may encode them.
-_BOX = re.compile(r"(?<![A-Za-z0-9])bbox=(?P<v>(?:[-0-9.,]|%2[Cc]|%20)+)", re.IGNORECASE)
+#: and with its commas or spaces as a URL may encode them, once or more: a percent sign escaped
+#: again is written ``%25``, so ``%2C`` is also ``%252C`` and on.
+_BOX = re.compile(r"(?<![A-Za-z0-9])bbox=(?P<v>(?:[-0-9.,]|%(?:25)*2[Cc]|%(?:25)*20)+)",
+                  re.IGNORECASE)
 
 
 def _places(text: str) -> Iterator[Found]:
@@ -287,33 +289,38 @@ def from_home(text: str, homes: tuple[str, ...]) -> str:
     return "".join(piece for piece, _ in _apply(_home(homes), [(text, False)], {}))
 
 
-#: The slashes between folders, either way, doubled, or as a URL escapes them (``%5C`` and
-#: ``%2F``): a pattern read with case ignored.
-_SLASHES = r"(?:[\\/]|%5C|%2F)+"
+#: The slashes between folders, either way, doubled, or as a URL escapes them once or more
+#: (``%5C``, ``%255C`` and ``%2F``, ``%252F``): a pattern read with case ignored.
+_SLASHES = r"(?:[\\/]|%(?:25)*5C|%(?:25)*2F)+"
 
 
 def _written(folder: str) -> str:
     """A pattern for *folder* written with either slash, or a doubled backslash, and its colon
-    and its slashes also as a URL escapes them, to be read with case ignored. A folder from the
-    root is read from the first of the slashes before it, and nowhere else in them."""
-    way = _SLASHES.join(re.escape(part).replace(":", "(?::|%3A)") for part in _parts(folder))
-    return rf"(?<![\\/])(?<!%5C)(?<!%2F){_SLASHES}{way}" if folder[0] in "\\/" else way
+    and its slashes also as a URL escapes them, once or more, to be read with case ignored. A
+    folder from the root is read from the first of the slashes before it, and nowhere else in
+    them."""
+    way = _SLASHES.join(re.escape(part).replace(":", "(?::|%(?:25)*3A)")
+                        for part in _parts(folder))
+    first = r"(?<![\\/])(?<!%5C)(?<!%2F)(?<!255C)(?<!252F)"
+    return f"{first}{_SLASHES}{way}" if folder[0] in "\\/" else way
 
 
 #: Where a path starts: on a drive, under a folder of a person or of a drive that was put in, or
 #: on a share. A share is written with two backslashes, or any even number of them as a text
 #: escaped once or more writes them, also in the long form ``\\?\UNC\``, or with two forward
 #: slashes where no scheme stands before them, or as a ``file:`` or ``smb:`` address with a host.
-#: A colon, a slash and a question mark may be written as a URL escapes them.
-_PATH = re.compile(r"(?:(?<!\w)[A-Za-z](?::|%3A)(?:[\\/]|%5C|%2F)"
-                   r"|(?<![\w\\])(?:\\\\|%5C%5C)+"
-                   r"(?:(?:\?|%3F)(?:\\|%5C)+UNC(?:\\|%5C)+)?\w"
-                   r"|(?<![\w:/])(?://|%2F%2F)\w"
-                   r"|(?<!\w)(?:file|smb)(?::|%3A)(?://|%2F%2F)(?:(?:/|%2F){2,})?\w"
-                   r"|(?<![\w.])(?:/|%2F)(?:home|Users|media|mnt|run(?:/|%2F)media|Volumes)"
-                   r"(?:/|%2F))", re.IGNORECASE)
+#: A colon, a slash and a question mark may be written as a URL escapes them, once or more.
+_PATH = re.compile(r"(?:(?<!\w)[A-Za-z](?::|%(?:25)*3A)(?:[\\/]|%(?:25)*5C|%(?:25)*2F)"
+                   r"|(?<![\w\\])(?:\\\\|%(?:25)*5C%(?:25)*5C)+"
+                   r"(?:(?:\?|%(?:25)*3F)(?:\\|%(?:25)*5C)+UNC(?:\\|%(?:25)*5C)+)?\w"
+                   r"|(?<![\w:/])(?://|%(?:25)*2F%(?:25)*2F)\w"
+                   r"|(?<!\w)(?:file|smb)(?::|%(?:25)*3A)(?://|%(?:25)*2F%(?:25)*2F)"
+                   r"(?:(?:/|%(?:25)*2F){2,})?\w"
+                   r"|(?<![\w.])(?:/|%(?:25)*2F)"
+                   r"(?:home|Users|media|mnt|run(?:/|%(?:25)*2F)media|Volumes)"
+                   r"(?:/|%(?:25)*2F))", re.IGNORECASE)
 #: A path to its last separator.
-_TO_THE_LAST_SLASH = re.compile(r"(?s:.*)(?:[\\/]|%5C|%2F)", re.IGNORECASE)
+_TO_THE_LAST_SLASH = re.compile(r"(?s:.*)(?:[\\/]|%(?:25)*5C|%(?:25)*2F)", re.IGNORECASE)
 #: Where a path out of quotes stops looking for more folders: a quote or the end of the line.
 _OPEN_END = re.compile(r"[\"'\r\n]")
 #: Where a quoted path ends: its closing quote, or the end of the line.
@@ -538,18 +545,19 @@ _CRACKED = re.compile(r"(?<!\w)(?:RECOVERED|KEY FOUND)(?!\w)[^\r\n:\[]{0,100}[:\
 #: A query, from its ``?`` to the end of its address: a space, a quote, ``>`` or the end of the
 #: line. It needs no scheme before it: urllib3 names only the path and the query in "Max retries
 #: exceeded with url: /...?...". A link written URL-encoded, as another link's parameter, starts
-#: its query at ``%3F``. Nothing after the start can fail, so a text is read once.
-_QUERY = re.compile(r"(?:\?|%3[Ff])[^\s\"'>]*")
+#: its query at ``%3F``, and one encoded again at ``%253F`` and on. Nothing after the start can
+#: fail, so a text is read once.
+_QUERY = re.compile(r"(?:\?|%(?:25)*3[Ff])[^\s\"'>]*")
 #: The rest of a query that goes on after a line end, with the ampersand of its next field.
 _QUERY_GOES_ON = re.compile(r"(?:\r\n|\r|\n)&[^\s\"'>]*")
 #: The fields of a query that sign a link: ``sig`` and ``jwt``, as a GitHub release download is
 #: redirected with, ``signature``, S3's ``X-Amz-Signature`` and ``X-Amz-Credential``, and Google
 #: Cloud Storage's ``X-Goog-Signature`` and ``X-Goog-Credential``. The ampersand before one may
 #: be written as HTML, JSON or a URL escapes it, the question mark and the equals sign as a URL
-#: escapes them, in either case.
-_SIGNED = re.compile(r"(?:[?&]|&amp;|\\u0026|%26|%3F)(?:sig|signature|jwt|x-amz-signature"
-                     r"|x-amz-credential|x-goog-signature|x-goog-credential)(?:=|%3D)",
-                     re.IGNORECASE)
+#: escapes them, once or more, in either case.
+_SIGNED = re.compile(r"(?:[?&]|&amp;|\\u0026|%(?:25)*26|%(?:25)*3F)"
+                     r"(?:sig|signature|jwt|x-amz-signature|x-amz-credential|x-goog-signature"
+                     r"|x-goog-credential)(?:=|%(?:25)*3D)", re.IGNORECASE)
 
 
 def _signed_queries(text: str) -> Iterator[Found]:
@@ -681,15 +689,17 @@ def _by_value(exact: dict[str, str], folded: dict[str, str], least: int) -> Rule
     for value in [*exact, *folded]:
         sizes.setdefault(_fold(value[:least]), set()).add(len(value))
     longest_first = {start: sorted(found, reverse=True) for start, found in sizes.items()}
+    names = any(kind != "secret" for kind in [*exact.values(), *folded.values()])
 
     def rule(text: str) -> Iterator[Found]:
         seen = _fold(text)
+        escapes = {escape.end() for escape in _ESCAPE_OF_A_URL.finditer(text)} if names else set()
         at = 0
         while at <= len(text) - least:
             for size in longest_first.get(seen[at:at + least], ()):
                 end = at + size
                 kind = exact.get(text[at:end]) or folded.get(seen[at:end])
-                if kind and not (kind != "secret" and _in_a_word(text, at, end)):
+                if kind and not (kind != "secret" and _in_a_word(text, at, end, escapes)):
                     yield at, end, f"<{kind}>", kind
                     at = end
                     break
@@ -704,15 +714,15 @@ def _fold(text: str) -> str:
     return "".join(letter.lower() if len(letter.lower()) == 1 else letter for letter in text)
 
 
-#: A character as a URL escapes it.
-_ESCAPE_OF_A_URL = re.compile("%[0-9A-Fa-f]{2}")
+#: A character as a URL escapes it, once or more: its percent sign escaped again is ``%25``.
+_ESCAPE_OF_A_URL = re.compile("%(?:25)*[0-9A-Fa-f]{2}")
 
 
-def _in_a_word(text: str, start: int, end: int) -> bool:
+def _in_a_word(text: str, start: int, end: int, escapes: set[int]) -> bool:
     """Whether the letters from *start* to *end* go on, on either side, into a longer word. The
-    two hex digits of a percent escape before them, as in ``%5CJane``, are no letters of it."""
-    return (_word(text, start) and _word(text, start - 1)
-            and not (start >= 3 and _ESCAPE_OF_A_URL.fullmatch(text, start - 3, start))) or (
+    hex digits of a percent escape that ends at *start*, one of *escapes*, as in ``%5CJane`` and
+    ``%255CJane``, are no letters of it."""
+    return (_word(text, start) and _word(text, start - 1) and start not in escapes) or (
         _word(text, end - 1) and _word(text, end))
 
 

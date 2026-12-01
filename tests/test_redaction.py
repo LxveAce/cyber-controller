@@ -945,13 +945,26 @@ def _repeats_inside(parsed, inside: bool = False) -> list:
     return found
 
 
+#: A percent sign as a URL escapes it once or more, and what may stand after it: the two hex
+#: digits of the escape, as one pair or a choice of pairs, none of which is 25.
+_PERCENT = "%(?:25)*"
+_AFTER_A_PERCENT = re.compile(r"[0-9A-F]{2}|\(\?:[0-9A-F]{2}(?:\|[0-9A-F]{2})*\)|2\[Cc\]|3\[Ff\]"
+                              r"|\[0-9A-Fa-f\]\{2\}")
+
+
 def test_no_pattern_has_a_repeat_inside_a_repeat():
+    # Each 25 after a percent sign, and the pair that ends the escape, can be read only one way,
+    # since no pair that ends one is 25: such a repeat inside another is read once.
     patterns = [value for value in vars(redaction).values() if isinstance(value, re.Pattern)]
+    patterns.append(re.compile(redaction._written("C:\\Users\\Robin"), re.IGNORECASE))
+    patterns.append(re.compile(redaction._written("/home/robin"), re.IGNORECASE))
     assert len(patterns) >= 12
     assert _repeats_inside(sre_parse.parse("(?:a+)*")) and not _repeats_inside(
         sre_parse.parse("(?:ab){5}(?:c+)?"))
     for pattern in patterns:
-        assert not _repeats_inside(sre_parse.parse(pattern.pattern, pattern.flags)), pattern
+        parts = pattern.pattern.split(_PERCENT)
+        assert all(_AFTER_A_PERCENT.match(part) for part in parts[1:]), pattern
+        assert not _repeats_inside(sre_parse.parse("%".join(parts), pattern.flags)), pattern
 
 
 @pytest.mark.parametrize("pattern, text", [
@@ -968,7 +981,8 @@ def test_a_rule_tries_a_run_from_its_first_letter_only(pattern, text):
 
 
 @pytest.mark.parametrize("text", ["%2F%2Fhome%2Frobin", "%5C%5Chome%5Crobin", "/%2Fhome/robin",
-                                  "%2F/home/robin"])
+                                  "%2F/home/robin", "%252F%252Fhome%252Frobin",
+                                  "%255C%25255Chome%255Crobin", "%252f/home/robin"])
 def test_a_home_from_the_root_is_tried_from_the_first_of_its_slashes_only(text):
     # Tried again from each escaped slash, a long run of them with no home after it would be
     # read to its end once per slash.
@@ -1051,7 +1065,8 @@ _NEAR = ["a" * 40000, "1" * 40000, "-" * 40000, ":" * 40000, "\\" * 40000, "/" *
          ("a:" * 7 + "abcde:") * 2500, ("aa:" * 5 + "x ") * 2500, "1." * 20000,
          "12.34 " * 7000, "a@" * 20000, "x@" + "a." * 20000, "/" + "homes/" * 6000, "Z:" * 20000,
          "password " * 5000, "a=" * 20000, "-" + "a-" * 20000, "aaaa." * 8000,
-         "zzzz000" * 6000, "join " * 8000, "join=" * 8000, "RECOVERED " * 4000]
+         "zzzz000" * 6000, "join " * 8000, "join=" * 8000, "RECOVERED " * 4000,
+         "%" + "25" * 20000, "%2525" * 8000, "%25" * 13000]
 _NEAR_WORDS = ["password", "--password,", "token=,", "Basic,", "Bearer,", "://cam", "://a:b",
                "-----BEGIN PRIVATE KE", "-----BEGIN " + "A" * 900, "ghp_" + "a" * 19,
                "github_pat_" + "a" * 19, "a@b", "C:x", "/homes/x", "/home", "aaaa.bbbb.ccc",
@@ -1059,7 +1074,8 @@ _NEAR_WORDS = ["password", "--password,", "token=,", "Basic,", "Bearer,", "://ca
                "WPA*0", "COM", "COMx", "/dev/", "/dev/sda", "Lantern Cov", "aaa0000", "join -a",
                "KEY FOUND!", "RECOVERED", "//", "\\\\?\\UNC", "2026-11-24-10-20", "std::x",
                "&amp;sig=", "%26jwt=", "?a=1\n&", "Jane2", "C%3A", "%3A%5C", "%5C%5C",
-               "%2F%2F", "%2Fhome", "%3F", "%3Fsig%3", "%5CJanet"]
+               "%2F%2F", "%2Fhome", "%3F", "%3Fsig%3", "%5CJanet", "%2525", "%25253Fsig%2525",
+               "%255C%255CJanet", "C%25253A%2525"]
 
 
 def _near_misses() -> str:
@@ -2165,7 +2181,9 @@ def test_a_query_in_other_dress_with_no_signed_field_stays(text):
 _QUERY_SHAPES = {"a long query": "?" + "a=1&" * 100000, "many lines": "?a" + "\n&b=1" * 100000,
                  "many queries": "?a=1 " * 100000, "escapes": "?" + "&amp;sign=1" * 50000,
                  "encoded queries": "%3Fa%3D1 " * 100000, "percent signs": "%" * 400000,
-                 "an encoded long query": "%3f" + "sign%3D1%26" * 40000, "halves": "%3" * 200000}
+                 "an encoded long query": "%3f" + "sign%3D1%26" * 40000, "halves": "%3" * 200000,
+                 "encoded again": "%253Fa%253D1 " * 80000, "a long escape": "%" + "25" * 300000,
+                 "escapes of escapes": "%2525" * 200000}
 
 
 @pytest.mark.parametrize("shape", _QUERY_SHAPES.values(), ids=_QUERY_SHAPES.keys())
@@ -2293,7 +2311,9 @@ _PATH_SHAPES = {"drives in a line": "C%3A%5Cx " * 120000, "quoted": '"C%3A%2Fx" 
                 "slashes": "%5C" * 300000, "colons": "C%3A" * 250000, "two slashes": "%2F" * 300000,
                 "folders": "%2Fhome" * 150000, "a long last part": "D%3A%2F" + "a" * 1000000,
                 "schemes": "file:" * 200000, "a scheme and slashes": "smb:" + "/" * 1000000,
-                "a scheme and no host": "file:///x " * 100000}
+                "a scheme and no host": "file:///x " * 100000,
+                "slashes encoded again": "%255C" * 200000, "a long escape": "%" + "25" * 500000,
+                "drives encoded again": "C%253A%255Cx " * 80000}
 
 
 @pytest.mark.parametrize("shape", _PATH_SHAPES.values(), ids=_PATH_SHAPES.keys())
@@ -2315,10 +2335,46 @@ def test_a_text_of_encoded_paths_is_read_once_for_its_paths(shape, monkeypatch):
     assert (sum(looked) <= len(shape), sum(handed) <= len(shape)) == (True, True)
 
 
+def _encoded_again(text: str, times: int) -> str:
+    """*text* with each of its percent signs written as a URL escapes them, *times* times."""
+    for _ in range(times):
+        text = text.replace("%", "%25")
+    return text
+
+
+@pytest.mark.parametrize("times", [1, 2, 5])
+@pytest.mark.parametrize("text, out, counts", [
+    (f"GET /api/fetch?u={ENCODED}%3FX-Amz-Credential%3DAKIAEXAMPLE%26X-Amz-Signature%3D0a1b2c3d "
+     "HTTP/1.1", "GET /api/fetch<secret> HTTP/1.1", {"secret": 1}),
+    (f"u={ENCODED}%3FX-Amz-Signature%3D0a1b2c3d done", f"u={ENCODED}<secret> done", {"secret": 1}),
+    (f"u={ENCODED}%3fsp=r%26sig%3dAbCd done", f"u={ENCODED}<secret> done", {"secret": 1}),
+    ("path=C%3A%5CUsers%5CJane%5Cfw.bin", "path=~%5Cfw.bin", {"home": 1}),
+    ("path=%2Fhome%2Fjane%2Fcap.pcap", "path=~%2Fcap.pcap", {"home": 1}),
+    ("path=c%3a%2fusers%2fjane", "path=~", {"home": 1}),
+    ("%5CJane%5Cx and %2fjane%2f", "%5C<user>%5Cx and %2f<user>%2f", {"user": 2}),
+    ("path=D%3A%5CData%5Csecret%5Cfw.bin", "path=<path>.bin", {"path": 1}),
+    ("path=%5C%5Cnas%5Cshare%5Cx.pcap", "path=<path>.pcap", {"path": 1}),
+    ("path=%5C%5C%3F%5CUNC%5Cnas%5Cshare%5Cx.pcap", "path=<path>.pcap", {"path": 1}),
+    ("path=%2F%2Fnas%2Fshare%2Fx.pcap", "path=<path>.pcap", {"path": 1}),
+    ("path=file%3A%2F%2Fnas%2Fshare%2Fx.pcap", "path=<path>.pcap", {"path": 1}),
+    ("path=%2Frun%2Fmedia%2Fusb%2Fx.pcap", "path=<path>.pcap", {"path": 1}),
+    ("bbox=37%2C-122.5%2C37.5%2C-122%20&x=1", "bbox=<place>&x=1", {"place": 1}),
+])
+def test_a_link_a_home_and_a_path_encoded_more_than_once_lose_what_encoded_once_lose(
+        text, out, counts, times):
+    # A link handed as a parameter of a link that is itself a parameter writes each percent sign
+    # of the first as %25 once more.
+    check(_encoded_again(text, times), Known(homes=("C:\\Users\\Jane", "/home/jane"),
+                                             user_names=("Jane",)),
+          _encoded_again(out, times), counts)
+
+
 @pytest.mark.parametrize("text", [
     "u=https%3A%2F%2Fexample.com%2Ffw.bin", "u=https%3a%2f%2fexample.com", "x%2Fusr%2Flib",
     "100%25 done", "a%2Fhome%2Fx", "%5CJanet and xJane%5Cfoo",
     "%3A%5C and %5C%5C and %2F%2F", "%2Fhomes%2Fx", "x=%5C%5C%5Cnas", "u=x%2F%2F%2Fnas",
+    "u=https%253A%252F%252Fexample.com", "100%2525 done", "%255CJanet", "%25ZZJane",
+    "%25%25%25", "%2525", "%25" + "25" * 50 + "x", "5CJane and 255CJane", "%2G5CJane",
 ])
 def test_an_encoded_text_no_rule_names_stays(text):
     check(text, Known(user_names=("Jane",)), text, {})
