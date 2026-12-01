@@ -904,14 +904,22 @@ class DeviceManager:
         except EraseAsked:
             raise _erase_refusal(port) from None
 
-    def _admit(self, port: str, state: PortState, origin: Origin,
-               wire: _Wire | None) -> None:
-        """Raise unless a write from *origin* may go to a port in *state*."""
+    def _on_connect(self, origin: Origin) -> bool:
+        """Whether *origin* is the probe on connect and the person's setting lets it write. The
+        setting is read from a file, so this is called before any lock is taken: no send waits
+        for that read."""
+        return origin is Origin.IDENTIFY_ON_CONNECT and self._identify_on_connect()
+
+    @staticmethod
+    def _admit(port: str, state: PortState, origin: Origin, wire: _Wire | None,
+               on_connect: bool) -> None:
+        """Raise unless a write from *origin* may go to a port in *state*. *on_connect* is what
+        :meth:`_on_connect` gave for *origin*."""
         if state is PortState.GATED:
             raise PortGated(port, erase_asked=wire is not None and wire.watch.erase_asked)
         if origin is Origin.IDENTIFY_ON_CONNECT:
             # The person's setting, whatever is known of the board already.
-            if self._identify_on_connect():
+            if on_connect:
                 return
             raise SendRefused(
                 f"{port} was not identified on connect: that is turned off in Settings, Safety.")
@@ -937,6 +945,7 @@ class DeviceManager:
         """
         if not isinstance(origin, Origin):
             raise TypeError("origin must be a device_manager.Origin: who decided to send this")
+        on_connect = self._on_connect(origin)
         with self._lock:
             current = self._connections.get(port)
             wire = self._wire_for(port)
@@ -952,7 +961,7 @@ class DeviceManager:
                     and (wire is None or wire.epoch == bound.epoch)):
                 raise SendRefused(
                     f"{port} is not the connection this was started on. Nothing was sent.")
-            self._admit(port, self._state(conn, wire), origin, wire)
+            self._admit(port, self._state(conn, wire), origin, wire, on_connect)
             return put()
 
     def send_text(self, port: str, command: str, *, origin: Origin,
@@ -1132,6 +1141,7 @@ class DeviceManager:
         from src.protocols.flipper import answers, new_word
 
         self.listen(port, settle=settle)
+        on_connect = self._on_connect(origin)
         with self._lock:
             dev = self._devices.get(port)
             conn = self._connections.get(port)
@@ -1141,7 +1151,7 @@ class DeviceManager:
             own = wire if wire is not None and wire.conn is conn else None
             # Refused before it takes the port's turn: a refused identify writes nothing, and
             # an identify waiting for its turn goes on.
-            self._admit(port, self._state(conn, wire), origin, wire)
+            self._admit(port, self._state(conn, wire), origin, wire, on_connect)
             if (origin is Origin.IDENTIFY_ON_CONNECT and own is not None
                     and own.answered_on == own.epoch):
                 # Nothing to learn, and a Flipper busy with a command would not answer and so
