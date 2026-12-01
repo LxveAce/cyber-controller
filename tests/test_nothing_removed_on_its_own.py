@@ -75,8 +75,9 @@ REMOVALS = {
         "_set_aside": Removal(WRITES_ITS_NEW_COPY, {"rename": 1},
                               "Settings that cannot be read, moved to a name no file has and "
                               "kept."),
-        "_save_settings_unlocked": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
-                                           "The settings, a whole new copy moved over them."),
+        "_save_settings_unlocked": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
+                                           "The settings, a whole new copy moved over them. "
+                                           "Its temp file goes when it was not written."),
     },
     "src/core/action_resolver.py": {
         "AskedWords.ask": Removal(WORKING_STATE, {"popitem(last=False)": 1},
