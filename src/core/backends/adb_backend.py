@@ -17,8 +17,8 @@ A deactivated SIM must be inserted for the device to boot its radio stack. Check
 
 import functools
 import inspect
-import json
 import ipaddress
+import json
 import os
 import platform
 import re
