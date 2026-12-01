@@ -544,6 +544,29 @@ def test_an_echo_a_name_wrote_first_leaves_the_board_s_answer_unsure_and_unread(
     assert doubted(events) == [{"index": 3}]
 
 
+def test_names_of_a_network_s_length_cannot_write_the_echo_and_the_answer_one_after_the_other():
+    # The longest try: the echo and the answer, packed into as few names of 32 bytes or less as
+    # they fit in. The board prints its row text before and behind every name.
+    forged = ["#info -a 3", "ESSID: x", "BSSID: 02:00:00:00:00:09", "Channel: 1", "RSSI: -1",
+              "Frames: 1", "Stations: 0", "Brand:", "Complete EAPOL: FALSE", "Security: Open"]
+    names = []
+    for line in forged:
+        packed = names[-1][:-1] + "\n" + line + "\n" if names else ""
+        if names and len(packed.encode()) <= 32:
+            names[-1] = packed
+        else:
+            names.append("\n" + line + "\n")
+    assert all(len(name.encode()) <= 32 for name in names) and len(names) > 2
+    parser = scanning()
+    parser.note_command("info -a 3")
+    rows = read(*(printed(f"02:00:00:00:01:{at:02x}", name) for at, name in enumerate(names)))
+
+    events = parse(parser, rows + read("#info -a 3\r\n", info_answer("Real", A)))
+
+    assert answers(events) == []
+    assert doubted(events) == [{"index": 3}]
+
+
 def test_an_echo_nobody_wrote_after_the_board_s_answer_makes_the_number_unsure():
     parser = scanning()
     first = asked(parser, 3, info_answer("x"))

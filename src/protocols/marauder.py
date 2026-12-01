@@ -490,7 +490,14 @@ class MarauderProtocol(BaseProtocol):
         """A line of the answer to `info -a <n>` (see _INFO_ANSWER), read only behind the echo
         of one the app sent. The answer gives n, the address and the channel as one ap_info, at
         its last line. The first line that is not the answer's next ends the reading, and
-        nothing is given for n: a row of a running scan between two lines is enough for that."""
+        nothing is given for n: a row of a running scan between two lines is enough for that.
+
+        An ap_info is the board's own only when nothing that prints from the air ran between
+        the write and the answer, and this parser does not know whether something did. A name
+        of 32 bytes or less cannot write the echo and the answer one after the other, as the
+        board prints its row text before and behind every name. A longer name could, if the
+        radio passes one. And lines already on their way when the app wrote can arrive between
+        the write and the board's echo."""
         if self._answer is None:
             return None
         read = _INFO_ANSWER[len(self._answer_lines)].fullmatch(line)
