@@ -258,7 +258,6 @@ class GateWatch:
             answer = UNLOCKED
         elif self.gated and self._moved_on(line) and not _NODE_FRAME.match(line):
             self._lift(LIFTED_UNTYPED.format(port=self.port), untyped=True)
-            self._changed.notify_all()
             return
         else:
             return
