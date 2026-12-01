@@ -74,7 +74,7 @@ ALLOWED = [
      'path)',
      OWN_FILE),
     ('src/security/audit_trail.py',
-     'log.warning("Dropping an unreadable last line of %s: %s", path, torn)',
+     'log.warning("Dropping an unreadable last line of %s", path)',
      OWN_FILE),
     ('src/security/audit_trail.py',
      'log.warning("The last record of %s could not be read", path)',
