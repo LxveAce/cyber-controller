@@ -211,4 +211,4 @@ def test_the_parser_forgets_the_newest_note_of_that_command_only():
     parser.forget_command("  ScanAll ")
     parser.forget_command("list -a")
 
-    assert [command for command, _line in parser._sent] == ["scanall", "stopscan"]
+    assert [note[0] for note in parser._sent] == ["scanall", "stopscan"]
