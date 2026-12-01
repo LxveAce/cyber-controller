@@ -545,7 +545,7 @@ def create_app(
     # A radio job sends through _send, the one gated send for every path, which is defined
     # further down and is there by the time anything can ask for it.
     recon_service.attach_boards(recon_boards.AppBoards(
-        device_manager, lambda port, command: _send(port, command, False),
+        device_manager, lambda port, command: _send(port, command, False, origin=Origin.STEP),
         lambda: app.config.get("cc_hub")))
 
     @contextlib.contextmanager
@@ -3088,12 +3088,13 @@ def create_app(
             typed_asked.ask(question, words)
         return status, body
 
-    def _send(port: str, command: str, confirmed: bool, *,
-              past: tuple[str, ...] = ()) -> tuple[int, dict]:
+    def _send(port: str, command: str, confirmed: bool, *, past: tuple[str, ...] = (),
+              origin: Origin = Origin.PERSON) -> tuple[int, dict]:
         """Gate and send one command. Returns the HTTP status and body for the caller to relay.
         A sent command's body has a ``note`` when the board's command line was not open for
         it: a Flipper whose DTR line is low. A line a person said to send *past* the doubt of
-        its board's gate goes there, and its body's ``words`` say what it may have cost."""
+        its board's gate goes there, and its body's ``words`` say what it may have cost. A
+        survey's line is sent as a step of the run a person started (*origin*)."""
         if device_manager.gate(port) is not None and not past:
             return _gated(port)
         danger = safety.command_danger(command, _firmware_of(port))
@@ -3103,7 +3104,7 @@ def create_app(
         stopping = Stop(anyway=past)
         try:
             # Every path through here starts at a person's own request.
-            heard = device_manager.send_text(port, command, origin=Origin.PERSON,
+            heard = device_manager.send_text(port, command, origin=origin,
                                              stop=stopping if past else None)
         except PortGated:
             return _gated(port)
@@ -3652,12 +3653,12 @@ def create_app(
             step.expected_response.strip() for step in resolved.steps) else None)
 
         def _send_step(text: str) -> None:
-            # The person started this macro on this connection, so every step of it is theirs
-            # and goes to this connection. If the board is swapped for another on the same port
-            # before a later step, that step is refused and the run ends.
+            # The person started this macro on this connection, so every step of it is a step
+            # of theirs and goes to this connection. If the board is swapped for another on the
+            # same port before a later step, that step is refused and the run ends.
             if replies is not None:
                 replies.clear()
-            if not device_manager.send_text(port, text, origin=Origin.PERSON, bound=bound):
+            if not device_manager.send_text(port, text, origin=Origin.STEP, bound=bound):
                 line_low[:] = [FLIPPER_LINE_LOW.format(port=port)]
 
         with _start_lock:

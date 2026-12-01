@@ -88,8 +88,12 @@ class Origin(Enum):
     the app writes on its own initiative only to a board it has identified on this connection.
     """
 
-    #: A person's own act: a typed command, a button, a macro or broadcast they started.
+    #: A person's own act: a typed command, a button, a broadcast they started.
     PERSON = "person"
+    #: A step of a run a person started: a macro's, a mission's, a survey's. It goes where a
+    #: person's own line goes, but for a board whose gate lifted with nothing typed, until a
+    #: person sends it a line themselves.
+    STEP = "step"
     #: The app's own initiative: a routing rule that fires, a timer, a device event.
     AUTOMATIC = "automatic"
     #: The probe straight after a connect, for a person who turned that setting on.
@@ -210,6 +214,12 @@ NOTHING_ON_ITS_OWN = (
     "case it is at its gate after all, the app sends it nothing on its own on this connection. "
     "Nothing was sent.")
 
+#: Why a step of a run went nowhere on such a connection before a person sent a line there.
+STEPS_WAIT = (
+    "{port} printed ordinary output after its Dead Man's Switch prompt, with nothing typed. In "
+    "case it is at its gate after all, the steps of a macro, a mission or a survey are not sent "
+    "to it until you send it a line yourself. Nothing was sent.")
+
 
 class NotIdentified(SendRefused):
     """The app would have written to a board on its own initiative before identifying it."""
@@ -245,6 +255,9 @@ class _Wire:
     epoch: int = 0
     #: ``time.monotonic()`` of the last such change.
     changed_at: float = 0.0
+    #: The watch's gating count when a person's own line last went to the board. Equal to it
+    #: once a person wrote there after the gate's last lift (see ``Origin.STEP``).
+    person_at: int | None = None
     #: The ``epoch`` of the link on which a Flipper's command line answered a probe's word. The
     #: next probe to ask a Flipper forgets it as it asks.
     answered_on: int | None = None
@@ -1046,9 +1059,9 @@ class DeviceManager:
         :meth:`_on_connect` gave for *origin*. A *stop* goes to a gate in doubt only past the
         doubt a person said to send it anyway (``Stop.anyway``), and to no other gate: a line
         typed there counts as a wrong password. On a connection whose gate was last lifted with
-        nothing typed, only a person's line and a stop go. Gives the doubt of the gate a stop
-        goes to, else ``()``. A stop held back at a gate in doubt keeps that doubt
-        (``Stop.held``)."""
+        nothing typed, only a person's line and a stop go, and a step once a person has sent a
+        line there since. Gives the doubt of the gate a stop goes to, else ``()``. A stop held
+        back at a gate in doubt keeps that doubt (``Stop.held``)."""
         if state is PortState.GATED:
             doubt = wire.watch.doubt
             if stop is not None and doubt:
@@ -1058,14 +1071,17 @@ class DeviceManager:
             raise PortGated(port, erase_asked=wire.watch.erase_asked, doubt=doubt)
         if (wire is not None and wire.watch.lifted_untyped and origin is not Origin.PERSON
                 and stop is None):
-            raise SendRefused(NOTHING_ON_ITS_OWN.format(port=port))
+            if origin is not Origin.STEP:
+                raise SendRefused(NOTHING_ON_ITS_OWN.format(port=port))
+            if wire.person_at != wire.watch.gatings:
+                raise SendRefused(STEPS_WAIT.format(port=port))
         if origin is Origin.IDENTIFY_ON_CONNECT:
             # The person's setting, whatever is known of the board already.
             if on_connect:
                 return ()
             raise SendRefused(
                 f"{port} was not identified on connect: that is turned off in Settings, Safety.")
-        if origin is Origin.PERSON or state is PortState.IDENTIFIED:
+        if origin in (Origin.PERSON, Origin.STEP) or state is PortState.IDENTIFIED:
             return ()
         raise NotIdentified(port)
 
@@ -1105,10 +1121,13 @@ class DeviceManager:
                     and (wire is None or wire.epoch == bound.epoch)):
                 raise SendRefused(
                     f"{port} is not the connection this was started on. Nothing was sent.")
-            doubt = self._admit(port, self._state(conn, wire), origin, wire, on_connect, stop)
+            state = self._state(conn, wire)
+            doubt = self._admit(port, state, origin, wire, on_connect, stop)
             written = put()
             if doubt:
                 stop.doubt = doubt
+            if origin is Origin.PERSON and wire is not None and state is not PortState.GATED:
+                wire.person_at = wire.watch.gatings
             return written
 
     def send_text(self, port: str, command: str, *, origin: Origin,

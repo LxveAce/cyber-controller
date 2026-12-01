@@ -10,6 +10,8 @@ Every line here is a line as the app's reader cuts it from what the firmware pri
 """
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 pytest.importorskip("flask")
@@ -17,6 +19,7 @@ pytest.importorskip("flask")
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.deadman_auth import LIFTED_UNTYPED, UNLOCKED, GateWatch
 from src.core.device_manager import Origin, PortGated, SendRefused, Stop
+from src.core.recon.radio import RadioRefused
 from src.models.device import Device
 from tests.ports import identified
 from tests.support.sim_gate import CONFIRM, PROMPT, wrong_line
@@ -28,7 +31,7 @@ from tests.test_web_arm import (  # noqa: F401
     waits,
     ws,
 )
-from tests.test_web_send_gate import FakeSerial, rig, settings  # noqa: F401
+from tests.test_web_send_gate import FakeSerial, _macros, _steps, rig, settings  # noqa: F401
 
 # Marauder's row for a beacon it has not seen, with its two bytes of beacon interval, as the
 # reader cuts it at the line end of Serial.println() (WiFiScan.cpp:7582-7678, v1.20.0).
@@ -192,6 +195,108 @@ def test_the_app_s_own_line_goes_nowhere_and_a_person_s_line_and_a_stop_go(rig):
 
     rig.dm.send_text("COM7", "stopscan", origin=Origin.AUTOMATIC, stop=Stop())
     rig.dm.send_text("COM7", "scanap", origin=Origin.PERSON)
+    assert conn.wire == ["stopscan\n", "scanap\n"]
+
+
+# -- a step of a run a person started waits there until a person sends a line ------------------
+
+STEPS_WAIT = ("COM7 printed ordinary output after its Dead Man's Switch prompt, with nothing "
+              "typed. In case it is at its gate after all, the steps of a macro, a mission or a "
+              "survey are not sent to it until you send it a line yourself. Nothing was sent.")
+
+
+def test_a_step_of_a_run_waits_after_such_a_lift_until_a_person_sends_a_line(rig):  # noqa: F811
+    conn = lifted_with_nothing_typed(rig)
+
+    with pytest.raises(SendRefused) as refused:
+        rig.dm.send_text("COM7", "scanap", origin=Origin.STEP)
+    rig.dm.send_text("COM7", "stopscan", origin=Origin.PERSON)
+    rig.dm.send_text("COM7", "scanap", origin=Origin.STEP)
+
+    assert str(refused.value) == STEPS_WAIT
+    assert conn.wire == ["stopscan\n", "scanap\n"]
+
+
+def test_a_person_s_line_before_the_next_such_lift_does_not_count_after_it(rig):  # noqa: F811
+    conn = lifted_with_nothing_typed(rig)
+    rig.dm.send_text("COM7", "stopscan", origin=Origin.PERSON)
+
+    conn.emit(PROMPT)
+    conn.emit(ROW)
+
+    with pytest.raises(SendRefused, match="steps of a macro"):
+        rig.dm.send_text("COM7", "scanap", origin=Origin.STEP)
+    assert conn.wire == ["stopscan\n"]
+
+
+def test_a_person_s_line_does_not_let_the_app_s_own_line_go(rig):  # noqa: F811
+    conn = lifted_with_nothing_typed(rig)
+    rig.dm.send_text("COM7", "stopscan", origin=Origin.PERSON)
+
+    with pytest.raises(SendRefused) as refused:
+        rig.dm.send_text("COM7", "scanap", origin=Origin.AUTOMATIC)
+
+    assert str(refused.value) == ON_ITS_OWN
+    assert conn.wire == ["stopscan\n"]
+
+
+def test_a_step_goes_where_a_person_s_line_goes_everywhere_else(rig):  # noqa: F811
+    conn = rig.open()
+
+    rig.dm.send_text("COM7", "scanap", origin=Origin.STEP)    # a board not identified
+    conn.emit(PROMPT)
+    with pytest.raises(PortGated):
+        rig.dm.send_text("COM7", "stopscan", origin=Origin.STEP)
+
+    assert conn.wire == ["scanap\n"]
+
+
+def test_a_macro_s_steps_wait_after_such_a_lift(rig, tmp_path, monkeypatch):  # noqa: F811
+    conn = rig.open()
+    conn.emit(PROMPT)
+    conn.emit(ROW)
+    _recorder, done = _macros(rig, tmp_path, monkeypatch, _steps("scanap", "stopscan"))
+    emit, ended = rig.sio.emit, threading.Event()
+
+    def noted(event, data=None, **kwargs):
+        said = emit(event, data, **kwargs)
+        if event == "macro_done":
+            ended.set()
+        return said
+    monkeypatch.setattr(rig.sio, "emit", noted)
+
+    assert rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"}).status_code == 202
+    assert ended.wait(60), "playback did not finish"   # a limit only as a way to fail
+
+    assert done[0]["success"] is False and STEPS_WAIT in done[0]["message"]
+    assert conn.wire == []
+
+
+class Survey:
+    """Stands in for the Recon service: it keeps the boards the app hands it, and has nothing
+    to end when the app closes."""
+
+    def attach_boards(self, boards):
+        self.boards = boards
+
+    def cancel_all(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def test_a_survey_s_line_waits_after_such_a_lift(rig):  # noqa: F811
+    conn = lifted_with_nothing_typed(rig)
+    survey = Survey()
+    rig.start(recon=lambda start_thread: survey)
+
+    with pytest.raises(RadioRefused) as refused:
+        survey.boards.send("COM7", "scanap")
+    rig.dm.send_text("COM7", "stopscan", origin=Origin.PERSON)
+    survey.boards.send("COM7", "scanap")
+
+    assert str(refused.value) == STEPS_WAIT
     assert conn.wire == ["stopscan\n", "scanap\n"]
 
 

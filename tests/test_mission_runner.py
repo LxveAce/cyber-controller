@@ -238,7 +238,7 @@ class _FakeDM:
         self._conns[port].write(command)
 
 
-def test_device_manager_sender_sends_as_the_person_who_ran_the_mission():
+def test_device_manager_sender_sends_a_step_of_the_mission_a_person_ran():
     from src.core.device_manager import Origin
 
     conn = _FakeConn()
@@ -246,7 +246,7 @@ def test_device_manager_sender_sends_as_the_person_who_ran_the_mission():
     send = device_manager_sender(manager)
     send("COM3", "scan")
     assert conn.writes == ["scan"]
-    assert manager.origins == [Origin.PERSON]
+    assert manager.origins == [Origin.STEP]
 
 
 def test_device_manager_sender_raises_without_connection():

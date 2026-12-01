@@ -193,8 +193,8 @@ def device_manager_sender(device_manager) -> Sender:
     def _send(port: str, command: str) -> str:
         if device_manager.get_connection(port) is None:
             raise RuntimeError(f"No open connection to {port}")
-        # A mission runs because a person started it.
-        if device_manager.send_text(port, command, origin=Origin.PERSON):
+        # A mission runs because a person started it: each line is a step of their run.
+        if device_manager.send_text(port, command, origin=Origin.STEP):
             return ""
         return FLIPPER_LINE_LOW.format(port=port)
 
