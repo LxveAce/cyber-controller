@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 
 from src.protocols.marauder import MarauderProtocol
-from tests.marauder_lines import scanning
+from tests.marauder_lines import host_sends, scanning
 from tests.test_marauder_index_ingest import PORT, numbers, scanall, wire
 
 
@@ -130,7 +130,8 @@ def test_a_hidden_network_and_a_name_that_ends_in_two_numbers_are_whole_rows():
 def test_a_line_that_does_not_end_in_two_bytes_behind_a_space_is_no_tail():
     # scanall prints each byte as "%02X", upper case, and a space between the name and the
     # first byte (WiFiScan.cpp:7619, 7653-7661).
-    for line in ("fe 0a", "Room12 34", "Room 42", "12 34 Main Street"):
+    for line in ("fe 0a", "Room12 34", "Room 42", "12 34 Main Street", "10:45", "31-04", "3104",
+                 "AB-CD", "Room 31-04"):
         parser = scanning()
         parse(parser, read(printed(A, "Home")))
 
@@ -323,6 +324,40 @@ def test_the_ingestor_keeps_no_number_of_the_port_after_a_split_row():
     assert all(target.device_source == PORT for target in pool.all())
 
 
+def test_the_ingestor_keeps_no_number_of_the_port_for_any_sign():
+    for feed in (four_networks("Cafe\n"),
+                 read(printed(A, "Home"), printed(B, "Lab"), printed(A, "Home"))):
+        ingest, conn, pool, _captures = wire()
+        scanall(ingest, conn)
+
+        conn.feed(*feed)
+
+        assert set(numbers(pool).values()) == {None}, feed
+
+
+def test_the_ingestor_keeps_no_number_of_the_port_after_an_add_the_app_sent():
+    ingest, conn, pool, _captures = wire()
+    scanall(ingest, conn)
+    conn.feed(*read(printed(A, "Home"), printed(B, "Lab")))
+    host_sends(ingest, PORT, "add -a -b 02:00:00:00:00:01")
+
+    conn.feed("#add -a -b 02:00:00:00:00:01")
+
+    assert numbers(pool) == {A: None, B: None}
+
+
+def test_the_ingestor_keeps_a_number_after_a_row_without_its_bytes_until_a_tail():
+    # The board printed that row after the numbered ones, so their numbers are still its own.
+    ingest, conn, pool, _captures = wire()
+    scanall(ingest, conn)
+
+    conn.feed(*read(printed(A, "Home"), printed(B, "NoRoom", kept=False)))
+    assert numbers(pool) == {A: 0, B: None}
+
+    conn.feed(" 31 04 ")
+    assert numbers(pool) == {A: None, B: None}
+
+
 # ── why the numbers went ──────────────────────────────────────────────
 
 def test_nothing_is_doubted_while_numbers_are_given_or_before_any_list():
@@ -412,6 +447,15 @@ def test_the_multi_line_form_gives_a_network_with_no_number():
     assert events[-1].data == {"ssid": "x", "bssid": "02:00:00:00:00:01", "rssi": -50,
                                "channel": 6}
     assert given(parse(parser, read(printed(A, "Home")))) == [0], "and it took no place"
+
+
+def test_the_multi_line_form_gives_no_number_for_an_address_that_has_one():
+    parser = scanning()
+    parse(parser, read(printed(A, "Home")))
+
+    events = parse(parser, ["ESSID: Home", f"BSSID: {A}", "RSSI: -50"])
+
+    assert events[-1].event_type == "ap_found" and "index" not in events[-1].data
 
 
 # ── the answer to info -a <n> ─────────────────────────────────────────
@@ -620,6 +664,27 @@ def test_an_echo_nobody_wrote_with_no_number_in_it_is_plain_output():
     events = parse(parser, ["#info", "#info -a", "#info -a 3x", "#select -a 3"])
 
     assert [event.event_type for event in events] == ["info"] * 4
+
+
+def test_an_echo_comes_within_64_lines_of_the_write_or_is_none_of_it():
+    for between, taken in ((63, True), (64, False)):
+        parser = scanning()
+        parser.note_command("info -a 3")
+
+        events = parse(parser, ["x"] * between + read("#info -a 3\r\n", info_answer("x")))
+
+        assert bool(answers(events)) is taken, between
+        assert bool(doubted(events)) is not taken, between
+
+
+def test_info_with_a_flag_and_no_number_behind_it_is_no_answer():
+    for command in ("info -a", "info -a -s"):
+        parser = scanning()
+        parser.note_command(command)
+
+        events = parse(parser, ["#" + command, *read(info_answer("x"))])
+
+        assert answers(events) == [] and doubted(events) == [], command
 
 
 def test_info_without_a_number_is_no_answer_about_a_network():
