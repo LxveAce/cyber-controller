@@ -377,3 +377,37 @@ def test_a_log_whose_records_this_version_reads_says_nothing_of_them(path, caplo
         trail.unread()
 
     assert said(caplog) == []
+
+
+# -- what breaking the mend and the count on purpose asked for ----------------------------------
+
+@pytest.mark.parametrize("held", [b"", b"\n\n"], ids=["nothing", "blank lines"])
+def test_a_log_that_holds_no_line_is_opened_again_and_written_to(path, held):
+    AuditTrail(path)
+    path.write_bytes(held)
+
+    trail = AuditTrail(path)
+    trail.record("app_start")
+
+    assert trail.path == path, "the log went on in memory only"
+    assert path.read_bytes().startswith(held) and path.read_bytes().count(b"\n") == (
+        held.count(b"\n") + 1)
+
+
+def test_a_torn_end_of_blanks_with_no_line_end_goes_alone(path):
+    whole = records(path)
+    append(path, b"   ")
+
+    AuditTrail(path)
+
+    assert path.read_bytes() == whole
+
+
+def test_a_file_set_aside_between_listing_and_counting_leaves_the_others_counted(
+        path, monkeypatch):
+    three_with_two_later(path)
+    trail = AuditTrail(path)
+    gone = older(path, 1)   # listed, and moved on by another process before it is read
+    monkeypatch.setattr(AuditTrail, "files", lambda self: [gone, path])
+
+    assert trail.unread() == 2
