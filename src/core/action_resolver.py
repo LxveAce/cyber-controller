@@ -53,6 +53,9 @@ class OfferedAction:
     #: The lines carry the number the board gave the target in its own last scan.
     uses_index: bool
     chain_events: tuple[str, ...]
+    #: Why the row the number came from may not be the board's own, in a person's words
+    #: (:func:`doubt_words`), or empty.
+    doubt: str
 
 
 @dataclass(frozen=True)
@@ -153,6 +156,7 @@ class ActionResolver:
             needs_argument=action.needs_argument,
             uses_index=self._uses_index(action),
             chain_events=tuple(action.chain_events),
+            doubt=doubt_words(target, action.name) if self._uses_index(action) else "",
         )
 
     @staticmethod
@@ -226,6 +230,48 @@ def as_one(lines: Sequence[str]) -> str:
     """The lines of an action as one command, the way a person is asked about them: a line of
     presses is shown as the key (``device_manager.as_shown``)."""
     return " ; ".join(map(as_shown, lines))
+
+
+#: What a person is told of a row whose scan is doubtful, by the reason a board's parser gave
+#: (``extra['doubt']``, as the BW16's gives it), before an action on the row's number.
+DOUBT_WORDS = {
+    "order": ("This row may not be the board's. In this scan {port} printed number {numbers[1]} "
+              "after number {numbers[0]}, and its own list only rises, so a name sent by a device "
+              "nearby may have printed a row. {action} acts on the board's own number {index}, "
+              "whatever name it has."),
+    "twice": ('{port} printed two rows numbered {numbers[0]} in this scan, "{names[0]}" and '
+              '"{names[1]}". A name sent by a device nearby can print a row. The board acts on '
+              "its own row {index}."),
+    "broken": ("In this scan {port} printed a line inside its list that is not a row. A network "
+               "name with a line end in it does that, and such a name can print a row of its own. "
+               "The board acts on its own row {index}, whatever name it has."),
+    "outside": ("This row did not come in a scan the app saw start. The board acts on its own "
+                "row {index}, whatever name it has."),
+}
+SCAN_AGAIN = "Scan again to be sure."
+
+
+def doubt_words(target: Target, action: str) -> str:
+    """Why the row of *target* may not be the board's own, said to a person about to run
+    *action* on its number, each reason in turn, or ``""`` for a row whose scan is not
+    doubtful. A name is a network's, sent over the air: it is shown with no control
+    character."""
+    doubts = target.extra.get("doubt")
+    if not doubts:
+        return ""
+    said = [DOUBT_WORDS[doubt["reason"]].format(
+        port=target.device_source, action=action, index=target.extra.get("index"),
+        numbers=doubt["numbers"], names=[_CTRL_RE.sub("", name) for name in doubt["names"]])
+        for doubt in doubts]
+    return " ".join((*said, SCAN_AGAIN))
+
+
+def ask_words(action: OfferedAction) -> str:
+    """The words a person is asked with before *action* runs: why its row may not be the
+    board's, then the warning for its danger. Empty for an action that has neither."""
+    warning = (safety.lab_only_warning_text(as_one(action.lines), action.danger)
+               if action.danger else "")
+    return "\n\n".join(filter(None, (action.doubt, warning)))
 
 
 def _echo_routed(device_port: str, cmd: str) -> None:
@@ -406,7 +452,8 @@ def run_target_action(
 
     Every check is made before anything is written: the board still offers the action, its lines
     are the same, *busy* (a flash) does not hold the port, a dangerous action is *confirmed*, by
-    a literal ``True``, where *settings* ask for that, the port has a live connection, and no
+    a literal ``True``, where *settings* ask for that, and an action on the number of a doubtful
+    row (:attr:`OfferedAction.doubt`) whatever they say, the port has a live connection, and no
     other run holds it. Then each line goes through
     :meth:`DeviceManager.send_text` as *origin*, bound to that connection, and the first refusal
     or failed write ends the run. A board the app has not identified is given time to answer
@@ -436,9 +483,9 @@ def run_target_action(
                                   "Look at the list again.")
     if busy is not None and busy(port):
         return not_run("busy", f"{port} is busy with a flash. Nothing was sent.")
-    if safety.confirmation_required(offered.danger, settings) and confirmed is not True:
-        return not_run("needs_confirm", safety.lab_only_warning_text(
-            as_one(offered.lines), offered.danger))
+    if ((offered.doubt or safety.confirmation_required(offered.danger, settings))
+            and confirmed is not True):
+        return not_run("needs_confirm", ask_words(offered))
     binding = dm.bind(port)
     if binding is None:
         return not_run("refused", f"{port} has no live connection. Nothing was sent.")

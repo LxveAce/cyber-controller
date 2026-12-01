@@ -6,7 +6,9 @@ one of them, if its lines are still the ones the person was shown.
 
 A run is held to what ``/api/command`` is held to: a signed-in session, the request token, the
 limit on requests, a port the app knows, the board's Dead Man's Switch prompt and the consent
-the Safety settings ask for, given as a literal true. The core's run makes every check before
+the Safety settings ask for, given as a literal true. An action on the number of a row that a
+network's name may have printed is asked about whatever they say, with the reason given first
+(``doubt`` in the list). The core's run makes every check before
 anything is written, and writes each line bound to the connection the run began on, so it is
 the only way these routes reach a board. A run is never tried again here: a line that may have
 reached the board is said to be not known.
@@ -29,6 +31,7 @@ from src.core.action_resolver import (
     OfferedAction,
     PortActions,
     as_one,
+    ask_words,
     run_target_action,
 )
 from src.core.device_manager import Origin
@@ -110,11 +113,11 @@ def _action(action: OfferedAction) -> dict:
         "description": action.description,
         "lines": list(action.lines),
         "danger": action.danger,
-        # The words a person is asked with before a dangerous action is run.
-        "label": safety.lab_only_warning_text(as_one(action.lines), action.danger)
-        if action.danger else "",
+        # The words a person is asked with before a dangerous or doubtful action is run.
+        "label": ask_words(action),
         "needs_argument": action.needs_argument,
         "uses_index": action.uses_index,
+        "doubt": action.doubt,
     }
 
 
@@ -171,7 +174,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         if run.outcome in NOT_STARTED:
             return jsonify({"error": run.reason, "sent": 0}), NOT_STARTED[run.outcome]
         if run.outcome == "needs_confirm":
-            return jsonify(confirm_body(run.danger, as_one(run.lines), ASK)), 403
+            # The core's words: a doubt about the row comes before the danger's.
+            return jsonify({**confirm_body(run.danger, as_one(run.lines), ASK),
+                            "label": run.reason}), 403
         if run.outcome == "refused":
             if at_gate:
                 status, said = gated(run.port)
