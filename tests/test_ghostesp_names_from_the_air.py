@@ -130,6 +130,36 @@ def test_a_line_shaped_like_the_print_with_more_names_than_the_board_keeps_is_re
     assert aps(board(scan_row(0)), proto) != []
 
 
+def test_a_second_print_starts_the_count_again() -> None:
+    # The second print begins before the first one's count has run out, and its row lies past
+    # that count: only a count begun again at the second print holds the row back.
+    names = ["y" * 20 + "\n[0] SSID: a", *FORGED[1:]]
+    assert len(names[0]) == 32
+    once = pineapple(names)
+    assert aps(board(once + once)) == []
+
+
+def test_a_name_of_sixteen_short_lines_holds_rows_back_no_longer_than_its_bytes() -> None:
+    # Each line of one byte and its line end are two bytes of the 32 the name can hold.
+    found = aps(board("SSIDs (1): " + "\na" * 16 + "\n" + scan_row(0)))
+    assert [ev.data["index"] for ev in found] == [0]
+
+
+def test_a_prompt_inside_the_print_is_not_counted_as_bytes_of_it() -> None:
+    # A command written while the board prints lands its prompt inside the print.
+    proto = GhostESPProtocol()
+    lines = ["SSIDs (1):", "ghost> " + "q" * 26, "w"]
+    last = events(lines, proto)[-1]
+    assert last.data == {"message": "w", "names_from_the_air": True}
+
+
+def test_a_name_that_holds_the_first_line_of_a_print_opens_nothing() -> None:
+    proto = GhostESPProtocol()
+    probe = "Probe Req: 11:22:33:44:55:66 -> ff:ff:ff:ff:ff:ff for SSIDs (5): x"
+    assert proto.parse_line(probe).data == {"message": probe}
+    assert [ev.data["index"] for ev in aps(board(scan_row(2)), proto)] == [2]
+
+
 def test_the_print_adds_no_target_and_leaves_a_real_ones_number() -> None:
     pool = TargetPool(EventBus())
     ingestor = TargetIngestor(pool)

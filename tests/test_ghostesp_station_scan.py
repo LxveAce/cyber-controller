@@ -132,6 +132,20 @@ def test_the_lines_out_of_their_order_make_no_station(swap: int) -> None:
     assert clients(lines) == []
 
 
+@pytest.mark.parametrize("drop", range(1, 5))
+def test_a_listed_station_missing_a_line_makes_no_station(drop: int) -> None:
+    lines = listed_station(0)
+    del lines[drop]
+    assert clients(lines) == []
+
+
+@pytest.mark.parametrize("drop", range(1, 6))
+def test_a_new_station_missing_a_line_makes_no_station(drop: int) -> None:
+    lines = new_station()
+    del lines[drop]
+    assert clients(lines) == []
+
+
 def test_a_station_line_without_new_station_before_it_makes_no_station() -> None:
     assert clients(new_station()[1:]) == []
 

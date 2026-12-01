@@ -103,6 +103,17 @@ def test_each_colour_code_of_the_board_may_be_there_or_not(prompt: str) -> None:
     assert noted("scanap").parse_line(prompt + "scanap").event_type == "command_echo"
 
 
+def test_a_line_of_spaces_gives_nothing() -> None:
+    assert GhostESPProtocol().parse_line("     ") is None
+
+
+def test_a_line_behind_the_prompt_is_read_without_the_spaces_it_begins_with() -> None:
+    # A C5 prints an access point's Band line in a call of its own (ap_scan.c:158), so the
+    # prompt of a command written between two calls lands in front of its indent.
+    ev = GhostESPProtocol().parse_line("ghost>      Band: 5GHz,")
+    assert ev.data == {"message": "Band: 5GHz,"}
+
+
 def test_a_name_of_a_network_behind_fixed_text_is_left_as_the_board_printed_it() -> None:
     # `wifistatus` prints the joined network's name raw behind `connected_ssid=` (cmd_wifi.c:562).
     proto = GhostESPProtocol()
