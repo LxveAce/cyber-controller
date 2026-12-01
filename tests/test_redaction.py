@@ -1724,17 +1724,45 @@ def test_a_query_in_other_dress_with_no_signed_field_stays(text):
 
 
 _QUERY_SHAPES = {"a long query": "?" + "a=1&" * 100000, "many lines": "?a" + "\n&b=1" * 100000,
-                 "many queries": "?a=1 " * 100000, "escapes": "?" + "&amp;sign=1" * 50000}
+                 "many queries": "?a=1 " * 100000, "escapes": "?" + "&amp;sign=1" * 50000,
+                 "encoded queries": "%3Fa%3D1 " * 100000, "percent signs": "%" * 400000,
+                 "an encoded long query": "%3f" + "sign%3D1%26" * 40000, "halves": "%3" * 200000}
 
 
 @pytest.mark.parametrize("shape", _QUERY_SHAPES.values(), ids=_QUERY_SHAPES.keys())
 def test_each_query_is_read_once_for_its_signed_fields(shape, monkeypatch):
     # The letters each query is searched over, summed: a query read again from each of its
-    # lines, or to the end of the text, would pass the length of the text.
+    # lines, or to the end of the text, would pass the length of the text. A query is looked
+    # for from where the one before it ended.
     handed: list[int] = []
+    looked: list[int] = []
     monkeypatch.setattr(redaction, "_SIGNED", _Handed(redaction._SIGNED, handed))
+    monkeypatch.setattr(redaction, "_QUERY", _ReadTo(redaction._QUERY, looked))
     assert list(redaction._signed_queries(shape)) == []
-    assert sum(handed) <= len(shape)
+    assert (sum(handed) <= len(shape), sum(looked) <= len(shape)) == (True, True)
+
+
+ENCODED = "https%3A%2F%2Fb.s3.amazonaws.com%2Ffw.bin"
+
+
+@pytest.mark.parametrize("text, out", [
+    (f"GET /api/fetch?u={ENCODED}%3FX-Amz-Credential%3DAKIAEXAMPLE%26X-Amz-Signature%3D0a1b2c3d "
+     "HTTP/1.1", "GET /api/fetch<secret> HTTP/1.1"),
+    (f"u={ENCODED}%3FX-Amz-Signature%3D0a1b2c3d done", f"u={ENCODED}<secret> done"),
+    (f"u={ENCODED}%3fx-amz-credential%3dAKIAEXAMPLE done", f"u={ENCODED}<secret> done"),
+    (f"u={ENCODED}%3Fsp=r%26sig%3DAbCd done", f"u={ENCODED}<secret> done"),
+    (f"{ASSET}?sp=r&sig%3DAbCd", f"{ASSET}<secret>"),
+    (f"{ASSET}?jwt%3deyJ0", f"{ASSET}<secret>"),
+])
+def test_a_signed_link_written_url_encoded_loses_its_query(text, out):
+    check(text, Known(), out, {"secret": 1})
+
+
+@pytest.mark.parametrize("text", [f"u={ENCODED}%3Fdesign%3D1%26sign%3D2 done", "100%3Fine",
+                                  f"u={ENCODED}%3Fsig done", f"{ASSET}?x=1%3Dsig%3D2",
+                                  f"{ASSET}?sig%3C1"])
+def test_an_encoded_query_with_no_signed_field_stays(text):
+    check(text, Known(), text, {})
 
 
 @pytest.mark.parametrize("text", [

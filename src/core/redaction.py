@@ -509,16 +509,19 @@ _CRACKED = re.compile(r"(?<!\w)(?:RECOVERED|KEY FOUND)(?!\w)[^\r\n:\[]{0,100}[:\
                       r"(?P<v>\S[^\r\n]*)")
 #: A query, from its ``?`` to the end of its address: a space, a quote, ``>`` or the end of the
 #: line. It needs no scheme before it: urllib3 names only the path and the query in "Max retries
-#: exceeded with url: /...?...". Nothing after the ``?`` can fail, so a text is read once.
-_QUERY = re.compile(r"\?[^\s\"'>]*")
+#: exceeded with url: /...?...". A link written URL-encoded, as another link's parameter, starts
+#: its query at ``%3F``. Nothing after the start can fail, so a text is read once.
+_QUERY = re.compile(r"(?:\?|%3[Ff])[^\s\"'>]*")
 #: The rest of a query that goes on after a line end, with the ampersand of its next field.
 _QUERY_GOES_ON = re.compile(r"(?:\r\n|\r|\n)&[^\s\"'>]*")
 #: The fields of a query that sign a link: ``sig`` and ``jwt``, as a GitHub release download is
 #: redirected with, ``signature``, S3's ``X-Amz-Signature`` and ``X-Amz-Credential``, and Google
 #: Cloud Storage's ``X-Goog-Signature`` and ``X-Goog-Credential``. The ampersand before one may
-#: be written as HTML, JSON or a URL escapes it.
-_SIGNED = re.compile(r"(?:[?&]|&amp;|\\u0026|%26)(?:sig|signature|jwt|x-amz-signature"
-                     r"|x-amz-credential|x-goog-signature|x-goog-credential)=", re.IGNORECASE)
+#: be written as HTML, JSON or a URL escapes it, the question mark and the equals sign as a URL
+#: escapes them, in either case.
+_SIGNED = re.compile(r"(?:[?&]|&amp;|\\u0026|%26|%3F)(?:sig|signature|jwt|x-amz-signature"
+                     r"|x-amz-credential|x-goog-signature|x-goog-credential)(?:=|%3D)",
+                     re.IGNORECASE)
 
 
 def _signed_queries(text: str) -> Iterator[Found]:
