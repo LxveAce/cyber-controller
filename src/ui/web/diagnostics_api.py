@@ -132,8 +132,11 @@ def _of_the_address(settings: Mapping) -> list[tuple[str, str]]:
     """What the RuView address of *settings* holds of the person's, each with its kind. A host
     that is a name and not a number is a computer's name: the rule for addresses takes out a
     number. When the address holds more than a host and a port, as a path, a query, a fragment
-    or a user can carry a token, the whole address, what follows its port, its user and
-    password, each value of its query and each segment of its path are secrets. An address that
+    or a user can carry a token, the whole address and what follows its port are secrets, so
+    that the address goes wherever it is quoted, its password is a secret and its user a user's
+    name. A segment of its path, a part of its query, the value after ``=`` or the whole part
+    where it has none, and its fragment are each a secret alone only when they can be a token:
+    a word such as ``live`` would be taken out of every word it is part of. An address that
     cannot be read goes whole. Nothing is asked of the network."""
     section = settings.get("ruview")
     url = section.get("url") if isinstance(section, Mapping) else None
@@ -147,10 +150,23 @@ def _of_the_address(settings: Mapping) -> list[tuple[str, str]]:
         parts.hostname) else []
     if parts.path in ("", "/") and not (parts.query or parts.fragment or "@" in parts.netloc):
         return found
-    return found + [("secret", value) for value in (
-        url, url.partition("//" + parts.netloc)[2], parts.username, parts.password,
-        *(pair.partition("=")[2] for pair in parts.query.split("&")), *parts.path.split("/"))
-        if value]
+    alone = (*parts.path.split("/"), parts.fragment,
+             *(value if joined else name
+               for name, joined, value in (pair.partition("=") for pair in parts.query.split("&"))))
+    return found + [(kind, value) for kind, value in (
+        ("secret", url), ("secret", url.partition("//" + parts.netloc)[2]),
+        ("secret", parts.password), ("user", parts.username),
+        *(("secret", part) for part in alone if _a_token(part))) if value]
+
+
+#: A part of an address alone can be a token when it has this many characters or more with a
+#: letter and a digit among them, or the second number of any.
+_TOKEN_MIXED, _TOKEN_ANY = 8, 16
+
+
+def _a_token(part: str) -> bool:
+    return len(part) >= _TOKEN_ANY or (len(part) >= _TOKEN_MIXED and any(map(
+        str.isalpha, part)) and any(map(str.isdigit, part)))
 
 
 def _a_number(host: str) -> bool:
@@ -240,7 +256,7 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
         return [*(("secret", value) for value in _secrets_of(settings)),
                 *_of_the_address(settings)]
 
-    of_settings = listed(of_the_settings, "secret", "computer") or []
+    of_settings = listed(of_the_settings, "secret", "computer", "user") or []
     tokens = (*(value for kind, value in of_settings if kind == "secret"),
               credentials.generated_password or "",
               *(environ.get(name, "") for name in ENV_SECRETS))
@@ -250,7 +266,8 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
         secrets=handed(tokens, "secret"),
         device_names=handed((name for device in found or () for name in _names_of(device)),
                             "device-name"),
-        user_names=handed([credentials.username] if named_user else [], "user"),
+        user_names=handed([*([credentials.username] if named_user else []),
+                           *(value for kind, value in of_settings if kind == "user")], "user"),
         computer_names=handed((value for kind, value in of_settings if kind == "computer"),
                               "computer"),
         ports=tuple(device.port for device in found or ())))

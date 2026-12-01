@@ -417,28 +417,72 @@ def no_network(*_args, **_kwargs):
     raise AssertionError("the network was asked")
 
 
-@pytest.mark.parametrize("url, handed, host", [
-    ("http://192.168.1.40:8080/stream/a7f3k9-token",
-     ["/stream/a7f3k9-token", "stream", "a7f3k9-token"], []),
-    (" https://ruview.local:8443/?token=a7f3k9&view=", ["/?token=a7f3k9&view=", "a7f3k9"],
+@pytest.mark.parametrize("url, handed, user, host", [
+    ("http://192.168.1.40:8080/stream/a7f3k9-token", ["/stream/a7f3k9-token", "a7f3k9-token"],
+     [], []),
+    (" https://ruview.local:8443/?token=a7f3k9&view=", ["/?token=a7f3k9&view="], [],
      ["ruview.local"]),
-    ("http://192.168.1.40:8080?key=a7f3k9", ["?key=a7f3k9", "a7f3k9"], []),
-    ("http://192.168.1.40:8080#a7f3k9-token", ["#a7f3k9-token"], []),
-    ("http://viewer:a7f3k9@192.168.1.40:8080", ["viewer", "a7f3k9"], []),
-    ("http://viewer@Smith-NAS.lan:8080", ["viewer"], ["smith-nas.lan"]),
-    ("http://[fd00::40]:8080/a7f3k9", ["/a7f3k9", "a7f3k9"], []),
-    ("http://p/a7f3k9-token", ["/a7f3k9-token", "a7f3k9-token"], ["p"]),
+    ("http://192.168.1.40:8080?key=a7f3k9q2", ["?key=a7f3k9q2", "a7f3k9q2"], [], []),
+    ("http://192.168.1.40:8080/?a7f3k9tok", ["/?a7f3k9tok", "a7f3k9tok"], [], []),
+    ("http://192.168.1.40:8080/?a=1&token=abc123def456==",
+     ["/?a=1&token=abc123def456==", "abc123def456=="], [], []),
+    ("http://192.168.1.40:8080#a7f3k9-token", ["#a7f3k9-token", "a7f3k9-token"], [], []),
+    ("http://ruview.local:8080/sensing?format=json&live=true", ["/sensing?format=json&live=true"],
+     [], ["ruview.local"]),
+    ("http://192.168.1.40:8080/abcdefghijklmnop", ["/abcdefghijklmnop", "abcdefghijklmnop"], [],
+     []),
+    ("http://192.168.1.40:8080/abcdefghijklmno", ["/abcdefghijklmno"], [], []),
+    ("http://192.168.1.40:8080/a7f3k9q", ["/a7f3k9q"], [], []),
+    ("http://192.168.1.40:8080/12345678", ["/12345678"], [], []),
+    ("http://viewer:a7f3k9@192.168.1.40:8080", ["a7f3k9"], ["viewer"], []),
+    ("http://viewer@Smith-NAS.lan:8080", [], ["viewer"], ["smith-nas.lan"]),
+    ("http://[fd00::40]:8080/a7f3k9", ["/a7f3k9"], [], []),
+    ("http://p/a7f3k9-token", ["/a7f3k9-token", "a7f3k9-token"], [], ["p"]),
+    ("http://:8080/a7f3k9-token", ["/a7f3k9-token", "a7f3k9-token"], [], []),
 ])
 def test_a_ruview_address_that_holds_more_than_a_host_and_a_port_is_handed_over(
-        rig, monkeypatch, url, handed, host):
+        rig, monkeypatch, url, handed, user, host):
+    # Alone, a part is handed over only when it can be a token: eight characters or more with
+    # a letter and a digit, or sixteen or more.
     monkeypatch.setattr("socket.getaddrinfo", no_network)
     made = rig()
     made.settings["ruview"]["url"] = url
     _facts, known, not_listed, passed_over = made.gather()
     assert sorted(known.secrets) == sorted([url.strip(), *handed, "test-pass-123"])
+    assert known.user_names == ("operator-of-the-test", *user, "robin")
     assert known.computer_names == (*host, "deskbox")
-    # A user, a password or a query the address does not have is nothing passed over.
+    # A host, a user, a password or a query the address does not have is nothing passed over.
     assert (not_listed, passed_over) == ((), ())
+
+
+def test_a_plain_word_of_a_ruview_address_is_not_taken_out_of_other_words(rig, ring):
+    made = rig()
+    made.settings["ruview"]["url"] = "http://192.168.1.40:8080/sensing/latest?format=json&live=1"
+    logged(ring, "json.decoder failed on /api/v1/sensing/latest, delivered live")
+
+    got = made.make(note="jsonify failed").get_json()
+
+    assert "\njsonify failed\n" in got["text"]
+    assert got["text"].endswith(" json.decoder failed on /api/v1/sensing/latest, delivered live\n")
+    assert got["removed"] == {}
+
+
+def test_a_token_alone_in_a_ruview_address_s_query_is_taken_out_where_it_is_quoted_alone(
+        rig, ring):
+    made = rig()
+    made.settings["ruview"]["url"] = "http://192.168.1.40:8080/?a7f3k9tok"
+    logged(ring, "bad token a7f3k9tok")
+    got = made.make(note="it broke").get_json()
+    assert "a7f3k9tok" not in got["text"] and got["removed"] == {"secret": 1}
+
+
+def test_the_user_of_a_ruview_address_is_taken_out_as_a_user_s_name_and_only_as_a_word(
+        rig, ring):
+    made = rig()
+    made.settings["ruview"]["url"] = "http://viewer:a7f3k9q2@192.168.1.40:8080"
+    text = made.make(note="the reviewer said viewer could not sign in with a7f3k9q2",
+                     logs="none").get_json()["text"]
+    assert "\nthe reviewer said <user> could not sign in with <secret>\n" in text
 
 
 @pytest.mark.parametrize("url, host", [
@@ -1174,7 +1218,7 @@ def head_of(text):
     ((CaptureStore, "all"), ["secrets", "network names"]),
     ((CaptureStore, "rows_held_apart"), ["secrets"]),
     ((DeviceManager, "list_devices"), ["device names or serial numbers", "port names"]),
-    (None, ["secrets", "computer names"]),
+    (None, ["secrets", "user names", "computer names"]),
 ])
 def test_a_source_that_raises_gives_nothing_and_the_report_says_what_was_not_looked_for(
         rig, ring, monkeypatch, source, kinds):
@@ -1219,8 +1263,8 @@ def test_settings_that_cannot_be_read_are_said_and_leave_the_secrets_of_the_envi
     _facts, known, not_listed, _passed_over = made.gather()
     assert sorted(known.secrets) == sorted([GITHUB, "made-password-of-the-test",
                                             "test-pass-123"])
-    # The host of the RuView address is not known either.
-    assert not_listed == ("secret", "computer")
+    # The host and the user of the RuView address are not known either.
+    assert not_listed == ("secret", "computer", "user")
 
 
 def test_no_settings_file_is_settings_with_no_secret(rig):
