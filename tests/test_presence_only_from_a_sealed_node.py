@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.core import node_link, node_provision
+from src.core import arm_gate, node_link, node_provision
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.node_link import NodeLink
@@ -385,3 +385,27 @@ def test_a_real_nodes_reading_reaches_the_model_only_when_the_keys_agree(monkeyp
 
     assert hub.sensing.count == (1 if agree else 0)
     assert hub.sensing.not_taken() == ([], 0)
+
+
+def test_a_board_s_word_of_its_gate_is_told_from_any_port_and_a_plain_port_s_reading_is_not():
+    """A shared observer handles both kinds of event. Arm state can come from any port, but
+    rejected presence readings must never reach the arm topics.
+    """
+    hub = _hub()
+    _plain_port(hub, "COM9")
+    link, _says = _node_link(hub)
+    told: list = []
+    hub.bus.subscribe(arm_gate.SAID, lambda _topic, payload: told.append(payload))
+    armed = ParsedEvent("arm_state", {"state": "armed"}, "arm state: armed")
+
+    hub._on_parsed_event(armed, "COM9")
+    hub._on_parsed_event(armed, link.port)
+
+    assert told == [{"port": "COM9"}, {"port": link.port}]
+    assert hub.sensing.not_taken() == ([], 0)
+
+    hub._on_parsed_event(VERDICT, "COM9")
+
+    assert told == [{"port": "COM9"}, {"port": link.port}]
+    assert hub.sensing.nodes(now=0.0) == []
+    assert [entry["port"] for entry in hub.sensing.not_taken()[0]] == ["COM9"]
