@@ -127,6 +127,20 @@ def test_a_hidden_network_and_a_name_that_ends_in_two_numbers_are_whole_rows():
     assert given(events) == [0, 1, 2] and not_sure(events) == []
 
 
+def test_a_line_that_does_not_end_in_two_bytes_behind_a_space_is_no_tail():
+    # scanall prints each byte as "%02X", upper case, and a space between the name and the
+    # first byte (WiFiScan.cpp:7619, 7653-7661).
+    for line in ("fe 0a", "Room12 34", "Room 42", "12 34 Main Street"):
+        parser = scanning()
+        parse(parser, read(printed(A, "Home")))
+
+        event = parser.parse_line(line)
+
+        assert event.event_type == "info", line
+        assert parser.numbers_not_sure() == "", line
+        assert given(parse(parser, read(printed(B, "Lab")))) == [1], line
+
+
 def test_the_tail_of_a_row_means_nothing_while_no_number_stands():
     parser = MarauderProtocol()
 
@@ -163,6 +177,7 @@ def test_a_sniffbeacon_row_has_no_two_bytes_and_changes_no_number():
 
     assert given(events) == [None, 0]
     assert not_sure(events) == []
+    assert parser.numbers_not_sure() == ""
 
 
 def test_a_network_printed_twice_in_one_list_ends_the_numbers():
@@ -209,6 +224,27 @@ def test_a_load_the_app_sent_ends_the_numbers():
     echo = parser.parse_line("#load -a")
 
     assert echo.data == {"cause": "not_sure", "why": "added"}
+
+
+def test_a_load_before_the_first_row_of_a_list_ends_the_numbers():
+    # The loaded networks come before every network the scan lists after them.
+    parser = scanning()
+    parser.note_command("load -a")
+
+    echo = parser.parse_line("#load -a")
+
+    assert echo.data == {"cause": "not_sure", "why": "added"}
+    assert given(parse(parser, read(printed(A, "Home")))) == [None]
+
+
+def test_an_add_while_no_list_is_numbered_changes_nothing():
+    parser = MarauderProtocol()
+    parser.note_command("add -a -b 02:00:00:00:00:01")
+
+    echo = parser.parse_line("#add -a -b 02:00:00:00:00:01")
+
+    assert echo.event_type == "info"
+    assert parser.numbers_not_sure() == ""
 
 
 def test_an_add_of_a_station_is_no_add_to_the_list_of_networks():
@@ -380,6 +416,13 @@ def test_the_answer_to_info_gives_the_address_and_channel_of_the_number_asked():
     assert all("index" not in event.data for event in events if event.event_type != "ap_info")
 
 
+def test_the_answer_gives_the_address_as_a_scan_row_does():
+    # info -a prints the address in upper case (macToString), a scan row in lower case.
+    events = asked(scanning(), 3, info_answer("x", A))
+
+    assert answers(events)[0] == {"index": 3, "bssid": A}
+
+
 def test_every_address_line_of_the_answer_is_given():
     # The board prints one. A second can only have come from the name.
     events = asked(scanning(), 3, info_answer("x\n   BSSID: 02:00:00:00:00:09"))
@@ -425,6 +468,27 @@ def test_info_without_a_number_is_no_answer_about_a_network():
     events = parse(parser, ["#info", "BSSID: 02:00:00:00:00:01", "Channel: 6"])
 
     assert answers(events) == []
+
+
+def test_another_command_with_a_number_behind_a_is_no_info():
+    parser = scanning()
+    parser.note_command("select -a 3")
+
+    events = parse(parser, ["#select -a 3", "BSSID: 02:00:00:00:00:01", "Channel: 6"])
+
+    assert answers(events) == []
+
+
+def test_info_with_a_word_that_is_no_plain_number_is_no_answer():
+    # The board reads the word with toInt (CommandLine.cpp:1772): "3x" is 3 to it, and the
+    # Arabic-Indic three is 0. The app reads no answer it cannot tie to the number it sent.
+    for word in ("3x", "٣"):
+        parser = scanning()
+        parser.note_command(f"info -a {word}")
+
+        events = parse(parser, [f"#info -a {word}", "BSSID: 02:00:00:00:00:01", "Channel: 6"])
+
+        assert answers(events) == [], word
 
 
 # ── no capture and no file from a line ────────────────────────────────
