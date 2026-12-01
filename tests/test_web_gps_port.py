@@ -161,3 +161,46 @@ def test_closing_the_app_takes_every_feed_off_its_board(monkeypatch):
     rig.app.extensions["cc_begin_close"]()
     rig.app.extensions["cc_finish_close"]()
     assert [board.callbacks for board in boards] == [[], []]
+
+
+# A network's name that is a whole GPS sentence with its right sum: 27 bytes, a name of 32 at most.
+_NAMED = "$GPRMC,,A,1000,N,1000,E*01"
+_SCAN = [
+    "RSSI: -50 Ch: 6 BSSID: aa:bb:cc:dd:ee:01 ESSID: cafe",
+    "RSSI: -61 Ch: 1 BSSID: aa:bb:cc:dd:ee:02 ESSID: printer",
+]
+
+
+def _said_among_the_scan(board, where):
+    lines = list(_SCAN)
+    lines.insert({"first": 0, "middle": 1, "last": 2}[where], _NAMED)
+    for line in lines:
+        board.say(line)
+
+
+@pytest.mark.parametrize("where", ["first", "middle", "last"])
+def test_a_name_that_is_a_sentence_on_a_port_showing_a_scan_is_a_fix_marked_not_sure(
+        monkeypatch, where):
+    rig = _Rig(monkeypatch, "COM9", air=_air(COM9=("sniffbeacon",)))
+    _said_among_the_scan(rig.connect("COM9"), where)
+    data = rig.gps()
+    assert data["has_fix"] is True
+    assert data["sure"] is False
+    assert "running sniffbeacon and prints what other devices send" in data["why"]
+
+
+@pytest.mark.parametrize("where", ["first", "middle", "last"])
+def test_a_name_that_is_a_sentence_on_a_port_nothing_is_known_of_is_not_sure_either(
+        monkeypatch, where):
+    rig = _Rig(monkeypatch, "COM9")
+    _said_among_the_scan(rig.connect("COM9"), where)
+    data = rig.gps()
+    assert data["has_fix"] is True
+    assert data["sure"] is False
+    assert "The app does not know what COM9 is running." in data["why"]
+
+
+def test_a_sentence_inside_a_scan_row_is_no_fix(monkeypatch):
+    rig = _Rig(monkeypatch, "COM9")
+    rig.connect("COM9").say(f"RSSI: -50 Ch: 6 BSSID: aa:bb:cc:dd:ee:01 ESSID: {_NAMED}")
+    assert rig.gps() == {"has_fix": False}
