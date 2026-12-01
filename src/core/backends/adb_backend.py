@@ -708,7 +708,7 @@ def install_rayhunter(on_line: Line, serial: Optional[str] = None,
                 shutil.rmtree(extract_dir)
             os.makedirs(extract_dir, exist_ok=True)
         except OSError as e:
-            on_line(f"[error] {extract_dir} could not be emptied for the release, so no "
+            on_line(f"[error] {extract_dir} could not be emptied or made for the release, so no "
                     f"installer is run. The system said: {e}")
             return 1
 

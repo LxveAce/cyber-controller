@@ -620,9 +620,28 @@ def test_the_older_install_runs_nothing_when_what_an_earlier_download_left_canno
 
     assert started == []
     assert orbic.said[-1].startswith(
-        f"[error] {left.parent} could not be emptied for the release, so no installer is run. "
-        "The system said: ")
+        f"[error] {left.parent} could not be emptied or made for the release, so no installer "
+        "is run. The system said: ")
     assert f"[extract] {ARCHIVE}" not in orbic.said
+
+
+def test_the_older_install_runs_nothing_when_the_folder_for_the_release_cannot_be_made(
+        monkeypatch, tmp_path):
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(an_archive()))
+    in_the_way = Path(OLD_FOLDER) / f"rayhunter-{TAG}"
+    in_the_way.parent.mkdir(parents=True)
+    in_the_way.write_bytes(b"a file where the folder would be")
+    started = []
+    monkeypatch.setattr(adb_backend, "_run_adb",
+                        lambda argv, on_line, timeout=120: started.append(argv) or (0, ""))
+
+    assert adb_backend.install_rayhunter(orbic.said.append) == 1
+
+    assert started == []
+    assert orbic.said[-1].startswith(
+        f"[error] {in_the_way} could not be emptied or made for the release, so no installer "
+        "is run. The system said: ")
+    assert in_the_way.read_bytes() == b"a file where the folder would be"
 
 
 # -- the hold while it is unpacked ---------------------------------------------------------------
