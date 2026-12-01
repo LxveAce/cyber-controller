@@ -310,9 +310,15 @@ TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
 
 
 from src.core.broadcast import BroadcastVerb  # noqa: E402  (bottom import avoids a cycle)
+from src.core.device_manager import CTRL_C  # noqa: E402
 
 BROADCAST_CAPABILITIES = {
     BroadcastVerb.SUBGHZ_SCAN: ((), "subghz rx"),
+    # The key alone, three presses in one write: a RAW file sent with subghz tx_from_file looks
+    # for a press three times before it ends. No line end after it, no exit (it would close the
+    # command line until DTR falls and rises again), no loader close (it would close an app a
+    # person opened at the Flipper).
+    BroadcastVerb.STOP_ALL: ((), CTRL_C * 3),
     # Adapter information lists no nearby devices, so exclude Flipper from BLE scans. The stock
     # CLI also lacks BLE spam.
 }
