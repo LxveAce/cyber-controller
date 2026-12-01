@@ -8,9 +8,10 @@ entry goes. The Qt, Tk and terminal trees are not read: nothing new is built the
 What is looked for: ``os.remove``, ``unlink``, ``rmtree``, ``rmdir``, ``removedirs``,
 ``truncate``, a ``deque`` with a ``maxlen``, ``popitem(last=False)``, ``pop(0)``, the rotating
 handlers of ``logging``, a function whose name holds ``prune`` or ``evict``, an assignment that
-keeps a slice of what it assigns to or the end of anything (``rows = rows[-500:]``), and ``del``
-of a slice. A file replaced by a newer one (``os.replace``) is how every store writes, and is not
-looked for.
+keeps a slice of what it assigns to or the end of anything (``rows = rows[-500:]``), ``del`` of a
+slice, and a move, which takes the place of whatever has the name it moves to: ``os.replace``,
+``os.rename``, ``os.renames``, ``shutil.move``, and the ``replace`` or ``rename`` of a path. A
+path's is told from a text's by its one argument: a text's ``replace`` takes two.
 """
 from __future__ import annotations
 
@@ -18,6 +19,8 @@ import ast
 from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 #: The trees that are not read.
@@ -36,7 +39,12 @@ NOT_DATA = "NOT_DATA"
 #: A view of what is around now, which the world outside fills. It keeps the newest, counts what
 #: went since it was last cleared, and gives that count as ``dropped``.
 A_LIVE_LIST = "A_LIVE_LIST"
-REASONS = (A_PERSONS_ACT, NEVER_FINISHED, WORKING_STATE, NOT_DATA, A_LIVE_LIST)
+#: A file or a folder is moved into its place: a whole new copy over the older copy of the same
+#: thing, or anything to a name no file has, so nothing a person kept is lost. What goes with it
+#: is the temp or staging copy of a write that failed, and the older copy once the new one stands.
+WRITES_ITS_NEW_COPY = "WRITES_ITS_NEW_COPY"
+REASONS = (A_PERSONS_ACT, NEVER_FINISHED, WORKING_STATE, NOT_DATA, A_LIVE_LIST,
+           WRITES_ITS_NEW_COPY)
 
 #: What a removal that nobody has listed is asked.
 QUESTION = ("Is this a person's data? If it is, the app may not remove it on its own. "
@@ -56,6 +64,13 @@ class Removal(NamedTuple):
 # -- the list -------------------------------------------------------------------------------------
 
 REMOVALS = {
+    "src/config/settings.py": {
+        "_set_aside": Removal(WRITES_ITS_NEW_COPY, {"rename": 1},
+                              "Settings that cannot be read, moved to a name no file has and "
+                              "kept."),
+        "_save_settings_unlocked": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+                                           "The settings, a whole new copy moved over them."),
+    },
     "src/core/action_resolver.py": {
         "AskedWords.ask": Removal(WORKING_STATE, {"popitem(last=False)": 1},
                                   "The words of the newest questions the app asked. A yes to "
@@ -71,19 +86,24 @@ REMOVALS = {
                                      "before the checked archive is unpacked into it."),
         "install_manual": Removal(NEVER_FINISHED, {"unlink": 2},
                                   "The config and init files written to temp to be pushed."),
-        "_write_active_pointer": Removal(NEVER_FINISHED, {"os.remove": 1},
-                                         "The temp file of a pointer that was not written."),
+        "_write_active_pointer": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
+                                         "The pointer to the installer in use, a whole new copy "
+                                         "moved over it. Its temp file goes when it was not "
+                                         "written."),
         "provision_installer": Removal(NOT_DATA, {"rmtree": 2},
                                        "A staging folder that was not promoted, and the older "
                                        "unpacked installers once a newer one is in place. The "
                                        "archives stay kept in the downloads."),
-        "_atomic_promote": Removal(NOT_DATA, {"rmtree": 1},
-                                   "The earlier unpacked installer, once the new one is in "
-                                   "its place."),
+        "_atomic_promote": Removal(WRITES_ITS_NEW_COPY, {"replace": 3, "rmtree": 1},
+                                   "The unpacked installer, moved aside for a new one checked "
+                                   "in staging and removed once that one is in its place, or "
+                                   "moved back."),
     },
     "src/core/backends/sd_backend.py": {
-        "download_image": Removal(NEVER_FINISHED, {"unlink": 1},
-                                  "The part file of a download that failed or came short."),
+        "download_image": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
+                                  "An image downloaded whole and moved over the cached one of "
+                                  "its name. The part file goes when the download failed or "
+                                  "came short."),
     },
     "src/core/backup.py": {
         "let_go": Removal(NEVER_FINISHED, {"os.remove": 1},
@@ -112,8 +132,12 @@ REMOVALS = {
                                   "The 16-bit part of a UUID read off its text."),
     },
     "src/core/capture_store.py": {
-        "CaptureStore.save": Removal(NEVER_FINISHED, {"os.remove": 1},
-                                     "The temp file of a save that failed."),
+        "CaptureStore._set_aside": Removal(WRITES_ITS_NEW_COPY, {"rename": 1},
+                                           "A capture file that cannot be read, moved to a name "
+                                           "no file has and kept."),
+        "CaptureStore.save": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
+                                     "The capture list, a whole new copy moved over it. Its "
+                                     "temp file goes when the save failed."),
     },
     "src/core/cross_comm.py": {
         "TargetPool.add": Removal(A_LIVE_LIST, {"popitem(last=False)": 1},
@@ -138,9 +162,10 @@ REMOVALS = {
             "A download's part file that has not changed for more than an hour."),
         "keep": Removal(NEVER_FINISHED, {"os.remove": 1},
                         "What a download that was refused or failed left, and its record."),
-        "_put_in_place": Removal(A_PERSONS_ACT, {"os.remove": 2},
-                                 "A download a person started takes the place of the kept file "
-                                 "of its name. A new file whose record failed goes again."),
+        "_put_in_place": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 2, "replace": 4},
+                                 "A download takes the place of the kept file of its name, an "
+                                 "older one of the same build, with its record. A new file "
+                                 "whose record failed goes again."),
     },
     "src/core/drone_watch.py": {
         "DroneWatchModel._evict_stalest": Removal(WORKING_STATE, {"evict": 1},
@@ -154,6 +179,9 @@ REMOVALS = {
     "src/core/firmware_artifact.py": {
         "_copy_verified_file": Removal(NOT_DATA, {"a slice kept": 1},
                                        "The bytes of a copy that are still to be written."),
+        "_publish_no_replace": Removal(WRITES_ITS_NEW_COPY, {"rename": 1},
+                                       "A checked import, moved to the name of its identity, "
+                                       "which no folder has. One that has it is refused."),
         "ArtifactStore.import_set": Removal(NEVER_FINISHED, {"rmtree": 1},
                                             "The staging folder of an import not published."),
     },
@@ -162,8 +190,9 @@ REMOVALS = {
         "_remove_what_an_interrupted_arrival_left": Removal(
             NEVER_FINISHED, {"os.remove": 1},
             "A file still arriving that has not changed for more than an hour."),
-        "take": Removal(NEVER_FINISHED, {"os.remove": 1},
-                        "What a file that did not arrive whole left."),
+        "take": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
+                        "A file that arrived whole, moved onto a name held for it that no file "
+                        "has. What a file that did not arrive whole left goes."),
     },
     "src/core/flash_core.py": {
         "flash_suicide": Removal(NEVER_FINISHED, {"rmtree": 1},
@@ -177,8 +206,15 @@ REMOVALS = {
                                         "The scratch folder of one flash, when it ends."),
     },
     "src/core/flock.py": {
-        "FlockSession.checkpoint": Removal(NEVER_FINISHED, {"unlink": 1},
-                                           "The temp file of a checkpoint that failed."),
+        "FlockSession.checkpoint": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
+                                           "The cameras of a drive, a whole new copy moved over "
+                                           "the last checkpoint. Its temp file goes when the "
+                                           "write failed."),
+    },
+    "src/core/flock_osm.py": {
+        "fetch_alpr_geojson": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+                                      "The cached answer for the cameras of an area, a newer "
+                                      "whole copy moved over it."),
     },
     "src/core/handshake.py": {
         "_probe_meshtastic_stream.put": Removal(NOT_DATA, {"del a slice": 1},
@@ -190,6 +226,11 @@ REMOVALS = {
         "import_incidents": Removal(NOT_DATA, {"a slice kept": 2},
                                     "The lines of a file read in memory. Past the limit the "
                                     "report says it was cut, and the file is not touched."),
+    },
+    "src/core/install.py": {
+        "backup_config_dir": Removal(WRITES_ITS_NEW_COPY, {"move": 1},
+                                     "The app's folder, moved to a name no folder has and kept, "
+                                     "when a person starts afresh in the Qt window."),
     },
     "src/core/kept_files.py": {
         "remove_file": Removal(A_PERSONS_ACT, {"os.remove": 1},
@@ -204,13 +245,15 @@ REMOVALS = {
                                "The files beside one a person deletes by its route."),
     },
     "src/core/log_files.py": {
-        "KeptLogHandler._set_aside": Removal(NEVER_FINISHED, {"os.remove": 1},
-                                             "The empty file that held a name for a set-aside "
-                                             "the system refused."),
+        "KeptLogHandler._set_aside": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
+                                             "The log, moved to the next number over the empty "
+                                             "file that held that name for it. The empty file "
+                                             "goes when the system refuses the move."),
     },
     "src/core/macro_catalog.py": {
-        "_atomic_write": Removal(NEVER_FINISHED, {"unlink": 1},
-                                 "The temp file of a write that failed."),
+        "_atomic_write": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
+                                 "A file of the macros, a whole new copy moved over it. Its temp "
+                                 "file goes when the write failed."),
         "MacroCatalog._remove": Removal(A_PERSONS_ACT, {"unlink": 1},
                                         "A macro a person deletes, or its old file when they "
                                         "rename it."),
@@ -219,6 +262,10 @@ REMOVALS = {
         "MacroRecorder.delete_macro": Removal(A_PERSONS_ACT, {"unlink": 1},
                                               "A recorded macro a person deletes in the Qt "
                                               "tab."),
+    },
+    "src/core/map_tiles.py": {
+        "TileCache.store": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+                                   "A map tile, a newer whole copy moved over the cached one."),
     },
     "src/core/mesh_messages.py": {
         "MeshMessages._keep": Removal(A_LIVE_LIST, {"pop(0)": 1},
@@ -231,16 +278,19 @@ REMOVALS = {
                                         "The wordlist is not touched."),
     },
     "src/core/node_provision.py": {
-        "_acquire_file_lock": Removal(NEVER_FINISHED, {"unlink": 1},
-                                      "A lock file a holder that was stopped left."),
+        "_acquire_file_lock": Removal(NEVER_FINISHED, {"rename": 2, "unlink": 1},
+                                      "A lock file a holder that was stopped left, moved to a "
+                                      "name of its own and removed, or moved back when it was "
+                                      "another's."),
         "_release_file_lock": Removal(NEVER_FINISHED, {"unlink": 1}, "Its own lock file."),
     },
     "src/core/qflipper_tool.py": {
         "provision_qflipper": Removal(NEVER_FINISHED, {"rmtree": 1},
                                       "The staging folder of an install not promoted."),
-        "_atomic_promote": Removal(NOT_DATA, {"rmtree": 1},
-                                   "The earlier install of qFlipper, once the new one is in "
-                                   "its place."),
+        "_atomic_promote": Removal(WRITES_ITS_NEW_COPY, {"replace": 3, "rmtree": 1},
+                                   "The install of qFlipper, moved aside for a new one checked "
+                                   "in staging and removed once that one is in its place, or "
+                                   "moved back."),
         "_rm": Removal(NEVER_FINISHED, {"os.remove": 1},
                        "The archive of qFlipper, downloaded beside its install, once it is "
                        "unpacked or the install stopped."),
@@ -255,10 +305,12 @@ REMOVALS = {
         "parse_command": Removal(NOT_DATA, {"pop(0)": 1}, "The word nmap at a command's start."),
     },
     "src/core/recon/scan_store.py": {
-        "_atomic_write": Removal(NEVER_FINISHED, {"unlink": 1},
-                                 "The temp file of a write that failed."),
-        "ScanStore._create": Removal(NEVER_FINISHED, {"rmtree": 1},
-                                     "The staging folder of a scan not made."),
+        "_atomic_write": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
+                                 "A file of a scan, a whole new copy moved over it. Its temp "
+                                 "file goes when the write failed."),
+        "ScanStore._create": Removal(WRITES_ITS_NEW_COPY, {"rename": 1, "rmtree": 1},
+                                     "A scan's staging folder, moved to the scan's name, which "
+                                     "no folder has, or removed when the scan was not made."),
         "ScanStore.delete": Removal(A_PERSONS_ACT, {"rmtree": 1},
                                     "A scan a person deletes by its route, or the folder of one "
                                     "the service just made and could not start."),
@@ -270,10 +322,17 @@ REMOVALS = {
                                     "The relaunch's own file, once its arguments are read."),
     },
     "src/core/releases.py": {
-        "_keep": Removal(NEVER_FINISHED, {"os.remove": 1},
-                         "The part file of an answer that could not be kept."),
+        "_keep": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
+                         "GitHub's answer for a release, a newer whole copy moved over the one "
+                         "kept. Its part file goes when it could not be kept."),
     },
     "src/core/self_update.py": {
+        "_apply_unix": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+                               "The app's own program, replaced by the checked update a person "
+                               "chose."),
+        "self_update": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+                               "A checked update, moved over the staged copy an earlier attempt "
+                               "left."),
         "_quiet_remove": Removal(NEVER_FINISHED, {"os.remove": 1},
                                  "An update's own part file, swap script or relaunch file "
                                  "when the update stopped, and the notice of a failed update "
@@ -307,14 +366,21 @@ REMOVALS = {
                                            "limit.", "_ble_dropped"),
     },
     "src/core/tool_bundle.py": {
-        "_extract_pack_transaction": Removal(NOT_DATA, {"rmtree": 2},
-                                             "The staging folder of a tool's install, and the "
-                                             "earlier install once the new one is in place."),
+        "_extract_verified": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+                                     "Each file of a tool's pack, written beside its name in a "
+                                     "new staging folder and moved onto it."),
+        "_extract_pack_transaction": Removal(WRITES_ITS_NEW_COPY, {"replace": 3, "rmtree": 2},
+                                             "A tool's install, moved aside for a new one "
+                                             "checked in staging and removed once that one is "
+                                             "in its place, or moved back. The staging goes "
+                                             "when the install stops."),
     },
     "src/core/tool_installer.py": {
-        "_install_tool_download": Removal(NOT_DATA, {"rmtree": 2},
-                                          "The staging folder of a tool's install, and the "
-                                          "earlier install once the new one is in place."),
+        "_install_tool_download": Removal(WRITES_ITS_NEW_COPY, {"replace": 3, "rmtree": 2},
+                                          "A tool's install, moved aside for a new one checked "
+                                          "in staging and removed once that one is in its "
+                                          "place, or moved back. The staging goes when the "
+                                          "install stops."),
     },
     "src/core/tool_jobs.py": {
         "_Job": Removal(WORKING_STATE, {"maxlen": 1}, "The last lines of a job's log."),
@@ -324,8 +390,9 @@ REMOVALS = {
     "src/core/wardrive.py": {
         "scan_row": Removal(NOT_DATA, {"a slice kept": 1},
                             "The two bytes a board prints after a name."),
-        "_atomic_write_text": Removal(NEVER_FINISHED, {"unlink": 1},
-                                      "The part file of an export that failed."),
+        "_atomic_write_text": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
+                                      "An export, a whole copy moved onto the path a person "
+                                      "chose. Its part file goes when the write failed."),
     },
     "src/core/wardrive_import.py": {
         "iter_wigle_rows": Removal(NOT_DATA, {"a slice kept": 1},
@@ -341,6 +408,10 @@ REMOVALS = {
     },
     "src/core/wordlist_manager.py": {
         "filename_for": Removal(NOT_DATA, {"a slice kept": 1}, "The .gz cut off a file's name."),
+        "download_wordlist": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+                                     "A wordlist downloaded and checked, moved over the file of "
+                                     "its name: one that did not check, or one a person fetches "
+                                     "again."),
         "_rm": Removal(NEVER_FINISHED, {"os.remove": 1},
                        "The part files of a download that failed or did not check."),
     },
@@ -375,9 +446,14 @@ REMOVALS = {
                                              "frame or as text handed on."),
     },
     "src/security/audit_trail.py": {
-        "_atomic_write_bytes": Removal(NEVER_FINISHED, {"unlink": 2},
-                                       "The temp copy of a write, and copies earlier writes "
-                                       "left, whose records the file still holds."),
+        "_atomic_write_bytes": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 2},
+                                       "A file of the log, a whole new copy moved over it. Its "
+                                       "temp copy goes when the write failed, and so do copies "
+                                       "earlier writes left, whose records the file still "
+                                       "holds."),
+        "AuditTrail._room": Removal(WRITES_ITS_NEW_COPY, {"replace": 2},
+                                    "Each file of the log moved one place along, up to the "
+                                    "lowest place no file has, or moved back."),
         "AuditTrail._drop_count": Removal(NEVER_FINISHED, {"unlink": 1},
                                           "The file of the count of unwritten records, once its "
                                           "record stands in the log, or by a clear."),
@@ -393,12 +469,19 @@ REMOVALS = {
                                      "The wipe a person armed, or its reset."),
     },
     "src/security/encrypted_storage.py": {
+        "SecureStorage.save": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+                                      "The encrypted store, a whole new copy moved over it."),
         "SecureStorage._stage": Removal(NEVER_FINISHED, {"unlink": 1},
                                         "The temp file of a staged write."),
+        "SecureStorage._publish_bounded": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+                                                  "An entry of the encrypted store, a newer "
+                                                  "revision moved over the one it was checked "
+                                                  "against."),
     },
     "src/security/physical_key.py": {
-        "save_config": Removal(NEVER_FINISHED, {"unlink": 1},
-                               "The temp file of a write that failed."),
+        "save_config": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
+                               "The gate file, a whole new copy moved over it. Its temp file "
+                               "goes when the write failed."),
         "_secure_delete": Removal(A_PERSONS_ACT, {"a slice kept": 1, "os.remove": 1, "unlink": 1},
                                   "A macro a person deletes, or a file of the wipe they "
                                   "armed."),
@@ -407,21 +490,32 @@ REMOVALS = {
         "stage_key_file": Removal(NEVER_FINISHED, {"unlink": 2},
                                   "A staged key that an attempt cut short left, or that does "
                                   "not read back."),
+        "commit_key_file": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+                                   "The staged key moved over the key file, when a person "
+                                   "changes the gate's key or that change is finished."),
         "discard_key_file": Removal(NEVER_FINISHED, {"unlink": 1},
                                     "A staged key that was not taken."),
+        "rebuild_config": Removal(A_PERSONS_ACT, {"replace": 1},
+                                  "A rebuild of the gate a person asks for keeps the gate file it "
+                                  "replaces as .damaged, in the place of one an earlier rebuild "
+                                  "kept."),
     },
     "src/security/vault.py": {
-        "_atomic_write": Removal(NEVER_FINISHED, {"unlink": 1},
-                                 "The temp file of a write that failed."),
+        "_atomic_write": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
+                                 "A file of the vault, a whole new copy moved over it. Its temp "
+                                 "file goes when the write failed."),
     },
     "src/security/web_auth.py": {
-        "_write_record": Removal(NEVER_FINISHED, {"os.remove": 1},
-                                 "The temp file of a write that failed."),
+        "_write_record": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
+                                 "The saved web password, a whole new copy moved over it. Its "
+                                 "temp file goes when the write failed."),
         "_unlink_web_auth_file": Removal(A_PERSONS_ACT, {"unlink": 1},
                                          "The saved web password a person clears."),
     },
     "src/security/web_lockout.py": {
-        "_write": Removal(NEVER_FINISHED, {"unlink": 1}, "The temp file of a write that failed."),
+        "_write": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
+                          "The count of refused sign-ins, a whole new copy moved over it. Its "
+                          "temp file goes when the write failed."),
     },
     "src/ui/packaged_smoke.py": {
         "_emit": Removal(NOT_DATA, {"a slice kept": 1},
@@ -446,6 +540,9 @@ REMOVALS = {
 
 #: The handlers of ``logging`` that delete the oldest file of a log when it rolls over.
 HANDLERS = ("RotatingFileHandler", "TimedRotatingFileHandler")
+#: What moves a file or a folder, by the module it is called on. A move takes the place of
+#: whatever has the name it is moved to.
+MOVES = {"os": ("replace", "rename", "renames"), "shutil": ("move",)}
 
 
 def _is_false(node) -> bool:
@@ -485,7 +582,11 @@ def _kinds_of_a_call(call: ast.Call):
     if not isinstance(called, ast.Attribute):
         return
     name, of = called.attr, called.value
-    if name == "remove" and isinstance(of, ast.Name) and of.id == "os":
+    if isinstance(of, ast.Name) and name in MOVES.get(of.id, ()):
+        yield name
+    elif name in ("replace", "rename") and len(call.args) == 1 and not call.keywords:
+        yield name  # a path's: a text's replace takes two
+    elif name == "remove" and isinstance(of, ast.Name) and of.id == "os":
         yield "os.remove"
     elif name in ("unlink", "rmtree", "rmdir", "removedirs", "truncate"):
         yield name
@@ -658,7 +759,15 @@ def test_the_reading_finds_each_kind_by_its_place():
         "    rows[:] = rows[1:]\n"
         "    first[0] = first[0][1:]\n"
         "    held: list = held[2:]\n"
-        "    del rows[:3]\n")
+        "    del rows[:3]\n"
+        "def moves(path, rows):\n"
+        "    os.replace(path, rows)\n"
+        "    os.replace(src=path, dst=rows)\n"
+        "    os.rename(path, rows)\n"
+        "    os.renames(path, rows)\n"
+        "    shutil.move(path, rows)\n"
+        "    path.replace(rows)\n"
+        "    path.rename(rows)\n")
 
     assert found == {
         "<module>": Counter({"os.remove": 1}),
@@ -672,12 +781,14 @@ def test_the_reading_finds_each_kind_by_its_place():
         "evict_all": Counter({"evict": 1}),
         "logs": Counter({"RotatingFileHandler": 1, "TimedRotatingFileHandler": 1, "maxlen": 2,
                          "a slice kept": 7, "del a slice": 1}),
+        "moves": Counter({"replace": 3, "rename": 2, "renames": 1, "move": 1}),
     }
 
 
 def test_the_reading_passes_over_what_keeps_or_removes_nothing():
     """A comment and a text that name a removal, a removal of another module or of one item,
-    an unbounded deque, a slice kept under another name, and a call that keeps the newest."""
+    an unbounded deque, a slice kept under another name, a call that keeps the newest, the
+    replace of a text or a date, and a move of another module."""
     found = removals_in_source(
         '"""A docstring that says os.remove(path) and shutil.rmtree(path)."""\n'
         "import os\n"
@@ -705,6 +816,14 @@ def test_the_reading_passes_over_what_keeps_or_removes_nothing():
         "    del seen[path]\n"
         "    x = y\n"
         "    held: list\n"
+        "    text.replace('a', 'b')\n"
+        "    text.replace('a', 'b', 1)\n"
+        "    when.replace(tzinfo=None)\n"
+        "    dataclasses.replace(path, rows=rows)\n"
+        "    table.rename(path, rows)\n"
+        "    other.os.replace(path, rows)\n"
+        "    other.shutil.move(path, rows)\n"
+        "    shutil.copy(path, rows)\n"
         "    def remove_all():\n"
         "        pass\n")
 
@@ -716,7 +835,7 @@ def test_the_trees_that_are_not_read(tmp_path):
         (tmp_path / "src" / "ui" / folder).mkdir(parents=True)
         (tmp_path / "src" / "ui" / folder / "tab.py").write_text("import os\nos.remove('a')\n")
     (tmp_path / "src" / "ui" / "qtlike.py").write_text("import os\nos.remove('a')\n")
-    (tmp_path / "src" / "ui" / "web" / "keeps.py").write_text("import os\nos.replace('a', 'b')\n")
+    (tmp_path / "src" / "ui" / "web" / "keeps.py").write_text("import os\nos.listdir('a')\n")
 
     assert removals_under(tmp_path) == {
         "src/ui/web/tab.py": {"<module>": Counter({"os.remove": 1})},
@@ -768,7 +887,7 @@ ASKED = ("Is this a person's data? If it is, the app may not remove it on its ow
 def _asked(place: str, kinds: dict) -> str:
     return (f'{FILE}, in {place}: {kinds}. {ASKED} Under "{FILE}" add\n'
             f'    "{place}": Removal(<A_PERSONS_ACT, NEVER_FINISHED, WORKING_STATE, NOT_DATA, '
-            f'A_LIVE_LIST>, {kinds}, "<why, in one sentence>"),')
+            f'A_LIVE_LIST, WRITES_ITS_NEW_COPY>, {kinds}, "<why, in one sentence>"),')
 
 
 def test_the_copy_as_it_is_has_nothing_wrong(tmp_path):
@@ -810,6 +929,17 @@ def test_a_new_slice_that_keeps_the_newest_fails(tmp_path):
     assert wrong == [_asked("a_new_place", {"a slice kept": 1})]
 
 
+@pytest.mark.parametrize("call, kind", [
+    ("os.replace(path, path + '.old')", "replace"), ("os.rename(path, rows)", "rename"),
+    ("os.renames(path, rows)", "renames"), ("shutil.move(path, rows)", "move"),
+    ("path.replace(rows)", "replace"), ("path.rename(rows)", "rename")],
+    ids=["os-replace", "os-rename", "os-renames", "shutil-move", "path-replace", "path-rename"])
+def test_a_new_move_over_a_file_fails(tmp_path, call, kind):
+    wrong = _wrong_in_a_copy(tmp_path, _new_function(f"    {call}"))
+
+    assert wrong == [_asked("a_new_place", {kind: 1})]
+
+
 def test_an_entry_whose_function_is_gone_fails(tmp_path):
     wrong = _wrong_in_a_copy(tmp_path, lambda source: source.replace(
         "def let_go(", "def let_it_go("))
@@ -830,8 +960,9 @@ def test_an_entry_of_a_file_that_is_gone_fails(tmp_path):
 
 def test_a_comment_and_a_docstring_that_name_a_removal_are_not_one(tmp_path):
     wrong = _wrong_in_a_copy(tmp_path, _new_function(
-        '    """Calls os.remove(path) when it is done."""\n'
-        "    # os.remove(path)\n"
+        '    """Calls os.remove(path) and os.replace(path, rows) when it is done."""\n'
+        "    # os.remove(path); path.rename(rows); shutil.move(path, rows)\n"
+        "    words = 'path.replace(rows)'\n"
         "    return shutil"))
 
     assert wrong == []
