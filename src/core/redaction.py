@@ -747,6 +747,12 @@ def fitting(known: Known, more: list[tuple[str, str]]) -> tuple[list[tuple[str, 
     return given, left
 
 
+def names_a_secret(name: str) -> bool:
+    """Whether *name*, the key a value is given under, says the value is a secret, as the
+    redactor reads a secret's name before ``=`` in a text."""
+    return next(_secret_words(f"{name}=-"), None) is not None
+
+
 def _by_value(exact: dict[str, str], folded: dict[str, str], least: int) -> Rule:
     """A rule that takes out each of *exact* as it is written and each of *folded* with case
     ignored, the longest found at each place. Values that overlap go whole as one mark, of the

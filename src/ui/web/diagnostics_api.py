@@ -136,16 +136,23 @@ def _as_printed(value):
     return value
 
 
+#: The kind ``_of_the_address`` gives a part of the address that is looked for only within it.
+_ONLY_WHOLE = "only-whole"
+
+
 def _of_the_address(settings: Mapping) -> list[tuple[str, str]]:
     """What the RuView address of *settings* holds of the person's, each with its kind. A host
     that is a name and not a number is a computer's name: the rule for addresses takes out a
     number. When the address holds more than a host and a port, as a path, a query, a fragment
     or a user can carry a token, the whole address and what follows its port are secrets, so
     that the address goes wherever it is quoted, its password is a secret and its user a user's
-    name. A segment of its path, a part of its query, the value after ``=`` or the whole part
-    where it has none, and its fragment are each a secret alone only when they can be a token:
-    a word such as ``live`` would be taken out of every word it is part of. An address that
-    cannot be read goes whole. Nothing is asked of the network."""
+    name. A value of its query whose key names a secret is a secret alone, whatever its shape.
+    Of the other parts, a segment of its path, the value after ``=`` or the whole part of its
+    query where it has none, and its fragment, one that can be a token is a computer's name,
+    which is taken out only as a whole word: a secret is taken out of every word it is part of,
+    and a word such as ``live`` would be. Any other part of a secret's least length or more is
+    of the kind ``_ONLY_WHOLE``, once each. An address that cannot be read goes whole. Nothing
+    is asked of the network."""
     section = settings.get("ruview")
     url = section.get("url") if isinstance(section, Mapping) else None
     if not isinstance(url, str):
@@ -158,13 +165,16 @@ def _of_the_address(settings: Mapping) -> list[tuple[str, str]]:
         parts.hostname) else []
     if parts.path in ("", "/") and not (parts.query or parts.fragment or "@" in parts.netloc):
         return found
-    alone = (*parts.path.split("/"), parts.fragment,
-             *(value if joined else name
-               for name, joined, value in (pair.partition("=") for pair in parts.query.split("&"))))
+    keyed, rest = [], [*parts.path.split("/"), parts.fragment]
+    for name, joined, value in (pair.partition("=") for pair in parts.query.split("&")):
+        (keyed if joined and redaction.names_a_secret(name) else rest).append(
+            value if joined else name)
     return found + [(kind, value) for kind, value in (
         ("secret", url), ("secret", url.partition("//" + parts.netloc)[2]),
         ("secret", parts.password), ("user", parts.username),
-        *(("secret", part) for part in alone if _a_token(part))) if value]
+        *(("secret", value) for value in keyed),
+        *(("computer" if _a_token(part) else _ONLY_WHOLE, part) for part in dict.fromkeys(rest)
+          if len(part) >= redaction.SECRET_LEAST)) if value]
 
 
 #: A part of an address alone can be a token when it has this many characters or more with a
@@ -265,7 +275,8 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
                 *_of_the_address(settings)]
 
     of_settings = listed(of_the_settings, "secret", "computer", "user") or []
-    tokens = (*(value for kind, value in of_settings if kind == "secret"),
+    passed_over.extend("secret" for kind, _value in of_settings if kind == _ONLY_WHOLE)
+    tokens =(*(value for kind, value in of_settings if kind == "secret"),
               credentials.generated_password or "",
               *(environ.get(name, "") for name in ENV_SECRETS))
     # The name the app uses when none was set names nobody.

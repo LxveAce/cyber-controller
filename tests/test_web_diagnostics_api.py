@@ -306,7 +306,9 @@ def test_a_listed_capture_whose_values_are_not_text_is_counted_and_the_report_is
     head = head_of(answer.get_json()["text"])
     assert head[3] == "Taken out before you saw it: 1 secret, 1 network name."
     assert head[4] == ("Not looked for, as shorter than three letters (four for a secret), not "
-                       "text, or past the first 5,000 values: 3 secrets, 1 network name.")
+                       "text, past the first 5,000 values, "
+                       "or a part of an address that is looked for only whole: 3 secrets, "
+                       "1 network name.")
 
 
 def test_the_rows_held_apart_are_copied_while_the_store_s_lock_is_held(tmp_path, monkeypatch):
@@ -418,42 +420,50 @@ def no_network(*_args, **_kwargs):
     raise AssertionError("the network was asked")
 
 
-@pytest.mark.parametrize("url, handed, user, host", [
-    ("http://192.168.1.40:8080/stream/a7f3k9-token", ["/stream/a7f3k9-token", "a7f3k9-token"],
-     [], []),
-    (" https://ruview.local:8443/?token=a7f3k9&view=", ["/?token=a7f3k9&view="], [],
-     ["ruview.local"]),
-    ("http://192.168.1.40:8080?key=a7f3k9q2", ["?key=a7f3k9q2", "a7f3k9q2"], [], []),
-    ("http://192.168.1.40:8080/?a7f3k9tok", ["/?a7f3k9tok", "a7f3k9tok"], [], []),
+@pytest.mark.parametrize("url, handed, user, names, passed", [
+    ("http://192.168.1.40:8080/stream/a7f3k9-token", ["/stream/a7f3k9-token"], [],
+     ["a7f3k9-token"], 1),
+    (" https://ruview.local:8443/?token=a7f3k9&view=", ["/?token=a7f3k9&view=", "a7f3k9"], [],
+     ["ruview.local"], 0),
+    ("http://192.168.1.40:8080?key=a7f3k9q2", ["?key=a7f3k9q2", "a7f3k9q2"], [], [], 0),
+    ("http://192.168.1.40:8080/?a7f3k9tok", ["/?a7f3k9tok"], [], ["a7f3k9tok"], 0),
     ("http://192.168.1.40:8080/?a=1&token=abc123def456==",
-     ["/?a=1&token=abc123def456==", "abc123def456=="], [], []),
-    ("http://192.168.1.40:8080#a7f3k9-token", ["#a7f3k9-token", "a7f3k9-token"], [], []),
+     ["/?a=1&token=abc123def456==", "abc123def456=="], [], [], 0),
+    ("http://192.168.1.40:8080#a7f3k9-token", ["#a7f3k9-token"], [], ["a7f3k9-token"], 0),
     ("http://ruview.local:8080/sensing?format=json&live=true", ["/sensing?format=json&live=true"],
-     [], ["ruview.local"]),
-    ("http://192.168.1.40:8080/abcdefghijklmnop", ["/abcdefghijklmnop", "abcdefghijklmnop"], [],
-     []),
-    ("http://192.168.1.40:8080/abcdefghijklmno", ["/abcdefghijklmno"], [], []),
-    ("http://192.168.1.40:8080/a7f3k9q", ["/a7f3k9q"], [], []),
-    ("http://192.168.1.40:8080/12345678", ["/12345678"], [], []),
-    ("http://viewer:a7f3k9@192.168.1.40:8080", ["a7f3k9"], ["viewer"], []),
-    ("http://viewer@Smith-NAS.lan:8080", [], ["viewer"], ["smith-nas.lan"]),
-    ("http://[fd00::40]:8080/a7f3k9", ["/a7f3k9"], [], []),
-    ("http://p/a7f3k9-token", ["/a7f3k9-token", "a7f3k9-token"], [], ["p"]),
-    ("http://:8080/a7f3k9-token", ["/a7f3k9-token", "a7f3k9-token"], [], []),
+     [], ["ruview.local"], 3),
+    ("http://192.168.1.40:8080/abcdefghijklmnop", ["/abcdefghijklmnop"], [], ["abcdefghijklmnop"],
+     0),
+    ("http://192.168.1.40:8080/abcdefghijklmno", ["/abcdefghijklmno"], [], [], 1),
+    ("http://192.168.1.40:8080/a7f3k9q", ["/a7f3k9q"], [], [], 1),
+    ("http://192.168.1.40:8080/12345678", ["/12345678"], [], [], 1),
+    ("http://viewer:a7f3k9@192.168.1.40:8080", ["a7f3k9"], ["viewer"], [], 0),
+    ("http://viewer@Smith-NAS.lan:8080", [], ["viewer"], ["smith-nas.lan"], 0),
+    ("http://[fd00::40]:8080/a7f3k9", ["/a7f3k9"], [], [], 1),
+    ("http://p/a7f3k9-token", ["/a7f3k9-token"], [], ["p", "a7f3k9-token"], 0),
+    ("http://:8080/a7f3k9-token", ["/a7f3k9-token"], [], ["a7f3k9-token"], 0),
+    # A value whose key names a secret is one by itself, whatever its shape.
+    ("http://192.168.1.40:8080/x?token=4815162342", ["/x?token=4815162342", "4815162342"], [],
+     [], 0),
+    ("http://192.168.1.40:8080/?apiKey=QwErTyUiOpAs&Access_Token=abc",
+     ["/?apiKey=QwErTyUiOpAs&Access_Token=abc", "QwErTyUiOpAs", "abc"], [], [], 0),
+    ("http://192.168.1.40:8080/?id=4815162342&4815162342&id=4815162342",
+     ["/?id=4815162342&4815162342&id=4815162342"], [], [], 1),
 ])
 def test_a_ruview_address_that_holds_more_than_a_host_and_a_port_is_handed_over(
-        rig, monkeypatch, url, handed, user, host):
-    # Alone, a part is handed over only when it can be a token: eight characters or more with
-    # a letter and a digit, or sixteen or more.
+        rig, monkeypatch, url, handed, user, names, passed):
+    # A value whose key names a secret is a secret by itself. Any other part that can be a token,
+    # eight characters or more with a letter and a digit, or sixteen or more, is a name, looked
+    # for as a whole word. Each other part of four characters or more is counted once.
     monkeypatch.setattr("socket.getaddrinfo", no_network)
     made = rig()
     made.settings["ruview"]["url"] = url
     _facts, known, not_listed, passed_over = made.gather()
     assert sorted(known.secrets) == sorted([url.strip(), *handed, "test-pass-123"])
     assert known.user_names == ("operator-of-the-test", *user, "robin")
-    assert known.computer_names == (*host, "deskbox")
+    assert known.computer_names == (*names, "deskbox")
     # A host, a user, a password or a query the address does not have is nothing passed over.
-    assert (not_listed, passed_over) == ((), ())
+    assert (not_listed, passed_over) == ((), ("secret",) * passed)
 
 
 def test_a_plain_word_of_a_ruview_address_is_not_taken_out_of_other_words(rig, ring):
@@ -474,7 +484,32 @@ def test_a_token_alone_in_a_ruview_address_s_query_is_taken_out_where_it_is_quot
     made.settings["ruview"]["url"] = "http://192.168.1.40:8080/?a7f3k9tok"
     logged(ring, "bad token a7f3k9tok")
     got = made.make(note="it broke").get_json()
-    assert "a7f3k9tok" not in got["text"] and got["removed"] == {"secret": 1}
+    assert "a7f3k9tok" not in got["text"] and got["removed"] == {"computer": 1}
+
+
+def test_a_value_whose_key_names_a_secret_is_taken_out_whatever_its_shape(rig, ring):
+    made = rig()
+    made.settings["ruview"]["url"] = "http://192.168.1.40:8080/x?token=4815162342"
+    got = made.make(note="token 4815162342 refused", logs="none").get_json()
+    assert "\ntoken <secret> refused\n" in got["text"]
+    assert got["removed"] == {"secret": 1}
+
+
+def test_a_part_that_can_be_a_token_is_taken_out_only_where_it_stands_as_a_whole_word(rig, ring):
+    made = rig()
+    made.settings["ruview"]["url"] = "http://192.168.1.40:8080/esp32-node1/live"
+    got = made.make(note="esp32-node12 online, esp32-node1 offline", logs="none").get_json()
+    assert "\nesp32-node12 online, <computer> offline\n" in got["text"]
+
+
+def test_a_part_of_a_ruview_address_looked_for_only_whole_is_counted_in_the_head(rig, ring):
+    made = rig()
+    made.settings["ruview"]["url"] = "http://192.168.1.40:8080/4815162342/live?v=1"
+    head = head_of(made.make(note="4815162342 went live", logs="none").get_json()["text"])
+    assert head[3:5] == [
+        "Nothing that the app looked for was found.",
+        "Not looked for, as shorter than three letters (four for a secret), not text, past the "
+        "first 5,000 values, or a part of an address that is looked for only whole: 2 secrets."]
 
 
 def test_the_user_of_a_ruview_address_is_taken_out_as_a_user_s_name_and_only_as_a_word(
@@ -604,9 +639,10 @@ def test_a_full_capture_store_never_pushes_the_person_s_own_values_out_of_a_repo
 
     assert [value for value in own if value in text] == []
     assert newest not in text and oldest in text
-    assert ("Not looked for, as shorter than three letters (four for a secret), not text, or past "
-            f"the first {redaction.MOST_VALUES:,} values: {past} secrets, 1 network name."
-            ) in head_of(text)
+    assert ("Not looked for, as shorter than three letters (four for a secret), not text, past "
+            f"the first {redaction.MOST_VALUES:,} values, "
+            f"or a part of an address that is looked for only whole: {past} secrets, "
+            "1 network name.") in head_of(text)
 
 
 def test_with_more_names_than_the_redactor_looks_for_what_captures_hold_is_looked_for_first(
@@ -660,8 +696,8 @@ def test_only_a_value_that_did_not_fit_is_counted_and_once_however_often_it_was_
 
     assert head_of(made.text)[3:5] == [
         "Taken out before you saw it: 3 secrets.",
-        "Not looked for, as shorter than three letters (four for a secret), not text, or past the "
-        "first 4 values: 2 secrets."]
+        "Not looked for, as shorter than three letters (four for a secret), not text, past the "
+        "first 4 values, or a part of an address that is looked for only whole: 2 secrets."]
 
 
 def test_network_names_in_thousands_never_push_the_person_s_own_boards_out_of_a_report(settings):
@@ -680,8 +716,9 @@ def test_network_names_in_thousands_never_push_the_person_s_own_boards_out_of_a_
     assert "Marauder" not in made.text and "A50285BI" not in made.text
     assert "network-00000" not in made.text
     assert head_of(made.text)[4] == (
-        "Not looked for, as shorter than three letters (four for a secret), not text, or past the "
-        f"first {redaction.MOST_VALUES:,} values: {past} network names.")
+        "Not looked for, as shorter than three letters (four for a secret), not text, past the "
+        f"first {redaction.MOST_VALUES:,} values, "
+        f"or a part of an address that is looked for only whole: {past} network names.")
 
 
 @pytest.mark.parametrize("most, secrets, names, left", [
@@ -786,8 +823,9 @@ def test_a_value_too_short_to_look_for_is_said_in_the_head_and_nothing_private_i
     head = head_of(made.make(note="it broke", logs="none").get_json()["text"])
     assert head[3:5] == [
         "Nothing that the app looked for was found.",
-        "Not looked for, as shorter than three letters (four for a secret), not text, or past the "
-        "first 5,000 values: 2 device names or serial numbers."]
+        "Not looked for, as shorter than three letters (four for a secret), not text, past the "
+        "first 5,000 values, "
+        "or a part of an address that is looked for only whole: 2 device names or serial numbers."]
 
 
 def test_a_value_that_is_no_value_is_not_handed_over(rig, monkeypatch):
@@ -862,8 +900,8 @@ def test_a_number_under_a_secret_s_name_is_taken_out_and_a_yes_is_counted_in_the
     head = head_of(made.make(note="12345678 was refused", logs="none").get_json()["text"])
     assert head[3:5] == [
         "Taken out before you saw it: 1 secret.",
-        "Not looked for, as shorter than three letters (four for a secret), not text, or past the "
-        "first 5,000 values: 1 secret."]
+        "Not looked for, as shorter than three letters (four for a secret), not text, past the "
+        "first 5,000 values, or a part of an address that is looked for only whole: 1 secret."]
 
 
 def test_a_secret_of_the_settings_is_read_as_utf8_as_it_was_written(rig):
