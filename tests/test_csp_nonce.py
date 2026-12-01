@@ -75,3 +75,24 @@ def test_rendered_scripts_carry_the_matching_nonce(monkeypatch, tmp_path):
     assert scripts, "the workspace should render at least one <script>"
     for tag in scripts:
         assert f'nonce="{nonce}"' in tag, f"un-nonced script tag would be blocked: {tag}"
+
+
+def test_a_form_on_the_workspace_posts_only_to_the_app(monkeypatch, tmp_path):
+    client = _make_client(monkeypatch, tmp_path)
+    auth = base64.b64encode(b"admin:test-pass-123").decode()
+    resp = client.get("/reform", headers={"Authorization": "Basic " + auth})
+    assert resp.status_code == 200
+    csp = resp.headers["Content-Security-Policy"]
+    directives = {part.strip().split(" ", 1)[0]: part.strip() for part in csp.split(";")}
+    nonce = re.search(r"'nonce-([A-Za-z0-9_-]+)'", csp).group(1)
+    assert directives == {
+        "default-src": "default-src 'self'",
+        "script-src": f"script-src 'self' 'nonce-{nonce}'",
+        "style-src": "style-src 'self' 'unsafe-inline'",
+        "connect-src": "connect-src 'self' ws: wss:",
+        "img-src": "img-src 'self' data:",
+        "object-src": "object-src 'none'",
+        "base-uri": "base-uri 'none'",
+        "frame-ancestors": "frame-ancestors 'none'",
+        "form-action": "form-action 'self'",
+    }

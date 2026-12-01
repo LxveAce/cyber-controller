@@ -791,7 +791,10 @@ def create_app(
             "style-src 'self' 'unsafe-inline'; "
             "connect-src 'self' ws: wss:; "
             "img-src 'self' data:; "
-            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+            # The page posts only to itself, so a form that markup ever slipped in cannot send
+            # what a person types to another host.
+            "form-action 'self'"
         )
         if request.path.startswith("/api/"):
             resp.headers["Cache-Control"] = "no-store"
