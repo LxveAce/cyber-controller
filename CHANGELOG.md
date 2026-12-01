@@ -484,6 +484,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A save of the settings that fails no longer leaves `settings.json.tmp` in the folder. The error is raised as before and the saved settings stay as they were.
 - LxveOS: a question the app sends while a line of the board's is being read counts as asked while the board printed, so a line a device nearby writes right after it is not taken as its answer, and the lamp says the board was printing. The line used to be counted as heard only once it had been read.
 - A network's name that an LxveOS board prints in a scan can no longer pass for one of the board's own event lines, and a karma portal is seen to start whatever name it took.
+- LxveOS: a network or a probed name that begins like the line of an evil portal or a karma access point starting no longer makes the app say that it runs. The board prints such a name two blanks into its row, and its own start lines from the first column.
+- An LxveOS pcap line that names no file no longer adds an empty row to the capture list.
 
 ## [2.0.1] — 2026-09-04
 
