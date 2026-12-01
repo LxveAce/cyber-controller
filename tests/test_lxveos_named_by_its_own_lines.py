@@ -86,3 +86,21 @@ def test_a_line_of_its_own_a_name_cuts_out_with_line_ends_still_names_it(line):
 
 def test_the_status_line_alone_names_it():
     assert detect_firmware([STATUS]) == "lxveos"
+
+
+def changed(line: str, old: str, new: str = "") -> str:
+    assert old in line
+    return line.replace(old, new, 1)
+
+
+@pytest.mark.parametrize("line", [
+    changed(BANNER, " — ", " "), changed(BANNER, "0.1.0-m0", "0.1 abcdef"),
+    changed(BANNER, "(653)", "(1) x (653)"), changed(READY, "(412)", "(1) x (412)"),
+    changed(READY, "boot #7", "boot #"), changed(READY, "boot #7", "boot "),
+    changed(READY, "(ui: headless", "(ui: a, b"), changed(LOCKED, "locked", "opened"),
+    changed(LOCKED, "type 'agree' to accept the authorized-use terms ", ""),
+    changed(LOCKED, "(see RESPONSIBLE-USE.md) ", "")])
+def test_a_line_of_its_own_with_one_of_its_parts_changed_names_nothing(line):
+    # The version is one word (lxveos_cli.h:12), a log's time ends at its first bracket, a ui
+    # profile has no comma, and the boot has its number.
+    assert claims(line) is False

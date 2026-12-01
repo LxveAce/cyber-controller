@@ -202,3 +202,11 @@ def test_a_stop_is_read_as_before_with_the_blanks_around_it_taken_off(line, stop
     for given in ("  " + line, line + "  ", "\t" + line + " "):
         assert LxveOSProtocol().parse_line(given).data["stopped"][0] == thing, repr(given)
         assert _board_after(ARMED, up, Asked(stop), given).seen_running == (), repr(given)
+
+
+@pytest.mark.parametrize("code", [
+    "\x1b[2K", "\x1b[0;33", "[0;33m", "\x1b0;33m", "\x1b[0;33x", "\x1b[0,33m", "\x1b[a;33m",
+    "x\x1b[0;33m"])
+def test_the_portal_s_log_after_anything_but_a_colour_code_is_no_start(code):
+    # ESP-IDF puts ESC [ , digits and semicolons and an m before a log line (esp_log.h)
+    assert started([code + PORTAL_LOG]) == []
