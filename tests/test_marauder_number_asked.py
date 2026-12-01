@@ -22,7 +22,16 @@ from src.core import action_resolver
 from src.core.action_resolver import answered, run_target_action
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import LIFTED_UNTYPED
-from src.core.device_manager import NOTHING_ON_ITS_OWN, NotIdentified, Origin, PortGated
+from src.core.device_manager import (
+    CTRL_C,
+    GATE_SETTLE_SECONDS,
+    MOST_PRESSES,
+    NOTHING_ON_ITS_OWN,
+    NotIdentified,
+    Origin,
+    PortGated,
+)
+from src.models.action import ActionCategory, TargetAction
 from src.models.target import Target, TargetType
 from src.protocols import marauder
 from tests.marauder_answers import ZEROS, answer, asked_words
@@ -129,6 +138,45 @@ def test_the_question_waits_as_long_as_the_firmware_says(bench, slept, monkeypat
     assert slept == [1.5]
 
 
+def test_the_board_s_answer_is_listened_for_as_long_as_a_board_is_given_to_show_its_gate():
+    # The board prints its nine lines at once. The rest of the wait is for rows that were
+    # already on their way when the app wrote.
+    assert marauder.NUMBER_CHECK_WAIT_S == GATE_SETTLE_SECONDS == 1.5
+
+
+def test_a_run_leaves_no_listener_on_the_ingestor(bench):
+    bench.plug()
+    listening = list(bench.ingestor._event_observers)
+
+    bench.run()
+    bench.run(confirmed=False)
+
+    assert bench.ingestor._event_observers == listening
+
+
+def test_what_another_board_prints_is_no_answer(bench):
+    # COM4 answers a question of its own about its number 3 while COM3 is asked, and its
+    # answer names the target. COM3 prints nothing.
+    other = bench.plug("COM4")
+
+    class Silent(Board):
+        def _put(self, written) -> None:
+            if written != CHECK:
+                super()._put(written)
+                return
+            self.wire.append(written)
+            for line in answer(3, BSSID):
+                other.prints(line)
+
+    board = bench.plug(board=Silent("COM3"))
+    bench.ingestor.note_command_writing("COM4", CHECK)
+
+    run = bench.run()
+
+    assert (run.outcome, run.reason) == ("not_sure", no_answer())
+    assert board.wire == [CHECK]
+
+
 def test_the_person_is_asked_with_the_board_s_answer_at_the_end_of_the_words(bench):
     board = bench.plug()
 
@@ -167,6 +215,19 @@ def test_with_no_question_in_the_settings_a_match_sends_and_says_it_is_not_sure(
 
     assert (run.outcome, run.written, run.reason) == ("sent", 2, said())
     assert board.wire == [CHECK, *DEAUTH]
+
+
+def test_a_run_nobody_was_asked_about_that_did_not_go_says_why_and_not_the_answer(bench):
+    board = bench.plug()
+    board.fails(2, not_written("attack -t deauth"))
+
+    run = bench.run(confirmed=False, settings=NO_CONFIRM)
+
+    assert (run.outcome, run.written) == ("partly", 1)
+    assert run.reason == (
+        "1 of 2 commands went to COM3. The next was not sent: Serial write did not complete "
+        "(serial_zero_write). The rest were not sent.")
+    assert board.wire == [CHECK, "select -a 3"]
 
 
 def test_a_doubtful_row_is_asked_about_with_the_board_s_answer_whatever_the_settings(bench):
@@ -326,10 +387,16 @@ def test_with_nothing_to_hear_the_board_by_no_answer_counts(bench):
       ("ap_info_not_sure", {"index": 5})], 3, TARGET),
     ([("ap_info", {"index": 3, "bssid": TARGET, "channel": 6}),
       ("info", {"message": "x"})], 3, TARGET),
+    # A row of a running scan, or a station of the network, carries the number too.
+    ([("ap_info", {"index": 3, "bssid": TARGET, "channel": 6}),
+      ("ap_found", {"index": 3, "bssid": NEIGHBOUR.lower(), "ssid": "Cafe"}),
+      ("client_found", {"index": 3, "client_mac": "02:00:00:00:00:99", "ap_mac": TARGET})],
+     3, TARGET),
     ([], 3, ""),
 ], ids=["one", "another number", "two", "one and another number's", "zeros", "empty",
         "not all zeros", "doubt before", "doubt as also", "doubt of no number",
-        "doubt of another number", "plain output", "none"])
+        "doubt of another number", "plain output", "a row and a station of the number",
+        "none"])
 def test_an_answer_counts_only_whole_alone_and_with_an_address(heard, index, found):
     assert answered(heard, index) == found
 
@@ -391,6 +458,41 @@ def test_a_board_whose_link_is_gone_is_asked_nothing(bench, slept):
     assert (board.wire, slept) == ([], [])
 
 
+def test_a_run_nobody_has_to_be_asked_about_is_told_why_the_board_cannot_be_asked(bench):
+    board = bench.plug()
+    with bench.dm.hold("COM3", bench.dm.bind("COM3")):
+        held = bench.run(confirmed=False, settings=NO_CONFIRM)
+    board.disconnect()
+    safe = bench.run("Sniff PMKID", PMKID, confirmed=False)
+    unlinked = bench.run(confirmed=False, settings=NO_CONFIRM)
+
+    assert (held.outcome, held.reason) == ("busy",
+                                           "COM3 is running another action. Nothing was sent.")
+    for run in (safe, unlinked):
+        assert (run.outcome, run.reason) == ("refused",
+                                             "COM3 has no live connection. Nothing was sent.")
+    assert board.wire == []
+
+
+def test_a_line_the_app_never_sends_refuses_the_run_before_the_question(bench, monkeypatch,
+                                                                         slept):
+    table = types.SimpleNamespace(
+        TARGET_ACTIONS={TargetType.AP: [TargetAction(
+            "Stop and mark", "select -a {index}", "Stop what runs, then mark this network",
+            ActionCategory.UTILITY, pre_commands=[CTRL_C * (MOST_PRESSES + 1)])]},
+        NUMBER_CHECK="info -a {index}", NUMBER_CHECK_WAIT_S=0)
+    monkeypatch.setattr(action_resolver, "get_protocol_module", lambda name: table)
+    board = bench.plug()
+
+    run = bench.run("Stop and mark", (CTRL_C * (MOST_PRESSES + 1), "select -a 3"),
+                    confirmed=False)
+
+    assert (run.outcome, run.check) == ("refused", "")
+    assert run.reason == (f"COM3 is not sent {MOST_PRESSES + 1} presses of Ctrl+C in one write. "
+                          f"One write carries 1 to {MOST_PRESSES}. Nothing was sent.")
+    assert (board.wire, slept) == ([], [])
+
+
 def test_a_question_the_port_took_none_of_is_a_refusal_in_its_own_words(bench, slept):
     board = bench.plug(board=FailsTheQuestion("COM3", not_written(CHECK)))
 
@@ -401,17 +503,23 @@ def test_a_question_the_port_took_none_of_is_a_refusal_in_its_own_words(bench, s
     assert (board.wire, slept) == ([], [])
 
 
-def test_a_question_that_may_have_gone_is_said_to_be_not_known_and_sends_no_action(bench,
-                                                                                     slept):
-    board = bench.plug(board=FailsTheQuestion("COM3", flush_failed(CHECK)))
+@pytest.mark.parametrize("failure, words", [
+    (flush_failed(CHECK), "Serial write did not complete (serial_flush_error)"),
+    # Words of the system's own, which end with a period.
+    (OSError(22, "The device does not recognize the command."),
+     "[Errno 22] The device does not recognize the command"),
+], ids=["a flush", "the system's words"])
+def test_a_question_that_may_have_gone_is_said_to_be_not_known_and_sends_no_action(
+        bench, slept, failure, words):
+    board = bench.plug(board=FailsTheQuestion("COM3", failure))
     executed = bench.told("action.executed")
 
     run = bench.run()
 
     assert (run.outcome, run.written, run.check, run.check_seen) == ("not_sure", 0, CHECK, False)
     assert run.reason == (
-        "The app cannot tell whether the question info -a 3 reached COM3: Serial write did not "
-        "complete (serial_flush_error). It sent nothing of the action. Run the action again.")
+        f"The app cannot tell whether the question info -a 3 reached COM3: {words}. It sent "
+        "nothing of the action. Run the action again.")
     assert (board.wire, slept, executed) == ([], [], [])
 
 
