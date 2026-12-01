@@ -174,6 +174,14 @@ def _erase_refusal(port: str) -> SendRefused:
         "because it would erase the board. Restart the board to get its unlock prompt back.")
 
 
+#: Why the app wrote nothing on its own to a board whose gate the watch lifted with nothing
+#: typed (``GateWatch.lifted_untyped``).
+NOTHING_ON_ITS_OWN = (
+    "{port} printed ordinary output after its Dead Man's Switch prompt, with nothing typed. In "
+    "case it is at its gate after all, the app sends it nothing on its own on this connection. "
+    "Nothing was sent.")
+
+
 class NotIdentified(SendRefused):
     """The app would have written to a board on its own initiative before identifying it."""
 
@@ -1008,12 +1016,17 @@ class DeviceManager:
         """Raise unless a write from *origin* may go to a port in *state*. *on_connect* is what
         :meth:`_on_connect` gave for *origin*. A *stop* goes to a gate in doubt, and to no
         other gate: a board at its gate runs nothing on the air, and a line typed there counts
-        as a wrong password. Gives the doubt of the gate a stop goes to, else ``()``."""
+        as a wrong password. On a connection whose gate was last lifted with nothing typed,
+        only a person's line and a stop go. Gives the doubt of the gate a stop goes to, else
+        ``()``."""
         if state is PortState.GATED:
             doubt = wire.watch.doubt
             if stop and doubt:
                 return doubt
             raise PortGated(port, erase_asked=wire.watch.erase_asked, doubt=doubt)
+        if (wire is not None and wire.watch.lifted_untyped and origin is not Origin.PERSON
+                and not stop):
+            raise SendRefused(NOTHING_ON_ITS_OWN.format(port=port))
         if origin is Origin.IDENTIFY_ON_CONNECT:
             # The person's setting, whatever is known of the board already.
             if on_connect:

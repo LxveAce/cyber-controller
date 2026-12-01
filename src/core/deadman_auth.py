@@ -195,6 +195,9 @@ class GateWatch:
         #: what other devices send. Empty for a gate the app is sure of.
         self.doubt: tuple[str, ...] = ()
         self.lifted_at = 0.0  # time.monotonic() of the last lift, for the caller's settle window
+        #: Whether the last lift came with no unlock waiting for its answer. If the board was at
+        #: its gate after all, every line written there counts toward a wipe.
+        self.lifted_untyped = False
         self._unlock_sent = False
         self._echo: Optional[_Echo] = None
         self._answer: Optional[str] = None
@@ -251,10 +254,10 @@ class GateWatch:
                 return
             answer = ERASE_ASKED
         elif kind == UNLOCKED or (self._unlock_sent and self._moved_on(line)):
-            self._lift("")
+            self._lift("", untyped=not self._unlock_sent)
             answer = UNLOCKED
         elif self.gated and self._moved_on(line) and not _NODE_FRAME.match(line):
-            self._lift(LIFTED_UNTYPED.format(port=self.port))
+            self._lift(LIFTED_UNTYPED.format(port=self.port), untyped=True)
             self._changed.notify_all()
             return
         else:
@@ -264,8 +267,9 @@ class GateWatch:
         self._answer = answer
         self._changed.notify_all()
 
-    def _lift(self, notice: str) -> None:
+    def _lift(self, notice: str, *, untyped: bool) -> None:
         self.gated, self.prompt, self.notice, self.attempts_left = False, "", notice, None
+        self.lifted_untyped = untyped
         self.erase_asked, self._said, self.doubt = False, "", ()
         self.lifted_at = time.monotonic()
 

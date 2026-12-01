@@ -14,7 +14,10 @@ import pytest
 
 pytest.importorskip("flask")
 
+from src.core.cross_comm_hub import CrossCommHub
 from src.core.deadman_auth import LIFTED_UNTYPED, UNLOCKED, GateWatch
+from src.core.device_manager import Origin, PortGated, SendRefused, Stop
+from tests.ports import identified
 from tests.support.sim_gate import CONFIRM, PROMPT, wrong_line
 from tests.test_web_arm import (  # noqa: F401
     KEYBOARD_UP,
@@ -97,7 +100,8 @@ def test_a_line_after_an_unlock_is_its_answer_as_before():
     assert (watch.gated, watch.notice) == (False, "")
 
 
-def test_a_person_s_line_goes_once_the_board_printed_on_and_the_next_prompt_says_why(rig):
+def test_a_person_s_line_goes_once_the_board_printed_on_and_the_next_prompt_says_why(
+        rig):  # noqa: F811
     conn = rig.open()
     rig.start()
     conn.emit(PROMPT)
@@ -112,7 +116,8 @@ def test_a_person_s_line_goes_once_the_board_printed_on_and_the_next_prompt_says
     assert refused.get_json()["gate"]["notice"] == SAID
 
 
-def test_an_armed_board_that_printed_on_after_a_prompt_takes_its_disarm_and_stop_all(ws, waits):
+def test_an_armed_board_that_printed_on_after_a_prompt_takes_its_disarm_and_stop_all(
+        ws, waits):  # noqa: F811
     board = ws.lxveos()
     ws.start()
     step(ws, "request")
@@ -126,3 +131,84 @@ def test_an_armed_board_that_printed_on_after_a_prompt_takes_its_disarm_and_stop
 
     assert (disarmed.status_code, stopped.status_code) == (200, 200)
     assert board.wire == ["disarm\n", "evilportal stop\n", "badble stop\n", "disarm\n"]
+
+
+# -- after a gate lifted with nothing typed, the app writes nothing there on its own -----------
+
+ON_ITS_OWN = ("COM7 printed ordinary output after its Dead Man's Switch prompt, with nothing "
+              "typed. In case it is at its gate after all, the app sends it nothing on its own on "
+              "this connection. Nothing was sent.")
+
+
+def test_the_watch_says_whether_its_last_lift_came_with_nothing_typed():
+    assert GateWatch("COM7").lifted_untyped is False
+    untyped = at_prompt()
+    untyped.feed(ROW)
+    answered = at_prompt()
+    answered.unlock("hunter2", lambda _line: answered.feed(ROW), timeout=1)
+    told = at_prompt()
+    told.feed("SM_AUTH_OK")
+
+    assert (untyped.lifted_untyped, answered.lifted_untyped, told.lifted_untyped) == (
+        True, False, True)
+    answered.feed(PROMPT)
+    answered.feed(ROW)
+    assert answered.lifted_untyped is True
+
+
+def lifted_with_nothing_typed(rig):  # noqa: F811
+    """COM7, a Marauder, prints the prompt and then a row. A person then identifies it."""
+    conn = rig.open()
+    conn.emit(PROMPT)
+    conn.emit(ROW)
+    identified(rig.dm, "COM7")
+    return conn
+
+
+def test_the_app_s_own_line_goes_nowhere_and_a_person_s_line_and_a_stop_go(rig):  # noqa: F811
+    conn = lifted_with_nothing_typed(rig)
+    hub = CrossCommHub(rig.dm, rig.bus, rig.pool)
+
+    with pytest.raises(SendRefused) as refused:
+        rig.dm.send_text("COM7", "scanap", origin=Origin.AUTOMATIC)
+    routed = hub._route("COM7", "scanap")
+    with pytest.raises(SendRefused) as framed:
+        rig.dm.send_bytes("COM7", conn, b"\x94\xc3", origin=Origin.AUTOMATIC)
+    hub.close()
+    assert str(refused.value) == routed == str(framed.value) == ON_ITS_OWN
+    assert conn.wire == []
+
+    rig.dm.send_text("COM7", "stopscan", origin=Origin.AUTOMATIC, stop=Stop())
+    rig.dm.send_text("COM7", "scanap", origin=Origin.PERSON)
+    assert conn.wire == ["stopscan\n", "scanap\n"]
+
+
+def test_the_probe_on_connect_is_refused_after_such_a_lift(rig, settings):  # noqa: F811
+    settings(identify=True)
+    conn = rig.open()
+    conn.emit(PROMPT)
+    conn.emit(ROW)
+
+    with pytest.raises(SendRefused, match="^COM7 printed ordinary output after its Dead"):
+        rig.dm.identify("COM7", origin=Origin.IDENTIFY_ON_CONNECT, settle=0)
+
+    assert conn.wire == []
+
+
+def test_a_new_connection_or_an_unlock_answered_ends_it_and_a_prompt_shuts_the_port(
+        rig):  # noqa: F811
+    conn = lifted_with_nothing_typed(rig)
+    conn.emit(PROMPT)
+    with pytest.raises(PortGated):
+        rig.dm.send_text("COM7", "scanap", origin=Origin.PERSON)
+
+    rig.dm.unlock_gate("COM7", "hunter2", timeout=0, settle=0)
+    conn.emit(ROW)
+    identified(rig.dm, "COM7")
+    rig.dm.send_text("COM7", "scanap", origin=Origin.AUTOMATIC)
+
+    rig.dm.close_connection("COM7", owner="web")
+    again = rig.open()
+    identified(rig.dm, "COM7")
+    rig.dm.send_text("COM7", "scanap", origin=Origin.AUTOMATIC)
+    assert (conn.wire, again.wire) == (["unlock hunter2\n", "scanap\n"], ["scanap\n"])

@@ -285,6 +285,14 @@ def test_another_intent_s_account_at_a_gate_in_doubt_says_the_doubt(ws):  # noqa
     assert board.wire == []
 
 
+def test_a_routing_rule_s_line_to_a_gate_in_doubt_is_refused(ws):  # noqa: F811
+    board = portal_then_prompt(ws)
+    ws.start()
+
+    assert ws.hub._route("COM7", "evilportal stop") == REFUSED_IN_DOUBT
+    assert board.wire == []
+
+
 def test_a_sure_gate_keeps_its_words(ws):  # noqa: F811
     board = ws.lxveos()
     ws.start()
