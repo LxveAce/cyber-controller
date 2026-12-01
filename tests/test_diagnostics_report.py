@@ -261,7 +261,7 @@ def test_the_head_names_each_kind_the_app_could_not_list_once_in_the_order_of_it
 
 EACH_KIND = "\n".join([
     "password=hunter2",
-    "-----BEGIN PRIVATE KEY-----\nMIIEv\n-----END PRIVATE KEY-----",
+    "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----",
     "ghp_" + "A" * 30,
     "dana@example.org",
     "robin", "deskbox", "HomeNet", "MarauderV6",
