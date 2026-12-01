@@ -32,6 +32,8 @@ FAILURES = {
     "the write runs out of room": ("json", "dump", OSError(errno.ENOSPC, "No space left")),
     "the data cannot be flushed": ("os", "fsync", OSError(errno.EIO, "Input/output error")),
     "the move is refused": ("os", "replace", PermissionError(errno.EACCES, "Access is denied")),
+    "a setting cannot be written as JSON": ("json", "dump", TypeError("not serializable")),
+    "the save is interrupted": ("json", "dump", KeyboardInterrupt()),
 }
 
 

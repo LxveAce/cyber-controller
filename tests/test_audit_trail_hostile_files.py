@@ -75,6 +75,13 @@ LINES = {
     "a torn start and a whole record": (CUT + RECORD, True),
     "a torn start and a record that holds braces in its text": (CUT + TEXT, True),
     "a torn start of braces and a whole record": (b"{" * 50 + RECORD, True),
+    "a torn start, a whole record and blanks": (CUT + RECORD + b" \t\r", True),
+    "a torn start and an object with lists in it": (CUT + b'{"a":[{"b":1},[2]],"c":[]}', True),
+    "a torn start and an object that holds a list of its own": (CUT + b'{"a":[1]}', True),
+    "a torn start and an object with an escaped quote": (
+        CUT + b'{"a":"x\\"y","b":{"c":1}}', True),
+    "a torn start and an object whose text ends in a backslash": (
+        CUT + b'{"a":"x\\\\","b":{"c":1}}', True),
     "two whole objects": (b'{"a":1}{"b":2}', True),
     "a number": (b"5", True),
     "a list": (b"[1,2]", True),

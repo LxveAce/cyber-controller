@@ -31,10 +31,11 @@ def an_empty_store():
 
 
 class Clock:
-    """A clock that is at *now* and moves only when told to."""
+    """A clock that is at *now* and moves only when told to. It does not begin at zero: the
+    app's clock is the system's, which has run for a while."""
 
     def __init__(self):
-        self.now = 0.0
+        self.now = 5000.5
 
     def monotonic(self) -> float:
         return self.now
@@ -85,7 +86,7 @@ def test_a_download_that_trickles_in_ends_after_its_minute(monkeypatch, declares
         download()
 
     assert str(refused.value) == STOPPED
-    assert 60 <= answer.reads <= 62, "it ended with the first piece after the minute"
+    assert answer.reads == 60, "it ended with the first piece that is a minute after the start"
     assert answer.closed
     assert in_the_store() == []
 

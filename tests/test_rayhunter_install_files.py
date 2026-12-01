@@ -19,6 +19,7 @@ class Pushes:
 
     def __init__(self, during=None, rc=lambda remote: 0):
         self.seen: list = []
+        self.serials: list = []
         self.during, self.rc = during, rc
 
     def __call__(self, local, remote, on_line, serial=None):
@@ -29,6 +30,7 @@ class Pushes:
             with open(local, "rb") as stream:
                 held = stream.read()
         self.seen.append((remote, local, held))
+        self.serials.append(serial)
         return self.rc(remote)
 
 
@@ -50,6 +52,32 @@ def written(pushes: Pushes) -> list:
 def of(pushes: Pushes, remote: str):
     (found,) = [(local, held) for to, local, held in pushes.seen if to == remote]
     return found
+
+
+def test_every_push_goes_to_the_device_the_install_was_for(monkeypatch, tmp_path):
+    pushes = Pushes()
+
+    install(monkeypatch, tmp_path, pushes, serial="A")
+
+    assert [to for to, _local, _held in pushes.seen] == [
+        adb._DEVICE_DAEMON, adb._DEVICE_CONFIG, adb._DEVICE_INIT]
+    assert pushes.serials == ["A", "A", "A"]
+
+
+def test_a_file_that_cannot_be_removed_does_not_end_the_install(monkeypatch, tmp_path):
+    pushes = Pushes()
+    real_unlink = os.unlink
+
+    def held(path):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(adb.os, "unlink", held)
+
+    try:
+        assert install(monkeypatch, tmp_path, pushes) == 0
+    finally:
+        for local in written(pushes):
+            real_unlink(local)
 
 
 def test_two_installs_at_once_push_each_its_own_files(monkeypatch, tmp_path):
