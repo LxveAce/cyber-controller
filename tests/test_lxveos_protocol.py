@@ -492,9 +492,11 @@ _FIRMWARE_EMITTED_TYPES = frozenset({
 
 def test_parser_maps_every_firmware_emitted_event_type():
     # Every type the firmware emits must resolve to a TYPED CC event, never the forward-compat `info`.
+    # An `hs` is a capture only with its hashline, the one field the firmware always gives it.
     proto = LxveOSProtocol()
+    fields = {"hs": " kind=pmkid line=WPA*01*0102*deadbeef0001*aabbcc001122*4d79***"}
     for etype in sorted(_FIRMWARE_EMITTED_TYPES):
-        ev = proto.parse_line(f"LXVEOS/1 {etype}")
+        ev = proto.parse_line(f"LXVEOS/1 {etype}{fields.get(etype, '')}")
         assert ev is not None, f"LXVEOS/1 {etype!r} produced no event"
         assert ev.event_type != "info", (
             f"LXVEOS/1 {etype!r} falls through to a generic `info` event — map it in _EVENT_MAP "

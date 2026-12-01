@@ -30,6 +30,7 @@ import re
 import time
 from dataclasses import replace
 
+from src.core.crack_pipeline import is_wpa_hashline
 from src.core.esp_console import console_words
 from src.core.hearing import Hearing, Hears, Stop
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
@@ -392,6 +393,12 @@ class LxveOSProtocol(BaseProtocol):
                 data={"lxveos_event": etype, "fields": kv, "proto_version": version},
                 raw=raw,
             )
+        if etype == "hs":
+            # The firmware gives `kind` and the hashline only (lxveos_cli.c:584): the network is
+            # the hashline's own, and without a hashline there is nothing captured.
+            kv.pop("bssid", None)
+            if not is_wpa_hashline(kv.get("line", "")):
+                return ParsedEvent(event_type="info", data={"message": raw}, raw=raw)
 
         cc_type, int_fields, hex_fields = mapping
         data = {"proto_version": version}
@@ -409,11 +416,11 @@ class LxveOSProtocol(BaseProtocol):
                 data[key] = val
         # `hs` carries the raw hashcat-22000 `line` (kept verbatim for Crack Lab); surface its ESSID for a
         # human display name. Format: WPA*<01|02>*<pmkid|mic>*<ap>*<sta>*<essid_hex>*... — field 5 is the
-        # SSID, hex-encoded. Best-effort: a malformed line just leaves essid unset.
-        if etype == "hs" and isinstance(data.get("line"), str):
-            parts = data["line"].split("*")
-            if len(parts) > 5 and parts[5]:
-                data["essid"], data["essid_hex"] = _hex_field(parts[5])
+        # SSID, hex-encoded, empty for a hidden network.
+        if etype == "hs":
+            essid_hex = data["line"].split("*")[5]
+            if essid_hex:
+                data["essid"], data["essid_hex"] = _hex_field(essid_hex)
         return ParsedEvent(event_type=cc_type, data=data, raw=raw)
 
     # ── Commands ─────────────────────────────────────────────────────
