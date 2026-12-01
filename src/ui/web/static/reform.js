@@ -3745,8 +3745,8 @@
       postJSON("/api/wardrive/upload", { path: p, donate: !!(donate && donate.checked) }).then(function (r) {
         if (msg) {
           msg.style.color = "var(--green)";
-          var tid = r && r.transid ? " (transid " + esc(r.transid) + ")" : "";
-          msg.textContent = "✓ " + esc((r && r.message) || "uploaded") + tid;
+          var tid = r && r.transid ? " (transid " + r.transid + ")" : "";
+          msg.textContent = "✓ " + ((r && r.message) || "uploaded") + tid;
         }
         notifyDesktop("WiGLE upload", (r && r.message) || "uploaded");
         if (upRow) upRow.hidden = true;
