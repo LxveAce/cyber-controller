@@ -46,14 +46,16 @@ def test_both_answers_count_the_records_a_later_version_wrote(home, rig):
 
     assert shown["unread"] == 2
     assert [record["action"] for record in shown["records"]] == ["app_start", "flash"]
-    assert checked == {"whole": True, "first_bad": -1, "records": 4, "unread": 2}
+    assert checked == {"whole": True, "first_bad": -1, "records": 4, "unread": 2,
+                       "unchecked": 0}
 
 
 def test_a_log_of_this_version_s_records_counts_none(rig):
     rig.trail.record("flash")
 
     assert rig.log()["unread"] == 0
-    assert rig.client.post("/api/activity-log/check", headers=HDR).get_json()["unread"] == 0
+    checked = rig.client.post("/api/activity-log/check", headers=HDR).get_json()
+    assert (checked["unread"], checked["unchecked"]) == (0, 0)
 
 
 def test_a_log_kept_in_memory_counts_none(home, monkeypatch):
@@ -62,6 +64,22 @@ def test_a_log_kept_in_memory_counts_none(home, monkeypatch):
         rig.trail.record("flash")
 
         assert rig.log()["unread"] == 0
-        assert rig.client.post("/api/activity-log/check", headers=HDR).get_json()["unread"] == 0
+        checked = rig.client.post("/api/activity-log/check", headers=HDR).get_json()
+        assert (checked["unread"], checked["unchecked"]) == (0, 0)
     finally:
         rig.app.extensions["cc_begin_close"]()
+
+
+def test_the_check_says_how_many_records_it_could_not_check(home, rig):
+    for number in range(3):
+        rig.trail.record("flash", {"n": number})
+    path = home.root / "audit-trail.jsonl"
+    first, second, third = path.read_bytes().splitlines(keepends=True)
+    row = json.loads(later(second))
+    row["details"] = {"n": 7}       # changed, or hashed another way: it cannot be told
+    path.write_bytes(first + json.dumps(row).encode() + b"\n" + third)
+
+    checked = rig.client.post("/api/activity-log/check", headers=HDR).get_json()
+
+    assert checked == {"whole": True, "first_bad": -1, "records": 3, "unread": 1,
+                       "unchecked": 1}
