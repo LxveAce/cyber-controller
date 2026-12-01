@@ -453,9 +453,9 @@ def _key(text: str, begin: re.Match[str]) -> tuple[list[Found], int]:
     Any other key goes by its letters: its BEGIN as one mark, and from it on every run of
     sixteen letters or more in every line, whatever else the line holds, each run a mark that
     goes on with the key, and the letters of a line that holds nothing else, after a line that
-    held a run, in what that line wears before its run. Nothing else of those lines goes. The
-    key goes on until ``KEY_REACH`` lines in a row have held no run, and a BEGIN in one of its
-    lines starts the count again: an END line does not end it."""
+    held a run, in what that line wears before its first run. Nothing else of those lines goes.
+    The key goes on until ``KEY_REACH`` lines in a row have held no run, and a BEGIN in one of
+    its lines starts the count again: an END line does not end it."""
     head, line_end = begin.end("head"), begin.end()
     if (end := _KEY_END.search(text, head, line_end)) and _plain_on_one_line(
             text[head:end.start()]):
@@ -488,7 +488,7 @@ def _key(text: str, begin: re.Match[str]) -> tuple[list[Found], int]:
         if last and _shape(body[:last.start("run")]) == before:
             marks.append((start + last.start("run"), start + last.end("run"), "<private-key>",
                           None))
-        before = _shape(body[:long[-1].start()]) if long else None
+        before = _shape(body[:long[0].start()]) if long else None
         quiet = 0 if long or _KEY_BEGIN.search(body) else quiet + 1
     return marks, read
 

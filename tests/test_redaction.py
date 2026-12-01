@@ -1626,6 +1626,8 @@ def test_a_key_cut_off_loses_its_begin_and_its_runs_and_its_lines_stay(text, out
     (f"{BEGIN}\n{KEY_DATA[0]}\n{KEY_DATA[2]} ok", f"{K}\n{K}\n{KEY_DATA[2]} ok"),
     (f"{BEGIN}\n{KEY_DATA[2]}", f"{K}\n{KEY_DATA[2]}"),
     (f"{BEGIN}\n{KEY_DATA[0]}\n{KEY_DATA[2]}\n{KEY_DATA[2]}", f"{K}\n{K}\n{K}\n{KEY_DATA[2]}"),
+    # A line of data split by a blank wears what stands before its first run.
+    (f"{BEGIN}\n{KEY_DATA[0][:16]} {KEY_DATA[0][16:]}\n{KEY_DATA[2]}", f"{K}\n{K} {K}\n{K}"),
 ])
 def test_a_line_of_letters_alone_after_a_line_of_data_goes_in_that_line_s_dress(text, out):
     done = redact(text, Known())
