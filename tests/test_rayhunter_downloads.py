@@ -539,6 +539,40 @@ def test_a_member_that_only_looks_like_a_device_is_unpacked(tmp_path, name):
     assert (unpacked / name).read_bytes() == b"a file"
 
 
+@pytest.mark.skipif(os.name != "nt", reason="only Windows reads a backslash as a folder's end")
+def test_a_device_after_a_folder_and_a_backslash_is_refused_and_nothing_is_written(
+        monkeypatch, tmp_path):
+    member = zipfile.ZipInfo("placeholder")
+    member.filename = "rayhunter\\COM3.txt"
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w") as written:
+        written.writestr(member, b"to a device")
+    assert b"rayhunter\\COM3.txt" in held.getvalue()
+    archive = tmp_path / "release.zip"
+    archive.write_bytes(held.getvalue())
+    unpacked = tmp_path / "unpacked"
+    unpacked.mkdir()
+    # The name never reaches the system, also where the check is gone: what would look at the
+    # member's path and what would write it are stand-ins.
+    real_path_of = os.path.realpath
+
+    def looked_at(path):
+        if "COM3" in path:
+            pytest.fail("the member's name was handed to the system")
+        return real_path_of(path)
+
+    monkeypatch.setattr(os.path, "realpath", looked_at)
+    monkeypatch.setattr(zipfile.ZipFile, "extractall", lambda *_: pytest.fail("it was unpacked"))
+
+    with pytest.raises(ValueError) as refusal:
+        adb_backend._extract_zip(str(archive), str(unpacked), lambda line: None)
+
+    # The reader gives the member's name with a slash, so the check sees the device's part.
+    assert str(refusal.value) == (
+        "refusing zip entry that Windows takes for a device: 'rayhunter/COM3.txt'")
+    assert os.listdir(unpacked) == []
+
+
 @pytest.mark.parametrize("why", UNUSABLE_CASES)
 def test_the_older_install_ends_on_an_archive_it_cannot_use_and_runs_nothing(
         monkeypatch, tmp_path, why):
