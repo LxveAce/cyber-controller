@@ -477,6 +477,15 @@ def test_on_linux_and_macos_a_path_that_begins_with_two_slashes_is_asked_of_the_
     assert of_the_log_file(monkeypatch, path).endswith(NOT_PLAIN) and asked == [path]
 
 
+def test_the_name_alone_says_nothing_of_two_slashes_on_linux_and_macos(monkeypatch):
+    # Runs on every system, so that Windows, where the test above is skipped, holds it too.
+    # The name is put back before anything else of the test runs: pathlib reads it.
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "name", "posix")
+        said = diagnostics._by_name("//server/share/cc.log")
+    assert said is None
+
+
 @pytest.mark.skipif(os.name != "nt", reason="the name of a device is a path of its own on Windows")
 def test_a_device_named_alone_is_noted_in_windows_space_of_devices_and_not_read(monkeypatch):
     diagnostics.note_log_file("COM3", Watched())
