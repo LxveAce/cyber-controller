@@ -68,6 +68,18 @@ _REFUSALS = [pattern for pattern in AUTH_FAIL_PATTERNS if not pattern.groups]
 # Lines the gate prints that decide nothing: its own unrecognised chatter and the status JSON.
 _GATE_CHATTER = re.compile(r"suicide-gate\s*:|^\s*SM>", re.IGNORECASE)
 
+# A line of an LxveNode base's own (lxvenode_main.c:105, :188). The base prints it whatever the
+# board behind it does, so it says nothing of a gate there.
+_NODE_FRAME = re.compile(r"\s*LX(?:VE)?NODE/", re.IGNORECASE)
+
+#: What the watch keeps when ordinary output lifted a gate with no unlock waiting for its answer.
+#: The gate prints nothing after its prompt until a line is typed (GateInput_serial.cpp:72-99,
+#: BootGate.cpp:212-221).
+LIFTED_UNTYPED = (
+    "{port} printed ordinary output after the Dead Man's Switch prompt, with nothing typed. A "
+    "gate prints nothing until it is typed into, so {port} is not waiting at it. A device nearby "
+    "may have sent that prompt as a name.")
+
 # The kinds of line only a board at its gate prints.
 _GATE_SPEAKS = (PROMPT, REFUSED, ERASE_ASKED)
 
@@ -144,16 +156,20 @@ class GateWatch:
 
     A wrong line typed at the prompt can count as a failed attempt, and the firmware wipes the
     board after too many. So a port is gated from the first prompt or refusal it prints, and
-    stays gated until the firmware says it unlocked or, after an unlock was sent, moves on to
-    ordinary output. The real gate prints nothing on success. It just boots.
+    stays gated until the firmware says it unlocked or moves on to ordinary output. The real
+    gate prints nothing on success. It just boots. Nor does it print anything after its prompt,
+    a refusal or the erase question until a line is typed, so ordinary output with no unlock
+    waiting for its answer lifts the gate too, and the watch keeps :data:`LIFTED_UNTYPED` as
+    its notice: a device nearby may have written the prompt as a name.
 
     A gate that asks to confirm an erase takes no unlock: the password would erase the board.
     The firmware drops the question after two minutes, or on an empty line, and prints nothing
-    when it does. So the question stands here until the board prints its prompt again or
-    refuses a password, which is the only proof that it is over.
+    when it does. So the question stands here until the board prints its prompt again, refuses
+    a password, or prints on, which is the only proof that it is over.
     """
 
-    def __init__(self, barrier=None) -> None:
+    def __init__(self, port: str = "", *, barrier=None) -> None:
+        self.port = port
         self._changed = threading.Condition()
         self._one_unlock = threading.Lock()
         # The lock every write to this board's port is made under. The watch passes through it
@@ -217,16 +233,23 @@ class GateWatch:
                 return
             answer = ERASE_ASKED
         elif kind == UNLOCKED or (self._unlock_sent and self._moved_on(line)):
-            self.gated, self.prompt, self.notice, self.attempts_left = False, "", "", None
-            self.erase_asked, self._said = False, ""
-            self.lifted_at = time.monotonic()
+            self._lift("")
             answer = UNLOCKED
+        elif self.gated and self._moved_on(line) and not _NODE_FRAME.match(line):
+            self._lift(LIFTED_UNTYPED.format(port=self.port))
+            self._changed.notify_all()
+            return
         else:
             return
         # The board has answered the unlock that was sent, so its echo no longer matters.
         self._unlock_sent, self._echo = False, None
         self._answer = answer
         self._changed.notify_all()
+
+    def _lift(self, notice: str) -> None:
+        self.gated, self.prompt, self.notice, self.attempts_left = False, "", notice, None
+        self.erase_asked, self._said = False, ""
+        self.lifted_at = time.monotonic()
 
     def forget(self) -> None:
         """Forget an unlock the board never answered. For a closed connection."""

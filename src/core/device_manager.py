@@ -627,7 +627,7 @@ class DeviceManager:
             # Listening before the port opens, so the very first line can be the gate prompt.
             # A reply can arrive on the thread that is writing, so the lock is re-entrant.
             wire_lock = threading.RLock()
-            watch = GateWatch(barrier=wire_lock)
+            watch = GateWatch(port, barrier=wire_lock)
             conn.on_line(watch.feed)
 
             def _reconcile(_state, _conn=conn, _port=port):

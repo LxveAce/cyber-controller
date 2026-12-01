@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 
 from src.core.deadman_auth import (
+    LIFTED_UNTYPED,
     PROMPT,
     REFUSED,
     UNLOCKED,
@@ -47,13 +48,17 @@ def test_attempts_left_is_read_when_the_firmware_reports_it():
     assert attempts_left("suicide-gate: locked for 30s.") is None
 
 
-def test_a_prompt_gates_the_port_and_ordinary_output_does_not_lift_it():
+def test_a_prompt_gates_the_port_and_a_restart_lifts_it_until_the_prompt_shows_again():
     watch = GateWatch()
     assert watch.gated is False
     watch.feed(PROMPT_LINE)
-    watch.feed("rst:0x1 (POWERON_RESET),boot:0x13")
     assert watch.gated is True
     assert watch.prompt == PROMPT_LINE
+    # The boot loader prints before the gate does, and the gate prints its prompt once a boot.
+    watch.feed("rst:0x1 (POWERON_RESET),boot:0x13")
+    assert watch.gated is False
+    watch.feed(PROMPT_LINE)
+    assert watch.gated is True
 
 
 def test_a_refusal_alone_gates_the_port():
@@ -137,8 +142,10 @@ def test_a_late_answer_still_decides():
     refused = _gated()
     assert refused.unlock("nope", lambda line: None, timeout=0.05) is None
     refused.feed(WRONG_LINE)
-    refused.feed("stray line")
     assert refused.gated is True
+    # Answered, so a line after it is no answer: the board printed on with nothing typed.
+    refused.feed("stray line")
+    assert (refused.gated, refused.notice) == (False, LIFTED_UNTYPED.format(port=""))
 
 
 def test_the_answer_can_arrive_from_the_reader_thread():
@@ -150,7 +157,7 @@ def test_the_answer_can_arrive_from_the_reader_thread():
     assert watch.unlock("hunter2", send, timeout=2) == UNLOCKED
 
 
-def test_a_failed_write_sends_nothing_more_and_keeps_the_gate():
+def test_a_failed_write_leaves_no_unlock_waiting_for_an_answer():
     watch = _gated()
 
     def send(_line):
@@ -160,8 +167,10 @@ def test_a_failed_write_sends_nothing_more_and_keeps_the_gate():
         watch.unlock("bad\x00", send, timeout=0.05)
     except ValueError:
         pass
-    watch.feed("stray line")
     assert watch.gated is True
+    # Not the answer to an unlock: the board printed on with nothing typed.
+    watch.feed("stray line")
+    assert (watch.gated, watch.notice) == (False, LIFTED_UNTYPED.format(port=""))
 
 
 def test_a_new_prompt_gates_an_unlocked_port_again():

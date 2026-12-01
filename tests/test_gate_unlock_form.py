@@ -14,6 +14,7 @@ import pytest
 from src.core import device_manager as dm_module
 from src.core.deadman_auth import (
     ERASE_ASKED,
+    LIFTED_UNTYPED,
     REFUSED,
     UNLOCKED,
     DeadManAuth,
@@ -213,12 +214,11 @@ def test_the_qt_helper_sends_nothing_at_the_erase_question():
     assert sent == [] and results == [(False, CONFIRM)]
 
 
-@pytest.mark.parametrize("line", ["", "rst:0x1 (POWERON_RESET),boot:0x13", "ESP32 Marauder v1.20.0",
-                                  'SM>{"cmd":"STATUS","armed":1}', "suicide-gate: something new",
-                                  "hunter2", "unlock hunter2"])
+@pytest.mark.parametrize("line", ["", 'SM>{"cmd":"STATUS","armed":1}',
+                                  "suicide-gate: something new"])
 def test_the_question_stands_until_the_board_proves_it_is_over(line):
     # The firmware drops the question after two minutes or on an empty line, and prints
-    # nothing when it does. Nothing but a prompt or a refusal shows that it is over.
+    # nothing when it does. Its own chatter and an empty line show nothing.
     watch = GateWatch()
     watch.feed(PROMPT)
     watch.feed(CONFIRM)
@@ -226,6 +226,21 @@ def test_the_question_stands_until_the_board_proves_it_is_over(line):
     watch.feed(line)
 
     assert watch.gated is True and watch.erase_asked is True
+
+
+@pytest.mark.parametrize("line", ["rst:0x1 (POWERON_RESET),boot:0x13", "ESP32 Marauder v1.20.0",
+                                  "hunter2", "unlock hunter2"])
+def test_ordinary_output_after_the_question_ends_it(line):
+    # The gate prints nothing after the question until a line is typed (GateInput_serial.cpp,
+    # 327 to 331): a board that prints on is not asking it.
+    watch = GateWatch("COM7")
+    watch.feed(PROMPT)
+    watch.feed(CONFIRM)
+
+    watch.feed(line)
+
+    assert (watch.gated, watch.erase_asked) == (False, False)
+    assert watch.notice == LIFTED_UNTYPED.format(port="COM7")
 
 
 def test_a_restart_ends_the_question_and_the_unlock_works_again():
@@ -276,7 +291,8 @@ def test_a_late_erase_question_answers_the_unlock_and_drops_the_password():
 
     assert watch.erase_asked is True and "hunter2" not in repr(vars(watch))
     watch.feed("ESP32 Marauder v1.20.0")
-    assert watch.gated is True, "ordinary output after the question is not a boot"
+    assert watch.gated is False, "a board that prints on after the question is not asking it"
+    assert watch.notice == LIFTED_UNTYPED.format(port="")
 
 
 def test_the_watch_waits_for_writes_under_way_when_the_question_shows():
