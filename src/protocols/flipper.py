@@ -251,17 +251,17 @@ BROADCAST_CAPABILITIES = {
     # No BLE_SPAM: stock Flipper CLI has no "bt spam" command (phantom removed).
 }
 
-#: What a press of Ctrl+C does and does not do at a Flipper, the end of every set of words below.
-_ABOUT_CTRL_C = (
-    "Ctrl+C ends a command running at its command line, such as subghz rx, rfid emulate or ir "
-    "rx. It does not close an app open on the Flipper, and it does not leave the nfc shell. To "
-    "leave an app, press Back on the Flipper. In a Sub-GHz chat the Flipper sends its leave "
-    "message before it stops.")
-
 #: What STOP ALL says of a Flipper it sent its presses, for its port. The app reads nothing back.
 STOP_ALL_SENT = (
     "Ctrl+C went to {port} three times. Whether the Flipper stopped is not known: the app does "
-    "not read its answer. " + _ABOUT_CTRL_C)
+    "not read its answer. Ctrl+C ends a command running at its command line, such as subghz rx, "
+    "rfid emulate or ir rx. It does not close an app open on the Flipper, and it does not leave "
+    "the nfc shell. To leave an app, press Back on the Flipper. In a Sub-GHz chat the Flipper "
+    "sends its leave message before it stops.")
+
+#: What a press of Ctrl+C does and does not do at a Flipper: the end of STOP_ALL_SENT, and the
+#: end of every set of words below.
+_ABOUT_CTRL_C = STOP_ALL_SENT[STOP_ALL_SENT.index("Ctrl+C ends a command"):]
 
 #: What STOP ALL says of a Flipper it sent its presses and whose port then printed one of
 #: ``STOP_LINES``: what a Flipper means by that line (``stop_answer``) and what the app knows of
