@@ -24,7 +24,6 @@ from typing import Any, Callable
 from flask import jsonify, request, session
 
 from src.core import safety
-from src.core.action_resolver import AskedWords
 from src.core.broadcast import (
     AT_GATE,
     BROADCAST_ACTIONS,
@@ -33,7 +32,7 @@ from src.core.broadcast import (
     BroadcastVerb,
     ConcreteCommand,
 )
-from src.core.device_manager import Origin, as_shown, stop_held
+from src.core.device_manager import Origin, as_shown
 
 log = logging.getLogger(__name__)
 
@@ -51,10 +50,6 @@ NONE_READY = "No connected board can do this. Nothing was sent."
 ASK = "This intent transmits. Confirm authorized use to send it."
 #: A board's account when another request's STOP ALL is being sent to it now.
 ALREADY_STOPPING = "STOP ALL is already being sent to {port}."
-#: What is wrong with ``anyway``: the ports a person says to send STOP ALL to anyway, at a
-#: gate the app is not sure of.
-ANYWAY = ("anyway must be a list of the ports to send STOP ALL to anyway, and only STOP ALL "
-          "takes it")
 #: A board's account when the broadcast failed in the app before it gave one.
 NOT_SEEN = ("The app failed while sending this intent. It cannot tell which commands reached "
             "{port}.")
@@ -83,7 +78,7 @@ def ports_wrong(ports: Any, known_ports: Callable[[list[str]], set[str]], *,
 def send_wrong(data: dict, known_ports: Callable[[list[str]], set[str]]) -> str:
     """What is wrong with the fields of a request to send an intent, or ``""``. Every intent
     but STOP ALL is sent only with the signature of the plan the person was shown. STOP ALL is
-    not refused for a board it names twice, and only STOP ALL takes ``anyway``."""
+    not refused for a board it names twice."""
     verb = data.get("verb")
     if not isinstance(verb, str) or verb not in INTENTS:
         return VERB
@@ -92,8 +87,6 @@ def send_wrong(data: dict, known_ports: Callable[[list[str]], set[str]]) -> str:
         wrong = ports_wrong(data["ports"], known_ports, once=not stop)
         if wrong:
             return wrong
-    if "anyway" in data and (not stop or ports_wrong(data["anyway"], known_ports, once=False)):
-        return ANYWAY
     if not stop and not isinstance(data.get("signature"), str):
         return SIGNATURE
     return ""
@@ -124,15 +117,15 @@ def recorded(board: ConcreteCommand, result: BroadcastResult) -> dict:
     return held
 
 
-def _dispatched(engine: Any, plan: BroadcastPlan, boards: list[ConcreteCommand],
-                anyway: list[str]) -> list[BroadcastResult]:
-    """Each board of *plan* as *engine* sent it, in the plan's order, STOP ALL sent *anyway*
-    to those ports. Only *boards* are handed to it: any other board of the plan is said to be
-    stopped by another request already. When the engine fails, some boards may have been
-    written to already, so every board it was handed is not known."""
+def _dispatched(engine: Any, plan: BroadcastPlan,
+                boards: list[ConcreteCommand]) -> list[BroadcastResult]:
+    """Each board of *plan* as *engine* sent it, in the plan's order. Only *boards* are handed
+    to it: any other board of the plan is said to be stopped by another request already. When
+    the engine fails, some boards may have been written to already, so every board it was
+    handed is not known."""
     try:
         results = (engine.dispatch(replace(plan, concrete=boards), confirmed=True,
-                                   origin=Origin.PERSON, anyway=anyway) if boards else [])
+                                   origin=Origin.PERSON) if boards else [])
     except Exception as failure:  # noqa: BLE001 - every board written to gives an account
         log.warning("intent %s failed in the app (%s), boards not known: %d",
                     plan.action.verb.value, type(failure).__name__, len(boards))
@@ -166,15 +159,9 @@ def _sent(plan: BroadcastPlan, results: list[BroadcastResult]) -> dict:
     }
 
 
-def _asked(port: str) -> tuple[str, str, str]:
-    """The question a yes to send STOP ALL anyway to *port* answers."""
-    return ("gate", port, BroadcastVerb.STOP_ALL.value)
-
-
 def _intent(plan: BroadcastPlan) -> dict:
     """*plan* as the list of intents gives it. *ready* counts the boards it goes to as things
-    stand, and *held* the boards of STOP ALL that a gate in doubt holds back until a person
-    says to send it anyway."""
+    stand, and *held* the boards of STOP ALL that a gate in doubt holds back."""
     held = sum(1 for board in plan.concrete if board.doubt)
     return {"verb": plan.action.verb.value, "label": plan.action.label,
             "category": plan.action.category.value, "description": plan.action.description,
@@ -197,8 +184,6 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     #: The ports a STOP ALL is being sent to now, by any request.
     stopping: set[str] = set()
     stopping_lock = threading.Lock()
-    #: What each board held back at a gate in doubt was told last, for a person's yes to it.
-    asked = AskedWords()
 
     @contextmanager
     def first_stops(plan: BroadcastPlan) -> Iterator[list[ConcreteCommand]]:
@@ -257,17 +242,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         danger = plan.worst_danger
         if safety.confirmation_required(danger, load_settings()) and not confirmed(data):
             return jsonify(confirm_body(danger, plan.to_send, ASK)), 403
-        # A yes counts only for the words this route last gave for that board, and only once.
-        anyway = [board.port for board in plan.concrete if board.doubt
-                  and board.port in data.get("anyway", ())
-                  and asked.take(_asked(board.port),
-                                 stop_held(board.port, board.doubt, len(board.lines)))]
         # One STOP ALL at a time goes to a port. Another request's is answered at once.
         with first_stops(plan) if stop else nullcontext(plan.concrete) as boards:
-            results = _dispatched(found.broadcast, plan, boards, anyway)
-        for result in results:
-            if result.status == "held":
-                asked.ask(_asked(result.port), result.detail)
+            results = _dispatched(found.broadcast, plan, boards)
         written_to = [(board, result) for board, result in zip(plan.concrete, results)
                       if reached(board, result)]
         for board, result in written_to:

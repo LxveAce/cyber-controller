@@ -342,9 +342,9 @@ def gated_after_the_plan(ws, flipper_board):  # noqa: F811
     """The Flipper drops to its Dead Man's Switch prompt once its STOP ALL is planned."""
     dispatch = ws.hub.broadcast.dispatch
 
-    def gated(plan, confirmed=False, *, origin, anyway=()):
+    def gated(plan, confirmed=False, *, origin):
         flipper_board.emit(PROMPT)
-        return dispatch(plan, confirmed, origin=origin, anyway=anyway)
+        return dispatch(plan, confirmed, origin=origin)
     ws.hub.broadcast.dispatch = gated
     return ("COM8 is waiting at its Dead Man's Switch prompt. Nothing was sent. "
             "Unlock the board first.")

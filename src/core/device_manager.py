@@ -105,54 +105,30 @@ class Origin(Enum):
 #: 863bf3a, SPEC.md:143, :175-177).
 MOST_WRONG = "2 by default, or as few as 1"
 
-#: What the account of a stop says when it went to a board whose gate was in doubt.
-STOPPED_IN_DOUBT = (
-    "{port} printed the Dead Man's Switch prompt while it was running {names}, which prints what "
-    "other devices send. It may not be at its gate, and you said to send it anyway. If it is at "
-    "its gate, {counted}")
-
 #: What the account of a board says when its stop was held back at a gate in doubt.
 STOP_HELD = (
     "{port} printed the Dead Man's Switch prompt while it was running {names}, which prints what "
     "other devices send. It may be at its gate. There every line the app sends counts as a wrong "
     "password, and the gate erases the board after {most} wrong ones. So the stop was NOT sent "
     "to {port}, and it may still be transmitting. If it prints anything more, the app knows it is "
-    "not at its gate and STOP ALL will reach it. You can also unplug it. Or send the stop anyway: "
-    "{lines}.")
+    "not at its gate and STOP ALL will reach it. You can also unplug it.")
 
 
-def stop_held(port: str, doubt: tuple[str, ...], lines: int) -> str:
-    """What a person is told of a stop of *lines* lines that was held back at the gate of
-    *port*, in doubt for *doubt*. A yes to send it anyway counts only for these words."""
-    return STOP_HELD.format(port=port, names=" and ".join(doubt), most=MOST_WRONG,
-                            lines="1 line" if lines == 1 else f"{lines} lines")
+def stop_held(port: str, doubt: tuple[str, ...]) -> str:
+    """What a person is told of a stop that was held back at the gate of *port*, in doubt for
+    *doubt*."""
+    return STOP_HELD.format(port=port, names=" and ".join(doubt), most=MOST_WRONG)
 
 
 @dataclass
 class Stop:
     """One board's lines from STOP ALL, or a disarm: what makes a board stop. A run makes one
-    and hands it to each of its sends. They go to a board whose Dead Man's Switch gate is in
-    doubt (``GateWatch.doubt``) only when a person said to send them anyway, past that doubt,
-    and to no board sure of its gate. A real gate erases the board after as few as one wrong
-    line, and the app does not take that risk on its own judgment."""
+    and hands it to each of its sends. Like every write, they go to no board at its Dead Man's
+    Switch gate, in doubt (``GateWatch.doubt``) or sure: a real gate erases the board after as
+    few as one wrong line. What differs is what the run says of a board it held back."""
 
-    #: The doubt a person said to send the lines past, for this board, else empty.
-    anyway: tuple[str, ...] = ()
-    #: What the gate's doubt named when a line of the run was written past it, else empty.
-    doubt: tuple[str, ...] = ()
     #: What the gate's doubt named when a line of the run was held back at it, else empty.
     held: tuple[str, ...] = ()
-
-    def words(self, port: str, written: int) -> str:
-        """What the account of the run on *port*, *written* lines of it written, says of the
-        gate in doubt it went past: nothing when it went past none. A board at its gate counts
-        each line it reads as a wrong password (GateInput_serial.cpp:355-364)."""
-        if not self.doubt:
-            return ""
-        counted = (f"each of those {written} lines counted as one wrong password."
-                   if written > 1 else "that line counted as one wrong password.")
-        return STOPPED_IN_DOUBT.format(port=port, names=" and ".join(self.doubt),
-                                       counted=counted)
 
 
 class PortState(Enum):
@@ -1054,19 +1030,16 @@ class DeviceManager:
 
     @staticmethod
     def _admit(port: str, state: PortState, origin: Origin, wire: _Wire | None,
-               on_connect: bool, stop: Stop | None = None) -> tuple[str, ...]:
+               on_connect: bool, stop: Stop | None = None) -> None:
         """Raise unless a write from *origin* may go to a port in *state*. *on_connect* is what
-        :meth:`_on_connect` gave for *origin*. A *stop* goes to a gate in doubt only past the
-        doubt a person said to send it anyway (``Stop.anyway``), and to no other gate: a line
-        typed there counts as a wrong password. On a connection whose gate was last lifted with
-        nothing typed, only a person's line and a stop go, and a step once a person has sent a
-        line there since. Gives the doubt of the gate a stop goes to, else ``()``. A stop held
-        back at a gate in doubt keeps that doubt (``Stop.held``)."""
+        :meth:`_on_connect` gave for *origin*. Nothing goes to a gate, a *stop* neither: a line
+        typed there counts as a wrong password. A stop held back at a gate in doubt keeps that
+        doubt (``Stop.held``). On a connection whose gate was last lifted with nothing typed,
+        only a person's line and a stop go, and a step once a person has sent a line there
+        since."""
         if state is PortState.GATED:
             doubt = wire.watch.doubt
-            if stop is not None and doubt:
-                if stop.anyway == doubt:
-                    return doubt
+            if stop is not None:
                 stop.held = doubt
             raise PortGated(port, erase_asked=wire.watch.erase_asked, doubt=doubt)
         if (wire is not None and wire.watch.lifted_untyped and origin is not Origin.PERSON
@@ -1078,11 +1051,11 @@ class DeviceManager:
         if origin is Origin.IDENTIFY_ON_CONNECT:
             # The person's setting, whatever is known of the board already.
             if on_connect:
-                return ()
+                return
             raise SendRefused(
                 f"{port} was not identified on connect: that is turned off in Settings, Safety.")
         if origin in (Origin.PERSON, Origin.STEP) or state is PortState.IDENTIFIED:
-            return ()
+            return
         raise NotIdentified(port)
 
     def _admitted(self, port: str, conn: Any, origin: Origin, put: Callable[[], Any],
@@ -1096,8 +1069,6 @@ class DeviceManager:
 
         That orders the lines the app has read against its writes. It cannot know what is still
         unread in the serial driver: a prompt in transit can still be crossed by a write.
-
-        A line of *stop* that is written past a gate in doubt keeps that doubt in it.
 
         Raises:
             SendRefused: Not admitted, *conn* is no longer the live connection, or it is not the
@@ -1121,12 +1092,9 @@ class DeviceManager:
                     and (wire is None or wire.epoch == bound.epoch)):
                 raise SendRefused(
                     f"{port} is not the connection this was started on. Nothing was sent.")
-            state = self._state(conn, wire)
-            doubt = self._admit(port, state, origin, wire, on_connect, stop)
+            self._admit(port, self._state(conn, wire), origin, wire, on_connect, stop)
             written = put()
-            if doubt:
-                stop.doubt = doubt
-            if origin is Origin.PERSON and wire is not None and state is not PortState.GATED:
+            if origin is Origin.PERSON and wire is not None:
                 wire.person_at = wire.watch.gatings
             return written
 
@@ -1143,8 +1111,7 @@ class DeviceManager:
 
         A run of several sends passes the binding it got from :meth:`bind` as *bound*, and is
         then refused once the port has another connection. A line of STOP ALL or a disarm is
-        sent with its run's *stop*, and then also goes to a board whose gate is in doubt when a
-        person said to send it anyway.
+        sent with its run's *stop*, which keeps the doubt of a gate that held it back.
 
         Gives whether the board's command line was open for the line (see :meth:`_deliver`).
 
@@ -1231,15 +1198,15 @@ class DeviceManager:
             wire = self._wires.get(port)
         own = wire is not None and wire.conn is conn
 
-        def put() -> bool:
+        def put() -> tuple[bool, bool]:
             low = own and holds_dtr_for(dev.firmware) and not conn.dtr_taken
-            if not deliver(conn, dev):
-                # Raised within the admission, so that a stop's doubt is kept only for a line
-                # that was written.
-                raise SendRefused(f"The device on {port} has no text command channel.")
-            return not (low and not conn.dtr_taken)
+            delivered = deliver(conn, dev)
+            return delivered, not (low and not conn.dtr_taken)
 
-        return self._admitted(port, conn, origin, put, bound, stop)
+        delivered, heard = self._admitted(port, conn, origin, put, bound, stop)
+        if not delivered:
+            raise SendRefused(f"The device on {port} has no text command channel.")
+        return heard
 
     def send_bytes(self, port: str, conn: Any, payload: bytes, *, origin: Origin) -> None:
         """Write raw bytes to the stream device on *conn*, the live connection of *port*, under

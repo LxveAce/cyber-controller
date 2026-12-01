@@ -9,8 +9,8 @@ board whose connection ended, while no board on the port is connected.
 
 The board is the gate. No step asks for consent: none transmits, and a disarm must never wait.
 A disarm is never refused by the limit on requests, and one disarm at a time goes to a port. A
-disarm is a stop: it goes to a board whose Dead Man's Switch prompt is in doubt only when the
-person says ``anyway``, after the app told them what it may cost, and it then says so.
+disarm is a stop. Like every write it goes to no board at its Dead Man's Switch prompt. Held
+back at a gate the app is not sure of, it says why.
 
 An attack sent to an armed board starts its 2 minutes again, so each line the app sends to a
 board is noted for its arm gate.
@@ -27,7 +27,6 @@ from typing import Callable
 from flask import jsonify, request, session
 
 from src.core import arm_gate
-from src.core.action_resolver import AskedWords
 from src.core.device_manager import Origin, PortGated, SendRefused, Stop, stop_held
 from src.protocols import resolve_protocol_name
 from src.protocols.lxveos import ANSWER_WAIT_S
@@ -86,19 +85,6 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
     #: The ports a disarm is being sent to now, by any request.
     disarming: set[str] = set()
     disarming_lock = threading.Lock()
-    #: What each board whose disarm was held back at a gate in doubt was told last.
-    asked = AskedWords()
-
-    def yes_to_disarm(port: str, data: dict) -> tuple[str, ...]:
-        """The doubt of *port*'s gate that the person's request says to send the disarm past,
-        else ``()``. A yes counts once, and only for the words the app last gave for that
-        board."""
-        watch = dm.gate(port)
-        doubt = () if watch is None else watch.doubt
-        if (data.get("step") == "disarm" and data.get("anyway") is True and doubt
-                and asked.take(("gate", port, "disarm"), stop_held(port, doubt, 1))):
-            return doubt
-        return ()
 
     @contextmanager
     def first_disarm(port: str) -> Iterator[bool]:
@@ -161,15 +147,14 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
                 return jsonify({"status": "already_disarming", "step": step,
                                 "words": ALREADY_DISARMING.format(port=port)})
             before = device.arm_said
-            stopping = Stop(anyway=yes_to_disarm(port, data))
+            stopping = Stop()
             try:
                 dm.send_text(port, line, origin=Origin.PERSON,
                              stop=stopping if step == "disarm" else None)
             except PortGated:
                 status, said = gated(port)
                 if stopping.held:
-                    said["error"] = stop_held(port, stopping.held, 1)
-                    asked.ask(("gate", port, "disarm"), said["error"])
+                    said["error"] = stop_held(port, stopping.held)
                 return jsonify(said), status
             except SendRefused as refusal:
                 return jsonify({"error": str(refusal)}), 400
@@ -187,9 +172,8 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
               said=said)
         answer = {"status": "sent", "step": step, "answered": answered,
                   "arm": arm_gate.view(device, time.monotonic())}
-        words = " ".join(filter(None, (stopping.words(port, 1), "" if answered else NO_ANSWER)))
-        if words:
-            answer["words"] = words
+        if not answered:
+            answer["words"] = NO_ANSWER
         return jsonify(answer)
 
     @app.route("/api/arm/remove-warning", methods=["POST"])

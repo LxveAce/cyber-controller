@@ -85,7 +85,7 @@ class ConcreteCommand:
     #: The number of that connection: a port's next connection gets another.
     connection: int
     #: What the board's Dead Man's Switch gate was in doubt for when its STOP ALL was planned,
-    #: else empty. Its lines are held back there unless a person says to send them anyway.
+    #: else empty. Its lines are held back there.
     doubt: tuple[str, ...] = ()
 
     @property
@@ -297,8 +297,8 @@ class BroadcastEngine:
         """Append *device*'s concrete command for *verb* to *plan* (or record why it's skipped).
         A board that must not be written to now is skipped before its firmware is looked at. A
         board whose gate is in doubt is skipped as one at its gate is, but for STOP ALL: that
-        is planned, so that a person can say to send it anyway, and is held back at the send
-        until they do."""
+        is planned and held back at the send, so that its account says why that board got
+        nothing."""
         from src.protocols import get_protocol_module
         fw = (getattr(device, "firmware", "") or "").strip()
         port = getattr(device, "port", "?")
@@ -368,15 +368,14 @@ class BroadcastEngine:
         return {v: (1 if v in supported else 0) for v in self._actions}
 
     # ── dispatch (true simultaneous fan-out) ─────────────────────────
-    def dispatch(self, plan: BroadcastPlan, confirmed: bool = False, *, origin: Origin,
-                 anyway: Collection[str] = ()) -> list[BroadcastResult]:
+    def dispatch(self, plan: BroadcastPlan, confirmed: bool = False, *,
+                 origin: Origin) -> list[BroadcastResult]:
         """Send a pre-approved plan. If the plan is dangerous and not *confirmed* by a literal
         ``True``, sends nothing and returns a single needs-confirmation sentinel (the UI owns the
         dialog).
 
         STOP ALL to a board whose Dead Man's Switch gate is in doubt is held back there, and
-        that board is "held", with :func:`device_manager.stop_held`'s words, unless its port is
-        among *anyway*: a person said to send it anyway past the doubt its plan holds.
+        that board is "held", with :func:`device_manager.stop_held`'s words.
 
         *origin* says who decided to broadcast. Each board's lines go on a thread of their own,
         on the connection the board was planned on, holding its port, and paced on a board the
@@ -387,9 +386,8 @@ class BroadcastEngine:
         skipped, but STOP ALL waits up to :data:`WAIT_SECONDS` for it, so that it stops what
         that run started and no line of the run comes after it, and says that it did not go if
         the port stays held. A board sent its STOP ALL carries its firmware's own words of what
-        that does (``STOP_ALL_SENT`` of its protocol module), if it has any, and before them
-        what the run says of a gate in doubt it went to (``device_manager.Stop``). The results
-        are in the order of the plan."""
+        that does (``STOP_ALL_SENT`` of its protocol module), if it has any. The results are in
+        the order of the plan."""
         from src.core.action_resolver import send_held
         from src.core.command_secrets import lines_without_secrets
         from src.protocols import get_protocol_module
@@ -419,13 +417,13 @@ class BroadcastEngine:
                         f"{cc.port} is not the connection this was planned on. Nothing was sent.")
                 else:
                     sending = True
-                    stopping = Stop(anyway=cc.doubt if cc.port in anyway else ())
+                    stopping = Stop()
                     outcome, written, detail = send_held(self._dm, cc.port, cc.binding, cc.lines,
                                                          origin, wait=wait,
                                                          stopping=stopping if stop else None)
                     status = _STATUS[outcome]
                     if stopping.held and not written:
-                        status, detail = "held", stop_held(cc.port, stopping.held, len(cc.lines))
+                        status, detail = "held", stop_held(cc.port, stopping.held)
                     elif outcome == "sent" and stop:
                         # What the firmware can tell of its own stop, or nothing. A sent run
                         # has words only when the board's command line was not open.
@@ -438,7 +436,6 @@ class BroadcastEngine:
                             f"whole {wait:g} seconds. Send it again.")
                     elif outcome == "busy":
                         detail = "running another action"
-                    detail = " ".join(filter(None, (stopping.words(cc.port, written), detail)))
             except Exception as failure:  # noqa: BLE001 - every board gives its own account
                 reason = str(failure).rstrip(".")
                 if sending:
