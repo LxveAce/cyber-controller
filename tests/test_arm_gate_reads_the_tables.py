@@ -64,7 +64,7 @@ def test_the_record_imports_nothing_of_the_parsers_or_the_interface():
 def test_the_firmwares_whose_answer_the_air_can_write_are_those_their_tables_name():
     assert arm_gate.AIR_WRITES == frozenset(
         name for name, cls in PROTOCOLS.items()
-        if cls.HEARS is not None and cls.HEARS.air_writes) == {"lxveos"}
+        if cls.HEARS is not None and cls.HEARS.air_writes) == {"lxveos", "flipper"}
 
 
 def test_what_prints_from_the_air_and_each_stop_line_are_the_tables():
@@ -124,8 +124,10 @@ def test_a_device_whose_firmware_has_no_table_is_read_by_every_table():
     assert "Type evilportal stop in its terminal" in entry["words"]
 
 
+# A Flipper's table has no stop: nothing the app writes ends what it prints, and its parser says
+# of nothing that it started, so the gate is never handed one of its names.
 @pytest.mark.parametrize("name", sorted(name for name, cls in PROTOCOLS.items()
-                                        if cls.HEARS is not None))
+                                        if cls.HEARS is not None and cls.HEARS.stops))
 def test_each_thing_a_table_says_prints_from_the_air_has_its_stop_line_there(name):
     table = PROTOCOLS[name].HEARS
     assert table.from_air <= set(table.stop_lines)
