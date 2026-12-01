@@ -452,14 +452,16 @@ class AuditTrail:
         return _GENESIS_HASH
 
     def _room(self) -> bool:
-        """Whether the log takes another record. At the limit the file becomes ``.1`` and the
-        older ones move up, and the new file's first record continues the chain. When the
-        oldest place is taken nothing is moved: the log is full. When the system will not let a
-        file be moved, because another program holds it, or the new file's first record cannot
-        be written, what was moved is moved back, so that every file stands where it stood, and
-        what the system raised goes on to the caller. The size of the file is read once, and a
-        refusal to read it goes on too: a file whose size is not known is not set aside, which
-        could move a file over the oldest. A trail in memory is full at ``_MEMORY_ENTRIES``."""
+        """Whether the log takes another record. At the limit each file up to the lowest empty
+        place moves one place along, the file becomes ``.1``, and the new file's first record
+        continues the chain. When every place is taken nothing is moved: the log is full. A run
+        that ended between two moves left an empty place among taken ones, and the moves below
+        it are made here. When the system will not let a file be moved, because another program
+        holds it, or the new file's first record cannot be written, what was moved is moved
+        back, so that every file stands where it stood, and what the system raised goes on to
+        the caller. The size of the file is read once, and a refusal to read it goes on too: a
+        file whose size is not known is not set aside, which could move a file over the oldest.
+        A trail in memory is full at ``_MEMORY_ENTRIES``."""
         path = self._persist_path
         if path is None:
             return not self.full
@@ -467,16 +469,16 @@ class AuditTrail:
             size = path.stat().st_size
         except FileNotFoundError:
             return True     # removed by hand, or cleared: a new file is started
-        if self._full_at(size):
-            return False
         if size < self._max_bytes:
             return True
+        empty = self._empty_place()
+        if empty is None:
+            return False
         last = self._head_hash()
-        moves = [(self._older(number), self._older(number + 1))
-                 for number in range(self._kept_files - 1, 0, -1) if self._older(number).exists()]
+        places = [path, *(self._older(number) for number in range(1, empty + 1))]
         moved = []
         try:
-            for source, target in [*moves, (path, self._older(1))]:
+            for source, target in reversed(list(zip(places, places[1:]))):
                 os.replace(source, target)
                 moved.append((source, target))
             self._write(path, AuditEntry(self._now(), CONTINUED,
@@ -498,11 +500,12 @@ class AuditTrail:
                 size = path.stat().st_size
             except OSError:
                 return False    # gone, or set aside by another process: the next file is new
-            return self._full_at(size)
+            return size >= self._max_bytes and self._empty_place() is None
 
-    def _full_at(self, size: int) -> bool:
-        """Whether a current file of *size* bytes leaves the log full."""
-        return size >= self._max_bytes and self._older(self._kept_files).exists()
+    def _empty_place(self) -> int | None:
+        """The lowest place of an older file that holds none, or None when each holds one."""
+        return next((number for number in range(1, self._kept_files + 1)
+                     if not self._older(number).exists()), None)
 
     @property
     def refusal(self) -> Refusal | None:
