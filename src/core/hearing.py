@@ -40,7 +40,10 @@ class Stop:
 @dataclass(frozen=True)
 class Hears:
     """What a firmware is asked, and what it runs that prints what other devices send, by its
-    own source. Values only. A question, a stop and a start are known by their first words."""
+    own source. Values only. A question, a stop and a start are known by their first words.
+
+    ``ValueError`` for a table whose answer the air cannot write with a stop that ends, by the
+    board's answer, a thing that prints from the air: that thing could print the answer."""
 
     #: Each question, and the kind of line that answers it.
     questions: Mapping[tuple[str, ...], str]
@@ -64,6 +67,20 @@ class Hears:
     air_writes: bool
     #: Each command that restarts the board once it is written.
     restarts: frozenset[tuple[str, ...]] = frozenset()
+
+    def __post_init__(self) -> None:
+        if self.air_writes:
+            return
+        # What a stop ends could print the line that answers the stop, so only its writing
+        # can end it where the record takes an answer.
+        for words, stop in self.stops.items():
+            airborne = stop.ends & self.from_air
+            if airborne and not stop.by_writing:
+                raise ValueError(
+                    f"The stop '{' '.join(words)}' ends, by the board's answer, what prints "
+                    f"what other devices send ({', '.join(sorted(airborne))}), which could "
+                    f"print that answer itself. On a table whose answer the air cannot write, "
+                    f"such a stop has to end it by being written.")
 
     @property
     def stop_lines(self) -> dict[str, str]:
@@ -121,8 +138,10 @@ class Hearing:
       nothing since a question still in its wait. There is no run of questions.
     - A question of a kind is out once: a second of its kind within the first one's wait leaves
       neither an answer, whatever words each was asked by.
-    - A stop that does not end by being written ends nothing until its own answer is taken. What
-      it ends prints from the air for every later question until then.
+    - A stop that does not end by being written ends nothing until its own answer is taken.
+      Such a stop ends nothing that prints from the air, which could print that answer: a
+      table that says so is refused (:class:`Hears`). A stop of such a thing ends it as it is
+      written, and its answer is never doubted, since nothing hangs on it.
     """
 
     def __init__(self, table: Hears | None,

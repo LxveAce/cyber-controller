@@ -12,7 +12,7 @@ from src.core.target_ingest import TargetIngestor
 from src.protocols import PROTOCOLS, GenericProtocol, MarauderProtocol, get_protocol
 
 TABLE = Hears(questions={("ask",): "said", ("tell", "me"): "said"},
-              stops={("halt",): Stop(frozenset({"the beacon"}), by_writing=False)},
+              stops={("halt",): Stop(frozenset({"the beacon"}), by_writing=True)},
               from_air=frozenset({"the beacon"}), starts={}, at_connect="",
               quiet_s=1.0, wait_s=1.5, air_writes=False)
 
