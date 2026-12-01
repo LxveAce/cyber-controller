@@ -333,9 +333,19 @@ def test_a_new_scan_takes_every_number_of_the_last_until_the_board_lists_it_agai
 def test_the_board_says_which_commands_start_its_list_again():
     proto = BW16Protocol()
 
-    assert [proto.restarts_list(c) for c in ("AT+SCAN", " at+scan ", "AT+STOP",
-                                             "AT+DEAUTHIDX=3", "AT+BEACONRANDOM=5")] == [
-        True, True, False, False, False]
+    assert [proto.restarts_list(c) for c in ("AT+SCAN", " at+scan ", "AT+SCAN=1", "AT+SCAN 2",
+                                             "AT+STOP", "AT+DEAUTHIDX=3",
+                                             "AT+BEACONRANDOM=5")] == [
+        True, True, True, True, False, False, False]
+
+
+def test_at_scan_with_text_after_it_takes_the_numbers_of_the_last_scan():
+    bench = Bench()
+    bench.scan(*rows(0, 1, 2))
+
+    bench.writes("AT+SCAN=1")
+
+    assert [bench.ap(n).extra.get("index") for n in range(3)] == [None] * 3
 
 
 def test_a_row_with_no_head_since_the_app_wrote_at_scan_is_outside():
