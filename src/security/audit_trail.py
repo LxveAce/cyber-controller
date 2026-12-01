@@ -539,8 +539,10 @@ class AuditTrail:
         """The hash the next record continues from: the last record's, in this file or in the
         one set aside before it, and whether it is that one's. The next record is then the first
         of this file. A last record this version cannot read is the last record all the same
-        (:class:`Unread`). A file the system does not let be read raises: the next record must
-        not continue the chain from another one."""
+        (:class:`Unread`). After a last line that is no record the chain begins anew, from the
+        genesis hash and in the same file: that line carries no link, and the log did not go on
+        in a new file. A file the system does not let be read raises: the next record must not
+        continue the chain from another one."""
         assert self._persist_path is not None
         for path in (self._persist_path, self._older(1)):
             try:
@@ -549,6 +551,7 @@ class AuditTrail:
                     return _read(line).entry_hash, path != self._persist_path
             except ValueError:
                 log.warning("The last record of %s could not be read", path)
+                break
         return _GENESIS_HASH, False
 
     def _continue(self, last: str) -> str:
