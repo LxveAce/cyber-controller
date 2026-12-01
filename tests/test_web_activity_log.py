@@ -544,6 +544,34 @@ def test_a_clear_that_could_not_remove_a_copy_of_the_log_says_so(home, rig, monk
     assert again.get_json()["message"] is None and not copy.exists()
 
 
+def test_a_clear_that_leaves_a_copy_says_it_with_the_rest_of_what_the_log_says(
+        home, rig, monkeypatch):
+    rig.trail.record("flash", {"port": "COM7"})
+    copy = home.root / "audit-trail.jsonl.tmp.4242"
+    copy.write_bytes((home.root / "audit-trail.jsonl").read_bytes())
+    real_unlink, real_write = Path.unlink, audit_trail.AuditTrail._write
+
+    def held(self, missing_ok=False):
+        if self.name == copy.name:
+            raise a_hold(self)
+        return real_unlink(self, missing_ok=missing_ok)
+
+    def full_disk(self, file, entry):
+        if entry.action == audit_trail.CLEARED:
+            raise OSError(errno.ENOSPC, "There is not enough space on the disk")
+        return real_write(self, file, entry)
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(Path, "unlink", held)
+        refusing.setattr(audit_trail.AuditTrail, "_write", full_disk)
+        answer = rig.clear()
+
+    assert answer.get_json()["message"] == " ".join([
+        activity_api.COPY_LEFT.format(copy.name),
+        activity_api.REFUSED.format("There is not enough space on the disk"),
+        "1 record was not written."])
+
+
 def test_clearing_takes_only_the_answer_to_the_gate(home, rig):
     answer = rig.clear({"current": "p0", "path": "C:/Windows"})
 

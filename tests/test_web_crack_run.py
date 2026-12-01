@@ -211,8 +211,10 @@ def test_the_capture_list_gives_a_key_with_the_network_it_was_recovered_for(tmp_
     from src.core import crack_pipeline
 
     store = _store_with_pmkid("password1")
+    # A saved row whose crack did not end in a key, with a network name left in it.
     store.add(CaptureRecord(bssid="11:22:33:44:55:66", ssid="Other", capture_type="pmkid",
-                            device_source="COM4", hc22000_line=_pmkid_line("x", "Other")))
+                            device_source="COM4", hc22000_line=_pmkid_line("x", "Other"),
+                            crack_status="failed", password="not-a-key", cracked_ssid="Elsewhere"))
     app, socketio = _app(store)
     monkeypatch.setattr(socketio, "start_background_task",
                         lambda target, *args, **kwargs: target(*args, **kwargs))

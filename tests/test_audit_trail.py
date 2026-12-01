@@ -454,10 +454,11 @@ def test_a_file_that_goes_while_the_files_are_described_is_left_out(path, monkey
                                   b'{"records": 0, "from": "a", "to": "b"}',
                                   b'{"records": 3, "from": 1, "to": "b"}',
                                   b'{"records": 3, "from": "a"}',
-                                  b'{"records": true, "from": "a", "to": "b"}'],
+                                  b'{"records": true, "from": "a", "to": "b"}', b"{}",
+                                  b'{"records": 3, "from": "a", "to": "b", "mark": 7}'],
                          ids=["empty", "not JSON", "not an object", "a count that is text",
                               "nothing counted", "a time that is no text", "no last time",
-                              "a count that is yes"])
+                              "a count that is yes", "nothing in it", "a mark that is no text"])
 def test_a_count_that_cannot_be_read_is_not_known_and_is_not_started_again(path, kept, caplog):
     trail, _given = full(path)
     path.with_name("audit-trail.jsonl.unwritten").write_bytes(kept)
@@ -466,8 +467,9 @@ def test_a_count_that_cannot_be_read_is_not_known_and_is_not_started_again(path,
     trail.record("flash")
 
     assert unmarked(trail.not_written()) == unmarked(audit_trail.UNKNOWN)
-    assert unmarked(json.loads(path.with_name("audit-trail.jsonl.unwritten").read_bytes())) == {
-        "records": None, "from": None, "to": None}
+    kept = json.loads(path.with_name("audit-trail.jsonl.unwritten").read_bytes())
+    assert unmarked(kept) == {"records": None, "from": None, "to": None}
+    assert type(kept["mark"]) is str, "a count not known lost its mark as it grew"
 
 
 def test_two_processes_that_write_to_a_full_log_count_all_they_did_not_write(path, tmp_path):
@@ -1772,6 +1774,57 @@ def test_a_count_that_cannot_be_read_while_a_file_is_held_is_not_started_again(
     assert trail.not_written() is None and trail.verify_integrity() == (True, -1)
 
 
+def test_a_count_not_known_keeps_its_mark_and_the_record_of_it_carries_it(path):
+    trail = small(path)
+    trail.record("app_start")
+    kept = {"records": None, "from": None, "to": None, "mark": "0a1b2c3d4e5f6071"}
+    path.with_name("audit-trail.jsonl.unwritten").write_text(json.dumps(kept), encoding="utf-8")
+
+    assert trail.not_written() == kept
+    trail.record("flash")
+
+    assert trail.entries[-2].details == kept
+
+
+@pytest.mark.parametrize("then", ["a new count kept", "the file let go"])
+def test_a_count_that_cannot_be_read_after_one_that_stood_in_the_log_went_is_said(
+        path, monkeypatch, then):
+    trail = small(path)
+    trail.record("app_start")
+    count = path.with_name("audit-trail.jsonl.unwritten")
+    count.write_bytes(b"not json")
+    with monkeypatch.context() as holding:
+        held_by_another_program(holding, count.name)
+        trail.record("flash")       # says it as not known; its file cannot go
+    if then == "a new count kept":
+
+        def refused():
+            raise PermissionError(errno.EACCES, "Permission denied")
+
+        with monkeypatch.context() as refusing:
+            refusing.setattr(trail, "_room", refused)   # before the count's file is let go
+            trail.record("flash")
+        assert trail.not_written()["records"] == 1
+    else:
+        trail.record("flash")
+        assert not count.exists()
+    count.write_bytes(b"not json")  # another count, which cannot be read either
+
+    assert trail.not_written() == audit_trail.UNKNOWN
+
+
+def test_a_count_an_older_version_kept_is_given_a_mark_when_it_grows(path, monkeypatch):
+    trail = small(path)
+    trail.record("app_start")
+    count = a_count_of_two(path)
+    with monkeypatch.context() as refusing:
+        refused_to_open(refusing, path.name)
+        trail.record("flash")
+
+    kept = json.loads(count.read_bytes())
+    assert kept["records"] == 3 and type(kept["mark"]) is str
+
+
 def test_a_count_kept_as_not_known_is_not_said_to_be_damaged_each_time_it_is_read(
         path, caplog):
     trail = small(path)
@@ -1931,6 +1984,48 @@ def test_a_full_log_looks_for_the_record_of_its_count_once_while_nothing_is_writ
 
     assert read.count(oldest.name) == 1
     assert again.not_written()["records"] > 3
+
+
+def test_a_count_another_process_said_since_a_look_found_no_record_of_it_is_not_said_again(
+        path, monkeypatch):
+    app = small(path)
+    app.record("app_start")
+    count = path.with_name("audit-trail.jsonl.unwritten")
+    refused_twice(app, monkeypatch)     # the second looked for the count's record, and found none
+    command = small(path)
+    with monkeypatch.context() as holding:
+        held_by_another_program(holding, count.name)
+        command.record("gate_unlock")   # writes the count's record; its file cannot go
+    assert count.exists() and actions(app).count(audit_trail.UNWRITTEN) == 1
+
+    app.record("app_start")
+
+    assert actions(app).count(audit_trail.UNWRITTEN) == 1, "the count was said twice"
+    assert not count.exists()
+
+
+def test_only_the_record_of_a_count_says_that_count(path, monkeypatch):
+    trail = small(path)
+    trail.record("app_start")
+    count = path.with_name("audit-trail.jsonl.unwritten")
+    refused_twice(trail, monkeypatch)
+    mark = json.loads(count.read_bytes())["mark"]
+    last = trail.entries[-1].entry_hash
+    # Lines that hold the mark and are not the record of its count.
+    for action, details in [("note", {"mark": mark}),
+                            (audit_trail.UNWRITTEN, {"records": 1, "from": "a", "to": "b",
+                                                     "mark": "another", "said": mark}),
+                            (audit_trail.UNWRITTEN, [mark])]:
+        entry = audit_trail.AuditEntry("2026-11-30T00:00:00+00:00", action, details, last)
+        with path.open("ab") as fh:
+            fh.write(json.dumps(audit_trail.asdict(entry)).encode() + b"\n")
+        last = entry.entry_hash
+
+    trail.record("app_start")
+
+    said = [entry.details for entry in trail.entries if entry.action == audit_trail.UNWRITTEN
+            and type(entry.details) is dict and entry.details.get("mark") == mark]
+    assert [counted["records"] for counted in said] == [2] and not count.exists()
 
 
 def test_a_record_the_system_takes_in_parts_is_written_whole(path, monkeypatch):
