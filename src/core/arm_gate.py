@@ -30,8 +30,9 @@ AIR_WRITES = frozenset(name for name, cls in PROTOCOLS.items()
                        if cls.HEARS is not None and cls.HEARS.air_writes)
 #: What a board runs that prints what other devices send, and the line that stops each thing a
 #: board runs, by its name, of every firmware's table. They are read for a device whose firmware
-#: has no table: what it was seen to run was said by a parser it relays (an LxveNode relays
-#: LxveOS). A device whose firmware has a table is read in that table alone (:func:`_table`).
+#: has no table: what it was seen to run was said by a parser it relays (an LxveNode whose far
+#: board's firmware nobody chose). A device whose firmware has a table is read in that table
+#: alone (:func:`_table`).
 PRINTS_FROM_AIR = frozenset().union(*(table.from_air for table in _TABLES))
 STOP_LINE = {name: line for table in _TABLES for name, line in table.stop_lines.items()}
 
@@ -213,8 +214,12 @@ def _it(running: tuple[str, ...]) -> str:
 
 
 def _table(device: Device) -> Hears | None:
-    """The table of *device*'s firmware, or None when it has none."""
-    cls = PROTOCOLS.get(resolve_protocol_name(device.firmware))
+    """The table of *device*'s firmware, or None when it has none. An LxveNode runs what it
+    relays: the firmware a person said the far board runs, when one was chosen."""
+    name = resolve_protocol_name(device.firmware)
+    if name == "lxvenode" and device.relayed_firmware:
+        name = device.relayed_firmware
+    cls = PROTOCOLS.get(name)
     return None if cls is None else cls.HEARS
 
 
