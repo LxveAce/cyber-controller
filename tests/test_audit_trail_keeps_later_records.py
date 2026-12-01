@@ -112,3 +112,79 @@ def test_a_line_that_is_not_json_with_a_record_after_it_stays_where_the_check_fi
 
     assert path.read_bytes().startswith(whole + b"not json, the first\n")
     assert again.verify_integrity() == (False, 3)
+
+
+# -- what a later version wrote stays -----------------------------------------------------------
+
+def test_the_records_a_later_version_wrote_are_kept_byte_for_byte_when_the_log_is_opened(path):
+    whole = three_with_two_later(path)
+
+    AuditTrail(path)
+
+    assert path.read_bytes() == whole
+
+
+def without_details(line: bytes) -> bytes:
+    row = json.loads(line)
+    del row["details"]
+    return json.dumps(row, separators=(",", ":")).encode() + b"\n"
+
+
+@pytest.mark.parametrize("last", [
+    "without a field", "a list", "a number", "an object that is no record"])
+def test_a_whole_line_of_json_at_the_end_is_kept_and_written_after(path, last):
+    first, *rest = records(path).splitlines(keepends=True)
+    whole = first + b"".join(rest[:-1]) + {
+        "without a field": without_details(rest[-1]), "a list": b"[1, 2, 3]\n",
+        "a number": b"42\n", "an object that is no record": b'{"action": "x"}\n'}[last]
+    path.write_bytes(whole)
+
+    AuditTrail(path).record("app_start")
+
+    assert path.read_bytes().startswith(whole)
+    assert path.read_bytes().count(b"\n") == whole.count(b"\n") + 1
+
+
+def small(path) -> AuditTrail:
+    """A trail opened again, as the next start opens it, on a small log of two older places."""
+    return AuditTrail(path, max_bytes=2000, kept_files=2)
+
+
+def older(path, number: int):
+    return path.with_name(f"audit-trail.{number}.jsonl")
+
+
+def at_its_size_ending_later(path) -> bytes:
+    """Fill the current file to its size, its last record as a later version wrote it, and open
+    the log again. The bytes of the current file."""
+    trail = small(path)
+    for number in range(300):
+        if path.stat().st_size >= 2000:
+            break
+        trail.record("flash", {"n": number})
+    data = path.read_bytes()
+    body, last = data[:data.rstrip(b"\n").rfind(b"\n") + 1], data[data.rstrip(b"\n").rfind(
+        b"\n") + 1:]
+    path.write_bytes(body + later(last))
+    small(path)
+    return path.read_bytes()
+
+
+def test_a_later_version_s_records_move_whole_and_stay_when_the_log_is_full(path):
+    first = at_its_size_ending_later(path)
+    small(path).record("flash")         # the file is set aside, and the next one begun
+    assert older(path, 1).read_bytes() == first, "set aside as it was"
+
+    second = at_its_size_ending_later(path)
+    small(path).record("flash")
+    assert (older(path, 2).read_bytes(), older(path, 1).read_bytes()) == (first, second)
+
+    newest = at_its_size_ending_later(path)
+    trail = small(path)
+    assert trail.full
+    trail.record("flash")
+    small(path).record("flash")
+
+    assert (older(path, 2).read_bytes(), older(path, 1).read_bytes(), path.read_bytes()) == (
+        first, second, newest), "a full log keeps each file as it was"
+    assert trail.not_written()["records"] == 2
