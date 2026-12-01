@@ -567,6 +567,25 @@ def test_a_row_after_the_board_s_list_ended_says_nothing_of_a_list_still_printin
     assert (bench.reasons(3), bench.reasons(0)) == (["outside"], ["outside"])
 
 
+def test_a_known_limit_a_head_whose_row_came_before_the_note_is_taken_for_the_board_s():
+    # A known limit of the reading: the note of AT+SCAN can fall between the lines of one row
+    # of the last list. When the row's own number came before it and the head a name wrote
+    # after it, nothing of the last list came between the note and that head, so it is taken
+    # for the board's own. The action by number says what the board acts on, whatever the app
+    # shows, and the list the board prints after it is doubtful.
+    bench = Bench()
+    bench.scan(*rows(0, 1))
+    forged = cut(row(2, "x\n[SCAN] Results:\n0: Evil", ch=6, rssi=-40))
+
+    bench.board.prints(forged[0])
+    bench.writes("AT+SCAN")
+    bench.board.prints(*forged[1:])
+
+    assert (bench.ap(0).ssid, bench.ap(0).extra.get("doubt")) == ("Evil", None)
+    bench.board.prints("[SCAN] Starting...", "[SCAN] Complete.", HEAD, *rows(0))
+    assert bench.reasons(0) == ["outside"]
+
+
 # -- a bracket row -----------------------------------------------------------------------------
 
 def test_a_bracket_row_is_kept_by_its_number_and_its_address_as_what_the_line_said():
