@@ -163,6 +163,64 @@ def test_an_answer_uses_up_the_newest_question_of_its_kind():
     assert doubt(hearing, clock) == {"answer": {"printing": True}}, "the first came right after"
 
 
+# -- a question of a kind is out once ----------------------------------------------------------
+
+def test_a_question_asked_again_while_it_is_out_takes_no_answer_at_all():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    clock.now += 1.0
+    ask(hearing, "ask me")
+    for _board_and_name in range(3):
+        assert doubt(hearing, clock) is None, "no line can be told the answer to either"
+    clock.now += 1.6
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}}, "both waits over: a question of its own"
+
+
+def test_a_question_asked_again_after_the_first_was_answered_takes_its_answer():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}}
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}}
+
+
+def test_a_question_asked_again_after_the_first_one_s_wait_takes_its_answer():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    clock.now += 1.51
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}}
+    assert doubt(hearing, clock) is None
+
+
+def test_two_questions_of_other_words_answered_by_one_kind_take_an_answer_each():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    ask(hearing, "tell me")
+    assert doubt(hearing, clock) == {"answer": {}}
+    assert doubt(hearing, clock) == {"answer": {}}
+    assert doubt(hearing, clock) is None
+
+
+def test_a_second_question_not_written_after_all_still_leaves_the_first_unanswered():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    ask(hearing, "ask")
+    hearing.forget("ask")
+    assert doubt(hearing, clock) is None
+
+
+def test_a_stop_sent_again_while_the_first_is_out_ends_nothing_by_its_answer():
+    hearing, clock = record(running=(BEACON,))
+    ask(hearing, "halt")
+    ask(hearing, "halt")
+    assert doubt(hearing, clock, "halt") is None
+    assert hearing.prints_from_air() == (BEACON,)
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {"stopped": [BEACON]}}, "it was written"
+
+
 # -- a run of questions ------------------------------------------------------------------------
 
 def test_a_run_of_questions_that_began_quiet_is_quiet():

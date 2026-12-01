@@ -110,6 +110,19 @@ def test_a_disarm_beside_a_portal_from_before_carries_what_prints_from_the_air(b
     assert (ev.data["answer"], ev.data["air"]) == ({}, [PORTAL])
 
 
+def test_a_disarm_sent_twice_in_one_wait_has_no_answer_the_app_takes(board_time):
+    dev = Device(port="COM23", firmware="lxveos")
+    ingest, conn, _parser = _connected(dev)
+    board_time.now += 5.0
+    conn.feed(ARMED)
+    board_time.now += 5.0
+    for _ in range(2):
+        ingest.note_command_writing("COM23", "disarm")
+    conn.feed(DISARMED)
+    conn.feed(DISARMED)
+    assert (dev.arm_state, dev.not_taken) == ("armed", "")
+
+
 def test_the_device_imports_no_parser():
     tree = ast.parse((ROOT / "src/models/device.py").read_text(encoding="utf-8"))
     modules = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}

@@ -87,6 +87,9 @@ class _Asked:
     newly: frozenset[str]
     #: What its writing ended of what ran.
     ended: tuple[str, ...]
+    #: No other question of its words was out beside it. With two out, no line can be told the
+    #: answer to one and not the other.
+    alone: bool = True
 
 
 class Hearing:
@@ -164,8 +167,14 @@ class Hearing:
                 self._running = tuple(name for name in self._running if name not in ended)
             entry = question if question is not None else stop
             kind = table.questions[question] if question is not None else " ".join(stop)
-            self._asked.append(_Asked(line, now, entry, kind, ends.by_writing, quiet,
-                                      self._stopped, newly, ended))
+            asked = _Asked(line, now, entry, kind, ends.by_writing, quiet, self._stopped, newly,
+                           ended)
+            # A question of its words still out, unanswered and in its wait, takes no answer
+            # now, and neither does this one, though one of the two was not written after all.
+            for other in self._asked:
+                if other.entry == entry and now - other.at <= table.wait_s:
+                    other.alone = asked.alone = False
+            self._asked.append(asked)
 
     def forget(self, line: str) -> None:
         """Take back the newest note of *line*: it was not written after all."""
@@ -217,6 +226,8 @@ class Hearing:
             # One question takes one answer: a line after it in the same wait, which a name
             # from the air can be, answers nothing.
             asked = self._asked.pop(at)
+            if not asked.alone:
+                return None
             stopped = asked.stopped & self._stopped
             answer: dict = {}
             if not asked.quiet and not asked.by_writing:
