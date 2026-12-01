@@ -226,3 +226,32 @@ def test_a_name_that_writes_an_answer_with_nothing_sent_since_the_act_is_a_new_g
     assert (watch(dm).gated, watch(dm).real, watch(dm).doubt) == (True, False, ("its scan",))
     prints(port, HOME)
     assert watch(dm).notice == LIFTED_UNTYPED.format(port="COM7")
+
+
+# -- a row that only holds the gate's words is ordinary output ---------------------------------
+
+@pytest.mark.parametrize("name", [b"xsuicide-gate:y", b"suicide-gate: enter", b"xSM>y",
+                                  b"xLXNODE/1"],
+                         ids=["gate words", "the whole prompt", "status head", "node frame"])
+def test_a_row_whose_name_holds_a_gate_s_words_lifts_the_gate_a_name_wrote(board, name):
+    # A stream of fresh beacons named so would otherwise keep the port shut for as long as they
+    # come, and STOP ALL would leave the board out.
+    port, dm = board
+
+    prints(port, named(b"\n" + PROMPT), named(name))
+
+    assert watch(dm).gated is False
+
+
+@pytest.mark.parametrize("line", [STATUS, LINK, b"suicide-gate: x"],
+                         ids=["status answer", "node frame", "a line of the gate's"])
+def test_a_line_that_keeps_a_gate_keeps_one_a_name_wrote_in_the_same_name(board, line):
+    # One Bluetooth name, with line ends in it, writes the prompt and then a line that keeps a
+    # gate, before any row's head can lift it.
+    port, dm = board
+
+    prints(port, named(b"\n" + PROMPT + b"\n" + line))
+
+    assert watch(dm).gated is True
+    prints(port, HOME)
+    assert watch(dm).gated is False

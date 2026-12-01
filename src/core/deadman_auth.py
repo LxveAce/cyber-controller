@@ -67,6 +67,8 @@ _COUNTS = [pattern for pattern in AUTH_FAIL_PATTERNS if pattern.groups]
 _REFUSALS = [pattern for pattern in AUTH_FAIL_PATTERNS if not pattern.groups]
 
 # Lines the gate prints that decide nothing: its own unrecognised chatter and the status JSON.
+# After an unlock its words anywhere in a line keep the gate; with no unlock waiting a line is
+# the gate's own only when it begins so (_GATE_OWN), since a scan row can hold any name.
 _GATE_CHATTER = re.compile(r"suicide-gate\s*:|^\s*SM>", re.IGNORECASE)
 
 # With the erase question (:327-328), the lines the gate prints in answer to a line it was
@@ -210,6 +212,12 @@ def attempts_left(line: str) -> Optional[int]:
     return None
 
 
+def _printed_on(line: str) -> bool:
+    """Whether *line* is ordinary output: not blank, and begun neither as the gate's own nor as
+    an LxveNode base's."""
+    return bool(line.strip()) and not _GATE_OWN.match(line) and not _NODE_FRAME.match(line)
+
+
 class GateWatch:
     """Follows one connection's lines and knows whether the board is waiting at its gate prompt.
 
@@ -342,7 +350,7 @@ class GateWatch:
         elif kind == UNLOCKED or (self._unlock_sent and self._moved_on(line)):
             self._lift("", untyped=not self._unlock_sent)
             answer = UNLOCKED
-        elif self.gated and self._moved_on(line) and not _NODE_FRAME.match(line):
+        elif self.gated and not self._unlock_sent and _printed_on(line):
             said = LIFTED_AFTER_LINES if self._wrote else LIFTED_UNTYPED
             self._lift(said.format(port=self.port), untyped=True)
             return

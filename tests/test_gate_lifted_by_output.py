@@ -350,3 +350,27 @@ def test_a_new_connection_or_an_unlock_answered_ends_it_and_a_prompt_shuts_the_p
     identified(rig.dm, "COM7")
     rig.dm.send_text("COM7", "scanap", origin=Origin.AUTOMATIC)
     assert (conn.wire, again.wire) == (["unlock hunter2\n", "scanap\n"], ["scanap\n"])
+
+
+# -- the gate's own lines are known by how they begin ------------------------------------------
+
+@pytest.mark.parametrize("line", [
+    "x suicide-gate: enter", "ESSID: suicide-gate: wrong", "xSM>{}", "x LXNODE/1 link tier=lora",
+], ids=["the prompt's words", "a refusal's words", "a status answer's head", "a node frame"])
+def test_a_line_that_holds_a_gate_s_words_after_its_start_is_ordinary_output_and_lifts_it(line):
+    watch = at_prompt()
+
+    watch.feed(line)
+
+    assert (watch.gated, watch.notice) == (False, SAID)
+
+
+@pytest.mark.parametrize("line", ["suicide-gate: x", "  SUICIDE-GATE : x", "SM>x", "  sm>x"],
+                         ids=["the gate's head", "after blanks, in capitals", "status",
+                              "status after blanks, in small letters"])
+def test_a_line_that_begins_as_the_gate_s_own_keeps_it(line):
+    watch = at_prompt()
+
+    watch.feed(line)
+
+    assert watch.gated is True
