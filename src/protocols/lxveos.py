@@ -27,13 +27,11 @@ The ``info`` command still prints a four-line human summary, accumulated into on
 from __future__ import annotations
 
 import re
-import threading
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import replace
 
 from src.core.esp_console import console_words
-from src.core.hearing import Hears, Stop
+from src.core.hearing import Hearing, Hears, Stop
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 
 # General CC bridge line: `LXVEOS/<v> <type> <space-separated key=value>`. `status` is one type; the
@@ -117,9 +115,10 @@ ANSWER_WAIT_S = 1.5
 #: How long the board must have printed nothing before the app asks it something, for the answer
 #: to count: what a command was still printing cannot stand in it then.
 QUIET_S = 1.0
+#: What answers a question about the gate: a line that says its state.
+_GATE = "the arm gate"
 HEARS = Hears(
-    questions={("arm",): "the arm gate", ("disarm",): "the arm gate",
-               ("status",): "the arm gate"},
+    questions={("arm",): _GATE, ("disarm",): _GATE, ("status",): _GATE},
     # Each ends what it ends when the board's answer says so (lxveos_cli.c:1965-1969,
     # :2048-2051).
     stops={("evilportal", "stop"): Stop(frozenset({_PORTAL, _KARMA}), by_writing=False),
@@ -134,27 +133,6 @@ HEARS = Hears(
     # tells that line from the board's answer. That can change only when the firmware's answer
     # carries something the app sent, which no device nearby knows.
     air_writes=True)
-_ASKS_THE_GATE = tuple(words[0] for words in HEARS.questions)
-_STOPS = {words: stop.ends for words, stop in HEARS.stops.items()}
-PRINTS_FROM_AIR = HEARS.from_air
-
-
-@dataclass(frozen=True)
-class _Asked:
-    """A line the app sent that asks the board something: its gate, or a stop."""
-
-    line: str
-    at: float
-    gate: bool
-    #: What it stops.
-    stops: frozenset
-    #: The board had printed nothing for ``QUIET_S`` before it, or it came in a run of questions
-    #: that began so.
-    quiet: bool
-    #: What the app's stops on this connection had ended by then.
-    stopped: frozenset
-    #: What this line itself added to them.
-    newly: frozenset
 
 # LxveOS capability bitmask -> slug, in the EXACT bit order of the firmware's `lxveos_cap_t` enum
 # (components/lxveos_caps: WIFI=bit0, BLE=1, BT_CLASSIC=2, DISPLAY=3, STORAGE=4, GPS=5, IR_RX=6,
@@ -279,99 +257,45 @@ class LxveOSProtocol(BaseProtocol):
         # `info` prints four separate lines with no terminator line, so accumulate them across parse_line
         # calls and emit one device_info on the closing `ui :` line (the last field).
         self._info_record: dict = {}
-        # What the app asked the board on this connection, newest last, while an answer can still
-        # come. The connection's start counts as a line heard: what the board printed before it
-        # is not known.
-        self._asked: list[_Asked] = []
-        self._heard_at = time.monotonic()
-        # The end of the wait of the last question in a run that began on a quiet line, while
-        # the app has sent nothing but questions.
-        self._run_until: float | None = None
-        # What the app's stops ended on this connection, each since it was last seen to start.
-        self._stopped: frozenset = frozenset()
-        self._asked_lock = threading.Lock()
+        # The record of this connection begins with it, on this module's clock, with the quiet
+        # time as it stands when the connection opens.
+        self.hearing = Hearing(replace(HEARS, quiet_s=QUIET_S), lambda: time.monotonic())
 
     @property
     def protocol_name(self) -> str:
         return "lxveos"
 
     def note_command(self, command: str) -> None:
-        """The app is about to write *command* to the board. Called before the write: the
-        answer can be read before the write returns."""
-        words = console_words(command) or []
-        gate = bool(words) and words[0] in _ASKS_THE_GATE
-        stops = frozenset(_STOPS.get(tuple(words[:2]), ()))
-        now = time.monotonic()
-        with self._asked_lock:
-            if not gate and not stops:
-                # Anything else can print what other devices chose.
-                self._run_until = None
-                return
-            quiet = (now - self._heard_at >= QUIET_S
-                     or (self._run_until is not None and now <= self._run_until))
-            self._run_until = now + ANSWER_WAIT_S if quiet else None
-            newly = stops - self._stopped
-            self._stopped |= newly
-            self._asked.append(_Asked(command, now, gate, stops, quiet, self._stopped, newly))
-
-    def forget_command(self, command: str) -> None:
-        """Take back the newest note of *command*: it was not written after all."""
-        with self._asked_lock:
-            self._run_until = None
-            for at in range(len(self._asked) - 1, -1, -1):
-                if self._asked[at].line == command:
-                    self._stopped -= self._asked.pop(at).newly
-                    return
-
-    def _answer(self, now: float, asks: Callable[[_Asked], bool]) -> dict | None:
-        """What the parser knows of a line read at *now*, as the answer to the newest question
-        still within its wait that *asks* it, which the answer uses up: ``printing`` when the
-        board had printed within ``QUIET_S`` before the question, and ``stopped``, what the
-        app's stops on this connection had ended by then and that was not seen to start since.
-        ``None`` when no such question waits for its answer."""
-        self._asked = [asked for asked in self._asked if now - asked.at <= ANSWER_WAIT_S]
-        at = next((at for at in range(len(self._asked) - 1, -1, -1) if asks(self._asked[at])),
-                  None)
-        if at is None:
-            return None
-        # One question takes one answer: a line after it in the same wait, which a name from
-        # the air can be, answers nothing.
-        asked = self._asked.pop(at)
-        answer: dict = {}
-        if not asked.quiet:
-            answer["printing"] = True
-        stopped = asked.stopped & self._stopped
-        if stopped:
-            answer["stopped"] = sorted(stopped)
-        return answer
+        """The app is about to write *command* to the board, whose console splits it into its
+        words. Called before the write: the answer can be read before the write returns."""
+        self.hearing.note(command, console_words(command) or [])
 
     def _mark(self, ev: ParsedEvent, now: float) -> None:
-        """Mark *ev*, a line that says the gate's state or that something stopped, as the
-        answer to the app's question that asks it. A start takes what started out of what the
-        app's stops ended."""
+        """Mark *ev*, a line that says the gate's state or that something stopped, with what
+        the record of this connection knows of it as the answer to the app's question that
+        asks it. A start is taken from any line."""
         if ev.event_type == "attack_seen" and "started" in ev.data:
-            self._stopped -= {ev.data["started"]}
+            self.hearing.started(ev.data["started"])
             return
         if ev.event_type == "attack_seen":
-            stopped = frozenset(ev.data["stopped"])
-            answer = self._answer(now, lambda asked: asked.stops == stopped)
+            kind = HEARS.stop_lines[ev.data["stopped"][0]]
         elif ev.event_type == "arm_state" or (ev.event_type == "device_info"
                                               and "arm" in ev.data):
-            answer = self._answer(now, lambda asked: asked.gate)
+            kind = _GATE
         else:
             return
-        if answer is not None:
-            ev.data["answer"] = answer
+        fields = self.hearing.doubt(kind, now)
+        if fields is not None:
+            ev.data.update(fields)
 
     # ── Parsing ──────────────────────────────────────────────────────
 
     def parse_line(self, line: str) -> ParsedEvent | None:
         ev = self._read(line)
         now = time.monotonic()
-        with self._asked_lock:
-            if ev is not None:
-                self._mark(ev, now)
-            self._heard_at = now
+        if ev is not None:
+            self._mark(ev, now)
+        self.hearing.heard(now)
         return ev
 
     def _read(self, line: str) -> ParsedEvent | None:

@@ -174,8 +174,12 @@ class TargetIngestor:
         source_ctx = {"port": port, "firmware": firmware, "connection_id": str(connection_epoch)}
         hearing = getattr(protocol, "hearing", None)
         if hearing is not None:
+            device = None if self._devices is None else self._devices.get_device(port)
+            # What the app saw run on the board and has not seen stopped, in this connection
+            # or before it.
+            running = () if device is None else device.seen_running + device.running_when_ended
             # A serial connection stamps every read that brought bytes, a line end or not.
-            hearing.seed((), lambda: getattr(conn, "heard_at", None))
+            hearing.seed(running, lambda: getattr(conn, "heard_at", None))
 
         def current_attachment() -> bool:
             current = self._ble_sessions.get(port)
