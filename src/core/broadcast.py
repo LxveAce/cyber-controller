@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from src.core.device_manager import ConnectionBinding, Origin, Stop, as_shown
+from src.core.device_manager import ConnectionBinding, Origin, Stop, as_shown, stop_held
 from src.models.action import ActionCategory
 from src.models.target import TargetType
 
@@ -84,6 +84,9 @@ class ConcreteCommand:
     binding: ConnectionBinding | None
     #: The number of that connection: a port's next connection gets another.
     connection: int
+    #: What the board's Dead Man's Switch gate was in doubt for when its STOP ALL was planned,
+    #: else empty. Its lines are held back there unless a person says to send them anyway.
+    doubt: tuple[str, ...] = ()
 
     @property
     def lines(self) -> tuple[str, ...]:
@@ -160,8 +163,9 @@ class BroadcastResult:
     firmware: str
     command: str
     #: "sent", "failed" (a line was refused or not written, or STOP ALL found the port held to
-    #: the end of its wait), "unknown" (a write that may have reached the board), "skipped"
-    #: (another run holds the port), or "needs-confirm".
+    #: the end of its wait), "held" (STOP ALL held back at a gate in doubt, nothing written),
+    #: "unknown" (a write that may have reached the board), "skipped" (another run holds the
+    #: port), or "needs-confirm".
     status: str
     detail: str = ""
     written: int = 0
@@ -300,8 +304,9 @@ class BroadcastEngine:
         port = getattr(device, "port", "?")
         binding, number = self._bound(port)
         gate = self._dm.gate(port)
+        doubt = () if gate is None else gate.doubt
         why = self._untouchable(port, binding, gate is not None and not (
-            verb is BroadcastVerb.STOP_ALL and gate.doubt))
+            verb is BroadcastVerb.STOP_ALL and doubt))
         if why:
             plan.skipped.append((port, fw or "(unknown)", why))
             return
@@ -317,7 +322,8 @@ class BroadcastEngine:
             plan.skipped.append((port, fw, "unsupported by this firmware"))
             return
         pre, cmd = caps[verb]
-        plan.concrete.append(_concrete(plan.action, port, fw, tuple(pre), cmd, binding, number))
+        plan.concrete.append(_concrete(plan.action, port, fw, tuple(pre), cmd, binding, number,
+                                       doubt))
 
     def _untouchable(self, port: str, binding: ConnectionBinding | None, at_gate: bool) -> str:
         """Why the board on *port*, whose live connection is *binding*, must not be written to
@@ -362,11 +368,15 @@ class BroadcastEngine:
         return {v: (1 if v in supported else 0) for v in self._actions}
 
     # ── dispatch (true simultaneous fan-out) ─────────────────────────
-    def dispatch(self, plan: BroadcastPlan, confirmed: bool = False, *,
-                 origin: Origin) -> list[BroadcastResult]:
+    def dispatch(self, plan: BroadcastPlan, confirmed: bool = False, *, origin: Origin,
+                 anyway: Collection[str] = ()) -> list[BroadcastResult]:
         """Send a pre-approved plan. If the plan is dangerous and not *confirmed* by a literal
         ``True``, sends nothing and returns a single needs-confirmation sentinel (the UI owns the
         dialog).
+
+        STOP ALL to a board whose Dead Man's Switch gate is in doubt is held back there, and
+        that board is "held", with :func:`device_manager.stop_held`'s words, unless its port is
+        among *anyway*: a person said to send it anyway past the doubt its plan holds.
 
         *origin* says who decided to broadcast. Each board's lines go on a thread of their own,
         on the connection the board was planned on, holding its port, and paced on a board the
@@ -409,12 +419,14 @@ class BroadcastEngine:
                         f"{cc.port} is not the connection this was planned on. Nothing was sent.")
                 else:
                     sending = True
-                    stopping = Stop()
+                    stopping = Stop(anyway=cc.doubt if cc.port in anyway else ())
                     outcome, written, detail = send_held(self._dm, cc.port, cc.binding, cc.lines,
                                                          origin, wait=wait,
                                                          stopping=stopping if stop else None)
                     status = _STATUS[outcome]
-                    if outcome == "sent" and stop:
+                    if stopping.held and not written:
+                        status, detail = "held", stop_held(cc.port, stopping.held, len(cc.lines))
+                    elif outcome == "sent" and stop:
                         # What the firmware can tell of its own stop, or nothing. A sent run
                         # has words only when the board's command line was not open.
                         detail = getattr(get_protocol_module(cc.firmware),
@@ -488,14 +500,16 @@ class BroadcastEngine:
 
 def _concrete(action: BroadcastAction, port: str, firmware: str, pre: tuple[str, ...],
               command: str, binding: ConnectionBinding | None,
-              connection: int) -> ConcreteCommand:
+              connection: int, doubt: tuple[str, ...] = ()) -> ConcreteCommand:
     """*action* on the board on *port*, as *pre* then *command* on the connection *binding*
     numbered *connection*, with one danger for all of its lines: the worst that *firmware*'s
     reading gives any one of them, and at least the action's ``base_danger``. STOP ALL has
-    none, whatever its lines read: a stop is never put behind a question."""
+    none, whatever its lines read: a stop is never put behind a question. It keeps *doubt*, the
+    doubt of the board's gate."""
     from src.core import safety
     if action.verb is BroadcastVerb.STOP_ALL:
-        return ConcreteCommand(port, firmware, pre, command, safety.SAFE, binding, connection)
+        return ConcreteCommand(port, firmware, pre, command, safety.SAFE, binding, connection,
+                               doubt)
     lines = (*pre, command)
     danger = safety.worst_of(action.base_danger,
                              *(safety.command_danger(line, firmware) for line in lines))

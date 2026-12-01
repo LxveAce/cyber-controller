@@ -96,11 +96,32 @@ class Origin(Enum):
     IDENTIFY_ON_CONNECT = "identify-on-connect"
 
 
+#: How many wrong passwords a gate takes before it erases the board, as far as the app knows
+#: without the gate's own status: its default, and the least it can be set to (deadmans-switch
+#: 863bf3a, SPEC.md:143, :175-177).
+MOST_WRONG = "2 by default, or as few as 1"
+
 #: What the account of a stop says when it went to a board whose gate was in doubt.
 STOPPED_IN_DOUBT = (
     "{port} printed the Dead Man's Switch prompt while it was running {names}, which prints what "
-    "other devices send. It may not be at its gate, so the stop went to it. If it is at its "
-    "gate, {counted}")
+    "other devices send. It may not be at its gate, and you said to send it anyway. If it is at "
+    "its gate, {counted}")
+
+#: What the account of a board says when its stop was held back at a gate in doubt.
+STOP_HELD = (
+    "{port} printed the Dead Man's Switch prompt while it was running {names}, which prints what "
+    "other devices send. It may be at its gate. There every line the app sends counts as a wrong "
+    "password, and the gate erases the board after {most} wrong ones. So the stop was NOT sent "
+    "to {port}, and it may still be transmitting. If it prints anything more, the app knows it is "
+    "not at its gate and STOP ALL will reach it. You can also unplug it. Or send the stop anyway: "
+    "{lines}.")
+
+
+def stop_held(port: str, doubt: tuple[str, ...], lines: int) -> str:
+    """What a person is told of a stop of *lines* lines that was held back at the gate of
+    *port*, in doubt for *doubt*. A yes to send it anyway counts only for these words."""
+    return STOP_HELD.format(port=port, names=" and ".join(doubt), most=MOST_WRONG,
+                            lines="1 line" if lines == 1 else f"{lines} lines")
 
 
 @dataclass
@@ -115,6 +136,8 @@ class Stop:
     anyway: tuple[str, ...] = ()
     #: What the gate's doubt named when a line of the run was written past it, else empty.
     doubt: tuple[str, ...] = ()
+    #: What the gate's doubt named when a line of the run was held back at it, else empty.
+    held: tuple[str, ...] = ()
 
     def words(self, port: str, written: int) -> str:
         """What the account of the run on *port*, *written* lines of it written, says of the
@@ -142,11 +165,6 @@ class PortState(Enum):
 class SendRefused(Exception):
     """Nothing was written to the device. The message says why in plain words."""
 
-
-#: How many wrong passwords a gate takes before it erases the board, as far as the app knows
-#: without the gate's own status: its default, and the least it can be set to (deadmans-switch
-#: 863bf3a, SPEC.md:143, :175-177).
-MOST_WRONG = "2 by default, or as few as 1"
 
 #: Why nothing was sent to a board whose Dead Man's Switch gate is in doubt (``GateWatch.doubt``).
 GATE_IN_DOUBT = (
@@ -1029,11 +1047,14 @@ class DeviceManager:
         doubt a person said to send it anyway (``Stop.anyway``), and to no other gate: a line
         typed there counts as a wrong password. On a connection whose gate was last lifted with
         nothing typed, only a person's line and a stop go. Gives the doubt of the gate a stop
-        goes to, else ``()``."""
+        goes to, else ``()``. A stop held back at a gate in doubt keeps that doubt
+        (``Stop.held``)."""
         if state is PortState.GATED:
             doubt = wire.watch.doubt
-            if stop is not None and doubt and stop.anyway == doubt:
-                return doubt
+            if stop is not None and doubt:
+                if stop.anyway == doubt:
+                    return doubt
+                stop.held = doubt
             raise PortGated(port, erase_asked=wire.watch.erase_asked, doubt=doubt)
         if (wire is not None and wire.watch.lifted_untyped and origin is not Origin.PERSON
                 and stop is None):

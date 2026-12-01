@@ -495,12 +495,12 @@ def first_dispatch_waits(ws, monkeypatch):
     waiting, go, plans = threading.Event(), threading.Event(), []
     dispatch = ws.hub.broadcast.dispatch
 
-    def held(plan, confirmed=False, *, origin):
+    def held(plan, confirmed=False, *, origin, anyway=()):
         plans.append(plan)
         if len(plans) == 1 and threading.current_thread() is not threading.main_thread():
             waiting.set()
             go.wait()
-        return dispatch(plan, confirmed, origin=origin)
+        return dispatch(plan, confirmed, origin=origin, anyway=anyway)
     monkeypatch.setattr(ws.hub.broadcast, "dispatch", held)
     return waiting, go, plans
 
@@ -631,11 +631,11 @@ def test_stop_all_goes_to_a_board_again_once_the_last_one_ended_even_if_it_faile
     ws.start()
     dispatch, calls = ws.hub.broadcast.dispatch, []
 
-    def fails_once(plan, confirmed=False, *, origin):
+    def fails_once(plan, confirmed=False, *, origin, anyway=()):
         calls.append(plan)
         if len(calls) == 1:
             raise RuntimeError("can't start new thread")
-        return dispatch(plan, confirmed, origin=origin)
+        return dispatch(plan, confirmed, origin=origin, anyway=anyway)
     monkeypatch.setattr(ws.hub.broadcast, "dispatch", fails_once)
 
     failed = send(ws, "stop_all")
@@ -655,11 +655,11 @@ def test_stop_all_goes_to_a_board_again_after_a_run_that_was_interrupted(ws, mon
     ws.start()
     dispatch, calls = ws.hub.broadcast.dispatch, []
 
-    def interrupted_once(plan, confirmed=False, *, origin):
+    def interrupted_once(plan, confirmed=False, *, origin, anyway=()):
         calls.append(plan)
         if len(calls) == 1:
             raise Interrupted()
-        return dispatch(plan, confirmed, origin=origin)
+        return dispatch(plan, confirmed, origin=origin, anyway=anyway)
     monkeypatch.setattr(ws.hub.broadcast, "dispatch", interrupted_once)
 
     with pytest.raises(Interrupted):
