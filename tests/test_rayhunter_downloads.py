@@ -77,6 +77,21 @@ def empty_stores_and_no_limit(monkeypatch):
     monkeypatch.delenv("CC_RAYHUNTER_SHA256", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def every_hold_let_go(monkeypatch):
+    """No hold of a download is known at a test's start, and every hold the test took is let go
+    at its end: an install that kept one would make the next download of the archive wait for
+    good."""
+    monkeypatch.setattr(flash_core, "_cache_path_locks", {})
+    yield
+    held = [path for path, hold in flash_core._cache_path_locks.items()
+            if not hold.acquire(blocking=False)]
+    for path, hold in flash_core._cache_path_locks.items():
+        if path not in held:
+            hold.release()
+    assert held == [], "a hold is still taken"
+
+
 class Orbic:
     """The Orbic card's install on a Windows computer, into a tools folder of the test's own,
     with GitHub and the installer stood in for."""
@@ -270,6 +285,47 @@ def test_the_archive_is_held_to_its_checksum_once_as_it_arrives(monkeypatch, tmp
                                      f"[extract] {ARCHIVE}"]
 
 
+class Noting(GitHub):
+    """GitHub, noting how each request was made: its address, its user agent and how long it
+    may wait."""
+
+    def __init__(self, files):
+        super().__init__(files)
+        self.made: list = []
+
+    def open(self, request, timeout=None):
+        self.made.append((request.full_url, request.get_header("User-agent"), timeout))
+        return super().open(request, timeout)
+
+
+def test_the_backend_asks_for_the_files_of_the_release_as_it_did(monkeypatch, tmp_path):
+    files = a_release_of(an_archive())
+    orbic = Orbic(monkeypatch, tmp_path, files)
+    noting = Noting(files)
+    monkeypatch.setattr(adb_backend, "_OPENER", noting)
+
+    assert orbic.install() == 0
+
+    assert noting.made == [(address_of(SHA256_FILE), "universal-flasher", 60),
+                           (address_of(ARCHIVE), "universal-flasher", 60)]
+
+
+def test_the_lines_name_the_archive_as_a_download_does_and_the_bytes_that_came(
+        monkeypatch, tmp_path):
+    body, name = an_archive(), f"rayhunter-{TAG}-100%-windows-x86_64.zip"
+    monkeypatch.setenv("CC_RAYHUNTER_SHA256", hashlib.sha256(body).hexdigest())
+    listed = json.dumps({"tag_name": TAG, "assets": [
+        asset(name, body, repo=REPO, tag=TAG, size=None)]}).encode()
+    orbic = Orbic(monkeypatch, tmp_path, {API: listed, address_of(name): body})
+
+    assert orbic.install() == 0
+
+    shown = f"rayhunter-{TAG}-100％-windows-x86_64.zip"
+    at = orbic.said.index(f"[download] {shown}")
+    assert orbic.said[at:at + 2] == [f"[download] {shown}",
+                                     f"[download] {len(body)} bytes -> {shown}"]
+
+
 def refused(words: str) -> str:
     return f"[error] could not get the rayhunter installer: Nothing was written. {words}"
 
@@ -381,7 +437,6 @@ IN_USE = (f"{ARCHIVE} is in use by a flash, so it was not deleted. It can be del
 @pytest.mark.parametrize("install", ["the network install", "the older install"])
 def test_a_delete_of_the_archive_while_it_is_unpacked_is_refused_and_the_install_goes_on(
         monkeypatch, tmp_path, install):
-    monkeypatch.setattr(flash_core, "_cache_path_locks", {})
     page = Page(monkeypatch, tmp_path)
     orbic = Orbic(monkeypatch, tmp_path, a_release_of(an_archive()))
     monkeypatch.setattr(adb_backend, "_run_adb", lambda argv, on_line, timeout=120: (0, ""))
@@ -491,6 +546,7 @@ def test_a_pin_that_is_no_digest_is_refused_before_anything_is_downloaded(
                                "[error] refusing to install unverified firmware"]
 
     assert orbic.github.asked == [API, API]
+    assert not any("pinned digest" in line for line in orbic.said), "the pin is not used"
     nothing_was_installed(orbic)
 
 
