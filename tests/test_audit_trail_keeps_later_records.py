@@ -443,3 +443,21 @@ def test_a_record_run_on_to_a_torn_one_at_the_end_is_kept(path, ends):
     AuditTrail(path)
 
     assert path.read_bytes() == first + second + CUT + third
+
+
+# -- after a line that is no record --------------------------------------------------------------
+
+def test_after_a_line_that_is_not_json_the_next_record_begins_anew_in_its_own_file(path):
+    trail = small(path)
+    for number in range(300):
+        if older(path, 1).exists():
+            break
+        trail.record("flash", {"n": number})
+    append(path, b"not json\n")     # once the log is open: nothing mends it
+
+    trail.record("app_start")
+
+    *_, before, written = path.read_bytes().splitlines(keepends=True)
+    assert before == b"not json\n", "no record that says the log went on in a new file"
+    assert (json.loads(written)["action"], json.loads(written)["prev_hash"]) == (
+        "app_start", GENESIS)
