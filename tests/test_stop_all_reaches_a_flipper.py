@@ -7,11 +7,20 @@ manager, and the routes go through the real app and hub.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.protocols import flipper
 from tests.ports import PERSON
 from tests.test_broadcast import _Bus, bench, plugged  # noqa: F401
-from tests.test_web_broadcast_intents import marauder_and_flipper, send, ws  # noqa: F401
+from tests.test_web_broadcast_intents import (  # noqa: F401
+    intents,
+    marauder_and_flipper,
+    records,
+    send,
+    ws,
+)
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 
 PRESSES = b"\x03\x03\x03"
@@ -48,3 +57,48 @@ def test_stop_all_from_the_workspace_reaches_a_marauder_and_a_flipper(ws):
     assert (said["sent"], said["failed"], said["unknown"], said["skipped"]) == (2, 0, 0, 0)
     assert said["skipped_boards"] == []
     assert (marauder.wire, flipper_board.wire) == (["stopscan\n"], [PRESSES])
+
+
+# -- the presses are shown as the key ---------------------------------------------------------
+
+SHOWN = "Ctrl+C Ctrl+C Ctrl+C"
+
+
+def test_the_list_of_intents_shows_the_key_and_signs_the_presses_themselves(ws):
+    marauder_and_flipper(ws)
+
+    stop = intents(ws)["stop_all"]
+
+    assert stop["plan"]["boards"] == [
+        {"port": "COM7", "firmware": "marauder", "lines": ["stopscan"], "danger": ""},
+        {"port": "COM8", "firmware": "flipper", "lines": [SHOWN], "danger": ""}]
+    boards = [["COM7", "marauder", ["stopscan"], 1], ["COM8", "flipper", ["\x03\x03\x03"], 2]]
+    assert stop["signature"] == hashlib.sha256(
+        json.dumps(["stop_all", boards]).encode("utf-8")).hexdigest()
+    assert "\x03" not in json.dumps(stop["plan"], ensure_ascii=False)
+
+
+def test_what_a_person_is_asked_about_shows_the_key(bench):
+    plugged(bench, ("COM3", "marauder"), ("COM4", "flipper"))
+
+    plan = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.STOP_ALL)
+
+    assert plan.to_send == f"STOP ALL\nCOM3 (marauder): stopscan\nCOM4 (flipper): {SHOWN}"
+
+
+def test_the_answer_the_record_and_the_event_show_the_key_and_no_byte_of_it(ws):
+    marauder_and_flipper(ws)
+    events = []
+    ws.bus.subscribe("action.executed", lambda topic, payload: events.append(payload))
+
+    answer = send(ws, "stop_all")
+
+    shown_flipper = [result for result in answer.get_json()["results"] if result["port"] == "COM8"]
+    assert [(result["lines"], result["status"]) for result in shown_flipper] == [
+        ([SHOWN], "sent")]
+    assert [(record["port"], record["command"], record["status"])
+            for record in records(ws)] == [("COM7", "stopscan", "sent"), ("COM8", SHOWN, "sent")]
+    assert sorted((event["port"], event["command"]) for event in events) == [
+        ("COM7", "stopscan"), ("COM8", SHOWN)]
+    for said in (answer.get_json(), records(ws), events):
+        assert "\x03" not in json.dumps(said, ensure_ascii=False)

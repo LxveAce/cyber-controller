@@ -210,7 +210,8 @@ def test_each_intent_says_how_many_boards_are_ready_and_why_the_others_are_not(w
         "lab-only")
     stop = listed["stop_all"]
     assert (stop["ready"], stop["plan"]["danger"], stop["plan"]["words"]) == (2, "", "")
-    assert [board["lines"] for board in stop["plan"]["boards"]] == [["stopscan"], ["\x03\x03\x03"]]
+    assert [board["lines"] for board in stop["plan"]["boards"]] == [
+        ["stopscan"], ["Ctrl+C Ctrl+C Ctrl+C"]]
     assert stop["plan"]["skipped"] == []
 
 

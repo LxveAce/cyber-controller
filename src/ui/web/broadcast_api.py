@@ -32,7 +32,7 @@ from src.core.broadcast import (
     BroadcastVerb,
     ConcreteCommand,
 )
-from src.core.device_manager import Origin
+from src.core.device_manager import Origin, as_shown
 
 log = logging.getLogger(__name__)
 
@@ -109,10 +109,11 @@ def transmits(board: ConcreteCommand, result: BroadcastResult) -> bool:
 
 def recorded(board: ConcreteCommand, result: BroadcastResult) -> dict:
     """What the record of *board* holds of its lines: those the app saw go as its command and,
-    when the app cannot tell, the rest apart as not known."""
-    held = {"command": board.lines[:result.written]}
+    when the app cannot tell, the rest apart as not known. A line of presses is the key."""
+    shown = tuple(map(as_shown, board.lines))
+    held = {"command": shown[:result.written]}
     if result.status == "unknown":
-        held["not_known"] = board.lines[result.written:]
+        held["not_known"] = shown[result.written:]
     return held
 
 
@@ -146,7 +147,8 @@ def _sent(plan: BroadcastPlan, results: list[BroadcastResult]) -> dict:
         "sent": counts["sent"], "failed": counts["failed"], "unknown": counts["unknown"],
         "already_stopping": counts["already_stopping"],
         "skipped": len(plan.skipped) + counts["skipped"],
-        "results": [{"port": result.port, "firmware": result.firmware, "lines": list(board.lines),
+        "results": [{"port": result.port, "firmware": result.firmware,
+                     "lines": list(map(as_shown, board.lines)),
                      "status": result.status, "written": result.written, "of": result.of,
                      "detail": result.detail}
                     for board, result in zip(plan.concrete, results)],

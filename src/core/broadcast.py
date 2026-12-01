@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from src.core.device_manager import ConnectionBinding, Origin
+from src.core.device_manager import ConnectionBinding, Origin, as_shown
 from src.models.action import ActionCategory
 from src.models.target import TargetType
 
@@ -122,10 +122,11 @@ class BroadcastPlan:
     @property
     def to_send(self) -> str:
         """The intent's label and each board's lines, as a person is asked about them, with
-        what the lines do that they do not say."""
+        what the lines do that they do not say. A line of presses is shown as the key."""
+        from src.core.action_resolver import as_one
         from src.protocols import resolve_protocol_name
         to_send = "\n".join([self.action.label, *(
-            f"{c.port} ({c.firmware}): {' ; '.join(c.lines)}" for c in self.concrete)])
+            f"{c.port} ({c.firmware}): {as_one(c.lines)}" for c in self.concrete)])
         if any(resolve_protocol_name(c.firmware) == "marauder" and "select -a all" in c.pre_commands
                for c in self.concrete):
             to_send += "\n\n" + _MARAUDER_SELECT_ALL
@@ -133,7 +134,8 @@ class BroadcastPlan:
 
     def to_dict(self) -> dict[str, Any]:
         """The plan as a page shows it before anything is sent. *words* are what a person is
-        asked with, naming every board's lines, and are empty when the plan is safe."""
+        asked with, naming every board's lines, and are empty when the plan is safe. A line of
+        presses is shown as the key."""
         from src.core import safety
         danger = self.worst_danger
         return {
@@ -142,8 +144,9 @@ class BroadcastPlan:
             "category": self.action.category.value,
             "danger": danger,
             "words": safety.lab_only_warning_text(self.to_send, danger) if danger else "",
-            "boards": [{"port": c.port, "firmware": c.firmware, "lines": list(c.lines),
-                        "danger": c.danger} for c in self.concrete],
+            "boards": [{"port": c.port, "firmware": c.firmware,
+                        "lines": list(map(as_shown, c.lines)), "danger": c.danger}
+                       for c in self.concrete],
             "skipped": [{"port": port, "firmware": firmware, "reason": reason}
                         for port, firmware, reason in self.skipped],
         }
@@ -425,7 +428,7 @@ class BroadcastEngine:
                 results[at] = res
                 self._publish("action.executed", {
                     "port": cc.port, "firmware": cc.firmware,
-                    "command": lines_without_secrets(cc.lines)[0][-1],
+                    "command": as_shown(lines_without_secrets(cc.lines)[0][-1]),
                     "status": res.status, "detail": res.detail, "source": "broadcast",
                 })
 

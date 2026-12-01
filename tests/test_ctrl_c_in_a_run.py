@@ -366,8 +366,8 @@ def test_an_intent_of_presses_is_recorded_and_told_with_the_key_as_it_is_sent(
     assert answer.status_code == 200
     assert conn.wire == [b"\x03\x03\x03"]
     [executed] = [payload for topic, payload in heard if topic == "action.executed"]
-    assert (record["command"], "secret_removed" in record) == (PRESSES, False)
-    assert executed["command"] == PRESSES
+    assert (record["command"], "secret_removed" in record) == (as_shown(PRESSES), False)
+    assert executed["command"] == as_shown(PRESSES) == "Ctrl+C Ctrl+C Ctrl+C"
 
 
 # -- what a person is asked ---------------------------------------------------------------------
