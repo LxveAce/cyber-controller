@@ -37,6 +37,7 @@ trail, so :meth:`AuditTrail.holds_older_records` can say whether such records ar
 from __future__ import annotations
 
 import errno
+import glob
 import hashlib
 import json
 import logging
@@ -73,11 +74,24 @@ _MAX_REPEAT_KEYS = 256  # more sources than this share one count for each action
 _MEMORY_ENTRIES = 5000  # a trail with no file keeps this many, and counts the rest
 
 
+def _copies_of(path: Path) -> list[Path]:
+    """The temporary copies of *path* that writes of it made and left: the system kept them, or
+    the run ended."""
+    return sorted(path.parent.glob(glob.escape(path.name) + ".tmp.*"))
+
+
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
     """Write *data* to *path* atomically (temp sibling -> fsync -> os.replace), so a crash mid-write
     can never truncate/lose the durable chain (the discipline the sibling secret files use). O_CREAT
     0o600 keeps the temp owner-only; it is removed on any failure, and the existing file is left
-    untouched until the atomic replace."""
+    untouched until the atomic replace. Copies that earlier writes left are removed first, as far
+    as the system lets them go: a copy of the log holds its records. It is called under the lock
+    that other processes share, so no copy is one being written."""
+    for left in _copies_of(path):
+        try:
+            left.unlink()
+        except OSError:
+            log.warning("A copy that an earlier write left could not be removed: %s", left.name)
     tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
     try:
         fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0),
@@ -389,6 +403,14 @@ class AuditTrail:
             return []
         older = [self._older(number) for number in range(self._kept_files, 0, -1)]
         return [path for path in (*older, self._persist_path) if path.exists()]
+
+    def copies(self) -> list[str]:
+        """The names of the temporary copies of the current file that a mend left, which hold
+        the log's records. The next mend and a clear remove them, as far as the system lets
+        them go."""
+        if self._persist_path is None:
+            return []
+        return [copy.name for copy in _copies_of(self._persist_path)]
 
     def size(self) -> int:
         """Bytes on disk, over all the files."""

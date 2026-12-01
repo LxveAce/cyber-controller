@@ -516,6 +516,34 @@ def test_a_gate_that_is_set_is_asked_again_before_the_log_is_cleared(home, rig):
     assert right.status_code == 200 and rig.actions() == ["log_cleared"]
 
 
+def test_a_clear_that_could_not_remove_a_copy_of_the_log_says_so(home, rig, monkeypatch):
+    rig.trail.record("flash", {"port": "COM7"})
+    # What a mend of a run that has ended since left when the system kept its copy.
+    copy = home.root / "audit-trail.jsonl.tmp.4242"
+    copy.write_bytes((home.root / "audit-trail.jsonl").read_bytes())
+    real = Path.unlink
+
+    def held(self, missing_ok=False):
+        if self.name == copy.name:
+            raise a_hold(self)
+        return real(self, missing_ok=missing_ok)
+
+    with monkeypatch.context() as holding:
+        holding.setattr(Path, "unlink", held)
+        answer = rig.clear()
+
+    assert answer.status_code == 200 and rig.actions() == ["log_cleared"] and copy.exists()
+    assert answer.get_json()["message"] == (
+        "The activity log was cleared, and a copy of it that the app made to mend it could not "
+        "be removed: audit-trail.jsonl.tmp.4242. It holds records from before the clear. "
+        "Clearing again removes it once the system lets it go.")
+    assert rig.log()["message"] is None, "said of a read that cleared nothing"
+
+    again = rig.clear()
+
+    assert again.get_json()["message"] is None and not copy.exists()
+
+
 def test_clearing_takes_only_the_answer_to_the_gate(home, rig):
     answer = rig.clear({"current": "p0", "path": "C:/Windows"})
 

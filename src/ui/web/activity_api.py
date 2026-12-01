@@ -37,6 +37,10 @@ HELD = ("The activity log could not write its last record: a file of the log was
 #: What the card is told when the system refused the last record for another reason.
 REFUSED = ("The activity log could not write its last record: a file of the log could not be "
            "written. The system said: {}.")
+#: What a clear answers when a copy of the log that a mend left could not be removed.
+COPY_LEFT = ("The activity log was cleared, and a copy of it that the app made to mend it could "
+             "not be removed: {}. It holds records from before the clear. Clearing again removes "
+             "it once the system lets it go.")
 
 
 def _last_refused(refusal: audit_trail.Refusal | None,
@@ -146,7 +150,12 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
             return jsonify({"error": "cleared_in_part", "message":
                             "The activity log was cleared only in part. The system said: "
                             f"{failed.strerror}. Some of its records may be gone."}), 500
-        return jsonify({"ok": True, "removed": removed, **picture()})
+        answer = {"ok": True, "removed": removed, **picture()}
+        left = trail.copies()
+        if left:
+            answer["message"] = " ".join(filter(None, [COPY_LEFT.format(", ".join(left)),
+                                                       answer["message"]]))
+        return jsonify(answer)
 
     @app.route("/api/activity-log/files/<name>", methods=["DELETE"])
     @requires_auth

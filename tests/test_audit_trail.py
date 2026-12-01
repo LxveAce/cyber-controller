@@ -1171,6 +1171,81 @@ def test_a_clear_whose_count_the_system_holds_removes_nothing(path, monkeypatch)
     assert trail.verify_integrity() == (True, -1)
 
 
+def a_copy_another_run_left(path, monkeypatch) -> Path:
+    """The copy of the log that a mend of a run that has ended since made, when the system
+    refused both its move over the log and its removal: it holds the log's records."""
+    trail = small(path)
+    for number in range(3):
+        trail.record("flash", {"n": number})
+    with path.open("ab") as fh:
+        fh.write(b'{"timestamp": "torn')
+    real_replace, real_unlink = audit_trail.os.replace, audit_trail.os.unlink
+
+    def replace(source, target):
+        if ".tmp." in Path(source).name:
+            raise PermissionError(errno.EACCES, "Access is denied", str(source))
+        return real_replace(source, target)
+
+    def unlink(file):
+        if ".tmp." in Path(file).name:
+            raise PermissionError(errno.EACCES, "Access is denied", str(file))
+        return real_unlink(file)
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(audit_trail.os, "replace", replace)
+        refusing.setattr(audit_trail.os, "unlink", unlink)
+        refusing.setattr(audit_trail.os, "getpid", lambda: 4242)
+        trail.record("erase")
+    copy = path.with_name("audit-trail.jsonl.tmp.4242")
+    assert b'"n":2' in copy.read_bytes()
+    return copy
+
+
+def test_a_copy_of_the_log_that_a_mend_left_is_removed_by_the_next_mend(path, monkeypatch):
+    copy = a_copy_another_run_left(path, monkeypatch)
+
+    trail = small(path)     # the start mends the torn line
+
+    assert not copy.exists()
+    assert actions(trail) == ["flash", "flash", "flash"]
+    assert trail.verify_integrity() == (True, -1)
+
+
+def held_copy(monkeypatch, copy: Path) -> None:
+    """Another program holds *copy*: the system does not let it go."""
+    real = Path.unlink
+
+    def held(self, missing_ok=False):
+        if self.name == copy.name:
+            raise a_hold(self)
+        return real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", held)
+
+
+def test_a_copy_of_the_log_that_a_mend_left_is_removed_by_a_clear(path, monkeypatch):
+    copy = a_copy_another_run_left(path, monkeypatch)
+    with monkeypatch.context() as holding:
+        held_copy(holding, copy)
+        trail = small(path)     # the start's mend cannot remove it
+    trail.record("app_start")
+    assert copy.exists()
+
+    trail.clear()
+
+    assert not copy.exists() and trail.copies() == []
+
+
+def test_a_copy_of_the_log_the_system_does_not_let_go_is_named(path, monkeypatch):
+    copy = a_copy_another_run_left(path, monkeypatch)
+    with monkeypatch.context() as holding:
+        held_copy(holding, copy)
+        trail = small(path)
+        trail.clear()
+
+        assert trail.copies() == [copy.name]
+
+
 def test_a_trail_that_cannot_be_written_does_not_stop_the_app(path, monkeypatch, caplog):
     trail = AuditTrail(path)
 
