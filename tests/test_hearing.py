@@ -6,7 +6,9 @@ clock, the stamp of the last bytes, the moment a line is read.
 
 A table whose line the air can write (AIR here, LxveOS in the app) keeps the bookkeeping of a
 run of questions, of a question out once by its words and of a stop counted from its writing:
-nothing such a board says is made sure. Every other table gets the strict record.
+nothing such a board says is made sure. Its stop of the beacon ends it by the board's answer.
+Every other table gets the strict record, and there that stop ends the beacon by being written:
+the beacon could print the line that answers it.
 """
 from __future__ import annotations
 
@@ -20,17 +22,18 @@ from src.core.hearing import Hearing, Hears, Stop, doubt_of
 BEACON, KEYS, SNIFF, BEFORE = "the beacon", "the keys", "the sniffer", "what ran before"
 TABLE = Hears(
     questions={("ask",): "said", ("tell", "me"): "said", ("count",): "number"},
-    stops={("halt",): Stop(frozenset({BEACON}), by_writing=False),
+    stops={("halt",): Stop(frozenset({BEACON}), by_writing=True),
            ("drop", "keys"): Stop(frozenset({KEYS}), by_writing=False)},
     from_air=frozenset({BEACON}), starts={}, at_connect="",
     quiet_s=1.0, wait_s=1.5, air_writes=False)
 #: A firmware that stops everything for every stop it reads, and whose commands start sniffers.
 WRITTEN = replace(
     TABLE, stops={("off",): Stop(frozenset({SNIFF, BEFORE}), by_writing=True),
-                  ("halt",): Stop(frozenset({BEACON}), by_writing=False)},
+                  ("halt",): Stop(frozenset({BEACON}), by_writing=True)},
     from_air=frozenset({BEACON, SNIFF, BEFORE}), starts={("sniff",): SNIFF})
 #: The same firmware, answering on the line on which it prints what other devices send.
-AIR = replace(TABLE, air_writes=True)
+AIR = replace(TABLE, stops={**TABLE.stops, ("halt",): Stop(frozenset({BEACON}), by_writing=False)},
+              air_writes=True)
 #: A firmware whose `reboot` restarts the board once it is written.
 RESTARTS = replace(WRITTEN, restarts=frozenset({("reboot",)}))
 #: The first lines an ESP32's boot ROM prints as the chip starts: a classic ESP32's, then an
@@ -298,17 +301,15 @@ def test_a_second_question_not_written_after_all_still_leaves_the_first_unanswer
     assert doubt(hearing, clock) is None
 
 
-@pytest.mark.parametrize("table, after", [(AIR, {"answer": {"stopped": [BEACON]}}),
-                                          (TABLE, {"answer": {}, "air": [BEACON]})])
-def test_a_stop_sent_again_while_the_first_is_out_ends_nothing_by_its_answer(table, after):
-    hearing, clock = record(table, running=(BEACON,))
+def test_a_stop_sent_again_while_the_first_is_out_ends_nothing_by_its_answer():
+    hearing, clock = record(AIR, running=(BEACON,))
     ask(hearing, "halt")
     ask(hearing, "halt")
     assert doubt(hearing, clock, "halt") is None
     assert hearing.prints_from_air() is None
     clock.now += 5.0
     ask(hearing, "ask")
-    assert doubt(hearing, clock) == after, "written, and ended only where the air writes"
+    assert doubt(hearing, clock) == {"answer": {"stopped": [BEACON]}}, "written"
 
 
 # -- a run of questions, where the air writes the board's line --------------------------------
@@ -462,32 +463,8 @@ def test_the_app_s_stop_sent_before_the_question_lets_its_answer_count_where_air
     assert hearing.prints_from_air() is None, "an unanswered stop ends nothing"
 
 
-def test_a_stop_that_ends_by_its_answer_leaves_its_things_in_the_air_until_then():
-    hearing, clock = record(running=(BEACON,))
-    ask(hearing, "halt")
-    clock.now += 0.1
-    ask(hearing, "ask")
-    assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}
-    assert hearing.prints_from_air() is None
-
-
-def test_a_thing_started_then_stopped_prints_from_the_air_until_its_stop_is_answered():
-    clock = Clock(0.0)
-    hearing = Hearing(Hears(questions={("q",): "K"},
-                            stops={("x", "stop"): Stop(frozenset({"X"}), by_writing=False)},
-                            from_air=frozenset({"X"}), starts={("x", "start"): "X"},
-                            at_connect="", quiet_s=1.0, wait_s=1.5, air_writes=False), clock)
-    hearing.seed((), Bytes())
-    ask(hearing, "x start")
-    clock.now = 10.0
-    ask(hearing, "x stop")
-    clock.now = 10.1
-    ask(hearing, "q")
-    assert doubt_of(hearing.doubt("K", 10.2)) == "air"
-
-
 def test_the_board_s_answer_to_a_stop_ends_its_things_for_the_questions_after_it():
-    hearing, clock = record(running=(BEACON,))
+    hearing, clock = record(AIR, running=(BEACON,))
     ask(hearing, "halt")
     assert doubt(hearing, clock, "halt") == {"answer": {"stopped": [BEACON]}}
     assert hearing.prints_from_air() == ()
@@ -496,18 +473,8 @@ def test_the_board_s_answer_to_a_stop_ends_its_things_for_the_questions_after_it
     assert doubt(hearing, clock) == {"answer": {"stopped": [BEACON]}}
 
 
-def test_a_stop_whose_answer_is_not_taken_leaves_its_things_in_the_air():
-    hearing, clock = record(running=(BEACON,))
-    heard(hearing, clock, clock.now)
-    ask(hearing, "halt")
-    assert doubt_of(doubt(hearing, clock, "halt")) == "printing"
-    clock.now += 5.0
-    ask(hearing, "ask")
-    assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}
-
-
 def test_a_stop_sent_after_the_question_is_not_with_its_answer():
-    hearing, clock = record(running=(BEACON,))
+    hearing, clock = record(AIR, running=(BEACON,))
     ask(hearing, "ask")
     ask(hearing, "halt")
     assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}
@@ -535,7 +502,7 @@ def test_a_start_after_its_stop_takes_it_out_of_the_stops():
 
 
 def test_an_answer_to_the_stop_that_is_not_taken_ends_nothing():
-    hearing, clock = record(running=(BEACON,))
+    hearing, clock = record(AIR, running=(BEACON,))
     heard(hearing, clock, clock.now)
     ask(hearing, "halt")
     assert doubt_of(doubt(hearing, clock, "halt")) == "printing"
@@ -643,7 +610,7 @@ def test_the_table_says_which_line_stops_each_thing():
 
 
 def test_a_note_whose_answer_was_read_cannot_be_taken_back():
-    hearing, clock = record(running=(BEACON,))
+    hearing, clock = record(AIR, running=(BEACON,))
     ask(hearing, "halt")
     assert doubt(hearing, clock, "halt") == {"answer": {"stopped": [BEACON]}}
     hearing.forget("halt")
@@ -652,7 +619,7 @@ def test_a_note_whose_answer_was_read_cannot_be_taken_back():
 
 def test_the_names_a_stop_ended_come_in_their_sorted_order():
     names = [f"thing {letter}" for letter in "hgfedcba"]
-    hearing, clock = record(replace(TABLE, stops={("halt",): Stop(frozenset(names), False)},
+    hearing, clock = record(replace(AIR, stops={("halt",): Stop(frozenset(names), False)},
                                     from_air=frozenset(names)), running=names)
     ask(hearing, "halt")
     assert doubt(hearing, clock, "halt") == {"answer": {"stopped": sorted(names)}}
@@ -667,11 +634,43 @@ def test_a_note_taken_back_is_the_newest_of_its_own_line():
 
 
 def test_an_answer_to_the_stop_doubted_by_a_start_after_it_ends_nothing():
-    hearing, clock = record(running=(BEACON,))
+    hearing, clock = record(AIR, running=(BEACON,))
     ask(hearing, "halt")
     hearing.started(BEACON)
     assert doubt(hearing, clock, "halt") == {"answer": {}, "air": [BEACON]}
     assert hearing.prints_from_air() == (BEACON,)
+
+
+# -- a table the air cannot write takes no stop that what it stops could answer ----------------
+
+@pytest.mark.parametrize("stops, names", [
+    ({("halt",): Stop(frozenset({BEACON}), by_writing=False)}, BEACON),
+    ({("drop", "keys"): Stop(frozenset({KEYS}), by_writing=False),
+      ("halt",): Stop(frozenset({KEYS, BEACON, SNIFF}), by_writing=False)},
+     f"{BEACON}, {SNIFF}")])
+def test_a_table_the_air_cannot_write_with_a_stop_its_thing_could_answer_is_refused(stops,
+                                                                                    names):
+    with pytest.raises(ValueError) as refused:
+        replace(TABLE, stops=stops, from_air=frozenset({BEACON, SNIFF}))
+    assert str(refused.value) == (
+        f"The stop 'halt' ends, by the board's answer, what prints what other devices send "
+        f"({names}), which could print that answer itself. On a table whose answer the air "
+        f"cannot write, such a stop has to end it by being written.")
+
+
+def test_such_a_stop_is_kept_where_the_air_writes_or_where_it_ends_by_writing():
+    assert AIR.stops[("halt",)] == Stop(frozenset({BEACON}), by_writing=False)
+    assert TABLE.stops[("halt",)] == Stop(frozenset({BEACON}), by_writing=True)
+    assert TABLE.stops[("drop", "keys")] == Stop(frozenset({KEYS}), by_writing=False)
+
+
+def test_a_stop_of_a_thing_that_prints_nothing_from_the_air_may_end_by_its_answer():
+    hearing, clock = record()
+    ask(hearing, "drop keys")
+    assert doubt(hearing, clock, "drop keys") == {"answer": {"stopped": [KEYS]}}
+    clock.now += 5.0
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {"stopped": [KEYS]}}
 
 
 # -- what is named: what the board showed start, since the last sign that it restarted ---------

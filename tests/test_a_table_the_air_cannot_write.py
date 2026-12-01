@@ -2,7 +2,8 @@
 
 The firmware here is made up, in the shape of ESP32 Marauder's: `info -a <n>` and `list -a` ask
 for an access point's row, which an `AP:` line answers; `sniff` starts a sniffer that prints the
-names it hears; `halt` stops it, and the board says `Sniffer stopped` once it has. Its parser
+names it hears; `halt` stops it for every halt it reads, and the board says `Sniffer stopped`
+once it has. Its parser
 uses the record as the author of such a table would: an answer line asks the record what it
 knows of it, a start line tells it what started. The connection stamps each read, as the serial
 reader does, and every time is handed in.
@@ -12,6 +13,10 @@ own answer on a quiet line is.
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
+import pytest
+
 from src.core.hearing import Hearing, Hears, Stop, doubt_of
 from src.core.target_ingest import TargetIngestor
 from src.protocols import GenericProtocol
@@ -19,7 +24,7 @@ from src.protocols.base import ParsedEvent
 
 SNIFFER = "the sniffer"
 TABLE = Hears(questions={("info", "-a"): "ap", ("list", "-a"): "ap"},
-              stops={("halt",): Stop(frozenset({SNIFFER}), by_writing=False)},
+              stops={("halt",): Stop(frozenset({SNIFFER}), by_writing=True)},
               from_air=frozenset({SNIFFER}), starts={("sniff",): SNIFFER}, at_connect="",
               quiet_s=1.0, wait_s=1.5, air_writes=False)
 HOME, NAME = "AP: Home", "AP: Free WiFi"
@@ -136,22 +141,22 @@ def test_the_board_s_answer_to_one_question_of_its_kind_on_a_quiet_line_is_taken
     assert board.at(100.4).line(NAME) is None
 
 
-# -- a stop that does not end by being written ends by its answer -------------------------------
+# -- a stop of what prints from the air ends it by being written -------------------------------
 
-def test_a_name_s_line_after_a_stop_the_board_has_not_answered_is_not_taken():
+def test_a_table_whose_stop_ends_the_sniffer_by_its_answer_is_refused():
+    """The sniffer could print `Sniffer stopped` itself, inside the stop's wait."""
+    with pytest.raises(ValueError, match="could print that answer itself"):
+        replace(TABLE, stops={("halt",): Stop(frozenset({SNIFFER}), by_writing=False)})
+
+
+def test_the_stop_ends_the_sniffer_as_it_is_written_and_its_answer_ends_nothing_more():
     board = Session().at(10.0).ask("sniff")
-    board.at(100.0).ask("halt").at(100.1).ask("info -a 0")
-    assert board.at(100.2).line(NAME) == "air"
-    assert board.ingest.prints_from_air("COM8") is None, "the board did not show it start"
-
-
-def test_the_board_s_answer_to_the_stop_on_a_quiet_line_is_taken_and_ends_the_sniffer():
-    board = Session().at(10.0).ask("sniff")
+    board.conn.feed("Sniffing")
     board.at(100.0).ask("halt")
-    assert board.at(100.1).line(STOPPED) == ""
     assert board.ingest.prints_from_air("COM8") == ()
     board.at(102.0).ask("info -a 0")
     assert board.at(102.1).line(HOME) == ""
+    assert board.at(102.2).line(STOPPED) is None, "late, and no question is out"
 
 
 # -- what the port call names ------------------------------------------------------------------
