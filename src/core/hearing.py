@@ -233,15 +233,19 @@ class Hearing:
 
     def heard(self) -> None:
         """A line of the board's was read now. The ingestor says so of every line, before its
-        parser reads it."""
+        parser reads it. A parser marks a line it reads by :meth:`doubt`."""
         now = self._clock()
         with self._lock:
             self._heard_at = now
 
-    def doubt(self, kind: str, now: float) -> dict | None:
-        """What the record knows of a line read at *now* that answers a question of *kind*:
-        None when no such question is out, which then changes nothing. Otherwise the line uses
-        up the newest such question, and this gives the fields its event carries: ``answer``,
+    def doubt(self, kind: str | None, now: float) -> dict | None:
+        """A line of the board's was read at *now*, and it answers a question of *kind* (None:
+        of no kind). Both are noted in one step, so that a question written meanwhile finds the
+        line heard, and a question written after *now* is not this line's.
+
+        What the record knows of the line: None when no such question is out, which then
+        changes nothing. Otherwise the line uses up the newest such question, and this gives
+        the fields its event carries: ``answer``,
         with ``printing`` when the board sent bytes within the quiet time before the question
         and ``stopped``, what the app's stops on this connection had ended by then and that
         was not seen to start since; and ``air``, what runs that prints what other devices send
@@ -252,9 +256,10 @@ class Hearing:
         so no line answers one."""
         table = self.table
         with self._lock:
+            self._heard_at = now
             self._asked = [asked for asked in self._asked if now - asked.at <= table.wait_s]
             at = next((at for at in range(len(self._asked) - 1, -1, -1)
-                       if self._asked[at].kind == kind), None)
+                       if self._asked[at].kind == kind and self._asked[at].at <= now), None)
             if at is None:
                 return None
             # One question takes one answer: a line after it in the same wait, which a name
