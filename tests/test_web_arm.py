@@ -1016,7 +1016,8 @@ def test_an_attack_seen_start_and_not_stop_keeps_the_lamp_armed_after_a_disarm(w
     assert state["armed"] is True
     assert view["state"] == "safe"
     assert view["words"].endswith(
-        "The app saw the BLE keyboard start and has not seen it stop.")
+        "The app saw the BLE keyboard start and has not seen it stop. Type badble stop in "
+        "its terminal.")
 
 
 def test_an_attack_seen_to_stop_leaves_the_lamp(ws, waits, sure_answers):
@@ -1087,7 +1088,7 @@ def test_an_attack_running_when_the_connection_ended_is_not_known_when_it_is_bac
 
     assert (state["armed"], state["sure"], state["still_running"]) == (True, False, [])
     assert state["not_known"] == [not_known(
-        "COM7", "ended_running", ENDED_RUNNING + "Stop it from its terminal.",
+        "COM7", "ended_running", ENDED_RUNNING + "Type evilportal stop in its terminal.",
         what=["the evil portal"])]
     assert arm_state(ws).get_json()["state"] == "", "the portal may still print from the air"
 
@@ -1154,7 +1155,7 @@ def plugged_in(ws, port="COM7", **usb):
 
 USB = {"vid": "303A", "pid": "1001", "serial_number": "F4:12:FA:00:11:22"}
 AWAY = ENDED_RUNNING + "Stop it at the board, or connect it again."
-HERE = "Stop it from its terminal."
+HERE = "Type evilportal stop in its terminal."
 ANOTHER =" The port went away in between, so the board on it now may be another one."
 
 
@@ -1988,7 +1989,8 @@ def test_the_ble_keyboard_running_does_not_hold_an_answer(ws, waits):
 
 AIRBORNE = ("COM7 is running something that prints what other devices send (the evil portal). "
             "A name sent by a device nearby can look like the board's own line, so the app does "
-            "not take its word about its arm gate until that has stopped. Stop it, then ask again.")
+            "not take its word about its arm gate until that has stopped. Type evilportal stop "
+            "in its terminal, then ask again.")
 WAS_PRINTING = ("COM7 was printing when it was asked, so the app does not take that answer. Ask "
                 "again when it is quiet.")
 
@@ -2225,7 +2227,58 @@ def typed(ws, board, name):
 
 
 KEYBOARD_RAN = ("COM7 was running the BLE keyboard when its connection ended, and the app did "
-                "not see it stop. It may still be sending. Stop it from its terminal.")
+                "not see it stop. It may still be sending. Type badble stop in its terminal.")
+# lxveos_cli.c:2044-2046 and :1961-1963: a build whose capability is not active answers every
+# line of the command with this, its stop too, and runs nothing.
+BLE_OFF = "ble capability is not active on this build — cannot run HID injection"
+WIFI_OFF = "wifi capability is not active on this build — cannot run evil-portal"
+
+
+def test_a_build_without_ble_ends_a_keyboard_a_visitor_typed_in_answer_to_the_app_s_stop(ws,
+                                                                                        waits):
+    board = ws.lxveos()
+    ws.start()
+    board.emit(PORTAL_UP)
+    typed(ws, board, f"\n{KEYBOARD_UP}\n")
+    assert ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"}
+                   ).status_code == 200
+    closed(ws)
+    board = ws.connect()
+    board.answer = lambda text: [BLE_OFF]
+    assert safety(ws)["not_known"] == [not_known("COM7", "ended_running", KEYBOARD_RAN,
+                                                 what=["the BLE keyboard"])]
+
+    assert ws.post("/api/command", {"port": "COM7", "command": "badble stop"}).status_code == 200
+
+    assert [entry["why"] for entry in safety(ws)["not_known"]] == ["not_said"]
+
+
+def test_a_build_without_wifi_ends_the_portal_in_answer_to_the_app_s_stop(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    board.emit(PORTAL_UP)
+    board.emit('karma AP up as "HomeNet" — captive login at http://192.168.4.1/ (armed)')
+    board.answer = lambda text: [WIFI_OFF]
+
+    assert ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"}
+                   ).status_code == 200
+
+    assert safety(ws)["still_running"] == []
+
+
+@pytest.mark.parametrize("sent", [None, "badble status", 'badble "GUI r"', "evilportal stop"])
+def test_a_build_s_refusal_ends_nothing_but_as_the_answer_to_the_app_s_own_stop(ws, waits, sent):
+    board = ws.lxveos()
+    ws.start()
+    board.emit(KEYBOARD_UP)
+    board.answer = lambda text: [BLE_OFF]
+
+    if sent is None:
+        board.emit(BLE_OFF)
+    else:
+        ws.post("/api/command", {"port": "COM7", "command": sent, "confirm": True})
+
+    assert safety(ws)["still_running"] == [{"port": "COM7", "what": ["the BLE keyboard"]}]
 
 
 def test_a_network_named_with_the_keyboard_s_stop_line_leaves_it_running_after_a_reconnect(

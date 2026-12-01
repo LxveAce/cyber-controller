@@ -96,6 +96,12 @@ _ATTACK_LINES = (
     (re.compile(r'^badble: advertising as BLE keyboard "LxveOS-KB"' + _DASH
                 + r"pair a target within 60s to inject \(armed\)$"), {"started": _KEYBOARD}),
     (re.compile(r"^badble stopped$"), {"stopped": (_KEYBOARD,)}),
+    # A build whose capability is not active says so to every line of the command, its stop
+    # too, and runs nothing (:1961-1963, :2044-2046): the thing cannot run there.
+    (re.compile(r"^wifi capability is not active on this build" + _DASH
+                + r"cannot run evil-portal$"), {"stopped": (_PORTAL, _KARMA)}),
+    (re.compile(r"^ble capability is not active on this build" + _DASH
+                + r"cannot run HID injection$"), {"stopped": (_KEYBOARD,)}),
 )
 
 # The board prints names other devices chose as they came: a scan's networks (lxveos_cli.c:474),
@@ -106,6 +112,8 @@ _ATTACK_LINES = (
 _ASKS_THE_GATE = ("arm", "disarm", "status")
 #: The stops the app can send, and what each ends (lxveos_cli.c:1965-1969, :2048-2051).
 _STOPS = {("evilportal", "stop"): (_PORTAL, _KARMA), ("badble", "stop"): (_KEYBOARD,)}
+#: The line that stops each of them, by its name.
+STOP_LINE = {name: " ".join(words) for words, names in _STOPS.items() for name in names}
 #: How long after the app asks the board something a line still counts as its answer. A step of
 #: the arm gate waits as long for it.
 ANSWER_WAIT_S = 1.5

@@ -72,6 +72,33 @@ def test_a_stop_line_with_more_after_it_is_not_the_boards():
     assert _seen(PORTAL_STOPPED.format("many")) is None
 
 
+# lxveos_cli.c:2044-2046 and :1961-1963: what a build whose capability is not active says to
+# every line of the command, its stop included. The thing cannot run on it.
+BLE_OFF = "ble capability is not active on this build — cannot run HID injection"
+WIFI_OFF = "wifi capability is not active on this build — cannot run evil-portal"
+
+
+def test_a_build_that_cannot_run_a_thing_says_so_as_it_stops_it():
+    assert _seen(BLE_OFF) == {"stopped": ("the BLE keyboard",)}
+    assert _seen(WIFI_OFF) == {"stopped": ("the evil portal", "the karma access point")}
+    for line in (BLE_OFF, WIFI_OFF):
+        assert _seen(f"  {line:<32} -40dB   6 WPA2_PSK aa:bb:cc:dd:ee:ff") is None, line
+        assert _seen(f"  user='{line}' pass='x'") is None, line
+        assert _seen(line + " now") is None, line
+    assert _seen(BLE_OFF.replace("ble", "wifi", 1)) is None
+
+
+def test_the_refusal_ends_what_ran_only_as_the_answer_to_the_app_s_stop():
+    dev = _fed(_ended_running("the BLE keyboard", "the evil portal"), Asked("evilportal stop"),
+               WIFI_OFF)
+    assert dev.running_when_ended == ("the BLE keyboard",)
+    _fed(dev, Asked("badble stop"), BLE_OFF)
+    assert dev.running_when_ended == ()
+    for asked in (Asked("badble status"), Asked('badble "GUI r"'), Asked("evilportal stop"), LATER):
+        dev = _fed(_ended_running("the BLE keyboard"), asked, BLE_OFF)
+        assert dev.running_when_ended == ("the BLE keyboard",), asked
+
+
 def test_a_refused_or_failed_start_is_no_start():
     # lxveos_cli.c:2000, :2016, :2030, :2065
     for line in ("offensive TX not permitted — run 'arm' first (this is an offensive-TX op).",
@@ -85,7 +112,8 @@ def test_an_attack_left_running_after_disarm_is_said():
     dev = _board_after(ARMED, KEYBOARD_UP, Asked("disarm"), DISARMED)
     v = arm_gate.view(dev, now=dev.arm_state_at + 1.0)
     assert v["state"] == "safe" and v["seen_running"] == ["the BLE keyboard"]
-    assert v["words"] == SAFE + " The app saw the BLE keyboard start and has not seen it stop."
+    assert v["words"] == SAFE + (" The app saw the BLE keyboard start and has not seen it "
+                                 "stop. Type badble stop in its terminal.")
 
 
 def test_a_disarm_beside_a_running_portal_is_not_taken():
@@ -116,7 +144,7 @@ def test_two_left_running_are_both_said_in_the_order_seen():
     v = arm_gate.view(dev, now=dev.arm_state_at + 1.0)
     assert v["state"] == "safe"
     assert v["seen_running"] == ["the BLE keyboard", "the evil portal"]
-    assert v["words"] == arm_gate.AIRBORNE.format("COM23", "the evil portal")
+    assert v["words"] == arm_gate.AIRBORNE.format("COM23", "the evil portal", "evilportal stop")
     dev = _board_after(ARMED, KEYBOARD_UP, PORTAL_UP.format("Free_WiFi"),
                        Asked("evilportal stop"), Asked("badble stop"), KEYBOARD_STOPPED)
     assert dev.seen_running == ("the evil portal",)
@@ -143,7 +171,8 @@ def test_every_other_state_says_what_is_left_running():
         dev = Device(port="COM23", firmware="lxveos", arm_state=state, arm_state_at=100.0,
                      seen_running=("the BLE keyboard",))
         assert arm_gate.view(dev, now=101.0)["words"].endswith(
-            " The app saw the BLE keyboard start and has not seen it stop."), state
+            " The app saw the BLE keyboard start and has not seen it stop. Type badble stop "
+            "in its terminal."), state
 
 
 def test_a_board_seen_running_the_portal_gets_the_words_of_why_its_word_is_not_taken():
@@ -151,7 +180,7 @@ def test_a_board_seen_running_the_portal_gets_the_words_of_why_its_word_is_not_t
         dev = Device(port="COM23", firmware="lxveos", arm_state=state, arm_state_at=100.0,
                      connected=True, seen_running=("the evil portal", "the karma access point"))
         assert arm_gate.view(dev, now=101.0)["words"] == arm_gate.AIRBORNE.format(
-            "COM23", "the evil portal and the karma access point"), state
+            "COM23", "the evil portal and the karma access point", "evilportal stop"), state
 
 
 def test_what_was_seen_running_is_not_written_out():

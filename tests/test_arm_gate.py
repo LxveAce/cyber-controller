@@ -488,7 +488,8 @@ def test_a_board_that_said_armed_is_taken_at_its_word():
 
 
 @pytest.mark.parametrize("connected, advice", [
-    (False, "Stop it at the board, or connect it again."), (True, "Stop it from its terminal.")])
+    (False, "Stop it at the board, or connect it again."),
+    (True, "Type evilportal stop in its terminal.")])
 def test_an_attack_running_when_a_connection_ended_comes_first(connected, advice):
     dev = _board("safe", 1.0, armed_when_ended=True, connected=connected,
                  running_when_ended=("the evil portal",))
@@ -496,6 +497,21 @@ def test_an_attack_running_when_a_connection_ended_comes_first(connected, advice
         "port": "COM23", "why": "ended_running", "what": ["the evil portal"],
         "words": "COM23 was running the evil portal when its connection ended, and the app did "
                  "not see it stop. It may still be sending. " + advice}
+
+
+def test_the_words_for_what_still_runs_name_each_line_that_stops_it_once():
+    dev = _board("armed", 1.0, connected=True,
+                 running_when_ended=("the BLE keyboard", "the evil portal",
+                                     "the karma access point"),
+                 seen_running=("the karma access point",))
+    assert arm_gate.not_known(dev)["words"].endswith(
+        "It may still be sending. Type badble stop and evilportal stop in its terminal.")
+    assert arm_gate.view(dev, now=2.0)["words"].endswith(
+        "until that has stopped. Type evilportal stop in its terminal, then ask again.")
+    dev.seen_running = ("the BLE keyboard",)
+    assert arm_gate.view(dev, now=2.0)["words"].endswith(
+        "The app saw the BLE keyboard start and has not seen it stop. Type badble stop in its "
+        "terminal.")
 
 
 def test_the_lamp_names_each_board_by_what_the_app_knows_of_it():
