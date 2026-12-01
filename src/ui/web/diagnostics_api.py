@@ -223,12 +223,13 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     recovered with each capture's PMKID and hash line, the same of the saved rows the store
     holds apart and does not list, the devices' names, serial numbers, tags and ports, the web
     user, a web password the app made, every value of the settings under a field whose name or
-    whose parent's name says it holds a secret, what a RuView address holds of the person's, the secrets of the environment, and
-    this computer's home, user and name. A value is handed over without the
-    spaces around it, also when it is too short for the redactor to look for, so that the
-    redactor counts it. A value that is not text, as a capture file written by hand can hold,
-    is not handed over and is in ``passed_over``. The web user is handed over only when the
-    person named one, and a device's name only when it is a name.
+    whose parent's name says it holds a secret, what a RuView address holds of the person's,
+    the secrets of the environment, and this computer's home, user and name. A value is handed
+    over without the spaces around it, also when it is too short for the redactor to look for,
+    so that the redactor counts it. A value that is not text, as a capture file written by hand
+    can hold, is not handed over and is in ``passed_over``, and so is a part of the RuView
+    address that is looked for only with the rest of it. The web user is handed over only when
+    the person named one, and a device's name only when it is a name.
 
     The redactor looks for at most ``redaction.MOST_VALUES`` values, every secret before any
     name. The names of networks and what captures hold are filled by whoever is near and come
