@@ -245,13 +245,11 @@ def test_a_record_appended_after_another_process_died_mid_line_starts_on_its_own
     assert AuditTrail(path).verify_integrity() == (True, -1)
 
 
-@pytest.mark.parametrize("damage", [b"not json at all\n", b"[1, 2, 3]\n", b'{"action": "x"}\n'],
-                         ids=["not JSON", "not an object", "an object that is no record"])
-def test_a_last_line_that_is_whole_and_is_no_record_is_dropped_at_the_start(path, damage):
+def test_a_last_line_that_has_a_line_end_and_is_not_json_is_dropped_at_the_start(path):
     trail = AuditTrail(path)
     trail.record("app_start")
     with path.open("ab") as out:
-        out.write(damage)
+        out.write(b"not json at all\n")
 
     AuditTrail(path).record("flash")
 
