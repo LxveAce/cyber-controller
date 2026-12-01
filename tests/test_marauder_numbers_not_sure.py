@@ -460,13 +460,19 @@ def test_the_multi_line_form_gives_no_number_for_an_address_that_has_one():
 
 # ── the answer to info -a <n> ─────────────────────────────────────────
 
-def info_answer(name: str, bssid: str = "02:00:00:00:00:01", brand: str = "") -> str:
+def info_answer(name: str, bssid: str = "02:00:00:00:00:01", brand: str = "", *,
+                channel: int = 6, rssi: int = -50, security: str = "WPA2") -> str:
     """What `info -a <n>` prints for the network at n (WiFiScan.cpp:4880-4910): each field on a
     line of its own, the name as the board keeps it and the address in upper case (macToString).
     The board's prompt comes behind it, with no line end (CommandLine.cpp:86-87)."""
-    return (f"   ESSID: {name}\r\n   BSSID: {bssid.upper()}\r\n Channel: 6\r\n    RSSI: -50\r\n"
-            f"  Frames: 0\r\nStations: 0\r\n   Brand: {brand}\r\nComplete EAPOL: FALSE\r\n"
-            "Security: WPA2\r\n")
+    return (f"   ESSID: {name}\r\n   BSSID: {bssid.upper()}\r\n Channel: {channel}\r\n"
+            f"    RSSI: {rssi}\r\n  Frames: 0\r\nStations: 0\r\n   Brand: {brand}\r\n"
+            f"Complete EAPOL: FALSE\r\nSecurity: {security}\r\n")
+
+
+# Every word the board prints for a network's security (WiFiScan.cpp:4898-4910).
+SECURITY = ["Open", "WEP", "WPA", "WPA2", "WPA3", "WPA/WPA2 Mixed", "WPA2 Enterprise",
+            "WPA3 Enterprise", "WAPI", "Unknown"]
 
 
 def asked(parser, number: int, *texts: str):
@@ -549,6 +555,39 @@ def test_a_line_of_the_answer_that_the_board_does_not_print_ends_it():
         events = asked(scanning(), 3, "\r\n".join(lines) + "\r\n")
 
         assert answers(events) == [], instead
+
+
+def test_every_security_and_the_widest_channel_and_signal_are_the_board_s_own():
+    for security in SECURITY:
+        for channel, rssi in ((149, -100), (1, 0)):
+            events = asked(scanning(), 3, info_answer("x", channel=channel, rssi=rssi,
+                                                      security=security))
+
+            assert answers(events) == [{"index": 3, "bssid": "02:00:00:00:00:01",
+                                        "channel": channel}], (security, channel, rssi)
+
+
+def test_a_second_info_reads_its_own_answer_after_one_cut_short():
+    parser = scanning()
+    asked(parser, 3, "\r\n".join(read(info_answer("x"))[:4]) + "\r\n> ")
+
+    events = asked(parser, 5, info_answer("y", B))
+
+    assert answers(events) == [{"index": 5, "bssid": B, "channel": 6}]
+    assert answers(asked(parser, 6, info_answer("z", C))) == [
+        {"index": 6, "bssid": C, "channel": 6}]
+
+
+def test_the_echo_of_another_command_ends_the_answer():
+    parser = scanning()
+    lines = read(info_answer("x"))
+    parser.note_command("info -a 3")
+    parser.note_command("list -a")
+
+    events = parse(parser, ["#info -a 3", *lines[:2], "#list -a", *lines])
+
+    assert answers(events) == []
+    assert [event.data for event in events if "index" in event.data] == []
 
 
 def test_an_empty_name_and_an_empty_brand_are_the_board_s_own():
