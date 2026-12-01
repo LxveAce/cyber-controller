@@ -648,7 +648,7 @@ def test_a_broadcast_to_a_port_another_run_holds_skips_that_board(bench):
         ("COM1", "skipped", "running another action", 0), ("COM2", "sent", "", 1)]
     # The second broadcast gave its account first, while the first one held COM1.
     assert completed(bus)[0] == {"verb": "find_aps", "label": "Find APs",
-                                 "sent": 1, "failed": 0, "unknown": 0, "skipped": 1}
+                                 "sent": 1, "held": 0, "failed": 0, "unknown": 0, "skipped": 1}
     # Nothing came between the select and its attack.
     assert boards["COM1"].wire == ["select -a all", "attack -t deauth"]
     assert boards["COM2"].wire == ["scanap"]
@@ -781,7 +781,7 @@ def test_a_stop_all_that_another_run_holds_the_port_from_for_the_whole_wait_did_
                            "0 seconds. Send it again.", 0, 1),
         ("COM2", "sent", "", 1, 1)]
     assert completed(bus)[0] == {"verb": "stop_all", "label": "STOP ALL",
-                                 "sent": 1, "failed": 1, "unknown": 0, "skipped": 0}
+                                 "sent": 1, "held": 0, "failed": 1, "unknown": 0, "skipped": 0}
     assert boards["COM1"].wire == ["select -a all", "attack -t deauth"]
     assert boards["COM2"].wire == ["stop"]
 
@@ -851,7 +851,7 @@ def test_the_summary_counts_each_board_by_what_became_of_it(bench):
     assert [(r.port, r.status) for r in results] == [
         ("COM1", "sent"), ("COM2", "failed"), ("COM3", "unknown")]
     assert completed(bus) == [{"verb": "find_aps", "label": "Find APs",
-                               "sent": 1, "failed": 1, "unknown": 1, "skipped": 1}]
+                               "sent": 1, "held": 0, "failed": 1, "unknown": 1, "skipped": 1}]
 
 
 def test_each_board_s_event_says_what_became_of_its_own_lines(bench):
@@ -915,7 +915,7 @@ def test_a_board_still_writing_at_the_limit_is_not_known_and_its_late_end_says_n
     assert results[0].detail == (
         "the write had not finished after 0 s and may still reach the board")
     assert completed(bus) == [{"verb": "find_aps", "label": "Find APs",
-                               "sent": 0, "failed": 0, "unknown": 1, "skipped": 0}]
+                               "sent": 0, "held": 0, "failed": 0, "unknown": 1, "skipped": 0}]
     # The board got the line after the account was given, and nothing more was said.
     assert stuck.wire == ["scanall"]
     assert [topic for topic, _ in bus.events] == ["broadcast.started", "broadcast.completed"]

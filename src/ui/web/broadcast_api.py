@@ -147,11 +147,14 @@ def _dispatched(engine: Any, plan: BroadcastPlan, boards: list[ConcreteCommand],
 
 
 def _sent(plan: BroadcastPlan, results: list[BroadcastResult]) -> dict:
-    """What became of *plan*, with each board's account in *results*."""
+    """What became of *plan*, with each board's account in *results*. *sent* counts the boards
+    every line went to; *held* those whose STOP ALL a gate in doubt held back, with nothing
+    written; *failed* those a line was refused or not written for any other reason."""
     counts = Counter(result.status for result in results)
     return {
         "verb": plan.action.verb.value, "label": plan.action.label,
-        "sent": counts["sent"], "failed": counts["failed"], "unknown": counts["unknown"],
+        "sent": counts["sent"], "held": counts["held"], "failed": counts["failed"],
+        "unknown": counts["unknown"],
         "already_stopping": counts["already_stopping"],
         "skipped": len(plan.skipped) + counts["skipped"],
         "results": [{"port": result.port, "firmware": result.firmware,
@@ -169,9 +172,14 @@ def _asked(port: str) -> tuple[str, str, str]:
 
 
 def _intent(plan: BroadcastPlan) -> dict:
+    """*plan* as the list of intents gives it. *ready* counts the boards it goes to as things
+    stand, and *held* the boards of STOP ALL that a gate in doubt holds back until a person
+    says to send it anyway."""
+    held = sum(1 for board in plan.concrete if board.doubt)
     return {"verb": plan.action.verb.value, "label": plan.action.label,
             "category": plan.action.category.value, "description": plan.action.description,
-            "ready": len(plan.concrete), "plan": plan.to_dict(), "signature": plan.signature}
+            "ready": len(plan.concrete) - held, "held": held, "plan": plan.to_dict(),
+            "signature": plan.signature}
 
 
 def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,

@@ -141,7 +141,7 @@ def test_every_intent_is_listed_in_order_with_what_each_board_would_be_sent(ws):
         action = BROADCAST_ACTIONS[BroadcastVerb(intent["verb"])]
         assert intent == {
             "verb": action.verb.value, "label": action.label, "category": action.category.value,
-            "description": action.description, "ready": len(plan.concrete),
+            "description": action.description, "ready": len(plan.concrete), "held": 0,
             "plan": plan.to_dict(), "signature": plan.signature}
 
 
@@ -164,7 +164,7 @@ def test_an_intent_is_listed_with_its_words_its_plan_and_the_signature_of_its_li
                              "danger": ""}],
                  "skipped": [{"port": "COM8", "firmware": "flipper",
                               "reason": "unsupported by this firmware"}]},
-        "signature": hashlib.sha256(lines.encode("utf-8")).hexdigest()}
+        "held": 0, "signature": hashlib.sha256(lines.encode("utf-8")).hexdigest()}
 
 
 def test_a_board_at_its_prompt_is_listed_as_left_out_and_why(ws):
@@ -320,7 +320,7 @@ def test_an_intent_goes_to_each_board_that_can_do_it_in_its_own_lines(ws):
 
     assert answer.status_code == 200
     assert answer.get_json() == {
-        "verb": "find_aps", "label": "Find APs", "sent": 1, "failed": 0, "unknown": 0,
+        "verb": "find_aps", "label": "Find APs", "sent": 1, "held": 0, "failed": 0, "unknown": 0,
         "already_stopping": 0, "skipped": 1,
         "results": [{"port": "COM7", "firmware": "marauder", "lines": ["scanall"],
                      "status": "sent", "written": 1, "of": 1, "detail": ""}],
@@ -573,7 +573,7 @@ def test_stop_all_to_a_board_already_being_stopped_still_goes_to_the_others(ws, 
         first.join()
 
     assert (answer.status_code, answer.get_json()) == (200, {
-        "verb": "stop_all", "label": "STOP ALL", "sent": 1, "failed": 0, "unknown": 0,
+        "verb": "stop_all", "label": "STOP ALL", "sent": 1, "held": 0, "failed": 0, "unknown": 0,
         "already_stopping": 1, "skipped": 0,
         "results": [already("COM7"),
                     {"port": "COM8", "firmware": "marauder", "lines": ["stopscan"],
@@ -888,7 +888,7 @@ def test_a_broadcast_that_fails_in_the_app_says_each_board_is_not_known(ws, monk
         thread.join()
 
     assert (answer.status_code, answer.get_json()) == (200, {
-        "verb": "find_aps", "label": "Find APs", "sent": 0, "failed": 0, "unknown": 2,
+        "verb": "find_aps", "label": "Find APs", "sent": 0, "held": 0, "failed": 0, "unknown": 2,
         "already_stopping": 0, "skipped": 0,
         "results": [not_seen("COM7", ["scanall"]), not_seen("COM8", ["scanall"])],
         "skipped_boards": []})

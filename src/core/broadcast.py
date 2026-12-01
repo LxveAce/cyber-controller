@@ -483,8 +483,8 @@ class BroadcastEngine:
         counts = Counter(r.status for r in done)
         self._publish("broadcast.completed", {
             "verb": plan.action.verb.value, "label": plan.action.label,
-            "sent": counts["sent"], "failed": counts["failed"], "unknown": counts["unknown"],
-            "skipped": len(plan.skipped) + counts["skipped"],
+            "sent": counts["sent"], "held": counts["held"], "failed": counts["failed"],
+            "unknown": counts["unknown"], "skipped": len(plan.skipped) + counts["skipped"],
         })
         return done
 

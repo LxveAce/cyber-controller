@@ -376,6 +376,44 @@ def test_another_intent_takes_no_yes(ws):  # noqa: F811
     assert answer.status_code == 400
 
 
+# -- STOP ALL still goes to every other board, and its counts say which board got nothing -------
+
+COUNTS = ("sent", "held", "failed", "unknown", "already_stopping", "skipped")
+
+
+def test_stop_all_counts_a_board_held_back_apart_from_those_it_stopped(ws):  # noqa: F811
+    portal_then_prompt(ws, silent=True)
+    sure = ws.board("COM8", "marauder")
+    other = ws.board("COM9", "marauder")
+    ws.start()
+    sure.emit(PROMPT)
+
+    listed = {intent["verb"]: intent
+              for intent in ws.client.get("/api/broadcast/intents").get_json()}["stop_all"]
+    sent = stop_all(ws)
+    sent_anyway = stop_all_anyway(ws, "COM7")
+
+    # ready: the boards STOP ALL goes to as things stand; held: those a gate in doubt holds back.
+    assert (listed["ready"], listed["held"]) == (1, 1)
+    assert other.wire == ["stopscan\n", "stopscan\n"]
+    assert [sent[count] for count in COUNTS] == [1, 1, 0, 0, 0, 1]
+    assert [sent_anyway[count] for count in COUNTS] == [2, 0, 0, 0, 0, 1]
+
+
+def test_the_summary_of_stop_all_counts_a_board_held_back(bench):  # noqa: F811
+    bench.dm._prints_from_air = lambda port: ("its Sub-GHz chat",)
+    bench.plug("COM4", "flipper").prints(PROMPT)
+    bench.plug("COM5", "marauder")
+    bus = _Bus()
+    engine = BroadcastEngine(bench.dm, bus)
+
+    engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.PERSON)
+
+    assert [payload for topic, payload in bus.events if topic == "broadcast.completed"] == [{
+        "verb": "stop_all", "label": "STOP ALL", "sent": 1, "held": 1, "failed": 0,
+        "unknown": 0, "skipped": 0}]
+
+
 def test_a_one_line_stop_is_held_back_at_a_gate_in_doubt_too(ws):  # noqa: F811
     ws.dm._prints_from_air = lambda port: ("its scan", "its sniffer")
     board = ws.board("COM8", "marauder")
