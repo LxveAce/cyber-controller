@@ -463,38 +463,35 @@ class AuditTrail:
             self._persist_path = None
 
     def _mend_torn_tail(self, path: Path) -> None:
-        """Drop a last line that is not a whole record: what an append cut off by a crash or a
-        power loss leaves. The next append then lands on a line boundary.
+        """Take off the last line when a crash or a power loss cut its append off: when it has no
+        line end, or is not JSON. That one line, and nothing before it: a whole line of JSON that
+        is no record this version can read, as one a later version wrote, is kept as it is. The
+        next append then lands on a line boundary.
 
         Only the end of the file is looked at. It is read whole when the end is torn, and then
         rewritten atomically (temp -> fsync -> replace), never truncated in place: a second crash
         in the middle of the mending must not cost the records before the tear."""
         with open(path, "rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            fh.seek(max(0, fh.tell() - _TAIL_BYTES))
-            end = fh.read()
-        if not end:
-            return
-        if end.endswith(b"\n"):
+            if not fh.seek(0, os.SEEK_END):
+                return
+            fh.seek(-1, os.SEEK_END)
+            ends = fh.read(1) == b"\n"
+        if ends:
+            with closing(_lines_from_the_end(path)) as lines:
+                last = next(lines, None)
+            if last is None:
+                return
             try:
-                _entry(end.rstrip(b"\n").rsplit(b"\n", 1)[-1])
+                json.loads(last)
                 return
             except ValueError:
                 pass
         data = path.read_bytes()
-        whole = data if data.endswith(b"\n") else data[:data.rfind(b"\n") + 1]
-        lines = whole.split(b"\n")[:-1]
-        while lines:
-            try:
-                _entry(lines[-1])
-                break
-            except ValueError as torn:
-                log.warning("Dropping an unreadable last line of %s: %s", path, torn)
-                lines.pop()
-        mended = b"".join(line + b"\n" for line in lines)
-        if mended != data:
-            _atomic_write_bytes(path, mended)
-            self._harden_perms(path)  # re-assert 0600 after rewriting the chain
+        body = data.rstrip() if ends else data
+        mended = body[:body.rfind(b"\n") + 1]
+        log.warning("Dropping an unreadable last line of %s", path)
+        _atomic_write_bytes(path, mended)
+        self._harden_perms(path)  # re-assert 0600 after rewriting the chain
 
     def _head(self) -> tuple[str, bool]:
         """The hash the next record continues from: the last record's, in this file or in the
