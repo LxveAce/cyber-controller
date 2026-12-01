@@ -17,7 +17,7 @@ import pytest
 pytest.importorskip("flask")
 
 from src.core.broadcast import AT_GATE, BroadcastEngine, BroadcastVerb
-from src.core.deadman_auth import GateWatch
+from src.core.deadman_auth import REFUSED, GateWatch
 from src.core.device_manager import Origin, PortGated, Stop
 from src.core.serial_handler import ConnectionState
 from tests.support.sim_gate import CONFIRM, PROMPT, wrong_line
@@ -33,7 +33,12 @@ from tests.test_web_arm import (  # noqa: F401
     waits,
     ws,
 )
-from tests.test_web_send_gate import rig, settings, socket_handlers  # noqa: F401
+from tests.test_web_send_gate import (  # noqa: F401
+    _gate_board,
+    rig,
+    settings,
+    socket_handlers,
+)
 
 PORTAL = "the evil portal"
 
@@ -545,6 +550,44 @@ def test_a_gate_whose_link_came_back_is_asked_again_when_it_shows_again(ws):  # 
     board.emit(PROMPT)
 
     assert ws.dm.gate("COM7").doubt == (PORTAL,)
+
+
+def test_a_gate_that_refused_the_person_s_unlock_is_not_in_doubt():
+    watch = GateWatch("COM7", air=Air(PORTAL))
+    watch.feed(PROMPT)
+
+    said = watch.unlock("guess", lambda line: watch.feed(wrong_line(1)), timeout=0)
+
+    assert said == REFUSED
+    assert (watch.gated, watch.sure, watch.doubt, watch.attempts_left) == (True, True, (), 1)
+
+
+@pytest.mark.parametrize("line", [wrong_line(1), "suicide-gate: locked for 0s."],
+                         ids=["attempts left", "locked"])
+def test_a_refusal_with_no_unlock_waiting_is_still_in_doubt(line):
+    # Only the gate's answer to a line the person sent through its form says it is real. A
+    # name can write a refusal too.
+    watch = GateWatch("COM7", air=Air(PORTAL))
+    watch.feed(PROMPT)
+
+    watch.feed(line)
+
+    assert (watch.gated, watch.doubt) == (True, (PORTAL,))
+
+
+def test_the_body_of_a_gate_in_doubt_that_refused_an_unlock_says_the_attempts_left(
+        rig, monkeypatch):  # noqa: F811
+    rig.dm._prints_from_air = lambda port: ("its scan",)
+    conn = _gate_board(rig, monkeypatch)
+    in_doubt_before = rig.dm.gate("COM7").doubt
+
+    body = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "guess"}).get_json()
+
+    assert in_doubt_before == ("its scan",)
+    assert body["status"] == "refused"
+    assert (body["gate"]["sure"], body["gate"]["why"], body["gate"]["attempts_left"]) == (
+        True, "", 4)
+    assert conn.board.attempts_spent == 1
 
 
 def test_a_broadcast_refused_at_a_gate_carries_each_gate_s_body(ws):  # noqa: F811

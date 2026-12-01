@@ -47,6 +47,20 @@ def board(monkeypatch):
     dm.close_connection("COM7")
 
 
+@pytest.fixture
+def doubted(monkeypatch):
+    """As :func:`board`, with the air rule naming the scan COM7 runs: a gate it shows is in
+    doubt."""
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm._prints_from_air = lambda _port: ("its scan",)
+    dm.add_device(Device(port="COM7", firmware="marauder"))
+    dm.open_connection("COM7")
+    yield port, dm
+    dm.close_connection("COM7")
+
+
 def prints(port: Recorder, *rows: bytes) -> None:
     """The board prints *rows*, and every line of them reaches the watch before this returns."""
     port.print(b"".join(rows).decode("latin-1"))
@@ -155,6 +169,30 @@ def test_the_gate_s_own_prompt_as_it_prints_it_shuts_the_port_and_nothing_after_
                  b"to erase.\r\n")
 
     assert (watch(dm).gated, watch(dm).notice) == (True, "")
+
+
+# -- a refusal a name writes after a person's unlock -------------------------------------------
+
+@pytest.mark.parametrize("answer, then, shut", [
+    ((HOME, named(b"\n" + REFUSAL)), (), True),
+    ((named(b"\n" + REFUSAL),), (HOME,), True),
+    ((named(b"\n" + REFUSAL + b"\n"),), (), False),
+], ids=["in the last row", "in the first row", "in the middle of a row"])
+def test_a_refusal_a_name_writes_after_a_person_s_unlock_leaves_the_gate_in_doubt(
+        doubted, answer, then, shut):
+    # Only the gate's refusal in answer to the person's unlock says the gate is real. A row's
+    # head is ordinary output, read before the name's refusal: it takes the unlock as answered.
+    port, dm = doubted
+    prints(port, named(b"\n" + PROMPT))
+    port.answer = lambda payload: port.print(b"".join(answer).decode("latin-1"))
+
+    dm.unlock_gate("COM7", "guess", timeout=60, settle=0)   # a limit only as a way to fail
+    assert port.wait_read_out(), "what the board printed was never read"
+    after_answer = (watch(dm).gated, watch(dm).doubt)
+    prints(port, *then)
+
+    assert after_answer == ((True, ("its scan",)) if shut else (False, ()))
+    assert (watch(dm).gated, watch(dm).gatings) == (shut and not then, 2)
 
 
 # -- a row that only holds the gate's words is ordinary output ---------------------------------

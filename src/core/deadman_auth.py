@@ -259,7 +259,9 @@ class GateWatch:
         if kind in _GATE_SPEAKS:
             if not self.gated:
                 self.gatings += 1
-            self.gated, self._said, self.doubt = True, line.strip(), doubt
+            self.gated, self._said = True, line.strip()
+            # A refusal in answer to the unlock a person sent is the gate's own: it is real.
+            self.doubt = () if kind == REFUSED and self._unlock_sent else doubt
             # A prompt is a new boot, and a refusal is the answer to the question. Either way
             # the question is over and is no longer what the board says.
             if self.erase_asked and kind != ERASE_ASKED:
