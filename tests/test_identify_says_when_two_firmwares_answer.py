@@ -4,8 +4,8 @@ as before and says that it is not sure.
 A board that scans prints names other devices chose, and a name with a line end in it writes a
 whole line of another firmware's. Identify still takes the firmware most lines name (ties to the
 first in the registry), as before: a board left with no firmware would be skipped by STOP ALL.
-The result says which two it saw and that the person can choose by hand. A firmware the board
-already had, whose own line is in the answer, is kept as before and is not doubted.
+The result says which two it saw and which one the app took. A firmware the board already had,
+whose own line is in the answer, is kept as before and is not doubted.
 
 Marauder's answer to ``help`` is the one of ``tests/support/sim_marauder.py`` (CommandLine.cpp
 :263-369, v1.20.0), in which ``scanall`` and ``sniffpmkid`` are Marauder's own lines.
@@ -33,7 +33,7 @@ MARAUDER = "ESP32 Marauder"
 def two(taken: str, other: str) -> str:
     return (f"{PORT} printed lines that name both {taken} and {other}. A device nearby can send "
             f"a name that looks like a firmware's own line. The app took {taken}, which most of "
-            "the lines name. If that is wrong, choose the firmware by hand.")
+            "the lines name.")
 
 
 @pytest.mark.parametrize("line, firmware, display", OTHERS, ids=IDS)
@@ -82,6 +82,17 @@ def test_a_firmware_chosen_by_hand_is_kept_undoubted():
     assert (result.identified, result.firmware, result.not_sure) == (True, "esp_at", "")
 
 
-def test_one_firmware_with_a_command_line_and_a_name_of_none_is_not_doubted():
+def test_one_firmware_with_a_command_line_and_a_name_of_none_is_said():
     result, _ = asked(Device(port=PORT), row("[DIV]"), row("HomeNet"), *HELP)
-    assert (result.firmware, result.not_sure, result.note) == ("marauder", "", "")
+    assert (result.firmware, result.not_sure) == ("marauder", "no-cli")
+    assert result.note == (
+        f"{PORT} printed a line that names ESP32-DIV, which has no command line. A device nearby "
+        f"can send a name that looks like such a line. The app took {MARAUDER}, whose own lines "
+        "are in the answer.")
+
+
+def test_two_firmwares_with_a_command_line_are_said_before_a_name_of_none():
+    result, _ = asked(Device(port=PORT), row("[DIV]"), row("[DIV]"), row("[DIV]"), "ready",
+                      "scanall", "ready")
+    assert (result.firmware, result.not_sure) == ("esp_at", "two")
+    assert result.note == two("ESP-AT (Espressif)", MARAUDER)
