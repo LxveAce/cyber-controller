@@ -55,7 +55,7 @@ class Redacted:
     were not looked for, by kind. ``ports`` are the port names in the order of their marks, to
     go on with in the next call. ``key_lines`` counts the lines that lost something to a private
     key, each line once, and ``key_runs`` the marks put in after a key that did not end plainly,
-    in the place of text that could be a part of it."""
+    or went on after its END, in the place of text that could be a part of it."""
 
     text: str
     removed: dict[str, int]
@@ -399,6 +399,9 @@ _LAST_RUN = re.compile(r"(?<![A-Za-z0-9+/=])(?P<run>[A-Za-z0-9+/=]+)[^\w+/=]*\Z"
 _PARTING = re.compile(r"(?:[ \t]|\\[nrt])+")
 #: A line of a key's data, inside the dress of its BEGIN line.
 _KEY_DATA = re.compile(r"[A-Za-z0-9+/=]+")
+#: A line of a key's data after an END line: base64's letters with its padding at the end only,
+#: as a decoder of base64 takes them, and not ``password=hunter2``.
+_DATA_LINE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 #: The name of a header at the start of what a line holds inside the key's dress.
 _HEADER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]*:")
 _DIGITS = re.compile(r"[0-9]+")
@@ -464,28 +467,56 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
     goes on with the key, and the letters of a line that holds nothing else, after a line that
     held a run, in what that line wears before its first run. Nothing else of those lines goes.
     The key goes on until ``KEY_REACH`` lines in a row have held no run, and a BEGIN in one of
-    its lines starts the count again: an END line does not end it."""
+    its lines starts the count again: an END line does not end it.
+
+    A name from the air can write an END line between the lines of a key written plainly. So
+    such a key goes on by its letters from its END on where more of it follows: on one line, a
+    BEGIN or a line of data alone in the rest of the line; else, in one of the ``KEY_REACH``
+    lines after the END line, a line of data in the BEGIN line's dress, or a BEGIN in another
+    dress, before any BEGIN in the key's own dress, which starts a key of its own. A line of
+    data is sixteen letters or more of base64, with its padding at its end only."""
     head, line_end = begin.end("head"), begin.end()
+    marks: list[Found] = [(begin.start(), head, "<private-key>", "private-key")]
+    plain, read_from = True, head
     if (end := _KEY_END.search(text, head, line_end)) and _plain_on_one_line(
             text[head:end.start()]):
-        return [(begin.start(), end.end(), "<private-key>", "private-key")], end.end()
-    after = _ESCAPE.sub("  ", text[head:line_end])
+        marks = [(begin.start(), end.end(), "<private-key>", "private-key")]
+        if not _KEY_BEGIN.search(text, end.end(), line_end) and not any(
+                _LONG_RUN.fullmatch(piece) and _DATA_LINE.fullmatch(piece)
+                for piece in _PARTING.split(text[end.end():line_end])):
+            return marks, line_end
+        plain, read_from = False, end.end()
+    after = _ESCAPE.sub("  ", text[read_from:line_end])
     line_start = _line_start(text, begin.start(), since)
     dress = (_shape(_ESCAPE.sub("  ", text[line_start:begin.start()])), _shape(after))
-    marks: list[Found] = [(begin.start(), head, "<private-key>", "private-key"), *(
-        (head + run.start(), head + run.end(), "<private-key>", None)
-        for run in _LONG_RUN.finditer(after))]
-    plain, data, short = True, 0, 0
+    marks += [(read_from + run.start(), read_from + run.end(), "<private-key>", None)
+              for run in _LONG_RUN.finditer(after)]
+    data, short = 0, 0
     headers = bool(begin["armored"]) or begin["head"].startswith("---- ")
     read, quiet, before = line_end, 0, None
+    # The mark of the key its END line closed, while the lines after the END are looked at, and
+    # how many of them have been.
+    closed: list[Found] | None = None
+    looked = 0
     while quiet < KEY_REACH and (line := _KEY_LINE.match(text, read)):
         first, read, start = read == line_end, line.end(), line.start("line")
         body = _ESCAPE.sub("  ", line["line"])
         long = list(_LONG_RUN.finditer(body))
         if plain and (end := _KEY_END.search(body)) and _shape(body[:end.start()]) == dress[0]:
-            return [(begin.start(), start + end.end(), "<private-key>", "private-key")], (
-                start + end.end())
-        if plain and (inside := _inside(_shape(body), dress)) and _KEY_DATA.fullmatch(inside):
+            closed = [(begin.start(), start + end.end(), "<private-key>", "private-key")]
+            if _KEY_BEGIN.search(body, end.end()):
+                return closed, start + end.end()
+            marks = [(start + run.start(), start + run.end(), "<private-key>", None)
+                     for run in long if run.start() >= end.end()]
+            plain, quiet, before, looked = False, 0, None, 0
+            continue
+        opens = None if long and not closed else _KEY_BEGIN.search(body)
+        if closed and opens and _shape(body[:opens.start()]) == dress[0]:
+            return closed, start
+        if closed and (opens or long and (inside := _inside(_shape(body), dress))
+                       and _DATA_LINE.fullmatch(inside)):
+            marks, closed = [*closed, *marks], None
+        elif plain and (inside := _inside(_shape(body), dress)) and _KEY_DATA.fullmatch(inside):
             data, short, plain = _plainly(data, short, bool(long))
         elif plain and inside:
             headers = headers or (first and inside.startswith("Proc-Type:"))
@@ -498,8 +529,11 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
             marks.append((start + last.start("run"), start + last.end("run"), "<private-key>",
                           None))
         before = _shape(body[:long[0].start()]) if long else None
-        quiet = 0 if long or _KEY_BEGIN.search(body) else quiet + 1
-    return marks, read
+        quiet = 0 if long or opens else quiet + 1
+        looked += 1
+        if closed and looked == KEY_REACH:
+            return closed, read
+    return closed or marks, read
 
 
 def _plain_on_one_line(between: str) -> bool:

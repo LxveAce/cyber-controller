@@ -1770,22 +1770,92 @@ def test_a_begin_line_that_lost_its_dashes_begins_a_key(text, out):
     # A BEGIN in the middle of a key written plainly: it is no longer plain.
     (f"{BEGIN}\n{KEY_DATA[0]}\nscan: {BEGIN}\n{KEY_DATA[1]}\n{END}\n{AFTER}",
      f"{K}\n{K}\nscan: {BEGIN}\n{K}\n{END}\n{AFTER}"),
-    # A BEGIN last, after a key's END: its own key, which takes only runs.
+    # A BEGIN last, after a key's END, in another dress: the key goes on by its letters, and the
+    # BEGIN is one more line of it. In the key's own dress: its own key, which takes only runs.
     (f"{PEM}\nscan: {BEGIN}\n{OTHER_TASK}\nsha 0a1b2c3d4e5f60718293a4b5c6d7e8f9",
-     f"<private-key>\nscan: {K}\n{OTHER_TASK}\nsha {K}"),
+     f"<private-key>\nscan: {BEGIN}\n{OTHER_TASK}\nsha {K}"),
+    (f"{PEM}\n{BEGIN}\n{OTHER_TASK}\nsha 0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+     f"<private-key>\n{K}\n{OTHER_TASK}\nsha {K}"),
+    # An END in the key's dress, then a BEGIN and an END in another: the rest of the key goes.
+    (f"I (1) app: {BEGIN}\nI (2) app: {KEY_DATA[0]}\nI (3) app: {END}\nI (4) wifi: scan: {BEGIN}"
+     f"\nI (5) wifi: scan: {END}\nI (6) app: {MORE_DATA}\nI (7) app: {END}",
+     f"I (1) app: {K}\nI (4) wifi: scan: {BEGIN}\nI (5) wifi: scan: {END}\nI (6) app: {K}"
+     f"\nI (7) app: {END}"),
     # An END first and last stays: it starts nothing and closes nothing.
     (f"scan: {END}\n{PEM}\nscan: {END}", f"scan: {END}\n<private-key>\nscan: {END}"),
     # An END in the middle, in another dress than the key's: the key goes by its letters.
     (f"I (1) app: {BEGIN}\nI (2) app: {KEY_DATA[0]}\nI (3) wifi: {END}\nI (4) app: {KEY_DATA[1]}"
      f"\nI (5) app: {END}", f"I (1) app: {K}\nI (2) app: {K}\nI (3) wifi: {END}\nI (4) app: {K}"
      f"\nI (5) app: {END}"),
-    # An END in the middle, in the key's own dress, closes it: what follows is read again.
-    (f"I (1) app: {BEGIN}\nI (2) app: {KEY_DATA[0]}\nI (3) app: {END}\nI (4) app: {KEY_DATA[1]}",
-     f"I (1) app: <private-key>\nI (4) app: {KEY_DATA[1]}"),
 ])
 def test_a_name_that_writes_a_begin_or_an_end_line_first_in_the_middle_or_last(text, out):
     done = redact(text, Known())
     assert done.text == out
+
+
+@pytest.mark.parametrize("others", [0, 1, 5])
+@pytest.mark.parametrize("place", [0, 1, 2], ids=["first", "in the middle", "last"])
+def test_an_end_line_a_name_wrote_in_a_key_s_dress_does_not_save_the_rest_of_the_key(place,
+                                                                                    others):
+    # The END closes the key written plainly up to it, and the key goes on by its letters after
+    # it, past the lines of another task.
+    own = "I (7) app: "
+    data = [KEY_DATA[0], MORE_DATA, KEY_DATA[1]]
+    text = "\n".join([own + BEGIN, *(own + line for line in data[:place]), own + END,
+                      *[OTHER_TASK] * others, *(own + line for line in data[place:]), own + END,
+                      own + "done"])
+    done = redact(text, Known())
+    assert done.text == "\n".join([own + K, *[OTHER_TASK] * others,
+                                   *[own + K] * (len(data) - place), own + END, own + "done"])
+    assert (done.removed, done.key_runs) == ({"private-key": 1}, len(data) - place)
+
+
+@pytest.mark.parametrize("text, out", [
+    (f"{BEGIN} {KEY_DATA[0]} {END} {MORE_DATA} {END} then", f"{K} {K} {END} then"),
+    (f'{{"pem": "{BEGIN}\\n{KEY_DATA[0]}\\n{END}\\n{MORE_DATA}\\n{END}\\n"}}',
+     f'{{"pem": "{K}\\n{K}\\n{END}\\n"}}'),
+    (f"{BEGIN} {KEY_DATA[0]} {END} scan: {BEGIN} {END} {MORE_DATA}\n{AFTER}",
+     f"{K} scan: {BEGIN} {END} {K}\n{AFTER}"),
+    # A BEGIN alone in the rest of the line: the key goes on, and takes the runs after it.
+    (f"{BEGIN} {KEY_DATA[0]} {END} scan: {BEGIN}\nsha {MORE_DATA}",
+     f"{K} scan: {BEGIN}\nsha {K}"),
+    # Nothing after the END but words, and padding inside a line: the key ends at its END.
+    (f"{BEGIN} {KEY_DATA[0]} {END} wrote it\nsha {MORE_DATA}",
+     f"{K} wrote it\nsha {MORE_DATA}"),
+    (f"{BEGIN} {KEY_DATA[0]} {END} build=a1b2c3d4e5f60718\nsha {MORE_DATA}",
+     f"{K} build=a1b2c3d4e5f60718\nsha {MORE_DATA}"),
+])
+def test_an_end_a_name_wrote_in_a_key_on_one_line_does_not_save_the_rest_of_the_key(text, out):
+    done = redact(text, Known())
+    assert (done.text, done.removed) == (out, {"private-key": 1})
+
+
+#: The app's own log, as a report holds it, with a key a note held and a line of base64's letters
+#: alone after it in the note's dress, or none.
+NOTE = "2026-11-24 10:00:0{} INFO {}: {}"
+NOTED_KEY = [NOTE.format(0, "cc.note", BEGIN), NOTE.format(1, "cc.note", KEY_DATA[0]),
+             NOTE.format(2, "cc.note", END)]
+
+
+@pytest.mark.parametrize("line, out, runs", [
+    ("0a1b2c3d4e5f60718293a4b5c6d7e8f9", [f"loaded {K}.json", K, f"joined {K} at -61 dBm"], 3),
+    ("wrote 4 regions", ["loaded /spiffs/wifi/config.json", "wrote 4 regions",
+                         "joined NETGEAR1234567890AB at -61 dBm"], 0),
+    ("build=a1b2c3d4e5f60718", ["loaded /spiffs/wifi/config.json", "build=a1b2c3d4e5f60718",
+                                "joined NETGEAR1234567890AB at -61 dBm"], 0),
+], ids=["a bare hash", "a message", "padding inside a line"])
+def test_after_a_key_that_ended_a_line_of_letters_alone_in_its_dress_is_taken_for_more_of_it(
+        line, out, runs):
+    # The price of the guard: a hash the note logged on a line of its own, within thirty-two lines
+    # of the key's END, goes, and so do the runs of the lines around it, a path and a long name.
+    text = "\n".join([*NOTED_KEY, NOTE.format(3, "cc.wifi", "loaded /spiffs/wifi/config.json"),
+                      NOTE.format(4, "cc.note", line),
+                      NOTE.format(5, "cc.wifi", "joined NETGEAR1234567890AB at -61 dBm")])
+    done = redact(text, Known())
+    assert done.text == "\n".join([NOTE.format(0, "cc.note", K), NOTE.format(3, "cc.wifi", out[0]),
+                                   NOTE.format(4, "cc.note", out[1]),
+                                   NOTE.format(5, "cc.wifi", out[2])])
+    assert (done.removed, done.key_runs) == ({"private-key": 1}, runs)
 
 
 def _logged(lines: list[str]) -> str:
@@ -1938,18 +2008,30 @@ _LOG_DRESSES: dict[str, Callable[[list[tuple[str, bool]]], str]] = {
 }
 
 
-def _made(key: str, dress: str, end: bool, seed: int) -> tuple[str, list[str], list[str]]:
+def _made(key: str, dress: str, end: bool, seed: int,
+          forged: int | None = None) -> tuple[str, list[str], list[str]]:
     """A text a log could hold: the key, with between every two of its lines from none to
     thirty-one lines of other tasks, none at all for seed 0, and a line after it. The key's data
-    lines, and what of the other lines must stay."""
-    pick = random.Random(f"{key}|{dress}|{end}|{seed}")
+    lines, and what of the other lines must stay.
+
+    With *forged*, the key's lines follow each other, and before its data line of that number a
+    name wrote an END line in the key's own dress, with from one to thirty-one lines of other
+    tasks after it, none for seed 0."""
+    pick = random.Random(f"{key}|{dress}|{end}|{seed}" + ("" if forged is None else f"|{forged}"))
     kind, sizes = _KEYS[key]
     data = ["".join(pick.choice(_BASE64) for _ in range(size)) for size in sizes]
     data[-1] += "==" if len(data) > 1 else ""
     lines = [(f"-----BEGIN {kind}-----", True)]
     keep: list[str] = []
-    for line in [*data, *([f"-----END {kind}-----"] if end else [])]:
-        for _ in range(pick.choice([0, 1, 2, 3, 31, pick.randint(4, 30)]) if seed else 0):
+    for at, line in enumerate([*data, *([f"-----END {kind}-----"] if end else [])]):
+        if forged is None:
+            between = pick.choice([0, 1, 2, 3, 31, pick.randint(4, 30)]) if seed else 0
+        elif at == forged:
+            lines.append((f"-----END {kind}-----", True))
+            between = pick.choice([1, 2, 3, 31, pick.randint(4, 30)]) if seed else 0
+        else:
+            between = 0
+        for _ in range(between):
             other, stays = _OTHER_LINES[pick.choice(list(_OTHER_LINES))]
             lines.append((other, False))
             keep += stays
@@ -1987,6 +2069,20 @@ def test_no_sixteen_letters_of_a_key_stay_wherever_its_lines_are_written(key, dr
     done = _taken_and_kept(text, data, keep, Known(secrets=("hunter22",)))
     if seed:
         assert done.text.count("\n") == text.count("\n"), done.text
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("place", ["first", "in the middle", "last"])
+@pytest.mark.parametrize("end", [True, False], ids=["its END line", "cut off"])
+@pytest.mark.parametrize("dress", _LOG_DRESSES)
+@pytest.mark.parametrize("key", _KEYS)
+def test_no_sixteen_letters_of_a_key_stay_after_an_end_line_a_name_wrote_in_its_dress(
+        key, dress, end, place, seed):
+    lines = len(_KEYS[key][1])
+    forged = {"first": 0, "in the middle": lines // 2, "last": lines - 1}[place]
+    # A BEGIN from the air after the END, in another dress or on the key's one line, is one more
+    # line of the key, which goes on: one key is counted.
+    _taken_and_kept(*_made(key, dress, end, seed, forged), Known(secrets=("hunter22",)))
 
 
 #: Texts a reader made of keys whose data stayed: data in the key's dress after a line of another
@@ -2103,8 +2199,9 @@ class _ReadTo(_Handed):
 #: dress, headers, lines of prose before a line of data, data with a line of another task after
 #: each line, a BEGIN in every line and no run, digits and blanks, BEGIN lines and blank lines
 #: after a key, END lines, names from the air, a BEGIN and sixteen letters in every line,
-#: thirty-one lines without a run before one with, one line of five megabytes, and a long line
-#: written plainly.
+#: thirty-one lines without a run before one with, one line of five megabytes, a long line
+#: written plainly, keys written plainly with a line of data thirty-two lines after each, with
+#: none, or with a BEGIN line after each, and a key on one line before a long line of words.
 _KEY_SHAPES = {
     "data": BEGIN + "\n" + f"{KEY_DATA[0]}\n" * 33000, "words": BEGIN + "\n" + "ab " * 350000,
     "no dashes": "-----BEGIN PRIVATE KEY\nab cd\n" * 30000,
@@ -2127,13 +2224,20 @@ _KEY_SHAPES = {
     "thirty-one lines without a run": BEGIN + "\n" + (QUIET * 31 + KEY_DATA[0] + "\n") * 10000,
     "a line of five megabytes": BEGIN + "\n" + "MIIEvQIBADANBgkq ab " * 250000,
     "a long line written plainly": f"{BEGIN}\n" + "A" * 1000000 + f"\n{KEY_DATA[2]}\n{END}",
+    "plain keys with a line of data thirty-two lines after each":
+        (f"{BEGIN}\n{KEY_LINES}\n{END}\n" + QUIET * 31 + f"{KEY_DATA[0]}\n") * 10000,
+    "plain keys with no line of data after them":
+        (f"{BEGIN}\n{KEY_LINES}\n{END}\n" + QUIET * 32) * 10000,
+    "plain keys with a BEGIN line after each": f"{BEGIN}\n{KEY_LINES}\n{END}\nx: {BEGIN}\n" * 10000,
+    "a plain key on one line before a long line of words":
+        f"{BEGIN} {KEY_DATA[0]} {END}" + " ab" * 500000,
 }
 #: The patterns a key reads its lines with, and the readings of the text each may be handed. A
 #: line is read once. A BEGIN is looked for in the text and in each line of a key that holds no
 #: run. A line of a key written plainly is read whole, before its run, and before its END.
 _KEY_PATTERNS = {"_KEY_LINE": 1, "_LONG_RUN": 2, "_ESCAPE": 2, "_LAST_RUN": 1, "_DIGITS": 3,
                  "_BLANKS": 3, "_KEY_DATA": 2, "_HEADER_NAME": 1, "_PARTING": 1,
-                 "_KEY_BEGIN": 2, "_KEY_END": 2}
+                 "_KEY_BEGIN": 2, "_KEY_END": 2, "_DATA_LINE": 1}
 
 
 @pytest.mark.parametrize("shape", _KEY_SHAPES.values(), ids=_KEY_SHAPES.keys())
