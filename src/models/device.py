@@ -262,12 +262,11 @@ class Device:
         self._forget_gate()
 
     def given_back(self, gone: Device, same: bool) -> None:
-        """Take what the app saw *gone*, the record of the board on this port before the port
-        went away, run when its connection ended, and whether it said armed then. *same* is
-        whether this is known to be that board."""
-        self.running_when_ended += tuple(
-            name for name in gone.running_when_ended if name not in self.running_when_ended)
-        self.armed_when_ended = self.armed_when_ended or gone.armed_when_ended
+        """Take, as the new record of a port that is there again, what the app saw *gone*, the
+        record of the board on it before the port went away, run when its connection ended, and
+        whether it said armed then. *same* is whether this is known to be that board."""
+        self.running_when_ended = gone.running_when_ended
+        self.armed_when_ended = gone.armed_when_ended
         self.may_be_another = bool(self.running_when_ended) and (gone.may_be_another or not same)
 
     def _forget_gate(self) -> None:
