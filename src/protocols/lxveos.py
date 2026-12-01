@@ -343,14 +343,18 @@ class LxveOSProtocol(BaseProtocol):
 
     def _answer(self, now: float, asks: Callable[[_Asked], bool]) -> dict | None:
         """What the parser knows of a line read at *now*, as the answer to the newest question
-        still within its wait that *asks* it: ``printing`` when the board had printed within
-        ``QUIET_S`` before the question, and ``stopped``, what the app's stops on this
-        connection had ended by then and that was not seen to start since. ``None`` when no
-        such question waits for its answer."""
+        still within its wait that *asks* it, which the answer uses up: ``printing`` when the
+        board had printed within ``QUIET_S`` before the question, and ``stopped``, what the
+        app's stops on this connection had ended by then and that was not seen to start since.
+        ``None`` when no such question waits for its answer."""
         self._asked = [asked for asked in self._asked if now - asked.at <= ANSWER_WAIT_S]
-        asked = next((asked for asked in reversed(self._asked) if asks(asked)), None)
-        if asked is None:
+        at = next((at for at in range(len(self._asked) - 1, -1, -1) if asks(self._asked[at])),
+                  None)
+        if at is None:
             return None
+        # One question takes one answer: a line after it in the same wait, which a name from
+        # the air can be, answers nothing.
+        asked = self._asked.pop(at)
         answer: dict = {}
         if not asked.quiet:
             answer["printing"] = True

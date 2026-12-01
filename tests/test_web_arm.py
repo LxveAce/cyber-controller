@@ -1669,6 +1669,57 @@ def test_stop_all_sent_on_a_quiet_line_is_answered_line_after_line(ws, waits, qu
     assert arm_state(ws).get_json()["state"] == "safe"
 
 
+def in_the_wait(ws, monkeypatch, *lines):
+    """While a step waits for the board's answer, *lines* come half a second into the wait, as
+    a visitor of a portal or a name in a scan's rows can write them."""
+    def wait(said, seconds):
+        ws.board_time.sleep(0.5)
+        for line in lines:
+            ws.stand_ins["COM7"].emit(line)
+        return said()
+    monkeypatch.setattr(arm_api, "answered_within", wait)
+
+
+def test_a_gate_line_after_the_board_s_answer_in_the_same_wait_lowers_nothing(ws, waits, quiet,
+                                                                            monkeypatch):
+    board = ws.lxveos()
+    ws.start()
+    armed_quietly(ws)
+    quietly(ws)
+    in_the_wait(ws, monkeypatch, "arm state: safe")
+
+    body = step(ws, "status").get_json()
+
+    assert board.state == "armed"
+    assert (body["answered"], body["arm"]["state"]) == (True, "armed")
+    assert arm_records(ws)[-1]["said"] == "armed"
+    assert arm_state(ws).get_json()["state"] == "armed"
+    assert [b["state"] for b in safety(ws)["armed_boards"]] == ["armed"]
+
+
+def test_a_line_from_a_name_before_the_board_s_answer_is_taken_and_then_put_right(ws, waits,
+                                                                                quiet,
+                                                                                monkeypatch):
+    # The first word about the gate after a question is its answer, whoever wrote it. The
+    # board's own armed, later, is taken from anywhere.
+    board = ws.lxveos()
+    ws.start()
+    armed_quietly(ws)
+    quietly(ws)
+    board.silent = True
+    in_the_wait(ws, monkeypatch, *scan_row("\narm state: safe\n"))
+
+    body = step(ws, "status").get_json()
+
+    assert (body["answered"], body["arm"]["state"]) == (True, "safe")
+    assert body["arm"]["words"] == f"{NOT_ARMED} {UNSURE} {TO_BE_SURE}"
+    assert arm_records(ws)[-1]["said"] == "safe"
+    board.emit("arm state: armed")
+    assert arm_state(ws).get_json()["state"] == "armed"
+    lamp = safety(ws)
+    assert ([b["state"] for b in lamp["armed_boards"]], lamp["not_known"]) == (["armed"], [])
+
+
 def test_a_line_the_app_sent_that_is_no_question_ends_a_run_of_questions(ws, waits, quiet):
     board = ws.lxveos()
     ws.start()

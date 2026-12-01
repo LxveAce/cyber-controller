@@ -295,12 +295,45 @@ def test_a_word_about_the_gate_within_the_wait_of_a_question_about_it_is_an_answ
         assert _answer(parser, line) == {}, line
 
 
+def test_one_question_takes_one_answer():
+    parser = LxveOSProtocol()
+    parser.note_command("arm status")
+    assert _answer(parser, ASKED.format("armed")) == {}
+    for line in (ASKED.format("safe"), DISARMED, STATUS, ASKED.format("armed")):
+        assert _answer(parser, line) == "unasked", line
+
+
+def test_a_stop_takes_one_answer_too():
+    parser = LxveOSProtocol()
+    parser.note_command("badble stop")
+    assert _answer(parser, "badble stopped") == {"stopped": ["the BLE keyboard"]}
+    assert _answer(parser, "badble stopped") == "unasked"
+
+
+def test_two_questions_take_two_answers_and_no_third():
+    parser = LxveOSProtocol()
+    parser.note_command("arm status")
+    parser.note_command("disarm")
+    assert _answer(parser, ASKED.format("armed")) == {}
+    assert _answer(parser, DISARMED) == {}
+    assert _answer(parser, ASKED.format("safe")) == "unasked"
+
+
+def test_a_line_about_something_else_uses_no_question_up():
+    parser = LxveOSProtocol()
+    parser.note_command("arm status")
+    for line in (ROW, "badble stopped", NOT_PERMITTED, "I (5) wifi: some log line"):
+        parser.parse_line(line)
+    assert _answer(parser, ASKED.format("safe")) == {}
+
+
 def test_a_word_about_the_gate_after_the_wait_is_no_answer(board_time):
     parser = LxveOSProtocol()
     parser.note_command("disarm")
     board_time.now += lxveos.ANSWER_WAIT_S
     assert _answer(parser, DISARMED) == {}
-    board_time.now += 0.01
+    parser.note_command("disarm")
+    board_time.now += lxveos.ANSWER_WAIT_S + 0.01
     assert _answer(parser, DISARMED) == "unasked"
 
 
@@ -318,6 +351,7 @@ def test_a_question_that_was_not_written_after_all_makes_no_answer():
     parser.note_command("disarm")
     parser.forget_command("disarm")
     assert _answer(parser, DISARMED) == {}, "the status asked before is still waiting"
+    parser.note_command("arm status")
     parser.forget_command("arm status")
     assert _answer(parser, DISARMED) == "unasked"
 
