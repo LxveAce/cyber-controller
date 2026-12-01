@@ -481,18 +481,22 @@ _AFTER_NAMES: tuple[Rule, ...] = (
 #: A secret shorter than this is not looked for, nor a name shorter than the other: either would
 #: take out every word it is part of.
 SECRET_LEAST, NAME_LEAST = 4, 3
+#: A secret made only of this many hex digits or more is looked for in any case of its
+#: letters: a PMKID or a key is written large or small, and is the same.
+_ANY_CASE = re.compile("[0-9A-Fa-f]{16,}")
 #: The most values one call looks for. The rest are counted as not looked for.
 MOST_VALUES = 5000
 
 
 def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     """*text* with everything *known* holds and every rule finds taken out."""
-    secrets, names, not_looked_for = _values(known)
+    secrets, any_case, names, not_looked_for = _values(known)
     table = {name: number for number, name in enumerate(ports, 1)}
     # A signed query is read first: a secret handed in that stood in it would cut it in two. A
     # port is read before the names: a serial number in its name would cut it in two.
-    rules = (_signed_queries, _by_value(secrets, SECRET_LEAST, folded=False), *_BEFORE_NAMES,
-             _home(known.homes), _ports(known.ports, table),
+    rules = (_signed_queries, _by_value(secrets, SECRET_LEAST, folded=False),
+             _by_value(any_case, SECRET_LEAST, folded=True), *_BEFORE_NAMES, _home(known.homes),
+             _ports(known.ports, table),
              _by_value(names, NAME_LEAST, folded=True), _paths, *_AFTER_NAMES)
     removed: dict[str, int] = {}
     pieces = [(text, False)]
@@ -501,11 +505,13 @@ def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     return Redacted("".join(piece for piece, _ in pieces), removed, not_looked_for, tuple(table))
 
 
-def _values(known: Known) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
-    """The secrets as they are and the names folded, each with its kind, and how many of each
-    kind are not looked for. A value handed in under several kinds, or twice, is looked for or
-    counted once, under the first."""
+def _values(known: Known) -> tuple[dict[str, str], dict[str, str], dict[str, str],
+                                   dict[str, int]]:
+    """The secrets as they are, the secrets of hex digits alone folded, and the names folded,
+    each with its kind, and how many of each kind are not looked for. A value handed in under
+    several kinds, or twice, is looked for or counted once, under the first."""
     secrets: dict[str, str] = {}
+    any_case: dict[str, str] = {}
     names: dict[str, str] = {}
     not_looked_for: dict[str, int] = {}
     passed: set[tuple[bool, str]] = set()
@@ -514,22 +520,24 @@ def _values(known: Known) -> tuple[dict[str, str], dict[str, str], dict[str, int
               (known.device_names, "device-name")]
     for values, kind in handed:
         secret = kind == "secret"
-        into, least = (secrets, SECRET_LEAST) if secret else (names, NAME_LEAST)
+        least = SECRET_LEAST if secret else NAME_LEAST
         for value in filter(None, values):
-            key = value if secret else _fold(value)
+            exact = secret and not _ANY_CASE.fullmatch(value)
+            into = secrets if exact else any_case if secret else names
+            key = value if exact else _fold(value)
             if key in into or (secret, key) in passed:
                 continue
-            if len(value) < least or len(secrets) + len(names) >= MOST_VALUES:
+            if len(value) < least or len(secrets) + len(any_case) + len(names) >= MOST_VALUES:
                 passed.add((secret, key))
                 not_looked_for[kind] = not_looked_for.get(kind, 0) + 1
             else:
                 into[key] = kind
-    return secrets, names, not_looked_for
+    return secrets, any_case, names, not_looked_for
 
 
 def _by_value(values: dict[str, str], least: int, *, folded: bool) -> Rule:
-    """A rule that takes out each of *values*, the longest first. Folded values are names: they
-    are matched with case ignored, and not inside a longer word.
+    """A rule that takes out each of *values*, the longest first. Folded values are matched with
+    case ignored. A name is not taken inside a longer word, and a secret is.
 
     A place in the text is tried only where the values have a start like it, and there once for
     each length those values have, so a text is read once however many values there are."""
@@ -545,7 +553,7 @@ def _by_value(values: dict[str, str], least: int, *, folded: bool) -> Rule:
             for size in longest_first.get(seen[at:at + least], ()):
                 end = at + size
                 kind = values.get(seen[at:end])
-                if kind and not (folded and _in_a_word(text, at, end)):
+                if kind and not (kind != "secret" and _in_a_word(text, at, end)):
                     yield at, end, f"<{kind}>", kind
                     at = end
                     break

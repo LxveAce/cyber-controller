@@ -810,6 +810,33 @@ def test_a_port_with_a_serial_number_in_its_name_is_one_port_mark(known):
     assert done.ports == ("/dev/cu.usbserial-AAAA1111", "/dev/cu.usbserial-BBBB2222")
 
 
+#: A PMKID handed in as a secret, in small letters as the app stores it.
+HANDED_PMKID = "4d4fe6dc0a1b2c3d4e5f60718293a4b5"
+
+
+@pytest.mark.parametrize("text, out", [
+    (f"PMKID {HANDED_PMKID.upper()} seen", "PMKID <secret> seen"),
+    (f"pmkid={HANDED_PMKID[:8].upper()}{HANDED_PMKID[8:]}", "pmkid=<secret>"),
+    (f"note: 4D4fE6dC{HANDED_PMKID[8:]}.", "note: <secret>."),
+    (f"x{HANDED_PMKID.upper()}y and {HANDED_PMKID}", "x<secret>y and <secret>"),
+    ("hex ABCDEF0123456789 and abcdef0123456789", "hex <secret> and <secret>"),
+])
+def test_a_secret_of_hex_digits_handed_in_goes_in_any_case(text, out):
+    secrets = (HANDED_PMKID, "abcdef0123456789")
+    check(text, Known(secrets=secrets), out, {kind: out.count(f"<{kind}>")
+                                              for kind in ("secret", "hash-line") if kind in out})
+
+
+@pytest.mark.parametrize("secret, text", [
+    ("abcdef012345678", "ABCDEF012345678"),
+    ("hunter22hunter22", "HUNTER22HUNTER22"),
+    ("0xabcdef0123456789", "0XABCDEF0123456789"),
+    ("Abcdef0123456789-", "abcdef0123456789-"),
+])
+def test_any_other_secret_is_matched_in_its_own_case_only(secret, text):
+    check(text, Known(secrets=(secret,)), text, {})
+
+
 def test_a_serial_number_alone_still_goes_as_a_device_name():
     check("board AAAA1111 on /dev/ttyUSB0", Known(device_names=("AAAA1111",)),
           "board <device-name> on <port-1>", {"device-name": 1, "port": 1})
