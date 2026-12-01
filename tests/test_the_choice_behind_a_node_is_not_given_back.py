@@ -1,11 +1,8 @@
-"""What a person said runs behind an LxveNode holds for the node's record while the record stays:
-a connection closed and opened again keeps it. The app is never sure that a node back on its
-port is the board it was, nor that the board behind it is the same: USB bridges of one model can
-share a serial number, and the far board is reached by radio. A choice given back wrongly would
-read a far line as safer than the worst reading of every catalog, so none is given back: not when
-the port comes back, not to a record put over the node's own. The node is then read as one with
-nothing named. A new start of the app keeps nothing either. Lines are LxveOS's as lxveos_cli.c of
-3b1c401 prints them (:1881)."""
+"""A firmware choice survives a reconnect on the same node record only. USB identity can't prove
+that a returning node or its remote board is the same. Reusing the choice could understate a
+command's danger. A replacement record or app restart needs a fresh choice. See
+lxveos_cli.c:1881 at 3b1c401.
+"""
 from __future__ import annotations
 
 import pytest
