@@ -251,13 +251,43 @@ BROADCAST_CAPABILITIES = {
     # No BLE_SPAM: stock Flipper CLI has no "bt spam" command (phantom removed).
 }
 
+#: What a press of Ctrl+C does and does not do at a Flipper, the end of every set of words below.
+_ABOUT_CTRL_C = (
+    "Ctrl+C ends a command running at its command line, such as subghz rx, rfid emulate or ir "
+    "rx. It does not close an app open on the Flipper, and it does not leave the nfc shell. To "
+    "leave an app, press Back on the Flipper. In a Sub-GHz chat the Flipper sends its leave "
+    "message before it stops.")
+
 #: What STOP ALL says of a Flipper it sent its presses, for its port. The app reads nothing back.
 STOP_ALL_SENT = (
     "Ctrl+C went to {port} three times. Whether the Flipper stopped is not known: the app does "
-    "not read its answer. Ctrl+C ends a command running at its command line, such as subghz rx, "
-    "rfid emulate or ir rx. It does not close an app open on the Flipper, and it does not leave "
-    "the nfc shell. To leave an app, press Back on the Flipper. In a Sub-GHz chat the Flipper "
-    "sends its leave message before it stops.")
+    "not read its answer. " + _ABOUT_CTRL_C)
+
+#: What STOP ALL says of a Flipper it sent its presses and whose port then printed one of
+#: ``STOP_LINES``: what a Flipper means by that line (``stop_answer``) and what the app knows of
+#: what its connection runs, one of the two sentences below. The line goes beside the words, not
+#: into them, because the firmware's own lines hold the word that these words say only of what
+#: is not known. No line is taken as a stop: a device in a Sub-GHz chat can send the same one.
+STOP_ALL_PRINTED = (
+    "Ctrl+C went to {port} three times. Then its port printed the line a Flipper prints when "
+    "{meaning}. Whether the Flipper stopped is not known. A device in a Sub-GHz chat with it can "
+    "send a line that looks the same. {air} " + _ABOUT_CTRL_C)
+
+#: What STOP ALL says of a Flipper it sent its presses and whose port printed none of them within
+#: *n* seconds.
+STOP_ALL_PRINTED_NOTHING = (
+    "Ctrl+C went to {port} three times. Whether the Flipper stopped is not known. Within {n} "
+    "seconds its port printed none of the lines a Flipper prints when a command ends or its "
+    "prompt takes a press. " + _ABOUT_CTRL_C)
+
+#: What the app knows of what a Flipper's connection runs, for ``{air}``: when the port's answer
+#: to what prints from the air is that nothing does, and when it is not known or names something.
+NOTHING_SENT_THAT_PRINTS_FROM_THE_AIR = (
+    "Nothing the app sent it on this connection is a command the app knows to print what other "
+    "devices send.")
+NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR = (
+    "The app cannot tell whether something on it prints what other devices send now, such as a "
+    "Sub-GHz chat.")
 
 #: What STOP ALL says of a Flipper it sent its presses while the port's DTR line was low (see
 #: ``device_manager.FLIPPER_LINE_LOW``).
