@@ -74,6 +74,16 @@ test('a tile shows each of its three values as text', () => {
     '<div class="tile green"><div class="n">3</div><div class="l">APs</div></div>');
 });
 
+test('the device picker shows a board named as a tag as its text', () => {
+  const { context } = page();
+  vm.runInContext(fn('esc') + '\n' + fn('devicePickerRow'), context);
+  const html = context.devicePickerRow({ port: 'COM9', name: IMG, connected: true }, 'COM9') +
+    context.devicePickerRow({ port: BOLD, firmware: BOLD }, 'COM9');
+  assert(!html.includes('<img'), html);
+  assert(!html.includes('<b>'), html);
+  assert(html.includes('COM9 — &lt;img src=//no-such-host.invalid/a&gt;'), html);
+});
+
 test('the hunt tables show a network named as a tag as its text', () => {
   const { context, els } = page();
   vm.runInContext([fn('esc'), fn('ageOf'), fn('tile'), fn('targetSignalText'), fn('targetRowStart'),

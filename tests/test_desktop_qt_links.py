@@ -160,6 +160,8 @@ def test_a_new_window_refuses_an_address_before_it_loads(shell, caplog):
             is False
         assert local.acceptNavigationRequest(QUrl("http://127.0.0.1:5000/reform#hunt"), LINK,
                                              True) is False
+        assert opened == ["http://127.0.0.1:5000/reform#hunt"]
+        assert share.deleted and local.deleted
         # Qt may tell of the same address once more as it changes: nothing more is done.
         share.urlChanged.emit(QUrl("smb://no-such-host.invalid/s"))
         local.urlChanged.emit(QUrl("http://127.0.0.1:5000/reform#hunt"))
