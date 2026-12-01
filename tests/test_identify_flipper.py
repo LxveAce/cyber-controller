@@ -34,6 +34,9 @@ from tests.test_serial_dtr import RecordingSerial
 
 SILENT = ("This port has a Flipper Zero's USB identity, but its command line did not answer. It "
           "may be in USB-UART bridge mode, or in use by qFlipper.")
+SILENT_AFTER_AN_ANSWER = SILENT + (
+    " It had answered earlier on this connection. Its DTR line is low again now, and that ends "
+    "any command the Flipper was still running.")
 
 DRAWING = [
     "              _.-------.._                    -,",
@@ -481,6 +484,45 @@ def test_a_port_that_answers_nothing_has_dtr_low_again_when_identify_answers(
     assert port.dtr is False and port.rts is False
     assert dm.get_device("COM7").firmware == ""
     assert conn.line_ending == "\n"
+
+
+class Bridging(FlipperPort):
+    """A Flipper that answers until it is put in USB-UART bridge mode on the same connection.
+    Then its command line is closed, and an ESP32 wired to it answers nothing."""
+
+    bridge = False
+
+    def answer(self, payload: bytes) -> None:
+        if not self.bridge:
+            super().answer(payload)
+
+
+def test_a_flipper_that_answered_and_then_does_not_is_unknown_again_with_its_line_low(
+        monkeypatch, unplug):
+    port = Bridging()
+    dm, _conn = plug(monkeypatch, port)
+    unplug(dm)
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0).identified
+    port.bridge = True
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert port.changes == [("dtr", True), ("dtr", False)] and port.dtr is False
+    assert dm.port_state("COM7") is PortState.UNKNOWN
+    assert not result.identified and result.note == SILENT_AFTER_AN_ANSWER
+
+
+def test_a_firmware_that_holds_no_line_set_after_a_flippers_answer_lowers_it(
+        monkeypatch, unplug):
+    # The app's own guess of a firmware, as the desktop window makes one for a board it detects.
+    port = FlipperPort()
+    dm, _conn = plug(monkeypatch, port)
+    unplug(dm)
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0).identified
+
+    dm.set_firmware("COM7", "marauder")
+
+    assert port.changes == [("dtr", True), ("dtr", False)] and port.dtr is False
 
 
 @pytest.mark.parametrize("text", FROM_THE_AIR.values(), ids=FROM_THE_AIR.keys())

@@ -55,6 +55,12 @@ FLIPPER_SILENT = (
     "This port has a Flipper Zero's USB identity, but its command line did not answer. It may "
     "be in USB-UART bridge mode, or in use by qFlipper.")
 
+#: What identify says when such a port had answered on this connection and did not answer again:
+#: the DTR line its answer kept high is low again.
+FLIPPER_SILENT_AFTER_AN_ANSWER = FLIPPER_SILENT + (
+    " It had answered earlier on this connection. Its DTR line is low again now, and that ends "
+    "any command the Flipper was still running.")
+
 
 class Origin(Enum):
     """Who decided that a line should be written to a board. Every send names one.
@@ -147,7 +153,8 @@ class _Wire:
     epoch: int = 0
     #: ``time.monotonic()`` of the last such change.
     changed_at: float = 0.0
-    #: The ``epoch`` of the link on which a Flipper's command line answered a probe's word.
+    #: The ``epoch`` of the link on which a Flipper's command line answered a probe's word. The
+    #: next probe to ask a Flipper forgets it as it asks.
     answered_on: int | None = None
     #: Taken to decide and set the DTR line and the line end. No write and no run holds it.
     line_lock: Any = field(default_factory=threading.Lock)
@@ -164,9 +171,15 @@ class _Wire:
         return PortState.UNKNOWN
 
 
+# The DTR line of a port is high only while one of two things is true. A person said this board
+# is a Flipper and has not said otherwise since. Or the Flipper question is being asked or was
+# answered on this connection, and no Flipper question on this connection has since gone
+# unanswered. Nothing else raises the line and nothing else keeps it. On most ESP32 boards a
+# raised DTR holds GPIO0 low, and a Flipper's USB-UART bridge hands it on to such a board.
 def _dtr_for(dev: Device, wire: _Wire) -> bool:
-    """Whether *wire*'s DTR line is held high: for a firmware that wants it, when a person chose
-    that firmware or a Flipper's command line answered a probe's word on this link."""
+    """Whether *wire*'s DTR line is held high when no question to a Flipper holds it (see
+    ``_Wire.asker``): for a firmware that wants it, when a person chose that firmware or a
+    Flipper's command line answered the last question it was asked on this link."""
     from src.protocols import holds_dtr_for
 
     return holds_dtr_for(dev.firmware) and (
@@ -1028,9 +1041,13 @@ class DeviceManager:
         line: a fresh random word that is no command, sent with CR. The probe waits *timeout*
         for the command line's own sentence for a line that is no command, whole, with that
         word in it. That alone makes the port a Flipper's, and the line stays high on this
-        connection: a name a board prints from the air cannot hold a word made a moment ago
-        here. Otherwise DTR is low again before this returns, and the result's ``note`` is
-        :data:`FLIPPER_SILENT`. The word goes to the board and into no log, record or error.
+        connection until a later question goes unanswered: a name a board prints from the air
+        cannot hold a word made a moment ago here. Otherwise DTR is low again before this
+        returns, also when the port answered an earlier question: the same silence is what an
+        ESP32 behind the bridge looks like. The port is then unknown again, and the result's
+        ``note`` is :data:`FLIPPER_SILENT`, or :data:`FLIPPER_SILENT_AFTER_AN_ANSWER` where the
+        line an earlier answer kept high falls. The word goes to the board and into no log,
+        record or error.
         RTS is never raised. A port a person marked a Flipper is asked the same word, its line
         high on their word, since no line a board prints by itself names a Flipper. A probe holds
         the line from the write that raises it to its end, and raises nothing once a newer
@@ -1079,19 +1096,25 @@ class DeviceManager:
         if ask_flipper:
             word = (self._probe_word or new_word)()
             expect = ("flipper", word, answers(word))
+        # Whether the line was high as the question went out, before it was asked.
+        was_high = False
 
         def admitted(put: Callable[[], Any]) -> Any:
             def write() -> Any:
+                nonlocal was_high
                 if ask_flipper:
                     # The probe holds the line from the write that raises it, if no newer
-                    # identify has started meanwhile. A Flipper's command line prints nothing
-                    # for 33 ms after DTR goes high, so all it prints comes after the probe has
-                    # counted what came before.
+                    # identify has started meanwhile. What an earlier answer proved holds no
+                    # more: only this question's answer counts now. A Flipper's command line
+                    # prints nothing for 33 ms after DTR goes high, so all it prints comes after
+                    # the probe has counted what came before.
                     with own.line_lock:
                         with self._lock:
                             newest = self._probe_tokens.get(port) is token
                         if newest:
+                            was_high = _dtr_for(dev, own)
                             own.asker = token
+                            own.answered_on = own.proven_at = None
                             conn.set_dtr(True)
                     if newest:
                         conn.line_ending = line_ending_for("flipper")
@@ -1134,7 +1157,10 @@ class DeviceManager:
                         if ask_flipper:
                             wire.answered_on = wire.epoch
             if ask_flipper and flipper_identity and not result.identified:
-                return replace(result, note=FLIPPER_SILENT)
+                # The line an earlier answer kept high falls at the end.
+                fell = was_high and not _dtr_for(dev, own)
+                return replace(result, note=FLIPPER_SILENT_AFTER_AN_ANSWER if fell
+                               else FLIPPER_SILENT)
             return result
         finally:
             with self._lock:
