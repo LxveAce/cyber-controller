@@ -153,33 +153,32 @@ class AuditEntry:
 @dataclass(frozen=True)
 class Unread:
     """A whole line of JSON that is no record this version can read, as a record a later version
-    wrote with a field this one does not know. It is kept as it is. ``prev_hash`` is the link it
-    carries to the record before it, None when it carries none as text. ``entry_hash`` is what
-    the record after it continues from: the hash it carries as every record does, or the genesis
-    hash when it carries none, so that the chain begins anew after it, as the log's first record
-    begins it."""
+    wrote with a field this one does not know. It is kept as it is, and it is a link of the
+    chain as every record is, by the two hashes it carries as text: ``prev_hash``, the hash of
+    the record before it, and ``entry_hash``, which the record after it continues from."""
 
     action: Any
-    prev_hash: str | None
+    prev_hash: str
     entry_hash: str
 
 
 def _read(line: bytes) -> AuditEntry | Unread:
-    """The record on this line, or what the records around it need of a line this version
+    """The record on this line, or what the records around it need of a record this version
     cannot read.
 
     Raises:
-        ValueError: the line is not JSON.
+        ValueError: the line is no record of any version: it is not JSON, or it does not carry
+            both hashes as text. It is kept, the chain is broken at it, and the record after it
+            begins the chain anew (:meth:`AuditTrail._head`).
     """
     row = json.loads(line)
     try:
         return AuditEntry(**row)
     except TypeError:
-        if type(row) is not dict:
-            return Unread(None, None, _GENESIS_HASH)
-        link, carried = row.get("prev_hash"), row.get("entry_hash")
-        return Unread(row.get("action"), link if type(link) is str else None,
-                      carried if type(carried) is str else _GENESIS_HASH)
+        if (type(row) is not dict or type(row.get("prev_hash")) is not str
+                or type(row.get("entry_hash")) is not str):
+            raise ValueError("a line that is no record") from None
+        return Unread(row.get("action"), row["prev_hash"], row["entry_hash"])
 
 
 def _holds_a_whole(line: bytes) -> bool:
@@ -966,8 +965,9 @@ class AuditTrail:
 
         A record this version cannot read (:class:`Unread`, counted by :meth:`unread`) is a link
         of the chain as any record is: it carries the hash of the record before it, or the chain
-        is broken there, and the record after it goes on from the hash it carries. One that
-        carries no link goes on from the genesis hash. Its own hash cannot be checked here.
+        is broken there, and the record after it goes on from the hash it carries. A line of
+        JSON that carries no hashes is no record of any version, and the chain is broken at it.
+        Its own hash cannot be checked here.
 
         Returns:
             (is_valid, first_bad_index) — if valid, index is -1.
@@ -989,9 +989,6 @@ class AuditTrail:
                 if entry is None:
                     log.warning("Audit chain broken at index %d (the line is not a record)", idx)
                     return False, idx
-                if type(entry) is Unread and entry.prev_hash is None:
-                    expected_prev = entry.entry_hash
-                    continue
                 if idx == 0 and entry.action == CONTINUED:
                     expected_prev = entry.prev_hash
                 if entry.prev_hash != expected_prev:
