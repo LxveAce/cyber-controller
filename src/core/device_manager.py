@@ -96,6 +96,13 @@ class Origin(Enum):
     IDENTIFY_ON_CONNECT = "identify-on-connect"
 
 
+#: What the account of a stop says when it went to a board whose gate was in doubt.
+STOPPED_IN_DOUBT = (
+    "{port} printed the Dead Man's Switch prompt while it was running {names}, which prints what "
+    "other devices send. It may not be at its gate, so the stop went to it. If it is at its "
+    "gate, {counted}")
+
+
 @dataclass
 class Stop:
     """One board's lines from STOP ALL, or a disarm: what makes a board stop. They go to a
@@ -104,6 +111,17 @@ class Stop:
 
     #: What the gate's doubt named when a line of the run was written past it, else empty.
     doubt: tuple[str, ...] = ()
+
+    def words(self, port: str, written: int) -> str:
+        """What the account of the run on *port*, *written* lines of it written, says of the
+        gate in doubt it went past: nothing when it went past none. A board at its gate counts
+        each line it reads as a wrong password (GateInput_serial.cpp:355-364)."""
+        if not self.doubt:
+            return ""
+        counted = (f"each of those {written} lines counted as one wrong password."
+                   if written > 1 else "that line counted as one wrong password.")
+        return STOPPED_IN_DOUBT.format(port=port, names=" and ".join(self.doubt),
+                                       counted=counted)
 
 
 class PortState(Enum):

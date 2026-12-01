@@ -375,8 +375,9 @@ class BroadcastEngine:
         skipped, but STOP ALL waits up to :data:`WAIT_SECONDS` for it, so that it stops what
         that run started and no line of the run comes after it, and says that it did not go if
         the port stays held. A board sent its STOP ALL carries its firmware's own words of what
-        that does (``STOP_ALL_SENT`` of its protocol module), if it has any. The results are in
-        the order of the plan."""
+        that does (``STOP_ALL_SENT`` of its protocol module), if it has any, and before them
+        what the run says of a gate in doubt it went to (``device_manager.Stop``). The results
+        are in the order of the plan."""
         from src.core.action_resolver import send_held
         from src.core.command_secrets import lines_without_secrets
         from src.protocols import get_protocol_module
@@ -406,9 +407,10 @@ class BroadcastEngine:
                         f"{cc.port} is not the connection this was planned on. Nothing was sent.")
                 else:
                     sending = True
+                    stopping = Stop()
                     outcome, written, detail = send_held(self._dm, cc.port, cc.binding, cc.lines,
                                                          origin, wait=wait,
-                                                         stopping=Stop() if stop else None)
+                                                         stopping=stopping if stop else None)
                     status = _STATUS[outcome]
                     if outcome == "sent" and stop:
                         # What the firmware can tell of its own stop, or nothing. A sent run
@@ -422,6 +424,7 @@ class BroadcastEngine:
                             f"whole {wait:g} seconds. Send it again.")
                     elif outcome == "busy":
                         detail = "running another action"
+                    detail = " ".join(filter(None, (stopping.words(cc.port, written), detail)))
             except Exception as failure:  # noqa: BLE001 - every board gives its own account
                 reason = str(failure).rstrip(".")
                 if sending:

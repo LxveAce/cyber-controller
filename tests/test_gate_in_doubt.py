@@ -202,3 +202,46 @@ def test_a_stop_through_the_manager_passes_only_a_gate_in_doubt(ws):
 
     assert stopping.doubt == (PORTAL,)
     assert sure.wire == []
+
+
+# -- the account of a stop that went to a gate in doubt says so --------------------------------
+
+def went_in_doubt(port: str, names: str, counted: str) -> str:
+    return (f"{port} printed the Dead Man's Switch prompt while it was running {names}, which "
+            "prints what other devices send. It may not be at its gate, so the stop went to "
+            f"it. If it is at its gate, {counted}")
+
+
+def test_the_account_of_stop_all_to_a_gate_in_doubt_says_what_each_line_may_have_cost(ws):
+    portal_then_prompt(ws, silent=True)
+    ws.start()
+
+    result = stop_all(ws)["results"][0]
+
+    assert (result["status"], result["written"]) == ("sent", 3)
+    assert result["detail"] == went_in_doubt(
+        "COM7", PORTAL, "each of those 3 lines counted as one wrong password.")
+
+
+def test_the_account_of_a_one_line_stop_says_that_line_may_have_cost_one_password(ws):
+    ws.dm._prints_from_air = lambda port: ("its scan", "its sniffer")
+    board = ws.board("COM8", "marauder")
+    ws.start()
+    board.emit(PROMPT)
+
+    result = stop_all(ws)["results"][0]
+
+    assert board.wire == ["stopscan\n"]
+    assert result["detail"] == went_in_doubt(
+        "COM8", "its scan and its sniffer", "that line counted as one wrong password.")
+
+
+def test_a_stop_that_met_no_gate_says_nothing_of_one(ws):
+    board = ws.lxveos()
+    board.emit(PORTAL_UP)
+    ws.start()
+
+    result = stop_all(ws)["results"][0]
+
+    assert board.wire[-3:] == STOP_LINES
+    assert (result["status"], result["detail"]) == ("sent", "")
