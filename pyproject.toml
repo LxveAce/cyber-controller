@@ -92,6 +92,9 @@ select = ["E", "F", "W", "I"]
 pythonpath = [".", "tests"]
 testpaths = ["tests"]
 addopts = "-q"
+# A test that rests on something the system does in its own time, which it gives no way to wait
+# for. Run it by itself, after the others: `-m "not alone"`, then `-m alone`.
+markers = ["alone(reason): run by itself, after the others; the reason says why"]
 
 [tool.setuptools]
 include-package-data = true
