@@ -543,13 +543,17 @@ def _checksum_for(assets: List[Dict], name: str, on_line: Line) -> Optional[str]
 
     A ``.sha256`` file the release lists decides, also over a pin: where it has no address,
     cannot be fetched, is not text or does not begin with 64 hex digits, this raises ValueError
-    with the words that say so."""
+    with the words that say so. A pin that is asked and is not 64 hex digits raises it too."""
     sidecar = next((a for a in assets if a.get("name") == name + ".sha256"), None)
     if not sidecar:
         pinned = os.environ.get("CC_RAYHUNTER_SHA256", "").strip().lower()
-        if pinned:
-            on_line("[rayhunter] no .sha256 sidecar — using the CC_RAYHUNTER_SHA256 pinned digest")
-        return pinned or None
+        if not pinned:
+            return None
+        if not _DIGEST.fullmatch(pinned):
+            raise ValueError("CC_RAYHUNTER_SHA256 is not a SHA-256 digest (64 hex digits), so "
+                             "nothing was downloaded.")
+        on_line("[rayhunter] no .sha256 sidecar — using the CC_RAYHUNTER_SHA256 pinned digest")
+        return pinned
     file = f"the release's {name}.sha256"
     url = sidecar.get("browser_download_url")
     if not url:

@@ -466,6 +466,50 @@ def test_an_archive_at_an_address_no_download_may_use_is_refused_before_any_requ
     nothing_was_installed(orbic)
 
 
+# -- the pin -------------------------------------------------------------------------------------
+
+NO_PIN = ("CC_RAYHUNTER_SHA256 is not a SHA-256 digest (64 hex digits), so nothing was "
+          "downloaded.")
+#: Pins that are no SHA-256 digest, as the person may have set them.
+NOT_A_DIGEST = {
+    "a short one": "deadbeef", "63 digits": "0" * 63, "65 digits": "0" * 65,
+    "letters that are not hex": "g" * 64, "a sha256: prefix": "sha256:" + "0" * 64,
+    "a word after it": "0" * 64 + " x", "a digest and its file's name": "0" * 64 + "  x.zip",
+}
+
+
+@pytest.mark.parametrize("pin", sorted(NOT_A_DIGEST))
+def test_a_pin_that_is_no_digest_is_refused_before_anything_is_downloaded(
+        monkeypatch, tmp_path, pin):
+    monkeypatch.setenv("CC_RAYHUNTER_SHA256", NOT_A_DIGEST[pin])
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(an_archive(), sha256_file=b""))
+
+    assert orbic.install() == 1
+    assert orbic.said[-1] == f"[error] could not get the rayhunter installer: {NO_PIN}"
+    assert adb_backend.install_rayhunter(orbic.said.append) == 1
+    assert orbic.said[-2:] == [f"[error] sha256 verification could not complete: {NO_PIN}",
+                               "[error] refusing to install unverified firmware"]
+
+    assert orbic.github.asked == [API, API]
+    nothing_was_installed(orbic)
+
+
+def test_a_pin_in_capitals_and_blanks_is_a_digest(monkeypatch, tmp_path):
+    body = an_archive()
+    monkeypatch.setenv("CC_RAYHUNTER_SHA256", f"  {hashlib.sha256(body).hexdigest().upper()} ")
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(body, sha256_file=b""))
+
+    assert orbic.install() == 0 and len(orbic.ran) == 1
+
+
+def test_where_a_sha256_file_is_listed_a_pin_of_another_form_is_not_asked(monkeypatch, tmp_path):
+    monkeypatch.setenv("CC_RAYHUNTER_SHA256", "deadbeef")
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(an_archive()))
+
+    assert orbic.install() == 0 and len(orbic.ran) == 1
+    assert not any("CC_RAYHUNTER_SHA256" in line for line in orbic.said)
+
+
 def test_the_older_install_says_why_github_gave_no_release(monkeypatch, tmp_path):
     orbic = Orbic(monkeypatch, tmp_path, {API: urllib.error.HTTPError(API, 503, "", None, None)})
 
