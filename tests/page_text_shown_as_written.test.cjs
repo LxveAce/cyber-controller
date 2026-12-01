@@ -105,3 +105,26 @@ test('the captures table shows a capture named as a tag as its text', async () =
   assert(!html.includes('<b>'), html);
   assert(html.includes('<td>&#39;&quot;&gt;&lt;b&gt;x</td>'), html);
 });
+
+async function uploadToWigle(reply) {
+  const handlers = {};
+  const { context, els } = page({
+    wireBtn(id, handler) { handlers[id] = handler; },
+    postJSON() { return Promise.resolve(reply); },
+    notifyDesktop() {},
+    nativePick() {},
+    revealNativeControls() {},
+  });
+  vm.runInContext(fn('esc') + '\n' + fn('initWardrive') + '\ninitWardrive();', context);
+  els['wd-upload-path'].value = 'C:/scans/survey.csv';
+  handlers['wd-upload-go']();
+  await new Promise(resolve => setImmediate(resolve));
+  return els['wd-msg'].textContent;
+}
+
+test("WiGLE's reply is shown as the server wrote it", async () => {
+  assert.equal(await uploadToWigle({ message: 'a & b <c>' }), '✓ a & b <c>');
+  assert.equal(await uploadToWigle({ message: 'Done & queued', transid: '20261130-<1>&2' }),
+    '✓ Done & queued (transid 20261130-<1>&2)');
+  assert.equal(await uploadToWigle({}), '✓ uploaded');
+});
