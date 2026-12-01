@@ -836,7 +836,53 @@ def test_a_yes_counts_only_for_the_words_the_app_asked_with_last(bench):
     assert (told.outcome, told.reason) == (
         "needs_confirm", safety.lab_only_warning_text(" ; ".join(DEAUTH), "lab-only"))
     assert went.outcome == "sent" and board.wire == list(DEAUTH)
-    assert not bench.asked.answered((found.key, "COM3", "Deauth AP"), told.reason)
+    assert not bench.asked.take((found.key, "COM3", "Deauth AP"), told.reason)
+
+
+def say_yes(bench, target: Target, lines=DEAUTH, name: str = "Deauth AP"):
+    """A run of *name* on *target* with the person's yes, and no question asked before it."""
+    return run_target_action(bench.dm, target, "COM3", name, lines=lines, origin=Origin.PERSON,
+                             confirmed=True, settings=DEFAULTS, asked=bench.asked)
+
+
+def test_one_yes_runs_the_action_once_when_two_runs_come_with_it_at_once(bench):
+    board = bench.plug()
+    found = bench.found()
+    second = while_running(bench, "select -a 3", lambda: say_yes(bench, found))
+
+    first = bench.run(target=found)
+
+    assert (first.outcome, first.written) == ("sent", 2)
+    assert [(run.outcome, run.written) for run in second] == [("needs_confirm", 0)]
+    assert board.wire == list(DEAUTH)
+
+
+def test_a_yes_whose_run_found_the_port_held_still_stands(bench):
+    board = bench.plug()
+    neighbour = bench.found(index=5, mac=NEIGHBOUR)
+    lines = ("select -a 5", "attack -t deauth")
+    bench.ask(neighbour)
+    held = while_running(bench, "select -a 3", lambda: say_yes(bench, neighbour, lines))
+    bench.run()
+
+    went = say_yes(bench, neighbour, lines)
+
+    assert [run.outcome for run in held] == ["busy"]
+    assert went.outcome == "sent" and board.wire == [*DEAUTH, *lines]
+
+
+def test_a_yes_whose_run_found_no_link_still_stands(bench):
+    board = bench.plug()
+    found = bench.found()
+    bench.ask(found)
+    board.disconnect()
+    refused = say_yes(bench, found)
+    board.connect()
+
+    went = say_yes(bench, found)
+
+    assert refused.outcome == "refused"
+    assert went.outcome == "sent" and board.wire == list(DEAUTH)
 
 
 def test_the_app_keeps_the_words_of_its_newest_questions():
@@ -848,7 +894,7 @@ def test_the_app_keeps_the_words_of_its_newest_questions():
 
     asked.ask(keys[-1], "words")
 
-    assert [asked.answered(key, "words") for key in (keys[0], keys[1], keys[2], keys[-1])] == [
+    assert [asked.take(key, "words") for key in (keys[0], keys[1], keys[2], keys[-1])] == [
         True, False, True, True]
 
 

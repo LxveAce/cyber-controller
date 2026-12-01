@@ -330,8 +330,7 @@ class AskedWords:
     """The words the app last asked a person with before each action it asked about, by the
     target's key, the port and the action's name. A yes counts only for the words asked last,
     so it never runs an action whose question changed since: another name at the number, or a
-    doubt that came. The newest :data:`MOST_ASKED` are kept, and a question goes once its
-    action has run."""
+    doubt that came. The newest :data:`MOST_ASKED` are kept, and a yes is taken once."""
 
     def __init__(self) -> None:
         self._words: OrderedDict[tuple[str, str, str], str] = OrderedDict()
@@ -344,14 +343,14 @@ class AskedWords:
             if len(self._words) > MOST_ASKED:
                 self._words.popitem(last=False)
 
-    def answered(self, key: tuple[str, str, str], words: str) -> bool:
-        """Whether *words* are the ones the app asked with last for *key*."""
+    def take(self, key: tuple[str, str, str], words: str) -> bool:
+        """Whether *words* are the ones the app asked with last for *key*. When they are, the
+        question goes in the same step, so that one yes never runs two requests."""
         with self._lock:
-            return self._words.get(key) == words
-
-    def ran(self, key: tuple[str, str, str]) -> None:
-        with self._lock:
-            self._words.pop(key, None)
+            if self._words.get(key) != words:
+                return False
+            del self._words[key]
+            return True
 
 
 def _echo_routed(device_port: str, cmd: str) -> None:
@@ -537,6 +536,8 @@ def run_target_action(
     row (:attr:`OfferedAction.doubt`) whatever they say, the port has a live connection, and no
     other run holds it. A yes counts only for the words the app asked with last for this
     action on this target (*asked*): with none, or other words, it asks with the words of now.
+    A yes is taken as it is checked, so a second request with it is asked again, and it is
+    given back when the run wrote nothing (``busy`` or ``refused``).
     Then each line goes through
     :meth:`DeviceManager.send_text` as *origin*, bound to that connection, and the first refusal
     or failed write ends the run. A board the app has not identified is given time to answer
@@ -567,16 +568,21 @@ def run_target_action(
     if busy is not None and busy(port):
         return not_run("busy", f"{port} is busy with a flash. Nothing was sent.")
     question = (target.key, port, name)
+    words = ""
     if offered.doubt or safety.confirmation_required(offered.danger, settings):
         words = ask_words(offered)
-        if confirmed is not True or not asked.answered(question, words):
+        if confirmed is not True or not asked.take(question, words):
             asked.ask(question, words)
             return not_run("needs_confirm", words)
     binding = dm.bind(port)
     if binding is None:
-        return not_run("refused", f"{port} has no live connection. Nothing was sent.")
-    outcome, written, reason = send_held(dm, port, binding, offered.lines, origin)
-    asked.ran(question)
+        outcome, written = "refused", 0
+        reason = f"{port} has no live connection. Nothing was sent."
+    else:
+        outcome, written, reason = send_held(dm, port, binding, offered.lines, origin)
+    if words and outcome in ("busy", "refused"):
+        # Nothing was written: the person's yes still stands for the run that will be.
+        asked.ask(question, words)
     if bus is not None and (written or outcome == "unknown"):
         bus.publish("action.executed", {
             "action": name,
