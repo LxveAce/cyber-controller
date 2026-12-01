@@ -14,8 +14,6 @@ from src.core.handshake import detect_firmware, firmware_proof
 from src.models.device import Device
 from src.protocols.flipper import FlipperProtocol
 
-WELCOME = "Welcome to Flipper Zero Command Line Interface!"
-
 #: Lines a nearby network or phone can have written onto a board's console, and lines a Flipper's
 #: own words are made of.
 NAMED_LINES = [
@@ -33,8 +31,6 @@ NAMED_LINES = [
     "Flipper Zero",
     "flipper zero",
     "Flipper Zero fw 1.0.0",
-    WELCOME,
-    "\x1b[1;37m" + WELCOME,
 ]
 
 
