@@ -640,8 +640,10 @@ def test_the_reading_finds_each_kind_by_its_place():
         "        self.seen.popitem(False)\n"
         "    def _evict_oldest(self):\n"
         "        pass\n"
-        "    def prune(self):\n"
+        "    def Prune(self):\n"
         "        pass\n"
+        "async def evict_all():\n"
+        "    pass\n"
         "def logs(path):\n"
         "    RotatingFileHandler(path)\n"
         "    logging.handlers.TimedRotatingFileHandler(path)\n"
@@ -664,7 +666,8 @@ def test_the_reading_finds_each_kind_by_its_place():
         "Store.gather.one": Counter({"pop(0)": 1}),
         "Store.gather": Counter({"popitem(last=False)": 2}),
         "Store._evict_oldest": Counter({"evict": 1}),
-        "Store.prune": Counter({"prune": 1}),
+        "Store.Prune": Counter({"prune": 1}),
+        "evict_all": Counter({"evict": 1}),
         "logs": Counter({"RotatingFileHandler": 1, "TimedRotatingFileHandler": 1, "maxlen": 2,
                          "a slice kept": 7, "del a slice": 1}),
     }
@@ -711,6 +714,7 @@ def test_the_trees_that_are_not_read(tmp_path):
         (tmp_path / "src" / "ui" / folder).mkdir(parents=True)
         (tmp_path / "src" / "ui" / folder / "tab.py").write_text("import os\nos.remove('a')\n")
     (tmp_path / "src" / "ui" / "qtlike.py").write_text("import os\nos.remove('a')\n")
+    (tmp_path / "src" / "ui" / "web" / "keeps.py").write_text("import os\nos.replace('a', 'b')\n")
 
     assert removals_under(tmp_path) == {
         "src/ui/web/tab.py": {"<module>": Counter({"os.remove": 1})},
@@ -724,6 +728,7 @@ def test_a_live_list_with_no_count_is_known():
 
     assert gives_the_count(counted + given, "_dropped")
     assert gives_the_count("held.dropped += 1\nd = {'dropped': held.dropped}\n", "dropped")
+    assert gives_the_count("dropped = 0\ndropped += 1\nd = {'dropped': dropped}\n", "dropped")
     assert not gives_the_count(counted, "_dropped"), "counted and not given"
     assert not gives_the_count(given, "_dropped"), "given and never counted"
     assert not gives_the_count(counted + given, "_gone"), "another count"
@@ -753,8 +758,13 @@ def _new_function(body: str):
     return lambda source: source + f"\n\ndef a_new_place(path, rows):\n{body}\n"
 
 
+#: What the test asks of a removal nobody has listed, in its own words.
+ASKED = ("Is this a person's data? If it is, the app may not remove it on its own. Add it to "
+         "REMOVALS with its reason.")
+
+
 def _asked(place: str, kinds: dict) -> str:
-    return (f'{FILE}, in {place}: {kinds}. {QUESTION} Under "{FILE}" add\n'
+    return (f'{FILE}, in {place}: {kinds}. {ASKED} Under "{FILE}" add\n'
             f'    "{place}": Removal(<A_PERSONS_ACT, NEVER_FINISHED, WORKING_STATE, NOT_DATA, '
             f'A_LIVE_LIST>, {kinds}, "<why, in one sentence>"),')
 
@@ -775,7 +785,7 @@ def test_a_second_removal_in_a_function_the_list_holds_with_one_fails(tmp_path):
 
     assert wrong == [
         f"{FILE}, in {PLACE}: the source has {{'os.remove': 2}} where REMOVALS says "
-        f"{{'os.remove': 1}}. {QUESTION} Write the counts the source has, and a reason that "
+        f"{{'os.remove': 1}}. {ASKED} Write the counts the source has, and a reason that "
         "holds for each."]
 
 
