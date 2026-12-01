@@ -701,6 +701,57 @@ def test_a_sha256_file_longer_than_the_most_is_refused_and_the_archive_not_asked
     nothing_was_installed(orbic)
 
 
+class Dropped(AsItArrives):
+    """An answer whose connection drops after its first piece."""
+
+    def read(self, most: int = -1) -> bytes:
+        if self.given:
+            raise ConnectionResetError(10054, "An existing connection was forcibly closed")
+        return super().read(most)
+
+
+def overrunning(body: bytes) -> AsItArrives:
+    """An answer that gives more than the length it declares."""
+    served = AsItArrives(body)
+    served.headers.replace_header("Content-Length", str(len(body) - 10))
+    return served
+
+
+#: A .sha256 file that does not come whole, how, and what the Orbic card is told of it.
+NOT_WHOLE = {
+    "it ended early": (
+        lambda body: AsItArrives(body, declares=len(body) + 50),
+        f"Nothing was written. The download of the release's {SHA256_FILE} ended early. Try "
+        "again."),
+    "it ran past its length": (
+        overrunning,
+        f"Nothing was written. The download of the release's {SHA256_FILE} is not the file the "
+        "release lists. It is longer than the release says. Try again."),
+    "its connection dropped": (
+        lambda body: Dropped(body, piece=50),
+        f"the release's {SHA256_FILE} could not be fetched: [Errno 10054] An existing "
+        "connection was forcibly closed"),
+}
+
+
+@pytest.mark.parametrize("how", sorted(NOT_WHOLE))
+def test_a_sha256_file_that_does_not_come_whole_is_said_as_it_happened(
+        monkeypatch, tmp_path, how):
+    serve, words = NOT_WHOLE[how]
+    files = a_release_of(an_archive())
+    files[address_of(SHA256_FILE)] = serve(sha256_file_of(an_archive()))
+    orbic = Orbic(monkeypatch, tmp_path, files)
+
+    assert orbic.install() == 1
+    assert orbic.said[-1] == f"[error] could not get the rayhunter installer: {words}"
+    orbic.github.files[address_of(SHA256_FILE)] = serve(sha256_file_of(an_archive()))
+    assert adb_backend.install_rayhunter(orbic.said.append) == 1
+    assert orbic.said[-2] == f"[error] sha256 verification could not complete: {words}"
+
+    assert address_of(ARCHIVE) not in orbic.github.asked
+    nothing_was_installed(orbic)
+
+
 @pytest.mark.parametrize("declares", [ITS_OWN, None], ids=["its length", "no length"])
 def test_a_sha256_file_of_the_most_gives_its_digest(monkeypatch, tmp_path, declares):
     files = a_release_of(an_archive())
