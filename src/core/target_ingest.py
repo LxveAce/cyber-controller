@@ -18,6 +18,7 @@ from src.core.ble_fact_projection import (
     project_report,
 )
 from src.core.crack_pipeline import bssid_from_hashline, essid_from_hashline, is_wpa_hashline
+from src.core.cross_comm import ROW_FACTS
 from src.core.wifi_analyzer import client_assoc_bssid
 from src.models.capture import CaptureRecord
 from src.models.target import Target, TargetType
@@ -526,6 +527,10 @@ class TargetIngestor:
                 # normalization. Never assign a vendor to an addressless target.
                 target.vendor = oui.lookup_vendor(target.mac)
             self._pool.add(target)  # publishes 'target.added' -> AutoRouter
+        # A scan found doubtful marks the rows it listed before, as well as the one just added.
+        data = getattr(ev, "data", {}) or {}
+        if data.get("doubt") and data.get("run") is not None:
+            self._pool.mark_doubt(port, data["run"], data["doubt"])
         # A saved file can belong in the capture log even without a target.
         if self._captures is not None:
             cap = self._event_to_capture(ev, port)
@@ -590,6 +595,7 @@ class TargetIngestor:
                 # Scan indices belong to the reporting board. Never infer an index when the
                 # parser supplies none.
                 t.extra["index"] = idx
+                t.extra.update((fact, d[fact]) for fact in ROW_FACTS if fact in d)
             if et == "rogue_ap":
                 t.extra["rogue"] = True  # HaleHound Guardian flagged this as a rogue/evil-twin
             return t
