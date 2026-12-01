@@ -182,12 +182,14 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
              body: Callable[[], dict], audit_command: Callable[..., None],
              limited: Callable[[], bool], known_ports: Callable[[list[str]], set[str]],
              load_settings: Callable[[], dict], confirmed: Callable[[dict], bool],
-             confirm_body: Callable[[str, str, str], dict]) -> None:
-    """Add the routes to *app*. Everything they need of the app is handed in. *hub* gives the
-    device layer, or ``None``. *audit_command* records what went to a board, without a password
-    in it. *limited* says whether a request is over the limit that typed commands share, and
-    *known_ports* which of the ports named the app knows. *confirmed* reads the consent of a
-    request and *confirm_body* says what is asked, as every web send does."""
+             confirm_body: Callable[[str, str, str], dict],
+             gate_body: Callable[[str], dict | None]) -> None:
+    """*hub* gives the device layer, or ``None``. *audit_command* records what went to a board,
+    without a password in it. *limited* says whether a request is over the limit that typed
+    commands share, and *known_ports* which of the ports named the app knows. *confirmed*
+    reads the consent of a request and *confirm_body* says what is asked, as every web send
+    does. *gate_body* is what a board at its Dead Man's Switch prompt has said, as every
+    refusal at a gate gives it."""
     stopping: set[str] = set()
     stopping_lock = threading.Lock()
     #: What each board held back at a gate in doubt was told last, for a person's yes to it.
@@ -242,7 +244,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             return jsonify({
                 "error": f"{', '.join(gated)} is waiting at its Dead Man's Switch prompt. "
                          "Nothing was sent to any board. Unlock it or leave it out.",
-                "gated": True, "ports": gated}), 409
+                "gated": True, "ports": gated, "gates": list(map(gate_body, gated))}), 409
         if not stop and plan.signature != data["signature"]:
             return jsonify({"error": CHANGED}), 409
         if not plan.concrete:
