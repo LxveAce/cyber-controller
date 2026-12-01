@@ -45,6 +45,9 @@ class Device:
     firmware: str = ""
     #: A manual firmware choice must survive automatic detection after a probe.
     firmware_forced: bool = False
+    #: For an LxveNode, the registered name of the firmware a person said the board it relays
+    #: runs, or "" when none was chosen. Never taken from the node's own lines.
+    relayed_firmware: str = ""
     protocol: Protocol = Protocol.UNKNOWN
     connected: bool = False
     serial_number: str = ""
@@ -338,6 +341,7 @@ class Device:
             "firmware": self.firmware,
             # Without this flag, the next probe could override a manual choice.
             "firmware_forced": self.firmware_forced,
+            "relayed_firmware": self.relayed_firmware,
             "protocol": self.protocol.value,
             "connected": self.connected,
             "serial_number": self.serial_number,
