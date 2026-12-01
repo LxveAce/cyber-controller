@@ -23,8 +23,8 @@ _RE_CLI_RESULT = re.compile(r"\[CLI\] Result: (TRUE|FALSE)")
 # What `help` and `info` begin with: "Bruce v<version>" (util_commands.cpp).
 _BANNER = "Bruce v"
 
-# Lines the app wrote that the board has not yet echoed. The board echoes at once, so a note
-# that is older than this many newer ones is not going to be matched.
+# The board finishes one command before echoing the next. Bound the pending queue even if an
+# echo never arrives. A late echo of a discarded entry has no mark.
 _NOTES_KEPT = 8
 
 
