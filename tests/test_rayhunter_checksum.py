@@ -1,9 +1,6 @@
-"""The SHA-256 RayHunter's archive has to have before its installer runs, and the older install
-that refuses without one.
-
-The release is RayHunter v0.13.0's listing as GitHub gave it: a zip and a ``.sha256`` file for each
-of six platforms. Nothing is fetched: the listing, the download and the installer are stood in for,
-and a stand-in that may not be reached fails the test. No device, no network.
+"""Both RayHunter install paths require a SHA-256 digest before running the installer. The fixture
+follows the v0.13.0 release listing with a zip and checksum per platform. Stubbed downloads and
+installer calls keep the tests offline and off hardware.
 """
 from __future__ import annotations
 
@@ -50,31 +47,55 @@ def fails(what: str):
     return lambda *_a, **_k: pytest.fail(f"{what} was called")
 
 
+def served(body, address: str) -> Answer:
+    if body is None:
+        pytest.fail(f"{address} was asked for")
+    if isinstance(body, Exception):
+        raise body
+    return Answer(body)
+
+
+class SHA256File:
+    """Serve the checksum through the same opener the backend uses."""
+
+    def __init__(self, body=None):
+        self.body = body
+        self.asked: list[str] = []
+
+    def open(self, request, timeout=None):
+        self.asked.append(request.full_url)
+        return served(self.body, request.full_url)
+
+
+def serving(monkeypatch, body=None) -> SHA256File:
+    opener = SHA256File(body)
+    monkeypatch.setattr(adb_backend, "_OPENER", opener)
+    return opener
+
+
 @pytest.fixture(autouse=True)
 def no_pin(monkeypatch):
     monkeypatch.delenv("CC_RAYHUNTER_SHA256", raising=False)
 
 
 def test_the_release_s_sha256_file_gives_the_digest(monkeypatch):
-    asked: list[str] = []
-    monkeypatch.setattr(adb_backend, "_http_get",
-                        lambda url: asked.append(url) or sidecar_of(LISTED.upper()))
+    opener = serving(monkeypatch, sidecar_of(LISTED.upper()))
     said: list[str] = []
 
     assert adb_backend._checksum_for(listing(), ARCHIVE, said.append) == LISTED
-    assert asked == [url_of(ARCHIVE + ".sha256")] and said == []
+    assert opener.asked == [url_of(ARCHIVE + ".sha256")] and said == []
 
 
 def test_the_release_s_sha256_file_is_held_over_the_pin(monkeypatch):
     monkeypatch.setenv("CC_RAYHUNTER_SHA256", "0" * 64)
-    monkeypatch.setattr(adb_backend, "_http_get", lambda url: sidecar_of(LISTED))
+    serving(monkeypatch, sidecar_of(LISTED))
 
     assert adb_backend._checksum_for(listing(), ARCHIVE, lambda _line: None) == LISTED
 
 
 def test_with_no_sha256_file_the_pin_gives_the_digest_and_says_so(monkeypatch):
     monkeypatch.setenv("CC_RAYHUNTER_SHA256", f"  {LISTED.upper()}  ")
-    monkeypatch.setattr(adb_backend, "_http_get", fails("_http_get"))
+    serving(monkeypatch)
     said: list[str] = []
 
     assert adb_backend._checksum_for(listing(sidecars=False), ARCHIVE, said.append) == LISTED
@@ -85,7 +106,7 @@ def test_with_no_sha256_file_the_pin_gives_the_digest_and_says_so(monkeypatch):
 def test_with_no_sha256_file_and_no_pin_there_is_no_digest(monkeypatch, pin):
     if pin is not None:
         monkeypatch.setenv("CC_RAYHUNTER_SHA256", pin)
-    monkeypatch.setattr(adb_backend, "_http_get", fails("_http_get"))
+    serving(monkeypatch)
     said: list[str] = []
 
     assert adb_backend._checksum_for(listing(sidecars=False), ARCHIVE, said.append) is None
@@ -93,7 +114,7 @@ def test_with_no_sha256_file_and_no_pin_there_is_no_digest(monkeypatch, pin):
 
 
 def test_the_sha256_file_of_another_archive_is_not_this_one_s(monkeypatch):
-    monkeypatch.setattr(adb_backend, "_http_get", fails("_http_get"))
+    serving(monkeypatch)
     others = [asset for asset in listing() if asset["name"] != ARCHIVE + ".sha256"]
 
     assert adb_backend._checksum_for(others, ARCHIVE, lambda _line: None) is None
@@ -110,7 +131,7 @@ AS_SERVED = (b"70bf4b8543fb72f56cc3a2097a5c80b6fbb16a9a93da6929a60e450249bcc526 
     ids=["as served", "in capitals", "binary mode", "the digest alone", "crlf",
          "blanks first"])
 def test_a_sha256_file_of_each_form_sha256sum_writes_gives_its_digest(monkeypatch, body):
-    monkeypatch.setattr(adb_backend, "_http_get", lambda url: body)
+    serving(monkeypatch, body)
 
     assert adb_backend._checksum_for(listing(), ARCHIVE, lambda _line: None) == LISTED
 
@@ -119,17 +140,13 @@ SHA256_FILE = f"the release's {ARCHIVE}.sha256"
 NO_DIGEST = f"{SHA256_FILE} holds no SHA-256 digest"
 
 
-def reset(url):
-    raise OSError("the connection was reset")
-
-
 def without_an_address(assets: list[dict]) -> list[dict]:
     del next(a for a in assets if a["name"] == ARCHIVE + ".sha256")["browser_download_url"]
     return assets
 
 
 #: Each way a listed ``.sha256`` file can fail to give a digest: what the release lists, what a
-#: fetch of the file gives, and the words of the refusal.
+#: fetch of the file gives (``served``), and the words of the refusal.
 UNUSABLE = {
     "empty": (listing, b"", NO_DIGEST),
     "blank": (listing, b" \r\n\t", NO_DIGEST),
@@ -143,19 +160,13 @@ UNUSABLE = {
     "the BSD form": (listing, f"SHA256 ({ARCHIVE}) = {LISTED}\n".encode(), NO_DIGEST),
     "a page": (listing, b"<!DOCTYPE html><html>" + LISTED.encode(), NO_DIGEST),
     "a byte order mark": (listing, "﻿".encode() + AS_SERVED, NO_DIGEST),
-    "no address": (lambda: without_an_address(listing()), fails("_http_get"),
-                   f"{SHA256_FILE} has no address"),
+    "no address": (lambda: without_an_address(listing()), None, f"{SHA256_FILE} has no address"),
     "an address that is empty": (
         lambda: [dict(a, browser_download_url="") if a["name"] == ARCHIVE + ".sha256" else a
-                 for a in listing()], fails("_http_get"), f"{SHA256_FILE} has no address"),
-    "a fetch that fails": (listing, reset,
+                 for a in listing()], None, f"{SHA256_FILE} has no address"),
+    "a fetch that fails": (listing, OSError("the connection was reset"),
                            f"{SHA256_FILE} could not be fetched: the connection was reset"),
 }
-
-
-def fetch_giving(body):
-    """A stand-in for ``_http_get`` that gives *body*, or is *body* where that is a function."""
-    return body if callable(body) else (lambda url: body)
 
 
 @pytest.mark.parametrize("form", sorted(UNUSABLE))
@@ -163,7 +174,7 @@ def test_a_listed_sha256_file_that_gives_no_digest_is_refused_in_words_and_never
         monkeypatch, form):
     assets, body, words = UNUSABLE[form]
     monkeypatch.setenv("CC_RAYHUNTER_SHA256", LISTED)
-    monkeypatch.setattr(adb_backend, "_http_get", fetch_giving(body))
+    serving(monkeypatch, body)
     said: list[str] = []
 
     with pytest.raises(ValueError) as refused:
@@ -180,10 +191,9 @@ def an_archive() -> bytes:
 
 
 class OlderInstall:
-    """``install_rayhunter`` on a Windows computer, with the release, the download and the
-    installer stood in for. What may not be reached is told by ``forbid``. The archive is
-    served by a stand-in for the backend's opener, and is kept in the store of downloads of
-    the suite's throwaway home."""
+    """Simulate the Windows install with a local release and installer stub. Cache the archive in
+    the isolated home.
+    """
 
     def __init__(self, monkeypatch, tmp_path, assets, sidecar=b""):
         self.archive = an_archive()
@@ -201,7 +211,6 @@ class OlderInstall:
         monkeypatch.setattr(adb_backend, "_github_latest", lambda repo: (TAG, assets))
         monkeypatch.setattr(adb_backend, "cache_dir", self.cache_dir)
         monkeypatch.setattr(adb_backend, "_OPENER", self)
-        monkeypatch.setattr(adb_backend, "_http_get", self.fetch)
         monkeypatch.setattr(adb_backend, "_run_adb", self.run)
         real_extract = adb_backend._extract_zip
 
@@ -216,22 +225,26 @@ class OlderInstall:
         return str(self.cache)
 
     def open(self, request, timeout=None):
-        """The backend's opener: it serves the archive and nothing else."""
-        assert request.full_url == url_of(ARCHIVE), request.full_url
-        self.downloaded.append(request.full_url)
-        return Answer(self.archive)
-
-    def fetch(self, url):
-        self.fetched.append(url)
-        return self.sidecar
+        address = request.full_url
+        if address == url_of(ARCHIVE):
+            self.downloaded.append(address)
+            return Answer(self.archive)
+        assert address == url_of(ARCHIVE + ".sha256"), address
+        self.fetched.append(address)
+        return served(self.sidecar, address)
 
     def run(self, argv, on_line, timeout=120):
         self.started.append(list(argv))
         return 0, ""
 
     def forbid(self, *names):
+        """Fail the test where any of *names* is reached: a function of the backend, or "the
+        .sha256 file", which then may not be asked for."""
         for name in names:
-            self.monkeypatch.setattr(adb_backend, name, fails(name))
+            if name == "the .sha256 file":
+                self.sidecar = None
+            else:
+                self.monkeypatch.setattr(adb_backend, name, fails(name))
 
     def install(self) -> int:
         return adb_backend.install_rayhunter(self.said.append)
@@ -250,7 +263,7 @@ NOT_THE_FILE = (f"[error] download failed: Nothing was written. The download of 
 def test_with_no_sha256_file_and_no_pin_the_older_install_refuses_before_any_download(
         monkeypatch, tmp_path):
     older = OlderInstall(monkeypatch, tmp_path, listing(sidecars=False))
-    older.forbid("cache_dir", "_kept_archive", "_http_get", "_extract_zip", "_run_adb")
+    older.forbid("cache_dir", "_kept_archive", "the .sha256 file", "_extract_zip", "_run_adb")
 
     assert older.install() == 1
     assert older.said[-1] == NO_CHECKSUM
@@ -260,7 +273,7 @@ def test_with_no_sha256_file_and_no_pin_the_older_install_refuses_before_any_dow
 def test_with_no_sha256_file_a_pin_that_matches_lets_the_installer_run(monkeypatch, tmp_path):
     older = OlderInstall(monkeypatch, tmp_path, listing(sidecars=False))
     monkeypatch.setenv("CC_RAYHUNTER_SHA256", older.digest)
-    older.forbid("_http_get")
+    older.forbid("the .sha256 file")
 
     assert older.install() == 0
     assert older.ran_the_installer() and older.started[0][1:] == ["orbic"]
@@ -271,7 +284,7 @@ def test_with_no_sha256_file_a_pin_that_matches_lets_the_installer_run(monkeypat
 def test_with_no_sha256_file_a_pin_that_does_not_match_refuses(monkeypatch, tmp_path):
     older = OlderInstall(monkeypatch, tmp_path, listing(sidecars=False))
     monkeypatch.setenv("CC_RAYHUNTER_SHA256", "0" * 64)
-    older.forbid("_http_get", "_extract_zip", "_run_adb")
+    older.forbid("the .sha256 file", "_extract_zip", "_run_adb")
 
     assert older.install() == 1
     assert older.said[-1] == NOT_THE_FILE
@@ -316,7 +329,7 @@ def test_a_listed_sha256_file_that_gives_no_digest_refuses_before_the_download(
     older = OlderInstall(monkeypatch, tmp_path, assets())
     if pin != "unset":
         monkeypatch.setenv("CC_RAYHUNTER_SHA256", older.digest)
-    monkeypatch.setattr(adb_backend, "_http_get", fetch_giving(body))
+    older.sidecar = body
     older.forbid("cache_dir", "_kept_archive", "_extract_zip", "_run_adb")
 
     assert older.install() == 1
@@ -343,12 +356,11 @@ def test_an_install_that_does_not_match_says_the_download_is_not_the_file_listed
     assert older.said[-2:] == [f"[download] {ARCHIVE}", NOT_THE_FILE]
 
 
-def a_provision(monkeypatch, assets, body):
-    """``provision_installer`` on a Windows computer, before anything may be downloaded."""
+def a_provision(monkeypatch, assets):
+    """Only the checksum request is allowed at this point."""
     monkeypatch.setattr(adb_backend.platform, "system", lambda: "Windows")
     monkeypatch.setattr(adb_backend.platform, "machine", lambda: "AMD64")
     monkeypatch.setattr(adb_backend, "_github_latest", lambda repo: (TAG, assets))
-    monkeypatch.setattr(adb_backend, "_http_get", fetch_giving(body))
     for name in ("cache_dir", "_kept_archive", "_extract_zip"):
         monkeypatch.setattr(adb_backend, name, fails(name))
 
@@ -358,7 +370,8 @@ def test_the_network_install_refuses_a_sha256_file_that_gives_no_digest_before_t
         monkeypatch, tmp_path, form):
     assets, body, words = UNUSABLE[form]
     monkeypatch.setenv("CC_RAYHUNTER_SHA256", LISTED)
-    a_provision(monkeypatch, assets(), body)
+    serving(monkeypatch, body)
+    a_provision(monkeypatch, assets())
     tools = tmp_path / "tools"
 
     with pytest.raises(ValueError) as refused:
@@ -368,7 +381,8 @@ def test_the_network_install_refuses_a_sha256_file_that_gives_no_digest_before_t
 
 
 def test_the_network_install_with_no_checksum_refuses_before_the_download(monkeypatch, tmp_path):
-    a_provision(monkeypatch, listing(sidecars=False), fails("_http_get"))
+    serving(monkeypatch)
+    a_provision(monkeypatch, listing(sidecars=False))
 
     with pytest.raises(RuntimeError, match="no .sha256 sidecar and no CC_RAYHUNTER_SHA256 pin"):
         adb_backend.provision_installer(lambda _line: None, directory=str(tmp_path / "tools"))
@@ -376,7 +390,8 @@ def test_the_network_install_with_no_checksum_refuses_before_the_download(monkey
 
 def test_the_orbic_card_hears_why_a_sha256_file_is_refused(monkeypatch, tmp_path):
     monkeypatch.setenv("CC_TOOLS_DIR", str(tmp_path / "tools"))
-    a_provision(monkeypatch, listing(), b"")
+    serving(monkeypatch, b"")
+    a_provision(monkeypatch, listing())
     said: list[str] = []
 
     rc = adb_backend.install_orbic_network("a password", said.append,
@@ -407,7 +422,7 @@ def test_the_network_install_with_a_pin_that_matches_unpacks_the_installer_and_s
         monkeypatch, tmp_path):
     provision = NetworkProvision(monkeypatch, tmp_path, listing(sidecars=False))
     monkeypatch.setenv("CC_RAYHUNTER_SHA256", provision.digest)
-    provision.forbid("_http_get")
+    provision.forbid("the .sha256 file")
 
     installer = provision.provision()
 
@@ -421,7 +436,7 @@ def test_the_network_install_with_a_pin_that_does_not_match_unpacks_nothing(
         monkeypatch, tmp_path):
     provision = NetworkProvision(monkeypatch, tmp_path, listing(sidecars=False))
     monkeypatch.setenv("CC_RAYHUNTER_SHA256", "4" * 64)
-    provision.forbid("_http_get", "_extract_zip")
+    provision.forbid("the .sha256 file", "_extract_zip")
 
     with pytest.raises(downloads.Refused, match="Its SHA-256 differs"):
         provision.provision()
@@ -448,7 +463,7 @@ def test_the_network_install_holds_the_sha256_file_over_a_pin(monkeypatch, tmp_p
 def test_the_whole_older_install_with_no_checksum_ends_before_the_forward_and_the_check(
         monkeypatch, tmp_path):
     older = OlderInstall(monkeypatch, tmp_path, listing(sidecars=False))
-    older.forbid("cache_dir", "_kept_archive", "_http_get", "_extract_zip", "_run_adb",
+    older.forbid("cache_dir", "_kept_archive", "the .sha256 file", "_extract_zip", "_run_adb",
                  "setup_forward", "check_status")
 
     assert adb_backend.full_install(older.said.append) == 1
@@ -469,30 +484,13 @@ def test_the_whole_older_install_with_a_checksum_installs_then_forwards_and_chec
     assert older.ran_the_installer() and after == ["forward", "check"]
 
 
-#: The module's own fetch, kept before any test stands in for it.
-REAL_HTTP_GET = adb_backend._http_get
-
-
-class Opener:
-    """Where every request of the real ``_http_get`` goes: it notes the address and gives the
-    ``.sha256`` file as the release serves it."""
-
-    def __init__(self):
-        self.asked: list[str] = []
-
-    def open(self, request, timeout=None):
-        self.asked.append(request.full_url)
-        return io.BytesIO(AS_SERVED)
-
-
 def listing_with_sha256_at(address: str) -> list[dict]:
     return [dict(a, browser_download_url=address) if a["name"] == ARCHIVE + ".sha256" else a
             for a in listing()]
 
 
 def through(path, monkeypatch, tmp_path, assets):
-    """Ask for the archive's checksum through *path*, with the real ``_http_get``. Gives the
-    words of the refusal, or the digest where there is none."""
+    """Return the refusal text or, on success, the digest."""
     if path == "the rule":
         try:
             return adb_backend._checksum_for(assets, ARCHIVE, lambda _line: None)
@@ -502,11 +500,10 @@ def through(path, monkeypatch, tmp_path, assets):
         opener = adb_backend._OPENER
         older = OlderInstall(monkeypatch, tmp_path, assets)
         monkeypatch.setattr(adb_backend, "_OPENER", opener)
-        monkeypatch.setattr(adb_backend, "_http_get", REAL_HTTP_GET)
         older.forbid("cache_dir", "_kept_archive", "_extract_zip", "_run_adb")
         assert older.install() == 1 and older.said[-1] == UNVERIFIED
         return older.said[-2].removeprefix("[error] sha256 verification could not complete: ")
-    a_provision(monkeypatch, assets, REAL_HTTP_GET)
+    a_provision(monkeypatch, assets)
     try:
         adb_backend.provision_installer(lambda _line: None, directory=str(tmp_path / "tools"))
     except ValueError as exc:
@@ -527,8 +524,7 @@ PATHS = ["the rule", "the older install", "the network install"]
 def test_a_sha256_file_at_an_address_no_download_may_use_is_refused_before_any_request(
         monkeypatch, tmp_path, path, address):
     monkeypatch.setenv("CC_RAYHUNTER_SHA256", LISTED)
-    opener = Opener()
-    monkeypatch.setattr(adb_backend, "_OPENER", opener)
+    opener = serving(monkeypatch, AS_SERVED)
 
     words = through(path, monkeypatch, tmp_path, listing_with_sha256_at(address))
 
@@ -537,9 +533,7 @@ def test_a_sha256_file_at_an_address_no_download_may_use_is_refused_before_any_r
 
 
 def test_a_sha256_file_on_the_release_s_own_host_is_fetched(monkeypatch):
-    opener = Opener()
-    monkeypatch.setattr(adb_backend, "_OPENER", opener)
-    monkeypatch.setattr(adb_backend, "_http_get", REAL_HTTP_GET)
+    opener = serving(monkeypatch, AS_SERVED)
 
     assert adb_backend._checksum_for(listing(), ARCHIVE, lambda _line: None) == LISTED
     assert opener.asked == [url_of(ARCHIVE + ".sha256")]
