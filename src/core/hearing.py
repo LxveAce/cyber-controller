@@ -2,10 +2,18 @@
 
 A board prints names other devices chose: a scan's networks, what a portal's visitor typed. A
 name can hold a line end, and then a piece of it is a whole line of the board's, written when
-its sender chooses. So a word of the board's that would make the app less careful counts only
-as the answer to a question the app sent, on a line that was quiet before the question, with
-nothing known to run that prints what other devices send. A name from the air can write any
-line. It cannot make the app ask.
+its sender chooses. A name from the air can write any line. It cannot make the app ask. So a
+word of the board's that would make the app less careful counts only as the answer to a
+question the app sent.
+
+That is all the record holds, and it does not hold that the line is the board's. For a table
+whose answer the air cannot write, a word is taken when it is the first line of its kind after
+a question alone of its kind, asked on a line that was quiet for the table's quiet time, while
+nothing the record knows of runs that prints what other devices send. A line printed inside
+the question's wait by something the record does not know of, or by a name, is not kept out:
+the first such line is taken, whoever wrote it. So a firmware that prints names from the air,
+as they came, on the console it answers on must say ``air_writes`` in its table, and then the
+record makes nothing it says sure.
 
 Each firmware hands its table (:class:`Hears`) beside its parser. The parser of a connection
 owns one :class:`Hearing`, so a new connection gets a new record. Nothing here is written out.
@@ -41,6 +49,12 @@ class Stop:
 class Hears:
     """What a firmware is asked, and what it runs that prints what other devices send, by its
     own source. Values only. A question, a stop and a start are known by their first words.
+
+    A firmware that prints names from the air, as they came, on the console it answers on must
+    say ``air_writes``: no rule of quiet and waiting tells its answer from a name printed inside
+    the wait. A table without it gets the strict record, which takes the first line of its kind
+    after a question alone of its kind on a quiet line, while nothing it knows of prints from
+    the air, whoever wrote that line.
 
     ``ValueError`` for a table whose answer the air cannot write with a stop that ends, by the
     board's answer, a thing that prints from the air: that thing could print the answer."""
