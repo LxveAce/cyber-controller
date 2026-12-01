@@ -114,6 +114,13 @@ def test_a_line_that_answers_is_heard_in_the_same_step():
     assert doubt(hearing, clock) == {"answer": {"printing": True}}
 
 
+def test_a_line_read_at_the_very_moment_of_its_question_answers_it():
+    """A question and its immediate reply can fall within one clock tick."""
+    hearing, clock = record()
+    ask(hearing, "ask")
+    assert hearing.doubt("said", clock.now) == {"answer": {}}
+
+
 def test_a_question_written_after_the_line_was_read_is_not_its_question():
     hearing, clock = record()
     ask(hearing, "ask")
