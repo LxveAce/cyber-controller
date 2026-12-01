@@ -7,24 +7,29 @@ of CR or LF. Tests supply the hub clock.
 """
 from __future__ import annotations
 
+import base64
 import inspect
 import logging
 import re
 import time
 
+import pytest
+
+from src.core import node_link
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.node_link import NodeLink
 from src.core.serial_handler import ConnectionState
 from src.models.device import Device
+from tests.node_firmware_model import NodeFirmwareModel
 
 KEY = bytes(32)  # an obviously made-up key
 NODE_ID = 7
 
 
 def _words(port: str) -> str:
-    return (f"A presence reading came from {port}, which is not a sealed node link, "
-            "so the app does not take it.")
+    return (f"A presence reading came from {port}, which is not a node link. A plain port can "
+            "carry a name heard from the air, so the app does not take it.")
 
 
 class Clock:
@@ -188,3 +193,25 @@ def test_the_list_keeps_the_sixteen_newest_ports_and_counts_the_rest():
     assert [entry["port"] for entry in listed][:2] == ["COM18", "COM2"]
     assert "COM3" not in [entry["port"] for entry in listed]
     assert (len(listed), went) == (16, 2)
+
+
+@pytest.mark.parametrize("agree", [False, True], ids=["as-flashed", "if-the-ends-agreed"])
+def test_a_real_nodes_reading_reaches_the_model_only_when_the_keys_agree(monkeypatch, agree):
+    """The node sketch seals with the raw key while the app expects derived keys. Real node frames
+    cannot supply occupancy until the two agree (see firmware/README.md and
+    test_node_firmware_agreement.py). Only the app's node-role link works here. Revisit the
+    missing-link messages when this changes.
+    """
+    if agree:
+        monkeypatch.setattr(node_link, "_derive_dir_key", lambda key, label, node_id: bytes(key))
+    hub = _hub()
+    gateway = Wire("COM5")
+    link = NodeLink(gateway, KEY, NODE_ID, epoch=1)
+    hub.dm.attach_connection(Device(port=link.port, firmware="csi-sensor"), link)
+    node = NodeFirmwareModel(KEY, NODE_ID)
+
+    gateway.deliver(base64.b64encode(
+        node.send_line("csi presence=1 motion=0.50 conf=0.90")).decode("ascii"))
+
+    assert hub.sensing.count == (1 if agree else 0)
+    assert hub.sensing.not_taken() == ([], 0)
