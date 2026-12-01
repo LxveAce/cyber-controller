@@ -963,6 +963,16 @@ def test_a_rule_tries_a_run_from_its_first_letter_only(pattern, text):
     assert pattern.match(text, 1) is None
 
 
+@pytest.mark.parametrize("text", ["%2F%2Fhome%2Frobin", "%5C%5Chome%5Crobin", "/%2Fhome/robin",
+                                  "%2F/home/robin"])
+def test_a_home_from_the_root_is_tried_from_the_first_of_its_slashes_only(text):
+    # Tried again from each escaped slash, a long run of them with no home after it would be
+    # read to its end once per slash.
+    pattern = re.compile(redaction._written("/home/robin"), re.IGNORECASE)
+    assert pattern.match(text, 0)
+    assert [at for at in range(1, len(text)) if pattern.match(text, at)] == []
+
+
 @pytest.mark.parametrize("pattern, text", [
     (redaction._ADDRESS, "ip_2001:db8::1"),
     (redaction._ADDRESS, "id7192.168.1.5"),
@@ -1287,6 +1297,7 @@ PPK_PRIVATE = ["AAAAIGJhc2U2NGRhdGFvZmFwcml2YXRla2V5", "ZGF0YW9mdGhlc2Vjb25k"]
     (f"Private-Lines: 3\n{PPK_PRIVATE[0]}\nPrivate-MAC: 0a1b", "<private-key>\nPrivate-MAC: 0a1b",
      2),
     (f"Private-Lines: 1\n{PPK_PRIVATE[0]}", "<private-key>", 2),
+    (f"Private-Lines: 1 \t\n{PPK_PRIVATE[0]}\nnext", "<private-key>\nnext", 2),
 ])
 def test_the_private_lines_of_a_putty_key_go_as_many_as_it_says(text, out, lines):
     done = check(text, Known(), out, {"private-key": 1, **({"secret": 1} if PPK_SAID in out
@@ -1659,6 +1670,44 @@ def test_two_lines_before_a_key_s_first_data_line_are_stepped_over_as_after_it(t
     assert (done.text, done.removed) == (out, {"private-key": 1})
 
 
+@pytest.mark.parametrize("text, out", [
+    # An empty line between the lines of a quoted key is a blank line of the key.
+    ("\n".join(f"> {line}" for line in [BEGIN, KEY_DATA[0]]) + "\n\n"
+     + "\n".join(f"> {line}" for line in KEY_DATA[1:]) + f"\n{AFTER}",
+     f"> <private-key>\n{AFTER}"),
+    # A line of fewer signs than the dress has is no blank line of it.
+    (f'["{BEGIN}",\n"{KEY_DATA[0]}",\n",\n"{KEY_DATA[1]}"]\n{AFTER}',
+     f'["<private-key>\n",\n<private-key>\n{AFTER}'),
+    # A line that wears the dress behind and not before, or before and not behind.
+    (_logged([BEGIN, KEY_DATA[0]]) + "\n2026-11-24 10:00:02 WARN cc.wifi:\n"
+     + _logged([KEY_DATA[1]]).replace("10:00:00", "10:00:03") + f"\n{AFTER}",
+     "2026-11-24 10:00:00 INFO cc.note: <private-key>\n2026-11-24 10:00:02 WARN cc.wifi:\n"
+     f"<private-key>\n{AFTER}"),
+    (f'["{BEGIN}",\n"{KEY_DATA[0]}",\n"note: kept" +\n"{KEY_DATA[1]}"]\n{AFTER}',
+     f'["<private-key>\n"note: kept" +\n<private-key>\n{AFTER}'),
+    # A name that starts with a digit is no header's.
+    (f"{BEGIN}\n{KEY_DATA[0]}\n2: kept\n{KEY_DATA[1]}\n{AFTER}",
+     f"<private-key>\n2: kept\n<private-key>\n{AFTER}"),
+    # Fifteen letters in a row are no data of a key.
+    (f"{BEGIN}\n{KEY_DATA[0]}\nunderestimation is fine\n{AFTER}",
+     f"<private-key>\nunderestimation is fine\n{AFTER}"),
+    # A blank line quoted as ">" wears the dress "> " of the lines around it.
+    (f"> {BEGIN}\n>\n> {KEY_DATA[0]}\n>\n> {KEY_DATA[1]}\n{AFTER}", f"> <private-key>\n{AFTER}"),
+    # A record's number of more digits is the same dress.
+    (f"I (99) app: {BEGIN}\nI (99) app: {KEY_DATA[0]}\nI (100) app: \nI (101) app: {KEY_DATA[1]}\n"
+     f"{AFTER}", f"I (99) app: <private-key>\n{AFTER}"),
+])
+def test_a_line_is_in_the_key_s_dress_only_when_it_wears_it_whole(text, out):
+    done = redact(text, Known())
+    assert (done.text, done.removed) == (out, {"private-key": 1})
+
+
+def test_the_dress_of_a_short_first_data_line_holds_what_stands_behind_its_letters():
+    # A blank line in the dress after it goes with the key, and the key is one mark.
+    text = f'["{BEGIN}",\n"MIIEvQ==",\n"",\n"{KEY_DATA[1]}"]\n{AFTER}'
+    check(text, Known(), f'["<private-key>\n{AFTER}', {"private-key": 1})
+
+
 def test_an_end_line_that_closes_no_key_is_stepped_over_where_the_key_s_data_follows():
     # An END line after a line of another task closes no key: the key's data after it goes,
     # and the END line stays where it is.
@@ -1777,13 +1826,25 @@ def test_each_pattern_of_a_key_is_handed_a_few_readings_of_the_text(shape, monke
     # letter of a run only.
     assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 0)
     assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 1) is None
-    handed: dict[str, list[int]] = {name: [] for name in _KEY_PATTERNS}
-    for name in _KEY_PATTERNS:
+    for name, most in _KEY_PATTERNS.items():
         noting = _ReadTo if name in ("_KEY_BEGIN", "_KEY_END") else _Handed
-        monkeypatch.setattr(redaction, name, noting(getattr(redaction, name), handed[name]))
+        monkeypatch.setattr(redaction, name, noting(getattr(redaction, name),
+                                                    _AtMost(name, most * len(shape))))
     list(redaction._private_keys(shape))
-    readings = {name: sum(counts) / len(shape) for name, counts in handed.items()}
-    assert all(readings[name] <= most for name, most in _KEY_PATTERNS.items()), readings
+
+
+class _AtMost(list):
+    """The letters a pattern is handed, which fail the test as soon as they pass *most*: a
+    rule that reads a text once per line would otherwise run for hours before it fails."""
+
+    def __init__(self, name: str, most: int):
+        super().__init__()
+        self.name, self.most, self.total = name, most, 0
+
+    def append(self, letters: int) -> None:
+        self.total += letters
+        assert self.total <= self.most, f"{self.name} was handed more than {self.most} letters"
+        super().append(letters)
 
 
 @pytest.mark.parametrize("text, out", [
@@ -2011,9 +2072,12 @@ def test_the_home_folder_ends_where_its_name_ends(text, out):
     ("path=%2Fhome%2Fjane%2Fcap.pcap", "path=~%2Fcap.pcap", {"home": 1}),
     ("path=%2Fhome%2Fjane", "path=~", {"home": 1}),
     ("path=C%3A%5CUsers%5CJane%5CJane.bin", "path=~%5C<user>.bin", {"home": 1, "user": 1}),
+    ("%5CJane%5Cx", "%5C<user>%5Cx", {"user": 1}),
     ("x%5CJane%5Cy and %2fjane%2f and %5cJANE", "x%5C<user>%5Cy and %2f<user>%2f and %5c<user>",
      {"user": 3}),
     ("path=D%3A%5CData%5Csecret%5Cfw.bin", "path=<path>.bin", {"path": 1}),
+    ("path=D%3A%2FData%2Fsecret%2Ffw.bin", "path=<path>.bin", {"path": 1}),
+    ("path=d%3a%5cdata%5csecret%5cfw.bin", "path=<path>.bin", {"path": 1}),
     ("path=%2Fmedia%2Fusb%2Fx.pcap", "path=<path>.pcap", {"path": 1}),
     ("path=%2Frun%2Fmedia%2Fusb%2Fx.pcap", "path=<path>.pcap", {"path": 1}),
     ("path=%5C%5Cnas%5Cshare%5Cx.pcap", "path=<path>.pcap", {"path": 1}),
@@ -2056,7 +2120,7 @@ def test_a_text_of_encoded_paths_is_read_once_for_its_paths(shape, monkeypatch):
 @pytest.mark.parametrize("text", [
     "u=https%3A%2F%2Fexample.com%2Ffw.bin", "u=https%3a%2f%2fexample.com", "x%2Fusr%2Flib",
     "100%25 done", "a%2Fhome%2Fx", "%5CJanet and xJane%5Cfoo",
-    "%3A%5C and %5C%5C and %2F%2F", "%2Fhomes%2Fx",
+    "%3A%5C and %5C%5C and %2F%2F", "%2Fhomes%2Fx", "x=%5C%5C%5Cnas", "u=x%2F%2F%2Fnas",
 ])
 def test_an_encoded_text_no_rule_names_stays(text):
     check(text, Known(user_names=("Jane",)), text, {})
@@ -2170,6 +2234,33 @@ def test_a_hash_line_is_one_mark_also_with_a_network_name_in_it():
 ])
 def test_a_cut_off_private_key_takes_data_with_blanks_before_it_and_no_prose(text, out):
     check(text, Known(), out, {"private-key": 1})
+
+
+def test_the_folded_headers_of_an_encrypted_key_go_with_it():
+    # A line a header is folded onto holds no run of the key's letters and no header of its own:
+    # the headers of an encrypted key are read as headers before the key's lines are.
+    text = ("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nKey-Info: DES-ECB,RSA-MD2,\n"
+            f"  9FD3 B70665BB\nDEK-Info: DES-CBC,F814\n\n{KEY_LINES}\n{PROSE}")
+    check(text, Known(), f"<private-key>\n{PROSE}", {"private-key": 1})
+
+
+def test_a_key_logged_with_lone_crs_takes_its_headers_in_its_dress():
+    # The BEGIN line's dress is read from the CR before it: a header with a long run in it is a
+    # header of the key, and not its first line of data.
+    text, data = DRESSED_AROUND[3]
+    done = redact("boot\r" + text.replace("\n", "\r") + f"\r{AFTER}", Known())
+    assert not [piece for piece in _pieces_of(data) if piece in done.text], done.text
+    assert done.text.startswith("boot\rI (101) app: <private-key>"), done.text
+
+
+@pytest.mark.parametrize("text", [
+    "-----BEGIN RSA PRIVATE KEY\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B\n"
+    "MIIEvQIBADANBgkq",
+    "-----BEGIN PGP PRIVATE KEY BLOCK\nVersion: 1\nlQOYBGV0ZXN0MIIEvQIB",
+])
+def test_a_begin_line_without_its_dashes_and_a_header_after_it_starts_no_key(text):
+    # Such a line counts only where the key's data follows it at once.
+    check(text, Known(), text, {})
 
 
 @pytest.mark.parametrize("text", ["pmkid start", "pmkid stop", "Capture PMKID hashes",
