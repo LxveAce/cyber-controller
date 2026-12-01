@@ -110,6 +110,36 @@ def test_a_disarm_beside_a_portal_from_before_carries_what_prints_from_the_air(b
     assert (ev.data["answer"], ev.data["air"]) == ({}, [PORTAL])
 
 
+# Verbatim COM23 captures of `info` (LxveOS 0.1.0-m0), as in the protocol tests, and the status
+# line (lxveos_cli.c:200-212).
+INFO = ["fw    : LxveOS 0.1.0-m0", "board : bare_esp32_headless", "chip  : esp32",
+        "ui    : headless"]
+STATUS = ("LXVEOS/1 status board=bare_esp32_headless chip=esp32 ui=headless fw=0.1.0-m0 "
+          "panel=none caps=0x007 ops=12/3/6 heap=184988 arm={} tx=1")
+
+
+def test_what_the_board_says_of_itself_without_its_gate_answers_no_question(board_time):
+    dev = Device(port="COM23", firmware="lxveos")
+    ingest, conn, _parser = _connected(dev)
+    board_time.now += 5.0
+    conn.feed(ARMED)
+    board_time.now += 5.0
+    ingest.note_command_writing("COM23", "arm status")
+    for line in INFO:
+        conn.feed(line)
+    conn.feed("arm state: safe")
+    assert (dev.arm_state, dev.telemetry["fw"]) == ("safe", "0.1.0-m0")
+
+
+def test_the_status_line_beside_a_portal_is_not_taken(board_time):
+    dev = Device(port="COM23", firmware="lxveos", running_when_ended=(PORTAL,))
+    ingest, conn, _parser = _connected(dev)
+    board_time.now += 5.0
+    ingest.note_command_writing("COM23", "status")
+    conn.feed(STATUS.format("safe"))
+    assert (dev.arm_state, dev.not_taken) == ("", "air")
+
+
 def test_a_disarm_sent_twice_in_one_wait_has_no_answer_the_app_takes(board_time):
     dev = Device(port="COM23", firmware="lxveos")
     ingest, conn, _parser = _connected(dev)

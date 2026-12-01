@@ -194,6 +194,14 @@ def test_a_question_asked_again_after_the_first_one_s_wait_takes_its_answer():
     assert doubt(hearing, clock) is None
 
 
+def test_a_question_asked_again_at_the_end_of_the_first_one_s_wait_takes_no_answer():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    clock.now += 1.5
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) is None
+
+
 def test_two_questions_of_other_words_answered_by_one_kind_take_an_answer_each():
     hearing, clock = record()
     ask(hearing, "ask")
@@ -447,6 +455,22 @@ def test_a_stop_that_ends_by_being_written_taken_back_ends_nothing():
 def test_the_table_says_which_line_stops_each_thing():
     assert WRITTEN.stop_lines == {SNIFF: "off", BEFORE: "off", BEACON: "halt"}
     assert TABLE.stop_lines == {BEACON: "halt", KEYS: "drop keys"}
+
+
+def test_a_note_taken_back_is_the_newest_of_its_own_line():
+    hearing, clock = record(running=(BEACON,))
+    ask(hearing, "halt")
+    ask(hearing, "ask")
+    hearing.forget("halt")
+    assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}
+
+
+def test_an_answer_to_the_stop_doubted_by_a_start_after_it_ends_nothing():
+    hearing, clock = record(running=(BEACON,))
+    ask(hearing, "halt")
+    hearing.started(BEACON)
+    assert doubt(hearing, clock, "halt") == {"answer": {}, "air": [BEACON]}
+    assert hearing.prints_from_air() == (BEACON,)
 
 
 # -- a firmware with no table ----------------------------------------------------------------
