@@ -6,16 +6,24 @@ clock, the stamp of the last bytes, the moment a line is read.
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
-from src.core.hearing import Hearing, Hears, doubt_of
+from src.core.hearing import Hearing, Hears, Stop, doubt_of
 
-BEACON, KEYS = "the beacon", "the keys"
+BEACON, KEYS, SNIFF, BEFORE = "the beacon", "the keys", "the sniffer", "what ran before"
 TABLE = Hears(
     questions={("ask",): "said", ("tell", "me"): "said", ("count",): "number"},
-    stops={("halt",): frozenset({BEACON}), ("drop", "keys"): frozenset({KEYS})},
-    from_air=frozenset({BEACON}),
+    stops={("halt",): Stop(frozenset({BEACON}), by_writing=False),
+           ("drop", "keys"): Stop(frozenset({KEYS}), by_writing=False)},
+    from_air=frozenset({BEACON}), starts={}, at_connect="",
     quiet_s=1.0, wait_s=1.5, air_writes=False)
+#: A firmware that stops everything for every stop it reads, and whose commands start sniffers.
+WRITTEN = replace(
+    TABLE, stops={("off",): Stop(frozenset({SNIFF, BEFORE}), by_writing=True),
+                  ("halt",): Stop(frozenset({BEACON}), by_writing=False)},
+    from_air=frozenset({BEACON, SNIFF, BEFORE}), starts={("sniff",): SNIFF})
 
 
 class Clock:
@@ -305,6 +313,82 @@ def test_a_stop_taken_back_is_not_among_the_stops():
     hearing.forget("halt")
     ask(hearing, "ask")
     assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}
+
+
+# -- what runs, learnt as the command is written, and at connect ------------------------------
+
+def test_a_thing_a_written_command_starts_doubts_every_answer_and_is_named():
+    hearing, clock = record(WRITTEN)
+    ask(hearing, "sniff -c 6")
+    assert hearing.prints_from_air() == (SNIFF,)
+    ask(hearing, "ask")
+    fields = doubt(hearing, clock)
+    assert fields == {"answer": {}, "air": [SNIFF]} and doubt_of(fields) == "air"
+
+
+def test_a_written_start_is_another_line_in_a_run_of_questions():
+    hearing, clock = record(WRITTEN)
+    ask(hearing, "ask")
+    ask(hearing, "sniff")
+    hearing.heard(clock.now)
+    ask(hearing, "count")
+    assert doubt(hearing, clock, "number")["answer"] == {"printing": True}
+
+
+def test_a_written_start_after_its_stop_takes_it_out_of_the_stops():
+    hearing, clock = record(WRITTEN)
+    ask(hearing, "off")
+    ask(hearing, "sniff")
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {"stopped": [BEFORE]}, "air": [SNIFF]}
+
+
+def test_a_start_not_written_after_all_still_counts():
+    hearing, clock = record(WRITTEN)
+    ask(hearing, "sniff")
+    hearing.forget("sniff")
+    assert hearing.prints_from_air() == (SNIFF,)
+
+
+def test_what_the_table_takes_to_run_at_connect_doubts_every_answer():
+    hearing, clock = record(replace(WRITTEN, at_connect=BEFORE), running=(BEACON,))
+    assert hearing.prints_from_air() == (BEACON, BEFORE)
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON, BEFORE]}
+
+
+def test_a_stop_that_ends_by_being_written_ends_at_once():
+    hearing, clock = record(replace(WRITTEN, at_connect=BEFORE))
+    ask(hearing, "sniff")
+    ask(hearing, "off")
+    assert hearing.prints_from_air() == ()
+    ask(hearing, "ask")
+    fields = doubt(hearing, clock)
+    assert fields == {"answer": {"stopped": [SNIFF, BEFORE]}} and doubt_of(fields) == ""
+
+
+def test_the_answer_to_a_stop_that_ends_by_being_written_is_never_doubted():
+    hearing, clock = record(WRITTEN, running=(BEACON,))
+    ask(hearing, "sniff")
+    hearing.heard(clock.now)
+    ask(hearing, "off")
+    assert doubt(hearing, clock, "off") == {"answer": {"stopped": [SNIFF, BEFORE]}}
+    assert hearing.prints_from_air() == (BEACON,), "it ends only what it ends"
+
+
+def test_a_stop_that_ends_by_being_written_taken_back_ends_nothing():
+    hearing, clock = record(replace(WRITTEN, at_connect=BEFORE))
+    ask(hearing, "sniff")
+    ask(hearing, "off")
+    hearing.forget("off")
+    assert hearing.prints_from_air() == (BEFORE, SNIFF)
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {}, "air": [BEFORE, SNIFF]}
+
+
+def test_the_table_says_which_line_stops_each_thing():
+    assert WRITTEN.stop_lines == {SNIFF: "off", BEFORE: "off", BEACON: "halt"}
+    assert TABLE.stop_lines == {BEACON: "halt", KEYS: "drop keys"}
 
 
 # -- a firmware with no table ----------------------------------------------------------------
