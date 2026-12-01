@@ -66,9 +66,9 @@ class HandshakeResult:
     it says nothing about the board, and still says what was written. ``health`` is the same
     vocabulary as ``Device.health``, plus ``"gated"`` and ``"stale"``. ``note`` is a sentence
     for a person when there is more to say than these. ``not_sure`` says why the answer is
-    doubtful: ``"no-cli"``, it named only a firmware with no command line, which proves
-    nothing; ``"two"``, it named two firmwares with a command line and ``firmware`` is the one
-    most of its lines name; else ``""``."""
+    doubtful: ``"no-cli"``, a line of it names a firmware with no command line, and the board
+    has one with a command line all the same; ``"two"``, it named two firmwares with a command
+    line and ``firmware`` is the one most of its lines name; else ``""``."""
 
     health: str
     banner: str = ""
@@ -111,10 +111,12 @@ def probe_commands_for(device) -> list[str]:
     return list(DEFAULT_PROBE_COMMANDS)
 
 
-#: Said when the only firmware an answer names has no command line.
+#: Said when an answer has a line of a firmware with no command line, and the app kept the
+#: firmware with a command line the board was known to run (``KEPT``).
 NAMES_NO_COMMAND_LINE = (
-    "{port} printed a line that names {firmware}, which has no command line. An answer to help "
-    "proves nothing about it. Choose it by hand if that is what the board runs.")
+    "{port} printed a line that names {firmware}, which has no command line. A device nearby "
+    "can send a name that looks like such a line. The app {did}.")
+KEPT = "kept {firmware}"
 #: Said when an answer has lines of two firmwares with a command line.
 NAMES_TWO = (
     "{port} printed lines that name both {taken} and {other}. A device nearby can send a name "
@@ -212,11 +214,11 @@ def detect_firmware(lines) -> "str | None":
     return max(counted, key=counted.__getitem__) if counted else None
 
 
-def _doubt(named: "dict[str, int]", firmware: str, *, new: bool, port: str) -> "tuple[str, str]":
-    """Pure. Why an answer whose lines *named* these firmwares, and that proved *firmware*, is
-    doubtful, and the sentence for a person: ``("", "")`` when it is not. *new* is whether the
-    proof gives the board a firmware it did not have: one it had and whose line is there is kept
-    without doubt."""
+def _doubt(named: "dict[str, int]", firmware: str, *, had: str, port: str) -> "tuple[str, str]":
+    """Pure. Why an answer whose lines *named* these firmwares, and that proved *firmware* on a
+    board that had *had*, is doubtful, and the sentence for a person: ``("", "")`` when it is
+    not. A board that keeps what it had, proven or not, was known to run a firmware with a
+    command line: lines of a firmware with none did not rename it, and that is said."""
     from src.protocols import PROTOCOL_DISPLAY_NAMES
 
     def shown(of) -> str:
@@ -224,13 +226,15 @@ def _doubt(named: "dict[str, int]", firmware: str, *, new: bool, port: str) -> "
         most = max(of, key=named.__getitem__)
         return PROTOCOL_DISPLAY_NAMES.get(most, most)
 
-    if not firmware:
+    if firmware in ("", had):
         no_cli = [name for name in named if not _has_a_command_line(name)]
         if no_cli:
-            return "no-cli", NAMES_NO_COMMAND_LINE.format(port=port, firmware=shown(no_cli))
+            return "no-cli", NAMES_NO_COMMAND_LINE.format(
+                port=port, firmware=shown(no_cli),
+                did=KEPT.format(firmware=PROTOCOL_DISPLAY_NAMES.get(had, had)))
         return "", ""
     others = [name for name in named if name != firmware and _has_a_command_line(name)]
-    if new and others:
+    if others:
         return "two", NAMES_TWO.format(port=port, taken=shown([firmware]), other=shown(others))
     return "", ""
 
@@ -595,7 +599,7 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     if expect is None:
         firmware, banner = firmware_proof(answers, device, sent)
         not_sure, note = _doubt(_claims(_said(answers, sent)), firmware,
-                                new=firmware != (device.firmware or ""), port=device.port)
+                                had=device.firmware or "", port=device.port)
     else:
         banner = ""
         firmware = expected if any(until(ln) for ln in answers) else ""

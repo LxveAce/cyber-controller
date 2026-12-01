@@ -115,13 +115,52 @@ def test_marauder_s_whole_answer_names_it_with_such_lines_in_it(line, firmware, 
     assert (result.firmware, result.not_sure) == ("marauder", "")
 
 
+def kept(display: str, known: str) -> str:
+    return (f"{PORT} printed a line that names {display}, which has no command line. A device "
+            f"nearby can send a name that looks like such a line. The app kept {known}.")
+
+
 @pytest.mark.parametrize("line, firmware, display", NAMED, ids=IDS)
 def test_a_board_known_by_another_firmware_keeps_it(line, firmware, display):
     # The firmware it had is no proof either: the board said nothing Marauder says.
     device = Device(port=PORT, firmware="marauder")
     result, _ = asked(device, line, line)
-    assert (result.identified, result.not_sure) == (False, "no-cli")
+    assert (result.identified, result.firmware, result.banner) == (False, "", "")
+    assert (result.not_sure, result.note) == ("no-cli", kept(display, "ESP32 Marauder"))
     assert (device.firmware, device.driver_type, device.fw_banner) == ("marauder", "text-cli", "")
+
+
+@pytest.mark.parametrize("line, firmware, display", NAMED, ids=IDS)
+def test_a_board_known_by_another_firmware_whose_line_is_there_keeps_it_and_says_so(
+        line, firmware, display):
+    device = Device(port=PORT, firmware="marauder")
+    result, _ = asked(device, line, line, line, "scanall")
+    assert (result.identified, result.firmware, result.banner) == (True, "marauder", "scanall")
+    assert (result.not_sure, result.note) == ("no-cli", kept(display, "ESP32 Marauder"))
+    assert (device.firmware, device.driver_type) == ("marauder", "text-cli")
+
+
+KNOWN = [("ghost-esp", "Ghost ESP"), ("bruce", "Bruce"), ("lxveos", "LxveOS"),
+         ("bw16", "BW16 (RTL8720DN)"), ("esp_at", "ESP-AT (Espressif)"),
+         ("lxvenode", "lxvenode"), ("flipper", "Flipper Zero")]
+
+
+@pytest.mark.parametrize("known, shown", KNOWN, ids=[k for k, _ in KNOWN])
+def test_no_board_known_to_run_a_firmware_with_a_command_line_is_renamed_by_such_lines(
+        known, shown):
+    device = Device(port=PORT, firmware=known)
+    result, _ = asked(device, row("[DIV]"), row("[DIV]"), row("ToRadio"))
+    assert (result.identified, result.firmware) == (False, "")
+    assert (result.not_sure, result.note) == ("no-cli", kept("ESP32-DIV", shown))
+    assert (device.firmware, device.driver_type) == (known, "text-cli")
+
+
+def test_a_firmware_chosen_by_hand_is_kept_and_such_lines_are_said():
+    device = Device(port=PORT, firmware="marauder", firmware_forced=True)
+    result, _ = asked(device, row("ToRadio"), row("ToRadio"))
+    assert (result.identified, result.not_sure) == (False, "no-cli")
+    assert result.note == kept("Meshtastic", "ESP32 Marauder")
+    assert (device.firmware, device.driver_type) == ("marauder", "text-cli")
 
 
 def test_a_text_answer_naming_meshtastic_names_a_board_not_known_as_before():
@@ -141,6 +180,7 @@ def test_a_text_answer_naming_meshtastic_leaves_a_board_known_as_marauder_a_text
     result, board = asked(device, "Meshtastic v2.7.15", "S:B:43,2.7.15.567b8ea,heltec-v3,"
                           "meshtastic/firmware")
     assert (result.identified, result.not_sure) == (False, "no-cli")
+    assert result.note == kept("Meshtastic", "ESP32 Marauder")
     assert (device.firmware, device.driver_type, device.fw_banner) == ("marauder", "text-cli", "")
     assert board.raw is False
 
