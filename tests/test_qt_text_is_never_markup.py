@@ -13,6 +13,11 @@ only when it is
   ``setTextFormat(Qt.PlainText)``),
 - or an entry of ``tests/qt_text_known_values.py``, which says why.
 
+No file a launch reaches holds an entry, whatever reason the entry gives: the reasons are a
+guide for whoever mends a call, and are not what keeps text from outside off a window a person
+can open. The files are found by following every import and every module named in a string,
+from each module the packaging or the source starts.
+
 The list can only shrink: an entry that matches no call fails too. A method named in
 ``WRAPPERS`` passes its text on, so each call of it, and each signal it is connected to, is
 checked as a call of the widget it feeds. A method whose body is one such call of its own
@@ -27,7 +32,8 @@ text on in more than one statement and is not named.
 from __future__ import annotations
 
 import ast
-from collections import Counter
+import tomllib
+from collections import Counter, deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,11 +42,6 @@ import pytest
 from tests.qt_text_known_values import APP_OWN, KINDS, KNOWN
 
 ROOT = Path(__file__).resolve().parents[1]
-
-#: The modules a launch reaches. Every value in them goes through ``plain_text``.
-LAUNCHED = ("src/app.py", "src/ui/launcher.py", "src/ui/dialogs.py",
-            "src/ui/qt/access_gate_dialog.py", "src/ui/web/desktop_qt.py",
-            "src/ui/packaged_smoke.py")
 
 #: Methods that only pass their text on to a call that reads markup: (file, Class.method) ->
 #: the position of the text among the arguments after ``self``.
@@ -394,78 +395,143 @@ def test_every_entry_says_why_in_words_the_list_knows():
     assert {entry[3] for entry in KNOWN} <= {APP_OWN, *KINDS.values()}
 
 
-# The windows a launch reaches.
+# The files a launch reaches. None of them lets a value through by the list.
 
-def launched_entries(known=KNOWN) -> list[tuple]:
-    """The entries of *known* in a module a launch reaches."""
-    return [entry for entry in known if entry[0] in LAUNCHED]
-
-
-def test_the_files_a_launch_reaches_have_no_entry():
-    assert launched_entries() == []
+#: The files of the packaging that name a module to start.
+PACKAGING = ("pyproject.toml", "build.py")
 
 
-# The Qt tabs. No launch builds their window, and their raw calls are listed as a debt.
+def _modules(sources: dict[str, str]) -> dict[str, str]:
+    """Each module of *sources* by its dotted name, to its file."""
+    named = {}
+    for rel in sources:
+        parts = rel.removesuffix(".py").split("/")
+        named[".".join(parts[:-1] if parts[-1] == "__init__" else parts)] = rel
+    return named
 
-MAIN_WINDOW = "src/ui/qt/main_window.py"
+
+def _module_named(text: str, modules: dict[str, str]) -> str | None:
+    """The longest module *text* begins with: ``src.ui.qt.main_window:launch_qt`` names
+    ``src.ui.qt.main_window``."""
+    return max((name for name in modules
+                if text == name or text.startswith((name + ".", name + ":"))),
+               key=len, default=None)
 
 
-def doors(sources: dict[str, str]) -> list[str]:
-    """Each place in *sources* that opens the window of the Qt tabs: a call of ``launch_qt``,
-    a window built outside it, or the module of that window imported or named elsewhere."""
+def _with_packages(name: str, modules: dict[str, str]) -> list[str]:
+    """*name* and every package above it: importing a module runs the file of each first."""
+    parts = name.split(".")
+    above = (".".join(parts[:i]) for i in range(1, len(parts) + 1))
+    return [module for module in above if module in modules]
+
+
+def _imported(rel: str, tree: ast.Module, modules: dict[str, str]) -> list[str]:
+    """Every module *tree* imports, at any place in it, or names in a string."""
+    package = rel.split("/")[:-1]
     found = []
-    for rel, text in sorted(sources.items()):
-        walk = _Doors(rel)
-        walk.visit(ast.parse(text))
-        found += walk.found
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                found += _with_packages(alias.name, modules)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                above = package[:len(package) - node.level + 1]
+                base = ".".join(above + [base] if base else above)
+            found += _with_packages(base, modules)
+            found += [f"{base}.{alias.name}" for alias in node.names
+                      if f"{base}.{alias.name}" in modules]
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            found += _with_packages(_module_named(node.value, modules) or "", modules)
     return found
 
 
-class _Doors(ast.NodeVisitor):
-    def __init__(self, rel: str):
-        self.rel, self.found, self.inside = rel, [], []
-
-    def visit_FunctionDef(self, node):
-        self.inside.append(node.name)
-        self.generic_visit(node)
-        self.inside.pop()
-
-    def visit_Call(self, node):
-        name = _name(node.func)
-        built_by_launch = self.rel == MAIN_WINDOW and "launch_qt" in self.inside
-        if name == "launch_qt" or (name == "CyberControllerWindow" and not built_by_launch):
-            self.found.append(f"{self.rel}:{node.lineno} {ast.unparse(node.func)}()")
-        self.generic_visit(node)
-
-    def visit_ImportFrom(self, node):
-        names = [f"{node.module}.{alias.name}" for alias in node.names]
-        self._module(node, [node.module or "", *names])
-
-    def visit_Import(self, node):
-        self._module(node, [alias.name for alias in node.names])
-
-    def visit_Constant(self, node):
-        if isinstance(node.value, str):
-            self._module(node, [node.value])
-
-    def _module(self, node, names):
-        if self.rel != MAIN_WINDOW and "src.ui.qt.main_window" in names:
-            self.found.append(f"{self.rel}:{node.lineno} src.ui.qt.main_window")
+def _path_built(node: ast.AST) -> str | None:
+    """A file named as ``root / "src" / "app.py"``: its path from the root."""
+    pieces = []
+    while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        if not (isinstance(node.right, ast.Constant) and isinstance(node.right.value, str)):
+            return None
+        pieces.insert(0, node.right.value)
+        node = node.left
+    return "/".join(pieces) if pieces and pieces[-1].endswith(".py") else None
 
 
-def doors_left_open(known, sources: dict[str, str]) -> list[str]:
-    """The doors to the Qt tabs while *known* still lets a value through that the app did not
-    write. With no such entry left, nothing."""
-    return doors(sources) if any(entry[3] != APP_OWN for entry in known) else []
+def _runs_on_its_own(tree: ast.Module) -> bool:
+    return any(isinstance(node, ast.If) and "__main__" in ast.unparse(node.test)
+               for node in tree.body)
 
 
-def test_no_launch_reaches_the_qt_tabs_while_the_list_holds_a_debt():
-    opened = doors_left_open(KNOWN, _sources())
+def entry_points(sources: dict[str, str], packaging: dict[str, str]) -> dict[str, str]:
+    """Each module a launch starts, with what names it: a script of ``pyproject.toml``, a module
+    or a file ``build.py`` names (its entry and its hidden imports), and a module of *sources*
+    that runs when it is started on its own."""
+    modules = _modules(sources)
+    found: dict[str, str] = {}
+    project = tomllib.loads(packaging["pyproject.toml"]).get("project", {})
+    for table in ("scripts", "gui-scripts"):
+        for script, target in project.get(table, {}).items():
+            named = _module_named(target, modules)
+            if named:
+                found.setdefault(named, f"pyproject.toml [project.{table}] {script}")
+    for node in ast.walk(ast.parse(packaging["build.py"])):
+        path = _path_built(node)
+        named = (_module_named(path.removesuffix(".py").replace("/", "."), modules) if path
+                 else isinstance(node, ast.Constant) and isinstance(node.value, str)
+                 and _module_named(node.value, modules))
+        if named:
+            found.setdefault(named, f"build.py:{node.lineno} {ast.unparse(node)}")
+    for name, rel in modules.items():
+        if _runs_on_its_own(ast.parse(sources[rel])):
+            found.setdefault(name, f"{rel} runs when started on its own")
+    return found
+
+
+def reached(sources: dict[str, str], packaging: dict[str, str]) -> dict[str, list[str]]:
+    """Each file a launch reaches, with the shortest way there: what names the entry point,
+    then each module on the way."""
+    modules = _modules(sources)
+    ways: dict[str, list[str]] = {}
+    todo = deque((name, [why]) for name, why in entry_points(sources, packaging).items())
+    while todo:
+        name, way = todo.popleft()
+        if name in ways:
+            continue
+        ways[name] = way + [name]
+        rel = modules[name]
+        todo += ((next_one, ways[name]) for next_one in
+                 _imported(rel, ast.parse(sources[rel]), modules) if next_one not in ways)
+    return {modules[name]: way for name, way in ways.items()}
+
+
+def doors(known, sources: dict[str, str], packaging: dict[str, str]) -> list[str]:
+    """Each entry of *known*, whatever its reason, in a file a launch reaches, with the way."""
+    ways = reached(sources, packaging)
+    return [f"{entry[0]} {entry[1]}: {entry[2]}\n    reached: {' > '.join(ways[entry[0]])}"
+            for entry in known if entry[0] in ways]
+
+
+def _packaging() -> dict[str, str]:
+    return {name: (ROOT / name).read_text(encoding="utf-8") for name in PACKAGING}
+
+
+def test_no_file_a_launch_reaches_holds_an_entry_of_the_list():
+    opened = doors(KNOWN, _sources(), _packaging())
 
     assert opened == [], (
-        "A launch now reaches the Qt tabs, which still show text from outside as markup. "
-        "Mend the calls tests/qt_text_known_values.py lists as 'not yet' first:\n"
-        + "\n".join(opened))
+        "A launch reaches a file that lets a value through by tests/qt_text_known_values.py. "
+        "A reason in the list is no proof the text is the app's own: show each value through "
+        "src.ui.qt.plain_text and take its entry out:\n" + "\n".join(opened))
+
+
+def test_the_entry_points_are_read_from_the_packaging_and_the_source():
+    found = entry_points(_sources(), _packaging())
+
+    assert found["src.app"].startswith("pyproject.toml [project.")
+    assert {"src.ui.launcher", "src.ui.dialogs", "src.ui.native.chooser_dialog",
+            "src.ui.native.gate_dialog", "src.ui.web"} <= {
+        name for name, why in found.items() if why.startswith("build.py")}
+    assert {"src.core.mission_runner", "src.core.suicide_setup"} <= set(found)
 
 
 # The guard itself, on made-up modules.
@@ -571,27 +637,61 @@ def test_an_entry_whose_call_went_away_is_named():
     assert stale([], [entry]) == [entry]
 
 
-def test_an_entry_in_a_file_a_launch_reaches_is_named():
-    entry = ("src/app.py", "_message_box", "text", KINDS["ERROR"])
+TABS = "src/ui/qt/gate_setup_dialog.py"
+DEBT = [(TABS, "GateSetupDialog._save", "str(exc)", KINDS["ERROR"])]
+PYPROJECT = '[project.scripts]\ncyber-controller = "src.app:main"\n'
 
-    assert launched_entries([entry]) == [entry]
+
+def _doors_of(sources: dict[str, str], known=DEBT) -> list[str]:
+    return doors(known, {TABS: "", **sources}, {"pyproject.toml": PYPROJECT, "build.py": ""})
 
 
-@pytest.mark.parametrize("source", [
-    "from src.ui.qt.main_window import launch_qt\nlaunch_qt(None)\n",
-    "from src.ui.qt import main_window\n",
-    "import importlib\nimportlib.import_module('src.ui.qt.main_window')\n",
-    "def f(m):\n    return m.CyberControllerWindow(None)\n",
+@pytest.mark.parametrize("sources", [
+    {"src/app.py": "from src.ui.qt.gate_setup_dialog import GateSetupDialog\n"
+                   "GateSetupDialog().exec_()\n"},
+    {"src/app.py": "from src.ui.qt import gate_setup_dialog\n"},
+    {"src/app.py": "import src.ui.qt.gate_setup_dialog\n"},
+    {"src/app.py": "WINDOW = 'src.ui.qt.gate_setup_dialog:GateSetupDialog'\n"},
+    {"src/app.py": "WINDOW = 'src.ui.qt.gate_setup_dialog.GateSetupDialog'\n"},
+    {"src/app.py": "def main():\n    from src.ui import dialogs\n",
+     "src/ui/dialogs.py": "import importlib\nimportlib.import_module('src.ui.qt.chooser')\n",
+     "src/ui/qt/chooser.py": "from . import gate_setup_dialog\n"},
 ])
-def test_a_door_to_the_qt_tabs_is_found_while_the_list_holds_a_debt(source):
-    debt = [(TAB, "T.f", "name", KINDS["AIR"])]
-
-    assert doors_left_open(debt, {"src/ui/somewhere.py": source})
-    assert doors_left_open([(TAB, "T.f", "name", APP_OWN)], {"src/ui/somewhere.py": source}) == []
+def test_a_file_that_holds_an_entry_is_a_door_when_a_launch_reaches_it(sources):
+    assert len(_doors_of(sources)) == 1
 
 
-def test_the_window_built_by_launch_qt_itself_is_no_door():
-    source = "def launch_qt(a):\n    return CyberControllerWindow(a)\n"
+def test_a_door_names_its_entry_and_the_way_a_launch_reaches_it():
+    found = _doors_of({"src/app.py": "def main():\n    from src.ui import dialogs\n",
+                       "src/ui/dialogs.py": "from src.ui.qt.gate_setup_dialog import Dialog\n"})
 
-    assert doors({MAIN_WINDOW: source}) == []
-    assert doors({"src/ui/other.py": source}) == ["src/ui/other.py:2 CyberControllerWindow()"]
+    assert found == [
+        "src/ui/qt/gate_setup_dialog.py GateSetupDialog._save: str(exc)\n    reached: "
+        "pyproject.toml [project.scripts] cyber-controller > src.app > src.ui.dialogs > "
+        "src.ui.qt.gate_setup_dialog"]
+
+
+def test_an_entry_of_the_apps_own_words_is_a_door_too():
+    own = [(TABS, "GateSetupDialog._refresh", "access_gate.state_line()", APP_OWN)]
+
+    assert _doors_of({"src/app.py": "import src.ui.qt.gate_setup_dialog\n"}, own)
+
+
+def test_a_file_that_holds_an_entry_and_that_no_launch_reaches_is_no_door():
+    tabs = {"src/ui/qt/main_window.py": "from src.ui.qt import gate_setup_dialog\n"}
+
+    assert _doors_of({"src/app.py": "from src.ui import dialogs\n", "src/ui/dialogs.py": "",
+                      **tabs}) == []
+
+
+@pytest.mark.parametrize("pyproject, build, source", [
+    ('[project.gui-scripts]\ncc-gui = "src.ui.qt.gate_setup_dialog:main"\n', "", ""),
+    ("", "cmd = ['--hidden-import', 'src.ui.qt.gate_setup_dialog']\n", ""),
+    ("", "_ENTRY = _ROOT / 'src' / 'ui' / 'qt' / 'gate_setup_dialog.py'\n", ""),
+    ("", "", "if __name__ == '__main__':\n    GateSetupDialog().exec_()\n"),
+])
+def test_a_file_that_holds_an_entry_is_a_door_when_the_packaging_starts_it(pyproject, build,
+                                                                           source):
+    found = doors(DEBT, {TABS: source}, {"pyproject.toml": pyproject, "build.py": build})
+
+    assert len(found) == 1
