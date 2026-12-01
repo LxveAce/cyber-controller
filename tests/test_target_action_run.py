@@ -902,3 +902,63 @@ def test_what_became_of_a_run_cannot_be_changed_by_whoever_holds_it(bench):
     run = bench.run()
     with pytest.raises(dataclasses.FrozenInstanceError):
         run.outcome = "sent"
+
+
+def ask_then_say_yes(bench, target, name, lines, port="COM3"):
+    """The person sends the run, is asked, and says yes to the words they were asked with."""
+    return [run_target_action(bench.dm, target, port, name, lines=lines, origin=Origin.PERSON,
+                              confirmed=said, settings=DEFAULTS, asked=bench.asked)
+            for said in (False, True)]
+
+
+@pytest.mark.parametrize("said", ["true", 1, "yes"])
+def test_only_a_literal_true_answers_the_words_the_app_asked_with(bench, said):
+    board = bench.plug()
+    found = bench.found()
+    bench.run(confirmed=False, target=found)
+
+    run = run_target_action(bench.dm, found, "COM3", "Deauth AP", lines=DEAUTH,
+                            origin=Origin.PERSON, confirmed=said, settings=DEFAULTS,
+                            asked=bench.asked)
+
+    assert (run.outcome, board.wire) == ("needs_confirm", [])
+
+
+def test_a_yes_counts_for_the_action_it_was_asked_about_and_for_no_other(bench):
+    board = bench.plug()
+    found = bench.found()
+
+    asked = bench.run(confirmed=False, target=found)
+    bench.run("Evil Portal", ("evilportal -c setap 3", "evilportal -c start"), confirmed=False,
+              target=found)
+    went = run_target_action(bench.dm, found, "COM3", "Deauth AP", lines=DEAUTH,
+                             origin=Origin.PERSON, confirmed=True, settings=DEFAULTS,
+                             asked=bench.asked)
+
+    assert (asked.outcome, went.outcome) == ("needs_confirm", "sent")
+    assert board.wire == list(DEAUTH)
+
+
+def test_a_yes_on_one_board_is_asked_again_on_another(bench):
+    first, other = bench.plug("COM3"), bench.plug("COM5")
+    found = bench.found()
+    ask_then_say_yes(bench, found, "Rickroll Beacon", ("attack -t rickroll",))
+
+    on_other = run_target_action(bench.dm, found, "COM5", "Rickroll Beacon",
+                                 lines=("attack -t rickroll",), origin=Origin.PERSON,
+                                 confirmed=True, settings=DEFAULTS, asked=bench.asked)
+
+    assert on_other.outcome == "needs_confirm"
+    assert (first.wire, other.wire) == (["attack -t rickroll"], [])
+
+
+def test_a_yes_about_one_target_is_asked_again_for_another(bench):
+    board = bench.plug()
+    one, another = bench.found(), bench.found(index=4, mac=NEIGHBOUR)
+    bench.run("Rickroll Beacon", ("attack -t rickroll",), confirmed=False, target=one)
+
+    run = run_target_action(bench.dm, another, "COM3", "Rickroll Beacon",
+                            lines=("attack -t rickroll",), origin=Origin.PERSON,
+                            confirmed=True, settings=DEFAULTS, asked=bench.asked)
+
+    assert run.outcome == "needs_confirm" and board.wire == []

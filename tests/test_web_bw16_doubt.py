@@ -361,6 +361,28 @@ def test_a_scan_whose_older_names_went_says_so(bench):
         "not name every number the scan gave twice. Scan again to be sure.")
 
 
+def test_the_names_a_doubt_is_about_are_given_at_their_own_row(bench):
+    bench.scan(row(3, "Real"), row(3, "Home"), row(5, "Net5"))
+
+    listed = bench.listed(5)
+
+    assert listed["names"] == [{"row": 3, "name": "Real"}, {"row": 3, "name": "Home"},
+                               {"row": 5, "name": "Net5"}]
+    assert listed["label"].endswith(
+        "The board's list read at row 3: Real\nThe board's list read at row 3: Home\n"
+        "The board's list read at row 5: Net5")
+
+
+def test_a_row_out_of_order_is_named_by_its_own_number(bench):
+    bench.scan(*rows(0, 2, 1))
+
+    assert bench.listed(2)["doubt"] == (
+        "This row may not be the board's. In this scan COM7 printed number 1 after number 2, "
+        "and its own list only rises, so a name sent by a device nearby may have printed a row. "
+        "Deauth (this index) acts on the board's own number 2, whatever name it has. Scan again "
+        "to be sure.")
+
+
 def test_a_name_with_control_bytes_is_named_without_them(bench):
     bench.scan(row(3, "Real"), row(3, "Ho\x1b[2Jme"))
 

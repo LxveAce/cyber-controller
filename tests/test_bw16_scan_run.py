@@ -277,6 +277,65 @@ def test_a_run_whose_names_went_says_so_from_the_line_that_makes_it_doubtful():
         {"reason": "broken", "numbers": [], "names": []}, NAMES_WENT]
 
 
+def test_a_run_keeps_the_names_of_256_rows_and_no_fewer():
+    proto = BW16Protocol()
+    proto.reset_scan_index()
+
+    events = found(read(proto, HEAD, *[row(n, f"Net{n}") for n in range(256)], row(0, "Again")))
+
+    assert events[-1].data["doubt"] == [
+        {"reason": "order", "numbers": [255, 0], "names": []},
+        {"reason": "twice", "numbers": [0], "names": ["Net0", "Again"]}]
+
+
+def test_a_command_that_is_no_scan_leaves_the_list_and_its_numbers_as_they_are():
+    bench = Bench()
+    bench.scan(*rows(0, 1))
+
+    bench.writes("AT+STOP")
+    bench.board.prints(*rows(2, 3))
+
+    assert [bench.ap(n).extra["index"] for n in range(4)] == [0, 1, 2, 3]
+    assert [bench.ap(n).extra.get("doubt") for n in range(4)] == [None] * 4
+
+
+def test_a_write_of_a_command_that_is_no_scan_that_failed_takes_back_nothing():
+    bench = Bench()
+    bench.scan(*rows(0, 1))
+
+    take_back = bench.ingest.note_command_writing("COM7", "AT+STOP")
+    take_back()
+    bench.board.prints(*rows(2))
+
+    assert (bench.ap(2).extra["run"], bench.ap(2).extra.get("doubt")) == (1, None)
+
+
+def test_a_parser_with_no_word_on_restarts_is_noted_as_before():
+    from src.protocols.marauder import MarauderProtocol
+    ingest = TargetIngestor(TargetPool(EventBus()))
+    ingest.attach(Board("COM9"), MarauderProtocol())
+
+    assert callable(ingest.note_command_writing("COM9", "scanap"))
+
+
+def test_a_number_listed_again_is_seen_last_and_told_as_seen_again():
+    bench = Bench()
+    added: list[str] = []
+    bench.pool.bus.subscribe("target.added", lambda _topic, payload: added.append(payload["mac"]))
+    bench.scan(*rows(0, 1))
+
+    bench.scan(row(0, "Other"))
+
+    assert added == ["idx:COM7:0", "idx:COM7:1"]
+    assert [t.key for t in bench.pool.all()] == ["ap:idx:COM7:1", "ap:idx:COM7:0"]
+
+
+def test_a_name_is_shown_without_a_lone_half_of_a_pair():
+    from src.core.action_resolver import shown_name
+
+    assert shown_name("a\ud800b") == "ab"
+
+
 def test_a_doubt_marks_no_row_of_an_earlier_scan():
     bench = Bench()
     bench.scan(*rows(0, 1))
@@ -563,6 +622,10 @@ def test_an_action_that_does_not_act_on_the_number_carries_no_doubt(monkeypatch)
 
     assert [(a.name, bool(a.doubt)) for a in offer.actions] == [
         ("By name", False), ("By number", True)]
+    # A doubt is said with the names it is about, also on a board that says nothing of its
+    # numbers.
+    assert [(a.name, a.names) for a in offer.actions] == [
+        ("By name", ()), ("By number", ((3, "Net3"),))]
 
 
 def test_every_action_on_a_bw16_s_number_says_the_board_acts_on_its_own_row():
@@ -608,4 +671,5 @@ def test_an_action_on_the_number_another_firmware_gave_carries_no_note():
 
     [offer] = ActionResolver(SimpleNamespace(list_connected=lambda: [board])).offers(seen)
 
-    assert {a.name: a.note for a in offer.actions if a.uses_index}["Deauth AP"] == ""
+    assert {a.name: (a.note, a.names) for a in offer.actions if a.uses_index}["Deauth AP"] == (
+        "", ())
