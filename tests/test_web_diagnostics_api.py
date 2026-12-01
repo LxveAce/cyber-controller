@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import itertools
 import json
 import logging
 import re
@@ -730,6 +731,53 @@ def test_everything_handed_over_is_looked_for_so_the_redactor_s_order_decides_no
     gathered = gathered_from(targets=names, captures=captured, devices=[board])
     assert gathered.passed_over
     assert redaction.redact("", gathered.known).not_looked_for == {}
+
+
+#: Values of each kind of ``Known``: a repeat, a name in other capitals, a secret and a name of
+#: the same letters, a value at each least and one under it, and values with spaces.
+OFFERED = [("secret", "abcd"), ("secret", "abc"), ("network-name", "xyz"), ("network-name", "xy"),
+           ("device-name", "Cafe Net"), ("network-name", "CAFE NET"), ("network-name", "abcd"),
+           ("secret", "abcd"), ("user", "robin-hood"), ("computer", "deskbox"),
+           ("network-name", " xyz "), ("secret", "hunter2-of-robin")]
+FIELDS = {"secret": "secrets", "user": "user_names", "computer": "computer_names",
+          "network-name": "network_names", "device-name": "device_names"}
+#: A limit no split of ``OFFERED`` reaches.
+ROOMY = 1000
+
+
+def known_of(*pairs) -> redaction.Known:
+    return redaction.Known(**{field: tuple(value for kind, value in pairs if kind == of)
+                              for of, field in FIELDS.items()})
+
+
+def not_looked_for(known: redaction.Known, most: int) -> int:
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(redaction, "MOST_VALUES", most)
+        return sum(redaction.redact("", known).not_looked_for.values())
+
+
+def test_what_fits_beside_the_person_s_own_is_what_the_redactor_looks_for_in_every_split(
+        monkeypatch):
+    monkeypatch.setattr(redaction, "MOST_VALUES", 5)
+    for in_own in itertools.product((True, False), repeat=len(OFFERED)):
+        own = [pair for pair, is_own in zip(OFFERED, in_own) if is_own]
+        more = [pair for pair, is_own in zip(OFFERED, in_own) if not is_own]
+        # The person's own values are handed over whole, also past the limit.
+        if not_looked_for(known_of(*own), 5) != not_looked_for(known_of(*own), ROOMY):
+            continue
+        given, left = redaction.fitting(known_of(*own), more)
+        merged = known_of(*own, *given)
+        # Everything given is looked for: what is not was too short, whatever the limit.
+        assert not_looked_for(merged, 5) == not_looked_for(merged, ROOMY), (own, given)
+        # Each value left out is one the redactor would have passed over for the limit alone,
+        # and all of them together are as many as it would have counted.
+        left_out = list(dict.fromkeys(pair for pair in more if pair not in given))
+        for pair in left_out:
+            with_it = known_of(*own, *given, pair)
+            assert not_looked_for(with_it, 5) == not_looked_for(merged, 5) + 1, (own, pair)
+            assert not_looked_for(with_it, ROOMY) == not_looked_for(merged, ROOMY), (own, pair)
+        all_of_them = known_of(*own, *given, *left_out)
+        assert not_looked_for(all_of_them, 5) == not_looked_for(merged, 5) + len(left), own
 
 
 def test_a_value_too_short_to_look_for_is_said_in_the_head_and_nothing_private_is_not(rig, ring):
