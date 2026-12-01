@@ -318,8 +318,8 @@ class LxveOSProtocol(BaseProtocol):
             ev.data.update(fields)
         return ev
 
-    def _read(self, line: str) -> ParsedEvent | None:
-        line = line.strip()
+    def _read(self, given: str) -> ParsedEvent | None:
+        line = given.strip()
         if not line:
             return None
 
@@ -370,7 +370,9 @@ class LxveOSProtocol(BaseProtocol):
         if _RE_ARM_ARMED.search(line):
             return ParsedEvent("arm_state", {"state": "armed"}, line)
         for rule, seen in _ATTACK_LINES:
-            if rule.match(line):
+            # The board prints a start from a line's first column, and a name first in its row
+            # two blanks in (lxveos_cli.c:473, :778): a start is held to the line as given.
+            if rule.match(given if "started" in seen else line):
                 return ParsedEvent("attack_seen", dict(seen), line)
 
         # Anything else (boot log, help text, ack-gate messages) — surfaced as benign info.

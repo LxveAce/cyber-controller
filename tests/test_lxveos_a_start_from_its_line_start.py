@@ -5,20 +5,31 @@ The karma start line prints the name nearby phones probe for most, as it came
 cuts that line, and the app read the start only whole. A start makes the app more careful, not
 less, so it is read from its opening words: the karma line, the portal line (:2027), the portal's
 own log as it starts (lxveos_evilportal.c:339-340, with the TAG of :28) and the keyboard line
-(:2087). A name the board prints first in its row (scan, lxveos_cli.c:473; probes, :778-789) is
-at a line's start too, and its start is read: that costs only care.
+(:2087). The board prints each of them from the first column of a line of its own, and a name
+first in its row two blanks in (scan, lxveos_cli.c:473; probes, :778-789). The reader hands a
+line over with its blanks, so a start is held to the line as the reader gave it: a line that
+begins with a blank is no start, whatever follows.
 
 Lines are as LxveOS 3b1c401 prints them (kept source); the reader cuts at every line end.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
+from src.core import serial_handler
+from src.core.serial_handler import ConnectionState, SerialConnection
+from src.core.target_ingest import TargetIngestor
+from src.models.device import Device
 from src.protocols.lxveos import LxveOSProtocol
+from tests.test_bytes_are_heard import _Reads
 from tests.test_lxveos_arm_prose import (  # noqa: F401
     ARMED,
     Asked,
     _board_after,
+    _Devices,
+    _Pool,
     board_time,
 )
 from tests.test_lxveos_read_as_printed import probes_row, reader, scan_row
@@ -108,18 +119,71 @@ def test_the_log_of_another_part_of_the_board_or_another_level_is_no_start():
 
 
 @pytest.mark.parametrize("line, opening, thing", STARTS)
-def test_a_start_a_name_writes_first_in_its_row_is_read_as_a_start(line, opening, thing):
-    # A name with no line end writes it in a scan or probes row, of 32 bytes the karma and the
-    # portal's opening words only. It raises: the app is more careful. The probes row makes the
-    # colour code's escape a dot.
-    assert started(scan_row(line)) == [thing]
-    assert started(probes_row(line)) == ([] if "\x1b" in line else [thing])
+def test_a_start_with_a_blank_before_it_is_no_start(line, opening, thing):
+    for blank in (" ", "  ", "\t", "\x0b", "\xa0"):
+        assert started([blank + line]) == [], repr(blank)
+        assert started([blank + opening + "x"]) == [], repr(blank)
 
 
 @pytest.mark.parametrize("line, opening, thing", STARTS)
-def test_a_start_a_name_cuts_out_with_line_ends_is_read_as_a_start(line, opening, thing):
-    assert started(scan_row(line + "\n")) == [thing]
+def test_a_start_a_name_writes_first_in_its_row_is_no_start(line, opening, thing):
+    # A name with no line end stands two blanks into a scan or probes row.
+    assert started(scan_row(line)) == []
+    assert started(scan_row(opening + "x")) == []
+    assert started(probes_row(line)) == []
+
+
+@pytest.mark.parametrize("line, opening, thing", STARTS)
+def test_a_start_a_name_cuts_out_with_line_ends_is_a_start_only_at_the_first_column(
+        line, opening, thing):
+    # After the row's two blanks it is none. After a line end of its own it stands at the first
+    # column, as the board's own line does, and nothing tells the two apart: it raises.
+    assert started(scan_row(line + "\n")) == []
     assert started(scan_row("\n" + line + "\n")) == [thing]
+
+
+#: A port name no system has.
+PORT = "NO-SUCH-PORT-FOR-A-TEST"
+
+
+def _scan(*names: str) -> bytes:
+    """What ``scan`` prints for networks called *names* (lxveos_cli.c:470-478)."""
+    text = "  %-32s %5s %3s %-8s %s\n" % ("SSID", "RSSI", "CH", "AUTH", "BSSID")
+    for name in names:
+        text += "  %-32s %4ddB %3u %-8s %s\n" % (name, -42, 6, "wpa2", "aa:bb:cc:dd:ee:ff")
+    return text.encode()
+
+
+def _through_the_reader(monkeypatch, *reads: bytes):
+    """An LxveOS board on the app's own serial reader and ingestor after it printed *reads*, and
+    the lines the reader handed over."""
+    monkeypatch.setattr(serial_handler, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    dev = Device(port=PORT, firmware="lxveos")
+    conn = SerialConnection(PORT)
+    lines: list[str] = []
+    conn.on_line(lines.append)
+    TargetIngestor(pool=_Pool(), devices=_Devices({PORT: dev})).attach(conn, LxveOSProtocol())
+    conn._serial = _Reads(conn, list(reads))
+    conn._set_state(ConnectionState.CONNECTED)
+    conn._reader_loop()
+    return dev, lines
+
+
+@pytest.mark.parametrize("line, opening, thing", STARTS)
+def test_the_reader_hands_a_row_over_with_its_blanks_and_its_name_starts_nothing(
+        monkeypatch, line, opening, thing):
+    for end in ("\n", "\r\n"):
+        printed = _scan(opening + "x", line).replace(b"\n", end.encode())
+        dev, lines = _through_the_reader(monkeypatch, printed)
+        assert lines[1].startswith("  " + opening + "x ") and lines[2].startswith("  " + line)
+        assert dev.seen_running == (), repr(end)
+
+
+@pytest.mark.parametrize("line, opening, thing", STARTS)
+def test_the_board_s_own_start_through_the_reader_is_a_start(monkeypatch, line, opening, thing):
+    dev, lines = _through_the_reader(monkeypatch, _scan("HomeNet"), (line + "\r\n").encode())
+    assert lines[-1] == line
+    assert dev.seen_running == (thing,)
 
 
 def test_the_stops_are_read_whole_as_before():
