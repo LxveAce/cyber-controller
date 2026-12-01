@@ -40,6 +40,9 @@ HDR = {"X-CSRF-Token": "tok"}
 class FakeSerial:
     """Stands in for SerialConnection and records what reaches the wire, terminator included."""
 
+    #: Its DTR line, low as a port opens unless a person said the board is a Flipper.
+    dtr = False
+
     def __init__(self, port, line_ending="\n", reply=()):
         self.port = port
         self.line_ending = line_ending
