@@ -472,6 +472,14 @@ class TargetIngestor:
         the ordinals live on the per-connection parser, invisible to the pool."""
         return self._parsers.get(port)
 
+    def prints_from_air(self, port: str) -> tuple[str, ...]:
+        """What the board on *port* is known to run that prints what other devices send, by
+        name, as the record of its parser's connection holds it at this moment. Nothing is
+        known of a port with no parser, a parser with no table or no record. It takes no lock of
+        the ingestor's, so it never waits on a line being read."""
+        hearing = getattr(self._parsers.get(port), "hearing", None)
+        return () if hearing is None else hearing.prints_from_air()
+
     def note_command_writing(self, port: str, command: str) -> Callable[[], None] | None:
         """Tell the ingestor that *command* is about to be written to *port*.
 
