@@ -1,0 +1,215 @@
+"""What a board printed and was asked, one record per connection.
+
+A board prints names other devices chose: a scan's networks, what a portal's visitor typed. A
+name can hold a line end, and then a piece of it is a whole line of the board's, written when
+its sender chooses. So a word of the board's that would make the app less careful counts only
+as the answer to a question the app sent, on a line that was quiet before the question, with
+nothing known to run that prints what other devices send. A name from the air can write any
+line. It cannot make the app ask.
+
+Each firmware hands its table (:class:`Hears`) beside its parser. The parser of a connection
+owns one :class:`Hearing`, so a new connection gets a new record. Nothing here is written out.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Hears:
+    """What a firmware is asked, and what it runs that prints what other devices send, by its
+    own source. Values only. A question and a stop are known by their first words."""
+
+    #: Each question, and the kind of line that answers it.
+    questions: Mapping[tuple[str, ...], str]
+    #: Each stop, and what it ends, by name. A stop is a question too: the line that says it
+    #: stopped answers it, and its kind is its words, joined by a space. What it ends ends when
+    #: the board's answer to it is taken.
+    stops: Mapping[tuple[str, ...], frozenset[str]]
+    #: What prints what other devices send, at any time while it runs, by name.
+    from_air: frozenset[str]
+    #: How long the board must have sent nothing before a question, for its answer to count.
+    quiet_s: float
+    #: How long after a question a line can still answer it.
+    wait_s: float
+    #: Whether the firmware answers on the line on which it prints, as it came, what other
+    #: devices send. Then no rule of when a line counts tells a name's line from the board's
+    #: answer, and the app is never sure of a word of it that would make it less careful.
+    air_writes: bool
+
+    @property
+    def stop_lines(self) -> dict[str, str]:
+        """The line that stops each thing a stop ends, by the thing's name."""
+        return {name: " ".join(words) for words, ends in self.stops.items() for name in ends}
+
+
+def _first(table: Mapping[tuple[str, ...], object], words: tuple[str, ...]):
+    """The entry of *table* whose words *words* begin with, or None."""
+    return next((key for key in table if words[:len(key)] == key), None)
+
+
+@dataclass
+class _Asked:
+    """A line the app sent that asks the board something: a question, or a stop."""
+
+    line: str
+    at: float
+    #: The question's words in the table, and the kind of line that answers it.
+    entry: tuple[str, ...]
+    kind: str
+    #: The board had sent nothing for the quiet time before it, or it came in a run of
+    #: questions that began so.
+    quiet: bool
+    #: What the app's stops on this connection had ended by then.
+    stopped: frozenset[str]
+    #: What this line itself added to them.
+    newly: frozenset[str]
+
+
+class Hearing:
+    """What one connection's board printed and was asked: when the board last sent bytes, the
+    questions out and until when an answer may come, and what is known to run that prints what
+    other devices send, each with whether the app sent its stop. A record with no table asks
+    nothing and proves nothing."""
+
+    def __init__(self, table: Hears | None,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.table = table
+        self._clock = clock
+        self._lock = threading.Lock()
+        # The connection's start counts as heard: what the board sent before it is not known.
+        self._heard_at = clock()
+        self._stamp: Callable[[], float | None] = lambda: None
+        self._asked: list[_Asked] = []
+        # The end of the wait of the last question in a run that began on a quiet line, while
+        # the app has sent nothing but questions.
+        self._run_until: float | None = None
+        # What the app's stops ended on this connection, each since it was last seen to start.
+        self._stopped: frozenset[str] = frozenset()
+        # What is known to run that prints what other devices send, in the order learnt.
+        self._running: tuple[str, ...] = ()
+
+    def seed(self, running: Iterable[str], stamp: Callable[[], float | None]) -> None:
+        """Begin the record of a connection: *running*, what the app knew to run on the board
+        before, and *stamp*, which gives when the connection last brought bytes (None before
+        any came)."""
+        with self._lock:
+            self._stamp = stamp
+            if self.table is None:
+                return
+            for name in running:
+                if name in self.table.from_air:
+                    self._run(name)
+
+    def _run(self, name: str) -> None:
+        if name not in self._running:
+            self._running += (name,)
+
+    def _heard(self) -> float:
+        stamp = self._stamp()
+        return self._heard_at if stamp is None else max(self._heard_at, stamp)
+
+    def note(self, line: str, words: Sequence[str]) -> None:
+        """The app is about to write *line*, which the board splits into *words*. Called before
+        the write: the answer can be read before the write returns."""
+        table = self.table
+        if table is None:
+            return
+        words = tuple(words)
+        question, stop = _first(table.questions, words), _first(table.stops, words)
+        now = self._clock()
+        with self._lock:
+            if question is None and stop is None:
+                # Anything else can print what other devices chose.
+                self._run_until = None
+                return
+            quiet = (now - self._heard() >= table.quiet_s
+                     or (self._run_until is not None and now <= self._run_until))
+            self._run_until = now + table.wait_s if quiet else None
+            newly = (table.stops[stop] if stop is not None else frozenset()) - self._stopped
+            self._stopped |= newly
+            entry = question if question is not None else stop
+            kind = table.questions[question] if question is not None else " ".join(stop)
+            self._asked.append(_Asked(line, now, entry, kind, quiet, self._stopped, newly))
+
+    def forget(self, line: str) -> None:
+        """Take back the newest note of *line*: it was not written after all."""
+        with self._lock:
+            self._run_until = None
+            for at in range(len(self._asked) - 1, -1, -1):
+                if self._asked[at].line == line:
+                    self._stopped -= self._asked.pop(at).newly
+                    return
+
+    def started(self, name: str) -> None:
+        """The board said it started *name*. That is taken from any line: it makes the app
+        more careful."""
+        with self._lock:
+            self._stopped -= {name}
+            if self.table is not None and name in self.table.from_air:
+                self._run(name)
+
+    def heard(self, now: float) -> None:
+        """A line of the board's was read at *now*."""
+        with self._lock:
+            self._heard_at = now
+
+    def doubt(self, kind: str, now: float) -> dict | None:
+        """What the record knows of a line read at *now* that answers a question of *kind*:
+        None when no such question is out, which then changes nothing. Otherwise the line uses
+        up the newest such question, and this gives the fields its event carries: ``answer``,
+        with ``printing`` when the board sent bytes within the quiet time before the question
+        and ``stopped``, what the app's stops on this connection had ended by then and that
+        was not seen to start since; and ``air``, what runs that prints what other devices send
+        and that the app had sent no stop for before the question, or that started after it.
+        :func:`doubt_of` reads them."""
+        table = self.table
+        if table is None:
+            return None
+        with self._lock:
+            self._asked = [asked for asked in self._asked if now - asked.at <= table.wait_s]
+            at = next((at for at in range(len(self._asked) - 1, -1, -1)
+                       if self._asked[at].kind == kind), None)
+            if at is None:
+                return None
+            # One question takes one answer: a line after it in the same wait, which a name
+            # from the air can be, answers nothing.
+            asked = self._asked.pop(at)
+            stopped = asked.stopped & self._stopped
+            answer: dict = {}
+            if not asked.quiet:
+                answer["printing"] = True
+            if stopped:
+                answer["stopped"] = sorted(stopped)
+            fields = {"answer": answer}
+            air = tuple(name for name in self._running if name not in stopped)
+            if air:
+                fields["air"] = list(air)
+            elif asked.quiet and asked.entry in table.stops:
+                # The board's own answer to the app's stop: what it ends no longer runs.
+                ends = table.stops[asked.entry]
+                self._running = tuple(name for name in self._running if name not in ends)
+            return fields
+
+    def prints_from_air(self) -> tuple[str, ...]:
+        """What is known to run on the board that prints what other devices send, by name."""
+        with self._lock:
+            return self._running
+
+
+def doubt_of(data: dict) -> str | None:
+    """Why the app does not take the word of an event's *data* that would make it less
+    careful, from the fields :meth:`Hearing.doubt` gave it: None when it answers no question of
+    the app's, and changes nothing; "air" when something that prints what other devices send
+    may have written it; "printing" when the board was printing as it was asked; "" when it is
+    the board's answer, and is taken."""
+    answer = data.get("answer")
+    if answer is None:
+        return None
+    if data.get("air"):
+        return "air"
+    return "printing" if answer.get("printing") else ""
