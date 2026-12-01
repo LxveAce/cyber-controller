@@ -16,15 +16,16 @@ from src.security.win_acl import secure_dir
 
 @contextlib.contextmanager
 def advisory_lock(lock_path: Path):
-    """Hold the lock file for the body.
+    """Hold the lock file for the body, and give whether it is held.
 
-    Where the system has no such lock, or the lock file cannot be made, the body runs without
-    it: the caller's lock inside its own process still holds, and a file that cannot be locked
-    must not stop the app.
+    Where the system has no such lock, the lock file cannot be made, or another process keeps
+    the lock longer than the system waits, the body runs without it: the caller's lock inside
+    its own process still holds, and a file that cannot be locked must not stop the app. What it
+    gives is then False, for a body that must not rewrite a file without the lock.
     """
     with contextlib.suppress(Exception):
         secure_dir(lock_path.parent)
-    fh = None
+    fh, held = None, False
     try:
         try:
             fh = open(lock_path, "a+b")
@@ -35,9 +36,10 @@ def advisory_lock(lock_path: Path):
             else:
                 import fcntl
                 fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            held = True
         except (OSError, ImportError):
             pass
-        yield
+        yield held
     finally:
         if fh is not None:
             try:

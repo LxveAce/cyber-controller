@@ -84,6 +84,10 @@ ALLOWED = [
      "How many NUL bytes were taken off, and the name of a file of the activity log with no "
      "folder. No text of the record."),
     ('src/security/audit_trail.py',
+     'log.warning("A torn last line of %s was not mended: the file is in use, and the lock " '
+     '"other processes share could not be taken. The line is kept.", path.name)',
+     "The name of a file of the activity log, with no folder. No text of the line."),
+    ('src/security/audit_trail.py',
      'log.warning("The last record of %s could not be read", path)',
      OWN_FILE),
     ('src/security/encrypted_storage.py',
