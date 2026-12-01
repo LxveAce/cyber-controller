@@ -1051,7 +1051,7 @@ class DeviceManager:
         returns, also when the port answered an earlier question: the same silence is what an
         ESP32 behind the bridge looks like. The port is then unknown again, and the result's
         ``note`` is :data:`FLIPPER_SILENT`, or :data:`FLIPPER_SILENT_AFTER_AN_ANSWER` where the
-        line an earlier answer kept high falls. The word goes to the board and into no log,
+        line was high as the question went out and is low at its end. The word goes to the board and into no log,
         record or error.
         RTS is never raised. A port a person marked a Flipper is asked the same word, its line
         high on their word, since no line a board prints by itself names a Flipper. A probe holds
@@ -1123,7 +1123,7 @@ class DeviceManager:
                         if self._probe_tokens.get(port) is not token:
                             raise SendRefused(IDENTIFY_OVERTAKEN)
                     if ask_flipper:
-                        was_high = _dtr_for(dev, own)
+                        was_high = conn.dtr
                         own.asker = token
                         own.answered_on = own.proven_at = None
                         conn.set_dtr(True)
@@ -1174,12 +1174,6 @@ class DeviceManager:
                         proven = True
                         if ask_flipper:
                             wire.answered_on = wire.epoch
-            if ask_flipper and flipper_identity and not result.identified:
-                # The line an earlier answer kept high falls at the end.
-                fell = was_high and not _dtr_for(dev, own)
-                return replace(result, note=FLIPPER_SILENT_AFTER_AN_ANSWER if fell
-                               else FLIPPER_SILENT)
-            return result
         finally:
             with self._lock:
                 if self._probe_tokens.get(port) is token:
@@ -1192,6 +1186,13 @@ class DeviceManager:
                 self._set_line(port)
             if changed or moved or proven:
                 self._fire_changed(dev)
+        if ask_flipper and flipper_identity and not result.identified:
+            # What the line did, as the connection was told: high as the question went out,
+            # and low now that the probe has ended.
+            fell = was_high and not conn.dtr
+            return replace(result, note=FLIPPER_SILENT_AFTER_AN_ANSWER if fell
+                           else FLIPPER_SILENT)
+        return result
 
     # ── Hot-plug monitor ─────────────────────────────────────────────
 

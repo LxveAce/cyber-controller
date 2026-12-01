@@ -767,10 +767,12 @@ def test_an_answer_holds_only_for_the_link_it_came_on(monkeypatch):
     board = opened.boards[0]
     board.answers = {}
     board.relink()
+    assert board.dtr is True
 
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
 
-    assert not result.identified and result.note == SILENT
+    # The line was high as the question went out and is low now: the note says it fell.
+    assert not result.identified and result.note == SILENT_AFTER_AN_ANSWER
     assert board.dtr is False
 
 
