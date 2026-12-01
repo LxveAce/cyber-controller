@@ -129,8 +129,8 @@ def test_install_rayhunter_refuses_when_published_checksum_unverifiable(monkeypa
 
     zip_name = "rayhunter-x86_64.zip"
     assets = [
-        {"name": zip_name, "browser_download_url": "https://x.example/r.zip"},
-        {"name": zip_name + ".sha256", "browser_download_url": "https://x.example/r.zip.sha256"},
+        {"name": zip_name, "browser_download_url": "https://github.com/x/r.zip"},
+        {"name": zip_name + ".sha256", "browser_download_url": "https://github.com/x/r.zip.sha256"},
     ]
     monkeypatch.setattr(adb, "_github_latest", lambda repo: ("v1.0", assets))
     monkeypatch.setattr(adb, "_pick_platform_asset", lambda a: assets[0])
@@ -138,7 +138,8 @@ def test_install_rayhunter_refuses_when_published_checksum_unverifiable(monkeypa
     import pytest
     monkeypatch.setattr(adb, "_kept_archive", lambda *a, **k: pytest.fail("it was fetched"))
     # A published but empty/malformed checksum: expected_raw.split()[0] raises IndexError.
-    monkeypatch.setattr(adb, "_http_get", lambda url: b"")
+    from tests.github_stand_in import GitHub
+    monkeypatch.setattr(adb, "_OPENER", GitHub({"https://github.com/x/r.zip.sha256": b""}))
     called = {"extract": False, "run": False}
     monkeypatch.setattr(adb, "_extract_zip", lambda *a, **k: called.__setitem__("extract", True))
     monkeypatch.setattr(adb, "_run_adb",

@@ -100,11 +100,6 @@ def _open(url: str):
     return _OPENER.open(urllib.request.Request(url, headers=_UA), timeout=60)
 
 
-def _http_get(url: str) -> bytes:
-    with _open(url) as r:
-        return r.read()
-
-
 # ---------------------------------------------------------------------------
 # ADB plumbing
 # ---------------------------------------------------------------------------
@@ -533,6 +528,9 @@ def _find_installer_binary(extract_dir: str) -> Optional[str]:
 
 #: A SHA-256 digest as the first word of a ``.sha256`` file gives it, in small letters.
 _DIGEST = re.compile("[0-9a-f]{64}")
+#: The most of a ``.sha256`` file that is read: 64 hex digits, two blanks and the archive's
+#: name. Those of RayHunter v0.13.0 have 98 to 103 bytes.
+_MOST_SHA256_FILE_BYTES = 4096
 
 
 def _checksum_for(assets: List[Dict], name: str, on_line: Line) -> Optional[str]:
@@ -554,7 +552,12 @@ def _checksum_for(assets: List[Dict], name: str, on_line: Line) -> Optional[str]
     if not url:
         raise ValueError(f"{file} has no address")
     try:
-        body = _http_get(url)
+        body = downloads.whole(lambda: _open(url), file, _MOST_SHA256_FILE_BYTES)
+    except downloads.Refused as exc:
+        # Longer than the most, or shorter than its answer declared: the store's words for
+        # either count in MB.
+        raise ValueError(f"{file} could not be read whole within {_MOST_SHA256_FILE_BYTES} "
+                         "bytes, the most the app takes of a .sha256 file") from exc
     except Exception as exc:
         raise ValueError(f"{file} could not be fetched: {exc}") from exc
     try:

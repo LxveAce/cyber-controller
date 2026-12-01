@@ -268,7 +268,9 @@ def test_provision_installer_failure_keeps_existing(tmp_path, monkeypatch):
     z.write_text("zip")
     import contextlib
     monkeypatch.setattr(a, "_kept_archive", lambda *args, **kw: contextlib.nullcontext(str(z)))
-    monkeypatch.setattr(a, "_http_get", lambda url: b"deadbeef" * 8 + b"  pkg.zip\n")
+    from tests.github_stand_in import GitHub
+    monkeypatch.setattr(a, "_OPENER", GitHub({
+        "https://github.com/x/pkg.zip.sha256": b"deadbeef" * 8 + b"  pkg.zip\n"}))
 
     def bad_extract(zip_path, dest, on_line):
         raise RuntimeError("corrupt archive")

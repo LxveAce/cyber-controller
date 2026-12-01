@@ -24,7 +24,7 @@ import pytest
 
 from src.core import downloads, flash_core, releases
 from src.core.backends import adb_backend
-from tests.github_stand_in import Answer, GitHub, asset, refusal_sent_at
+from tests.github_stand_in import ITS_OWN, Answer, GitHub, asset, refusal_sent_at
 
 REPO = "EFForg/rayhunter"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -165,7 +165,7 @@ class AsItArrives(Answer):
 
     def read(self, most: int = -1) -> bytes:
         if most is None or most < 0:
-            pytest.fail("the archive was read whole")
+            pytest.fail("a file of the release was read whole")
         return super().read(most)
 
 
@@ -189,7 +189,7 @@ def a_release_of(body: bytes, *, sha256_file: bytes | None = None, archive=None,
     files = {API: release(body, sha256_file=sha256_file != b"", **listed),
              address_of(ARCHIVE): AsItArrives(body) if archive is None else archive}
     if sha256_file != b"":
-        files[address_of(SHA256_FILE)] = sha256_file or sha256_file_of(body)
+        files[address_of(SHA256_FILE)] = AsItArrives(sha256_file or sha256_file_of(body))
     return files
 
 
@@ -345,6 +345,44 @@ def test_an_archive_whose_name_is_no_plain_file_name_is_refused_and_not_asked_fo
     assert orbic.said[-1] == refused(f"{name!r} is not a name the app keeps a file under.")
     assert orbic.github.asked == [API]
     nothing_was_installed(orbic)
+
+
+# -- the .sha256 file ----------------------------------------------------------------------------
+
+#: The most the app takes of a ``.sha256`` file. Those of v0.13.0 have 98 to 103 bytes.
+LONGEST = 4096
+
+
+def a_sha256_file_of(size: int, declares=ITS_OWN) -> AsItArrives:
+    """The archive's ``.sha256`` file, with blanks after it up to *size* bytes."""
+    return AsItArrives(sha256_file_of(an_archive()).ljust(size, b" "), declares=declares)
+
+
+@pytest.mark.parametrize("declares", [ITS_OWN, None], ids=["its length", "no length"])
+@pytest.mark.parametrize("size", [LONGEST + 1, 5 * 1024], ids=["a byte too long", "5 KB"])
+def test_a_sha256_file_longer_than_the_most_is_refused_and_the_archive_not_asked_for(
+        monkeypatch, tmp_path, size, declares):
+    files = a_release_of(an_archive())
+    served = files[address_of(SHA256_FILE)] = a_sha256_file_of(size, declares)
+    orbic = Orbic(monkeypatch, tmp_path, files)
+
+    assert orbic.install() == 1
+
+    assert orbic.said[-1] == (
+        f"[error] could not get the rayhunter installer: the release's {SHA256_FILE} could not "
+        f"be read whole within {LONGEST} bytes, the most the app takes of a .sha256 file")
+    assert served.given <= LONGEST + 1
+    assert address_of(ARCHIVE) not in orbic.github.asked
+    nothing_was_installed(orbic)
+
+
+@pytest.mark.parametrize("declares", [ITS_OWN, None], ids=["its length", "no length"])
+def test_a_sha256_file_of_the_most_gives_its_digest(monkeypatch, tmp_path, declares):
+    files = a_release_of(an_archive())
+    files[address_of(SHA256_FILE)] = a_sha256_file_of(LONGEST, declares)
+    orbic = Orbic(monkeypatch, tmp_path, files)
+
+    assert orbic.install() == 0 and len(orbic.ran) == 1
 
 
 def test_the_older_install_says_why_github_gave_no_release(monkeypatch, tmp_path):
