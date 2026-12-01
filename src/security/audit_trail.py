@@ -274,7 +274,7 @@ UNKNOWN: NotWritten = {"records": None, "from": None, "to": None, "mark": None}
 def _count_in(data: bytes) -> NotWritten | None:
     """The count kept in *data*, or None when it holds none."""
     try:
-        counted = json.loads(data)
+        counted = _json(data)
     except ValueError:
         return None
     if type(counted) is not dict:
