@@ -69,13 +69,40 @@ def shell():
     return page, opened
 
 
+@pytest.mark.parametrize("scheme, host, stays", [
+    ("http", "127.0.0.1", True),
+    ("https", "localhost", True),
+    ("http", "::1", True),
+    ("blob", "", True),
+    ("BLOB", "", True),
+    ("http", "example.invalid", False),
+    ("http", "", False),
+    ("ftp", "127.0.0.1", False),
+    ("file", "", False),
+    ("about", "", False),
+    ("data", "", False),
+    ("mailto", "", False),
+    ("ms-settings", "", False),
+])
+def test_only_the_app_and_its_own_blobs_stay_in_the_window(scheme, host, stays):
+    assert desktop_qt.stays_in_window(scheme, host) is stays
+
+
 @pytest.mark.parametrize("address", [
     "file://no-such-host.invalid/s/a",
     "smb://no-such-host.invalid/s",
     "ftp://no-such-host.invalid/a",
     "ms-settings://no-such-host.invalid/",
+    "ms-settings:network",
+    "mailto:a@no-such-host.invalid",
+    "smb:///no-such-host.invalid/s",
+    "file:///C:/Windows/win.ini",
+    "ftp://127.0.0.1/a",
+    "about:blank",
+    "data:text/html,no-such-host.invalid",
 ])
-def test_a_link_to_another_host_that_is_not_a_web_address_is_refused(shell, address, caplog):
+def test_a_link_that_is_not_a_web_address_is_refused_with_or_without_a_host(shell, address,
+                                                                             caplog):
     page, opened = shell
     with caplog.at_level(logging.WARNING, logger=desktop_qt.log.name):
         assert page.acceptNavigationRequest(QUrl(address), LINK, True) is False
@@ -99,7 +126,7 @@ def test_a_web_address_on_another_host_opens_in_the_system_browser(shell, addres
 @pytest.mark.parametrize("address", [
     "http://127.0.0.1:5000/reform",
     "http://localhost:5000/reform",
-    "file:///C:/Windows/win.ini",
+    "blob:http://127.0.0.1:5000/0b2c6a4e-0000-4000-8000-000000000000",
 ])
 def test_a_link_on_this_machine_stays_with_the_window(shell, address):
     page, opened = shell

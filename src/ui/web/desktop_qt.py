@@ -44,9 +44,12 @@ from src.security.desktop_bootstrap import DesktopBootstrap
 
 log = logging.getLogger(__name__)
 
-_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "")
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 #: The schemes of a link the system is asked to open: a web page, in the browser.
 _WEB_SCHEMES = ("http", "https")
+#: The schemes besides the app's own pages that the page needs inside the window: a blob: link
+#: is how it saves a file it made (the incident report's download).
+_PAGE_SCHEMES = ("blob",)
 
 # Chromium flags that trim background/telemetry services and cap the render-process count without
 # touching rendering fidelity or the security model. Set BEFORE QtWebEngine initializes; an operator
@@ -114,11 +117,19 @@ def opens_outside(scheme: str, host: str) -> bool:
     return scheme.lower() in _WEB_SCHEMES and bool(host)
 
 
+def stays_in_window(scheme: str, host: str) -> bool:
+    """Whether the window follows a link itself: one of the app's own pages, or a scheme the page
+    needs. Any other link is decided by :func:`opens_outside`, whether or not it names a host."""
+    scheme = scheme.lower()
+    return scheme in _WEB_SCHEMES and host in _LOCAL_HOSTS or scheme in _PAGE_SCHEMES
+
+
 def shell_page_class(page_class, open_url: Callable[[Any], Any]):
     """The window's page, from Qt's ``QWebEnginePage`` class and the call that opens a link.
 
-    A link on this machine stays with the window. A link to another host, and the first address
-    of a new window, are handed out when :func:`opens_outside` says so and refused otherwise.
+    A link that :func:`stays_in_window` stays with the window. Any other link, and the first
+    address of a new window, are handed out when :func:`opens_outside` says so and refused
+    otherwise.
     """
 
     def hand_out(qurl) -> None:
@@ -145,7 +156,7 @@ def shell_page_class(page_class, open_url: Callable[[Any], Any]):
 
     class ShellPage(page_class):
         def acceptNavigationRequest(self, qurl, nav_type, is_main_frame):  # noqa: N802 (Qt override)
-            if is_main_frame and qurl.host() not in _LOCAL_HOSTS:
+            if is_main_frame and not stays_in_window(qurl.scheme(), qurl.host()):
                 hand_out(qurl)
                 return False
             return super().acceptNavigationRequest(qurl, nav_type, is_main_frame)
