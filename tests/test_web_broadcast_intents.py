@@ -690,6 +690,12 @@ GATED = ("COM8 is waiting at its Dead Man's Switch prompt. Nothing was sent to a
          "Unlock it or leave it out.")
 
 
+def at_gate(port: str) -> dict:
+    """What the 409 of an intent says of a board at its prompt, sure of it."""
+    return {"port": port, "prompt": PROMPT_LINE, "notice": "", "attempts_left": None,
+            "erase_asked": False, "sure": True, "why": ""}
+
+
 def test_a_board_at_its_prompt_stops_an_intent_for_every_board(ws):
     com7, com8 = ws.board("COM7"), ws.board("COM8")
     ws.start()
@@ -698,7 +704,7 @@ def test_a_board_at_its_prompt_stops_an_intent_for_every_board(ws):
     answer = send(ws, "find_aps", signature=shown(ws, "find_aps"))
 
     assert (answer.status_code, answer.get_json()) == (
-        409, {"error": GATED, "gated": True, "ports": ["COM8"]})
+        409, {"error": GATED, "gated": True, "ports": ["COM8"], "gates": [at_gate("COM8")]})
     assert (com7.wire, com8.wire) == ([], [])
 
 
@@ -712,7 +718,7 @@ def test_a_board_that_came_to_its_prompt_since_the_list_is_named_for_its_prompt(
     answer = send(ws, "find_aps", signature=signature)
 
     assert (answer.status_code, answer.get_json()) == (
-        409, {"error": GATED, "gated": True, "ports": ["COM8"]})
+        409, {"error": GATED, "gated": True, "ports": ["COM8"], "gates": [at_gate("COM8")]})
     assert (com7.wire, com8.wire) == ([], [])
 
 
@@ -727,7 +733,8 @@ def test_every_board_at_its_prompt_is_named(ws):
     assert (answer.status_code, answer.get_json()) == (409, {
         "error": "COM7, COM9 is waiting at its Dead Man's Switch prompt. Nothing was sent to "
                  "any board. Unlock it or leave it out.",
-        "gated": True, "ports": ["COM7", "COM9"]})
+        "gated": True, "ports": ["COM7", "COM9"],
+        "gates": [at_gate("COM7"), at_gate("COM9")]})
     assert (com7.wire, com8.wire, com9.wire) == ([], [], [])
 
 

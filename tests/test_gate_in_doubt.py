@@ -17,7 +17,7 @@ pytest.importorskip("flask")
 
 from src.core.broadcast import AT_GATE, BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import GateWatch
-from src.core.device_manager import Origin, PortGated, Stop
+from src.core.device_manager import Origin, PortGated, SendRefused, Stop
 from src.ui.web.arm_api import NO_ANSWER
 from tests.support.sim_gate import CONFIRM, PROMPT, wrong_line
 from tests.test_broadcast import _Bus, bench  # noqa: F401
@@ -599,6 +599,35 @@ def test_the_body_of_a_gate_says_whether_the_app_is_sure_of_it_and_why_not(ws): 
     assert [(g["port"], g["sure"], g["why"]) for g in gates] == [
         ("COM7", False, REFUSED_IN_DOUBT), ("COM8", True, "")]
     assert (refused["gate"]["sure"], refused["gate"]["why"]) == (False, REFUSED_IN_DOUBT)
+
+
+def test_a_broadcast_refused_at_a_gate_carries_each_gate_s_body(ws):  # noqa: F811
+    portal_then_prompt(ws, silent=True)
+    sure = ws.board("COM8", "marauder")
+    ws.start()
+    sure.emit(PROMPT)
+
+    typed_out = ws.post("/api/broadcast", {"command": "status", "ports": ["COM7", "COM8"]})
+    intent = ws.post("/api/broadcast/intent", {
+        "verb": "find_aps", "signature": ws.hub.broadcast.plan(BroadcastVerb.FIND_APS).signature})
+
+    for answer in (typed_out, intent):
+        assert answer.status_code == 409
+        assert [(g["port"], g["sure"], g["why"]) for g in answer.get_json()["gates"]] == [
+            ("COM7", False, REFUSED_IN_DOUBT), ("COM8", True, "")]
+
+
+def test_a_stop_that_wrote_nothing_keeps_no_doubt(rig):  # noqa: F811
+    # A board with no text command channel takes no line, so no line counted at its gate.
+    rig.dm._prints_from_air = lambda port: ("its jammer",)
+    conn = rig.open(firmware="bluejammer")
+    conn.emit(PROMPT)
+    stopping = Stop(anyway=("its jammer",))
+
+    with pytest.raises(SendRefused, match="no text command channel"):
+        rig.dm.send_text("COM7", "stop", origin=Origin.PERSON, stop=stopping)
+
+    assert (stopping.doubt, stopping.words("COM7", 0), conn.wire) == ((), "", [])
 
 
 # -- a disarm is a stop ------------------------------------------------------------------------

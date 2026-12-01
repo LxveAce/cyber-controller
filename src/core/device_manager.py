@@ -1231,15 +1231,15 @@ class DeviceManager:
             wire = self._wires.get(port)
         own = wire is not None and wire.conn is conn
 
-        def put() -> tuple[bool, bool]:
+        def put() -> bool:
             low = own and holds_dtr_for(dev.firmware) and not conn.dtr_taken
-            delivered = deliver(conn, dev)
-            return delivered, not (low and not conn.dtr_taken)
+            if not deliver(conn, dev):
+                # Raised within the admission, so that a stop's doubt is kept only for a line
+                # that was written.
+                raise SendRefused(f"The device on {port} has no text command channel.")
+            return not (low and not conn.dtr_taken)
 
-        delivered, heard = self._admitted(port, conn, origin, put, bound, stop)
-        if not delivered:
-            raise SendRefused(f"The device on {port} has no text command channel.")
-        return heard
+        return self._admitted(port, conn, origin, put, bound, stop)
 
     def send_bytes(self, port: str, conn: Any, payload: bytes, *, origin: Origin) -> None:
         """Write raw bytes to the stream device on *conn*, the live connection of *port*, under

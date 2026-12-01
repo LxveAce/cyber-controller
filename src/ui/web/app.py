@@ -629,7 +629,8 @@ def create_app(
         known_ports=lambda ports: _known_ports(ports),
         load_settings=lambda: app_settings.load_settings(),
         confirmed=lambda data: _confirmed(data),
-        confirm_body=lambda danger, text, error: _confirm_body(danger, text, error))
+        confirm_body=lambda danger, text, error: _confirm_body(danger, text, error),
+        gate_body=lambda port: _gate_body(port))
 
     # The arm gate of a board whose firmware gates its attacks. The lamp and the consent of a
     # send read it too.
@@ -3254,7 +3255,7 @@ def create_app(
             return jsonify({
                 "error": f"{', '.join(gated)} is waiting at its Dead Man's Switch prompt. Nothing "
                          "was sent to any device. Unlock it or leave it out.",
-                "gated": True, "ports": gated,
+                "gated": True, "ports": gated, "gates": [_gate_body(port) for port in gated],
             }), 409
         danger = safety.worst_of(*(safety.command_danger(command, _firmware_of(p)) for p in ports))
         offensive = bool(danger)
