@@ -187,10 +187,13 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     person named one, and a device's name only when it is a name.
 
     The redactor looks for at most ``redaction.MOST_VALUES`` values, every secret before any
-    name. What captures hold comes in thousands, so it is offered last, the newest capture
-    first, and handed over only as far as ``redaction.fitting`` says the redactor looks for it
-    beside everything else: the person's own secrets and names are always looked for. What did
-    not fit is in ``passed_over``, once each.
+    name. The names of networks and what captures hold are filled by whoever is near and come
+    in thousands, so they are offered last: each capture's secrets and its network's name, the
+    newest capture first, then those of the rows held apart, then the names of the target pool.
+    They are handed over only as far as ``redaction.fitting`` says the redactor looks for them
+    beside the person's own secrets and names, which are always looked for. So the redactor
+    looks for all it is handed, and the order it reads them in decides nothing. What did not
+    fit is in ``passed_over``, once each.
 
     A source that raises gives nothing, and the kinds it would have given are named in
     ``not_listed``. Its error is not looked at: it may hold the very names it could not list."""
@@ -215,9 +218,13 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
                 texts.append(text)
         return tuple(texts)
 
+    def offered(kind: str, values: Iterable) -> list[tuple[str, str]]:
+        return [(kind, text) for text in handed(values, kind)]
+
     found = listed(devices, "device-name", "port")
     captured = listed(captures, "network-name", "secret") or []
-    seen = [*(listed(targets, "network-name") or ()), *captured]
+    seen = listed(targets, "network-name") or []
+
     def of_the_settings() -> list[tuple[str, str]]:
         settings = _saved(settings_file)
         return [*(("secret", value) for value in _secrets_of(settings)),
@@ -231,24 +238,27 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     named_user = credentials.source == "saved" or environ.get("CC_WEB_USER")
     own = _with_this_computer(redaction.Known(
         secrets=handed(tokens, "secret"),
-        network_names=handed((*(one.ssid for one in seen),
-                              *(one.cracked_ssid for one in captured)), "network-name"),
         device_names=handed((name for device in found or () for name in _names_of(device)),
                             "device-name"),
         user_names=handed([credentials.username] if named_user else [], "user"),
         computer_names=handed((value for kind, value in of_settings if kind == "computer"),
                               "computer"),
         ports=tuple(device.port for device in found or ())))
-    in_bulk = handed((
-        *(getattr(one, name) for one in reversed(captured) for name in CAPTURE_SECRETS),
-        *(listed(lambda: _secrets_of_rows(held_apart()), "secret") or ())), "secret")
-    given, left = redaction.fitting(own, [("secret", value) for value in in_bulk])
+    in_bulk = [
+        *(pair for one in reversed(captured) for pair in (
+            *offered("secret", (getattr(one, name) for name in CAPTURE_SECRETS)),
+            *offered("network-name", [one.ssid, one.cracked_ssid]))),
+        *offered("secret", listed(lambda: _secrets_of_rows(held_apart()), "secret") or ()),
+        *offered("network-name", (one.ssid for one in seen))]
+    given, left = redaction.fitting(own, in_bulk)
     facts: dict = {"ui": ui}
     if found is not None:
         facts.update(devices=len(found), connected=sum(1 for device in found if device.connected),
                      ports=len({device.port for device in found}))
-    return Gathered(facts, replace(own, secrets=own.secrets + tuple(
-        value for _kind, value in given)), tuple(not_listed), (*passed_over, *left))
+    return Gathered(facts, replace(
+        own, secrets=own.secrets + tuple(value for kind, value in given if kind == "secret"),
+        network_names=tuple(value for kind, value in given if kind == "network-name")),
+        tuple(not_listed), (*passed_over, *left))
 
 
 def _with_this_computer(known: redaction.Known) -> redaction.Known:

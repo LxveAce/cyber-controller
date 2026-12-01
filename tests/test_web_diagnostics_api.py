@@ -546,9 +546,10 @@ def test_a_full_capture_store_never_pushes_the_person_s_own_values_out_of_a_repo
     made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="HomeNet"))
     made.devices.add_device(Device(port="COM7", name="Marauder of Robin"))
     # Four secrets of the person's, the web user's name, this computer's user and name, and a
-    # network and a device: the redactor reads every secret before any name.
+    # device: the redactor reads every secret before any name. A network's name is filled by
+    # whoever is near, and is offered after what captures hold.
     own = [WIGLE, GITHUB, "made-password-of-the-test", "test-pass-123", "operator-of-the-test",
-           "robin", "deskbox", "HomeNet", "Marauder of Robin"]
+           "robin", "deskbox", "Marauder of Robin"]
     past = capture_store.MOST - (redaction.MOST_VALUES - len(own))
     assert past > 0
     newest, oldest = f"{capture_store.MOST - 1:08x}" * 4, f"{0:08x}" * 4
@@ -559,20 +560,20 @@ def test_a_full_capture_store_never_pushes_the_person_s_own_values_out_of_a_repo
     assert [value for value in own if value in text] == []
     assert newest not in text and oldest in text
     assert ("Not looked for, as shorter than three letters (four for a secret), not text, or past "
-            f"the first {redaction.MOST_VALUES:,} values: {past} secrets.") in head_of(text)
+            f"the first {redaction.MOST_VALUES:,} values: {past} secrets, 1 network name."
+            ) in head_of(text)
 
 
-def test_with_more_names_than_the_redactor_looks_for_no_value_of_a_capture_is_handed_over(
+def test_with_more_names_than_the_redactor_looks_for_what_captures_hold_is_looked_for_first(
         settings):
     names = [SimpleNamespace(ssid=f"network-{number:05d}")
              for number in range(redaction.MOST_VALUES + 1)]
     captured = [CaptureRecord(bssid=mac_of(number), pmkid=f"{number:08x}" * 4)
                 for number in range(5)]
-    _facts, known, _not_listed, passed_over = diagnostics_api.gathered(
-        targets=lambda: names, captures=lambda: captured, held_apart=list, devices=list,
-        credentials=SimpleNamespace(username="", source="env", generated_password=None),
-        settings_file=app_settings.SETTINGS_PATH, environ={}, ui="web")
-    assert (known.secrets, passed_over) == ((), ("secret",) * 5)
+    _facts, known, _not_listed, passed_over = gathered_from(targets=names, captures=captured)
+    assert sorted(known.secrets) == sorted(one.pmkid for one in captured)
+    # This computer's user and name, and the five PMKIDs, come before the target pool.
+    assert passed_over == ("network-name",) * (len(names) - (redaction.MOST_VALUES - 7))
 
 
 def gathered_from(*, targets=(), captures=(), held_apart=(), devices=()):
@@ -616,6 +617,50 @@ def test_only_a_value_that_did_not_fit_is_counted_and_once_however_often_it_was_
         "Taken out before you saw it: 3 secrets.",
         "Not looked for, as shorter than three letters (four for a secret), not text, or past the "
         "first 4 values: 2 secrets."]
+
+
+def test_network_names_in_thousands_never_push_the_person_s_own_boards_out_of_a_report(settings):
+    names = [SimpleNamespace(ssid=f"network-{number:05d}")
+             for number in range(redaction.MOST_VALUES + 1)]
+    board = Device(port="COM7", name="Marauder of Robin", serial_number="A50285BI")
+    gathered = gathered_from(targets=names, devices=[board])
+    # The board's name and serial number, this computer's user and name: four places.
+    past = len(names) - (redaction.MOST_VALUES - 4)
+    assert gathered.passed_over == ("network-name",) * past
+
+    made = diagnostics.build_report("Marauder of Robin, A50285BI, network-00000", facts={},
+                                    logs="none", known=gathered.known,
+                                    passed_over=gathered.passed_over)
+
+    assert "Marauder" not in made.text and "A50285BI" not in made.text
+    assert "network-00000" not in made.text
+    assert head_of(made.text)[4] == (
+        "Not looked for, as shorter than three letters (four for a secret), not text, or past the "
+        f"first {redaction.MOST_VALUES:,} values: {past} network names.")
+
+
+def test_each_capture_s_network_name_comes_with_its_secrets_the_newest_first_then_the_rest(
+        settings, monkeypatch):
+    monkeypatch.setattr(redaction, "MOST_VALUES", 5)
+    captured = [CaptureRecord(bssid=mac_of(1), ssid="OlderCafe", pmkid="older-pmkid-of-the-test"),
+                CaptureRecord(bssid=mac_of(2), ssid="NewestCafe",
+                              pmkid="newest-pmkid-of-the-test")]
+    gathered = gathered_from(targets=[SimpleNamespace(ssid="TargetNet")], captures=captured,
+                             held_apart=[{"pmkid": "pmkid-of-a-row-held-apart"}])
+    # This computer's user and name take two places, and three are left.
+    assert gathered.known.secrets == ("newest-pmkid-of-the-test", "older-pmkid-of-the-test")
+    assert gathered.known.network_names == ("NewestCafe",)
+    assert gathered.passed_over == ("network-name", "secret", "network-name")
+
+
+def test_everything_handed_over_is_looked_for_so_the_redactor_s_order_decides_nothing(settings):
+    names = [SimpleNamespace(ssid=f"network-{number:05d}") for number in range(3000)]
+    captured = [CaptureRecord(bssid=mac_of(number), ssid=f"captured-{number:05d}",
+                              pmkid=f"{number:08x}" * 4) for number in range(3000)]
+    board = Device(port="COM7", name="Marauder of Robin", serial_number="A50285BI")
+    gathered = gathered_from(targets=names, captures=captured, devices=[board])
+    assert gathered.passed_over
+    assert redaction.redact("", gathered.known).not_looked_for == {}
 
 
 def test_a_value_too_short_to_look_for_is_said_in_the_head_and_nothing_private_is_not(rig, ring):
