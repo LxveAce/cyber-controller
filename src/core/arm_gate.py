@@ -83,6 +83,8 @@ TO_BE_SURE = "Disarm it at the board, or unplug it, to be sure."
 # runs (lxveos_cli.c:200-212), and the board may be armed by more than the console the app holds.
 NOT_SAID_YET = "{} has not said whether it is armed since it was connected. Ask it."
 SAID_UNKNOWN = "{} said a state this app does not know. Ask it."
+NOT_READ = ("{} is an LxveNode. The app does not know what the board behind it runs, so it "
+            "cannot say whether that board is armed. Say what it runs.")
 ENDED_ARMED = "{} said it was armed when its connection ended. The app cannot see it now."
 ENDED_RUNNING = ("{} was running {} when its connection ended, and the app did not see {} stop. "
                  "It may still be sending.{}")
@@ -213,13 +215,15 @@ def _it(running: tuple[str, ...]) -> str:
     return "it" if len(running) == 1 else "them"
 
 
+def _runs(device: Device) -> str:
+    """The firmware *device* is read by. An LxveNode runs what it relays: the firmware a person
+    said the far board runs, when one was chosen."""
+    return device.relays or device.firmware
+
+
 def _table(device: Device) -> Hears | None:
-    """The table of *device*'s firmware, or None when it has none. An LxveNode runs what it
-    relays: the firmware a person said the far board runs, when one was chosen."""
-    name = resolve_protocol_name(device.firmware)
-    if name == "lxvenode" and device.relayed_firmware:
-        name = device.relayed_firmware
-    cls = PROTOCOLS.get(name)
+    """The table of the firmware *device* is read by, or None when it has none."""
+    cls = PROTOCOLS.get(resolve_protocol_name(_runs(device)))
     return None if cls is None else cls.HEARS
 
 
@@ -261,8 +265,9 @@ def not_known(device: Device) -> dict | None:
     line said it stopped), ``ended_armed`` (its connection ended while it said armed),
     ``not_taken`` (connected, and the app does not take its word now, see :func:`_not_taken`),
     ``air_can_write`` (connected, and its last word, ``said``, is lower than armed and a device
-    nearby can write it, see :func:`_unsure`) or ``not_said`` (connected, and it has not said in
-    this connection a state the app knows)."""
+    nearby can write it, see :func:`_unsure`), ``not_said`` (connected, and it has not said in
+    this connection a state the app knows) or ``not_read`` (a connected LxveNode, and nobody
+    said what the board behind it runs, so the app reads no state of that board)."""
     port, running = device.port, device.running_when_ended
     another = " " + MAY_BE_ANOTHER + " " + LET_GO if device.may_be_another else ""
     if running:
@@ -287,7 +292,10 @@ def not_known(device: Device) -> dict | None:
     if _unsure(device):
         return {"port": port, "why": "air_can_write", "said": device.arm_state,
                 "words": UNSURE.format(LAST_SAID[device.arm_state], TO_BE_SURE)}
-    if supports_arm(device.firmware) and device.arm_state not in _KNOWN:
+    runs = _runs(device)
+    if resolve_protocol_name(runs) == "lxvenode":
+        return {"port": port, "why": "not_read", "words": NOT_READ.format(port)}
+    if supports_arm(runs) and device.arm_state not in _KNOWN:
         said = SAID_UNKNOWN if device.arm_state else NOT_SAID_YET
         return {"port": port, "why": "not_said", "words": said.format(port)}
     return None
