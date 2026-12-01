@@ -737,14 +737,14 @@ def _word(text: str, at: int) -> bool:
     return 0 <= at < len(text) and (text[at].isalnum() or text[at] == "_")
 
 
-#: A text as the rules have left it: pieces of the text, each with, where it is a mark, the
-#: place it takes out of the text handed in.
+#: A text as the rules have left it: pieces of the text and marks, one after the other, each mark
+#: with the place it takes out of the text handed in.
 Pieces = list[tuple[str, Found | None]]
 
 
 def _apply(rule: Rule, pieces: Pieces, removed: dict[str, int]) -> Pieces:
     """*rule* run over the pieces that are not marks, so that no rule matches a mark or reads
-    across one."""
+    across one. A piece starts in the text where the mark before it ends."""
     out: Pieces = []
     at_text = 0
     for piece, taken in pieces:
@@ -758,7 +758,6 @@ def _apply(rule: Rule, pieces: Pieces, removed: dict[str, int]) -> Pieces:
             removed[kind] = removed.get(kind, 0) + 1
             at = end
         out.append((piece[at:], None))
-        at_text += len(piece)
     return out
 
 

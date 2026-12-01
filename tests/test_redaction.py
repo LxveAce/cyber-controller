@@ -679,6 +679,9 @@ def test_a_word_names_a_secret_to_a_report_as_it_does_to_the_activity_log(word):
 
 @pytest.mark.parametrize("text", [
     "loopback 127.0.0.1 and ::1 and nothing at 0.0.0.0 or ::",
+    # A PuTTY header is read from the start of a line: read inside one, it would be looked for
+    # from every letter of the line.
+    "ssid Private-Lines: 1\nAAAAIGJhc2U2NGRhdGFvZmFwcml2YXRla2V5",
     "at 12:30:45 the flash ended",
     "esptool 1.20.0 and v2.4.0, at 0x10000, 4.20 MB",
     "sha256 " + "9f2c" * 16,
@@ -913,6 +916,9 @@ def test_where_two_secrets_overlap_the_longer_goes_whole(text, secrets):
     ("x aaaa1bbbb2cccc y", Known(secrets=("aaaa1bb", "1bbbb2c", "b2cccc")), "x <secret> y",
      {"secret": 1}),
     ("joined Lantern Cove Light", Known(network_names=("Lantern Cove", "Cove Light")),
+     "joined <network-name>", {"network-name": 1}),
+    ("joined Lantern Cove Light", Known(network_names=("Lantern Cove",),
+                                        device_names=("Cove Light",)),
      "joined <network-name>", {"network-name": 1}),
     ("x abcd1234wxyz5678 y", Known(secrets=("abcd1234", "wxyz5678")), "x <secret><secret> y",
      {"secret": 2}),
@@ -1528,6 +1534,14 @@ OTHER_TASK = "I (812) wifi: connected"
     (f'"{BEGIN}\\n"\n"{KEY_DATA[0]}\\n"\n"{END}\\n";', '"<private-key>\\n";'),
     (f"boot\rI (101) app: {BEGIN}\rI (102) app: {KEY_DATA[0]}\rI (103) app: {END}\rdone",
      "boot\rI (101) app: <private-key>\rdone"),
+    # A record's number of more digits, data set in by a tab, blanks after the BEGIN, a string's
+    # escapes of CRLF, and sixteen letters on one line.
+    (f"I (99) app: {BEGIN}\nI (100) app: {KEY_DATA[0]}\nI (101) app: {END}\ndone",
+     "I (99) app: <private-key>\ndone"),
+    (f"{BEGIN}\n\t{KEY_DATA[0]}\n {KEY_DATA[2]}\n{END}", "<private-key>"),
+    (f"{BEGIN} \n{KEY_DATA[0]}\n{END}", "<private-key>"),
+    (f'"{BEGIN}\\r\\n"\n"{KEY_DATA[0]}\\r\\n"\n"{END}\\r\\n";', '"<private-key>\\r\\n";'),
+    (f"{BEGIN} MIIEvQIBADANBgkq {END}", "<private-key>"),
 ])
 def test_a_private_key_written_whole_and_plainly_goes_to_its_end_line(text, out):
     check(text, Known(), out, {"private-key": 1})
@@ -1560,17 +1574,33 @@ def test_each_key_goes_to_its_own_end_line_and_the_prose_between_keys_stays():
      f"{KEY_DATA[0]}\n-----END RSA PRIVATE KEY-----",
      f"{K}\nDEK-Info: AES-128-CBC,0A1B\nProc-Type: 4,ENCRYPTED\n\n{K}\n"
      "-----END RSA PRIVATE KEY-----"),
+    (f"-----BEGIN RSA PRIVATE KEY-----\n\nProc-Type: 4,ENCRYPTED\n{KEY_DATA[0]}\n"
+     "-----END RSA PRIVATE KEY-----",
+     f"{K}\n\nProc-Type: 4,ENCRYPTED\n{K}\n-----END RSA PRIVATE KEY-----"),
+    # Fifteen letters on one line are a short line, which comes only after a long one.
+    (f"{BEGIN} MIIEvQIBADANBgk {END}", f"{K} MIIEvQIBADANBgk {END}"),
+    # A header's name starts with a letter.
+    (f"-----BEGIN PGP PRIVATE KEY BLOCK-----\n2a: kept\n\n{KEY_DATA[0]}\n"
+     "-----END PGP PRIVATE KEY BLOCK-----",
+     f"{K}\n2a: kept\n\n{K}\n-----END PGP PRIVATE KEY BLOCK-----"),
     # Short lines before the data, three short lines, data after a short line.
     (f"{BEGIN}\nok\n{KEY_DATA[0]}\n{END}", f"{K}\nok\n{K}\n{END}"),
+    (f"{BEGIN}\nok\n{END}", f"{K}\nok\n{END}"),
     (f"{BEGIN}\n{KEY_DATA[0]}\nab\ncd\nef\n{END}", f"{K}\n{K}\n{K}\ncd\nef\n{END}"),
     (f"{BEGIN}\n{KEY_DATA[0]}\nab\n{KEY_DATA[1]}\n{END}", f"{K}\n{K}\n{K}\n{K}\n{END}"),
     # A blank inside a line of data, and an END line in another dress.
     (f"{BEGIN}\nMIIEvQIBADANBgkq hkiG9w0BAQEFAASC\n{END}", f"{K}\n{K} {K}\n{END}"),
     (f"> {BEGIN}\n> {KEY_DATA[0]}\n{END}", f"> {K}\n> {K}\n{END}"),
+    # A line that wears the dress before and not behind, behind and not before, or that is
+    # shorter than the dress.
+    (f'[\n"{BEGIN}",\n"{KEY_DATA[0]}"\n"{END}",\n]', f'[\n"{K}",\n"{K}"\n"{END}",\n]'),
+    (f"> {BEGIN}\n> {KEY_DATA[0]}\nx {KEY_DATA[1]}\n> {END}", f"> {K}\n> {K}\nx {K}\n> {END}"),
+    (f'[\n"{BEGIN}",\n"{KEY_DATA[0]}",\n",\n"{END}"\n]', f'[\n"{K}",\n"{K}",\n",\n"{END}"\n]'),
     # On one line, with more than the key's data between its BEGIN and its END.
     (f'{{"log": "{BEGIN}\\njoining with x\\n{END}"}}',
      f'{{"log": "{K}\\njoining with x\\n{END}"}}'),
     (f"{BEGIN} MIIEvQ {KEY_DATA[0]} {END} then", f"{K} MIIEvQ {K} {END} then"),
+    (f"{BEGIN} {KEY_DATA[0]} x:y {END} then", f"{K} {K} x:y {END} then"),
     (f'[{{"ssid": "{BEGIN}", "ch": 6}}, {{"ssid": "HomeNet", "ch": 1}}, '
      f'{{"ssid": "{END}", "ch": 11}}]',
      f'[{{"ssid": "{K}", "ch": 6}}, {{"ssid": "HomeNet", "ch": 1}}, '
@@ -1606,6 +1636,9 @@ def test_a_key_with_any_other_line_between_its_begin_and_its_end_goes_by_its_let
     (f"-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkq hkiG9w0BAQEFAASC\n{PROSE}",
      f"{K}\n{K} {K}\n{PROSE}"),
     (f"{BEGIN}\n  MIIEvQIBADANBgkq\n\tZmFrZQ==\n{PROSE}", f"{K}\n  {K}\n\t{K}\n{PROSE}"),
+    # Fifteen letters in a row are no run of a key.
+    (f"{BEGIN}\n{KEY_DATA[0]}\nunderestimation is fine\n{AFTER}",
+     f"{K}\n{K}\nunderestimation is fine\n{AFTER}"),
 ])
 def test_a_key_cut_off_loses_its_begin_and_its_runs_and_its_lines_stay(text, out):
     done = redact(text, Known())
@@ -1626,6 +1659,8 @@ def test_a_key_cut_off_loses_its_begin_and_its_runs_and_its_lines_stay(text, out
     (f"{BEGIN}\n{KEY_DATA[0]}\n{KEY_DATA[2]} ok", f"{K}\n{K}\n{KEY_DATA[2]} ok"),
     (f"{BEGIN}\n{KEY_DATA[2]}", f"{K}\n{KEY_DATA[2]}"),
     (f"{BEGIN}\n{KEY_DATA[0]}\n{KEY_DATA[2]}\n{KEY_DATA[2]}", f"{K}\n{K}\n{K}\n{KEY_DATA[2]}"),
+    (f'"{BEGIN}\\r\\n"\n"{KEY_DATA[0]}\\r\\n"\n"{KEY_DATA[2]}\\r\\n";',
+     f'"{K}\\r\\n"\n"{K}\\r\\n"\n"{K}\\r\\n";'),
     # A line of data split by a blank wears what stands before its first run.
     (f"{BEGIN}\n{KEY_DATA[0][:16]} {KEY_DATA[0][16:]}\n{KEY_DATA[2]}", f"{K}\n{K} {K}\n{K}"),
 ])
@@ -1893,7 +1928,8 @@ _LOG_DRESSES: dict[str, Callable[[list[tuple[str, bool]]], str]] = {
     "a timestamp": _records(lambda at, own: f"2026-11-24 10:{at // 60 % 60:02}:{at % 60:02} "
                                             f"{'INFO cc.note' if own else 'WARN cc.wifi'}: "),
     "a quote mark": _records(lambda _at, _own: "> "),
-    "a JSON text": lambda lines: '{"log": ' + json.dumps("\n".join(l for l, _o in lines)) + "}",
+    "a JSON text": lambda lines: '{"log": ' + json.dumps(
+        "\n".join(line for line, _own in lines)) + "}",
 }
 
 
@@ -2002,6 +2038,11 @@ def test_no_sixteen_letters_of_a_key_stay_in_the_texts_a_reader_made(text, data,
     (f"private_key={BEGIN}\n{KEY_DATA[0]}", (), f"private_key=<secret>\n{K}",
      {"private-key": 1, "secret": 1}, 1),
     (f"private_key={BEGIN}\nflash ok", (), "private_key=<secret>\nflash ok", {"secret": 1}, 0),
+    (f"private_key={BEGIN}\n{KEY_DATA[0]}\n{KEY_DATA[1]}", (), f"private_key=<secret>\n{K}\n{K}",
+     {"private-key": 1, "secret": 1}, 2),
+    # A run that another mark holds does not count its key again at the key's next run.
+    (f"{BEGIN}\ntoken: {KEY_DATA[0]}\n{KEY_DATA[1]}", (), f"{K}\ntoken: <secret>\n{K}",
+     {"private-key": 1, "secret": 1}, 1),
 ])
 def test_a_key_is_found_on_the_text_as_it_was_handed_in_and_overlapping_marks_all_go(
         text, secrets, out, counts, runs):
@@ -2295,6 +2336,11 @@ def test_a_signed_query_is_one_mark_also_with_a_secret_handed_in_inside_it():
           f"{ASSET}<secret>", {"secret": 1})
 
 
+def test_a_signed_query_is_one_mark_also_with_a_port_named_inside_it():
+    check(f"{ASSET}?port=COM5&sig=AbCd", Known(ports=("COM5",)), f"{ASSET}<secret>",
+          {"secret": 1})
+
+
 JANE = Known(homes=("C:\\Users\\Jane", "/home/jane"))
 
 
@@ -2414,6 +2460,7 @@ def _encoded_again(text: str, times: int) -> str:
     ("path=%5C%5C%3F%5CUNC%5Cnas%5Cshare%5Cx.pcap", "path=<path>.pcap", {"path": 1}),
     ("path=%2F%2Fnas%2Fshare%2Fx.pcap", "path=<path>.pcap", {"path": 1}),
     ("path=file%3A%2F%2Fnas%2Fshare%2Fx.pcap", "path=<path>.pcap", {"path": 1}),
+    ("path=file%3A%2F%2F%2F%2Fnas%2Fshare%2Fx.pcap", "path=<path>.pcap", {"path": 1}),
     ("path=%2Frun%2Fmedia%2Fusb%2Fx.pcap", "path=<path>.pcap", {"path": 1}),
     ("bbox=37%2C-122.5%2C37.5%2C-122%20&x=1", "bbox=<place>&x=1", {"place": 1}),
 ])
