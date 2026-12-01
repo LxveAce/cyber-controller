@@ -649,10 +649,17 @@ def install_rayhunter(on_line: Line, serial: Optional[str] = None,
             return 1
         on_line("[rayhunter] sha256 OK")
 
+        # What an earlier or cut-off download left goes first: an installer of it that stayed
+        # would be found and run in place of the one just checked.
         extract_dir = os.path.join(cache, f"rayhunter-{tag}")
-        if os.path.isdir(extract_dir):
-            shutil.rmtree(extract_dir, ignore_errors=True)
-        os.makedirs(extract_dir, exist_ok=True)
+        try:
+            if os.path.isdir(extract_dir):
+                shutil.rmtree(extract_dir)
+            os.makedirs(extract_dir, exist_ok=True)
+        except OSError as e:
+            on_line(f"[error] {extract_dir} could not be emptied for the release, so no "
+                    f"installer is run. The system said: {e}")
+            return 1
 
         try:
             _extract_zip(zip_path, extract_dir, on_line)

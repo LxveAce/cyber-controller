@@ -405,6 +405,128 @@ def test_an_archive_whose_name_is_no_plain_file_name_is_refused_and_not_asked_fo
     nothing_was_installed(orbic)
 
 
+# -- an archive that cannot be used --------------------------------------------------------------
+
+def a_zip_of(**members: bytes) -> bytes:
+    """A zip that holds *members*, each under the name it is given in the archive."""
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w") as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+    return held.getvalue()
+
+
+def a_zip_with(name: str) -> bytes:
+    return a_zip_of(**{name: b"MZ an installer"})
+
+
+#: Archives that match the release and cannot be used, and why the unpack refuses each: none
+#: where it unpacks and holds no installer.
+UNUSABLE = {
+    "no zip": (b"PK not an archive", "File is not a zip file"),
+    "a member a folder up": (a_zip_with("../installer.exe"),
+                             "refusing zip entry with path traversal: '../installer.exe'"),
+    "a member deeper and then up": (
+        a_zip_with("a/../../installer.exe"),
+        "refusing zip entry with path traversal: 'a/../../installer.exe'"),
+    "a member at an absolute path": (
+        a_zip_with("/installer.exe"),
+        "refusing zip entry with path traversal: '/installer.exe'"),
+    "a member on a drive": (a_zip_with("C:/installer.exe"),
+                            "refusing zip entry that escapes dest: 'C:/installer.exe'"),
+    "no installer": (a_zip_of(**{"rayhunter/README.md": b"no installer here"}), None),
+}
+ONLY_ON_WINDOWS = pytest.mark.skipif(os.name != "nt", reason="a drive is a folder elsewhere")
+UNUSABLE_CASES = [pytest.param(why, marks=ONLY_ON_WINDOWS) if "drive" in why else why
+                  for why in sorted(UNUSABLE)]
+
+
+@pytest.mark.parametrize("why", UNUSABLE_CASES)
+def test_the_older_install_ends_on_an_archive_it_cannot_use_and_runs_nothing(
+        monkeypatch, tmp_path, why):
+    body, refusal = UNUSABLE[why]
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(body))
+    started = []
+    monkeypatch.setattr(adb_backend, "_run_adb",
+                        lambda argv, on_line, timeout=120: started.append(argv) or (0, ""))
+
+    assert adb_backend.install_rayhunter(orbic.said.append) == 1
+
+    assert orbic.said[-1] == (f"[error] extraction failed: {refusal}" if refusal else
+                              "[error] installer binary not found in release archive")
+    assert started == []
+    assert os.listdir(OLD_FOLDER) == [f"rayhunter-{TAG}"], "nothing is written beside it"
+    assert refusal is None or os.listdir(os.path.join(OLD_FOLDER, f"rayhunter-{TAG}")) == []
+
+
+@pytest.mark.parametrize("why", UNUSABLE_CASES)
+def test_the_network_install_ends_on_an_archive_it_cannot_use_and_runs_nothing(
+        monkeypatch, tmp_path, why):
+    body, refusal = UNUSABLE[why]
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(body))
+
+    assert orbic.install() == 1
+
+    assert orbic.said[-1] == "[error] could not get the rayhunter installer: " + (
+        refusal or "installer binary not found after extract (release layout changed?)")
+    assert orbic.ran == [] and os.listdir(orbic.tools) == []
+
+
+@pytest.mark.parametrize("why", UNUSABLE_CASES)
+def test_an_archive_that_cannot_be_used_leaves_the_installer_there_was(
+        monkeypatch, tmp_path, why):
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(UNUSABLE[why][0]))
+    before = orbic.tools / "v0.12.0" / "installer.exe"
+    before.parent.mkdir(parents=True)
+    before.write_bytes(b"MZ the installer there was")
+    (orbic.tools / "ACTIVE").write_text("v0.12.0", encoding="utf-8")
+
+    with pytest.raises(Exception):
+        adb_backend.provision_installer(orbic.said.append)
+
+    assert sorted(os.listdir(orbic.tools)) == ["ACTIVE", "v0.12.0"]
+    assert adb_backend.find_installer() == str(before)
+
+
+def test_the_older_install_clears_what_an_earlier_download_left_before_it_unpacks(
+        monkeypatch, tmp_path):
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(an_archive()))
+    left = Path(OLD_FOLDER) / f"rayhunter-{TAG}" / "installer.exe"
+    left.parent.mkdir(parents=True)
+    left.write_bytes(b"MZ an installer an earlier download left")
+    started = []
+    monkeypatch.setattr(adb_backend, "_run_adb",
+                        lambda argv, on_line, timeout=120: started.append(argv) or (0, ""))
+
+    assert adb_backend.install_rayhunter(orbic.said.append) == 0
+
+    assert not left.exists()
+    assert started == [[os.path.join(OLD_FOLDER, f"rayhunter-{TAG}",
+                                     f"rayhunter-{TAG}-windows-x86_64", "installer.exe"),
+                        "orbic"]]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to delete a file that is open")
+def test_the_older_install_runs_nothing_when_what_an_earlier_download_left_cannot_go(
+        monkeypatch, tmp_path):
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(an_archive()))
+    left = Path(OLD_FOLDER) / f"rayhunter-{TAG}" / "installer.exe"
+    left.parent.mkdir(parents=True)
+    left.write_bytes(b"MZ an installer an earlier download left")
+    started = []
+    monkeypatch.setattr(adb_backend, "_run_adb",
+                        lambda argv, on_line, timeout=120: started.append(argv) or (0, ""))
+
+    with open(left, "rb"):  # as another program holds it
+        assert adb_backend.install_rayhunter(orbic.said.append) == 1
+
+    assert started == []
+    assert orbic.said[-1].startswith(
+        f"[error] {left.parent} could not be emptied for the release, so no installer is run. "
+        "The system said: ")
+    assert f"[extract] {ARCHIVE}" not in orbic.said
+
+
 # -- the hold while it is unpacked ---------------------------------------------------------------
 
 class Page:
