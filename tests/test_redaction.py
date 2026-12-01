@@ -1457,7 +1457,7 @@ def test_each_line_after_a_putty_header_is_read_once(shape, monkeypatch):
     for name, most in _PUTTY_PATTERNS.items():
         monkeypatch.setattr(redaction, name, _Handed(getattr(redaction, name),
                                                      _AtMost(name, most * len(shape))))
-    list(redaction._putty_keys(shape))
+    list(redaction._putty_keys(_LookedBack(shape, _AtMost("rfind", 2 * len(shape)))))
     assert len(redaction._KEY_LINE.handed) <= shape.count("\n") + 1
 
 
@@ -1545,6 +1545,11 @@ OTHER_TASK = "I (812) wifi: connected"
 ])
 def test_a_private_key_written_whole_and_plainly_goes_to_its_end_line(text, out):
     check(text, Known(), out, {"private-key": 1})
+
+
+def test_a_key_that_begins_on_the_line_another_ended_on_wears_what_stands_after_that_end():
+    check(f"{PEM} x {BEGIN}\n x {KEY_DATA[0]}\n x {END}\ndone", Known(),
+          "<private-key> x <private-key>\ndone", {"private-key": 2})
 
 
 def test_each_key_goes_to_its_own_end_line_and_the_prose_between_keys_stays():
@@ -2142,7 +2147,22 @@ def test_each_pattern_of_a_key_is_handed_a_few_readings_of_the_text(shape, monke
         noting = _ReadTo if name in ("_KEY_BEGIN", "_KEY_END") else _Handed
         monkeypatch.setattr(redaction, name, noting(getattr(redaction, name),
                                                     _AtMost(name, most * len(shape))))
-    list(redaction._private_keys(shape))
+    list(redaction._private_keys(_LookedBack(shape, _AtMost("rfind", 2 * len(shape)))))
+
+
+class _LookedBack(str):
+    """A text that notes the letters each search back over it is handed: a line looked back
+    over from each key to the start of the text would pass the text's length."""
+
+    def __new__(cls, text: str, handed: list[int]):
+        made = super().__new__(cls, text)
+        made.handed = handed
+        return made
+
+    def rfind(self, sub, start=0, end=None):
+        end = len(self) if end is None else end
+        self.handed.append(end - start)
+        return super().rfind(sub, start, end)
 
 
 class _AtMost(list):

@@ -412,23 +412,30 @@ def _private_keys(text: str) -> Iterator[Found]:
     line this one read."""
     at = 0
     while begin := _KEY_BEGIN.search(text, at):
-        marks, at = _key(text, begin)
+        marks, at = _key(text, begin, at)
         yield from marks
 
 
-#: The ``Private-Lines`` header of a PuTTY key, with what its line wears before it and the
-#: number of lines of base64 after it that hold the private key (PuTTY's documentation,
-#: appendix C), and nothing but signs and blanks after the number.
-_PUTTY_PRIVATE = re.compile(r"(?<![^\r\n])(?P<dress>[^\r\n]*?)Private-Lines:[ \t]*"
-                            r"(?P<count>[0-9]{1,4})[^\w\r\n]*(?=[\r\n]|\Z)")
+def _line_start(text: str, at: int, since: int) -> int:
+    """Where the line that holds *at* starts, after a CR or an LF, and not before *since*, where
+    the reading before it ended: a line is never looked back over twice."""
+    return max(text.rfind("\n", since, at), text.rfind("\r", since, at), since - 1) + 1
+
+
+#: The ``Private-Lines`` header of a PuTTY key, with the number of lines of base64 after it that
+#: hold the private key (PuTTY's documentation, appendix C), and nothing but signs and blanks
+#: after the number.
+_PUTTY_PRIVATE = re.compile(r"Private-Lines:[ \t]*(?P<count>[0-9]{1,4})[^\w\r\n]*(?=[\r\n]|\Z)")
 
 
 def _putty_keys(text: str) -> Iterator[Found]:
     """The private lines of each PuTTY key, with the header that counts them: as many lines as
     it says that hold base64's letters alone in what the header's line wears before it, with
     only signs and blanks after them, up to the first line of another sort."""
+    since = 0
     for found in _PUTTY_PRIVATE.finditer(text):
-        dress, read, at = _shape(found["dress"]), found.end(), None
+        start = found.start()
+        dress, read, at = _shape(text[_line_start(text, start, since):start]), found.end(), None
         for _ in range(int(found["count"])):
             line = _KEY_LINE.match(text, read)
             run = line and _LAST_RUN.search(line["line"])
@@ -436,11 +443,13 @@ def _putty_keys(text: str) -> Iterator[Found]:
                 break
             read, at = line.end(), line.start("line") + run.end("run")
         if at:
-            yield found.end("dress"), at, "<private-key>", "private-key"
+            yield start, at, "<private-key>", "private-key"
+        since = read
 
 
-def _key(text: str, begin: re.Match[str]) -> tuple[list[Found], int]:
+def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]:
     """The marks of the private key that *begin* starts, and where the next key is looked for.
+    The text before *since* was read for the key before it.
 
     A key written whole and plainly is one mark from its BEGIN to its END: on one line, with
     only its data between them, its lines parted by blanks or by the escapes of a string, or
@@ -461,7 +470,7 @@ def _key(text: str, begin: re.Match[str]) -> tuple[list[Found], int]:
             text[head:end.start()]):
         return [(begin.start(), end.end(), "<private-key>", "private-key")], end.end()
     after = _ESCAPE.sub("  ", text[head:line_end])
-    line_start = max(text.rfind("\n", 0, begin.start()), text.rfind("\r", 0, begin.start())) + 1
+    line_start = _line_start(text, begin.start(), since)
     dress = (_shape(_ESCAPE.sub("  ", text[line_start:begin.start()])), _shape(after))
     marks: list[Found] = [(begin.start(), head, "<private-key>", "private-key"), *(
         (head + run.start(), head + run.end(), "<private-key>", None)
