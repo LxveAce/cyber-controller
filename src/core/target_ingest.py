@@ -94,6 +94,9 @@ class TargetIngestor:
         self._devices = devices
         self._attached: dict[str, Callable[[str], None]] = {}  # port -> on_line cb (for detach)
         self._parsers: dict[str, Any] = {}  # port -> protocol instance (command sink resets it)
+        # port -> the record of its parser's connection, and whether that is still the port's
+        # connection as it is now. One entry, so the two are always read together.
+        self._records: dict[str, tuple[Any, Callable[[], bool]]] = {}
         self._recent_capture: dict[str, str] = {}  # port -> last capture key (for pcap_saved)
         # Observers of the full parsed-event stream (ev, port), notified after routing — so a view
         # can tap fields the pool Target drops. (The Target keeps mac/name/rssi and reads the mac
@@ -186,6 +189,11 @@ class TargetIngestor:
             return (current is not None and current[0] == connection_epoch
                     and current[2] is conn and (is_current is None or is_current()))
 
+        def this_connection() -> bool:
+            # A board that came back is a new connection, and its record is the one attached
+            # to that connection, seeded with what the app saw run before.
+            return current_attachment() and getattr(conn, "is_connected", False)
+
         def on_line(line: str) -> None:
             # A firmware that prints some records with no line end hands several over in one
             # line. Its protocol tells them apart, and each is then read as a line of its own.
@@ -271,6 +279,10 @@ class TargetIngestor:
             self._ble_sessions[port] = (connection_epoch, connection_epoch, conn)
         self._attached[port] = on_line
         self._parsers[port] = protocol
+        if hearing is None:
+            self._records.pop(port, None)
+        else:
+            self._records[port] = (hearing, this_connection)
         self._current_checks[port] = is_current
         self._recent_capture.pop(port, None)
         if prev is not None and previous_session is not None:
@@ -455,6 +467,7 @@ class TargetIngestor:
                 self._ble_sessions.pop(port, None)
             cb = self._attached.pop(port, None)
             self._parsers.pop(port, None)
+            self._records.pop(port, None)
             self._current_checks.pop(port, None)
             self._recent_capture.pop(port, None)
             if cb is None:
@@ -474,13 +487,24 @@ class TargetIngestor:
         the ordinals live on the per-connection parser, invisible to the pool."""
         return self._parsers.get(port)
 
-    def prints_from_air(self, port: str) -> tuple[str, ...]:
+    def prints_from_air(self, port: str) -> tuple[str, ...] | None:
         """What the board on *port* is known to run that prints what other devices send, by
-        name, as the record of its parser's connection holds it at this moment. Nothing is
-        known of a port with no parser, a parser with no table or no record. It takes no lock of
-        the ingestor's, so it never waits on a line being read."""
-        hearing = getattr(self._parsers.get(port), "hearing", None)
-        return () if hearing is None else hearing.prints_from_air()
+        name, as the record of its parser's connection holds it at this moment: empty when it
+        is known that nothing such runs, None when that is not known.
+
+        Not known is the answer for a port with no parser, a parser with no record or no table
+        (a relay's parser among them, whose inner board's parser holds the record), and a
+        record that is not of the port's connection as it is now. The record is that
+        connection's while its attachment is the port's last one, the attachment's owner still
+        holds it for the port (the hub: the device manager's connection of the port is this
+        one, open), and the connection says it is connected. So the first line of a new
+        connection, read before the ingestor attaches to it, finds nothing known. It takes no
+        lock of the ingestor's, so it never waits on a line being read."""
+        record = self._records.get(port)
+        if record is None:
+            return None
+        hearing, current = record
+        return hearing.prints_from_air() if current() else None
 
     def note_command_writing(self, port: str, command: str) -> Callable[[], None] | None:
         """Tell the ingestor that *command* is about to be written to *port*.

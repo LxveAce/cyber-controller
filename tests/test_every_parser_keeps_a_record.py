@@ -116,4 +116,4 @@ def test_a_firmware_with_no_table_is_asked_nothing_and_its_words_prove_nothing(n
         parser.note_command(line)
     for kind in ("said", "stopscan", "evilportal stop", "the arm gate"):
         assert parser.hearing.doubt(kind, 0.0) is None
-    assert parser.hearing.prints_from_air() == ()
+    assert parser.hearing.prints_from_air() is None
