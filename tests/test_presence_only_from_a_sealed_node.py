@@ -14,6 +14,7 @@ import inspect
 import logging
 import re
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,6 +24,7 @@ from src.core.device_manager import DeviceManager
 from src.core.node_link import NodeLink
 from src.core.serial_handler import ConnectionState
 from src.models.device import Device
+from src.protocols.base import ParsedEvent
 from tests.node_firmware_model import NodeFirmwareModel
 
 KEY = bytes(32)  # an obviously made-up key
@@ -144,6 +146,18 @@ def test_what_else_a_plain_port_says_is_no_reading_not_taken():
     board.deliver('{"event":"detection","mac_address":"aa:bb:cc:11:22:33","rssi":-61}')
 
     assert len(hub.pool.all()) == 1
+    assert hub.sensing.not_taken() == ([], 0)
+
+
+def test_an_event_of_another_kind_goes_through_the_observer_and_is_no_reading():
+    hub = _hub()
+
+    for ev in (ParsedEvent("arm_state", {"armed": True}, "raw"),
+               ParsedEvent("info", {"message": "csi presence=0"}, "raw"),
+               SimpleNamespace()):
+        hub._on_parsed_event(ev, "COM9")
+
+    assert hub.sensing.count == 0
     assert hub.sensing.not_taken() == ([], 0)
 
 
