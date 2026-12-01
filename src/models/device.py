@@ -127,10 +127,10 @@ class Device:
     #: relay that has gone silent (no explicit DOWN frame) as stale instead of indefinitely live.
     link_ts: float = 0.0
 
-    #: device_info keys kept as telemetry — identifying status-line fields EXCEPT the
-    #: raw caps bitmask + its decoded tokens (those drive runtime_capabilities instead).
+    #: Keep capability flags in runtime_capabilities. The reported relay target in target_said is
+    #: for display only and cannot bind a firmware.
     _TELEMETRY_KEYS = ("fw", "board", "chip", "ui", "panel", "ops", "ops_attach", "heap",
-                       "proto_version", "tx")
+                       "proto_version", "tx", "target_said")
 
     def __post_init__(self) -> None:
         if not self.name:
