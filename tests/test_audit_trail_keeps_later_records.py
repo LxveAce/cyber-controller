@@ -499,3 +499,42 @@ def test_a_line_of_json_with_no_hashes_is_kept_and_the_check_is_broken_at_it(pat
     assert path.read_bytes().count(b"\n") == 5
     assert trail.verify_integrity() == (False, 1)
     assert trail.unread() == 0
+
+
+def middle_later(path, **changed) -> AuditTrail:
+    """Three records, the middle one as a later version wrote it, with *changed* fields put in
+    after its hashes were made. The log opened on them."""
+    first, second, third = records(path).splitlines(keepends=True)
+    row = json.loads(later(second))
+    row.update(changed)
+    for name in [name for name, value in changed.items() if value is None]:
+        del row[name]
+    path.write_bytes(first + json.dumps(row).encode() + b"\n" + third)
+    return AuditTrail(path)
+
+
+def test_a_later_version_s_record_with_its_own_hash_is_checked(path):
+    trail = middle_later(path)
+
+    assert trail.verify_integrity() == (True, -1)
+    assert (trail.unread(), trail.unchecked()) == (1, 0)
+
+
+@pytest.mark.parametrize("changed", [{"details": {"n": 7}}, {"action": "erase"},
+                                     {"timestamp": "2020-01-01T00:00:00+00:00"},
+                                     {"details": None}],
+                         ids=["its details changed", "its action changed",
+                              "its time changed", "without details"])
+def test_a_later_version_s_record_whose_hash_is_not_this_version_s_is_not_checked(
+        path, changed):
+    trail = middle_later(path, **changed)
+
+    assert trail.verify_integrity() == (True, -1), "the links hold"
+    assert (trail.unread(), trail.unchecked()) == (1, 1)
+
+
+def test_a_log_kept_in_memory_has_nothing_it_could_not_check():
+    trail = AuditTrail()
+    trail.record("app_start")
+
+    assert trail.unchecked() == 0

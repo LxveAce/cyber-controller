@@ -155,11 +155,15 @@ class Unread:
     """A whole line of JSON that is no record this version can read, as a record a later version
     wrote with a field this one does not know. It is kept as it is, and it is a link of the
     chain as every record is, by the two hashes it carries as text: ``prev_hash``, the hash of
-    the record before it, and ``entry_hash``, which the record after it continues from."""
+    the record before it, and ``entry_hash``, which the record after it continues from.
+    ``checked`` says whether ``entry_hash`` is the hash this version computes over the fields it
+    hashes. Where it is not, or a field is missing, a later way of hashing cannot be told from a
+    change, and the record could not be checked."""
 
     action: Any
     prev_hash: str
     entry_hash: str
+    checked: bool
 
 
 def _read(line: bytes) -> AuditEntry | Unread:
@@ -178,7 +182,12 @@ def _read(line: bytes) -> AuditEntry | Unread:
         if (type(row) is not dict or type(row.get("prev_hash")) is not str
                 or type(row.get("entry_hash")) is not str):
             raise ValueError("a line that is no record") from None
-        return Unread(row.get("action"), row["prev_hash"], row["entry_hash"])
+    try:
+        hashed = AuditEntry(row["timestamp"], row["action"], row["details"], row["prev_hash"])
+    except KeyError:
+        hashed = None
+    return Unread(row.get("action"), row["prev_hash"], row["entry_hash"],
+                  hashed is not None and hashed.entry_hash == row["entry_hash"])
 
 
 def _holds_a_whole(line: bytes) -> bool:
@@ -193,6 +202,20 @@ def _holds_a_whole(line: bytes) -> bool:
         except ValueError:
             at = line.find(b"{", at + 1)
     return False
+
+
+def _tally(lines) -> tuple[int, int]:
+    """How many of *lines* are records this version cannot read, and how many of those it could
+    not check."""
+    unread = unchecked = 0
+    for line in lines:
+        try:
+            read = _read(line)
+        except ValueError:
+            continue
+        if type(read) is Unread:
+            unread, unchecked = unread + 1, unchecked + (not read.checked)
+    return unread, unchecked
 
 
 def _entry(line: bytes) -> AuditEntry:
@@ -909,25 +932,36 @@ class AuditTrail:
                 return len(self._memory)
             return sum(1 for _ in self._lines())
 
-    def unread(self) -> int:
-        """How many records of the log this version cannot read (:class:`Unread`), as records a
-        later version wrote. Each is kept as it is, and is read through to count them."""
+    def _tallies(self) -> tuple[int, int]:
+        """How many records of the log this version cannot read, and how many of those it could
+        not check. Each is kept as it is, and is read through to count them."""
         with self._lock:
-            found = 0
+            unread = unchecked = 0
             for path in self.files():
                 try:
                     with open(path, "rb") as fh:
-                        for line in fh:
-                            try:
-                                found += type(_read(line)) is Unread
-                            except ValueError:
-                                continue
+                        found = _tally(fh)
                 except OSError:
                     continue    # cleared or set aside by another process meanwhile
-            if found:
+                unread, unchecked = unread + found[0], unchecked + found[1]
+            if unread:
                 log.warning("The activity log holds %d records that this version of the app "
-                            "cannot read. They are kept as they are.", found)
-            return found
+                            "cannot read. They are kept as they are.", unread)
+            return unread, unchecked
+
+    def unread(self) -> int:
+        """How many records of the log this version cannot read (:class:`Unread`), as records a
+        later version wrote."""
+        return self._tallies()[0]
+
+    def unchecked(self) -> int:
+        """How many of the records this version cannot read it could not check either: their
+        hash is not the one this version computes over their fields, or a field is missing. A
+        later way of hashing cannot be told from a change. :meth:`verify_integrity` checks
+        their links and does not call the chain broken for this alone, so a chain it finds
+        whole while this is above 0 is whole in its links, and these records could not be
+        checked."""
+        return self._tallies()[1]
 
     def tail(self, count: int = 10) -> list[AuditEntry]:
         """The last *count* records that can be read, oldest first. They are read from the end
@@ -967,7 +1001,10 @@ class AuditTrail:
         of the chain as any record is: it carries the hash of the record before it, or the chain
         is broken there, and the record after it goes on from the hash it carries. A line of
         JSON that carries no hashes is no record of any version, and the chain is broken at it.
-        Its own hash cannot be checked here.
+        The hash of such a record is checked where it is the one this version computes over its
+        fields. Where it is not, the chain is not called broken for that alone: True then says
+        that the links hold, and :meth:`unchecked` says how many records written by another
+        version could not be checked.
 
         Returns:
             (is_valid, first_bad_index) — if valid, index is -1.
