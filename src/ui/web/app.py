@@ -3047,19 +3047,21 @@ def create_app(
         ``erase_asked`` is true while it asks for its password to confirm an erase. The app
         sends it nothing then, the unlock included. ``sure`` is false when the gate showed
         while the board ran something that prints what other devices send, and ``why`` then
-        says so in words, or that it asks to confirm an erase. Else ``why`` is empty."""
+        says so in words, or that it asks to confirm an erase. Else ``why`` is empty. The words
+        name the port whose gate it is: for a node link, its gateway's."""
         gate = device_manager.gate(port)
         if gate is None:
             return None
         return {"port": port, "prompt": gate.prompt, "notice": gate.notice,
                 "attempts_left": gate.attempts_left, "erase_asked": gate.erase_asked,
                 "sure": gate.sure,
-                "why": str(PortGated(port, erase_asked=gate.erase_asked, doubt=gate.doubt))
+                "why": str(PortGated(gate.port, erase_asked=gate.erase_asked, doubt=gate.doubt))
                 if gate.doubt else ""}
 
     def _gated(port: str) -> tuple[int, dict]:
         watch = device_manager.gate(port)
-        refusal = PortGated(port, erase_asked=bool(watch and watch.erase_asked),
+        refusal = PortGated(watch.port if watch else port,
+                            erase_asked=bool(watch and watch.erase_asked),
                             doubt=watch.doubt if watch else ())
         return 409, {"error": str(refusal), "gated": True, "gate": _gate_body(port)}
 

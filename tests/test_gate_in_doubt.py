@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import types
 
 import pytest
 
@@ -20,6 +21,7 @@ from src.core.broadcast import AT_GATE, BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import REFUSED, GateWatch
 from src.core.device_manager import Origin, PortGated, Stop
 from src.core.serial_handler import ConnectionState
+from src.models.device import Device
 from tests.support.sim_gate import CONFIRM, PROMPT, wrong_line
 from tests.test_broadcast import _Bus, bench  # noqa: F401
 from tests.test_gate_lifted_by_output import ROW
@@ -588,6 +590,25 @@ def test_the_body_of_a_gate_in_doubt_that_refused_an_unlock_says_the_attempts_le
     assert (body["gate"]["sure"], body["gate"]["why"], body["gate"]["attempts_left"]) == (
         True, "", 4)
     assert conn.board.attempts_spent == 1
+
+
+def test_the_gate_of_a_node_behind_a_gateway_in_doubt_names_the_gateway(ws):  # noqa: F811
+    # A node link writes through its gateway's port, so the gateway's gate is the node's too.
+    gateway = portal_then_prompt(ws, silent=True)
+    link = types.SimpleNamespace(port="node:9", gateway_port="COM7", is_connected=True, wire=[])
+    link.write = link.wire.append
+    ws.dm.attach_connection(Device(port="node:9", firmware="node"), link)
+    ws.start()
+
+    gates = ws.client.get("/api/safety-state").get_json()["gates"]
+    typed_in = ws.post("/api/command", {"port": "node:9", "command": "status"}).get_json()
+
+    assert [(gate["port"], gate["sure"], gate["why"]) for gate in gates] == [
+        ("COM7", False, REFUSED_IN_DOUBT), ("node:9", False, REFUSED_IN_DOUBT)]
+    assert (typed_in["error"], typed_in["gate"]["port"]) == (REFUSED_IN_DOUBT, "node:9")
+    with pytest.raises(PortGated, match="^COM7 printed"):
+        ws.dm.send_text("node:9", "status", origin=Origin.PERSON)
+    assert (link.wire, gateway.wire) == ([], [])
 
 
 def test_a_broadcast_refused_at_a_gate_carries_each_gate_s_body(ws):  # noqa: F811

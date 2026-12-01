@@ -1044,7 +1044,8 @@ class DeviceManager:
             doubt = wire.watch.doubt
             if stop is not None:
                 stop.held = doubt
-            raise PortGated(port, erase_asked=wire.watch.erase_asked, doubt=doubt)
+            # Named by the port whose gate it is: a node link's is its gateway's.
+            raise PortGated(wire.watch.port, erase_asked=wire.watch.erase_asked, doubt=doubt)
         if (wire is not None and wire.watch.lifted_untyped
                 and origin not in (Origin.PERSON, Origin.BROADCAST) and stop is None):
             if origin is not Origin.STEP:
