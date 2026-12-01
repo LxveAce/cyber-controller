@@ -118,6 +118,22 @@ def test_the_answer_the_record_and_the_event_show_the_key_and_no_byte_of_it(ws):
         assert "\x03" not in json.dumps(said, ensure_ascii=False)
 
 
+def test_presses_that_may_have_gone_are_recorded_as_the_key(ws):  # noqa: F811
+    _marauder, flipper_board = marauder_and_flipper(ws)
+
+    def lost(payload):
+        raise OSError("the port went away")
+
+    flipper_board.write_bytes = lost
+
+    answer = send(ws, "stop_all")
+
+    assert [(result["status"], result["lines"]) for result in answer.get_json()["results"]
+            if result["port"] == "COM8"] == [("unknown", [SHOWN])]
+    assert [(record["command"], record["not_known"], record["status"])
+            for record in records(ws) if record["port"] == "COM8"] == [("", SHOWN, "unknown")]
+
+
 # -- what the app says of a Flipper it sent its stop ------------------------------------------
 
 def sent_words(port):
