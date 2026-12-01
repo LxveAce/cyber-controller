@@ -218,6 +218,7 @@ def _macs(text: str) -> Iterator[Found]:
         if not _DATE_TIME.search(found.group()):
             yield found.start(), found.end(), "<mac>", "mac"
 
+
 _NUMBER = r"-?[0-9]{1,3}\.[0-9]{3,}"
 #: Two numbers with three or more decimals each, joined by a comma or a space, or a number after
 #: a word that names a latitude or a longitude.

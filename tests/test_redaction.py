@@ -842,6 +842,20 @@ def test_any_other_secret_is_matched_in_its_own_case_only(secret, text):
     check(text, Known(secrets=(secret,)), text, {})
 
 
+def test_a_secret_of_hex_digits_handed_in_capitals_goes_in_small_letters():
+    check("seen 4d4fe6dc0a1b2c3d", Known(secrets=("4D4FE6DC0A1B2C3D",)), "seen <secret>",
+          {"secret": 1})
+
+
+def test_secrets_of_hex_digits_count_among_the_most_values():
+    hexes = tuple(f"{number:016x}" for number in range(3000))
+    names = tuple(f"Cove {number:04}" for number in range(2001))
+    done = redact(f"{hexes[0]} and {names[1999]} and {names[2000]}",
+                  Known(secrets=hexes, network_names=names))
+    assert done.text == f"<secret> and <network-name> and {names[2000]}"
+    assert done.not_looked_for == {"network-name": 1}
+
+
 def test_a_serial_number_alone_still_goes_as_a_device_name():
     check("board AAAA1111 on /dev/ttyUSB0", Known(device_names=("AAAA1111",)),
           "board <device-name> on <port-1>", {"device-name": 1, "port": 1})
@@ -899,6 +913,19 @@ def test_a_rule_tries_a_run_from_its_first_letter_only(pattern, text):
     # From the first letter or from a later one, the same text is found. Tried again from each
     # letter, a long run with nothing to find is read to its end once per letter.
     assert pattern.match(text, 0)
+    assert pattern.match(text, 1) is None
+
+
+@pytest.mark.parametrize("pattern, text", [
+    (redaction._ADDRESS, "ip_2001:db8::1"),
+    (redaction._ADDRESS, "id7192.168.1.5"),
+    (redaction._MAC, "ch0a:1b:2c:3d:4e:5f"),
+    (redaction._MAC, "ch0a1b.2c3d.4e5f"),
+])
+def test_a_rule_for_an_address_tries_a_word_from_its_first_letter_only(pattern, text):
+    # A run glued to a word is found from the word's start. Tried again from each letter of the
+    # word, a long word with nothing to find would be read to its end once per letter.
+    assert pattern.match(text, 0).group() == text
     assert pattern.match(text, 1) is None
 
 
@@ -1114,6 +1141,11 @@ def test_a_date_and_a_time_of_day_written_with_dashes_is_no_mac(text):
     ("port1234-56-78-90-12-34 up", "<mac> up"),
     ("at 2026-11-24-1a-20-30 and 2026-13-24-10-20-30", "at <mac> and <mac>"),
     ("ch10a-1b-2c-3d-4e-5f", "<mac>"),
+    ("ip_2001:db8::gateway", "<address>gateway"),
+    ("x12026-11-24-10-20-30 and seen 26-11-24-10-20-30", "<mac> and seen <mac>"),
+    ("2026-00-24-10-20-30 2026-11-00-10-20-30 2026-11-32-10-20-30", "<mac> <mac> <mac>"),
+    ("2026-11-24-25-20-30 2026-11-24-10-60-30 2026-11-24-10-20-60", "<mac> <mac> <mac>"),
+    ("2026-11-24-10-20-30-aa", "<mac>"),
 ])
 def test_an_address_beside_a_scope_and_a_mac_like_a_date_still_go(text, out):
     # A scope is two names: a group of hex digits on either side is an address. A run of pairs
@@ -1153,22 +1185,10 @@ def test_an_ipv4_address_right_after_a_word_with_a_letter_goes_with_the_word(tex
 
 
 @pytest.mark.parametrize("text", ["1234.1.1.1 and 12345.1.1.1", "ip_0.0.0.0", "x1.2.3",
+                                  "x1.2.3.4567", "x1.2.3.2550",
                                   "v1.2.3.4.5", "id999.999.999.999", "ab.1.2.3.999"])
 def test_digits_and_dots_with_no_letter_before_them_or_no_address_in_them_stay(text):
     check(text, Known(), text, {})
-
-
-@pytest.mark.parametrize("pattern, text", [
-    (redaction._ADDRESS, "ip_2001:db8::1"),
-    (redaction._ADDRESS, "id7192.168.1.5"),
-    (redaction._MAC, "ch0a:1b:2c:3d:4e:5f"),
-    (redaction._MAC, "ch0a1b.2c3d.4e5f"),
-])
-def test_a_rule_for_an_address_tries_a_word_from_its_first_letter_only(pattern, text):
-    # A run glued to a word is found from the word's start. Tried again from each letter of the
-    # word, a long word with nothing to find would be read to its end once per letter.
-    assert pattern.match(text, 0).group() == text
-    assert pattern.match(text, 1) is None
 
 
 #: Words glued to near misses of an address and of a MAC, and words with no run after them.
@@ -1266,6 +1286,12 @@ def test_a_private_key_with_its_end_line_goes_to_it(text, out):
     check(text, Known(), out, {"private-key": 1})
 
 
+def test_each_key_goes_to_its_own_end_line_and_the_prose_between_keys_stays():
+    key = f"-----BEGIN PRIVATE KEY-----\n{KEY_LINES}\n-----END PRIVATE KEY-----"
+    check(f"{key}\none\n{key}\ntwo\n{key}\nthree", Known(),
+          "<private-key>\none\n<private-key>\ntwo\n<private-key>\nthree", {"private-key": 3})
+
+
 def test_the_end_line_of_private_keys_is_looked_for_once_over_the_text(monkeypatch):
     # Many keys with no END line: the END line is not looked for again from each of them, so a
     # text is read once however many keys it holds.
@@ -1315,6 +1341,14 @@ DRESSED = {
                                    + f";\n{AFTER}",
     "blank lines between its lines": f"{BEGIN}\n{KEY_DATA[0]}\n\n \n{KEY_DATA[1]}\n\n"
                                      f"{KEY_DATA[2]}\n{AFTER}",
+    "a line of a tab between its lines": f"{BEGIN}\n{KEY_DATA[0]}\n\t\n{KEY_DATA[1]}\n"
+                                         f"{KEY_DATA[2]}\n{AFTER}",
+    "a string of a sketch with CRLF escapes": "\n".join(f'"{line}\\r\\n"'
+                                                        for line in [BEGIN, *KEY_DATA])
+                                              + f";\n{AFTER}",
+    "a line with words around its letters": f"{BEGIN}\ndata {KEY_DATA[1][:8]}+/"
+                                            f"{KEY_DATA[0][:8]} end\n" + "\n".join(KEY_DATA)
+                                            + f"\n{AFTER}",
 }
 
 
@@ -1348,6 +1382,8 @@ def test_a_begin_line_that_lost_its_dashes_is_one_when_a_key_follows_it(text, ou
     (f"{BEGIN}\n{KEY_DATA[0]}\n]\n{AFTER}", f"<private-key>\n]\n{AFTER}"),
     (f"{BEGIN}\n{KEY_DATA[0]}\nwrote it\n", "<private-key>\nwrote it\n"),
     (f"{BEGIN}\n{KEY_DATA[0]}\n\n\n{AFTER}", f"<private-key>\n\n\n{AFTER}"),
+    (f"{BEGIN}\n{KEY_DATA[0]}\ncharacteristics: ok\n{AFTER}",
+     f"<private-key>\ncharacteristics: ok\n{AFTER}"),
     (f"{BEGIN}\n{KEY_DATA[0]}\nthe url was https://cam.example/githubusercontent\n{AFTER}",
      f"<private-key>\n{AFTER}"),
 ])
@@ -1693,6 +1729,10 @@ def test_a_hash_line_is_one_mark_also_with_a_network_name_in_it():
      f"<private-key>\n{PROSE}"),
     (f"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nKey-Info: DES-ECB,9FD3,\n"
      f"  B70665BB\n{PROSE}", f"<private-key>\n{PROSE}"),
+    ("-----BEGIN RSA PRIVATE KEY-----\r\nProc-Type: 4,ENCRYPTED\r\nDEK-Info: AES-128-CBC,0A1B\r\n"
+     "\r\nMIIEowIBAAKCAQEA\r\nit stopped there", "<private-key>\r\nit stopped there"),
+    (f"-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: Made Up 1.0\n  \n{PROSE}",
+     f"<private-key>\n  \n{PROSE}"),
 ])
 def test_a_cut_off_private_key_takes_data_with_blanks_before_it_and_no_prose(text, out):
     check(text, Known(), out, {"private-key": 1})
