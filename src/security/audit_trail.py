@@ -18,7 +18,10 @@ started, whose first record continues the chain from the last hash of the file b
 deleted, and nothing more is written. What is not written is counted in ``<name>.unwritten``,
 and the action it would have recorded goes ahead. When that file cannot be written, the count is
 kept in memory for the run. The first record written once there is room
-again comes after one that says how many were not written, and between which times. Room comes
+again comes after one that says how many were not written, and between which times. A count is
+given a mark when it begins, and the record that says it carries the mark, so that a count
+whose record a run wrote before it ended, or whose file the system did not let go, is not said
+again, and a count another process began since is told apart from it. Room comes
 back when a person deletes the oldest older file (:meth:`AuditTrail.delete_oldest`) or clears
 the log. A record whose way the system refuses, as it refuses a file that another program
 holds, is counted the same way (:attr:`AuditTrail.refusal`).
@@ -38,6 +41,7 @@ import hashlib
 import json
 import logging
 import os
+import secrets
 import sys
 import threading
 import time
@@ -149,14 +153,16 @@ def _fit(details: dict[str, Any]) -> dict[str, Any]:
             else value for name, value in details.items()}
 
 
-#: What a full log counted and did not write: how many records, and the times of the first and
-#: of the last of them. It is also the details of the record that says so once there is room.
-#: Each is None in :data:`UNKNOWN`.
+#: What a full log counted and did not write: how many records, the times of the first and of
+#: the last of them, and the mark the count was given when it began. It is also the details of
+#: the record that says so once there is room, which carries the mark, so that a count whose
+#: record stands in the log is known by it. Records and times are None in a count that is not
+#: known, and the mark is None in a count an older version kept.
 NotWritten = TypedDict("NotWritten", {"records": int | None, "from": str | None,
-                                      "to": str | None})
+                                      "to": str | None, "mark": str | None})
 #: The count when an earlier count could not be read: records were not written, and how many is
 #: not known. One more record not written leaves it so.
-UNKNOWN: NotWritten = {"records": None, "from": None, "to": None}
+UNKNOWN: NotWritten = {"records": None, "from": None, "to": None, "mark": None}
 
 
 def _count_in(data: bytes) -> NotWritten | None:
@@ -165,22 +171,40 @@ def _count_in(data: bytes) -> NotWritten | None:
         counted = json.loads(data)
     except ValueError:
         return None
-    if counted == UNKNOWN:
-        return UNKNOWN
-    if (type(counted) is not dict or type(counted.get("records")) is not int
-            or counted["records"] < 1 or type(counted.get("from")) is not str
+    if type(counted) is not dict:
+        return None
+    records, mark = counted.get("records", 0), counted.get("mark")
+    if mark is not None and type(mark) is not str:
+        return None
+    if records is None and counted.get("from") is None and counted.get("to") is None:
+        return {**UNKNOWN, "mark": mark}
+    if (type(records) is not int or records < 1 or type(counted.get("from")) is not str
             or type(counted.get("to")) is not str):
         return None
-    return {"records": counted["records"], "from": counted["from"], "to": counted["to"]}
+    return {"records": records, "from": counted["from"], "to": counted["to"], "mark": mark}
 
 
 def _one_more(counted: NotWritten | None, at: str) -> NotWritten:
-    """The count with one more record, not written at *at*."""
+    """The count with one more record, not written at *at*. A count begins with a mark of its
+    own, and one an older version kept is given one."""
     if counted is None:
-        return {"records": 1, "from": at, "to": at}
+        return {"records": 1, "from": at, "to": at, "mark": secrets.token_hex(8)}
+    mark = counted["mark"] or secrets.token_hex(8)
     if counted["records"] is None:
-        return UNKNOWN
-    return {"records": counted["records"] + 1, "from": counted["from"], "to": at}
+        return {**UNKNOWN, "mark": mark}
+    return {"records": counted["records"] + 1, "from": counted["from"], "to": at, "mark": mark}
+
+
+def _says(line: bytes, mark: str) -> bool:
+    """Whether *line* is the record of the count *mark*."""
+    if mark.encode("utf-8") not in line:
+        return False
+    try:
+        entry = _entry(line)
+    except ValueError:
+        return False
+    return (entry.action == UNWRITTEN and type(entry.details) is dict
+            and entry.details.get("mark") == mark)
 
 
 #: What the system gives when it refuses a call because another program holds the file: on
@@ -301,9 +325,11 @@ class AuditTrail:
         # The count of a trail in memory, and of one whose count file could not be written.
         self._unwritten: NotWritten | None = None
         self._not_on_disk: str | None = None     # what the system said when it could not
-        # The count's file holds a count that stands in the log, and that the system did not let
-        # go: it is not written again.
-        self._stale = False
+        # What the count's file held when its count was written to the log and the system did
+        # not let the file go: while it holds that, it is not written again.
+        self._said: NotWritten | None = None
+        # A count's mark that no record carried while the current file had this id and size.
+        self._unsaid: tuple[str, int, int] | None = None
         self._refusal: Refusal | None = None
         self._repeats: dict[tuple[str, str], list] = {}
         if self._persist_path is not None:
@@ -547,27 +573,60 @@ class AuditTrail:
         return self._persist_path.with_name(self._persist_path.name + ".unwritten")
 
     def not_written(self) -> NotWritten | None:
-        """What the log counted and did not write. None when it counted nothing, and
-        :data:`UNKNOWN` when its count is there and cannot be read."""
+        """What the log counted and did not write. None when it counted nothing, or when the
+        record of what the count's file holds stands in the log already, and :data:`UNKNOWN`
+        when its count is there and cannot be read."""
         with self._lock:
             if self._persist_path is None or self._unwritten is not None:
                 return self._unwritten
-            if self._stale:
-                return None     # what its file holds stands in the log already
-            path = self._unwritten_path()
-            try:
-                with open(path, "rb") as fh:
-                    counted = _count_in(fh.read())
-            except FileNotFoundError:
+            counted = self._kept()
+            if counted is None or counted == self._said:
                 return None
-            except OSError:
-                counted = None
-            if counted is None:
-                log.warning("The count of records not written could not be read")
-                log.debug("The count of records not written is in %s", path)
-                # A folder where the file should be holds no count (see _drop_count).
-                return None if os.path.isdir(path) else UNKNOWN
+            if counted["mark"] is not None and self._stands(counted["mark"]):
+                return None
             return counted
+
+    def _kept(self) -> NotWritten | None:
+        """What the count's file holds: None when it is not there, :data:`UNKNOWN` when it
+        cannot be read."""
+        path = self._unwritten_path()
+        try:
+            with open(path, "rb") as fh:
+                counted = _count_in(fh.read())
+        except FileNotFoundError:
+            return None
+        except OSError:
+            counted = None
+        if counted is None:
+            log.warning("The count of records not written could not be read")
+            log.debug("The count of records not written is in %s", path)
+            # A folder where the file should be holds no count (see _drop_count).
+            return None if os.path.isdir(path) else UNKNOWN
+        return counted
+
+    def _stands(self, mark: str) -> bool:
+        """Whether a record in the log says the count *mark*: a run that ended, or a process
+        that the system did not let remove the count's file, wrote it and left the file. A file
+        that cannot be read is taken to hold none, so that such a count is said twice and not
+        lost. The record of a count is appended to the current file, so a look that found none
+        is not made again while that file is as it was: a full log would be read whole at every
+        record."""
+        try:
+            current = self._persist_path.stat()
+            looked = (mark, current.st_ino, current.st_size)
+        except OSError:
+            looked = None
+        if looked is not None and looked == self._unsaid:
+            return False
+        try:
+            for path in reversed(self.files()):
+                with closing(_lines_from_the_end(path)) as lines:
+                    if any(_says(line, mark) for line in lines):
+                        return True
+        except OSError:
+            return False
+        self._unsaid = looked
+        return False
 
     def count_not_on_disk(self) -> str | None:
         """What the system said when the count could not be written to its file, while it is
@@ -586,16 +645,14 @@ class AuditTrail:
         except OSError as failed:
             self._unwritten, self._not_on_disk = counted, failed.strerror
             return
-        self._unwritten = self._not_on_disk = None
-        self._stale = False
+        self._unwritten = self._not_on_disk = self._said = None
 
     def _drop_count(self) -> None:
         """Let the count go, from its file and from memory. A folder where the file should be
         holds no count, and is left as it is."""
         if self._persist_path is not None and not self._unwritten_path().is_dir():
             self._unwritten_path().unlink(missing_ok=True)
-        self._unwritten = self._not_on_disk = None
-        self._stale = False
+        self._unwritten = self._not_on_disk = self._said = None
 
     @staticmethod
     def _now() -> str:
@@ -663,9 +720,10 @@ class AuditTrail:
         try:
             self._drop_count()
         except OSError:
-            # The count stands in the log: while its file cannot go, it is not written again.
+            # The count stands in the log: while its file cannot go, what the file holds now,
+            # which that record took in, is not written again.
             self._unwritten = self._not_on_disk = None
-            self._stale = True
+            self._said = self._kept()
         return self._append(action, details)
 
     def _count(self, action: str, details: dict[str, Any], counted: NotWritten | None
