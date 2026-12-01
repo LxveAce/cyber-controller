@@ -370,6 +370,32 @@ def _values(known: Known) -> tuple[dict[str, str], dict[str, str], dict[str, int
     return secrets, names, not_looked_for
 
 
+def fitting(known: Known, more: list[tuple[str, str]]) -> tuple[list[tuple[str, str]], list[str]]:
+    """What of *more*, pairs of a kind of ``Known`` and a value in the order they are offered,
+    the redactor looks for beside all that *known* holds, and the kind of each value it would
+    not look for as past ``MOST_VALUES``. A place is taken as ``_values`` takes it: by a value
+    long enough and not yet looked for, a secret as it is and a name folded. A value too short,
+    or one already looked for, takes no place and is given all the same, for the redactor to
+    count or pass over. A value left out is named once, however often it is offered."""
+    secrets, names, _not_looked_for = _values(known)
+    taken = {(True, key) for key in secrets} | {(False, key) for key in names}
+    given: list[tuple[str, str]] = []
+    left: list[str] = []
+    passed: set[tuple[bool, str]] = set()
+    for kind, value in more:
+        secret = kind == "secret"
+        place = (secret, value if secret else _fold(value))
+        if place in taken or len(value) < (SECRET_LEAST if secret else NAME_LEAST):
+            given.append((kind, value))
+        elif len(taken) < MOST_VALUES:
+            taken.add(place)
+            given.append((kind, value))
+        elif place not in passed:
+            passed.add(place)
+            left.append(kind)
+    return given, left
+
+
 def _by_value(values: dict[str, str], least: int, *, folded: bool) -> Rule:
     """A rule that takes out each of *values*, the longest first. Folded values are names: they
     are matched with case ignored, and not inside a longer word.
