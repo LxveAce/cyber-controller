@@ -1,0 +1,2729 @@
+{
+"attack-channel|ap-bad-mac|none|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|ap-bad-mac|typed|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|ap-lab|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack AA:BB:CC:DD:EE:FF ch 6"
+],
+[
+"COMX",
+"attack AA:BB:CC:DD:EE:FF ch 6"
+]
+]
+},
+"attack-channel|ap-lab|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"attack-channel|ap-line-end-in-name|none|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|ap-line-end-in-name|typed|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|ap-name-is-a-command|none|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|ap-name-is-a-command|typed|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|ap-unknown-signal|none|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|ap-unknown-signal|typed|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|ap-weak|none|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|ap-weak|typed|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|ble|none|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|ble|typed|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|nfc|none|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|nfc|typed|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|subghz|none|ok": {
+"refused": [],
+"sent": []
+},
+"attack-channel|subghz|typed|ok": {
+"refused": [],
+"sent": []
+},
+"danger-armed|ap-bad-mac|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 6"
+],
+[
+"COMX",
+"attack -t deauth -c 6"
+]
+]
+},
+"danger-armed|ap-bad-mac|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 6"
+],
+[
+"COMX",
+"attack -t deauth -c 6"
+]
+]
+},
+"danger-armed|ap-lab|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 6"
+],
+[
+"COMX",
+"attack -t deauth -c 6"
+]
+]
+},
+"danger-armed|ap-lab|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 6"
+],
+[
+"COMX",
+"attack -t deauth -c 6"
+]
+]
+},
+"danger-armed|ap-lab|typed|raises": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 6"
+],
+[
+"COMX",
+"attack -t deauth -c 6"
+]
+]
+},
+"danger-armed|ap-lab|typed|returns-nothing": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 6"
+],
+[
+"COMX",
+"attack -t deauth -c 6"
+]
+]
+},
+"danger-armed|ap-lab|typed|says-why": {
+"refused": [
+{
+"port": "COMX",
+"reason": "no link to the board",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "no link to the board",
+"rule": "r"
+}
+],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 6"
+],
+[
+"COMX",
+"attack -t deauth -c 6"
+]
+]
+},
+"danger-armed|ap-line-end-in-name|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 11"
+],
+[
+"COMX",
+"attack -t deauth -c 11"
+]
+]
+},
+"danger-armed|ap-line-end-in-name|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 11"
+],
+[
+"COMX",
+"attack -t deauth -c 11"
+]
+]
+},
+"danger-armed|ap-name-is-a-command|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 11"
+],
+[
+"COMX",
+"attack -t deauth -c 11"
+]
+]
+},
+"danger-armed|ap-name-is-a-command|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 11"
+],
+[
+"COMX",
+"attack -t deauth -c 11"
+]
+]
+},
+"danger-armed|ap-unknown-signal|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 6"
+],
+[
+"COMX",
+"attack -t deauth -c 6"
+]
+]
+},
+"danger-armed|ap-unknown-signal|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 6"
+],
+[
+"COMX",
+"attack -t deauth -c 6"
+]
+]
+},
+"danger-armed|ap-weak|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 1"
+],
+[
+"COMX",
+"attack -t deauth -c 1"
+]
+]
+},
+"danger-armed|ap-weak|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 1"
+],
+[
+"COMX",
+"attack -t deauth -c 1"
+]
+]
+},
+"danger-armed|ble|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 0"
+],
+[
+"COMX",
+"attack -t deauth -c 0"
+]
+]
+},
+"danger-armed|ble|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 0"
+],
+[
+"COMX",
+"attack -t deauth -c 0"
+]
+]
+},
+"danger-armed|nfc|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 0"
+],
+[
+"COMX",
+"attack -t deauth -c 0"
+]
+]
+},
+"danger-armed|nfc|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 0"
+],
+[
+"COMX",
+"attack -t deauth -c 0"
+]
+]
+},
+"danger-armed|nfc|typed|raises": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 0"
+],
+[
+"COMX",
+"attack -t deauth -c 0"
+]
+]
+},
+"danger-armed|nfc|typed|returns-nothing": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 0"
+],
+[
+"COMX",
+"attack -t deauth -c 0"
+]
+]
+},
+"danger-armed|nfc|typed|says-why": {
+"refused": [
+{
+"port": "COMX",
+"reason": "no link to the board",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "no link to the board",
+"rule": "r"
+}
+],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 0"
+],
+[
+"COMX",
+"attack -t deauth -c 0"
+]
+]
+},
+"danger-armed|subghz|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 0"
+],
+[
+"COMX",
+"attack -t deauth -c 0"
+]
+]
+},
+"danger-armed|subghz|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 0"
+],
+[
+"COMX",
+"attack -t deauth -c 0"
+]
+]
+},
+"danger-unarmed|ap-bad-mac|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 6"
+],
+[
+"COMX",
+"attack -t deauth -c 6"
+]
+]
+},
+"danger-unarmed|ap-bad-mac|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"danger-unarmed|ap-lab|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 6"
+],
+[
+"COMX",
+"attack -t deauth -c 6"
+]
+]
+},
+"danger-unarmed|ap-lab|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"danger-unarmed|ap-line-end-in-name|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 11"
+],
+[
+"COMX",
+"attack -t deauth -c 11"
+]
+]
+},
+"danger-unarmed|ap-line-end-in-name|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"danger-unarmed|ap-name-is-a-command|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 11"
+],
+[
+"COMX",
+"attack -t deauth -c 11"
+]
+]
+},
+"danger-unarmed|ap-name-is-a-command|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"danger-unarmed|ap-unknown-signal|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 6"
+],
+[
+"COMX",
+"attack -t deauth -c 6"
+]
+]
+},
+"danger-unarmed|ap-unknown-signal|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"danger-unarmed|ap-weak|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 1"
+],
+[
+"COMX",
+"attack -t deauth -c 1"
+]
+]
+},
+"danger-unarmed|ap-weak|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"danger-unarmed|ble|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 0"
+],
+[
+"COMX",
+"attack -t deauth -c 0"
+]
+]
+},
+"danger-unarmed|ble|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"danger-unarmed|nfc|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 0"
+],
+[
+"COMX",
+"attack -t deauth -c 0"
+]
+]
+},
+"danger-unarmed|nfc|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"danger-unarmed|subghz|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth -c 0"
+],
+[
+"COMX",
+"attack -t deauth -c 0"
+]
+]
+},
+"danger-unarmed|subghz|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"deauth-ap|ap-bad-mac|none|ok": {
+"refused": [],
+"sent": []
+},
+"deauth-ap|ap-bad-mac|typed|ok": {
+"refused": [],
+"sent": []
+},
+"deauth-ap|ap-lab|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"deauth AA:BB:CC:DD:EE:FF"
+]
+]
+},
+"deauth-ap|ap-lab|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"deauth-ap|ap-line-end-in-name|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"deauth AA:BB:CC:DD:EE:03"
+]
+]
+},
+"deauth-ap|ap-line-end-in-name|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"deauth-ap|ap-name-is-a-command|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"deauth AA:BB:CC:DD:EE:04"
+]
+]
+},
+"deauth-ap|ap-name-is-a-command|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"deauth-ap|ap-unknown-signal|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"deauth AA:BB:CC:DD:EE:01"
+]
+]
+},
+"deauth-ap|ap-unknown-signal|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"deauth-ap|ap-weak|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"deauth AA:BB:CC:DD:EE:02"
+]
+]
+},
+"deauth-ap|ap-weak|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"deauth-ap|ble|none|ok": {
+"refused": [],
+"sent": []
+},
+"deauth-ap|ble|typed|ok": {
+"refused": [],
+"sent": []
+},
+"deauth-ap|nfc|none|ok": {
+"refused": [],
+"sent": []
+},
+"deauth-ap|nfc|typed|ok": {
+"refused": [],
+"sent": []
+},
+"deauth-ap|subghz|none|ok": {
+"refused": [],
+"sent": []
+},
+"deauth-ap|subghz|typed|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ap-bad-mac|none|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ap-bad-mac|typed|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ap-lab|none|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ap-lab|typed|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ap-line-end-in-name|none|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ap-line-end-in-name|typed|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ap-name-is-a-command|none|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ap-name-is-a-command|typed|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ap-unknown-signal|none|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ap-unknown-signal|typed|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ap-weak|none|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ap-weak|typed|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ble|none|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|ble|typed|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|nfc|none|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|nfc|typed|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|subghz|none|ok": {
+"refused": [],
+"sent": []
+},
+"disabled|subghz|typed|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|ap-bad-mac|none|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|ap-bad-mac|typed|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|ap-lab|none|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|ap-lab|typed|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|ap-line-end-in-name|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"deauth AA:BB:CC:DD:EE:03"
+],
+[
+"COMX",
+"deauth AA:BB:CC:DD:EE:03"
+]
+]
+},
+"floor-45|ap-line-end-in-name|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"floor-45|ap-name-is-a-command|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"deauth AA:BB:CC:DD:EE:04"
+],
+[
+"COMX",
+"deauth AA:BB:CC:DD:EE:04"
+]
+]
+},
+"floor-45|ap-name-is-a-command|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"floor-45|ap-unknown-signal|none|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|ap-unknown-signal|typed|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|ap-weak|none|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|ap-weak|typed|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|ble|none|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|ble|typed|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|nfc|none|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|nfc|typed|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|subghz|none|ok": {
+"refused": [],
+"sent": []
+},
+"floor-45|subghz|typed|ok": {
+"refused": [],
+"sent": []
+},
+"go-mac|ap-bad-mac|none|ok": {
+"refused": [],
+"sent": []
+},
+"go-mac|ap-bad-mac|typed|ok": {
+"refused": [],
+"sent": []
+},
+"go-mac|ap-lab|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"go AA:BB:CC:DD:EE:FF"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:FF"
+]
+]
+},
+"go-mac|ap-lab|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"go AA:BB:CC:DD:EE:FF"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:FF"
+]
+]
+},
+"go-mac|ap-line-end-in-name|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"go AA:BB:CC:DD:EE:03"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:03"
+]
+]
+},
+"go-mac|ap-line-end-in-name|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"go AA:BB:CC:DD:EE:03"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:03"
+]
+]
+},
+"go-mac|ap-name-is-a-command|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"go AA:BB:CC:DD:EE:04"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:04"
+]
+]
+},
+"go-mac|ap-name-is-a-command|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"go AA:BB:CC:DD:EE:04"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:04"
+]
+]
+},
+"go-mac|ap-unknown-signal|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"go AA:BB:CC:DD:EE:01"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:01"
+]
+]
+},
+"go-mac|ap-unknown-signal|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"go AA:BB:CC:DD:EE:01"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:01"
+]
+]
+},
+"go-mac|ap-weak|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"go AA:BB:CC:DD:EE:02"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:02"
+]
+]
+},
+"go-mac|ap-weak|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"go AA:BB:CC:DD:EE:02"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:02"
+]
+]
+},
+"go-mac|ble|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"go AA:BB:CC:DD:EE:05"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:05"
+]
+]
+},
+"go-mac|ble|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"go AA:BB:CC:DD:EE:05"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:05"
+]
+]
+},
+"go-mac|nfc|none|ok": {
+"refused": [],
+"sent": []
+},
+"go-mac|nfc|typed|ok": {
+"refused": [],
+"sent": []
+},
+"go-mac|subghz|none|ok": {
+"refused": [],
+"sent": []
+},
+"go-mac|subghz|typed|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|ap-bad-mac|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"channel 6"
+],
+[
+"COMX",
+"channel 6"
+]
+]
+},
+"lab-channel|ap-bad-mac|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"channel 6"
+],
+[
+"COMX",
+"channel 6"
+]
+]
+},
+"lab-channel|ap-lab|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"channel 6"
+],
+[
+"COMX",
+"channel 6"
+]
+]
+},
+"lab-channel|ap-lab|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"channel 6"
+],
+[
+"COMX",
+"channel 6"
+]
+]
+},
+"lab-channel|ap-lab|typed|raises": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"channel 6"
+],
+[
+"COMX",
+"channel 6"
+]
+]
+},
+"lab-channel|ap-lab|typed|returns-nothing": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"channel 6"
+],
+[
+"COMX",
+"channel 6"
+]
+]
+},
+"lab-channel|ap-lab|typed|says-why": {
+"refused": [
+{
+"port": "COMX",
+"reason": "no link to the board",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "no link to the board",
+"rule": "r"
+}
+],
+"sent": [
+[
+"COMX",
+"channel 6"
+],
+[
+"COMX",
+"channel 6"
+]
+]
+},
+"lab-channel|ap-line-end-in-name|none|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|ap-line-end-in-name|typed|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|ap-name-is-a-command|none|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|ap-name-is-a-command|typed|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|ap-unknown-signal|none|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|ap-unknown-signal|typed|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|ap-weak|none|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|ap-weak|typed|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|ble|none|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|ble|typed|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|nfc|none|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|nfc|typed|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|nfc|typed|raises": {
+"refused": [],
+"sent": []
+},
+"lab-channel|nfc|typed|returns-nothing": {
+"refused": [],
+"sent": []
+},
+"lab-channel|nfc|typed|says-why": {
+"refused": [],
+"sent": []
+},
+"lab-channel|subghz|none|ok": {
+"refused": [],
+"sent": []
+},
+"lab-channel|subghz|typed|ok": {
+"refused": [],
+"sent": []
+},
+"name-only-armed|ap-bad-mac|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"lab-x"
+],
+[
+"COMX",
+"lab-x"
+]
+]
+},
+"name-only-armed|ap-bad-mac|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"lab-x"
+],
+[
+"COMX",
+"lab-x"
+]
+]
+},
+"name-only-armed|ap-lab|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"lab-ap"
+],
+[
+"COMX",
+"lab-ap"
+]
+]
+},
+"name-only-armed|ap-lab|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"lab-ap"
+],
+[
+"COMX",
+"lab-ap"
+]
+]
+},
+"name-only-armed|ap-line-end-in-name|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"fooreboot"
+],
+[
+"COMX",
+"fooreboot"
+]
+]
+},
+"name-only-armed|ap-line-end-in-name|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"fooreboot"
+],
+[
+"COMX",
+"fooreboot"
+]
+]
+},
+"name-only-armed|ap-name-is-a-command|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth"
+],
+[
+"COMX",
+"attack -t deauth"
+]
+]
+},
+"name-only-armed|ap-name-is-a-command|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the target's name reads as a dangerous command",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the target's name reads as a dangerous command",
+"rule": "r"
+}
+],
+"sent": []
+},
+"name-only-armed|ap-unknown-signal|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"lab-ap"
+],
+[
+"COMX",
+"lab-ap"
+]
+]
+},
+"name-only-armed|ap-unknown-signal|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"lab-ap"
+],
+[
+"COMX",
+"lab-ap"
+]
+]
+},
+"name-only-armed|ap-weak|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"net"
+],
+[
+"COMX",
+"net"
+]
+]
+},
+"name-only-armed|ap-weak|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"net"
+],
+[
+"COMX",
+"net"
+]
+]
+},
+"name-only-armed|ble|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"tag"
+],
+[
+"COMX",
+"tag"
+]
+]
+},
+"name-only-armed|ble|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"tag"
+],
+[
+"COMX",
+"tag"
+]
+]
+},
+"name-only-armed|nfc|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"MyTag"
+],
+[
+"COMX",
+"MyTag"
+]
+]
+},
+"name-only-armed|nfc|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"MyTag"
+],
+[
+"COMX",
+"MyTag"
+]
+]
+},
+"name-only-armed|subghz|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+""
+],
+[
+"COMX",
+""
+]
+]
+},
+"name-only-armed|subghz|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+""
+],
+[
+"COMX",
+""
+]
+]
+},
+"name-only|ap-bad-mac|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"lab-x"
+],
+[
+"COMX",
+"lab-x"
+]
+]
+},
+"name-only|ap-bad-mac|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"lab-x"
+],
+[
+"COMX",
+"lab-x"
+]
+]
+},
+"name-only|ap-lab|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"lab-ap"
+],
+[
+"COMX",
+"lab-ap"
+]
+]
+},
+"name-only|ap-lab|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"lab-ap"
+],
+[
+"COMX",
+"lab-ap"
+]
+]
+},
+"name-only|ap-line-end-in-name|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"fooreboot"
+],
+[
+"COMX",
+"fooreboot"
+]
+]
+},
+"name-only|ap-line-end-in-name|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"fooreboot"
+],
+[
+"COMX",
+"fooreboot"
+]
+]
+},
+"name-only|ap-name-is-a-command|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"attack -t deauth"
+],
+[
+"COMX",
+"attack -t deauth"
+]
+]
+},
+"name-only|ap-name-is-a-command|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the target's name reads as a dangerous command",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the target's name reads as a dangerous command",
+"rule": "r"
+}
+],
+"sent": []
+},
+"name-only|ap-unknown-signal|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"lab-ap"
+],
+[
+"COMX",
+"lab-ap"
+]
+]
+},
+"name-only|ap-unknown-signal|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"lab-ap"
+],
+[
+"COMX",
+"lab-ap"
+]
+]
+},
+"name-only|ap-weak|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"net"
+],
+[
+"COMX",
+"net"
+]
+]
+},
+"name-only|ap-weak|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"net"
+],
+[
+"COMX",
+"net"
+]
+]
+},
+"name-only|ble|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"tag"
+],
+[
+"COMX",
+"tag"
+]
+]
+},
+"name-only|ble|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"tag"
+],
+[
+"COMX",
+"tag"
+]
+]
+},
+"name-only|nfc|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"MyTag"
+],
+[
+"COMX",
+"MyTag"
+]
+]
+},
+"name-only|nfc|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"MyTag"
+],
+[
+"COMX",
+"MyTag"
+]
+]
+},
+"name-only|subghz|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+""
+],
+[
+"COMX",
+""
+]
+]
+},
+"name-only|subghz|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+""
+],
+[
+"COMX",
+""
+]
+]
+},
+"nfc-name|ap-bad-mac|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"nfc emulate lab-x"
+],
+[
+"COMX",
+"nfc emulate lab-x"
+]
+]
+},
+"nfc-name|ap-bad-mac|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"nfc-name|ap-lab|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"nfc emulate lab-ap"
+],
+[
+"COMX",
+"nfc emulate lab-ap"
+]
+]
+},
+"nfc-name|ap-lab|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"nfc-name|ap-line-end-in-name|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"nfc emulate fooreboot"
+],
+[
+"COMX",
+"nfc emulate fooreboot"
+]
+]
+},
+"nfc-name|ap-line-end-in-name|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"nfc-name|ap-name-is-a-command|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"nfc emulate attack -t deauth"
+],
+[
+"COMX",
+"nfc emulate attack -t deauth"
+]
+]
+},
+"nfc-name|ap-name-is-a-command|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the target's name reads as a dangerous command",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the target's name reads as a dangerous command",
+"rule": "r"
+}
+],
+"sent": []
+},
+"nfc-name|ap-unknown-signal|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"nfc emulate lab-ap"
+],
+[
+"COMX",
+"nfc emulate lab-ap"
+]
+]
+},
+"nfc-name|ap-unknown-signal|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"nfc-name|ap-weak|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"nfc emulate net"
+],
+[
+"COMX",
+"nfc emulate net"
+]
+]
+},
+"nfc-name|ap-weak|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"nfc-name|ble|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"nfc emulate tag"
+],
+[
+"COMX",
+"nfc emulate tag"
+]
+]
+},
+"nfc-name|ble|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"nfc-name|nfc|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"nfc emulate MyTag"
+],
+[
+"COMX",
+"nfc emulate MyTag"
+]
+]
+},
+"nfc-name|nfc|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"nfc-name|subghz|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"nfc emulate "
+],
+[
+"COMX",
+"nfc emulate "
+]
+]
+},
+"nfc-name|subghz|typed|ok": {
+"refused": [
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "the command is dangerous and the rule was not armed for it",
+"rule": "r"
+}
+],
+"sent": []
+},
+"no-placeholder|ap-bad-mac|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-bad-mac|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-lab|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-lab|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-lab|typed|raises": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-lab|typed|returns-nothing": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-lab|typed|says-why": {
+"refused": [
+{
+"port": "COMX",
+"reason": "no link to the board",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "no link to the board",
+"rule": "r"
+}
+],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-line-end-in-name|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-line-end-in-name|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-name-is-a-command|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-name-is-a-command|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-unknown-signal|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-unknown-signal|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-weak|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ap-weak|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ble|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|ble|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|nfc|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|nfc|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|nfc|typed|raises": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|nfc|typed|returns-nothing": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|nfc|typed|says-why": {
+"refused": [
+{
+"port": "COMX",
+"reason": "no link to the board",
+"rule": "r"
+},
+{
+"port": "COMX",
+"reason": "no link to the board",
+"rule": "r"
+}
+],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|subghz|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"no-placeholder|subghz|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"pair|ap-bad-mac|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"pair|ap-bad-mac|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"pair|ap-lab|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:FF"
+],
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:FF"
+]
+]
+},
+"pair|ap-lab|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:FF"
+],
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:FF"
+]
+]
+},
+"pair|ap-line-end-in-name|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:03"
+],
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:03"
+]
+]
+},
+"pair|ap-line-end-in-name|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:03"
+],
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:03"
+]
+]
+},
+"pair|ap-name-is-a-command|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:04"
+],
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:04"
+]
+]
+},
+"pair|ap-name-is-a-command|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:04"
+],
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:04"
+]
+]
+},
+"pair|ap-unknown-signal|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:01"
+],
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:01"
+]
+]
+},
+"pair|ap-unknown-signal|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:01"
+],
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:01"
+]
+]
+},
+"pair|ap-weak|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:02"
+],
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:02"
+]
+]
+},
+"pair|ap-weak|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:02"
+],
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:02"
+]
+]
+},
+"pair|ble|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:05"
+],
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:05"
+]
+]
+},
+"pair|ble|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:05"
+],
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"go AA:BB:CC:DD:EE:05"
+]
+]
+},
+"pair|nfc|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"pair|nfc|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"pair|subghz|none|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+},
+"pair|subghz|typed|ok": {
+"refused": [],
+"sent": [
+[
+"COMX",
+"scansta"
+],
+[
+"COMX",
+"scansta"
+]
+]
+}
+}

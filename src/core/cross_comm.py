@@ -490,6 +490,20 @@ class AutoRouter:
             if isinstance(unsent, str) and unsent:
                 self._bus.publish("route.refused", {
                     "rule": rule.name, "port": rule.device_port, "reason": unsent})
+                continue
+            # A rule fires with nobody there, at whatever matching target a board reports, and a
+            # board that prints names from the air can be made to report one that is not there.
+            # The fire is not held for that: it says where the target came from.
+            source = payload.get("device_source", "")
+            kind, key = _sanitize_value(target_type.value), _sanitize_value(mac)
+            self._bus.publish("route.fired", {
+                "rule": rule.name, "port": rule.device_port, "source": source,
+                "target": {"type": kind, "key": key},
+                "words": (
+                    f"Rule '{rule.name}' sent its command to {rule.device_port} for the {kind} "
+                    f"{key} that {source or 'a board'} reported. A board that prints the names "
+                    "other devices send can be made to print such a row by a device nearby, so "
+                    "that target may not be there.")})
 
     def _refusal(self, rule: RoutingRule, ssid: str, cmd: str) -> str:
         """Why this fire must not go out, or ``""``.
