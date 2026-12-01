@@ -1,18 +1,8 @@
-"""Nothing a person keeps is removed or dropped by the app on its own.
-
-These tests read the app's source for every way it removes a file or a folder, or drops what a
-list or a log holds, and hold each against one list, ``REMOVALS``, with its reason. A new way
-fails until somebody reads it and says which kind it is, and a way that is gone fails until its
-entry goes. The Qt, Tk and terminal trees are not read: nothing new is built there.
-
-What is looked for: ``os.remove``, ``unlink``, ``rmtree``, ``rmdir``, ``removedirs``,
-``truncate``, a ``deque`` with a ``maxlen``, ``popitem(last=False)``, ``pop(0)``, ``popleft``, the
-rotating handlers of ``logging``, a function whose name holds ``prune`` or ``evict``, an
-assignment that keeps a slice of what it assigns to or the end of anything
-(``rows = rows[-500:]``), ``del`` of a slice, and a move, which takes the place of whatever has
-the name it moves to: ``os.replace``,
-``os.rename``, ``os.renames``, ``shutil.move``, and the ``replace`` or ``rename`` of a path. A
-path's is told from a text's by its one argument: a text's ``replace`` takes two.
+"""The app must never discard a user's saved data on its own. Each removal needs a reason in
+REMOVALS, and obsolete entries fail too. The scan covers file removal and replacement, bounded
+collections, log rotation and pruning outside Qt, Tk and the terminal. It misses individual
+mapping deletions, clear() and writes that overwrite files in place. The syntax alone cannot
+distinguish bookkeeping from user data in those cases.
 """
 from __future__ import annotations
 
