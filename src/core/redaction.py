@@ -120,7 +120,13 @@ _V4 = r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![
 #: colon and dot, and a zone. Nothing after its first colon can fail, so the runs of a text are
 #: found in one pass over it.
 _RUN = r"(?<!\w)\w*?(?P<run>(?:[0-9A-Fa-f]{1,4}:|::)[0-9A-Fa-f:.]*(?:%[\w.-]+)?)"
-_ADDRESS = re.compile(f"(?P<v4>{_V4})|{_RUN}")
+#: An IPv4 address written right after a word that holds a letter, as in ``id7192.168.1.5``, with
+#: the word. Where the word's digits end and the address's start cannot be told, so ``digits``
+#: holds both. Tried only from the start of a word, also after a dot as in ``gw.ip7192.168.1.5``,
+#: and the word's last letter is found once.
+_GLUED_V4 = (r"(?<!\w)\w*[^\W\d](?P<digits>[0-9]+)"
+             r"(?P<rest>\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})(?![0-9]|\.[0-9])")
+_ADDRESS = re.compile(f"(?P<v4>{_V4})|{_GLUED_V4}|{_RUN}")
 #: The zeros a part of an address starts with, which ipaddress refuses in an IPv4 address.
 _LEADING_ZEROS = re.compile("(?<![0-9A-Fa-f])0+(?=[0-9])")
 _GROUP = re.compile("[0-9A-Fa-f]{1,4}")
@@ -131,8 +137,14 @@ def _addresses(text: str) -> Iterator[Found]:
     """Each run of the pattern that holds an address that is not loopback or unspecified, whole,
     with everything written together with the address: the word before it, a port, a second
     address. A colon or a dot that no group follows is no part of a run, as in
-    ``2001:db8::7: timed out`` and ``fe80::1.``, but a double colon is, as in ``2001:db8::``."""
+    ``2001:db8::7: timed out`` and ``fe80::1.``, but a double colon is, as in ``2001:db8::``.
+    An IPv4 address glued to a word goes when the last one, two or three digits before its
+    first dot start an address that goes."""
     for found in _ADDRESS.finditer(text):
+        if found["digits"]:
+            if any(_goes(found["digits"][-size:] + found["rest"]) for size in (1, 2, 3)):
+                yield found.start(), found.end(), "<address>", "address"
+            continue
         part = "v4" if found["v4"] else "run"
         kept = found[part].rstrip(":.")
         run = kept + "::" if found[part].startswith("::", len(kept)) else kept

@@ -26,6 +26,7 @@ def ring(monkeypatch):
 MISSES = [
     ("seen at ip_2001:db8::1 now", ["ip_", "2001", "db8"], ["seen at", "now"], "address"),
     ("from id12345:db8::1 now", ["id12345", "db8"], ["from", "now"], "address"),
+    ("seen at id7192.168.1.5 now", ["id7", "192.168", "1.5"], ["seen at", "now"], "address"),
     ("bssid ch10a:1b:2c:3d:4e:5f seen", ["ch10a", "1b:2c", "4e:5f"], ["bssid", "seen"], "mac"),
     ("my key:\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nBKcwggSjAgEAAoIB\n"
      "the flash ended at 12:00", ["MIIEvQ", "BKcwgg"], ["my key:", "the flash ended at 12:00"],

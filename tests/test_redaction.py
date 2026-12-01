@@ -499,7 +499,7 @@ def test_a_run_made_only_of_pairs_is_left_to_the_rule_for_a_mac(text, out):
     ("host 10.0.0.1:8080 up", "host <address>:8080 up"),
     ("[10.0.0.1]:53 and 10.0.0.1/24", "[<address>]:53 and <address>/24"),
     ("ip:10.0.0.1, ip=10.0.0.2.", "ip:<address>, ip=<address>."),
-    ("12345:10.0.0.1 and a1.2.3.4", "<address> and a<address>"),
+    ("12345:10.0.0.1 and a1.2.3.4", "<address> and <address>"),
     ("10.0.0.1:8080:443", "<address>:8080:443"),
     ("10.0.0.1-10.0.0.9", "<address>-<address>"),
     ("127.0.0.1:8080, 127.000.000.001, 0.0.0.0:80, 999.1.1.1:80 and 1.2.3.4.5:6",
@@ -1010,8 +1010,29 @@ def test_a_time_a_hash_and_a_ratio_written_after_a_word_stay(text):
     check(text, Known(), text, {})
 
 
+@pytest.mark.parametrize("text, out", [
+    ("seen at id7192.168.1.5 now", "seen at <address> now"),
+    ("eth0192.168.1.5:8080 up", "<address>:8080 up"),
+    ("ip_10.0.0.1, x1.2.3.4 and é192.0.2.1", "<address>, <address> and <address>"),
+    ("host_192.168.001.023.", "<address>."),
+    ("id10.0.0.0 and id7127.0.0.1", "<address> and <address>"),
+    ("seen at gw.ip7192.168.1.5 now", "seen at gw.<address> now"),
+])
+def test_an_ipv4_address_right_after_a_word_with_a_letter_goes_with_the_word(text, out):
+    # Where the word's digits end and the address's begin cannot be told, so the word goes when
+    # the address may be any one of the ways to read it: 10.0.0.0 and 27.0.0.1 here.
+    check(text, Known(), out, {"address": out.count("<address>")})
+
+
+@pytest.mark.parametrize("text", ["1234.1.1.1 and 12345.1.1.1", "ip_0.0.0.0", "x1.2.3",
+                                  "v1.2.3.4.5", "id999.999.999.999", "ab.1.2.3.999"])
+def test_digits_and_dots_with_no_letter_before_them_or_no_address_in_them_stay(text):
+    check(text, Known(), text, {})
+
+
 @pytest.mark.parametrize("pattern, text", [
     (redaction._ADDRESS, "ip_2001:db8::1"),
+    (redaction._ADDRESS, "id7192.168.1.5"),
     (redaction._MAC, "ch0a:1b:2c:3d:4e:5f"),
     (redaction._MAC, "ch0a1b.2c3d.4e5f"),
 ])
@@ -1025,29 +1046,29 @@ def test_a_rule_for_an_address_tries_a_word_from_its_first_letter_only(pattern, 
 #: Words glued to near misses of an address and of a MAC, and words with no run after them.
 _GLUED_RUNS = ["at12:30:45", "T14:05:09.250Z", "x16:9", "sha256:3fa9", "id" + "1" * 40 + ":2:3",
                "q" * 40 + "1:2:3:4", "ip_fe80:", "w" + "1:" * 7, "ab_aa:bb:cc:dd:ee",
-               "a" * 50, "1" * 50, "_" * 50, "g" * 30 + "::", "x0a1b.2c3d"]
+               "a" * 50, "1" * 50, "_" * 50, "g" * 30 + "::", "x0a1b.2c3d",
+               "id" + "1" * 40 + ".2.3", "a1" * 30 + ".1.1", "x" + "1." * 20, "ip_999.999.1.1",
+               "q" * 100000 + "1.2.3"]
 
 
 @pytest.mark.parametrize("mebibyte", [False, True])
-@pytest.mark.parametrize("shape", _GLUED_RUNS)
+@pytest.mark.parametrize("shape", _GLUED_RUNS, ids=[shape[:40] for shape in _GLUED_RUNS])
 def test_a_text_of_words_glued_to_near_misses_is_read_once(shape, mebibyte, monkeypatch):
-    # The runs handed out hold no letter twice, and ipaddress is asked at most once a run. Each
-    # count fails as soon as it passes the length of the text.
+    # ipaddress is asked at most once a run, and an IPv4 address glued to a word once for each
+    # of the three ways its first part may be read. The count fails as soon as it passes that.
     text = ((f"{shape} " * (1 + (1 << 20) // (len(shape) + 1)))[: 1 << 20] if mebibyte
             else f"at 14:05:09 {shape} now")
-    read = {"letters": 0, "runs": 0, "asked": 0}
+    read = {"may": 0, "asked": 0}
     pattern = redaction._ADDRESS
 
     def finditer(text):
         for found in pattern.finditer(text):
-            read["letters"] += len(found.group())
-            read["runs"] += 1
-            assert read["letters"] <= len(text)
+            read["may"] += 3 if found["digits"] else 1
             yield found
 
     def ip_address(written):
         read["asked"] += 1
-        assert read["asked"] <= read["runs"]
+        assert read["asked"] <= read["may"]
         return ipaddress.ip_address(written)
 
     monkeypatch.setattr(redaction, "_ADDRESS", SimpleNamespace(finditer=finditer))
