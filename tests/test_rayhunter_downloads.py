@@ -643,13 +643,18 @@ def test_a_delete_of_the_archive_while_it_is_unpacked_is_refused_and_the_install
 
 
 class Trickling(AsItArrives):
-    """The archive, arriving: its first piece comes, and the rest only once the test lets it."""
+    """The archive, arriving: its first piece comes, and the rest only once the test lets it.
+    It is the answer to one install: a read by another fails the test."""
 
     def __init__(self, body: bytes):
         super().__init__(body)
         self.arriving, self.go = threading.Event(), threading.Event()
+        self.reader = None
 
     def read(self, most: int = -1) -> bytes:
+        self.reader = self.reader or threading.current_thread()
+        if self.reader is not threading.current_thread():
+            pytest.fail("a second install asked for the archive while the first fetched it")
         if self.given:
             self.arriving.set()
             self.go.wait()
@@ -698,6 +703,27 @@ def test_a_second_install_while_the_first_fetches_the_archive_ends_at_once(
     assert orbic.github.asked.count(address_of(ARCHIVE)) == 1
     assert first == {"ended": 0} and len(orbic.ran) == 1
     assert in_the_store() == [ARCHIVE, ARCHIVE + ".meta"]
+
+
+def test_the_words_of_an_install_under_way_name_the_archive_as_a_download_does(
+        monkeypatch, tmp_path):
+    body, name = an_archive(), f"rayhunter-{TAG}-100%-windows-x86_64.zip"
+    monkeypatch.setenv("CC_RAYHUNTER_SHA256", hashlib.sha256(body).hexdigest())
+    listed = json.dumps({"tag_name": TAG, "assets": [
+        asset(name, body, repo=REPO, tag=TAG)]}).encode()
+    orbic = Orbic(monkeypatch, tmp_path, {API: listed, address_of(name): body})
+    another_install = flash_core._path_lock(os.path.join(downloads.folder(), name))
+    another_install.acquire()
+    try:
+        assert orbic.install() == 1
+    finally:
+        another_install.release()
+
+    shown = f"rayhunter-{TAG}-100％-windows-x86_64.zip"
+    assert orbic.said[-1] == (
+        f"[error] could not get the rayhunter installer: An install of RayHunter {TAG} is "
+        f"already fetching or unpacking {shown}. Try again when it has ended.")
+    assert orbic.github.asked == [API]
 
 
 # -- the .sha256 file ----------------------------------------------------------------------------
