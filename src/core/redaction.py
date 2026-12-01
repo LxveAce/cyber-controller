@@ -124,11 +124,12 @@ _V4 = r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![
 #: found in one pass over it.
 _RUN = r"(?<!\w)\w*?(?P<run>(?:[0-9A-Fa-f]{1,4}:|::)[0-9A-Fa-f:.]*(?:%[\w.-]+)?)"
 #: An IPv4 address written right after a word that holds a letter, as in ``id7192.168.1.5``, with
-#: the word. Where the word's digits end and the address's start cannot be told, so ``digits``
-#: holds both. Tried only from the start of a word, also after a dot as in ``gw.ip7192.168.1.5``,
-#: and the word's last letter is found once.
+#: the word, and with a port written after it with a dot, as tcpdump writes one
+#: (``src_192.168.1.5.443``). Where the word's digits end and the address's start cannot be told,
+#: so ``digits`` holds both. Tried only from the start of a word, also after a dot as in
+#: ``gw.ip7192.168.1.5``, and the word's last letter is found once.
 _GLUED_V4 = (r"(?<!\w)\w*[^\W\d](?P<digits>[0-9]+)"
-             r"(?P<rest>\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})(?![0-9]|\.[0-9])")
+             r"(?P<rest>\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})(?:\.[0-9]{1,5})?(?![0-9]|\.[0-9])")
 _ADDRESS = re.compile(f"(?P<v4>{_V4})|{_GLUED_V4}|{_RUN}")
 #: The zeros a part of an address starts with, which ipaddress refuses in an IPv4 address.
 _LEADING_ZEROS = re.compile("(?<![0-9A-Fa-f])0+(?=[0-9])")
@@ -300,12 +301,13 @@ def _written(folder: str) -> str:
 #: Where a path starts: on a drive, under a folder of a person or of a drive that was put in, or
 #: on a share. A share is written with two backslashes, or any even number of them as a text
 #: escaped once or more writes them, also in the long form ``\\?\UNC\``, or with two forward
-#: slashes where no scheme stands before them. A colon, a slash and a question mark may be
-#: written as a URL escapes them.
+#: slashes where no scheme stands before them, or as a ``file:`` or ``smb:`` address with a host.
+#: A colon, a slash and a question mark may be written as a URL escapes them.
 _PATH = re.compile(r"(?:(?<!\w)[A-Za-z](?::|%3A)(?:[\\/]|%5C|%2F)"
                    r"|(?<![\w\\])(?<!%5C)(?:\\\\|%5C%5C)+"
                    r"(?:(?:\?|%3F)(?:\\|%5C)+UNC(?:\\|%5C)+)?\w"
                    r"|(?<![\w:/])(?<!%3A)(?<!%2F)(?://|%2F%2F)\w"
+                   r"|(?<!\w)(?:file|smb)(?::|%3A)(?://|%2F%2F)(?:(?:/|%2F){2,})?\w"
                    r"|(?<![\w.])(?:/|%2F)(?:home|Users|media|mnt|run(?:/|%2F)media|Volumes)"
                    r"(?:/|%2F))", re.IGNORECASE)
 #: A path to its last separator.
@@ -368,10 +370,11 @@ def _alone(name: str) -> str:
 
 
 #: The BEGIN line of a private key, to the end of its line. An armored key's ends in ``BLOCK``.
-#: One that lost its closing dashes is a BEGIN line only where the key's data follows it.
-_KEY_BEGIN = re.compile(r"(?P<head>-----BEGIN [A-Z ]*PRIVATE KEY(?P<armored> BLOCK)?"
-                        r"(?P<dashes>-----)?)[^\r\n]*")
-_KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")
+#: One that lost its closing dashes is a BEGIN line only where the key's data follows it. An
+#: SSH2 key of ssh.com's is written between lines of four dashes and a blank.
+_KEY_BEGIN = re.compile(r"(?P<head>(?:-----|---- )BEGIN [A-Z0-9 ]*PRIVATE KEY(?P<armored> BLOCK)?"
+                        r"(?P<dashes>-----| ----)?)[^\r\n]*")
+_KEY_END = re.compile(r"(?:-----|---- )END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?(?:-----| ----)")
 #: The lines of a key, each with the line end before it: CRLF, CR or LF (RFC 7468, section 3).
 #: A header is ``Name: value`` and goes on over the lines after it that start with a blank (RFC
 #: 1421, section 4.6).
@@ -397,20 +400,46 @@ _BLANKS = re.compile(r"[ \t]+")
 Dress = tuple[str, str]
 
 
-def _private_keys(lines: list[int]) -> Rule:
-    """A rule that takes out each private key, from its BEGIN line, and adds to *lines* the
-    lines each of its marks takes. A key that steps over lines of other text is a mark on each
-    side of them, counted once."""
+def _private_keys(text: str) -> Iterator[Found]:
+    """Each private key, from its BEGIN line. A key that steps over lines of other text is a
+    mark on each side of them, counted once."""
+    at = 0
+    while begin := _KEY_BEGIN.search(text, at):
+        places = _key(text, begin)
+        for number, (start, stop) in enumerate(places):
+            yield start, stop, "<private-key>", None if number else "private-key"
+        at = places[-1][1] if places else begin.end()
 
-    def rule(text: str) -> Iterator[Found]:
-        at = 0
-        while begin := _KEY_BEGIN.search(text, at):
-            places = _key(text, begin)
-            for number, (start, stop) in enumerate(places):
-                lines.append(1 + len(_LINE_END.findall(text, start, stop)))
-                yield start, stop, "<private-key>", None if number else "private-key"
-            at = places[-1][1] if places else begin.end()
-    return rule
+
+#: The ``Private-Lines`` header of a PuTTY key at the start of a line, with the number of lines
+#: of base64 after it that hold the private key (PuTTY's documentation, appendix C).
+_PUTTY_PRIVATE = re.compile(r"(?<![^\r\n])Private-Lines:[ \t]*(?P<count>[0-9]{1,4})[ \t]*"
+                            r"(?=[\r\n]|\Z)")
+#: A line of base64's letters alone, with the line end before it.
+_BASE64_LINE = re.compile(rf"{_EOL}[A-Za-z0-9+/=]+(?=[\r\n]|\Z)")
+
+
+def _putty_keys(text: str) -> Iterator[Found]:
+    """The private lines of each PuTTY key, with the header that counts them: as many lines of
+    base64 alone as it says, up to the first line of another sort."""
+    for found in _PUTTY_PRIVATE.finditer(text):
+        at = found.end()
+        for _ in range(int(found["count"])):
+            if not (line := _BASE64_LINE.match(text, at)):
+                break
+            at = line.end()
+        if at > found.end():
+            yield found.start(), at, "<private-key>", "private-key"
+
+
+def _counting_lines(rule: Rule, lines: list[int]) -> Rule:
+    """*rule*, adding to *lines* the lines each of its marks takes."""
+
+    def counted(text: str) -> Iterator[Found]:
+        for found in rule(text):
+            lines.append(1 + len(_LINE_END.findall(text, found[0], found[1])))
+            yield found
+    return counted
 
 
 def _key(text: str, begin: re.Match[str]) -> list[tuple[int, int]]:
@@ -449,7 +478,7 @@ def _key(text: str, begin: re.Match[str]) -> list[tuple[int, int]]:
     line_start = max(text.rfind("\n", 0, start), text.rfind("\r", 0, start)) + 1
     dress = (_shape(text[line_start:start]), _shape(text[begin.end("head"):begin.end()]))
     unsure: list[str] = []
-    stepped, resume = 0, None
+    stepped, resume, folded = 0, None, False
     while line := _KEY_LINE.match(text, read):
         if end := _KEY_END.search(line["line"]):
             if not (places or stepped or unsure) and (data or begin["dashes"]):
@@ -463,8 +492,11 @@ def _key(text: str, begin: re.Match[str]) -> list[tuple[int, int]]:
             resume = line.start("line")
         dressed = _ESCAPE.sub("  ", line["line"])
         shape = _shape(dressed)
-        if (data or begin["dashes"]) and (another or _of_the_key(shape, dress)):
+        if folded or (data or begin["dashes"]) and (another or _of_the_key(shape, dress)):
+            # A header of an SSH2 key goes on in the line after one that ends in a backslash.
+            folded = shape.endswith("\\")
             continue
+        folded = False
         long, last = _LONG_RUN.search(dressed), _LAST_RUN.search(dressed)
         if long or last and (_SIGNS.fullmatch(dressed, 0, last.start()) or last.start() == column):
             run = long or last
@@ -594,7 +626,8 @@ def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     key_lines: list[int] = []
     # A signed query is read first: a secret handed in that stood in it would cut it in two. A
     # port is read before the names: a serial number in its name would cut it in two.
-    rules = (_signed_queries, _by_value(secrets, any_case, SECRET_LEAST), _private_keys(key_lines),
+    rules = (_signed_queries, _by_value(secrets, any_case, SECRET_LEAST),
+             _counting_lines(_private_keys, key_lines), _counting_lines(_putty_keys, key_lines),
              *_BEFORE_NAMES, _home(known.homes),
              _ports(known.ports, table),
              _by_value({}, names, NAME_LEAST), _paths, *_AFTER_NAMES)

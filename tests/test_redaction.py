@@ -966,6 +966,7 @@ def test_a_rule_tries_a_run_from_its_first_letter_only(pattern, text):
 @pytest.mark.parametrize("pattern, text", [
     (redaction._ADDRESS, "ip_2001:db8::1"),
     (redaction._ADDRESS, "id7192.168.1.5"),
+    (redaction._ADDRESS, "src_192.168.1.5.443"),
     (redaction._MAC, "ch0a:1b:2c:3d:4e:5f"),
     (redaction._MAC, "ch0a1b.2c3d.4e5f"),
 ])
@@ -1234,9 +1235,107 @@ def test_an_ipv4_address_right_after_a_word_with_a_letter_goes_with_the_word(tex
 
 @pytest.mark.parametrize("text", ["1234.1.1.1 and 12345.1.1.1", "ip_0.0.0.0", "x1.2.3",
                                   "x1.2.3.4567", "x1.2.3.2550",
-                                  "v1.2.3.4.5", "id999.999.999.999", "ab.1.2.3.999"])
+                                  "v1.2.3.4.5.6", "x1.2.3.4.123456", "ip_0.0.0.0.80",
+                                  "id999.999.999.999", "ab.1.2.3.999"])
 def test_digits_and_dots_with_no_letter_before_them_or_no_address_in_them_stay(text):
     check(text, Known(), text, {})
+
+
+@pytest.mark.parametrize("text, out", [
+    ("from src_192.168.1.5.443 now", "from <address> now"),
+    ("id7192.168.1.5.80 ok", "<address> ok"),
+    ("IP src_10.0.0.7.51515 > dst_10.0.0.8.443: Flags", "IP <address> > <address>: Flags"),
+    ("v1.2.3.4.5", "<address>"),
+])
+def test_an_ipv4_address_after_a_word_goes_with_the_port_after_it(text, out):
+    check(text, Known(), out, {"address": out.count("<address>")})
+
+
+@pytest.mark.parametrize("text, out", [
+    ("copied file://nas/share/x.pcap", "copied <path>.pcap"),
+    ("copied file:////nas/share/x.pcap", "copied <path>.pcap"),
+    ("smb://nas/share/x.pcap\nSMB://NAS/share", "<path>.pcap\n<path>"),
+    ('{"from": "smb://nas/share/x.pcap"}', '{"from": "<path>.pcap"}'),
+    ("u=file%3A%2F%2Fnas%2Fshare%2Fx.pcap", "u=<path>.pcap"),
+])
+def test_a_file_or_smb_address_with_a_host_is_a_share(text, out):
+    check(text, Known(), out, {"path": 1 + ("SMB:" in text)})
+
+
+@pytest.mark.parametrize("text", ["file:///tmp/x.log", "https://nas/share", "profile://nas/x",
+                                  "smb:/x", "file:/nas"])
+def test_a_file_address_with_no_host_or_another_scheme_is_no_share(text):
+    check(text, Known(), text, {})
+
+
+#: The lines of a PuTTY key before its private lines. The name of its first holds "Key", so the
+#: algorithm after it goes as a secret.
+PPK_PUBLIC = ("PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\n"
+              "Comment: ed25519-key-20261124\nPublic-Lines: 2\nAAAAC3NzaC1lZDI1NTE5AAAAIOd1\n"
+              "bGlja2V5ZGF0YQ==\n")
+PPK_SAID = PPK_PUBLIC.replace("ssh-ed25519", "<secret>")
+PPK_PRIVATE = ["AAAAIGJhc2U2NGRhdGFvZmFwcml2YXRla2V5", "ZGF0YW9mdGhlc2Vjb25k"]
+
+
+@pytest.mark.parametrize("text, out, lines", [
+    (f"{PPK_PUBLIC}Private-Lines: 2\n" + "\n".join(PPK_PRIVATE) + "\nPrivate-MAC: 0a1b\nnext",
+     f"{PPK_SAID}<private-key>\nPrivate-MAC: 0a1b\nnext", 3),
+    (f"{PPK_PUBLIC}Private-Lines: 2\r\n" + "\r\n".join(PPK_PRIVATE) + "\r\nPrivate-MAC: 0a1b",
+     f"{PPK_SAID}<private-key>\r\nPrivate-MAC: 0a1b", 3),
+    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}\n{PPK_PRIVATE[1]}", f"<private-key>\n{PPK_PRIVATE[1]}",
+     2),
+    (f"Private-Lines: 3\n{PPK_PRIVATE[0]}\nPrivate-MAC: 0a1b", "<private-key>\nPrivate-MAC: 0a1b",
+     2),
+    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}", "<private-key>", 2),
+])
+def test_the_private_lines_of_a_putty_key_go_as_many_as_it_says(text, out, lines):
+    done = check(text, Known(), out, {"private-key": 1, **({"secret": 1} if PPK_SAID in out
+                                                            else {})})
+    assert done.key_lines == lines
+
+
+@pytest.mark.parametrize("text", [f"ssid Private-Lines: 1\n{PPK_PRIVATE[0]}",
+                                  "Private-Lines: 0\nAAAA", "Private-Lines: 1\nwrote 4 regions",
+                                  "Private-Lines: 12345\nAAAA", "Private-Lines: x\nAAAA",
+                                  "Private-Lines: 1 more\nAAAA"])
+def test_a_private_lines_header_with_no_line_of_a_key_after_it_stays(text):
+    check(text, Known(), text, {})
+
+
+SSH2 = ("---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\n"
+        'Comment: "rsa-key-20261124 a comment that runs over the end of its l\\\n'
+        'ine and on"\n'
+        "P2/56wAAAi4AAAA3aWYtbW9kbntzaWdue3JzYS1wa2NzMS1zaGExfSxlbmNyeXB0e3Jz\n"
+        "YS1wa2NzMXYyLW9hZXB9fQAAAARub25lAAAB3wAAAdsAAAARAQABAAAH\n")
+
+
+@pytest.mark.parametrize("text, out", [
+    (f"{SSH2}---- END SSH2 ENCRYPTED PRIVATE KEY ----\nwrote 4 regions",
+     "<private-key>\nwrote 4 regions"),
+    (f"{SSH2}wrote 4 regions", "<private-key>\nwrote 4 regions"),
+])
+def test_a_key_between_four_dash_ssh2_lines_is_a_private_key(text, out):
+    check(text, Known(), out, {"private-key": 1})
+
+
+#: Long texts of PuTTY's private lines: a header that counts more lines than follow it, a
+#: header in every line, a header with blanks, and lines of base64 with no header.
+_PUTTY_SHAPES = {"more than follow": "Private-Lines: 9999\n" + "AAAA\n" * 200000,
+                 "a header a line": "Private-Lines: 9999\n" * 50000,
+                 "blanks": "Private-Lines:" + " " * 1000000,
+                 "keys": ("Private-Lines: 2\nAAAA\nBBBB\nPrivate-MAC: 0a\n") * 30000,
+                 "no header": "AAAA\n" * 200000}
+
+
+@pytest.mark.parametrize("shape", _PUTTY_SHAPES.values(), ids=_PUTTY_SHAPES.keys())
+def test_each_line_after_a_putty_header_is_read_once(shape, monkeypatch):
+    # The letters the lines of base64 are read for, and the times they are asked for: a line
+    # read again from each header before it, or a header that asked for its whole count of lines
+    # after the first that is no line of base64, would pass the text's length.
+    read: list[int] = []
+    monkeypatch.setattr(redaction, "_BASE64_LINE", _Handed(redaction._BASE64_LINE, read))
+    list(redaction._putty_keys(shape))
+    assert (sum(read) <= len(shape), len(read) <= shape.count("\n") + 1) == (True, True)
 
 
 #: Words glued to near misses of an address and of a MAC, and words with no run after them.
@@ -1244,7 +1343,7 @@ _GLUED_RUNS = ["at12:30:45", "T14:05:09.250Z", "x16:9", "sha256:3fa9", "id" + "1
                "q" * 40 + "1:2:3:4", "ip_fe80:", "w" + "1:" * 7, "ab_aa:bb:cc:dd:ee",
                "a" * 50, "1" * 50, "_" * 50, "g" * 30 + "::", "x0a1b.2c3d",
                "id" + "1" * 40 + ".2.3", "a1" * 30 + ".1.1", "x" + "1." * 20, "ip_999.999.1.1",
-               "q" * 100000 + "1.2.3"]
+               "q" * 100000 + "1.2.3", "x1.2.3.4.123456", "x" + "1.2.3.4." * 10]
 
 
 @pytest.mark.parametrize("mebibyte", [False, True])
@@ -1628,6 +1727,9 @@ _KEY_SHAPES = {
     "END lines": BEGIN + "\n" + "x: -----END PRIVATE KEY-----\n" * 30000,
     "names from the air": ("scan: -----BEGIN PRIVATE KEY\nflash ok\n"
                            "scan: -----END PRIVATE KEY-----\n") * 12000,
+    "four dashes": "---- BEGIN SSH2 PRIVATE KEY ----\n" * 30000,
+    "a long name": "---- BEGIN " + "A2 " * 300000,
+    "headers that go on": BEGIN + "\nComment: a\\\n" + "b\\\n" * 300000 + "x y",
 }
 #: The patterns a key reads its lines with, and the readings of the text each may be handed. A
 #: BEGIN is looked for in the text, in each line a key reads, and once more in the lines a key
@@ -1648,7 +1750,7 @@ def test_each_pattern_of_a_key_is_handed_a_few_readings_of_the_text(shape, monke
     for name in _KEY_PATTERNS:
         noting = _ReadTo if name in ("_KEY_BEGIN", "_KEY_END") else _Handed
         monkeypatch.setattr(redaction, name, noting(getattr(redaction, name), handed[name]))
-    list(redaction._private_keys([])(shape))
+    list(redaction._private_keys(shape))
     readings = {name: sum(counts) / len(shape) for name, counts in handed.items()}
     assert all(readings[name] <= most for name, most in _KEY_PATTERNS.items()), readings
 
@@ -1674,7 +1776,7 @@ def test_a_share_is_a_path_in_every_way_it_is_written(text, out):
 
 
 @pytest.mark.parametrize("text", [r"x\\\\nas\\y", r"a \\\\ b", r"\\\\-x", r"\\?\ x",
-                                  "https://nas.example/share", "file://nas/share", "a//b",
+                                  "https://nas.example/share", "a//b",
                                   "///nas", "// a comment"])
 def test_doubled_backslashes_that_start_no_share_stay(text):
     check(text, Known(), text, {})
@@ -1896,7 +1998,9 @@ def test_a_home_a_path_and_a_name_written_url_encoded_go(text, out, counts):
 _PATH_SHAPES = {"drives in a line": "C%3A%5Cx " * 120000, "quoted": '"C%3A%2Fx" ' * 100000,
                 "a drive a line": "C%3A%5Cx\n" * 120000, "shares": "%5C%5Cnas " * 100000,
                 "slashes": "%5C" * 300000, "colons": "C%3A" * 250000, "two slashes": "%2F" * 300000,
-                "folders": "%2Fhome" * 150000, "a long last part": "D%3A%2F" + "a" * 1000000}
+                "folders": "%2Fhome" * 150000, "a long last part": "D%3A%2F" + "a" * 1000000,
+                "schemes": "file:" * 200000, "a scheme and slashes": "smb:" + "/" * 1000000,
+                "a scheme and no host": "file:///x " * 100000}
 
 
 @pytest.mark.parametrize("shape", _PATH_SHAPES.values(), ids=_PATH_SHAPES.keys())
