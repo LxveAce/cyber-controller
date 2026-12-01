@@ -1465,7 +1465,7 @@ class SerialConnection:
         """Whether the open port took a high DTR line. ``dtr`` is the line asked for: a port
         that refused it, or one that is not open, has it low."""
         with self._io_lock:
-            return self._serial is not None and self._dtr_set == (self._serial, True)
+            return self._dtr_set == (self._serial, True)
 
     def _command_payload(self, data: str) -> bytes:
         """Validate and encode one text command before any transport I/O."""
