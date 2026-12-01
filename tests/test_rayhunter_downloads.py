@@ -248,6 +248,27 @@ def test_the_older_install_keeps_the_archive_in_the_store_and_unpacks_it_where_i
                         "orbic"]]
 
 
+@pytest.mark.parametrize("install", ["the network install", "the older install"])
+def test_the_archive_is_held_to_its_checksum_once_as_it_arrives(monkeypatch, tmp_path, install):
+    body = an_archive()
+    orbic = Orbic(monkeypatch, tmp_path, a_release_of(body))
+    monkeypatch.setattr(adb_backend, "_sha256_file", lambda path: pytest.fail(
+        "a file was hashed after it arrived"), raising=False)
+    monkeypatch.setattr(adb_backend, "_run_adb", lambda argv, on_line, timeout=120: (0, ""))
+
+    if install == "the network install":
+        assert orbic.install() == 0
+        held = "[rayhunter] SHA-256 verified"
+    else:
+        assert adb_backend.install_rayhunter(orbic.said.append) == 0
+        held = "[rayhunter] sha256 OK"
+
+    at = orbic.said.index(f"[download] {ARCHIVE}")
+    assert orbic.said[at:at + 4] == [f"[download] {ARCHIVE}",
+                                     f"[download] {len(body)} bytes -> {ARCHIVE}", held,
+                                     f"[extract] {ARCHIVE}"]
+
+
 def refused(words: str) -> str:
     return f"[error] could not get the rayhunter installer: Nothing was written. {words}"
 

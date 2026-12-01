@@ -638,15 +638,6 @@ def install_rayhunter(on_line: Line, serial: Optional[str] = None,
         except Exception as e:
             on_line(f"[error] download failed: {e}")
             return 1
-
-        on_line("[rayhunter] verifying sha256...")
-        try:
-            actual = _sha256_file(zip_path)
-        except OSError as e:
-            return _unverified(e, on_line)
-        if actual != expected_hash:
-            on_line(f"[error] sha256 mismatch: expected {expected_hash}, got {actual}")
-            return 1
         on_line("[rayhunter] sha256 OK")
 
         extract_dir = os.path.join(cache, f"rayhunter-{tag}")
@@ -1052,15 +1043,6 @@ def installer_tools_dir() -> str:
     return os.path.join(base, "rayhunter")
 
 
-def _sha256_file(path: str, chunk: int = 1 << 20) -> str:
-    import hashlib
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(chunk), b""):
-            h.update(block)
-    return h.hexdigest()
-
-
 #: File under the tools dir naming the active promoted version, so discovery resolves EXACTLY that
 #: install and can't pick a stale root-level or older installer (R03).
 _ACTIVE_POINTER = "ACTIVE"
@@ -1134,10 +1116,6 @@ def provision_installer(on_line: Line, directory: Optional[str] = None) -> str:
             "rayhunter release has no .sha256 sidecar and no CC_RAYHUNTER_SHA256 pin set — refusing to "
             "extract an unverified installer")
     with _kept_archive(asset, tag, want, on_line) as zip_path:
-        got = _sha256_file(zip_path)
-        if got != want:
-            raise RuntimeError(
-                "rayhunter SHA-256 mismatch (got " + got[:12] + ", expected " + want[:12] + ")")
         on_line("[rayhunter] SHA-256 verified")
 
         # Stage → validate → atomically promote. The existing install is only replaced AFTER a good

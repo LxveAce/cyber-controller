@@ -331,15 +331,13 @@ def test_a_listed_sha256_file_that_gives_no_digest_refuses_before_the_download(
     assert not older.cache.exists()
 
 
-def test_an_install_that_is_held_says_it_verifies_then_that_it_matched_then_unpacks(
-        monkeypatch, tmp_path):
+def test_an_install_that_is_held_says_it_matched_then_unpacks(monkeypatch, tmp_path):
     older = OlderInstall(monkeypatch, tmp_path, listing())
     older.sidecar = sidecar_of(older.digest)
 
     assert older.install() == 0
-    at = older.said.index("[rayhunter] verifying sha256...")
-    assert older.said[at:at + 3] == ["[rayhunter] verifying sha256...", "[rayhunter] sha256 OK",
-                                     f"[extract] {ARCHIVE}"]
+    at = older.said.index("[rayhunter] sha256 OK")
+    assert older.said[at:at + 2] == ["[rayhunter] sha256 OK", f"[extract] {ARCHIVE}"]
 
 
 def test_an_install_that_does_not_match_says_the_download_is_not_the_file_listed(

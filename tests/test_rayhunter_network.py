@@ -269,7 +269,6 @@ def test_provision_installer_failure_keeps_existing(tmp_path, monkeypatch):
     import contextlib
     monkeypatch.setattr(a, "_kept_archive", lambda *args, **kw: contextlib.nullcontext(str(z)))
     monkeypatch.setattr(a, "_http_get", lambda url: b"deadbeef" * 8 + b"  pkg.zip\n")
-    monkeypatch.setattr(a, "_sha256_file", lambda p: "deadbeef" * 8)  # matches the sidecar digest
 
     def bad_extract(zip_path, dest, on_line):
         raise RuntimeError("corrupt archive")
