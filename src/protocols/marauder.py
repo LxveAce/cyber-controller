@@ -248,6 +248,7 @@ class MarauderProtocol(BaseProtocol):
     def _restart(self, cause: str, raw: str, *, numbering: bool) -> ParsedEvent:
         """The board's access point list starts again from nothing."""
         self.reset_scan_index()
+        self._ap_record = None
         self._numbering = numbering
         if numbering:
             self._doubt = ""
@@ -522,8 +523,13 @@ class MarauderProtocol(BaseProtocol):
         if written and not broken:
             asked = _RE_INFO_ASKED.fullmatch(text) if text == written else None
             number = int(asked.group(1)) if asked else None
-            self._answer = number if number is not None and number <= _MAX_INFO_NUMBER else None
-            said = self._answer is None
+            if number is not None and number <= _MAX_INFO_NUMBER:
+                # No line of the answer reaches the record of the multi-line form. So it is
+                # empty whenever the reading ends, and the address of a broken answer finds no
+                # older name to be paired with.
+                self._answer, self._ap_record = number, None
+            else:
+                said = True
         else:
             unsure.append(_info_number(words))
         numbers = list(dict.fromkeys(number for number in unsure if number is not None))

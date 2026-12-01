@@ -617,6 +617,38 @@ def test_the_answer_changes_no_number_and_a_scan_row_inside_it_is_read_as_one():
     assert parser.numbers_not_sure() == ""
 
 
+def test_an_answer_leaves_no_older_name_for_the_address_lines_that_follow_it():
+    # An older line of the multi-line form names a network. The answer for 3 then ends: cut by a
+    # row, whole, or at the next echo. The address, channel and signal lines that follow are
+    # plain output, with no number and no name.
+    row = read(printed(B, "Lab"))
+    for ending in (["ESSID: Real", *row], read(info_answer("Real", C)), ["ESSID: Real", "#info"]):
+        parser = scanning()
+        parse(parser, ["SSID: Bank"])
+        parser.note_command("info -a 3")
+        parser.note_command("info")
+
+        events = parse(parser, ["#info -a 3", *ending, f"BSSID: {A.upper()}", "Channel: 6",
+                                "RSSI: -50"])
+
+        assert [event.data for event in events
+                if event.event_type == "ap_found" and event.data["bssid"].lower() == A] == []
+        assert [(event.event_type, event.data) for event in events[-3:]] == [
+            ("info", {"message": f"BSSID: {A.upper()}"}), ("info", {"message": "Channel: 6"}),
+            ("info", {"message": "RSSI: -50"})], ending
+
+
+def test_a_new_list_leaves_no_older_name_for_the_address_lines_that_follow_it():
+    parser = scanning()
+    parse(parser, ["SSID: Bank"])
+    parser.note_command("scanall")
+
+    events = parse(parser, ["#scanall", "Scanning for APs and Stations. Stop with stopscan",
+                            f"BSSID: {A}", "RSSI: -50"])
+
+    assert "ap_found" not in [event.event_type for event in events]
+
+
 def test_the_answer_ends_at_the_next_echo():
     parser = scanning()
     asked(parser, 3, info_answer("x"))
