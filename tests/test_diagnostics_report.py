@@ -521,6 +521,12 @@ def test_collect_report_says_of_nothing_that_it_could_not_be_listed(ring, here):
     assert "could not list" not in diagnostics.collect_report("it broke")
 
 
+def test_collect_report_passed_over_nothing_and_says_nothing_private_was_found(ring, here):
+    head = diagnostics.collect_report("it broke", include_logs=False).split("\n\n", 1)[0]
+    assert head.splitlines()[3] == "Nothing private that the app knows of was found."
+    assert "Not looked for" not in head
+
+
 def test_collect_report_without_logs_has_no_log_section(ring, here):
     said(ring, "opened COM3")
     assert "## Log" not in diagnostics.collect_report("it broke", include_logs=False)

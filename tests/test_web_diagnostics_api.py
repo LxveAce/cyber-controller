@@ -683,18 +683,43 @@ def test_network_names_in_thousands_never_push_the_person_s_own_boards_out_of_a_
         f"first {redaction.MOST_VALUES:,} values: {past} network names.")
 
 
+@pytest.mark.parametrize("most, secrets, names, left", [
+    (4, ["newest-pmkid-of-the-test"], ["NewestCafe"],
+     ("secret", "network-name", "secret", "network-name")),
+    (5, ["newest-pmkid-of-the-test", "older-pmkid-of-the-test"], ["NewestCafe"],
+     ("network-name", "secret", "network-name")),
+])
 def test_each_capture_s_network_name_comes_with_its_secrets_the_newest_first_then_the_rest(
-        settings, monkeypatch):
-    monkeypatch.setattr(redaction, "MOST_VALUES", 5)
+        settings, monkeypatch, most, secrets, names, left):
+    monkeypatch.setattr(redaction, "MOST_VALUES", most)
     captured = [CaptureRecord(bssid=mac_of(1), ssid="OlderCafe", pmkid="older-pmkid-of-the-test"),
                 CaptureRecord(bssid=mac_of(2), ssid="NewestCafe",
                               pmkid="newest-pmkid-of-the-test")]
     gathered = gathered_from(targets=[SimpleNamespace(ssid="TargetNet")], captures=captured,
                              held_apart=[{"pmkid": "pmkid-of-a-row-held-apart"}])
-    # This computer's user and name take two places, and three are left.
-    assert gathered.known.secrets == ("newest-pmkid-of-the-test", "older-pmkid-of-the-test")
-    assert gathered.known.network_names == ("NewestCafe",)
-    assert gathered.passed_over == ("network-name", "secret", "network-name")
+    # This computer's user and name take two places.
+    assert gathered.known.secrets == tuple(secrets)
+    assert gathered.known.network_names == tuple(names)
+    assert gathered.passed_over == left
+
+
+@pytest.mark.parametrize("newest_first, left", [
+    # A secret and a name of the same letters are looked for apart, and take a place each.
+    ([("cafe-key-of-the-test", "cafe-key-of-the-test"), ("older-key-of-the-test", "")],
+     ("secret",)),
+    # A name is looked for in any capitals: this is this computer's name, looked for already.
+    ([("", "DESKBOX"), ("first-key-of-the-test", ""), ("second-key-of-the-test", "")], ()),
+    # A name of three letters is looked for, and takes a place.
+    ([("", "abc"), ("first-key-of-the-test", ""), ("second-key-of-the-test", "")], ("secret",)),
+])
+def test_a_value_takes_a_place_where_the_redactor_gives_it_one(
+        settings, monkeypatch, newest_first, left):
+    monkeypatch.setattr(redaction, "MOST_VALUES", 4)
+    captured = [CaptureRecord(bssid=mac_of(number), password=key, ssid=ssid)
+                for number, (key, ssid) in enumerate(reversed(newest_first))]
+    gathered = gathered_from(captures=captured)
+    assert gathered.passed_over == left
+    assert redaction.redact("", gathered.known).not_looked_for == {}
 
 
 def test_everything_handed_over_is_looked_for_so_the_redactor_s_order_decides_nothing(settings):
@@ -738,9 +763,10 @@ def test_a_value_that_is_no_value_is_not_handed_over(rig, monkeypatch):
 @pytest.mark.parametrize("value, handed, passed", [
     (12345678, ["12345678"], ()),
     (-1234.5, ["-1234.5"], ()),
+    (1234, ["1234"], ()),
     (123, [], ("secret",)),
     (True, [], ("secret",)),
-    (["token-in-a-list-of-the-test", 5, {"key": "x"}, 98765, ["nested"], " "],
+    (["token-in-a-list-of-the-test", 5, {"pin": 12345}, 98765, ["nested"], " "],
      ["token-in-a-list-of-the-test", "98765"], ("secret",) * 3),
     (None, [], ()),
     ({"key": 12345678}, ["12345678"], ()),
