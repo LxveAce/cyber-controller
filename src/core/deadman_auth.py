@@ -332,7 +332,6 @@ class GateWatch:
                 kind == ERASE_ASKED or _ANSWERS.match(line) is not None)
             if not self.gated:
                 self.gatings += 1
-                self.real = False
             self.real = self.real or proven
             self.gated, self._said = True, line.strip()
             self.doubt, self._waived = () if self.real else doubt, False
@@ -395,8 +394,8 @@ class GateWatch:
             return None
         words = NOT_AT_GATE.format(port=self.port, names=" and ".join(self.doubt),
                                    most=MOST_WRONG)
-        made = hmac.new(self._key, f"{self.port}\n{self.gatings}\n{words}".encode("utf-8"),
-                        hashlib.sha256)
+        # The words name the port, and the key is this connection's.
+        made = hmac.new(self._key, f"{self.gatings}\n{words}".encode("utf-8"), hashlib.sha256)
         return words, made.hexdigest()
 
     def waive(self, token: str) -> None:
