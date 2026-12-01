@@ -787,10 +787,32 @@ def test_each_port_becomes_a_mark_numbered_by_first_sight(text, known, out, port
     assert done.ports == ports
 
 
-def test_ports_are_read_last_so_an_address_in_a_port_goes_as_an_address():
+def test_a_port_handed_in_is_one_mark_whatever_it_holds_and_one_not_handed_is_read_by_parts():
     done = check("rfc2217://192.168.4.1:4000", Known(ports=("rfc2217://192.168.4.1:4000",)),
-                 "rfc2217://<address>:4000", {"address": 1})
+                 "<port-1>", {"port": 1})
+    assert done.ports == ("rfc2217://192.168.4.1:4000",)
+    done = check("rfc2217://192.168.4.1:4000", Known(), "rfc2217://<address>:4000",
+                 {"address": 1})
     assert done.ports == ()
+
+
+@pytest.mark.parametrize("known", [
+    Known(device_names=("AAAA1111", "BBBB2222")),
+    Known(device_names=("AAAA1111", "BBBB2222"),
+          ports=("/dev/cu.usbserial-AAAA1111", "/dev/cu.usbserial-BBBB2222")),
+    Known(network_names=("usbserial",), user_names=("serial-AAAA",)),
+])
+def test_a_port_with_a_serial_number_in_its_name_is_one_port_mark(known):
+    text = ("open /dev/cu.usbserial-AAAA1111 failed, /dev/cu.usbserial-BBBB2222 is busy, "
+            "/dev/cu.usbserial-AAAA1111 again")
+    done = check(text, known, "open <port-1> failed, <port-2> is busy, <port-1> again",
+                 {"port": 3})
+    assert done.ports == ("/dev/cu.usbserial-AAAA1111", "/dev/cu.usbserial-BBBB2222")
+
+
+def test_a_serial_number_alone_still_goes_as_a_device_name():
+    check("board AAAA1111 on /dev/ttyUSB0", Known(device_names=("AAAA1111",)),
+          "board <device-name> on <port-1>", {"device-name": 1, "port": 1})
 
 
 def test_a_table_handed_back_in_goes_on_numbering():

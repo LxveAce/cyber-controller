@@ -489,10 +489,11 @@ def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     """*text* with everything *known* holds and every rule finds taken out."""
     secrets, names, not_looked_for = _values(known)
     table = {name: number for number, name in enumerate(ports, 1)}
-    # A signed query is read first: a secret handed in that stood in it would cut it in two.
+    # A signed query is read first: a secret handed in that stood in it would cut it in two. A
+    # port is read before the names: a serial number in its name would cut it in two.
     rules = (_signed_queries, _by_value(secrets, SECRET_LEAST, folded=False), *_BEFORE_NAMES,
-             _home(known.homes), _by_value(names, NAME_LEAST, folded=True), _paths,
-             *_AFTER_NAMES, _ports(known.ports, table))
+             _home(known.homes), _ports(known.ports, table),
+             _by_value(names, NAME_LEAST, folded=True), _paths, *_AFTER_NAMES)
     removed: dict[str, int] = {}
     pieces = [(text, False)]
     for rule in rules:
