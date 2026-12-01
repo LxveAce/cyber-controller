@@ -51,6 +51,11 @@ class FakeSerial:
     def set_dtr(self, value):
         self.dtr = value
 
+    @property
+    def dtr_taken(self):
+        """The line as the port took it: a stand-in takes every line it is asked for."""
+        return self.dtr
+
     def write(self, text):
         self.wire.append(text + self.line_ending)
 

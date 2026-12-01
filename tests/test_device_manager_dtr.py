@@ -194,6 +194,11 @@ class HeldBoard:
     def set_dtr(self, value):
         self.events.append(("dtr", value))
 
+    @property
+    def dtr_taken(self):
+        """The line as the port took it: a stand-in takes every line it is asked for."""
+        return self.dtr
+
 
 class WatchedLock:
     """A lock of the port, with word of the moment one thread asks for it."""

@@ -1078,11 +1078,12 @@ class DeviceManager:
         device's driver has a text command channel to write to.
 
         Gives whether the board's command line was open for what was written: not when its
-        firmware opens it only while the port's DTR line is high (a Flipper's, see ``holds_dtr_for``) and the
-        line was low before the write and after it. The line is read under the write lock, so
-        no probe raises it meanwhile, and is left as it stands. Only a serial port this manager
-        opened has a line of its own: a link that rides another port, or one handed in, has
-        none, and its board's is taken to be open.
+        firmware opens it only while the port's DTR line is high (a Flipper's, see
+        ``holds_dtr_for``) and the line was low before the write and after it. The line is read
+        as the port took it, not as it was asked for, under the write lock, so no probe raises
+        it meanwhile, and is left as it stands. Only a serial port this manager opened has a
+        line of its own: a link that rides another port, or one handed in, has none, and its
+        board's is taken to be open.
 
         Raises:
             SendRefused: No live connection, not admitted, or no text command channel.
@@ -1096,9 +1097,9 @@ class DeviceManager:
         own = wire is not None and wire.conn is conn
 
         def put() -> tuple[bool, bool]:
-            low = own and holds_dtr_for(dev.firmware) and not conn.dtr
+            low = own and holds_dtr_for(dev.firmware) and not conn.dtr_taken
             delivered = deliver(conn, dev)
-            return delivered, not (low and not conn.dtr)
+            return delivered, not (low and not conn.dtr_taken)
 
         delivered, heard = self._admitted(port, conn, origin, put, bound)
         if not delivered:

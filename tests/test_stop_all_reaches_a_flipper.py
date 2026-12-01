@@ -12,6 +12,8 @@ import io
 import json
 import threading
 
+import pytest
+
 from src.core import broadcast
 from src.core.action_resolver import send_held
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
@@ -24,7 +26,7 @@ from src.protocols import flipper
 from tests.ports import PERSON, identified
 from tests.support.sim_gate import PROMPT
 from tests.test_broadcast import _Bus, bench, plugged, released  # noqa: F401
-from tests.test_ctrl_c_press import real_connection
+from tests.test_ctrl_c_press import Port, managed, real_connection
 from tests.test_identify_flipper import Noting, plug_noting
 from tests.test_target_action_run import Board
 from tests.test_web_broadcast_intents import (  # noqa: F401
@@ -411,6 +413,36 @@ def test_no_text_for_a_low_line_says_the_flipper_did_not_hear(bench):  # noqa: F
         assert "not have heard" not in text and "did not hear" not in text
         assert "firmware 1.3 or later" in text
     assert "check on the Flipper whether it already ran" in texts[0]
+
+
+class RefusesDtr(Port):
+    """A port that does not take a DTR line, such as one that is going away."""
+
+    @property
+    def dtr(self) -> bool:
+        return False
+
+    @dtr.setter
+    def dtr(self, value: bool) -> None:
+        raise OSError("the port did not take the line")
+
+
+@pytest.mark.parametrize("port, detail", [
+    (Port(), ""), (RefusesDtr(), line_low_words("COM-TEST"))],
+    ids=["the port took the line", "the port did not take the line"])
+def test_the_line_is_read_as_the_port_took_it(port, detail):
+    # A person marked the board a Flipper, so the app asks for the line high. The words follow
+    # what the port took, not what the app asked for.
+    conn = real_connection()
+    conn._serial = port
+    dm = managed(conn)
+    dm.set_firmware(conn.port, "flipper", forced=True)
+    assert conn.dtr is True
+
+    run = send_held(dm, conn.port, dm.bind(conn.port), (CTRL_C * 3,), PERSON)
+
+    assert run == ("sent", 1, detail)
+    assert port.written == [PRESSES]
 
 
 class HandedIn:

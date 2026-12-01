@@ -21,6 +21,11 @@ class _FakeConn:
     #: Its DTR line, low as a port opens unless a person said the board is a Flipper.
     dtr = False
 
+    @property
+    def dtr_taken(self):
+        """The line as the port took it: a stand-in takes every line it is asked for."""
+        return self.dtr
+
     def __init__(self, connected: bool = True) -> None:
         self.is_connected = connected
         self.line_ending = "\n"
