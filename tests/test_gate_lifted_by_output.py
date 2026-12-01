@@ -229,6 +229,15 @@ def test_a_person_s_line_before_the_next_such_lift_does_not_count_after_it(rig):
     assert conn.wire == ["stopscan\n"]
 
 
+def test_a_stop_the_app_sent_on_its_own_is_not_a_person_s_line(rig):  # noqa: F811
+    conn = lifted_with_nothing_typed(rig)
+    rig.dm.send_text("COM7", "stopscan", origin=Origin.AUTOMATIC, stop=Stop())
+
+    with pytest.raises(SendRefused, match="steps of a macro"):
+        rig.dm.send_text("COM7", "scanap", origin=Origin.STEP)
+    assert conn.wire == ["stopscan\n"]
+
+
 def test_a_person_s_line_does_not_let_the_app_s_own_line_go(rig):  # noqa: F811
     conn = lifted_with_nothing_typed(rig)
     rig.dm.send_text("COM7", "stopscan", origin=Origin.PERSON)

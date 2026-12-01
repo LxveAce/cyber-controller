@@ -415,6 +415,35 @@ def test_the_summary_of_stop_all_counts_a_board_held_back(bench):  # noqa: F811
         "unknown": 0, "skipped": 0}]
 
 
+def test_another_intent_meeting_a_gate_in_doubt_after_its_plan_failed_and_was_not_held(
+        ws):  # noqa: F811
+    board = ws.lxveos()
+    board.emit(PORTAL_UP)
+    board.silent = True
+    ws.start()
+    plan = ws.hub.broadcast.plan(BroadcastVerb.FIND_APS)
+    board.emit(PROMPT)
+
+    result, = ws.hub.broadcast.dispatch(plan, confirmed=True, origin=Origin.PERSON)
+
+    assert (result.status, result.written, result.detail) == ("failed", 0, REFUSED_IN_DOUBT)
+
+
+def test_a_stop_held_back_after_its_first_line_went_says_what_went(ws):  # noqa: F811
+    # The board prints the prompt in answer to the first line: the rest is held back there.
+    board = ws.lxveos()
+    board.emit(PORTAL_UP)
+    del board.wire[:]
+    board.answer = lambda text: [PROMPT]
+    ws.start()
+
+    result = stop_all(ws)["results"][0]
+
+    assert board.wire == ["evilportal stop\n"]
+    assert (result["status"], result["written"]) == ("failed", 1)
+    assert result["detail"].startswith("1 of 3 commands went to COM7. The next was not sent: ")
+
+
 def test_a_one_line_stop_is_held_back_at_a_gate_in_doubt_too(ws):  # noqa: F811
     ws.dm._prints_from_air = lambda port: ("its scan", "its sniffer")
     board = ws.board("COM8", "marauder")
@@ -507,6 +536,29 @@ def test_a_typed_line_to_a_gate_in_doubt_says_its_price_and_how_to_send_it_anywa
         "COM7", PORTAL, "that line counted as one wrong password."))
     assert again.status_code == 409
     assert board.wire == ["evilportal stop\n"]
+
+
+def test_the_same_typed_line_without_a_yes_is_refused_again(ws):  # noqa: F811
+    board = portal_then_prompt(ws, silent=True)
+    ws.start()
+    typed(ws, "evilportal stop")
+
+    again = typed(ws, "evilportal stop")
+
+    assert (again.status_code, again.get_json()["error"]) == (409, TYPED_IN_DOUBT)
+    assert board.wire == []
+
+
+@pytest.mark.parametrize("yes", ["true", 1], ids=["a string", "a number"])
+def test_only_a_literal_yes_sends_a_typed_line_anyway(ws, yes):  # noqa: F811
+    board = portal_then_prompt(ws, silent=True)
+    ws.start()
+    typed(ws, "evilportal stop")
+
+    answer = typed(ws, "evilportal stop", anyway=yes)
+
+    assert answer.status_code == 409
+    assert board.wire == []
 
 
 def test_a_yes_to_one_typed_line_sends_no_other_line(ws):  # noqa: F811
@@ -673,6 +725,17 @@ def test_a_disarm_held_back_says_so_and_goes_with_a_yes_for_that_board(ws, waits
     assert (disarmed.status_code, disarmed.get_json()["words"]) == (200, " ".join((
         went_in_doubt("COM7", PORTAL, "that line counted as one wrong password."), NO_ANSWER)))
     assert again.status_code == 409
+
+
+def test_a_yes_sent_with_another_step_is_not_spent(ws, waits):  # noqa: F811
+    board = armed_portal_then_prompt(ws)
+    step(ws, "disarm")
+
+    asked = step(ws, "status", anyway=True)
+    disarmed = step(ws, "disarm", anyway=True)
+
+    assert (asked.status_code, disarmed.status_code) == (409, 200)
+    assert board.wire == ["disarm\n"]
 
 
 @pytest.mark.parametrize("yes", [False, "true", 1], ids=["no", "a string", "a number"])
