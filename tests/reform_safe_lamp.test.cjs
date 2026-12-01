@@ -113,6 +113,18 @@ test('SAFE only when the server says nothing is armed and that it is sure', asyn
   assert.deepEqual(p.read(), all(['SAFE', false, false, '']));
 });
 
+for (const [said, answer] of [
+  ['armed with no reason the page can name', { armed: true, sure: true }],
+  ['not armed and not sure', { armed: false, sure: false }],
+  ['sure in a word that is not true', { armed: false, sure: 'yes' }],
+  ['not armed in a word that is not false', { armed: 'no', sure: true }]]) {
+  test(`an answer that says ${said} is never read as SAFE`, async () => {
+    const p = page([sure(answer)]);
+    await p.context.refreshSafetyState();
+    for (const [text] of p.read()) assert.notEqual(text, 'SAFE');
+  });
+}
+
 test('the lamp returns to SAFE when the server no longer reports an armed rule', async () => {
   const p = page([sure({ armed: true, armed_rules: ['r'] }), sure()]);
   await p.context.refreshSafetyState();
@@ -140,13 +152,16 @@ test('an answer that is not the server\'s shape is no answer', async () => {
   assert.deepEqual(p.read(), all(['NOT SURE', false, true, NOT_ANSWERED]));
 });
 
-test('a failed read keeps the boards waiting at their prompt', async () => {
-  const gate = { port: 'COM7', prompt: 'suicide-gate: enter', notice: '', attempts_left: null };
-  const p = page([sure({ gates: [gate] }), new Error('offline')]);
-  await p.context.refreshSafetyState();
-  await p.context.refreshSafetyState();
-  assert.deepEqual(JSON.parse(JSON.stringify(p.context.safetyState.gates)), [gate]);
-});
+for (const [how, reply] of [['a failed read', new Error('offline')],
+  ['an answer that is not the server\'s shape', { error: 'internal' }]]) {
+  test(`${how} keeps the boards waiting at their prompt`, async () => {
+    const gate = { port: 'COM7', prompt: 'suicide-gate: enter', notice: '', attempts_left: null };
+    const p = page([sure({ gates: [gate] }), reply]);
+    await p.context.refreshSafetyState();
+    await p.context.refreshSafetyState();
+    assert.deepEqual(JSON.parse(JSON.stringify(p.context.safetyState.gates)), [gate]);
+  });
+}
 
 test('a late failure of an older read does not undo a newer answer', async () => {
   const replies = [];
