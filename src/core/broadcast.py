@@ -168,7 +168,7 @@ class BroadcastResult:
     of: int = 0
 
 
-#: Why a board waiting at its Dead Man's Switch prompt, sure of it, is left out of a plan.
+#: Why a board waiting at its Dead Man's Switch prompt is left out of a plan.
 AT_GATE = "waiting at its Dead Man's Switch prompt"
 
 #: How long a broadcast waits for every board's lines before it gives its account, in all.
@@ -292,13 +292,16 @@ class BroadcastEngine:
     def _plan_device(self, device: Any, verb: BroadcastVerb, plan: BroadcastPlan) -> None:
         """Append *device*'s concrete command for *verb* to *plan* (or record why it's skipped).
         A board that must not be written to now is skipped before its firmware is looked at. A
-        board whose gate is in doubt is planned: its STOP ALL goes to it, and any other line is
-        refused there with words that say the doubt."""
+        board whose gate is in doubt is skipped as one at its gate is, but for STOP ALL: that
+        is planned, so that a person can say to send it anyway, and is held back at the send
+        until they do."""
         from src.protocols import get_protocol_module
         fw = (getattr(device, "firmware", "") or "").strip()
         port = getattr(device, "port", "?")
         binding, number = self._bound(port)
-        why = self._untouchable(port, binding)
+        gate = self._dm.gate(port)
+        why = self._untouchable(port, binding, gate is not None and not (
+            verb is BroadcastVerb.STOP_ALL and gate.doubt))
         if why:
             plan.skipped.append((port, fw or "(unknown)", why))
             return
@@ -316,13 +319,12 @@ class BroadcastEngine:
         pre, cmd = caps[verb]
         plan.concrete.append(_concrete(plan.action, port, fw, tuple(pre), cmd, binding, number))
 
-    def _untouchable(self, port: str, binding: ConnectionBinding | None) -> str:
+    def _untouchable(self, port: str, binding: ConnectionBinding | None, at_gate: bool) -> str:
         """Why the board on *port*, whose live connection is *binding*, must not be written to
-        now, or ``""``."""
+        now, *at_gate* when it is left out at its Dead Man's Switch prompt, or ``""``."""
         if self._busy is not None and self._busy(port):
             return "busy with a flash"
-        gate = self._dm.gate(port)
-        if gate is not None and gate.sure:
+        if at_gate:
             return AT_GATE
         if binding is None:
             return "no live connection"

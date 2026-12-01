@@ -105,10 +105,14 @@ STOPPED_IN_DOUBT = (
 
 @dataclass
 class Stop:
-    """One board's lines from STOP ALL, or a disarm: what makes a board stop. They go to a
-    board whose Dead Man's Switch gate is in doubt (``GateWatch.doubt``), and to none sure of
-    its gate. A run makes one and hands it to each of its sends."""
+    """One board's lines from STOP ALL, or a disarm: what makes a board stop. A run makes one
+    and hands it to each of its sends. They go to a board whose Dead Man's Switch gate is in
+    doubt (``GateWatch.doubt``) only when a person said to send them anyway, past that doubt,
+    and to no board sure of its gate. A real gate erases the board after as few as one wrong
+    line, and the app does not take that risk on its own judgment."""
 
+    #: The doubt a person said to send the lines past, for this board, else empty.
+    anyway: tuple[str, ...] = ()
     #: What the gate's doubt named when a line of the run was written past it, else empty.
     doubt: tuple[str, ...] = ()
 
@@ -139,11 +143,17 @@ class SendRefused(Exception):
     """Nothing was written to the device. The message says why in plain words."""
 
 
+#: How many wrong passwords a gate takes before it erases the board, as far as the app knows
+#: without the gate's own status: its default, and the least it can be set to (deadmans-switch
+#: 863bf3a, SPEC.md:143, :175-177).
+MOST_WRONG = "2 by default, or as few as 1"
+
 #: Why nothing was sent to a board whose Dead Man's Switch gate is in doubt (``GateWatch.doubt``).
 GATE_IN_DOUBT = (
     "{port} printed the Dead Man's Switch prompt while it was running {names}, which prints what "
-    "other devices send. It may be at its gate, and a line typed there counts as a wrong "
-    "password, so nothing was sent. STOP ALL still reaches it. Check the gate to know more.")
+    "other devices send. It may be at its gate. There every line the app sends counts as a wrong "
+    "password, and the gate erases the board after {most} wrong ones. So nothing was sent to "
+    "{port}. If it prints anything more, the app knows it is not at its gate.")
 
 
 class PortGated(SendRefused):
@@ -154,7 +164,8 @@ class PortGated(SendRefused):
     def __init__(self, port: str, *, erase_asked: bool = False,
                  doubt: tuple[str, ...] = ()) -> None:
         super().__init__(
-            GATE_IN_DOUBT.format(port=port, names=" and ".join(doubt)) if doubt else
+            GATE_IN_DOUBT.format(port=port, names=" and ".join(doubt), most=MOST_WRONG)
+            if doubt else
             f"{port} is asking for its password to confirm an erase. Nothing was sent. "
             "Restart the board to get its unlock prompt back." if erase_asked else
             f"{port} is waiting at its Dead Man's Switch prompt. Nothing was sent. "
@@ -1012,20 +1023,20 @@ class DeviceManager:
 
     @staticmethod
     def _admit(port: str, state: PortState, origin: Origin, wire: _Wire | None,
-               on_connect: bool, stop: bool = False) -> tuple[str, ...]:
+               on_connect: bool, stop: Stop | None = None) -> tuple[str, ...]:
         """Raise unless a write from *origin* may go to a port in *state*. *on_connect* is what
-        :meth:`_on_connect` gave for *origin*. A *stop* goes to a gate in doubt, and to no
-        other gate: a board at its gate runs nothing on the air, and a line typed there counts
-        as a wrong password. On a connection whose gate was last lifted with nothing typed,
-        only a person's line and a stop go. Gives the doubt of the gate a stop goes to, else
-        ``()``."""
+        :meth:`_on_connect` gave for *origin*. A *stop* goes to a gate in doubt only past the
+        doubt a person said to send it anyway (``Stop.anyway``), and to no other gate: a line
+        typed there counts as a wrong password. On a connection whose gate was last lifted with
+        nothing typed, only a person's line and a stop go. Gives the doubt of the gate a stop
+        goes to, else ``()``."""
         if state is PortState.GATED:
             doubt = wire.watch.doubt
-            if stop and doubt:
+            if stop is not None and doubt and stop.anyway == doubt:
                 return doubt
             raise PortGated(port, erase_asked=wire.watch.erase_asked, doubt=doubt)
         if (wire is not None and wire.watch.lifted_untyped and origin is not Origin.PERSON
-                and not stop):
+                and stop is None):
             raise SendRefused(NOTHING_ON_ITS_OWN.format(port=port))
         if origin is Origin.IDENTIFY_ON_CONNECT:
             # The person's setting, whatever is known of the board already.
@@ -1073,8 +1084,7 @@ class DeviceManager:
                     and (wire is None or wire.epoch == bound.epoch)):
                 raise SendRefused(
                     f"{port} is not the connection this was started on. Nothing was sent.")
-            doubt = self._admit(port, self._state(conn, wire), origin, wire, on_connect,
-                                stop is not None)
+            doubt = self._admit(port, self._state(conn, wire), origin, wire, on_connect, stop)
             written = put()
             if doubt:
                 stop.doubt = doubt
@@ -1093,7 +1103,8 @@ class DeviceManager:
 
         A run of several sends passes the binding it got from :meth:`bind` as *bound*, and is
         then refused once the port has another connection. A line of STOP ALL or a disarm is
-        sent with its run's *stop*, and then also goes to a board whose gate is in doubt.
+        sent with its run's *stop*, and then also goes to a board whose gate is in doubt when a
+        person said to send it anyway.
 
         Gives whether the board's command line was open for the line (see :meth:`_deliver`).
 
