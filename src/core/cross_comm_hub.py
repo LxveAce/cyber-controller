@@ -176,15 +176,15 @@ class CrossCommHub:
         unseals, and the node prints nothing it heard from the air. A plain port may carry a
         board that prints names, and a name can hold a verdict line, so its reading is kept as
         not taken and the log says so once for the port."""
-        if ev.event_type != "sensing_verdict":
-            return
-        if isinstance(self.dm.get_connection(port), NodeLink):
-            self.sensing.observe(ev.data, time.monotonic())
-            return
-        words = (f"A presence reading came from {port}, which is not a node link. A plain port can "
-                 "carry a name heard from the air, so the app does not take it.")
-        if self.sensing.not_taken_from(port, self._clock(), words):
-            log.warning(words)
+        etype = getattr(ev, "event_type", "")
+        if etype == "sensing_verdict":
+            if isinstance(self.dm.get_connection(port), NodeLink):
+                self.sensing.observe(getattr(ev, "data", None), time.monotonic())
+            else:
+                words = (f"A presence reading came from {port}, which is not a node link. A plain "
+                         "port can carry a name heard from the air, so the app does not take it.")
+                if self.sensing.not_taken_from(port, self._clock(), words):
+                    log.warning(words)
 
     def _attach_ingestor(self, port: str, conn) -> None:
         """Feed *conn* to the shared ingestor with its firmware protocol, defaulting to
