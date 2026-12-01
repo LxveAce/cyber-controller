@@ -16,6 +16,7 @@ functions that fetch and that decide are the flash core's (``flash_core.download
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import datetime
 import hashlib
@@ -24,7 +25,7 @@ import os
 import re
 import secrets
 import time
-from typing import Callable, List, NamedTuple, Optional, Tuple
+from typing import Callable, Deque, List, NamedTuple, Optional, Tuple
 
 from src.core import kept_files
 
@@ -52,6 +53,12 @@ _ARRIVING = re.compile(r"[0-9a-f]{16}\.part(\.meta)?")
 _ARRIVING_KEPT_SECONDS = 3600
 #: How often a download that is still arriving says how much has come.
 _SAY_EVERY_SECONDS = 3
+#: A download whose last minute brought fewer than ``_SLOWEST_BYTES`` ends. A read has a
+#: timeout of its own (30 or 60 seconds, by the caller), and a host that sends a few bytes
+#: inside each of them is never cut off by it. A 4 MB image at 16 KB a minute takes more than
+#: four hours, so a connection that is merely poor is not ended.
+_SLOWEST_WINDOW_SECONDS = 60
+_SLOWEST_BYTES = 16 * 1024
 #: What the record of a kept download is called: the download's name with this after it.
 _RECORD = ".meta"
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -173,6 +180,11 @@ def _over_the_whole(name: str) -> str:
     return (f"Nothing was written. The app keeps {MOST_KEPT_BYTES // (1024 * MIB)} GB of "
             f"downloads at most, and {name} would go over it. Delete kept downloads to make "
             "room.")
+
+
+def _stopped_coming(name: str) -> str:
+    return (f"{name} stopped coming: less than {_SLOWEST_BYTES // 1024} KB arrived in the last "
+            "minute. Nothing was kept. Try again, or get the file another way.")
 
 
 def _ended_early(name: str) -> str:
@@ -436,6 +448,29 @@ def _declared_length(headers) -> Optional[int]:
     return int(declared) if declared.isascii() and declared.isdigit() else None
 
 
+class _Pace:
+    """The bytes that came in the last ``_SLOWEST_WINDOW_SECONDS``, counted by whole second so
+    that what is kept stays small however many pieces come."""
+
+    def __init__(self, now: float) -> None:
+        self._began = now
+        self._seconds: Deque[List[int]] = collections.deque()
+        self._lately = 0
+
+    def took(self, now: float, size: int) -> None:
+        second = int(now)
+        if self._seconds and self._seconds[-1][0] == second:
+            self._seconds[-1][1] += size
+        else:
+            self._seconds.append([second, size])
+        self._lately += size
+        while self._seconds[0][0] <= second - _SLOWEST_WINDOW_SECONDS:
+            self._lately -= self._seconds.popleft()[1]
+
+    def too_slow(self, now: float) -> bool:
+        return now - self._began >= _SLOWEST_WINDOW_SECONDS and self._lately < _SLOWEST_BYTES
+
+
 def _arrive(answer, out, name: str, listed: Optional[int], most: int, room: int,
             on_line: Callable[[str], None]) -> Tuple[int, str]:
     """Write the body of *answer* into *out* as it comes, and give its length and its SHA-256.
@@ -455,6 +490,7 @@ def _arrive(answer, out, name: str, listed: Optional[int], most: int, room: int,
     # is a body at all.
     allowed = min(most, room) if expected is None else expected
     digest, come, told = hashlib.sha256(), 0, time.monotonic()
+    pace = _Pace(told)
     while True:
         piece = answer.read(min(_PIECE_BYTES, allowed - come + 1))
         if not piece:
@@ -467,6 +503,9 @@ def _arrive(answer, out, name: str, listed: Optional[int], most: int, room: int,
         _on_disk(name, out.write, piece)
         digest.update(piece)
         now = time.monotonic()
+        pace.took(now, len(piece))
+        if come != expected and pace.too_slow(now):
+            raise Refused(_stopped_coming(name))
         if now - told >= _SAY_EVERY_SECONDS:
             told = now
             of = "so far" if expected is None else f"of {_mb(expected)} MB"

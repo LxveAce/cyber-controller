@@ -164,6 +164,10 @@ REMOVALS = {
                                            "The last lines of the log in memory, for a report."),
     },
     "src/core/downloads.py": {
+        "_Pace.took": Removal(WORKING_STATE, {"popleft": 1},
+                              "The count of what came in a second that is more than a minute "
+                              "past, in the figure that ends a download that has slowed to "
+                              "almost nothing."),
         "_remove_what_an_interrupted_download_left": Removal(
             NEVER_FINISHED, {"os.remove": 1},
             "A download's part file that has not changed for more than an hour."),
