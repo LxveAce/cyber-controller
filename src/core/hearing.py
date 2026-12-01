@@ -182,8 +182,9 @@ class Hearing:
                 self._run_until = now + table.wait_s if quiet else None
             else:
                 self._asked_at = [at for at in self._asked_at if now - at <= table.wait_s]
+                # A line read at a question's own moment counts as after it, as it may answer it.
                 quiet = (now - heard >= table.quiet_s
-                         and not any(heard > at for at in self._asked_at))
+                         and not any(heard >= at for at in self._asked_at))
                 self._asked_at.append(now)
             ends = table.stops[stop] if stop is not None else Stop(frozenset(), False)
             counted = ends.ends if table.air_writes or ends.by_writing else frozenset()
