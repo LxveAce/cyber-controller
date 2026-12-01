@@ -232,6 +232,11 @@ class LxveNodeProtocol(BaseProtocol):
                     data[key] = _coerce_field(key, val)
             if isinstance(data.get("caps"), int):
                 data["caps_tokens"] = _decode_caps(data["caps"])
+            # The node has no arm gate, and the far board's arm words come through its own
+            # parser. A name the far board prints can write this line, so its arm word is
+            # kept as the node's and applied to nothing.
+            if "arm" in data:
+                data["node_arm"] = data.pop("arm")
             # A `target=<fw>` hint auto-binds the demux, so a relayed Marauder routes to marauder.py without
             # the operator picking it. Guarded so a bad/unknown name just falls back to generic.
             tgt = kv.get("target")
