@@ -178,6 +178,12 @@ class TargetPool:
                 # fixes synthetic idx:<port>:<index> keys keeping a stale SSID across re-ordered re-scans.
                 if target.ssid:
                     existing.ssid = target.ssid
+                # A board may print an access point's security on a later line than its address
+                # (a GhostESP C5 or C6), so a later sighting fills or corrects it, never empties it.
+                if target.encryption:
+                    existing.encryption = target.encryption
+                if target.vendor:
+                    existing.vendor = target.vendor
                 # A per-device scan index (extra['index']) is only meaningful paired with the device
                 # whose current scan produced it. On a re-observation that carries an index, refresh
                 # BOTH the index and device_source together — otherwise a reordered rescan strands a
