@@ -159,20 +159,24 @@ class BW16Protocol(BaseProtocol):
         # Whether the board's list started again since the last head. The board prints one head
         # for each scan, before any name, so only the first head after a restart is its own.
         self._head_expected = False
-        self._before: tuple[_Run | None, bool] = (None, False)  # as it was before a note
+        # Whether a line that is no tag came while the head was expected: the board was still
+        # printing the list before, and a name in it can print the head, so no head is known
+        # for the board's own until the list starts again.
+        self._still_listing = False
+        self._before: tuple[_Run | None, bool, bool] = (None, False, False)  # before a note
 
     def note_command(self, command: str) -> None:
         """The app is about to write *command* to the board. One that starts its list again
         (:meth:`restarts_list`) restarts it here first: the board can print its new list before
         the write returns, and a head that a name prints after that is not the board's."""
         if self.restarts_list(command):
-            self._before = (self._run, self._head_expected)
+            self._before = (self._run, self._head_expected, self._still_listing)
             self.reset_scan_index()
 
     def forget_command(self, command: str) -> None:
         """*command* was not written after all: the list is as it was before it was noted."""
         if self.restarts_list(command):
-            self._run, self._head_expected = self._before
+            self._run, self._head_expected, self._still_listing = self._before
 
     def restarts_list(self, command: str) -> bool:
         """Whether *command*, written to the board, makes it list its scan again from the
@@ -185,6 +189,7 @@ class BW16Protocol(BaseProtocol):
         reboot."""
         self._run = None
         self._head_expected = True
+        self._still_listing = False
 
     # ── Parsing ──────────────────────────────────────────────────────
 
@@ -198,7 +203,9 @@ class BW16Protocol(BaseProtocol):
 
         A whole line ``[SCAN] Results:`` begins a run, and the next tag line or a restart of
         the list (:meth:`reset_scan_index`) ends it. A run whose head is not the first since a
-        restart is doubtful from its start, with the reason ``outside``. Each
+        restart is doubtful from its start, with the reason ``outside``. Once a line that is no
+        tag line came between a restart and its first head, every run until the next restart is
+        doubtful from its start, with the reason ``still_listing``. Each
         ``ap_found`` carries ``run``: the count of the run it came in, or ``None`` outside one.
         A row of a doubtful run, or one outside any run, carries ``doubt``: the reasons, each
         ``{reason, numbers, names}`` (see :class:`_Run`). The line that first makes a run
@@ -215,6 +222,7 @@ class BW16Protocol(BaseProtocol):
             if m:
                 event = self._ap_event(m, line)
                 if run is None:
+                    self._still_listing |= self._head_expected
                     event.data.update(run=None, doubt=[_OUTSIDE])
                     return event
                 run.take(event.data["index"], event.data["ssid"])
@@ -231,7 +239,9 @@ class BW16Protocol(BaseProtocol):
                 self._runs += 1
                 self._run = _Run(self._runs)
                 # A second head, or one the app started no scan for, may be a name's.
-                if not self._head_expected:
+                if self._still_listing:
+                    self._run.doubt("still_listing")
+                elif not self._head_expected:
                     self._run.doubt("outside")
                 self._head_expected = False
             tag = m.group("tag").upper()
@@ -246,6 +256,7 @@ class BW16Protocol(BaseProtocol):
                 info["message"] = msg
             return ParsedEvent(event_type="info", data=info, raw=line)
 
+        self._still_listing |= self._head_expected
         # A real row never splits: a line inside the list that is no row was cut from one.
         if run is not None and run.doubt("broken"):
             return ParsedEvent(event_type="scan_doubt",

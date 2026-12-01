@@ -264,8 +264,12 @@ DOUBT_WORDS = {
                 "row {index}, whatever name it has."),
     "names_went": ("The app keeps the names of the newest {numbers[0]} rows of a scan, and this "
                    "one printed more, so it may not name every number the scan gave twice."),
+    "still_listing": ("The app asked for a scan while the board was still printing its last "
+                      "list, so it cannot tell which list is the new one."),
 }
 SCAN_AGAIN = "Scan again to be sure."
+#: What a person is told last when the board was still printing its last list.
+SCAN_WHEN_STOPPED = "Scan again when the list has stopped."
 
 
 def doubt_words(target: Target, action: str) -> str:
@@ -279,7 +283,9 @@ def doubt_words(target: Target, action: str) -> str:
     said = [DOUBT_WORDS[doubt["reason"]].format(
         port=target.device_source, action=action, index=target.extra.get("index"),
         numbers=doubt["numbers"]) for doubt in doubts]
-    return " ".join((*said, SCAN_AGAIN))
+    last = (SCAN_WHEN_STOPPED if any(doubt["reason"] == "still_listing" for doubt in doubts)
+            else SCAN_AGAIN)
+    return " ".join((*said, last))
 
 
 #: The longest a network's name is, in characters: it has 32 bytes at most.

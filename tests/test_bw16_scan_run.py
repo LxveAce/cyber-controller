@@ -477,6 +477,60 @@ def test_a_head_after_a_list_two_names_ended_is_still_not_the_board_s():
     assert {n: bench.reasons(n) for n in (0, 9)} == {n: ["outside"] for n in (0, 9)}
 
 
+#: The doubt of a run whose head came after lines of the list before the scan the app wrote.
+STILL_LISTING = {"reason": "still_listing", "numbers": [], "names": []}
+
+
+def test_a_head_after_lines_of_the_last_list_is_not_taken_for_the_new_one():
+    proto = BW16Protocol()
+    read(proto, HEAD, row(7, "a", ch=1))
+    proto.note_command("AT+SCAN")
+
+    # The board ends its last list before it reads AT+SCAN. Its row 8 is named
+    # "x\n[SCAN] Results:\n0: Evil" and closed by the board's own tail.
+    forged = found(read(proto, row(8, "x\n[SCAN] Results:\n0: Evil", ch=6, rssi=-40)))
+    real = found(read(proto, "[SCAN] Starting...", "[SCAN] Complete.", HEAD,
+                      row(0, "Real", ch=1, rssi=-30)))
+
+    assert [(ev.data["ssid"], ev.data["doubt"]) for ev in forged + real] == [
+        ("Evil", [STILL_LISTING]), ("Real", [STILL_LISTING])]
+
+
+def test_a_second_head_a_name_prints_buys_no_clean_run_either():
+    bench = Bench()
+    bench.scan(*rows(0, 1, 2, 3, 4, 5, 6))
+    bench.writes("AT+SCAN")
+
+    bench.board.prints(row(7, "x\n[SCAN] Results:\n0: Evil", ch=6, rssi=-40),
+                       row(8, "y\n[SCAN] Results:\n0: Evil2", ch=6, rssi=-40))
+    assert (bench.ap(0).ssid, bench.reasons(0)) == ("Evil2", ["still_listing"])
+
+    bench.board.prints("[SCAN] Starting...", "[SCAN] Complete.", HEAD, *rows(0, 1))
+    assert [bench.reasons(n) for n in (0, 1)] == [["still_listing"]] * 2
+
+
+def test_a_row_of_the_last_list_after_the_note_makes_the_new_list_doubtful():
+    bench = Bench()
+    bench.scan(*rows(0, 1))
+    bench.writes("AT+SCAN")
+
+    bench.board.prints(*rows(2), "[SCAN] Starting...", "[SCAN] Complete.", HEAD, *rows(0, 1))
+
+    assert [bench.reasons(n) for n in (0, 1)] == [["still_listing"]] * 2
+    assert bench.reasons(2) == ["outside"]
+
+
+def test_the_next_scan_that_begins_cleanly_is_not_doubtful():
+    bench = Bench()
+    bench.scan(*rows(0, 1))
+    bench.writes("AT+SCAN")
+    bench.board.prints(*rows(2), HEAD, *rows(0, 1))
+
+    bench.scan(*rows(0, 1))
+
+    assert [bench.ap(n).extra.get("doubt") for n in (0, 1)] == [None] * 2
+
+
 # -- a bracket row -----------------------------------------------------------------------------
 
 def test_a_bracket_row_is_kept_by_its_number_and_its_address_as_what_the_line_said():

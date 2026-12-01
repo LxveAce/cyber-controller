@@ -187,6 +187,22 @@ def test_a_row_outside_a_scan_is_said_to_be_so(bench):
         "whatever name it has. Scan again to be sure.")
 
 
+def test_a_scan_asked_for_while_the_last_list_was_printing_says_so(bench, confirm):
+    bench.scan(*rows(0))
+    bench.post("/api/command", {"port": "COM7", "command": "AT+SCAN"})
+    confirm(False)
+    for line in cut(row(1, "x\n[SCAN] Results:\n3: Evil", ch=6, rssi=-40)):
+        bench.conns["COM7"].emit(line)
+
+    answer = bench.deauth(3)
+
+    assert answer.status_code == 403
+    assert answer.get_json()["label"] == label("Evil", doubt=(
+        "The app asked for a scan while the board was still printing its last list, so it "
+        "cannot tell which list is the new one. Scan again when the list has stopped."))
+    assert bench.conns["COM7"].wire == ["AT+SCAN\n", "AT+SCAN\n"]
+
+
 def test_a_head_a_name_printed_makes_the_renamed_row_ask_again(bench, confirm):
     bench.scan(*rows(0, 1, 2, 3, 4, 5, 6), row(7, "\n[SCAN] Results:\n", ch=1, rssi=-50),
                row(8, FORGED_3, ch=11, rssi=-70))
