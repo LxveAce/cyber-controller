@@ -20,6 +20,7 @@ from src.core.device_manager import (
     Origin,
     PortRunning,
     SendRefused,
+    Stop,
     as_shown,
     presses_in,
 )
@@ -401,8 +402,10 @@ def _never_sent(port: str, line: str) -> str:
 
 
 def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
-                 lines: tuple[str, ...], origin: Origin) -> tuple[int, str, bool, bool]:
-    """Write *lines* to *port* in order, bound to *binding*, until one is not written. A line
+                 lines: tuple[str, ...], origin: Origin,
+                 stopping: Stop | None) -> tuple[int, str, bool, bool]:
+    """Write *lines* to *port* in order, bound to *binding*, *stopping* when they are a stop
+    (see ``DeviceManager.send_text``), until one is not written. A line
     made only of ``device_manager.CTRL_C`` is that many presses of the key, and every other
     line is sent as a line. Gives how many were written, the words of what stopped the rest,
     whether the line it stopped at may have reached the board all the same, and whether the
@@ -417,7 +420,7 @@ def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
             if presses := presses_in(line):
                 went = dm.send_interrupt(port, presses, origin=origin, bound=binding)
             else:
-                went = dm.send_text(port, line, origin=origin, bound=binding)
+                went = dm.send_text(port, line, origin=origin, bound=binding, stop=stopping)
         except SendRefused as refusal:
             return written, str(refusal), False, heard
         except Exception as failure:  # noqa: BLE001 - the run gives its account whatever failed
@@ -430,10 +433,10 @@ def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
 
 def send_held(dm: DeviceManager, port: str, binding: ConnectionBinding,
               lines: tuple[str, ...], origin: Origin, *,
-              wait: float = 0.0) -> tuple[RunOutcome, int, str]:
+              wait: float = 0.0, stopping: Stop | None = None) -> tuple[RunOutcome, int, str]:
     """Hold *port* and write *lines* to it in order, bound to *binding*, until one is not
     written (see :meth:`DeviceManager.hold` and :func:`_write_lines`). A port another run
-    holds is waited for up to *wait* seconds.
+    holds is waited for up to *wait* seconds. The lines of STOP ALL are sent *stopping*.
 
     Every line is read first: a run that holds a line the app never writes
     (:func:`_never_sent`) is refused whole, before the port is held, so that no line goes
@@ -448,7 +451,8 @@ def send_held(dm: DeviceManager, port: str, binding: ConnectionBinding,
         return "refused", 0, refusal
     try:
         with dm.hold(port, binding, wait=wait):
-            written, stop, uncertain, heard = _write_lines(dm, port, binding, lines, origin)
+            written, stop, uncertain, heard = _write_lines(dm, port, binding, lines, origin,
+                                                           stopping)
     except PortRunning as running:
         return "busy", 0, str(running)
     total = len(lines)

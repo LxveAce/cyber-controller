@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from src.core.device_manager import ConnectionBinding, Origin, as_shown
+from src.core.device_manager import ConnectionBinding, Origin, Stop, as_shown
 from src.models.action import ActionCategory
 from src.models.target import TargetType
 
@@ -168,7 +168,7 @@ class BroadcastResult:
     of: int = 0
 
 
-#: Why a board waiting at its Dead Man's Switch prompt is left out of a plan.
+#: Why a board waiting at its Dead Man's Switch prompt, sure of it, is left out of a plan.
 AT_GATE = "waiting at its Dead Man's Switch prompt"
 
 #: How long a broadcast waits for every board's lines before it gives its account, in all.
@@ -291,7 +291,9 @@ class BroadcastEngine:
 
     def _plan_device(self, device: Any, verb: BroadcastVerb, plan: BroadcastPlan) -> None:
         """Append *device*'s concrete command for *verb* to *plan* (or record why it's skipped).
-        A board that must not be written to now is skipped before its firmware is looked at."""
+        A board that must not be written to now is skipped before its firmware is looked at. A
+        board whose gate is in doubt is planned: its STOP ALL goes to it, and any other line is
+        refused there with words that say the doubt."""
         from src.protocols import get_protocol_module
         fw = (getattr(device, "firmware", "") or "").strip()
         port = getattr(device, "port", "?")
@@ -319,7 +321,8 @@ class BroadcastEngine:
         now, or ``""``."""
         if self._busy is not None and self._busy(port):
             return "busy with a flash"
-        if self._dm.gate(port) is not None:
+        gate = self._dm.gate(port)
+        if gate is not None and gate.sure:
             return AT_GATE
         if binding is None:
             return "no live connection"
@@ -404,7 +407,8 @@ class BroadcastEngine:
                 else:
                     sending = True
                     outcome, written, detail = send_held(self._dm, cc.port, cc.binding, cc.lines,
-                                                         origin, wait=wait)
+                                                         origin, wait=wait,
+                                                         stopping=Stop() if stop else None)
                     status = _STATUS[outcome]
                     if outcome == "sent" and stop:
                         # What the firmware can tell of its own stop, or nothing. A sent run

@@ -15,7 +15,9 @@ import pytest
 
 pytest.importorskip("flask")
 
+from src.core.broadcast import AT_GATE, BroadcastVerb
 from src.core.deadman_auth import GateWatch
+from src.core.device_manager import Origin, PortGated, Stop
 from tests.support.sim_gate import CONFIRM, PROMPT, wrong_line
 from tests.test_gate_lifted_by_output import ROW
 from tests.test_web_arm import (  # noqa: F401
@@ -118,3 +120,85 @@ def test_the_watch_does_not_wait_for_the_registry_to_ask_the_air_rule(ws):
         assert not fed.is_alive(), "the prompt waited for the registry"
 
     assert ws.dm.gate("COM7").doubt == (PORTAL,)
+
+
+# -- a stop goes to a gate in doubt, and to no sure gate ---------------------------------------
+
+STOP_LINES = ["evilportal stop\n", "badble stop\n", "disarm\n"]
+
+
+def portal_then_prompt(ws, port="COM7", silent=False):
+    """An LxveOS board the app saw start its portal, which then prints the gate's prompt. A
+    *silent* board answers nothing more, as a board at its gate would."""
+    board = ws.lxveos(port)
+    board.emit(PORTAL_UP)
+    board.silent = silent
+    board.emit(PROMPT)
+    del board.wire[:]
+    return board
+
+
+def stop_all(ws):
+    answer = ws.post("/api/broadcast/intent", {"verb": "stop_all"})
+    assert answer.status_code == 200
+    return answer.get_json()
+
+
+@pytest.mark.parametrize("silent", [False, True], ids=["portal answers", "says nothing"])
+def test_stop_all_goes_to_a_gate_in_doubt_and_not_to_a_sure_one(ws, silent):
+    doubted = portal_then_prompt(ws, silent=silent)
+    sure = ws.board("COM8", "marauder")
+    ws.start()
+    sure.emit(PROMPT)
+
+    sent = stop_all(ws)
+
+    assert doubted.wire == STOP_LINES
+    assert sure.wire == []
+    assert [(r["port"], r["status"], r["written"]) for r in sent["results"]] == [
+        ("COM7", "sent", 3)]
+    assert sent["skipped_boards"] == [{"port": "COM8", "firmware": "marauder",
+                                       "reason": "waiting at its Dead Man's Switch prompt"}]
+
+
+def test_a_plan_leaves_out_only_a_sure_gate(ws):
+    portal_then_prompt(ws)
+    sure = ws.board("COM8", "marauder")
+    ws.start()
+    sure.emit(PROMPT)
+
+    plan = ws.hub.broadcast.plan(BroadcastVerb.STOP_ALL)
+
+    assert [c.port for c in plan.concrete] == ["COM7"]
+    assert plan.skipped == [("COM8", "marauder", AT_GATE)]
+
+
+def test_a_typed_stop_and_another_intent_are_refused_at_a_gate_in_doubt(ws):
+    board = portal_then_prompt(ws)
+    ws.start()
+
+    typed = ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"})
+    scan = ws.post("/api/broadcast/intent", {
+        "verb": "find_aps", "signature": ws.hub.broadcast.plan(BroadcastVerb.FIND_APS).signature})
+
+    assert typed.status_code == 409
+    assert scan.status_code == 200
+    assert [(r["port"], r["status"], r["written"]) for r in scan.get_json()["results"]] == [
+        ("COM7", "failed", 0)]
+    assert board.wire == []
+
+
+def test_a_stop_through_the_manager_passes_only_a_gate_in_doubt(ws):
+    portal_then_prompt(ws, silent=True)
+    sure = ws.board("COM8", "marauder")
+    sure.emit(PROMPT)
+
+    stopping = Stop()
+    ws.dm.send_text("COM7", "evilportal stop", origin=Origin.PERSON, stop=stopping)
+    with pytest.raises(PortGated):
+        ws.dm.send_text("COM8", "stopscan", origin=Origin.PERSON, stop=Stop())
+    with pytest.raises(PortGated):
+        ws.dm.send_text("COM7", "evilportal stop", origin=Origin.PERSON)
+
+    assert stopping.doubt == (PORTAL,)
+    assert sure.wire == []

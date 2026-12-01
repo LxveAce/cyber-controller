@@ -96,6 +96,16 @@ class Origin(Enum):
     IDENTIFY_ON_CONNECT = "identify-on-connect"
 
 
+@dataclass
+class Stop:
+    """One board's lines from STOP ALL, or a disarm: what makes a board stop. They go to a
+    board whose Dead Man's Switch gate is in doubt (``GateWatch.doubt``), and to none sure of
+    its gate. A run makes one and hands it to each of its sends."""
+
+    #: What the gate's doubt named when a line of the run was written past it, else empty.
+    doubt: tuple[str, ...] = ()
+
+
 class PortState(Enum):
     """What is established about the board on an open port."""
 
@@ -966,23 +976,28 @@ class DeviceManager:
 
     @staticmethod
     def _admit(port: str, state: PortState, origin: Origin, wire: _Wire | None,
-               on_connect: bool) -> None:
+               on_connect: bool, stop: bool = False) -> tuple[str, ...]:
         """Raise unless a write from *origin* may go to a port in *state*. *on_connect* is what
-        :meth:`_on_connect` gave for *origin*."""
+        :meth:`_on_connect` gave for *origin*. A *stop* goes to a gate in doubt, and to no
+        other gate: a board at its gate runs nothing on the air, and a line typed there counts
+        as a wrong password. Gives the doubt of the gate a stop goes to, else ``()``."""
         if state is PortState.GATED:
-            raise PortGated(port, erase_asked=wire is not None and wire.watch.erase_asked)
+            doubt = wire.watch.doubt
+            if stop and doubt:
+                return doubt
+            raise PortGated(port, erase_asked=wire.watch.erase_asked)
         if origin is Origin.IDENTIFY_ON_CONNECT:
             # The person's setting, whatever is known of the board already.
             if on_connect:
-                return
+                return ()
             raise SendRefused(
                 f"{port} was not identified on connect: that is turned off in Settings, Safety.")
         if origin is Origin.PERSON or state is PortState.IDENTIFIED:
-            return
+            return ()
         raise NotIdentified(port)
 
     def _admitted(self, port: str, conn: Any, origin: Origin, put: Callable[[], Any],
-                  bound: ConnectionBinding | None = None) -> Any:
+                  bound: ConnectionBinding | None = None, stop: Stop | None = None) -> Any:
         """Run *put*, the write, if *origin* may write to *port* now. The check and the write
         happen under the port's write lock. The gate watch passes through the same lock when a
         prompt is read, so a prompt the app has read is never overtaken by a later write. Closing
@@ -992,6 +1007,8 @@ class DeviceManager:
 
         That orders the lines the app has read against its writes. It cannot know what is still
         unread in the serial driver: a prompt in transit can still be crossed by a write.
+
+        A line of *stop* that is written past a gate in doubt keeps that doubt in it.
 
         Raises:
             SendRefused: Not admitted, *conn* is no longer the live connection, or it is not the
@@ -1015,11 +1032,15 @@ class DeviceManager:
                     and (wire is None or wire.epoch == bound.epoch)):
                 raise SendRefused(
                     f"{port} is not the connection this was started on. Nothing was sent.")
-            self._admit(port, self._state(conn, wire), origin, wire, on_connect)
-            return put()
+            doubt = self._admit(port, self._state(conn, wire), origin, wire, on_connect,
+                                stop is not None)
+            written = put()
+            if doubt:
+                stop.doubt = doubt
+            return written
 
     def send_text(self, port: str, command: str, *, origin: Origin,
-                  bound: ConnectionBinding | None = None) -> bool:
+                  bound: ConnectionBinding | None = None, stop: Stop | None = None) -> bool:
         """Write one command line to the device on *port*. Every surface sends through here, and
         every caller says who decided to send (see :class:`Origin`).
 
@@ -1030,7 +1051,8 @@ class DeviceManager:
         that fails changes no state: what the first kind did is taken back.
 
         A run of several sends passes the binding it got from :meth:`bind` as *bound*, and is
-        then refused once the port has another connection.
+        then refused once the port has another connection. A line of STOP ALL or a disarm is
+        sent with its run's *stop*, and then also goes to a board whose gate is in doubt.
 
         Gives whether the board's command line was open for the line (see :meth:`_deliver`).
 
@@ -1058,7 +1080,7 @@ class DeviceManager:
                             undo()
             return written
 
-        heard = self._deliver(port, origin, bound, write)
+        heard = self._deliver(port, origin, bound, write, stop)
         for cb in self._callback_snapshot(self._on_command_sent):
             try:
                 cb(port, command)
@@ -1092,10 +1114,10 @@ class DeviceManager:
             lambda conn, dev: driver_for(dev).deliver_interrupt(conn, dev, presses))
 
     def _deliver(self, port: str, origin: Origin, bound: ConnectionBinding | None,
-                 deliver: Callable[[Any, Device | None], bool]) -> bool:
+                 deliver: Callable[[Any, Device | None], bool], stop: Stop | None = None) -> bool:
         """Run *deliver* with the live connection of *port* and its device, admitted by
-        :meth:`_admitted`, which refuses a port with no connection. *deliver* gives whether the
-        device's driver has a text command channel to write to.
+        :meth:`_admitted` with *stop*, which refuses a port with no connection. *deliver* gives
+        whether the device's driver has a text command channel to write to.
 
         Gives whether the board's command line was open for what was written: not when its
         firmware opens it only while the port's DTR line is high (a Flipper's, see
@@ -1121,7 +1143,7 @@ class DeviceManager:
             delivered = deliver(conn, dev)
             return delivered, not (low and not conn.dtr_taken)
 
-        delivered, heard = self._admitted(port, conn, origin, put, bound)
+        delivered, heard = self._admitted(port, conn, origin, put, bound, stop)
         if not delivered:
             raise SendRefused(f"The device on {port} has no text command channel.")
         return heard
