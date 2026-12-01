@@ -108,25 +108,18 @@ class _Pool:
         pass
 
 
-def _attached(conn) -> Hearing:
-    """The record of a parser the ingestor attached to *conn*, made at the time 0 on a clock
-    that then stands at 100."""
-    clock = SimpleNamespace(now=0.0)
+def test_the_ingestor_hands_the_record_the_stamp_of_its_connection():
+    conn, clock = _Conn("COM7"), SimpleNamespace(now=0.0)
     hearing = Hearing(TABLE, lambda: clock.now)
     TargetIngestor(pool=_Pool()).attach(conn, _Parser(hearing))
     clock.now = 100.0
-    return hearing
-
-
-def test_the_ingestor_hands_the_record_the_stamp_of_its_connection():
-    conn = _Conn("COM7")
-    hearing = _attached(conn)
     conn.heard_at = 99.8
     hearing.note("ask", ["ask"])
     assert doubt_of(hearing.doubt("said", 100.1)) == "printing"
-    conn.heard_at = 98.9
+    clock.now = 110.0
+    conn.heard_at = 108.9
     hearing.note("ask", ["ask"])
-    assert doubt_of(hearing.doubt("said", 100.1)) == ""
+    assert doubt_of(hearing.doubt("said", 110.1)) == ""
 
 
 class _Fed(_Conn):

@@ -153,6 +153,24 @@ def test_a_disarm_sent_twice_in_one_wait_has_no_answer_the_app_takes(board_time)
     assert (dev.arm_state, dev.not_taken) == ("armed", "")
 
 
+def test_a_question_written_while_a_line_is_read_finds_the_line_heard(board_time):
+    parser = LxveOSProtocol()
+    read = parser.hearing.doubt
+
+    def read_then_ask(kind, now):
+        """The app writes its question while the board's line is being read."""
+        fields = read(kind, now)
+        del parser.hearing.doubt
+        parser.note_command("status")
+        return fields
+
+    parser.hearing.doubt = read_then_ask
+    board_time.now += 5.0
+    parser.parse_line(ARMED)
+    board_time.now += 0.1
+    assert parser.parse_line(DISARMED).data["answer"] == {"printing": True}
+
+
 def test_the_device_imports_no_parser():
     tree = ast.parse((ROOT / "src/models/device.py").read_text(encoding="utf-8"))
     modules = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}

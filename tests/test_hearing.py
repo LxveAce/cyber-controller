@@ -109,6 +109,21 @@ def test_the_later_of_the_stamp_and_the_last_line_read_counts():
     assert doubt_of(doubt(hearing, clock)) == "printing"
 
 
+def test_a_line_that_answers_is_heard_in_the_same_step():
+    hearing, clock = record()
+    assert hearing.doubt("said", clock.now) is None
+    clock.now += 0.2
+    ask(hearing, "ask")
+    assert doubt(hearing, clock) == {"answer": {"printing": True}}
+
+
+def test_a_question_written_after_the_line_was_read_is_not_its_question():
+    hearing, clock = record()
+    ask(hearing, "ask")
+    assert hearing.doubt("said", clock.now - 0.1) is None
+    assert doubt(hearing, clock) == {"answer": {}}, "it is still out for its own answer"
+
+
 def test_the_connection_s_start_counts_as_heard():
     clock = Clock(100.0)
     hearing = Hearing(TABLE, clock)
@@ -116,7 +131,7 @@ def test_the_connection_s_start_counts_as_heard():
     clock.now += 0.99
     ask(hearing, "ask")
     assert doubt_of(doubt(hearing, clock)) == "printing"
-    clock.now += 1.0
+    clock.now += 1.6
     ask(hearing, "ask")
     assert doubt_of(doubt(hearing, clock)) == ""
 
@@ -126,6 +141,7 @@ def test_the_connection_s_start_counts_as_heard():
 def test_a_line_of_a_kind_nobody_asked_about_changes_nothing():
     hearing, clock = record()
     assert doubt(hearing, clock) is None
+    clock.now += 5.0
     ask(hearing, "count")
     assert doubt(hearing, clock, "said") is None
     assert doubt(hearing, clock, "number") == {"answer": {}}
@@ -196,7 +212,7 @@ def test_a_question_asked_again_after_the_first_was_answered_takes_its_answer():
     ask(hearing, "ask")
     assert doubt(hearing, clock) == {"answer": {}}
     ask(hearing, "ask")
-    assert doubt(hearing, clock) == {"answer": {}}
+    assert doubt(hearing, clock) == {"answer": {"printing": True}}, "the first one's answer"
 
 
 def test_a_question_asked_again_after_the_first_one_s_wait_takes_its_answer():
@@ -258,6 +274,7 @@ def test_a_stop_sent_again_while_the_first_is_out_ends_nothing_by_its_answer(tab
     ask(hearing, "halt")
     assert doubt(hearing, clock, "halt") is None
     assert hearing.prints_from_air() == (BEACON,)
+    clock.now += 5.0
     ask(hearing, "ask")
     assert doubt(hearing, clock) == after, "written, and ended only where the air writes"
 
@@ -347,16 +364,15 @@ def test_questions_that_keep_each_other_in_their_waits_are_printing_while_the_bo
     assert doubt_of(doubt(hearing, clock)) == "printing"
 
 
-def test_a_question_inside_another_s_wait_is_printing_when_the_board_printed_since_it():
+@pytest.mark.parametrize("after, why", [(1.3, "printing"), (1.5, "printing"), (1.6, "")])
+def test_a_question_inside_another_s_wait_is_printing_when_the_board_printed_since_it(after,
+                                                                                      why):
     hearing, clock = record()
     ask(hearing, "ask")
     heard(hearing, clock, clock.now + 0.2)
-    clock.now += 1.3
+    clock.now += after
     ask(hearing, "count")
-    assert doubt(hearing, clock, "number") == {"answer": {"printing": True}}, "1.1 s quiet"
-    clock.now += 0.3
-    ask(hearing, "count")
-    assert doubt(hearing, clock, "number") == {"answer": {}}, "the first one's wait is over"
+    assert doubt_of(doubt(hearing, clock, "number")) == why, "quiet for over 1 s each time"
 
 
 def test_questions_on_a_quiet_line_are_each_quiet_inside_the_others_waits():
@@ -496,6 +512,7 @@ def test_a_stop_taken_back_is_not_among_the_stops():
     ask(hearing, "ask")
     assert doubt(hearing, clock) == {"answer": {"stopped": [BEACON]}}, "the first was written"
     hearing.forget("halt")
+    clock.now += 5.0
     ask(hearing, "ask")
     assert doubt(hearing, clock) == {"answer": {}, "air": [BEACON]}
 

@@ -270,32 +270,28 @@ class LxveOSProtocol(BaseProtocol):
         words. Called before the write: the answer can be read before the write returns."""
         self.hearing.note(command, console_words(command) or [])
 
-    def _mark(self, ev: ParsedEvent, now: float) -> None:
-        """Mark *ev*, a line that says the gate's state or that something stopped, with what
-        the record of this connection knows of it as the answer to the app's question that
-        asks it. A start is taken from any line."""
+    def _answers(self, ev: ParsedEvent | None) -> str | None:
+        """The kind of the app's question *ev* answers, a line that says the gate's state or
+        that something stopped, or None. A start is taken from any line, and answers nothing."""
+        if ev is None:
+            return None
         if ev.event_type == "attack_seen" and "started" in ev.data:
             self.hearing.started(ev.data["started"])
-            return
+            return None
         if ev.event_type == "attack_seen":
-            kind = HEARS.stop_lines[ev.data["stopped"][0]]
-        elif ev.event_type == "arm_state" or (ev.event_type == "device_info"
-                                              and "arm" in ev.data):
-            kind = _GATE
-        else:
-            return
-        fields = self.hearing.doubt(kind, now)
-        if fields is not None:
-            ev.data.update(fields)
+            return HEARS.stop_lines[ev.data["stopped"][0]]
+        if ev.event_type == "arm_state" or (ev.event_type == "device_info" and "arm" in ev.data):
+            return _GATE
+        return None
 
     # ── Parsing ──────────────────────────────────────────────────────
 
     def parse_line(self, line: str) -> ParsedEvent | None:
         ev = self._read(line)
-        now = time.monotonic()
-        if ev is not None:
-            self._mark(ev, now)
-        self.hearing.heard()
+        # The line is heard, and marked with what the record knows of it as an answer.
+        fields = self.hearing.doubt(self._answers(ev), time.monotonic())
+        if fields is not None:
+            ev.data.update(fields)
         return ev
 
     def _read(self, line: str) -> ParsedEvent | None:
