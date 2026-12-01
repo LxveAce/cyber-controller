@@ -24,7 +24,7 @@ def words():
         "is idle, or mark the board as a Flipper Zero, to open it, and send it again.")
 
 
-def a_flipper(rig, *, marked: bool):
+def a_flipper(rig, *, marked: bool):  # noqa: F811
     """A Flipper on COM8 and a Marauder on COM7. *marked*: a person said COM8 is a Flipper
     Zero, so its DTR line is high. Gives the Flipper's port."""
     rig.open("COM7", firmware="marauder")
@@ -40,7 +40,8 @@ def test_the_words_say_what_is_wrong_and_what_opens_it():
     assert NOT_HEARD == words()
 
 
-def test_a_typed_line_to_a_flipper_whose_line_is_low_goes_and_says_it_was_not_heard(rig):
+def test_a_typed_line_to_a_flipper_whose_line_is_low_goes_and_says_it_was_not_heard(
+        rig):  # noqa: F811
     flipper = a_flipper(rig, marked=False)
 
     response = rig.post("/api/command", {"port": "COM8", "command": "subghz rx"})
@@ -54,7 +55,7 @@ def test_a_typed_line_to_a_flipper_whose_line_is_low_goes_and_says_it_was_not_he
 
 
 @pytest.mark.parametrize("port, firmware", [("COM8", "flipper"), ("COM7", "marauder")])
-def test_a_typed_line_to_a_board_that_listens_says_nothing_more(rig, port, firmware):
+def test_a_typed_line_to_a_board_that_listens_says_nothing_more(rig, port, firmware):  # noqa: F811
     a_flipper(rig, marked=True)
 
     response = rig.post("/api/command", {"port": port, "command": "help"})
@@ -63,7 +64,8 @@ def test_a_typed_line_to_a_board_that_listens_says_nothing_more(rig, port, firmw
     assert response.get_json() == {"status": "sent", "port": port, "command": "help"}
 
 
-def test_a_line_from_the_terminal_shows_the_words_after_it(rig, socket_handlers, monkeypatch):
+def test_a_line_from_the_terminal_shows_the_words_after_it(
+        rig, socket_handlers, monkeypatch):  # noqa: F811
     flipper = a_flipper(rig, marked=False)
 
     emitted = rig.socket(socket_handlers["send_command"],
@@ -75,7 +77,7 @@ def test_a_line_from_the_terminal_shows_the_words_after_it(rig, socket_handlers,
 
 
 def test_a_line_from_the_terminal_to_a_flipper_that_listens_shows_only_the_line(
-        rig, socket_handlers, monkeypatch):
+        rig, socket_handlers, monkeypatch):  # noqa: F811
     a_flipper(rig, marked=True)
 
     emitted = rig.socket(socket_handlers["send_command"],
@@ -85,7 +87,7 @@ def test_a_line_from_the_terminal_to_a_flipper_that_listens_shows_only_the_line(
         {"port": "COM8", "line": "> subghz rx"}]
 
 
-def test_one_line_to_several_boards_says_it_of_the_flipper_alone(rig):
+def test_one_line_to_several_boards_says_it_of_the_flipper_alone(rig):  # noqa: F811
     marauder_wire = rig.open("COM7", firmware="marauder")
     flipper = rig.open("COM8", firmware="flipper")
     rig.start()
