@@ -3329,12 +3329,15 @@ def create_app(
             )
 
         request_thread = threading.get_ident()
+        # Report steps sent while the board's command line was closed once, after playback.
+        line_low: list[str] = []
 
         def _complete(ok: bool, msg: str) -> None:
             # Playback reports from its own thread. A synchronous refusal is already in
             # the HTTP response, so don't emit a completion event for it.
             if threading.get_ident() != request_thread:
-                socketio.emit("macro_done", {"macro": name, "success": bool(ok), "message": msg})
+                said = f"{msg.rstrip('.')}. {line_low[0]}" if line_low else msg
+                socketio.emit("macro_done", {"macro": name, "success": bool(ok), "message": said})
 
         # Listen only on the run's connection and only during playback. Without a line
         # stream, playback must report that the reply check couldn't run.
@@ -3348,7 +3351,8 @@ def create_app(
             # before a later step, that step is refused and the run ends.
             if replies is not None:
                 replies.clear()
-            device_manager.send_text(port, text, origin=Origin.PERSON, bound=bound)
+            if not device_manager.send_text(port, text, origin=Origin.PERSON, bound=bound):
+                line_low[:] = [FLIPPER_LINE_LOW.format(port=port)]
 
         with _start_lock:
             if _closing.is_set():
