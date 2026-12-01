@@ -150,16 +150,42 @@ class AuditEntry:
         return self.entry_hash == self._compute_hash()
 
 
+@dataclass(frozen=True)
+class Unread:
+    """A whole line of JSON that is no record this version can read, as a record a later version
+    wrote with a field this one does not know. It is kept as it is. ``entry_hash`` is what the
+    record after it continues from: the hash it carries as every record does, or the genesis
+    hash when it carries none, so that the chain begins anew after it, as the log's first record
+    begins it."""
+
+    entry_hash: str
+
+
+def _read(line: bytes) -> AuditEntry | Unread:
+    """The record on this line, or what the record after it needs of a line this version cannot
+    read.
+
+    Raises:
+        ValueError: the line is not JSON.
+    """
+    row = json.loads(line)
+    try:
+        return AuditEntry(**row)
+    except TypeError:
+        carried = row.get("entry_hash") if type(row) is dict else None
+        return Unread(carried if type(carried) is str else _GENESIS_HASH)
+
+
 def _entry(line: bytes) -> AuditEntry:
     """The record on this line.
 
     Raises:
-        ValueError: the line is not a record.
+        ValueError: the line is no record this version can read.
     """
-    try:
-        return AuditEntry(**json.loads(line))
-    except TypeError as wrong:
-        raise ValueError(str(wrong)) from wrong
+    read = _read(line)
+    if type(read) is Unread:
+        raise ValueError("a record this version cannot read")
+    return read
 
 
 def _fit(details: dict[str, Any]) -> dict[str, Any]:
@@ -496,14 +522,15 @@ class AuditTrail:
     def _head(self) -> tuple[str, bool]:
         """The hash the next record continues from: the last record's, in this file or in the
         one set aside before it, and whether it is that one's. The next record is then the first
-        of this file. A file the system does not let be read raises: the next record must not
-        continue the chain from another one."""
+        of this file. A last record this version cannot read is the last record all the same
+        (:class:`Unread`). A file the system does not let be read raises: the next record must
+        not continue the chain from another one."""
         assert self._persist_path is not None
         for path in (self._persist_path, self._older(1)):
             try:
                 line = next(_lines_from_the_end(path), None) if path.exists() else None
                 if line is not None:
-                    return _entry(line).entry_hash, path != self._persist_path
+                    return _read(line).entry_hash, path != self._persist_path
             except ValueError:
                 log.warning("The last record of %s could not be read", path)
         return _GENESIS_HASH, False

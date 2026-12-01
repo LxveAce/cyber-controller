@@ -188,3 +188,60 @@ def test_a_later_version_s_records_move_whole_and_stay_when_the_log_is_full(path
     assert (older(path, 2).read_bytes(), older(path, 1).read_bytes(), path.read_bytes()) == (
         first, second, newest), "a full log keeps each file as it was"
     assert trail.not_written()["records"] == 2
+
+
+# -- the chain goes on after it -----------------------------------------------------------------
+
+GENESIS = "0" * 64
+
+
+def rows(file) -> list:
+    return [json.loads(line) for line in file.read_bytes().splitlines()]
+
+
+def test_a_record_after_one_of_a_later_version_continues_from_the_hash_it_carries(path):
+    three_with_two_later(path)
+    carried = rows(path)[-1]["entry_hash"]
+
+    AuditTrail(path).record("app_start")
+
+    assert rows(path)[-1]["action"] == "app_start" and rows(path)[-1]["prev_hash"] == carried
+
+
+def test_a_record_after_one_without_a_field_continues_from_the_hash_it_carries(path):
+    first, *rest = records(path).splitlines(keepends=True)
+    path.write_bytes(first + rest[0] + without_details(rest[1]))
+    carried = rows(path)[-1]["entry_hash"]
+
+    AuditTrail(path).record("app_start")
+
+    assert rows(path)[-1]["prev_hash"] == carried
+
+
+@pytest.mark.parametrize("last", [b"[1, 2, 3]\n", b"42\n", b'{"action": "x"}\n',
+                                  b'{"action": "x", "entry_hash": 7}\n'],
+                         ids=["a list", "a number", "an object with no hash",
+                              "an object whose hash is no text"])
+def test_after_a_line_that_carries_no_hash_the_chain_begins_anew(path, last):
+    trail = small(path)
+    for number in range(300):
+        if older(path, 1).exists():
+            break
+        trail.record("flash", {"n": number})
+    append(path, last)
+
+    small(path).record("app_start")
+
+    *_, before, written = path.read_bytes().splitlines(keepends=True)
+    assert before == last, "nothing is written between, as when a file begins again"
+    assert (json.loads(written)["action"], json.loads(written)["prev_hash"]) == (
+        "app_start", GENESIS)
+
+
+def test_a_new_file_after_a_later_version_s_record_continues_from_the_hash_it_carries(path):
+    at_its_size_ending_later(path)
+    carried = rows(path)[-1]["entry_hash"]
+
+    small(path).record("flash")
+
+    assert rows(path)[0]["action"] == "log_continued" and rows(path)[0]["prev_hash"] == carried
