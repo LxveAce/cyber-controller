@@ -25,6 +25,7 @@ from tests.ports import PERSON, identified
 from tests.test_broadcast import _Bus, bench, plugged, released  # noqa: F401
 from tests.support.sim_gate import PROMPT
 from tests.test_ctrl_c_press import real_connection
+from tests.test_identify_flipper import Noting, plug_noting
 from tests.test_target_action_run import Board
 from tests.test_web_broadcast_intents import (  # noqa: F401
     intents,
@@ -376,6 +377,28 @@ def test_no_case_of_a_flipper_s_stop_says_it_stopped(ws):
     assert [result["detail"] for result in (*low, *high) if result["port"] == "COM8"] == [
         not_heard_words("COM8"), sent_words("COM8")]
     assert not any(says_it_stopped(result) for result in (*low, *high))
+
+
+# -- a board that only looks like a Flipper ---------------------------------------------------
+
+#: Marauder v1.20.0 answers help with its head and its commands, scanall among them, and lists
+#: networks as ``[i][CH:c] essid rssi`` (CommandLine.cpp: ``help``, ``list -a``). Two networks
+#: nearby are named ">: x", the Flipper's prompt with a letter after it.
+MARAUDER_NEAR_PROMPT_NAMES = [
+    "============ Commands ============", "scanall", "[0][CH:6] >: x -40", "[1][CH:11] >: x -71"]
+
+
+def test_a_board_whose_answer_held_rows_like_a_flipper_s_prompt_gets_its_own_stop(monkeypatch):
+    board = Noting(MARAUDER_NEAR_PROMPT_NAMES)
+    dm = plug_noting(monkeypatch, board, board_type=BoardType.ESP32)
+
+    assert dm.identify("COM7", origin=PERSON, timeout=0, settle=0).identified
+    plan = BroadcastEngine(dm, _Bus()).plan(BroadcastVerb.STOP_ALL)
+
+    assert dm.get_device("COM7").firmware == "marauder"
+    assert [(c.port, c.firmware, c.lines) for c in plan.concrete] == [
+        ("COM7", "marauder", ("stopscan",))]
+    assert True not in board.lines_set
 
 
 # -- the end of a wardrive --------------------------------------------------------------------
