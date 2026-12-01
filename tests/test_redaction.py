@@ -15,6 +15,7 @@ import re
 import socket
 import sys
 from collections import Counter
+from collections.abc import Callable
 from re import _constants as sre_constants
 from re import _parser as sre_parse
 from types import SimpleNamespace
@@ -1319,45 +1320,126 @@ def _logged(lines: list[str]) -> str:
                      for at, line in enumerate(lines))
 
 
-#: A key cut off before its END line, in each dress its lines are pasted or logged in, with a
-#: line of prose after it.
-DRESSED = {
-    "in quotes with commas": "[\n" + ",\n".join(f'"{line}"' for line in [BEGIN, *KEY_DATA])
-                             + f"\n]\n{AFTER}",
-    "a closing quote on the last line": f'pem = """{BEGIN}\n' + "\n".join(KEY_DATA)
-                                        + f'"""\n{AFTER}',
-    "a bracket on the last line": f"pem = ['{BEGIN}\n" + "\n".join(KEY_DATA) + f"']\n{AFTER}",
-    "a log record a line": _logged([BEGIN, *KEY_DATA, AFTER]),
-    "a stray blank in a line": f"{BEGIN}\n{KEY_DATA[0][:20]} {KEY_DATA[0][20:]}\n"
-                               + "\n".join(KEY_DATA[1:]) + f"\n{AFTER}",
-    "a stray dash in a line": f"{BEGIN}\n{KEY_DATA[0][:20]}-{KEY_DATA[0][20:]}\n"
-                              + "\n".join(KEY_DATA[1:]) + f"\n{AFTER}",
-    "a BEGIN line that lost its dashes": "-----BEGIN RSA PRIVATE KEY\n" + "\n".join(KEY_DATA)
-                                         + f"\n{AFTER}",
-    "two BEGIN lines before one END line": f"{BEGIN}\n{KEY_DATA[0]}\n{BEGIN}\n{KEY_DATA[1]}\n"
-                                           f"-----END PRIVATE KEY-----\n{AFTER}",
-    "quoted as in a reply": "\n".join(f"> {line}" for line in [BEGIN, *KEY_DATA]) + f"\n{AFTER}",
-    "a string of a sketch a line": "\n".join(f'"{line}\\n"' for line in [BEGIN, *KEY_DATA])
-                                   + f";\n{AFTER}",
-    "blank lines between its lines": f"{BEGIN}\n{KEY_DATA[0]}\n\n \n{KEY_DATA[1]}\n\n"
-                                     f"{KEY_DATA[2]}\n{AFTER}",
-    "a line of a tab between its lines": f"{BEGIN}\n{KEY_DATA[0]}\n\t\n{KEY_DATA[1]}\n"
-                                         f"{KEY_DATA[2]}\n{AFTER}",
-    "a string of a sketch with CRLF escapes": "\n".join(f'"{line}\\r\\n"'
-                                                        for line in [BEGIN, *KEY_DATA])
-                                              + f";\n{AFTER}",
-    "a line with words around its letters": f"{BEGIN}\ndata {KEY_DATA[1][:8]}+/"
-                                            f"{KEY_DATA[0][:8]} end\n" + "\n".join(KEY_DATA)
-                                            + f"\n{AFTER}",
+def _each(before: str, after: str, end: str = "") -> Callable[[list[str]], str]:
+    """A dress that writes *before* and *after* around each line, and *end* after the last."""
+    return lambda lines: "\n".join(f"{before}{line}{after}" for line in lines) + f"{end}\n{AFTER}"
+
+
+def _around(before: str, after: str) -> Callable[[list[str]], str]:
+    """A dress that writes *before* the first line and *after* the last."""
+    return lambda lines: before + "\n".join(lines) + f"{after}\n{AFTER}"
+
+
+#: A key cut off before its END line, in each dress its lines are pasted or logged in: how the
+#: dress writes the lines, with a line of prose after them, and the lines.
+DRESSES = {
+    "in quotes with commas": (lambda lines: "[\n" + ",\n".join(f'"{line}"' for line in lines)
+                              + f"\n]\n{AFTER}", [BEGIN, *KEY_DATA]),
+    "a closing quote on the last line": (_around('pem = """', '"""'), [BEGIN, *KEY_DATA]),
+    "a bracket on the last line": (_around("pem = ['", "']"), [BEGIN, *KEY_DATA]),
+    "a log record a line": (lambda lines: _logged([*lines, AFTER]), [BEGIN, *KEY_DATA]),
+    "a stray blank in a line": (_around("", ""), [BEGIN, f"{KEY_DATA[0][:20]} {KEY_DATA[0][20:]}",
+                                                  *KEY_DATA[1:]]),
+    "a stray dash in a line": (_around("", ""), [BEGIN, f"{KEY_DATA[0][:20]}-{KEY_DATA[0][20:]}",
+                                                 *KEY_DATA[1:]]),
+    "a BEGIN line that lost its dashes": (_around("", ""),
+                                          ["-----BEGIN RSA PRIVATE KEY", *KEY_DATA]),
+    "two BEGIN lines before one END line": (_around("", ""), [BEGIN, KEY_DATA[0], BEGIN,
+                                                              KEY_DATA[1],
+                                                              "-----END PRIVATE KEY-----"]),
+    "quoted as in a reply": (_each("> ", ""), [BEGIN, *KEY_DATA]),
+    "a string of a sketch a line": (_each('"', '\\n"', ";"), [BEGIN, *KEY_DATA]),
+    "blank lines between its lines": (_around("", ""), [BEGIN, KEY_DATA[0], "", " ", KEY_DATA[1],
+                                                        "", KEY_DATA[2]]),
+    "a line of a tab between its lines": (_around("", ""), [BEGIN, KEY_DATA[0], "\t",
+                                                            *KEY_DATA[1:]]),
+    "a string of a sketch with CRLF escapes": (_each('"', '\\r\\n"', ";"), [BEGIN, *KEY_DATA]),
+    "a line with words around its letters": (_around("", ""), [
+        BEGIN, f"data {KEY_DATA[1][:8]}+/{KEY_DATA[0][:8]} end", *KEY_DATA]),
 }
+DRESSED = {name: dress(lines) for name, (dress, lines) in DRESSES.items()}
+
+
+def _pieces_of(lines: list[str]) -> set[str]:
+    """Every six letters in a row of *lines*."""
+    return {line[at:at + 6] for line in lines for at in range(len(line) - 5)}
 
 
 @pytest.mark.parametrize("text", DRESSED.values(), ids=DRESSED.keys())
 def test_no_letters_of_a_cut_off_key_stay_whatever_dress_its_lines_are_in(text):
     done = redact(text, Known())
-    pieces = {line[at:at + 6] for line in KEY_DATA for at in range(len(line) - 5)}
-    assert not [piece for piece in pieces if piece in done.text], done.text
+    assert not [piece for piece in _pieces_of(KEY_DATA) if piece in done.text], done.text
     assert done.text.endswith(AFTER) and done.removed == {"private-key": 1}, done.text
+
+
+#: A line another task logged between two lines of a key.
+OTHER_TASK = "I (812) wifi: connected"
+
+
+@pytest.mark.parametrize("between", ["", OTHER_TASK], ids=["a blank line", "another task"])
+@pytest.mark.parametrize("name", DRESSES)
+def test_no_letters_of_a_cut_off_key_stay_with_a_line_in_its_dress_between_its_lines(name,
+                                                                                      between):
+    # The line stands before the key's last line, written in the key's dress. A blank line goes
+    # with the key, and a line of another task stays where it is, between two marks of one key.
+    dress, lines = DRESSES[name]
+    done = redact(dress([*lines[:-1], between, lines[-1]]), Known())
+    assert not [piece for piece in _pieces_of(KEY_DATA) if piece in done.text], done.text
+    assert done.text.endswith(AFTER) and done.removed == {"private-key": 1}, done.text
+
+
+#: Keys whose data is dressed as the lines around it: a blank line quoted, in a list, in a
+#: string of a sketch or with a log record's head, headers with a log record's head, and a line
+#: of another task between two lines of data. The data, and what of it must not stay.
+DRESSED_AROUND = [
+    ("> -----BEGIN PGP PRIVATE KEY BLOCK-----\n>\n> lQOYBGV0ZXN0MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"
+     "> BKcwggSjAgEAAoIBAQC7+/x", ["lQOYBGV0ZXN0MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
+                                  "BKcwggSjAgEAAoIBAQC7+/x"]),
+    ('["-----BEGIN PGP PRIVATE KEY BLOCK-----",\n"Version: Made Up 1.0",\n"",\n'
+     '"lQOYBGV0ZXN0MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",\n"BKcwggSjAgEAAoIBAQC7+/x"]',
+     ["lQOYBGV0ZXN0MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "BKcwggSjAgEAAoIBAQC7+/x"]),
+    ('"-----BEGIN PGP PRIVATE KEY BLOCK-----\\n"\n"\\n"\n'
+     '"lQOYBGV0ZXN0MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\\n"\n"BKcwggSjAgEAAoIBAQC7+/x\\n";',
+     ["lQOYBGV0ZXN0MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "BKcwggSjAgEAAoIBAQC7+/x"]),
+    ("I (101) app: -----BEGIN RSA PRIVATE KEY-----\nI (102) app: Proc-Type: 4,ENCRYPTED\n"
+     "I (103) app: DEK-Info: AES-128-CBC,0A1B2C3D4E5F60718293A4B5C6D7E8F9\nI (104) app: \n"
+     "I (105) app: MIIEowIBAAKCAQEAuNkFake01234567\nI (106) app: BKcwggSjAgEAAoIBAQC7+/x",
+     ["ENCRYPTED", "0A1B2C3D4E5F60718293A4B5C6D7E8F9", "MIIEowIBAAKCAQEAuNkFake01234567",
+      "BKcwggSjAgEAAoIBAQC7+/x"]),
+    (f"{BEGIN}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n{OTHER_TASK}\nBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj",
+     ["MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj"]),
+]
+
+
+@pytest.mark.parametrize("text, data", DRESSED_AROUND)
+def test_a_cut_off_key_takes_its_blank_lines_and_headers_in_its_dress(text, data):
+    done = redact(f"{text}\n{AFTER}", Known())
+    assert not [piece for piece in _pieces_of(data) if piece in done.text], done.text
+    assert done.text.endswith(AFTER) and done.removed == {"private-key": 1}, done.text
+
+
+def test_a_line_of_another_task_between_the_lines_of_a_key_stays_between_two_marks():
+    text = f"{BEGIN}\n{KEY_DATA[0]}\n{OTHER_TASK}\n{KEY_DATA[1]}\n{AFTER}"
+    done = redact(text, Known())
+    assert done.text == f"<private-key>\n{OTHER_TASK}\n<private-key>\n{AFTER}"
+    assert done.removed == {"private-key": 1}
+
+
+@pytest.mark.parametrize("text, out", [
+    (f"{BEGIN}\n{KEY_DATA[0]}\n{OTHER_TASK}\nflash ok\n{KEY_DATA[1]}\n{AFTER}",
+     f"<private-key>\n{OTHER_TASK}\nflash ok\n<private-key>\n{AFTER}"),
+    (f"{BEGIN}\n{KEY_DATA[0]}\n{OTHER_TASK}\n\nflash ok\n\n{KEY_DATA[1]}\n{AFTER}",
+     f"<private-key>\n{OTHER_TASK}\n\nflash ok\n<private-key>\n{AFTER}"),
+    (f"{BEGIN}\n{KEY_DATA[0]}\n{OTHER_TASK}\nflash ok\n{AFTER}\n{KEY_DATA[1]}",
+     f"<private-key>\n{OTHER_TASK}\nflash ok\n{AFTER}\n{KEY_DATA[1]}"),
+    (_logged([BEGIN, KEY_DATA[0], OTHER_TASK]) + f"\nI (813) app: {KEY_DATA[1]}",
+     "2026-11-24 10:00:00 INFO cc.note: <private-key>\n"
+     f"2026-11-24 10:00:02 INFO cc.note: {OTHER_TASK}\nI (813) app: {KEY_DATA[1]}"),
+])
+def test_two_lines_that_are_not_the_key_are_stepped_over_when_its_data_follows_in_its_dress(
+        text, out):
+    # A third line ends the key, and so does data in another dress after the lines stepped over.
+    assert redact(text, Known()).text == out
 
 
 @pytest.mark.parametrize("text, out", [
@@ -1412,31 +1494,61 @@ class _Handed:
         self.handed.append((len(text) if end is None else end) - at)
         return self.pattern.fullmatch(text, at, len(text) if end is None else end)
 
+    def sub(self, put, text):
+        self.handed.append(len(text))
+        return self.pattern.sub(put, text)
+
+
+class _ReadTo(_Handed):
+    """A pattern that notes, for each search, the letters it reads: to the end of what it finds,
+    or to the end of what it is handed."""
+
+    def search(self, text, at=0, end=None):
+        end = len(text) if end is None else end
+        found = self.pattern.search(text, at, end)
+        self.handed.append((found.end() if found else end) - at)
+        return found
+
 
 #: Long texts after BEGIN lines: lines of data, one long line of short words, BEGIN lines that
-#: lost their dashes with no key after them, many short keys, a line of escapes, blank lines and
-#: a key logged one record a line.
+#: lost their dashes with no key after them, many short keys, a line of escapes, blank lines, a
+#: key logged one record a line, blank lines in a dress, headers, lines of prose before a line of
+#: data, data with a line of another task after each line, a BEGIN in every line, digits and
+#: blanks, and BEGIN lines and blank lines after a key.
 _KEY_SHAPES = {
     "data": BEGIN + "\n" + f"{KEY_DATA[0]}\n" * 33000, "words": BEGIN + "\n" + "ab " * 350000,
     "no dashes": "-----BEGIN PRIVATE KEY\nab cd\n" * 30000,
     "many keys": f"{BEGIN}\n{KEY_DATA[2]}\n{AFTER}\n" * 20000,
     "escapes": BEGIN + "\n" + "\\n" * 500000 + "x y", "blank": BEGIN + "\n \n" * 300000 + "a b",
     "records": _logged([BEGIN, *KEY_DATA * 10000, AFTER]),
+    "dressed blanks": f"> {BEGIN}\n" + ">\n" * 300000 + "> x y",
+    "headers": BEGIN + "\n" + "A-b: c\n" * 150000 + "x y",
+    "prose before data": BEGIN + "\n" + "y z\n" * 250000 + KEY_DATA[0],
+    "another task between": BEGIN + "\n" + f"{KEY_DATA[0]}\n{OTHER_TASK}\n" * 18000,
+    "a BEGIN in every line": f"x: {BEGIN}\n" * 30000, "digits": BEGIN + "\n" + "1 " * 500000,
+    "BEGIN lines after a key": f"{BEGIN}\n{KEY_DATA[0]}\n" + f"{BEGIN}\n\n" * 30000 + "x y",
 }
+#: The patterns a cut-off key reads its lines with.
+_KEY_PATTERNS = ("_LONG_RUN", "_LAST_RUN", "_SIGNS", "_DIGITS", "_BLANKS", "_HEADER_NAME",
+                 "_KEY_BEGIN")
 
 
 @pytest.mark.parametrize("shape", _KEY_SHAPES.values(), ids=_KEY_SHAPES.keys())
-def test_a_cut_off_key_hands_each_of_its_lines_to_each_pattern_once(shape, monkeypatch):
-    # The letters every line pattern is handed, summed: a line read again from each line before
-    # it, or from each BEGIN line, would pass the three readings of the text this allows. The
-    # last run of a line is tried from the first letter of a run only.
+def test_each_pattern_of_a_cut_off_key_is_handed_at_most_two_readings_of_the_text(shape,
+                                                                                  monkeypatch):
+    # The letters each pattern is handed: a line read again from each line before it, or from
+    # each BEGIN line, would pass the two readings of the text this allows. A BEGIN is looked
+    # for in the text and in each line of a key, and the digits of a data line are read in the
+    # line and in its dress. The last run of a line is tried from the first letter of a run only.
     assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 0)
     assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 1) is None
-    handed: list[int] = []
-    for name in ("_LONG_RUN", "_LAST_RUN", "_SIGNS"):
-        monkeypatch.setattr(redaction, name, _Handed(getattr(redaction, name), handed))
+    handed: dict[str, list[int]] = {name: [] for name in _KEY_PATTERNS}
+    for name in _KEY_PATTERNS:
+        noting = _ReadTo if name == "_KEY_BEGIN" else _Handed
+        monkeypatch.setattr(redaction, name, noting(getattr(redaction, name), handed[name]))
     list(redaction._private_keys(shape))
-    assert sum(handed) <= 3 * len(shape)
+    readings = {name: sum(counts) / len(shape) for name, counts in handed.items()}
+    assert max(readings.values()) <= 2, readings
 
 
 @pytest.mark.parametrize("text, out", [
