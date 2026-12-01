@@ -39,7 +39,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import requests
 
-from src.core import tool_process
+from src.core import flash_core, releases, tool_process
 
 Line = Callable[[str], None]
 
@@ -366,10 +366,13 @@ _RELEASE_API_TMPL = "https://api.github.com/repos/{repo}/releases/latest"
 
 
 def _github_latest(repo: str) -> Tuple[str, List[Dict]]:
-    url = _RELEASE_API_TMPL.format(repo=repo)
-    data = json.loads(_http_get(url).decode("utf-8"))
-    tag = data.get("tag_name", "latest")
-    return tag, data.get("assets", [])
+    """The latest release of *repo*, as (tag, assets), asked for as a flash asks for a
+    firmware's (``flash_core._github_latest``). Why GitHub gave none is said in the app's words
+    for it, as the reason of a ``RuntimeError``."""
+    try:
+        return flash_core._github_latest(_RELEASE_API_TMPL.format(repo=repo))
+    except releases.NotAsked as exc:
+        raise RuntimeError(exc.reason("RayHunter")) from exc
 
 
 def _pick_platform_asset(assets: List[Dict]) -> Optional[Dict]:
