@@ -2758,7 +2758,13 @@ def create_app(
         """
         return jsonify(_gps_tracker.snapshot())
 
-    from src.core.device_manager import Origin, PortGated, PortState, SendRefused
+    from src.core.device_manager import (
+        FLIPPER_NOT_LISTENING,
+        Origin,
+        PortGated,
+        PortState,
+        SendRefused,
+    )
 
     @app.route("/api/connect", methods=["POST"])
     @requires_auth
@@ -3038,7 +3044,9 @@ def create_app(
         return 409, {"error": str(refusal), "gated": True, "gate": gate}
 
     def _send(port: str, command: str, confirmed: bool) -> tuple[int, dict]:
-        """Gate and send one command. Returns the HTTP status and body for the caller to relay."""
+        """Gate and send one command. Returns the HTTP status and body for the caller to relay.
+        A sent command's body has a ``note`` when the board cannot have heard it: a Flipper
+        whose command line is not open on this connection."""
         if device_manager.gate(port) is not None:
             return _gated(port)
         danger = safety.command_danger(command, _firmware_of(port))
@@ -3047,7 +3055,7 @@ def create_app(
                 danger, command, "This command is dangerous. Confirm it to send it.", port)
         try:
             # Every path through here starts at a person's own request.
-            device_manager.send_text(port, command, origin=Origin.PERSON)
+            heard = device_manager.send_text(port, command, origin=Origin.PERSON)
         except PortGated:
             return _gated(port)
         except (SendRefused, ValueError) as refusal:
@@ -3064,7 +3072,8 @@ def create_app(
                 socketio.emit("macro_recording", macro_recorder.recording_status())
         except Exception:
             log.exception("recording a command sent to %s failed", port)
-        return 200, {"status": "sent", "port": port, "command": command}
+        sent = {"status": "sent", "port": port, "command": command}
+        return 200, sent if heard else {**sent, "note": FLIPPER_NOT_LISTENING.format(port=port)}
 
     @app.route("/api/command", methods=["POST"])
     @requires_auth
@@ -3222,7 +3231,10 @@ def create_app(
             if status == 200:
                 _audit_command("serial_broadcast", command, user=session.get("user"),
                                port=port, offensive=offensive)
-                results.append({"port": port, "status": "sent"})
+                said = {"port": port, "status": "sent"}
+                if "note" in body:
+                    said["note"] = body["note"]
+                results.append(said)
                 sent += 1
             else:
                 results.append({"port": port, "error": body["error"]})
@@ -4021,6 +4033,8 @@ def create_app(
         if status == 200:
             _audit_command("serial_command_ws", command, user=session.get("user"), port=port)
             emit("serial_output", {"port": port, "line": f"> {command}"})
+            if "note" in body:
+                emit("serial_output", {"port": port, "line": f"[{body['note']}]"})
         elif body.get("needs_confirm"):
             emit("confirm_required", {"port": port, "command": command,
                                       "danger": body["danger"], "label": body["label"]})
