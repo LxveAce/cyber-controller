@@ -119,6 +119,8 @@ def _action(action: OfferedAction) -> dict:
         "uses_index": action.uses_index,
         "doubt": action.doubt,
         "names": [{"row": number, "name": name} for number, name in action.names],
+        # Ask which network the board associates with this number before acting.
+        "check": action.check,
     }
 
 
