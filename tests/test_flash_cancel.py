@@ -22,7 +22,14 @@ import conftest
 import psutil
 import pytest
 
-from src.core import backup, firmware_files, flash_core, flash_engine, tool_process
+from src.core import (
+    backup,
+    firmware_files,
+    flash_backends,
+    flash_core,
+    flash_engine,
+    tool_process,
+)
 from src.core.flash_engine import (
     BackupOutcome,
     EraseOutcome,
@@ -1463,3 +1470,43 @@ def test_work_that_cannot_be_stopped_says_so_and_goes_on_to_its_end(monkeypatch,
 
     assert seen == ["cannot stop", "cannot stop", False]
     assert outcome.ok and outcome.stopped == ""
+
+
+# -- a flash with no port -------------------------------------------------------------------------
+
+def test_a_flash_with_no_port_that_was_cancelled_leaves_nothing_held(monkeypatch, tmp_path):
+    """A flash with no port is held under the name of its tool while it runs, and the tool is
+    handed no port. What the app ended of that tool and did not see gone held the name on, so
+    the next flash through the tool was refused as if one still ran, and a port was said to be
+    held that no flash had."""
+    engine = FlashEngine()
+    (tmp_path / "fw.dfu").write_bytes(dfuse_file())
+    monkeypatch.setattr(flash_engine.shutil, "which", lambda program: f"C:/tools/{program}.exe")
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0)
+    monkeypatch.setattr(tool_process._Tree, "gone", lambda tree: False)
+    script = "\n".join([A_TOOL_OF_THESE_TESTS, "import time", "print('Download', flush=True)",
+                        "time.sleep(600)"])
+    run = tool_process.run
+    monkeypatch.setattr(tool_process, "run", lambda argv, on_line, **how: run(
+        [sys.executable, "-c", script], on_line, **how))
+    held = flash_backends.held_as("dfu")
+    answered, said = [], []
+
+    def progress(percent, message):
+        said.append(message)
+        if message == "Download" and not answered:
+            answered.append(engine.cancel(held, WORK, meant=True))
+
+    profile = FirmwareProfile(backend="dfu", local_path=str(tmp_path / "fw.dfu"))
+    try:
+        outcome = within(lambda: engine.flash_outcome("", profile, progress, work_id=WORK))
+    finally:
+        for process in tools_of_these_tests():
+            process.kill()
+
+    assert answered == ["asked"]
+    assert (outcome.stopped, outcome.wrote) == ("cancelled", None)
+    assert any(line.endswith(tool_process.NOT_SEEN_END) for line in said)
+    assert not any(tool_process.NOT_SEEN_GONE in line for line in said)
+    assert not engine.is_port_busy(held)
+    assert (engine.active_ports(), engine.held_ports()) == ([], [])

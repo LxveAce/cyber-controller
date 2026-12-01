@@ -1368,7 +1368,10 @@ class FlashEngine:
                         noted = _OfItsRelease()
                         token = _OF_ITS_RELEASE.set(noted)
                         try:
-                            outcome = noted.onto(_as_outcome(handler(port, profile, progress)))
+                            # A flash with no port hands its tool none: what the app ended of that
+                            # tool and did not see gone holds nothing (``off_the_port``).
+                            with nullcontext() if port else tool_process.off_the_port():
+                                outcome = noted.onto(_as_outcome(handler(port, profile, progress)))
                         finally:
                             _OF_ITS_RELEASE.reset(token)
                 except Exception as exc:  # never let a backend exception leak unlabelled
