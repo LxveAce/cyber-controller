@@ -76,9 +76,12 @@ class BruceProtocol(BaseProtocol):
     def note_command(self, command: str) -> None:
         """The host is about to write *command* to the board.
 
-        The board echoes each line it takes as ``COMMAND: <line>``. A line the app wrote is
-        told from one that a name or a peer put on the port by this note, which is made before
-        the write: the echo can be read before the write returns."""
+        The board echoes each line it takes as ``COMMAND: <line>``. The note is made before the
+        write, because the echo can be read before the write returns. An echo of a noted line
+        carries ``noted``. That means a line of this text was written and an echo of this text
+        was read. It does not say that this echo is the board's own: a name or a peer can put
+        the same whole line on the port first, it takes the note, and the board's own echo then
+        comes unmarked."""
         command = command.strip()
         if command:
             with self._noted_lock:

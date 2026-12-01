@@ -55,7 +55,9 @@ def test_the_echo_of_a_line_nobody_noted_is_not_told():
     assert "noted" not in parser.parse_line("# COMMAND: help").data
 
 
-def test_a_note_is_for_one_echo():
+def test_the_first_of_two_echoes_of_a_line_takes_the_note_and_may_not_be_the_boards():
+    """A note is used in order: the first echo of the text takes it, whoever printed that echo,
+    and the second comes unmarked."""
     parser = BruceProtocol()
     parser.note_command("help")
     assert parser.parse_line("COMMAND: help").data["noted"] is True
