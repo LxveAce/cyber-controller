@@ -16,9 +16,12 @@ from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 
 NOT_SENT = ("COM9 is an LxveNode, which has nothing of its own to stop. STOP ALL was NOT sent "
             "to the board behind it.")
+# Typing a stop gives the app no evidence that the board behind the node stopped.
+NOT_TAKEN = (" The app does not take its word that it stopped, so what the app shows of it "
+             "stays: check the board itself.")
 # LxveOS's STOP ALL row (src/protocols/lxveos.py), typed one after another.
 TYPE_IT = (" To stop that board, type evilportal stop, then badble stop, then disarm in COM9's "
-           "terminal.")
+           "terminal." + NOT_TAKEN)
 
 
 @pytest.fixture
@@ -48,7 +51,7 @@ def test_a_stop_of_presses_behind_a_node_is_named_by_its_keys(bench):
     # A Flipper's STOP ALL is three presses of Ctrl+C (src/protocols/flipper.py).
     _node, plan = stop_all(bench, "flipper")
     assert plan.skipped == [("COM9", "lxvenode", NOT_SENT + " To stop that board, type "
-                             "Ctrl+C Ctrl+C Ctrl+C in COM9's terminal.")]
+                             "Ctrl+C Ctrl+C Ctrl+C in COM9's terminal." + NOT_TAKEN)]
 
 
 def test_a_firmware_named_behind_a_node_with_no_stop_of_its_own_gets_no_line(bench):

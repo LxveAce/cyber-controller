@@ -25,7 +25,7 @@ def test_a_relay_of_lxveos_is_told_lxveos_s_stop_line(another_table):  # noqa: F
 
 def test_a_relay_of_lxveos_counts_only_what_lxveos_prints_from_the_air(another_table):  # noqa: F811
     node = relay("lxveos", KEYBOARD)
-    assert arm_gate.not_known(node) is None
+    assert arm_gate.not_known(node)["why"] == "relayed"
     assert "Type badble stop in its terminal" in arm_gate.view(node, 1.0)["words"]
 
 
