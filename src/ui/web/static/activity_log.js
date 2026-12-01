@@ -152,7 +152,6 @@
     serial_broadcast: d => sent(d, ", as one of several boards"),
     gate_unlock: d => "Answered the Dead Man's Switch" + on(d) + "." +
       (d.unlocked === true ? " The board unlocked." : d.unlocked === false ? " The board did not unlock." : ""),
-    gate_not_at_gate: d => "Said that the board" + on(d) + " is not at its Dead Man's Switch gate.",
     targets_clear: d => "The target list was cleared" +
       (count(d.count) === null ? "" : " (" + many(d.count, "target") + ")") + ".",
 

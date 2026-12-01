@@ -249,8 +249,7 @@ def held_in_doubt(port: str, names: str) -> str:
             "sends counts as a wrong password and the gate erases the board after 2 by default, "
             f"or as few as 1 wrong ones. So the stop was NOT sent to {port}, and it may still be "
             f"transmitting. The app takes the gate away by itself when {port} prints a line that "
-            "is not one of the gate's own. You can unplug it. Or, if you know it is not at its "
-            f"gate, say so for {port} and press STOP ALL again.")
+            "is not one of the gate's own. You can unplug it.")
 
 
 HELD = held_in_doubt("COM7", PORTAL)
@@ -491,6 +490,21 @@ def test_the_body_of_a_gate_says_whether_the_app_is_sure_of_it_and_why_not(ws): 
     assert [(g["port"], g["sure"], g["why"]) for g in gates] == [
         ("COM7", False, REFUSED_IN_DOUBT), ("COM8", True, "")]
     assert (refused["gate"]["sure"], refused["gate"]["why"]) == (False, REFUSED_IN_DOUBT)
+
+
+def test_no_request_says_a_board_is_not_at_its_gate_and_its_body_offers_nothing(
+        ws):  # noqa: F811
+    board = portal_then_prompt(ws, silent=True)
+    ws.start()
+
+    gate = ws.client.get("/api/safety-state").get_json()["gates"][0]
+    answer = ws.post("/api/device/not-at-gate", {"port": "COM7", "token": "x"})
+
+    assert gate == {"port": "COM7", "prompt": PROMPT, "notice": "", "attempts_left": None,
+                    "erase_asked": False, "sure": False, "why": REFUSED_IN_DOUBT}
+    assert answer.status_code == 404
+    assert ws.dm.gate("COM7") is not None and board.wire == []
+    assert stop_all(ws)["results"][0]["status"] == "held"
 
 
 def test_a_broadcast_refused_at_a_gate_carries_each_gate_s_body(ws):  # noqa: F811

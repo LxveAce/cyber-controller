@@ -116,8 +116,7 @@ TAKEN_AWAY = ("The app takes the gate away by itself when {port} prints a line t
 #: What the account of a board says when its stop was held back at a gate in doubt.
 STOP_HELD = (
     IN_DOUBT + " So the stop was NOT sent to {port}, and it may still be transmitting. "
-    + TAKEN_AWAY + " You can unplug it. Or, if you know it is not at its gate, say so for {port} "
-    "and press STOP ALL again.")
+    + TAKEN_AWAY + " You can unplug it.")
 
 
 def stop_held(port: str, doubt: tuple[str, ...]) -> str:
@@ -1096,8 +1095,6 @@ class DeviceManager:
                 raise SendRefused(
                     f"{port} is not the connection this was started on. Nothing was sent.")
             self._admit(port, self._state(conn, wire), origin, wire, on_connect, stop)
-            if wire is not None:
-                wire.watch.note_write()
             written = put()
             if origin is Origin.PERSON and wire is not None:
                 wire.person_at = wire.watch.gatings

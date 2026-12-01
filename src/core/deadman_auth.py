@@ -71,13 +71,6 @@ _REFUSALS = [pattern for pattern in AUTH_FAIL_PATTERNS if not pattern.groups]
 # the gate's own only when it begins so (_GATE_OWN), since a scan row can hold any name.
 _GATE_CHATTER = re.compile(r"suicide-gate\s*:|^\s*SM>", re.IGNORECASE)
 
-# With the erase question (:327-328), the lines the gate prints in answer to a line it was
-# sent, and at no other time: a refusal with the attempts left (GateInput_serial.cpp:369-370,
-# from BootGate.cpp:307), the lock of a board on a low supply (:374-376, from BootGate.cpp:289),
-# and the answers to the SM_ commands (:153-170, :174-237, :257-278). A halted gate prints the
-# lock too, as it boots (BootGate.cpp:453).
-_ANSWERS = re.compile(r"\s*(?:suicide-gate\s*:\s*(?:wrong|locked)|SM>)", re.IGNORECASE)
-
 # A line of an LxveNode base's own (lxvenode_main.c:105, :188). The base prints it whatever the
 # board behind it does, so it says nothing of a gate there.
 _NODE_FRAME = re.compile(r"\s*LX(?:VE)?NODE/", re.IGNORECASE)
@@ -89,13 +82,6 @@ LIFTED_UNTYPED = (
     "{port} printed ordinary output after the Dead Man's Switch prompt, with nothing typed. A "
     "gate prints nothing until it is typed into, so {port} is not waiting at it. A device nearby "
     "may have sent that prompt as a name.")
-#: What it keeps when the app had written to the board since a person said it was not at its
-#: gate.
-LIFTED_AFTER_LINES = (
-    "{port} printed ordinary output after the Dead Man's Switch prompt, and the app had sent it "
-    "lines after you said it was not at its gate. So it is not waiting at its gate now. If it was "
-    "at its gate when they were sent, each counted as a wrong password, and the gate may have "
-    "erased the board and started it again.")
 
 # The kinds of line only a board at its gate prints.
 _GATE_SPEAKS = (PROMPT, REFUSED, ERASE_ASKED)
@@ -105,52 +91,13 @@ _GATE_SPEAKS = (PROMPT, REFUSED, ERASE_ASKED)
 #: 863bf3a, SPEC.md:143, :175-177).
 MOST_WRONG = "2 by default, or as few as 1"
 
-#: What a person is told before they say that a board whose gate is in doubt is not at it.
-NOT_AT_GATE = (
-    "{port} printed the Dead Man's Switch prompt while it was running {names}, which prints what "
-    "other devices send. A device nearby may have sent that prompt as a name. If you say {port} "
-    "is not at its gate, the app sends it what you and it send any board. If it is at its gate "
-    "after all, every such line counts as a wrong password, and the gate erases the board after "
-    "{most} wrong ones.")
-#: Why the app does not take a person's word that a board is not at a gate it is sure of.
-SURE_OF_IT = (
-    "{port} printed the Dead Man's Switch prompt while nothing it runs was known to print what "
-    "other devices send, so the app takes it to be at its gate. Unlock it to use it.")
-#: What the app knows of a gate that answered a line it wrote after a person said the board was
-#: not at its gate (see :func:`gate_real`).
-GATE_REAL = (
-    "{port} answered a line the app sent after you said it was not at its gate, as only its gate "
-    "does. So it is at its gate, and the app sends it nothing more.")
-#: Why it does not take it while the gate asks to confirm an erase.
-ERASE_STANDS = (
-    "{port} is asking for its password to confirm an erase, and a line sent to it there could "
-    "erase the board. The app does not take it as not at its gate. Restart the board to get its "
-    "unlock prompt back.")
-#: Why there is nothing to take.
-NOT_SHOWN = "{port} is not waiting at a Dead Man's Switch prompt."
-
 
 class GateNotShowing(Exception):
     """An unlock found the gate already lifted. Nothing was written."""
 
 
-class NotWaived(Exception):
-    """A person's word that a board is not at its gate was not taken. The message says why, or
-    is what they are told before they say it, for a word that did not answer the gate as it
-    stands. Nothing changed."""
-
-
 class EraseAsked(Exception):
     """An unlock found the gate asking to confirm an erase. Nothing was written."""
-
-
-def gate_real(port: str, left: Optional[int]) -> str:
-    """What the app knows of the gate of *port* once it proved real, with the attempts *left*
-    that the gate said, if it said them."""
-    if left is None:
-        return GATE_REAL.format(port=port)
-    erase = "wrong password erases" if left == 1 else "wrong passwords erase"
-    return f"{GATE_REAL.format(port=port)} It said that {left} more {erase} the board."
 
 
 def unlock_line(password: str, said: str) -> str:
@@ -232,11 +179,7 @@ class GateWatch:
     Each time the gate shows, the watch asks *air*, the air rule for its port, what the board is
     known to run that prints what other devices send, and keeps the answer as :attr:`doubt`. A
     gate read while it names something may be such a name, and is not :attr:`sure`. No *air*
-    means nothing is known. A person can say that a board whose gate is in doubt is not at it
-    (:meth:`offer`, :meth:`waive`), which lifts that gating. Then any line of the gate's own
-    shuts the port again. One that only the gate prints, and only in answer to a line, read
-    after the app wrote there (:meth:`note_write`), proves the gate :attr:`real`: the app is
-    sure of it. Any other is a new gate, in doubt or sure as the air rule says.
+    means nothing is known.
 
     A gate that asks to confirm an erase takes no unlock: the password would erase the board.
     The firmware drops the question after two minutes, or on an empty line, and prints nothing
@@ -249,8 +192,6 @@ class GateWatch:
         self.port = port
         self._air = air
         self._air_failed = False
-        # This connection's own: a token made with it answers no gate of another connection.
-        self._key = os.urandom(16)
         self._changed = threading.Condition()
         self._one_unlock = threading.Lock()
         # The lock every write to this board's port is made under. The watch passes through it
@@ -272,13 +213,6 @@ class GateWatch:
         #: Whether the last lift came with no unlock waiting for its answer. If the board was at
         #: its gate after all, every line written there counts toward a wipe.
         self.lifted_untyped = False
-        #: Whether the gate answered a line the app wrote after a person said the board was not
-        #: at its gate. It is at its gate then, and the app is sure of it for this gating.
-        self.real = False
-        # A person said the board is not at its gate, and no line of the gate's came since.
-        self._waived = False
-        # The app wrote to the port since a person said so. Kept until the next lift.
-        self._wrote = False
         self._unlock_sent = False
         self._echo: Optional[_Echo] = None
         self._answer: Optional[str] = None
@@ -291,7 +225,7 @@ class GateWatch:
         has finished. It cannot do more than that: a line still unread in the serial driver is
         not known here, so a write can still cross a prompt that is on its way in."""
         kind = gate_line(line)
-        shuts = self._shuts(kind, line)
+        shuts = kind in _GATE_SPEAKS
         # Asked before the watch's lock is taken: what the air rule holds now, never a wait.
         doubt = self._air_names() if shuts else ()
         with self._changed:
@@ -314,11 +248,6 @@ class GateWatch:
                               "sure of", self.port)
             return ()
 
-    def _shuts(self, kind: Optional[str], line: str) -> bool:
-        """Whether *line*, of *kind*, shuts the port: a line only a gate prints, or, after a
-        person said the board is not at its gate, any line of the gate's own."""
-        return kind in _GATE_SPEAKS or (self._waived and _GATE_OWN.match(line) is not None)
-
     @property
     def sure(self) -> bool:
         """Whether the gate showed while nothing was known to print what other devices send."""
@@ -327,22 +256,15 @@ class GateWatch:
     def _take(self, kind: Optional[str], line: str, doubt: tuple[str, ...]) -> None:
         """Move the gate for one classified line. *doubt* is what the air rule named for a line
         of the gate. Call with the condition held."""
-        if self._shuts(kind, line):
-            proven = self._waived and self._wrote and (
-                kind == ERASE_ASKED or _ANSWERS.match(line) is not None)
+        if kind in _GATE_SPEAKS:
             if not self.gated:
                 self.gatings += 1
-            self.real = self.real or proven
-            self.gated, self._said = True, line.strip()
-            self.doubt, self._waived = () if self.real else doubt, False
+            self.gated, self._said, self.doubt = True, line.strip(), doubt
             # A prompt is a new boot, and a refusal is the answer to the question. Either way
             # the question is over and is no longer what the board says.
             if self.erase_asked and kind != ERASE_ASKED:
                 self.notice = ""
             self.erase_asked = kind == ERASE_ASKED
-            if kind is None:
-                self.notice = line.strip()
-            self._changed.notify_all()
         if kind == PROMPT:
             self.prompt = line.strip()
             if not self._unlock_sent:
@@ -365,8 +287,7 @@ class GateWatch:
             self._lift("", untyped=not self._unlock_sent)
             answer = UNLOCKED
         elif self.gated and not self._unlock_sent and _printed_on(line):
-            said = LIFTED_AFTER_LINES if self._wrote else LIFTED_UNTYPED
-            self._lift(said.format(port=self.port), untyped=True)
+            self._lift(LIFTED_UNTYPED.format(port=self.port), untyped=True)
             return
         else:
             return
@@ -379,52 +300,7 @@ class GateWatch:
         self.gated, self.prompt, self.notice, self.attempts_left = False, "", notice, None
         self.lifted_untyped = untyped
         self.erase_asked, self._said, self.doubt = False, "", ()
-        self.real, self._wrote = False, False
         self.lifted_at = time.monotonic()
-
-    def offer(self) -> Optional[tuple[str, str]]:
-        """What a person is told before they say that the board is not at its gate, and the
-        token of those words for this port, this connection and this gating. ``None`` for no
-        gate, a sure one, or one asking to confirm an erase: none of those is offered."""
-        with self._changed:
-            return self._offered()
-
-    def _offered(self) -> Optional[tuple[str, str]]:
-        # A watch with no gate up has no doubt: every lift drops it.
-        if self.sure or self.erase_asked:
-            return None
-        words = NOT_AT_GATE.format(port=self.port, names=" and ".join(self.doubt),
-                                   most=MOST_WRONG)
-        # The words name the port, and the key is this connection's.
-        made = hmac.new(self._key, f"{self.gatings}\n{words}".encode("utf-8"), hashlib.sha256)
-        return words, made.hexdigest()
-
-    def waive(self, token: str) -> None:
-        """Lift the gate because a person said the board is not at it, with *token*, the one
-        :meth:`offer` gives for the gate as it stands. It holds for this gating only.
-
-        Raises:
-            NotWaived: No gate, a sure one, the erase question, or another token. Nothing
-                changed."""
-        with self._changed:
-            offered = self._offered()
-            if offered is None:
-                raise NotWaived(
-                    NOT_SHOWN.format(port=self.port) if not self.gated else
-                    ERASE_STANDS.format(port=self.port) if self.erase_asked else
-                    gate_real(self.port, self.attempts_left) if self.real else
-                    SURE_OF_IT.format(port=self.port))
-            words, made = offered
-            if not hmac.compare_digest(token.encode("utf-8", "surrogatepass"), made.encode()):
-                raise NotWaived(words)
-            self._lift("", untyped=False)
-            self._waived = True
-
-    def note_write(self) -> None:
-        """The app is about to write to the port. After a person said the board is not at its
-        gate, the gate's answer to such a line proves it real."""
-        with self._changed:
-            self._wrote = self._wrote or self._waived
 
     def forget(self) -> None:
         """Forget an unlock the board never answered. For a closed connection."""

@@ -2769,7 +2769,6 @@ def create_app(
         """
         return jsonify(_gps_tracker.snapshot())
 
-    from src.core.deadman_auth import gate_real
     from src.core.device_manager import (
         FLIPPER_LINE_LOW,
         Origin,
@@ -3048,22 +3047,15 @@ def create_app(
         ``erase_asked`` is true while it asks for its password to confirm an erase. The app
         sends it nothing then, the unlock included. ``sure`` is false when the gate showed
         while the board ran something that prints what other devices send, and ``why`` then
-        says so in words, or that it asks to confirm an erase. ``real`` is true for a gate that
-        answered a line the app wrote after a person said the board was not at its gate, and
-        ``why`` says that, with the attempts it said are left. Else ``why`` is empty.
-        ``not_at_gate`` is what a person is told before they say the board is not at it, with
-        the token that act takes, or ``None`` where the act is not offered."""
+        says so in words, or that it asks to confirm an erase. Else ``why`` is empty."""
         gate = device_manager.gate(port)
         if gate is None:
             return None
-        offered = gate.offer()
         return {"port": port, "prompt": gate.prompt, "notice": gate.notice,
                 "attempts_left": gate.attempts_left, "erase_asked": gate.erase_asked,
-                "sure": gate.sure, "real": gate.real,
-                "why": (str(PortGated(port, erase_asked=gate.erase_asked,
-                                      doubt=gate.doubt)) if gate.doubt else
-                        gate_real(port, gate.attempts_left) if gate.real else ""),
-                "not_at_gate": offered and {"words": offered[0], "token": offered[1]}}
+                "sure": gate.sure,
+                "why": str(PortGated(port, erase_asked=gate.erase_asked, doubt=gate.doubt))
+                if gate.doubt else ""}
 
     def _gated(port: str) -> tuple[int, dict]:
         watch = device_manager.gate(port)
@@ -3181,35 +3173,6 @@ def create_app(
         _audit("gate_unlock", user=session.get("user"), port=port, unlocked=unlocked)
         return jsonify({"status": answer or "no-answer", "unlocked": unlocked,
                         "gate": _gate_body(port)})
-
-    @app.route("/api/device/not-at-gate", methods=["POST"])
-    @requires_auth
-    @requires_csrf
-    def api_not_at_gate():
-        """A person says that the board on a port, whose Dead Man's Switch prompt is in doubt,
-        is not at its gate. That lifts the gate for this gating, and writes go to the board as
-        to any board. It is taken only with the ``token`` the gate's body gave for the gate as
-        it stands (``not_at_gate``). Any other request gets the words again, in the 409's
-        ``error`` and its ``gate``, and changes nothing. A sure gate and one that asks to
-        confirm an erase refuse it and say why."""
-        if not cmd_limiter.allow(_client_ip()):
-            return jsonify({"error": "rate limited"}), 429
-        data = _json_body()
-        port = data.get("port")
-        if not isinstance(port, str) or not port or not _known_port(port):
-            return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
-        from src.core.deadman_auth import NOT_SHOWN, NotWaived
-
-        watch = device_manager.gate(port)
-        if watch is None:
-            return jsonify({"error": NOT_SHOWN.format(port=port), "gate": None}), 409
-        token = data.get("token")
-        try:
-            watch.waive(token if isinstance(token, str) else "")
-        except NotWaived as refused:
-            return jsonify({"error": str(refused), "gate": _gate_body(port)}), 409
-        _audit("gate_not_at_gate", user=session.get("user"), port=port)
-        return jsonify({"status": "not-at-gate", "port": port})
 
     @app.route("/api/safety-state")
     @requires_auth
