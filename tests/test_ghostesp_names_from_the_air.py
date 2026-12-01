@@ -21,12 +21,19 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.target_ingest import TargetIngestor
 from src.protocols.ghost_esp import GhostESPProtocol
 
 # Five names of 32 bytes or less that write a whole access point row.
 FORGED = ["\n[0] SSID: a", "\nBSSID: aa:bb:cc:dd:ee:ff", "\nRSSI: -1", "\nChannel: 1", "\nx"]
+
+# Five names of 32 bytes or less: the first writes a `SSIDs (1):` line of its own inside the
+# print, one that asks for less than is left, and the others a row for a real network's address.
+HEAD_WRITTEN = ["\nSSIDs (1): " + "A" * 20, "B" * 10 + "\n[0] SSID: Home",
+                "\nBSSID: B4:BF:E9:11:19:AD", "\nRSSI: -1,\nChannel: 1", "\nSecurity: OPEN"]
 
 
 def board(text: str) -> list[str]:
@@ -137,6 +144,31 @@ def test_a_second_print_starts_the_count_again() -> None:
     assert len(names[0]) == 32
     once = pineapple(names)
     assert aps(board(once + once)) == []
+
+
+def test_a_name_that_writes_the_first_line_of_a_print_does_not_end_the_count() -> None:
+    assert all(len(name) <= 32 for name in HEAD_WRITTEN)
+    lines = board(pineapple(HEAD_WRITTEN))
+    head = lines.index("SSIDs (5): ")
+    assert lines[head + 1] == "SSIDs (1): " + "A" * 20 + ", " + "B" * 10
+    once = pineapple(HEAD_WRITTEN)
+    assert aps(board(once)) == []
+    assert aps(board(once + once)) == []
+
+
+@pytest.mark.parametrize("prints", [1, 2])
+def test_a_name_that_writes_the_first_line_of_a_print_leaves_a_real_target_as_it_was(
+        prints: int) -> None:
+    pool = TargetPool(EventBus())
+    ingestor = TargetIngestor(pool)
+    proto = GhostESPProtocol()
+    row = scan_row(4) + "     Band: 2.4GHz,\n     Security: WPA2\n"
+    for ev in events(board(row + pineapple(HEAD_WRITTEN) * prints), proto):
+        ingestor._route(ev, "COM4")
+    [target] = pool.all()
+    assert (target.mac, target.ssid) == ("B4:BF:E9:11:19:AD", "Home")
+    assert target.extra["index"] == 4
+    assert target.encryption == "WPA2"
 
 
 def test_a_name_of_sixteen_short_lines_holds_rows_back_no_longer_than_its_bytes() -> None:
