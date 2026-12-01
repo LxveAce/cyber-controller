@@ -213,10 +213,9 @@ class Hearing:
         was not seen to start since; and ``air``, what runs that prints what other devices send
         and that the app had sent no stop for before the question, or that started after it.
         :func:`doubt_of` reads them. The answer to a stop that ends by being written is never
-        doubted: what it ends does not hang on it."""
+        doubted: what it ends does not hang on it. A record with no table notes no question,
+        so no line answers one."""
         table = self.table
-        if table is None:
-            return None
         with self._lock:
             self._asked = [asked for asked in self._asked if now - asked.at <= table.wait_s]
             at = next((at for at in range(len(self._asked) - 1, -1, -1)
