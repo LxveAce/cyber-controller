@@ -594,11 +594,10 @@ def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     key_lines: list[int] = []
     # A signed query is read first: a secret handed in that stood in it would cut it in two. A
     # port is read before the names: a serial number in its name would cut it in two.
-    rules = (_signed_queries, _by_value(secrets, SECRET_LEAST, folded=False),
-             _by_value(any_case, SECRET_LEAST, folded=True), _private_keys(key_lines),
+    rules = (_signed_queries, _by_value(secrets, any_case, SECRET_LEAST), _private_keys(key_lines),
              *_BEFORE_NAMES, _home(known.homes),
              _ports(known.ports, table),
-             _by_value(names, NAME_LEAST, folded=True), _paths, *_AFTER_NAMES)
+             _by_value({}, names, NAME_LEAST), _paths, *_AFTER_NAMES)
     removed: dict[str, int] = {}
     pieces = [(text, False)]
     for rule in rules:
@@ -657,24 +656,25 @@ def _placing(handed: Iterable[tuple[str, str]]) -> Iterator[tuple[str, str, Plac
         yield kind, value, place, fate
 
 
-def _by_value(values: dict[str, str], least: int, *, folded: bool) -> Rule:
-    """A rule that takes out each of *values*, the longest first. Folded values are matched with
-    case ignored. A name is not taken inside a longer word, and a secret is.
+def _by_value(exact: dict[str, str], folded: dict[str, str], least: int) -> Rule:
+    """A rule that takes out each of *exact* as it is written and each of *folded* with case
+    ignored, the longest first wherever two of them overlap. A name is not taken inside a longer
+    word, and a secret is.
 
     A place in the text is tried only where the values have a start like it, and there once for
     each length those values have, so a text is read once however many values there are."""
     sizes: dict[str, set[int]] = {}
-    for value in values:
-        sizes.setdefault(value[:least], set()).add(len(value))
+    for value in [*exact, *folded]:
+        sizes.setdefault(_fold(value[:least]), set()).add(len(value))
     longest_first = {start: sorted(found, reverse=True) for start, found in sizes.items()}
 
     def rule(text: str) -> Iterator[Found]:
-        seen = _fold(text) if folded else text
+        seen = _fold(text)
         at = 0
         while at <= len(text) - least:
             for size in longest_first.get(seen[at:at + least], ()):
                 end = at + size
-                kind = values.get(seen[at:end])
+                kind = exact.get(text[at:end]) or folded.get(seen[at:end])
                 if kind and not (kind != "secret" and _in_a_word(text, at, end)):
                     yield at, end, f"<{kind}>", kind
                     at = end

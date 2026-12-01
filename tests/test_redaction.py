@@ -890,6 +890,17 @@ def test_secrets_of_hex_digits_count_among_the_most_values():
     assert done.not_looked_for == {"network-name": 1}
 
 
+@pytest.mark.parametrize("text, secrets", [
+    (f"x {HANDED_PMKID} y", ("e6dc", HANDED_PMKID)),
+    (f"x {HANDED_PMKID.upper()} y", ("E6DC", HANDED_PMKID)),
+    (f"x {HANDED_PMKID} y", (HANDED_PMKID.upper(), "4d4f")),
+    (f"x key-{HANDED_PMKID}-end y", (HANDED_PMKID, f"key-{HANDED_PMKID}-end")),
+    (f"x {HANDED_PMKID}{HANDED_PMKID} y", (HANDED_PMKID + HANDED_PMKID, "4fe6dc0a1b2c3d4e5f")),
+])
+def test_where_two_secrets_overlap_the_longer_goes_whole(text, secrets):
+    check(text, Known(secrets=secrets), "x <secret> y", {"secret": 1})
+
+
 def test_a_serial_number_alone_still_goes_as_a_device_name():
     check("board AAAA1111 on /dev/ttyUSB0", Known(device_names=("AAAA1111",)),
           "board <device-name> on <port-1>", {"device-name": 1, "port": 1})
