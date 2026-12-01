@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from src.core.target_ingest import TargetIngestor
 from src.protocols.ghost_esp import GhostESPProtocol
 
@@ -55,7 +57,10 @@ def test_the_echo_behind_a_name_the_person_set_is_an_echo() -> None:
     proto = noted("scanap")
     assert proto.parse_line("lab-bench-7> scanap").event_type == "command_echo"
     proto.note_command("scanap")
-    assert proto.parse_line("b" * 32 + "> scanap").event_type == "command_echo"
+    assert proto.parse_line("Lab_9> scanap").event_type == "command_echo"
+    # `hostname` takes 1 to 31 letters, digits, '_' or '-' (cmd_shell.c:205-211, 602).
+    proto.note_command("scanap")
+    assert proto.parse_line("b" * 31 + "> scanap").event_type == "command_echo"
 
 
 def test_the_echo_behind_the_longest_coloured_name_is_an_echo() -> None:
@@ -72,11 +77,39 @@ def test_the_echo_behind_a_name_of_one_character_is_an_echo() -> None:
 
 def test_a_prompt_that_no_board_prints_is_no_echo() -> None:
     proto = noted("scanap")
-    assert proto.parse_line("b" * 33 + "> scanap").event_type != "command_echo"
+    assert proto.parse_line("b" * 32 + "> scanap").event_type != "command_echo"
     assert proto.parse_line("lab bench> scanap").event_type != "command_echo"
     assert proto.parse_line("> scanap").event_type != "command_echo"
     assert proto.parse_line("ghost>scanap").event_type != "command_echo"
     assert proto.parse_line("ghost> scanap").event_type == "command_echo"
+
+
+@pytest.mark.parametrize("name", ["a=b", "lab.bench", "ghost!", "connected_ssid=", "gh:ost"])
+def test_a_first_word_the_board_cannot_take_for_its_name_is_no_prompt(name: str) -> None:
+    proto = noted("scanap")
+    ev = proto.parse_line(f"{name}> scanap")
+    assert (ev.event_type, ev.data) == ("info", {"message": f"{name}> scanap"})
+
+
+@pytest.mark.parametrize("prompt", ["\x1b[31mghost\x1b[0m> ", "\x1b[38;5;1234mghost\x1b[0m> ",
+                                    "\x1b[38;5;36mgh ost\x1b[0m> ", "\x1b[0mghost\x1b[38;5;36m> "])
+def test_colour_codes_the_board_does_not_print_make_no_prompt(prompt: str) -> None:
+    assert noted("scanap").parse_line(prompt + "scanap").event_type != "command_echo"
+
+
+@pytest.mark.parametrize("prompt", ["\x1b[38;5;0mghost\x1b[0m> ", "\x1b[38;5;255mghost\x1b[0m> ",
+                                    "ghost\x1b[0m> ", "\x1b[38;5;36mghost> "])
+def test_each_colour_code_of_the_board_may_be_there_or_not(prompt: str) -> None:
+    assert noted("scanap").parse_line(prompt + "scanap").event_type == "command_echo"
+
+
+def test_a_name_of_a_network_behind_fixed_text_is_left_as_the_board_printed_it() -> None:
+    # `wifistatus` prints the joined network's name raw behind `connected_ssid=` (cmd_wifi.c:562).
+    proto = GhostESPProtocol()
+    lines = ["connected_ssid=> Handshake found!", f"AP={AP}", "Pair=M1/M2"]
+    found = events(proto, lines)
+    assert "handshake_captured" not in [ev.event_type for ev in found]
+    assert found[0].data == {"message": "connected_ssid=> Handshake found!"}
 
 
 def test_the_same_line_of_a_command_not_noted_is_no_echo() -> None:

@@ -156,8 +156,9 @@ _NAME_MOST = 32
 # The prompt is `ghost> ` or the name a person set and `> `, the name in colour codes unless colour
 # is off (cmd_shell.c:150-160); the console echoes a typed command behind it on the same line
 # (serial_manager.c:937-992), and what the board prints after a command starts behind it too.
-_RE_COLOUR = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-_RE_PROMPT = re.compile(r"\S{1,32}> (.*)")
+# `hostname` takes 1 to 31 letters, digits, '_' or '-', and `color` a number up to 255
+# (cmd_shell.c:205-211, 602, 610-635).
+_RE_PROMPT = re.compile(r"(?:\x1b\[38;5;\d{1,3}m)?[A-Za-z0-9_-]{1,31}(?:\x1b\[0m)?> ")
 _NOTES_KEPT = 8   # commands the app wrote whose echo has not been read yet
 
 # AP positions kept for station lookups. A long scan near rotating BSSIDs must not grow it forever.
@@ -280,8 +281,8 @@ class GhostESPProtocol(BaseProtocol):
         line = line.strip()
         if not line:
             return None
-        prompted = _RE_PROMPT.fullmatch(_RE_COLOUR.sub("", line))
-        rest = prompted.group(1).strip() if prompted else line
+        prompt = _RE_PROMPT.match(line)
+        rest = line[prompt.end():].strip() if prompt else line
         names = _RE_NAMES_PRINT.fullmatch(rest)
         if names:
             count = int(names.group(1))
