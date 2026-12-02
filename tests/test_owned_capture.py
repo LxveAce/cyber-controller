@@ -184,3 +184,21 @@ def test_unseen_tree_is_kept_in_capture_result(monkeypatch):
 
     assert result.code == 0
     assert not result.seen_gone
+
+
+def test_a_cancelled_capture_never_constructs_a_tree(monkeypatch):
+    handle = tool_process.CaptureHandle()
+    handle.cancel()
+    started = []
+    tree = tool_process._Tree
+
+    def record(*args, **kwargs):
+        started.append(args)
+        return tree(*args, **kwargs)
+
+    monkeypatch.setattr(tool_process, "_Tree", record)
+    result = tool_process.capture([sys.executable, "-c", "print('ran')"], whole=8,
+                                  handle=handle)
+
+    assert result.code is tool_process.CANCELLED
+    assert started == []
