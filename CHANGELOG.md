@@ -557,6 +557,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Crack tool version checks, capture conversion, hashcat, its result readback and aircrack now run in an owned process tree. Stop or app close asks the whole tree to end, including children. The app keeps their stdout and stderr apart and does not report a missing handshake, exhausted wordlist or recovered key from a tool it ended or a tree it did not see end.
 - Aircrack exit 1 reports a tested wordlist only when its own progress line proves that run tried keys; a network name cannot supply that proof. If a crack tool's tree was not seen gone, the temporary hash file is left for it to finish reading, named in the result, and cleared by the app's day-later scratch cleanup.
 - An unexpected error during backup, restore, erase or a flash of your own file no longer puts the system's error text, which may contain a private path, in the answer or progress event. The answer says the app cannot tell how far the work got and points to a diagnostic report; the full error stays in the local log.
+- A UF2 bootloader drive is found when its top-level `INFO_UF2.TXT` file uses uppercase, lowercase or mixed-case ASCII letters. The board's Model and Board-ID come from the file that was found.
+- A UF2 drive with two information files whose names differ only by case is refused before the firmware copy. The answer says to keep one information file on that drive.
 
 ## [2.0.1] — 2026-09-04
 
