@@ -401,6 +401,11 @@ class OSWorkService:
             return [f"{job.disk['name']} ({job.disk['size']} bytes)"
                     for job in self._jobs.values() if job.phase in ("writing", "read-back")]
 
+    def close_work(self):
+        with self._lock:
+            return tuple({"target": job.disk["name"], "phase": job.phase}
+                for job in self._jobs.values() if not job.terminal)
+
     def prepare_desktop_close(self) -> list[str]:
         with self._lock:
             writing = self.active_writes()

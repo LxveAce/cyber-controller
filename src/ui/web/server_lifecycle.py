@@ -6,6 +6,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from src.core.lifecycle import ScopeClosedError, dispatch_owned
@@ -19,6 +20,107 @@ STOP_WAIT_SECONDS = 10.0
 FLASH_WAIT_SECONDS = 15 * 60.0
 
 _UNNAMED_WORK = "background work"
+
+
+@dataclass(frozen=True)
+class CloseWork:
+    kind: str
+    target: str
+    phase: str
+    consequence: str
+    stoppable: bool
+
+
+@dataclass(frozen=True)
+class CloseDecision:
+    may_close: bool
+    work: tuple[CloseWork, ...]
+    error: str = ""
+
+
+class DesktopCloseHold:
+    """The desktop runtime's single answer about closing and its admission fence."""
+
+    def __init__(self, active: Callable[[], tuple[CloseWork, ...]],
+                 begin_close: Callable[[], None], before_request: Callable[[], None] = lambda: None):
+        self._active = active
+        self._begin_close = begin_close
+        self._before_request = before_request
+        self._lock = threading.Lock()
+        self._started = False
+        self._error = ""
+
+    def _begin(self) -> None:
+        if self._started or self._error:
+            return
+        self._started = True
+        try:
+            self._begin_close()
+        except Exception as exc:
+            self._error = str(exc)
+
+    def status(self) -> CloseDecision:
+        with self._lock:
+            work = self._active()
+            return CloseDecision(self._started and not work and not self._error, work,
+                                 self._error)
+
+    def request(self) -> CloseDecision:
+        with self._lock:
+            self._before_request()
+            work = self._active()
+            if not work:
+                self._begin()
+                work = self._active()
+            return CloseDecision(self._started and not work and not self._error, work,
+                                 self._error)
+
+    def close_when_safe(self) -> CloseDecision:
+        with self._lock:
+            self._begin()
+            work = self._active()
+            return CloseDecision(self._started and not work and not self._error, work,
+                                 self._error)
+
+
+def tracked_board_work(tracker, engine) -> tuple[CloseWork, ...]:
+    """Join dispatch reservations to the board engine's current write phase."""
+    running = {row["port"]: row for row in engine.close_work()}
+    result = []
+    for label, must_finish in tracker.snapshot():
+        if not must_finish:
+            continue
+        kind, separator, target = label.partition(" on ")
+        if not separator:
+            kind, target = "flash", label
+        row = running.pop(target, None)
+        phase = ("writing" if row["writing"] else "reading") if row else "preparing"
+        if row and row["over"]:
+            phase = "unknown"
+        consequence = ("The erase may still be running on the chip."
+                       if kind == "erase" and phase in ("writing", "unknown") else
+                       "The board may be left without working firmware."
+                       if phase in ("writing", "unknown") else
+                       "This work can stop before writing to the board.")
+        result.append(CloseWork(kind, target, phase, consequence,
+                                phase in ("preparing", "reading")))
+    for row in running.values():
+        result.append(CloseWork(row["kind"] or "board work", row["port"],
+                                "unknown" if row["over"] else
+                                "writing" if row["writing"] else "reading",
+                                "The board may be left without working firmware.",
+                                not row["writing"] and not row["over"]))
+    return tuple(result)
+
+
+def os_close_work(service) -> tuple[CloseWork, ...]:
+    return tuple(CloseWork(
+        "OS image", row["target"], row["phase"],
+        "The drive may be incomplete and need another write."
+        if row["phase"] in ("writing", "read-back") else
+        "This work can stop before writing to the drive.",
+        row["phase"] not in ("writing", "read-back"))
+        for row in service.close_work())
 
 
 class DesktopCleanupError(RuntimeError):
@@ -113,6 +215,10 @@ class WorkTracker:
                     self._condition.notify_all()
 
         return release
+
+    def snapshot(self) -> tuple[tuple[str, bool], ...]:
+        with self._condition:
+            return tuple(self._active)
 
     def dispatch(self, start: Callable[[Callable[[], None]], Any], work: Callable[[], None],
                  label: str = _UNNAMED_WORK, *, must_finish: bool = False) -> Any:
