@@ -6,7 +6,7 @@ class FakeNode {
     this.ownerDocument = doc; this.tagName = tag.toUpperCase();
     this.children = []; this.parentNode = null; this.attributes = {}; this.listeners = {};
     this.own = ""; this.className = ""; this.id = ""; this.hidden = false; this.disabled = false;
-    this.value = ""; this.checked = false; this.open = false;
+    this.value = ""; this.checked = false; this.open = false; this.style = {};
     this.scrollTop = 0; this.scrollLeft = 0; this.scrollHeight = 0; this.clientHeight = 0;
   }
   append(...nodes) { for (const node of nodes) { node.remove(); node.parentNode = this; this.children.push(node); } }
