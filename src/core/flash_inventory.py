@@ -81,9 +81,10 @@ def _selected(backend: str, raw: Mapping[str, Any]) -> tuple[str, str, str, str]
         return found, "configured" if found and found == configured else "discovered", "", bad
     first = raw.get("nrf_dfu_tool") if backend == "nrf_dfu" else ""
     first = first if isinstance(first, str) else ""
-    path = flash_backends.program(backend, first) or ""
-    bad = first if first and not flash_backends.shutil.which(first) else ""
-    source = "profile" if path and first and path == flash_backends.shutil.which(first) else "PATH"
+    path, selected_name = flash_backends.program_choice(backend, first)
+    path = path or ""
+    bad = first if first and selected_name != first else ""
+    source = "profile" if path and first and selected_name == first else "PATH"
     return path, source if path else "", "", bad
 
 
