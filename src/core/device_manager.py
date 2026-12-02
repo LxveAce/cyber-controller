@@ -623,7 +623,7 @@ class DeviceManager:
             return [d for d in self._devices.values() if d.connected]
 
     def set_firmware(self, port: str, firmware: str, *, forced: bool = False,
-                     require_live: bool = False,
+                     require_live: bool = False, require_direct: bool = False,
                      transition: dict[str, str] | None = None) -> bool:
         """The single authoritative way to set a device's firmware. Updates ``Device.firmware`` + the
         ``firmware_forced`` flag and fires :meth:`on_device_changed`. ``forced=True`` marks a manual
@@ -642,6 +642,8 @@ class DeviceManager:
                 dev = self._devices.get(port)
                 conn = self._connections.get(port)
                 if dev is None or (require_live and (conn is None or not conn.is_connected)):
+                    return False
+                if require_direct and getattr(conn, "gateway_port", None):
                     return False
                 wire = self._wire_for(port)
                 if forced and wire is not None and wire.watch.gated:
