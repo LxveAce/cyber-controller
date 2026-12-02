@@ -105,7 +105,7 @@ def test_escaped_work_error_stays_private_in_web_events(monkeypatch, route):
         requires_auth=lambda fn: fn, requires_csrf=lambda fn: fn,
         body=lambda: request.get_json(), audit=lambda *_args, **_kwargs: None,
         load_settings=lambda: {}, limited=lambda: False, known_port=lambda _port: True,
-        release_port=lambda _port: None, dispatch=lambda run, _label: run(),
+        release_port=lambda _port: None, dispatch=lambda run, _label, **_work: run(),
         local_only=True, behind_proxy=False)
     response = app.test_client().post(
         f"/api/{route}", json={"port": PORT, "name": "image.bin", "confirm": True})
