@@ -65,9 +65,12 @@ class Cut(enum.IntEnum):
     SILENT = -1
     #: The work the tool ran for was cancelled: the app ended the tool, or started none.
     CANCELLED = -2
+    #: The app ended the tool after its whole-run limit, even if it kept printing.
+    TIMED_OUT = -3
 
 
-NOT_STARTED, SILENT, CANCELLED = Cut.NOT_STARTED, Cut.SILENT, Cut.CANCELLED
+NOT_STARTED, SILENT, CANCELLED, TIMED_OUT = (
+    Cut.NOT_STARTED, Cut.SILENT, Cut.CANCELLED, Cut.TIMED_OUT)
 
 
 #: The work each thread runs tools for: an event that is set once that work is asked to stop,
@@ -142,6 +145,13 @@ def ended_silent(on_line: Callable[[str], None], name: str, silence: float, *,
     cut a run the way the runner does."""
     on_line(ENDED_MARK + silent_said(name, silence) + ("" if gone else " " + _not_seen_gone()))
     return SILENT
+
+
+def ended_timed_out(on_line: Callable[[str], None], name: str, whole: float, *,
+                    gone: bool = True) -> Cut:
+    on_line(f"{ENDED_MARK}{name} ran for {_how_long(whole)}, so the app ended it."
+            + ("" if gone else " " + _not_seen_gone()))
+    return TIMED_OUT
 
 
 def ended_cancelled(on_line: Callable[[str], None], name: str, *, gone: bool = True) -> Cut:
@@ -294,8 +304,8 @@ def _bytes_from(output: int) -> Optional[bytes]:
         return None
 
 
-def _pass_on(tree: _Tree, say: Callable[[str], None],
-             silence: float) -> "tuple[Optional[Cut], bool]":
+def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
+             *, whole: Optional[float] = None) -> "tuple[Optional[Cut], bool]":
     """Pass each line the tool prints on to *say*, until the tool has ended and its output is
     closed, or until ``LEFT_OPEN`` seconds after it ended, when something it started still
     holds its output open. A last line with no line end is passed on too. Then end what is
@@ -308,6 +318,7 @@ def _pass_on(tree: _Tree, say: Callable[[str], None],
     the tool printed known to have been read."""
     decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), True)
     text, heard, ended_at, output_open, cut = "", time.monotonic(), None, True, None
+    started_at = heard
 
     def take(chunk: bytes) -> None:
         nonlocal text
@@ -319,6 +330,10 @@ def _pass_on(tree: _Tree, say: Callable[[str], None],
     while True:
         if stop_asked() and tree.process.poll() is None:
             cut = CANCELLED
+            break
+        if whole is not None and tree.process.poll() is None and (
+                time.monotonic() - started_at >= whole):
+            cut = TIMED_OUT
             break
         chunk = _bytes_from(tree.output) if output_open else None
         if chunk:
@@ -361,7 +376,7 @@ class CommandEcho(str):
 
 
 def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: float,
-        env=None) -> int:
+        env=None, whole: Optional[float] = None) -> int:
     """Run the tool *argv*, say *echo* and then each line the tool prints to *on_line*, and
     give its exit code.
 
@@ -373,7 +388,8 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
 
     A tool that prints nothing for *silence* seconds is ended with everything it started, and
     the run answers ``SILENT`` after the line of ``ended_silent``, which calls the tool *name*,
-    a path of *argv* as its name. A tool that prints is never ended, however long it runs.
+    a path of *argv* as its name. *whole* also ends a tool after that many seconds even when
+    it keeps printing, and answers ``TIMED_OUT``.
     What a tool printed before the app ended it is said before that line, to its last line.
 
     A run for work that was asked to stop (``for_work``) starts no tool. A tool that runs when
@@ -406,7 +422,7 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
         return NOT_STARTED
     gone = False
     try:
-        cut, gone = _pass_on(tree, say, silence)
+        cut, gone = _pass_on(tree, say, silence, whole=whole)
     except BaseException:
         gone = tree.end()
         raise
@@ -419,6 +435,8 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
             held.append(tree)
     if cut is SILENT:
         return ended_silent(say, name, silence, gone=gone)
+    if cut is TIMED_OUT:
+        return ended_timed_out(say, name, whole, gone=gone)
     if cut is CANCELLED:
         return ended_cancelled(say, name, gone=gone)
     if not gone:

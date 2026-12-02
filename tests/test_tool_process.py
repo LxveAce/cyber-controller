@@ -567,6 +567,26 @@ def test_bytes_with_no_line_end_are_no_silence(monkeypatch):
     assert (lines, cut) == (["... connected"], None)
 
 
+def test_a_tool_that_keeps_printing_reaches_its_whole_run_limit(monkeypatch):
+    clock = Clock()
+    chunks = [b"row\n", None] * 6
+    monkeypatch.setattr(tool_process, "time", clock)
+
+    def read(_output):
+        chunk = chunks.pop(0)
+        if chunk:
+            clock.now += 0.9
+        return chunk
+
+    monkeypatch.setattr(tool_process, "_bytes_from", read)
+    tree = SimpleNamespace(output=None, gone=lambda: True, end=lambda: True,
+                           process=SimpleNamespace(poll=lambda: None))
+    lines = []
+    cut, gone = tool_process._pass_on(tree, lines.append, silence=2, whole=2)
+    assert (cut, gone) == (tool_process.TIMED_OUT, True)
+    assert lines == ["row", "row", "row"]
+
+
 def test_a_byte_that_is_no_letter_is_one_mark_and_the_run_goes_on():
     lines: list = []
 
