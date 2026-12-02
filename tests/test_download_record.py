@@ -702,6 +702,23 @@ def test_a_missing_named_file_refuses_fetch_until_its_old_copy_is_restored(monke
     assert Path(path).read_bytes() == BODY
 
 
+def test_an_offline_flash_restores_a_missing_named_file_without_fetching(monkeypatch):
+    path, record, refused, _error = a_failed_rollback(monkeypatch, step="file")
+    refused[0] = False
+    github = serve(monkeypatch, {FILE: NEWER})
+
+    with flash_core.only_what_is_kept() as taken:
+        handed = flash_core.download_to(FILE, flash_core.cache_dir(), "fw.bin",
+                                        lambda _line: None)
+
+    assert handed == path
+    assert Path(path).read_bytes() == BODY
+    assert Path(path + ".meta").read_bytes() == record
+    assert not recovery_of(path).exists()
+    assert taken[0].sha256 == sha256(BODY)
+    assert github.asked == []
+
+
 def test_a_completed_replacement_clears_a_copy_left_by_a_failed_removal(monkeypatch):
     path, _record = a_file_kept_before(monkeypatch)
     flash_core._downloaded_paths.clear()

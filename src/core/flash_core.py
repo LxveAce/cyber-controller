@@ -1123,7 +1123,9 @@ def _the_kept(dest: str, url: str, said: downloads.Said, name: str, taken: list,
     whose record fits what is asked for (``downloads.kept_for``) and says when it was kept, as
     ``_handed`` gives it. Its SHA-256 is held against its record on what is handed. *name* is
     what the person knows the file as. The caller holds the lock of *dest*."""
-    record = downloads.record_of(dest) if os.path.isfile(dest) else None
+    record = downloads.record_of(dest)
+    if not os.path.isfile(dest):
+        record = None
     if (record is None or downloads.kept_on(record) is None
             or not downloads.kept_for(record, url, said)):
         raise downloads.NotKept(name)
