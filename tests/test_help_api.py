@@ -13,7 +13,6 @@ from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.ui.web.app import create_app
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 

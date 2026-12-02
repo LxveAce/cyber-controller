@@ -7,7 +7,6 @@ from flask import Response, abort
 from src.core import legal
 from src.core.resources import resource_path
 
-
 _DOCUMENTS = {"guide": "WORKSPACE_GUIDE.md", "howto": "HOWTO.md"}
 
 
