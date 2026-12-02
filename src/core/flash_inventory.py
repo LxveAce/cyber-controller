@@ -19,12 +19,22 @@ def _selected(backend: str, raw: Mapping[str, Any]) -> tuple[str, str, str, str]
         found = qflipper_tool.find_qflipper()
         configured = os.environ.get("CC_QFLIPPER", "")
         bad = configured if configured and not os.path.isfile(configured) else ""
-        return found.cli or "", found.source, found.gui or "", bad
+        gui = found.gui
+        if not gui and found.cli:
+            gui = qflipper_tool._first_existing(os.path.dirname(found.cli),
+                                                qflipper_tool._GUI_NAMES)
+        return found.cli or "", found.source, gui or "", bad
     if backend == "rtl8720":
         found = rtl8720_backend.find_ambd_tool() or ""
         configured = os.environ.get("CYBERC_AMEBAD_TOOL", "")
         bad = configured if configured and not os.path.isfile(configured) else ""
-        return found, "configured" if found and found == configured else "discovered", "", bad
+        if found and found == configured:
+            source = "configured"
+        elif found and os.path.dirname(found) in rtl8720_backend._realtek_tool_dirs():
+            source = "tools/realtek" if os.path.basename(os.path.dirname(found)) == "realtek" else "tools"
+        else:
+            source = "PATH" if found else ""
+        return found, source, "", bad
     if backend == "adb":
         found = adb_backend.find_adb() or ""
         configured = os.environ.get("CC_ADB", "")
@@ -70,5 +80,7 @@ def for_profile(raw: Mapping[str, Any], build: str = "") -> dict[str, Any]:
         "state": state, "path": _absolute(path), "source": source,
         "version": "unknown", "compatibility": "unknown", "next_step": next_step,
         "configured_path_missing": bad, "gui_path": _absolute(gui),
+        "windows_dll_present": (os.path.isfile(os.path.join(os.path.dirname(path), "cygwin1.dll"))
+                                if backend == "rtl8720" and os.name == "nt" and path else None),
     }
     return {"backend": backend, "requirements": [requirement], "no_external_tool": ""}
