@@ -80,13 +80,15 @@
     }
     output.addEventListener('scroll', reconcile);
 
-    function onSerialOutput(data) {
+    function renderSerial(data, withheld) {
         if (data.port !== currentPort) return;
         if (output.childNodes.length === 0) { follow = true; anchorNode = null; expected = NO_ECHO; clearEvicted(); }   // freshly cleared -> follow
         reconcile();   // honour a scroll since our last write (incl. same frame) before reacting
         const line = document.createElement('div');
         line.className = 'terminal-line';
-        if (data.line.startsWith('>')) {
+        if (withheld) {
+            line.classList.add('withheld');
+        } else if (data.line.startsWith('>')) {
             line.classList.add('cmd');
         } else if (data.line.startsWith('[')) {
             line.classList.add('system');
@@ -102,6 +104,14 @@
             if (follow) output.scrollTop = output.scrollHeight;
             else if (anchorNode && anchorNode.isConnected) output.scrollTop += offsetOf(anchorNode) - anchorTop;
         });
+    }
+
+    function onSerialOutput(data) {
+        renderSerial(data, false);
+    }
+
+    function onSerialNotice(data) {
+        renderSerial({port: data.port, line: data.message}, true);
     }
 
     function sendCommand() {

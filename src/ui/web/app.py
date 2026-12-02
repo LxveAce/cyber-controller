@@ -58,6 +58,7 @@ from src.core.lifecycle import CallbackScope, ScopeClosedError, dispatch_owned
 from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, MacroNotFound
 from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
+from src.core.serial_handler import WithheldLine
 from src.core.target_freshness import summarize_freshness
 from src.protocols import resolve_protocol_name
 from src.security import web_lockout
@@ -3837,8 +3838,13 @@ def create_app(
                     if prev_conn is not None:
                         prev_conn.remove_line_callback(prev_cb)
                     conn.remove_line_callback(prev_cb)
-                cb = callbacks.guard(
-                    lambda line, p=port: socketio.emit("serial_output", {"port": p, "line": line}))
+                def terminal_event(event: str | WithheldLine, p: str = port) -> None:
+                    if isinstance(event, WithheldLine):
+                        socketio.emit("serial_notice", {"port": p, "message": event.message})
+                    else:
+                        socketio.emit("serial_output", {"port": p, "line": event})
+
+                cb = callbacks.guard(terminal_event)
                 _serial_subs[port] = (cb, conn)
                 getattr(conn, "on_terminal_line", conn.on_line)(cb)
                 subscribed = True

@@ -30,6 +30,17 @@ class _CappedLine(str):
     """A fragment of one unterminated line flushed at the reader's size limit."""
 
 
+@dataclass(frozen=True, slots=True)
+class WithheldLine:
+    """A terminal notice made by the app, separate from a board's line of text."""
+
+    port: str
+
+    @property
+    def message(self) -> str:
+        return f"A line from {self.port} was withheld because it could not be masked."
+
+
 # A callback can block forever. Lifecycle methods must still return, and queued state metadata must
 # remain finite while later callers churn the connection behind that observer.
 _MAX_PENDING_STATE_NOTIFICATIONS = 64
@@ -377,7 +388,7 @@ class SerialConnection:
         self._managed_preparation: object | None = None
 
         self._line_callbacks: list[Callable[[str], str | None]] = []
-        self._terminal_line_callbacks: list[Callable[[str], str | None]] = []
+        self._terminal_line_callbacks: list[Callable[[str | WithheldLine], str | None]] = []
         self._byte_callbacks: list[Callable[[bytes], None]] = []
         self._state_callbacks: list[Callable[[ConnectionState], None]] = []
         self._error_callbacks: list[Callable[[Exception], None]] = []
@@ -522,8 +533,8 @@ class SerialConnection:
         printed back before any other reader sees the line."""
         self._line_callbacks.append(cb)
 
-    def on_terminal_line(self, cb: Callable[[str], str | None]) -> None:
-        """Register a terminal reader that also receives a fixed withheld-line notice."""
+    def on_terminal_line(self, cb: Callable[[str | WithheldLine], str | None]) -> None:
+        """Register a terminal reader for board text and typed withheld-line notices."""
         self.on_line(cb)
         self._terminal_line_callbacks.append(cb)
 
@@ -3304,8 +3315,7 @@ class SerialConnection:
                 self._log_callback_failure("Line", exc)
                 if index == 0:
                     self._safe_log(logging.WARNING, "A serial line was withheld because its mask failed")
-                    notice = (f"A line from {self.port} was withheld because it could not be "
-                              "masked.")
+                    notice = WithheldLine(self.port)
                     for terminal in list(self._terminal_line_callbacks):
                         if terminal is cb:
                             continue

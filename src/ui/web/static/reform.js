@@ -1353,6 +1353,10 @@
       if (!msg || !msg.port) return;
       (serialSinks[msg.port] || []).forEach(function (el) { appendLine(el, "rx", msg.line); });
     });
+    socket.on("serial_notice", function (msg) {
+      if (!msg || !msg.port) return;
+      (serialSinks[msg.port] || []).forEach(function (el) { appendLine(el, "wa", msg.message); });
+    });
     socket.on("connect", function () {
       // Serial subscriptions belong to a socket session. After a reconnect
       // the server needs a fresh subscribe_serial for every port still on

@@ -13,7 +13,7 @@ import pytest
 
 from src.core import diagnostics, redaction
 from src.core.device_manager import DeviceManager, Origin, PortGated, SendRefused, Stop
-from src.core.serial_handler import SerialConnection
+from src.core.serial_handler import SerialConnection, WithheldLine
 from src.models.device import Device
 from tests.ports import identified
 from tests.test_meshtastic_fidelity import InertConnection
@@ -341,7 +341,7 @@ def test_full_disconnect_reconnect_clears_silent_changed_link() -> None:
 
 def test_terminal_only_notice_and_forged_identical_line() -> None:
     conn = SerialConnection("INERT_A")
-    terminals: list[list[str]] = [[], []]
+    terminals: list[list[str | WithheldLine]] = [[], []]
     other: list[str] = []
     fail = True
 
@@ -356,10 +356,12 @@ def test_terminal_only_notice_and_forged_identical_line() -> None:
     conn.on_terminal_line(terminals[1].append)
     conn._emit_line("made-up-password")
     expected = "A line from INERT_A was withheld because it could not be masked."
-    assert all(lines == [expected] for lines in terminals)
+    assert all(len(lines) == 1 and isinstance(lines[0], WithheldLine)
+               and lines[0].message == expected for lines in terminals)
     assert other == []
 
     fail = False
     conn._emit_line(expected)
-    assert all(lines == [expected, expected] for lines in terminals)
+    assert all(len(lines) == 2 and isinstance(lines[1], str)
+               and lines[1] == expected for lines in terminals)
     assert other == [expected]

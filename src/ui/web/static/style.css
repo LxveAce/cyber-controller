@@ -464,6 +464,11 @@ select.form-control {
     font-style: italic;
 }
 
+.terminal-line.withheld {
+    color: #d29922;
+    font-style: italic;
+}
+
 .terminal-input-row {
     display: flex;
     gap: 0;

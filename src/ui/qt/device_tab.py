@@ -40,7 +40,7 @@ from src.core.bluejammer_control import (
 )
 from src.core.device_manager import DeviceManager, Origin
 from src.core.placeholders import placeholder_tokens, sanitize_arg, substitute_tokens
-from src.core.serial_handler import SerialConnection
+from src.core.serial_handler import SerialConnection, WithheldLine
 from src.protocols import (
     PROTOCOL_DISPLAY_NAMES,
     get_protocol,
@@ -77,6 +77,7 @@ _ALL_PROTOCOLS = [
 class _LineSignal(QObject):
     """Helper to bridge threaded serial callbacks to Qt signals."""
     line_received = pyqtSignal(str, str)
+    notice_received = pyqtSignal(str, str)
 
 
 class _ProbeSignal(QObject):
@@ -173,6 +174,7 @@ class DeviceTab(QWidget):
         self._dms_auth = None  # Optional DeadManAuth instance, set by main window
         self._line_signal = _LineSignal()
         self._line_signal.line_received.connect(self._on_line_received)
+        self._line_signal.notice_received.connect(self._on_notice_received)
         self._devtab_line_cbs: dict = {}  # port -> our on_line cb, so disconnect removes exactly it
         self._ingest_proto: dict[str, str] = {}  # port -> protocol_name the ingestor is parsing with
         # Probe results arrive off the GUI thread.
@@ -640,7 +642,11 @@ class DeviceTab(QWidget):
             self._active_conn = conn
             # Preserve the source port for unlock replies. Keep the callback so it can be
             # removed on disconnect even if another tab keeps the connection open.
-            cb = lambda line, p=port: self._line_signal.line_received.emit(p, line)
+            def cb(event: str | WithheldLine, p: str = port) -> None:
+                if isinstance(event, WithheldLine):
+                    self._line_signal.notice_received.emit(p, event.message)
+                else:
+                    self._line_signal.line_received.emit(p, event)
             getattr(conn, "on_terminal_line", conn.on_line)(cb)
             self._devtab_line_cbs[port] = cb
             # Cross-comm ingestion: parse this device's serial output into the shared target pool so a
@@ -1475,6 +1481,9 @@ class DeviceTab(QWidget):
             self._cmd_input.clear()
         except Exception as exc:
             self._terminal.append(f"[Send error: {exc}]")
+
+    def _on_notice_received(self, port: str, message: str) -> None:
+        self._terminal.append(f'<span style="color:#d29922;">{html.escape(message)}</span>')
 
     def _on_line_received(self, port: str, line: str) -> None:
         # Only the port that issued the unlock prompt may receive the password. Replying on the
