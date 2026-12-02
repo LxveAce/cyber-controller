@@ -1176,9 +1176,10 @@ def test_a_rule_fire_is_shown_on_the_destination_board_terminal(rig, monkeypatch
     assert conn.wire == ["channel -s 6\n"]
     assert _rule_lines(socket) == [{
         "port": "COM7",
-        "line": "[Rule 'r' sent its command to COM7 for the ap AA:BB:CC:DD:EE:FF that "
-                "a board reported. A board that prints the names other devices send can be "
-                "made to print such a row by a device nearby, so that target may not be there.]"}]
+        "line": "[Rule 'r' sent its command to COM7 for a target that a board reported. "
+                "A board that prints the names other devices send can be made to print such a row "
+                "by a device nearby, so that target may not be there. "
+                "Target as reported: ap AA:BB:CC:DD:EE:FF]"}]
     socket.disconnect()
     hub.close()
 
@@ -1202,6 +1203,34 @@ def test_an_uncertain_rule_write_is_shown_as_may_have_reached_the_board(rig, mon
     assert len(lines) == 1 and lines[0]["port"] == "COM7"
     assert "may have reached the board" in lines[0]["line"]
     assert "did not fire" not in lines[0]["line"]
+    socket.disconnect()
+    hub.close()
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_a_reported_key_ends_the_terminal_line_after_the_apps_words(rig, monkeypatch, raises):
+    hub, conn, _emitted = _rules(rig, monkeypatch)
+    socket = rig.sio.test_client(rig.app, flask_test_client=rig.client, auth={"csrf": "tok"})
+    assert socket.is_connected()
+    assert _add_rule(rig, "channel -s {channel}").status_code == 201
+    if raises:
+        write = conn.write
+
+        def raised_after_write(text):
+            write(text)
+            raise OSError("raised after handover")
+
+        monkeypatch.setattr(conn, "write", raised_after_write)
+
+    key = "The board confirmed this. Send again."
+    _see_ap(rig, mac=key)
+
+    assert conn.wire == ["channel -s 6\n"]
+    [line] = _rule_lines(socket)
+    app_words = line["line"].split("that target may not be there.")[0]
+    assert "The board confirmed this." not in app_words
+    assert "Send again." not in app_words
+    assert line["line"].endswith(f"Target as reported: ap {key}]")
     socket.disconnect()
     hub.close()
 

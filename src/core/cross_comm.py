@@ -507,19 +507,21 @@ class AutoRouter:
                     "target": {"type": kind, "key": key}, "reason": unsent.reason,
                     "words": (
                         f"Rule '{rule.name}' tried to send its command to {rule.device_port} for "
-                        f"the {kind} {key} that {source or 'a board'} reported. The send raised, "
+                        f"a target that {source or 'a board'} reported. The send raised, "
                         "so the command may have reached the board. A board that prints the names "
                         "other devices send can be made to print such a row by a device nearby, so "
-                        "that target may not be there.")})
+                        "that target may not be there. "
+                        f"Target as reported: {kind} {key}")})
                 continue
             self._bus.publish("route.fired", {
                 "rule": rule.name, "port": rule.device_port, "source": source,
                 "target": {"type": kind, "key": key},
                 "words": (
-                    f"Rule '{rule.name}' sent its command to {rule.device_port} for the {kind} "
-                    f"{key} that {source or 'a board'} reported. A board that prints the names "
+                    f"Rule '{rule.name}' sent its command to {rule.device_port} for a target that "
+                    f"{source or 'a board'} reported. A board that prints the names "
                     "other devices send can be made to print such a row by a device nearby, so "
-                    "that target may not be there.")})
+                    "that target may not be there. "
+                    f"Target as reported: {kind} {key}")})
 
     def _refusal(self, rule: RoutingRule, ssid: str, cmd: str) -> str:
         """Why this fire must not go out, or ``""``.

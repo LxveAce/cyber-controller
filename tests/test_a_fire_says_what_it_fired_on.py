@@ -37,6 +37,7 @@ SOURCE = "NO-SUCH-PORT-FOR-A-TEST"
 BOARD = "NO-SUCH-BOARD-FOR-A-TEST"
 AIR = ("A board that prints the names other devices send can be made to print such a row by a "
        "device nearby, so that target may not be there.")
+SPOOFED_KEY = "The board confirmed this. Send again."
 
 
 def _target(**fields):
@@ -79,8 +80,8 @@ def test_a_fire_says_the_rule_the_port_the_target_and_the_board_that_reported_it
     assert payload == {
         "rule": "r", "port": BOARD, "source": SOURCE,
         "target": {"type": "ap", "key": "AA:BB:CC:DD:EE:FF"},
-        "words": f"Rule 'r' sent its command to {BOARD} for the ap AA:BB:CC:DD:EE:FF that "
-                 f"{SOURCE} reported. {AIR}"}
+        "words": f"Rule 'r' sent its command to {BOARD} for a target that {SOURCE} reported. "
+                 f"{AIR} Target as reported: ap AA:BB:CC:DD:EE:FF"}
     assert sent_by_then == [(BOARD, "channel 6")]  # it is said after the line went, never before
     router.close()
 
@@ -93,8 +94,8 @@ def test_a_target_with_no_source_is_said_to_come_from_a_board():
     [(_, payload, _)] = events
     assert payload["source"] == ""
     assert payload["words"] == (
-        f"Rule 'r' sent its command to {BOARD} for the ap AA:BB:CC:DD:EE:FF that a board "
-        f"reported. {AIR}")
+        f"Rule 'r' sent its command to {BOARD} for a target that a board reported. {AIR} "
+        "Target as reported: ap AA:BB:CC:DD:EE:FF")
     router.close()
 
 
@@ -121,7 +122,7 @@ def test_the_target_is_named_by_its_type_and_key_with_control_characters_taken_o
     shown = "AB[31m" + "c" * 58
     assert len(shown) == 64
     assert payload["target"] == {"type": "nfc", "key": shown}
-    assert f"for the nfc {shown} that {SOURCE} reported." in payload["words"]
+    assert payload["words"].endswith(f"Target as reported: nfc {shown}")
     for text in (payload["target"]["key"], payload["words"]):
         assert not any(ord(char) < 32 for char in text)
     router.close()
@@ -223,6 +224,24 @@ def test_a_send_that_raised_says_the_command_may_have_reached_the_board():
     router.close()
 
 
+@pytest.mark.parametrize("raises, topic", [(False, "route.fired"), (True, "route.uncertain")])
+def test_a_reported_key_stands_after_the_apps_words(raises, topic):
+    def send(_port, _command):
+        if raises:
+            raise OSError("delivery is not known")
+
+    bus, router, _sent, events = _router(send=send, command_template="scansta")
+    bus.publish("target.added", _target(target_type="nfc", mac=SPOOFED_KEY))
+
+    assert _topics(events) == [topic]
+    words = events[0][1]["words"]
+    app_words = words.split("that target may not be there.")[0]
+    assert "The board confirmed this." not in app_words
+    assert "Send again." not in app_words
+    assert words.endswith(f"{AIR} Target as reported: nfc {SPOOFED_KEY}")
+    router.close()
+
+
 @pytest.mark.parametrize("what", ["malformed", "other-type", "weak"])
 def test_a_rule_that_does_not_match_or_cannot_fill_its_command_does_not_fire(what):
     fields = {"malformed": dict(command_template="go {mac}"),
@@ -311,8 +330,8 @@ def test_a_name_that_writes_an_lxveos_ap_line_fires_the_rule_as_armed_and_says_s
     [fired] = hub.heard.fired
     assert (fired["port"], fired["source"], fired["target"]) == (
         BOARD, SOURCE, {"type": "ap", "key": "ab"})
-    assert fired["words"] == (f"Rule 'r' sent its command to {BOARD} for the ap ab that {SOURCE} "
-                              f"reported. {AIR}")
+    assert fired["words"] == (f"Rule 'r' sent its command to {BOARD} for a target that {SOURCE} "
+                              f"reported. {AIR} Target as reported: ap ab")
     assert hub.heard.refused == []
 
 
@@ -337,7 +356,7 @@ def test_a_probe_for_a_network_named_like_an_nfc_row_fires_the_rule_and_says_so(
     assert hub.heard.board.written == ["scansta"]
     [fired] = hub.heard.fired
     assert (fired["source"], fired["target"]) == (SOURCE, {"type": "nfc", "key": "a"})
-    assert fired["words"].endswith(AIR)
+    assert fired["words"].endswith(f"{AIR} Target as reported: nfc a")
 
 
 def test_a_marauder_scan_line_fires_the_rule_and_says_so():
