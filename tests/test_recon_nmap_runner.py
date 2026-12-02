@@ -227,6 +227,22 @@ def test_find_nmap_unavailable_returns_none(tmp_path, monkeypatch, failure):
     assert nmap_runner.find_nmap(str(executable), which=lambda name: None, environ={}) is None
 
 
+@pytest.mark.parametrize("failure", ["admission", "nonprogram"])
+def test_find_nmap_refuses_existing_file_that_cannot_start(tmp_path, monkeypatch, failure):
+    from src.core.recon import nmap_runner
+
+    path = tmp_path / ("probe.exe" if failure == "admission" else "ordinary.txt")
+    path.write_text("not a program", encoding="utf-8")
+    if failure == "admission":
+        def refused(*args, **kwargs):
+            raise OSError("the tree was not admitted")
+        monkeypatch.setattr(tool_process, "_Tree", refused)
+
+    result = tool_process.capture([str(path), "--version"], whole=3)
+    assert result.code is tool_process.NOT_STARTED and result.seen_gone
+    assert nmap_runner.find_nmap(str(path), which=lambda name: None, environ={}) is None
+
+
 @pytest.mark.parametrize("code,gone", [
     (0, False), (1, True), (tool_process.NOT_STARTED, True),
     (tool_process.OUTPUT_HELD, True),
