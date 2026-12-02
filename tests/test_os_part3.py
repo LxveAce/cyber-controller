@@ -246,6 +246,7 @@ def test_hybrid_mbr_gpt_uses_the_confirmed_identity_and_names_a_mismatch(tmp_pat
     header[510:512] = b"\x55\xaa"
     header[512:520] = b"EFI PART"
     header[568:584] = uuid.UUID("12345678-1234-5678-1234-567812345678").bytes_le
+    assert sd._disk_id_from_header(bytes(header), "deadbeef") == "deadbeef"
     image = tmp_path / "new.iso"
     image.write_bytes(b"NEW-IMAGE")
     fake_drive = tmp_path / "hybrid-stick.bin"
