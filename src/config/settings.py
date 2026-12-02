@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import hashlib
 import json
 import logging
 import os
@@ -132,9 +133,43 @@ DEFAULTS: dict[str, Any] = {
 SETTINGS_DIR = Path.home() / ".cyber-controller"
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 
-# Coordinates writes inside this process. Independent processes and callers
-# holding an old full snapshot still need their own conflict handling.
+# Coordinates nested calls inside this process. Windows callers also share the named mutex below.
+# A caller holding an old full snapshot still needs its own conflict handling.
 _WRITE_LOCK = threading.RLock()
+
+
+@contextlib.contextmanager
+def _settings_lock():
+    with _WRITE_LOCK:
+        if os.name != "nt":
+            yield
+            return
+
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+        kernel32.CreateMutexW.restype = wintypes.HANDLE
+        kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.ReleaseMutex.argtypes = (wintypes.HANDLE,)
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        path = os.path.normcase(os.path.abspath(SETTINGS_PATH))
+        name = "Local\\CyberControllerSettings-" + hashlib.sha256(os.fsencode(path)).hexdigest()
+        handle = kernel32.CreateMutexW(None, False, name)
+        if not handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            result = kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)
+            if result not in (0, 0x80):
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                yield
+            finally:
+                kernel32.ReleaseMutex(handle)
+        finally:
+            kernel32.CloseHandle(handle)
 
 
 # ── Internal helpers ─────────────────────────────────────────────────
@@ -239,18 +274,18 @@ def load_settings() -> dict[str, Any]:
     a JSON object is moved to ``settings.unreadable-<time>.json`` beside it, so the next save
     cannot write over it, and the defaults are used.
     """
-    if SETTINGS_PATH in _NOT_TO_WRITE:
-        return _deep_merge(DEFAULTS, copy.deepcopy(_SET_THIS_RUN.get(SETTINGS_PATH, {})))
-    saved = _read_saved()
-    if saved is _UNREADABLE:
-        with _WRITE_LOCK:
-            # Another caller may have set the file aside, or a save may have replaced it, since.
+    with _settings_lock():
+        if SETTINGS_PATH in _NOT_TO_WRITE:
+            return _deep_merge(DEFAULTS, copy.deepcopy(_SET_THIS_RUN.get(SETTINGS_PATH, {})))
+        saved = _read_saved()
+        if saved is _UNREADABLE:
+            # A program outside this lock may have replaced the file since the first read.
             saved = _read_saved()
             if saved is _UNREADABLE:
                 _set_aside()
-    if saved is None or saved is _UNREADABLE:
-        return _defaults_copy()
-    return _deep_merge(DEFAULTS, saved)
+        if saved is None or saved is _UNREADABLE:
+            return _defaults_copy()
+        return _deep_merge(DEFAULTS, saved)
 
 
 def problem() -> str | None:
@@ -278,12 +313,12 @@ def save_settings(settings: dict[str, Any]) -> None:
 
     The settings are deep-merged onto :data:`DEFAULTS` before writing so the
     on-disk file is always complete.  The containing directory is created if
-    needed. Written atomically via a temp file + replace, with in-process
-    writers serialized. For read-modify-write updates, use patch_settings. While the file is
+    needed. Written atomically via a temp file + replace, with this app's Windows
+    processes serialized. For read-modify-write updates, use patch_settings. While the file is
     one the system would not open or let go of, nothing is written: the settings are kept in
     memory until the app closes.
     """
-    with _WRITE_LOCK:
+    with _settings_lock():
         load_settings()
         if SETTINGS_PATH in _NOT_TO_WRITE:
             _SET_THIS_RUN[SETTINGS_PATH] = copy.deepcopy(settings)
@@ -294,13 +329,13 @@ def save_settings(settings: dict[str, Any]) -> None:
 def patch_settings(changes: dict[str, Any], *, reset: bool = False) -> dict[str, Any]:
     """Persist a section-key patch against the current settings and return it.
 
-    Loading, merging and writing share the process-local write lock. Missing
+    Loading, merging and writing share the settings lock. Missing
     keys are preserved; explicit values, including null, replace their keys.
     With reset=True the patch starts from defaults, dropping saved extras.
-    This does not make separate load_settings/save_settings calls transactional
-    or coordinate other OS processes. Callers validate inputs before this call.
+    Separate load_settings/save_settings calls are not transactional. On Windows, this app's
+    processes share one lock for reads and writes. Callers validate inputs before this call.
     """
-    with _WRITE_LOCK:
+    with _settings_lock():
         current = _defaults_copy() if reset else load_settings()
         committed = _deep_merge(current, changes)
         save_settings(committed)
