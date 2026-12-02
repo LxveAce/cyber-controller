@@ -113,7 +113,7 @@ def test_offensive_verb_refused_on_unarmed_port():
     assert run.ok
 
 
-def test_a_refused_step_is_logged_by_its_first_word_and_whole_only_at_debug(caplog):
+def test_a_refused_step_logs_only_its_first_word_even_at_debug(caplog):
     caplog.set_level(logging.DEBUG, logger="src.core.mission_runner")
     mission = _mission(MissionStep("COM3", 'ssid -a -n "Home Net 5G"'))
 
@@ -121,8 +121,9 @@ def test_a_refused_step_is_logged_by_its_first_word_and_whole_only_at_debug(capl
 
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO] == [
         "mission 'm': refusing lab-only on un-ARMED COM3 (ssid)"]
-    assert any('ssid -a -n "Home Net 5G"' in r.getMessage()
-               for r in caplog.records if r.levelno == logging.DEBUG)
+    assert not any('ssid -a -n "Home Net 5G"' in r.getMessage()
+                   for r in caplog.records)
+    assert not any('Home Net 5G' in str(r.args) for r in caplog.records)
 
 
 def test_offensive_verb_runs_when_port_armed():
