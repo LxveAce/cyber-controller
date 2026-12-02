@@ -751,6 +751,33 @@ def test_network_names_in_thousands_never_push_the_person_s_own_boards_out_of_a_
         f"or a part of an address that is looked for only whole: {past} network names.")
 
 
+def test_device_held_names_follow_own_values_captures_and_targets_at_the_limit(
+        rig, monkeypatch):
+    monkeypatch.setattr(redaction, "MOST_VALUES", 9)
+    made = rig()
+    made.settings["uploads"]["wigle_token"] = WIGLE
+    made.devices.add_device(Device(
+        port="COM7", name="board-owned-name", fw_banner="air-banner-name",
+        telemetry={"target_said": "air-target-name"}))
+    key = "abcdef12" * 4
+    made.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:01", pmkid=key))
+    made.targets.add(Target(mac="aa:bb:cc:dd:ee:02", target_type=TargetType.AP,
+                            ssid="target-pool-name"))
+
+    gathered = made.gather()
+    values = (WIGLE, "test-pass-123", "operator-of-the-test", "robin", "deskbox",
+              "board-owned-name", key, "target-pool-name", "air-banner-name")
+    redacted = redaction.redact(" ".join(values) + " air-target-name", gathered.known)
+
+    assert all(value not in redacted.text for value in values)
+    assert "air-target-name" in redacted.text
+    assert gathered.passed_over == ("device-name",)
+    assert redacted.not_looked_for == {}
+    report = diagnostics.build_report(" ".join(values), facts={}, logs="none",
+                                      known=gathered.known, passed_over=gathered.passed_over)
+    assert "1 device name or serial number" in report.text
+
+
 @pytest.mark.parametrize("most, secrets, names, left", [
     (4, ["newest-pmkid-of-the-test"], ["NewestCafe"],
      ("secret", "network-name", "secret", "network-name")),

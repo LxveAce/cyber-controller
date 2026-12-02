@@ -252,8 +252,9 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     name. The names of networks and what captures hold are filled by whoever is near and come
     in thousands, so they are offered last: each capture's secrets and its network's name, the
     newest capture first, then those of the rows held apart, then the names of the target pool.
-    They are handed over only as far as ``redaction.fitting`` says the redactor looks for them
-    beside the person's own secrets and names, which are always looked for. So the redactor
+    Device-held text follows every capture and target value. These are handed over only as far
+    as ``redaction.fitting`` says the redactor looks for them beside the person's own secrets and
+    names, which are always looked for. So the redactor
     looks for all it is handed, and the order it reads them in decides nothing. What did not
     fit is in ``passed_over``, once each.
 
@@ -301,8 +302,7 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     named_user = credentials.source == "saved" or environ.get("CC_WEB_USER")
     own = _with_this_computer(redaction.Known(
         secrets=handed(tokens, "secret"),
-        device_names=handed((name for device in found or ()
-                             for name in (*_names_of(device), *_held_text_of(device))),
+        device_names=handed((name for device in found or () for name in _names_of(device)),
                             "device-name"),
         user_names=handed([*([credentials.username] if named_user else []),
                            *(value for kind, value in of_settings if kind == "user")], "user"),
@@ -314,7 +314,9 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
             *offered("secret", (getattr(one, name) for name in CAPTURE_SECRETS)),
             *offered("network-name", [one.ssid, one.cracked_ssid]))),
         *offered("secret", listed(lambda: _secrets_of_rows(held_apart()), "secret") or ()),
-        *offered("network-name", (one.ssid for one in seen))]
+        *offered("network-name", (one.ssid for one in seen)),
+        *offered("device-name", (text for device in found or ()
+                                 for text in _held_text_of(device)))]
     given, left = redaction.fitting(own, in_bulk)
     facts: dict = {"ui": ui}
     if found is not None:
@@ -322,7 +324,9 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
                      ports=len({device.port for device in found}))
     return Gathered(facts, replace(
         own, secrets=own.secrets + tuple(value for kind, value in given if kind == "secret"),
-        network_names=tuple(value for kind, value in given if kind == "network-name")),
+        network_names=tuple(value for kind, value in given if kind == "network-name"),
+        device_names=own.device_names + tuple(value for kind, value in given
+                                              if kind == "device-name")),
         tuple(not_listed), (*passed_over, *left))
 
 
