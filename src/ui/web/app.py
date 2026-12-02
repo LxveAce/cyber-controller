@@ -269,7 +269,6 @@ def create_app(
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict",
         SESSION_COOKIE_SECURE=cookie_secure,
-        JSON_SORT_KEYS=False,
     )
 
     # Explicit CORS allowlist — NEVER '*'. Empty list => same-origin only.

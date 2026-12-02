@@ -173,6 +173,15 @@ def test_the_list_gives_every_shipped_profile_once_with_the_fields_of_a_row(rig)
                for row in listed["rows"])
 
 
+def test_the_firmware_list_answer_keeps_its_current_key_order(rig):
+    answer = rig.client.get("/api/firmware-list")
+
+    assert answer.status_code == 200
+    listed = json.loads(answer.get_data(as_text=True))
+    assert list(listed) == ["cats", "rows"]
+    assert list(listed["rows"][0]) == sorted(listed["rows"][0])
+
+
 @MACHINES
 def test_the_list_is_the_rows_of_the_core_in_their_order_with_the_groups_in_order(monkeypatch,
                                                                                  tools):
