@@ -516,6 +516,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A qFlipper flash and its CLI version check run in an owned tool tree and use only the command-line program. An esptool or qFlipper flash whose tool exits but whose tree is not seen gone is not reported as successful. The app says what is on the board is unknown and, where the tool held a port, warns that the port may still be held.
 - Crack tool version checks, capture conversion, hashcat, its result readback and aircrack now run in an owned process tree. Stop or app close asks the whole tree to end, including children. The app keeps their stdout and stderr apart and does not report a missing handshake, exhausted wordlist or recovered key from a tool it ended or a tree it did not see end.
 - Aircrack exit 1 reports a tested wordlist only when its own progress line proves that run tried keys; a network name cannot supply that proof. If a crack tool's tree was not seen gone, the temporary hash file is left for it to finish reading, named in the result, and cleared by the app's day-later scratch cleanup.
+- Generator readiness, esptool availability and Defender status and help checks now end their child processes with the probe. A timed out probe or a tree the app did not see end cannot report readiness or availability. Defender's executable check still accepts a completed nonzero help exit as proof that the program started.
+- A detached or clearsigned GPG check trusts a good signature from the pinned key only when GPG exits zero and its whole tree is seen to end. A cut run or a child holding output open is reported as unverified; the existing SHA-256 fallback remains where the image's verification rules allow it.
 
 ## [2.0.1] — 2026-09-04
 
