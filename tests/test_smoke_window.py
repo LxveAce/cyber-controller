@@ -171,14 +171,39 @@ def test_a_run_whose_app_has_ended_stops_waiting_at_once(run):
     assert report["seconds"] < 0.5, "it waited on after the app had ended"
 
 
-def test_the_wait_ends_when_its_time_has_run_out(run):
-    report = run("nowindow", wait=1.0)
+def test_the_wait_ends_when_its_time_has_run_out(monkeypatch):
+    class Clock:
+        now = 0.0
+
+        def monotonic(self):
+            return self.now
+
+        def sleep(self, seconds):
+            self.now += seconds
+
+    class NoWindow:
+        def poll(self):
+            return None
+
+        def windows(self):
+            return []
+
+        def stop(self):
+            return 0
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(smoke_window, "time", Clock())
+    monkeypatch.setattr(smoke_window.smoke_web, "app_is_running", lambda: False)
+    monkeypatch.setattr(smoke_window.smoke_web, "start", lambda *_a, **_k: NoWindow())
+    report = smoke_window.smoke(FAKE, wait=1.0)
 
     assert report["problems"] == ["no window opened within 1 seconds"]
     assert report["seconds"] == 1.0
 
     # As the check of an installed app calls it, with no wait named.
-    report = run("nowindow")
+    report = smoke_window.smoke(FAKE)
 
     assert report["problems"] == ["no window opened within 60 seconds"]
     assert report["seconds"] == 60.0
