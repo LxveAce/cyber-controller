@@ -136,6 +136,11 @@
     device_identify: d => "Asked the board" + on(d) + " what it is." +
       (d.gated === true ? " It is waiting at its Dead Man's Switch prompt." :
         d.identified === true ? " It answered." : d.identified === false ? " It did not say." : ""),
+    device_firmware_chosen: d => "Chose firmware" + named(d.to_firmware) + on(d) +
+      (said(d.from_firmware) ? ", instead of " + said(d.from_firmware) : "") + ". It is unverified.",
+    device_firmware_cleared: d => "Cleared the firmware choice" + on(d) +
+      (said(d.to_firmware) ? ". The earlier name " + said(d.to_firmware) + " is back, unverified." :
+        ". The firmware is unknown."),
     flash: d => "Started flashing" + named(d.profile) + named(d.port, " to ") + ".",
     board_read: d => "Asked esptool what chip the board" + on(d) + " has.",
     backup: d => "Started a backup of the board" + on(d) + ".",
