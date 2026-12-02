@@ -11,6 +11,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from src.core import tool_process
+
 from .model import Scan
 from .nmap_command import build_argv
 from .nmap_xml import NmapXmlError, NmapXmlFeed
@@ -30,17 +32,12 @@ def find_nmap(configured: str | None = None, *, which=shutil.which, environ=os.e
     selected = next((path for path in candidates if path and Path(path).is_file()), None)
     if selected is None:
         return None
-    try:
-        result = subprocess.run(
-            [selected, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-            timeout=3, shell=False,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    match = re.search(r"\bNmap version\s+(\S+)", result.stdout)
-    return NmapInfo(selected, match.group(1)) if result.returncode == 0 and match else None
+    result = tool_process.capture([selected, "--version"], whole=3)
+    match = re.search(r"\bNmap version\s+(\S+)", result.stdout + result.stderr)
+    return (
+        NmapInfo(selected, match.group(1)) if result.code == 0 and result.seen_gone and match
+        else None
+    )
 
 
 def _stop(process):
