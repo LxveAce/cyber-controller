@@ -12,6 +12,7 @@ Safety invariants enforced BEFORE any write:
 """
 
 import ctypes
+from contextlib import ExitStack
 import gzip
 import hashlib
 import json
@@ -359,9 +360,11 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
         "| ForEach-Object { $disk = $_; $win = @($winDisks | Where-Object { $_.Index -eq $disk.Number })[0]; "
         "$labels = @(); $labelsKnown = $true; "
         "try { $parts = @(Get-Partition -DiskNumber $disk.Number -ErrorAction Stop); "
-        "$volumeIds = @(); foreach ($part in $parts) { "
+        "$volumeIds = @(); $volumePaths = @(); foreach ($part in $parts) { "
         "$volume = $part | Get-Volume -ErrorAction Stop; "
         "$volumeIds += @($part.Guid, $volume.UniqueId); "
+        "if ($volume.Path) { $volumePaths += $volume.Path } "
+        "else { $labelsKnown = $false }; "
         "if ($volume.FileSystemLabel) { $labels += $volume.FileSystemLabel } "
         "else { $labels += '(unlabeled)' } } } "
         "catch { $labelsKnown = $disk.PartitionStyle -eq 'RAW' }; "
@@ -371,7 +374,8 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
         "IsBoot=$disk.IsBoot; IsOffline=$disk.IsOffline; "
         "MediaType=$win.MediaType; Capabilities=@($win.Capabilities); "
         "UniqueId=$disk.UniqueId; SerialNumber=$disk.SerialNumber; "
-        "DiskGuid=$disk.Guid; DiskSignature=$disk.Signature; VolumeIds=$volumeIds; "
+        "DiskGuid=$disk.Guid; DiskSignature=$disk.Signature; "
+        "VolumeIds=$volumeIds; VolumePaths=$volumePaths; "
         "VolumeLabels=$labels; LabelsKnown=$labelsKnown } } "
         "| ConvertTo-Json -Compress -Depth 4"
     )
@@ -415,6 +419,9 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
             volume_ids = d.get("VolumeIds") or []
             if isinstance(volume_ids, str):
                 volume_ids = [volume_ids]
+            volume_paths = d.get("VolumePaths") or []
+            if isinstance(volume_paths, str):
+                volume_paths = [volume_paths]
             disk_id = d.get("DiskGuid") or d.get("DiskSignature")
             media = str(d.get("MediaType") or "").lower()
             capabilities = d.get("Capabilities") or []
@@ -429,6 +436,7 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
                 "removable": removable,
                 "identity": str(d.get("UniqueId") or d.get("SerialNumber") or "").strip(),
                 "medium_id": _medium_id(disk_id, volume_ids),
+                "volume_paths": [str(path).rstrip("\\") for path in volume_paths if path],
                 "system": bool(d.get("IsSystem")),
                 "boot": bool(d.get("IsBoot")),
                 "fixed": fixed,
@@ -713,9 +721,9 @@ def _configure_kernel32(k) -> None:
     k.CloseHandle.argtypes = [HANDLE]
 
 
-def _write_windows(img_path: str, device: str, on_line: Line,
-                   on_progress: Optional[Callable[[float], None]] = None,
-                   on_open: Optional[Callable[[], None]] = None) -> int:
+def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
+                                      on_progress: Optional[Callable[[float], None]] = None,
+                                      on_open: Optional[Callable[[], None]] = None) -> int:
     """Write img to PhysicalDriveN on Windows using ctypes CreateFile + WriteFile."""
     img_size = os.path.getsize(img_path)
     on_line(f"[sd] writing {os.path.basename(img_path)} ({img_size} bytes) to {device}...")
@@ -726,9 +734,6 @@ def _write_windows(img_path: str, device: str, on_line: Line,
     FILE_SHARE_WRITE = 0x2
     OPEN_EXISTING = 3
     INVALID_HANDLE = ctypes.c_void_p(-1).value
-    FSCTL_LOCK_VOLUME = 0x00090018
-    FSCTL_DISMOUNT_VOLUME = 0x00090020
-
     kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
     _configure_kernel32(kernel32)
 
@@ -751,13 +756,6 @@ def _write_windows(img_path: str, device: str, on_line: Line,
     try:
         if on_open:
             on_open()
-        # lock and dismount the volume so Windows doesn't interfere
-        dummy = ctypes.c_ulong(0)
-        kernel32.DeviceIoControl(handle, FSCTL_LOCK_VOLUME, None, 0, None, 0,
-                                 ctypes.byref(dummy), None)
-        kernel32.DeviceIoControl(handle, FSCTL_DISMOUNT_VOLUME, None, 0, None, 0,
-                                 ctypes.byref(dummy), None)
-
         written_total = 0
         buf_size = 4 * _CHUNK  # 4 MiB aligned writes
         written_dword = ctypes.c_ulong(0)
@@ -799,6 +797,30 @@ def _write_windows(img_path: str, device: str, on_line: Line,
     return 0
 
 
+def _write_windows(img_path: str, device: str, on_line: Line,
+                   on_progress: Optional[Callable[[float], None]] = None,
+                   on_open: Optional[Callable[[], None]] = None,
+                   volume_paths: Optional[List[str]] = None) -> int:
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    _configure_kernel32(kernel32)
+    invalid = ctypes.c_void_p(-1).value
+    with ExitStack() as locks:
+        for path in volume_paths or []:
+            handle = kernel32.CreateFileW(path, 0xC0000000, 0x3, None, 3, 0, None)
+            if handle == invalid:
+                on_line(f"[error] could not open volume {path} for locking")
+                return 1
+            locks.callback(kernel32.CloseHandle, handle)
+            done = ctypes.c_ulong(0)
+            for control in (0x00090018, 0x00090020):
+                if not kernel32.DeviceIoControl(handle, control, None, 0, None, 0,
+                                                ctypes.byref(done), None):
+                    on_line(f"[error] could not lock and dismount volume {path}")
+                    return 1
+        return _write_windows_after_volume_locks(img_path, device, on_line, on_progress,
+                                                 on_open=on_open)
+
+
 def write_image(img_path: str, device: str, on_line: Line,
                 on_progress: Optional[Callable[[float], None]] = None,
                 confirmed: bool = False, expected_target: Optional[Dict] = None,
@@ -830,8 +852,13 @@ def write_image(img_path: str, device: str, on_line: Line,
 
     system = platform.system()
     if system == "Windows":
+        kwargs = {}
         if on_open is not None:
-            return _write_windows(img_path, device, on_line, on_progress, on_open=on_open)
+            kwargs["on_open"] = on_open
+        if card.get("volume_paths"):
+            kwargs["volume_paths"] = card["volume_paths"]
+        if kwargs:
+            return _write_windows(img_path, device, on_line, on_progress, **kwargs)
         return _write_windows(img_path, device, on_line, on_progress)
     elif system in ("Linux", "Darwin"):
         if on_open is not None:

@@ -16,6 +16,7 @@ from src.core.backends import sd_backend as sd
 _DETECT_WINDOWS = sd._detect_sd_windows
 _DETECT_LINUX = sd._detect_sd_linux
 _DETECT_MACOS = sd._detect_sd_macos
+_RAW_WINDOWS = sd._write_windows
 
 
 @pytest.mark.parametrize("image_id", ["tails", "kali", "arch", "parrot"])
@@ -325,6 +326,47 @@ def test_writer_refuses_a_reused_disk_path_before_raw_open(tmp_path, monkeypatch
     with pytest.raises(ValueError, match="identity"):
         sd.write_image(str(image), "fake-disk", lambda _line: None, confirmed=True,
                        expected_target=selected)
+
+
+def test_windows_locks_volume_before_opening_its_disk(tmp_path, monkeypatch):
+    image = tmp_path / "image.iso"
+    image.write_bytes(b"image bytes")
+    volume = "\\\\.\\X:"
+    opened = []
+
+    class Kernel:
+        def CreateFileW(self, path, *_args):
+            opened.append(path)
+            assert path != "fake-disk", "physical disk opened before its volume was locked"
+            return 7
+
+        def DeviceIoControl(self, *_args):
+            return False
+
+        def CloseHandle(self, _handle):
+            return True
+
+    monkeypatch.setattr(sd.ctypes, "windll", SimpleNamespace(kernel32=Kernel()), raising=False)
+    monkeypatch.setattr(sd, "_configure_kernel32", lambda _kernel: None)
+    assert _RAW_WINDOWS(str(image), "fake-disk", lambda _line: None,
+                        volume_paths=[volume]) == 1
+    assert opened == [volume]
+
+
+def test_windows_writer_receives_detected_volume_paths(tmp_path, monkeypatch):
+    image = tmp_path / "image.iso"
+    image.write_bytes(b"image bytes")
+    disk = {"device": "fake-disk", "name": "External", "size": 4096, "bus": "USB",
+            "removable": True, "identity": "reader", "system": False, "boot": False,
+            "fixed": False, "labels": ["DATA"], "labels_known": True,
+            "volume_paths": ["\\\\.\\X:"]}
+    monkeypatch.setattr(sd, "detect_sd_cards", lambda _line: [disk])
+    monkeypatch.setattr(sd.platform, "system", lambda: "Windows")
+    seen = []
+    monkeypatch.setattr(sd, "_write_windows",
+                        lambda *_a, **kwargs: seen.append(kwargs["volume_paths"]) or 0)
+    assert sd.write_image(str(image), "fake-disk", lambda _line: None, confirmed=True) == 0
+    assert seen == [["\\\\.\\X:"]]
 
 
 @pytest.mark.parametrize("length", [None, "16"])
