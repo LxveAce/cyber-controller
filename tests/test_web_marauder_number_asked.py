@@ -257,6 +257,29 @@ def test_a_board_that_gives_no_whole_answer_is_sent_no_action_and_the_run_says_w
     assert conn.wire == ["scanall\n", "info -a 2\n"]
 
 
+def test_a_split_row_refuses_a_matching_number_from_the_workspace(ws):
+    ws.start()
+    conn = ws.board()
+    ws.holds = {0: A, 1: C}
+    scanned(ws, conn, printed(A, "Home"), printed(C, "Lab"),
+            printed(B, "Partial\nmore", kept=False))
+    key = "ap:" + C
+    [board] = ws.actions(key).get_json()["boards"]
+    deauth = next(action for action in board["actions"] if action["name"] == "Deauth AP")
+
+    answer = ws.run({"target": key, "port": "COM7", "action": "Deauth AP",
+                     "lines": deauth["lines"]})
+
+    assert (answer.status_code, answer.get_json()) == (409, {
+        "error": "A scan row on COM7 was incomplete. The app cannot tell which network that "
+                 "number stands for. It sent only the question info -a 1. Stop the scan and "
+                 "scan again before running the action.", "sent": 0})
+    neighbour = ws.pool.get("ap:" + B)
+    assert neighbour is not None
+    assert (neighbour.ssid, neighbour.rssi, neighbour.channel) == ("", -50, 6)
+    assert conn.wire == ["scanall\n", "info -a 1\n"]
+
+
 def test_with_no_question_in_the_settings_the_sent_run_says_the_board_s_answer_is_not_sure(
         ws, safety_settings):
     ws.start()

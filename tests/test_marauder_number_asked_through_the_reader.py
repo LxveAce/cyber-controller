@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.core import serial_handler
+from src.core import action_resolver, serial_handler
 from src.core.serial_handler import ConnectionState, SerialConnection
 from src.models.target import Target, TargetType
 from tests.marauder_answers import answer
@@ -46,11 +46,15 @@ class ThroughTheReader(Board):
             super()._put(written)
             return
         self.wire.append(written)
-        reader = SerialConnection(self.port)
-        reader.on_line(self.prints)
-        reader._serial = _Reads(reader, [self.printed])
-        reader._set_state(ConnectionState.CONNECTED)
-        reader._reader_loop()
+        feed(self, self.printed)
+
+
+def feed(board: Board, printed: bytes) -> None:
+    reader = SerialConnection(board.port)
+    reader.on_line(board.prints)
+    reader._serial = _Reads(reader, [printed])
+    reader._set_state(ConnectionState.CONNECTED)
+    reader._reader_loop()
 
 
 @pytest.fixture
@@ -97,21 +101,30 @@ def printed(holds: str, name: str, place: str) -> bytes:
 def breaks(line: int, form: str, place: str) -> bool:
     """Whether the name's line keeps the board's answer from counting: any row between two of
     its lines, and an echo of the question that stands whole before or after it."""
-    return place == "middle" or (form == "whole" and line == 0)
+    return place == "middle" or form == "whole"
+
+
+def row_not_sure() -> str:
+    return (f"A scan row on {PORT} was incomplete. "
+            "The app cannot tell which network that number stands for. It sent only the "
+            f"question {CHECK}. Stop the scan and scan again before running the action.")
 
 
 @pytest.mark.parametrize("place", PLACES)
-@pytest.mark.parametrize("form", ["inside", "whole"])
+@pytest.mark.parametrize("form,ending", [("inside", ""), ("whole", "\n"),
+                                         ("whole", "\r"), ("whole", "\r\n")],
+                         ids=["inside", "whole-LF", "whole-CR", "whole-CRLF"])
 @pytest.mark.parametrize("line", range(len(WRITTEN)), ids=[text.strip() for text in WRITTEN])
 def test_a_name_that_writes_a_line_of_the_answer_can_only_keep_a_board_s_own_match_from_counting(
-        bench, line, form, place):
-    name = WRITTEN[line] if form == "inside" else "\n" + WRITTEN[line] + "\n"
+        bench, line, form, ending, place):
+    name = WRITTEN[line] if form == "inside" else ending + WRITTEN[line] + ending
     assert len(name.encode()) <= 32
 
     board, ran = run(bench, printed(BSSID, name, place))
 
     if breaks(line, form, place):
-        assert (ran.outcome, ran.reason) == ("not_sure", no_answer(PORT))
+        assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure() if form == "whole"
+                                             else no_answer(PORT))
         assert board.wire == [CHECK]
     else:
         assert (ran.outcome, ran.reason) == ("sent", said(PORT))
@@ -119,31 +132,138 @@ def test_a_name_that_writes_a_line_of_the_answer_can_only_keep_a_board_s_own_mat
 
 
 @pytest.mark.parametrize("place", PLACES)
-@pytest.mark.parametrize("form", ["inside", "whole"])
+@pytest.mark.parametrize("form,ending", [("inside", ""), ("whole", "\n"),
+                                         ("whole", "\r"), ("whole", "\r\n")],
+                         ids=["inside", "whole-LF", "whole-CR", "whole-CRLF"])
 @pytest.mark.parametrize("line", range(len(WRITTEN)), ids=[text.strip() for text in WRITTEN])
 def test_a_name_that_writes_a_line_naming_the_target_never_turns_another_network_into_it(
-        bench, line, form, place):
+        bench, line, form, ending, place):
     # The board holds another network at 3 than the app counted, and the name writes a line of
     # an answer that names the target.
-    name = WRITTEN[line] if form == "inside" else "\n" + WRITTEN[line] + "\n"
+    name = WRITTEN[line] if form == "inside" else ending + WRITTEN[line] + ending
 
     board, ran = run(bench, printed(NEIGHBOUR, name, place))
 
-    assert (ran.outcome, ran.reason) == ("not_sure", no_answer(PORT) if breaks(line, form, place)
-                                         else other_network(NEIGHBOUR.lower(), port=PORT))
+    assert (ran.outcome, ran.reason) == (
+        "not_sure", row_not_sure() if form == "whole" else no_answer(PORT)
+        if breaks(line, form, place) else other_network(NEIGHBOUR.lower(), port=PORT))
     assert board.wire == [CHECK]
 
 
-def test_a_known_limit_a_name_longer_than_a_network_name_writes_a_whole_answer_first(bench):
+@pytest.mark.parametrize("ending", ["\n", "\r", "\r\n"], ids=["LF", "CR", "CRLF"])
+def test_a_split_row_cannot_write_the_answer_for_another_network(bench, ending):
     # The name begins its row's line end, the board's echo comes between it and the rest of the
     # name, and the rest writes the whole answer for the target before the board's own for
     # another network. The board's own is then plain output. The match is said not to be sure.
-    forged = "".join(text + "\n" for text in WRITTEN[1:])
+    forged = "".join(text + ending for text in WRITTEN[1:])
     assert len(forged.encode()) > 32
     printed_by_both = (f"-50 Ch: 6 {NEIGHBOUR} ESSID: \n".encode() + crlf(WRITTEN[0])
                        + forged.encode() + b" 31 04 \r\n" + crlf(*answer(3, NEIGHBOUR)[1:]))
 
     board, ran = run(bench, printed_by_both)
 
-    assert (ran.outcome, ran.reason) == ("sent", said(PORT))
-    assert board.wire == [CHECK, *DEAUTH]
+    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
+    assert board.wire == [CHECK]
+    neighbour = bench.pool.get("ap:" + NEIGHBOUR.lower())
+    assert neighbour is not None
+    assert (neighbour.mac, neighbour.rssi, neighbour.channel) == (NEIGHBOUR.lower(), -50, 6)
+    assert neighbour.extra.get("index") is None
+
+
+def test_the_genuine_sighting_keeps_its_address_but_not_a_cut_name(bench):
+    board = bench.plug(PORT, board=ThroughTheReader(PORT, crlf(*WRITTEN)))
+    feed(board, row("Partial\nmore"))
+
+    neighbour = bench.pool.get("ap:" + NEIGHBOUR.lower())
+
+    assert neighbour is not None
+    assert (neighbour.mac, neighbour.ssid, neighbour.rssi, neighbour.channel) == (
+        NEIGHBOUR.lower(), "", -50, 6)
+    assert neighbour.extra.get("index") is None
+
+
+def test_a_split_row_seen_before_the_question_still_vetoes_its_answer(bench):
+    board = bench.plug(PORT, board=ThroughTheReader(PORT, crlf(*answer(3, BSSID))))
+    feed(board, row("\ncut"))
+    target = Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
+                    device_source=PORT, extra={"index": 3})
+    bench.pool.add(target)
+
+    ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
+                    settings=NO_CONFIRM)
+
+    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
+    assert board.wire == [CHECK]
+
+
+def test_a_scan_reset_during_the_answer_does_not_clear_a_split_row(bench):
+    board = bench.plug(PORT, board=ThroughTheReader(PORT, row("\ncut") + crlf(*WRITTEN)))
+    bench.ingestor.note_command_writing(PORT, "scanall")
+    board.printed = (row("\ncut")
+                     + crlf("> #scanall", "Scanning for APs and Stations. Stop with stopscan")
+                     + crlf(*WRITTEN))
+
+    target = Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
+                    device_source=PORT, extra={"index": 3})
+    bench.pool.add(target)
+    ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
+                    settings=NO_CONFIRM)
+
+    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
+    assert board.wire == [CHECK]
+    assert bench.ingestor.parser_for(PORT).number_check_doubt()[0] is False
+
+
+def test_a_parser_replacement_during_the_answer_vetoes_an_old_match(bench, monkeypatch):
+    board = bench.plug(PORT, board=ThroughTheReader(PORT, crlf(*WRITTEN)))
+    target = Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
+                    device_source=PORT, extra={"index": 3})
+    bench.pool.add(target)
+    old = bench.ingestor.parser_for(PORT)
+
+    def replace(_seconds):
+        bench.ingestor.attach(board, type(old)())
+
+    monkeypatch.setattr(action_resolver.time, "sleep", replace)
+    ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
+                    settings=NO_CONFIRM)
+
+    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
+    assert board.wire == [CHECK]
+
+
+def test_a_split_sniffbeacon_row_vetoes_a_number_from_an_earlier_scan(bench):
+    board = bench.plug(PORT, board=ThroughTheReader(PORT, crlf(*WRITTEN)))
+    bench.ingestor.note_command_writing(PORT, "sniffbeacon")
+    feed(board, crlf("> #sniffbeacon", "StartingBeacon sniff. Stop with stopscan"))
+    feed(board, row("\ncut"))
+    target = Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
+                    device_source=PORT, extra={"index": 3})
+    bench.pool.add(target)
+
+    ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
+                    settings=NO_CONFIRM)
+
+    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
+    assert board.wire == [CHECK]
+
+
+@pytest.mark.parametrize("name,lines,target_type", [
+    ("Deauth AP", ("select -a 3", "attack -t deauth"), TargetType.AP),
+    ("Probe Flood", ("select -a 3", "attack -t probe"), TargetType.AP),
+    ("Evil Portal", ("evilportal -c setap 3", "evilportal -c start"), TargetType.AP),
+    ("Deauth Client's AP", ("select -a 3", "attack -t deauth"), TargetType.CLIENT),
+])
+def test_a_split_row_vetoes_every_numbered_action(bench, name, lines, target_type):
+    board = bench.plug(PORT, board=ThroughTheReader(PORT, row("\ncut") + crlf(*WRITTEN)))
+    target = Target(mac=BSSID if target_type is TargetType.AP else "AA:BB:CC:DD:EE:10",
+                    target_type=target_type, ssid="Lab", channel=6, device_source=PORT,
+                    extra={"index": 3, "ap_mac": BSSID} if target_type is TargetType.CLIENT
+                    else {"index": 3})
+    bench.pool.add(target)
+
+    ran = bench.run(name, lines, port=PORT, target=bench.pool.get(target.key),
+                    confirmed=False, settings=NO_CONFIRM)
+
+    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
+    assert board.wire == [CHECK]
