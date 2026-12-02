@@ -310,6 +310,32 @@ def test_format_plan_marks_refused_and_runnable():
     assert "REFUSED" in out  # real safety.classify flags deauth, COM3 not armed
 
 
+@pytest.mark.parametrize(("firmware", "command", "armed", "mark"), [
+    (("bluestress", ""), "START", (), "REFUSED (illegal-tx"),
+    (("marauder", ""), "START", (), "[send]"),
+    (("lxvenode", "lxveos"), "evilportal stop", (), "[send]"),
+    (None, "evilportal stop", (), "REFUSED (lab-only, firmware not known"),
+    (("bluestress", ""), "START", ("COM3",), "send [illegal-tx, ARMED]"),
+])
+def test_preview_and_run_agree_for_the_selected_firmware(firmware, command, armed, mark):
+    mission = _mission(MissionStep("COM3", command))
+    selected = {"COM3": firmware} if firmware else {}
+    plan = plan_mission(mission)
+    preview = format_plan(plan, armed_ports=armed, firmware_by_port=selected)
+    sends = RecordingSender()
+    run = run_mission(mission, send=sends, armed_ports=armed,
+                      firmware_by_port=selected, sleep=lambda _s: None)
+
+    assert mark in preview
+    assert bool(run.refused) == ("REFUSED" in mark)
+    assert sends.sent == ([] if run.refused else [("COM3", command)])
+
+
+def test_preview_without_a_selected_firmware_says_it_is_not_known():
+    mission = _mission(MissionStep("COM3", "scan"))
+    assert "firmware not known" in format_plan(plan_mission(mission))
+
+
 def test_format_plan_reports_non_runnable():
     mission = Mission(name="bad", devices=["COM3"], steps=[MissionStep("COM9", "scan")])
     out = format_plan(plan_mission(mission))

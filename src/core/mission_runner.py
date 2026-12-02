@@ -245,13 +245,15 @@ def run_mission(
     return runner.run(plan)
 
 
-def format_plan(plan: MissionPlan, *, armed_ports: Iterable[str] = ()) -> str:
+def format_plan(plan: MissionPlan, *, armed_ports: Iterable[str] = (),
+                firmware_by_port: FirmwareByPort | None = None) -> str:
     """Render a plan as a human-readable schedule (the CLI dry-run view) — pure, no I/O.
 
     Marks each active step, previews which offensive verbs would be refused for lack of ARM, lists
     skipped steps with their reason, and prints the lower-bound timeline.
     """
     armed = frozenset(armed_ports)
+    selected = firmware_by_port if firmware_by_port is not None else {}
     lines = [f"Mission: {plan.mission_name}"]
     if not plan.runnable:
         lines.append("  NOT RUNNABLE:")
@@ -262,13 +264,14 @@ def format_plan(plan: MissionPlan, *, armed_ports: Iterable[str] = ()) -> str:
     lines.append(f"  {len(active)} active step(s), ~{plan.total_delay:g}s total delay:")
     for i, pstep in enumerate(active, 1):
         step = pstep.step
-        danger = safety.classify(step.command)
+        danger, unknown = _danger_for(step.command, step.device_port, selected)
+        identity = ", firmware not known" if unknown else ""
         if danger and step.device_port not in armed:
-            mark = f"REFUSED ({danger}, {step.device_port} not ARMED)"
+            mark = f"REFUSED ({danger}{identity}, {step.device_port} not ARMED)"
         elif danger:
-            mark = f"send [{danger}, ARMED]"
+            mark = f"send [{danger}{identity}, ARMED]"
         else:
-            mark = "send"
+            mark = "send [firmware not known]" if unknown else "send"
         delay = f" then wait {step.delay_after:g}s" if step.delay_after > 0 else ""
         lines.append(f"    {i}. {step.device_port} <- {step.command!r}  [{mark}]{delay}")
 
@@ -316,7 +319,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.execute:
         print(format_plan(plan, armed_ports=args.arm))
-        print("\n(dry-run - pass --execute to send over open connections)")
+        print("\n(dry-run; no command was sent)")
         return 0 if plan.runnable else 1
 
     from src.core.device_manager import DeviceManager

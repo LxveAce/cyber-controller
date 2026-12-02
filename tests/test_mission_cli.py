@@ -54,6 +54,8 @@ def test_run_mission_cli_dry_runs_a_valid_mission(tmp_path, capsys):
     assert rc == 0
     assert "Mission: recon" in out and "scan" in out
     assert "dry-run" in out  # the safe default — no device I/O
+    assert "firmware not known" in out
+    assert "--execute to send over open connections" not in out
 
 
 def test_run_mission_cli_bad_path_returns_nonzero(tmp_path):
