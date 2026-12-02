@@ -672,6 +672,34 @@ def test_a_kept_download_recovers_before_its_record_is_used(monkeypatch):
     assert not recovery_of(path).exists()
 
 
+def test_record_lookup_retries_one_refused_restore_without_sleep(monkeypatch):
+    path, record, refused, _error = a_failed_rollback(monkeypatch)
+    refused[0] = False
+    replace = downloads.os.replace
+    seen = []
+
+    def once(origin, target):
+        if origin == str(recovery_of(path)) and target == path and not seen:
+            seen.append(True)
+            raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
+        replace(origin, target)
+
+    monkeypatch.setattr(downloads.os, "replace", once)
+    now, waits = [0.0], []
+
+    def wait(seconds):
+        waits.append(seconds)
+        now[0] += seconds
+
+    assert downloads.record_of(path, _replace_wait=wait,
+                               _replace_clock=lambda: now[0]).sha256 == hashlib.sha256(BODY).hexdigest()
+    assert seen == [True]
+    assert len(waits) == 1
+    assert Path(path).read_bytes() == BODY
+    assert Path(path + ".meta").read_bytes() == record
+    assert not recovery_of(path).exists()
+
+
 def test_an_unrestored_copy_refuses_another_fetch_and_a_kept_list(monkeypatch):
     path, record, _refused, _error = a_failed_rollback(monkeypatch)
     github = serve(monkeypatch, {FILE: NEWER})

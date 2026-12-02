@@ -278,6 +278,66 @@ def test_retry_wait_releases_fetch_lock_for_the_other_fetch(monkeypatch):
     assert downloads.record_of(path).sha256 == hashlib.sha256(payload).hexdigest()
 
 
+def test_record_restore_wait_releases_fetch_lock(monkeypatch):
+    old_url, new_url = "https://github.com/x/old/fw.bin", "https://github.com/x/new/fw.bin"
+    old, new = b"old firmware", b"new firmware"
+    cache = flash_core.cache_dir()
+    name = "record-lock-refused.bin"
+    serve(monkeypatch, {old_url: old})
+    path = flash_core.download_to(old_url, cache, name, lambda _s: None)
+    flash_core._downloaded_paths.clear()
+    recovery = Path(cache) / ".recovery" / name
+    recovery.parent.mkdir(exist_ok=True)
+    os.replace(path, recovery)
+    Path(path).write_bytes(new)
+    source = serve(monkeypatch, {new_url: new})
+    replace = os.replace
+    waiting, other_done = threading.Event(), threading.Event()
+    refused, results, errors = [], [], []
+
+    def once(origin, target):
+        if origin == str(recovery) and target == path and not refused:
+            refused.append(True)
+            raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
+        replace(origin, target)
+
+    monkeypatch.setattr(downloads.os, "replace", once)
+
+    def wait(_seconds):
+        waiting.set()
+        assert other_done.wait(5), "record lookup held the fetch lock during a retry wait"
+
+    def first():
+        try:
+            results.append(flash_core.download_to(new_url, cache, name, lambda _s: None,
+                                                  _replace_wait=wait))
+        except BaseException as exc:
+            errors.append(exc)
+
+    def second():
+        try:
+            assert waiting.wait(5)
+            results.append(flash_core.download_to(new_url, cache, name, lambda _s: None))
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            other_done.set()
+
+    threads = [threading.Thread(target=first), threading.Thread(target=second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(6)
+    assert not any(thread.is_alive() for thread in threads)
+    assert refused == [True]
+    assert errors == []
+    assert results == [path, path]
+    assert source.asked == [new_url]
+    assert Path(path).read_bytes() == new
+    assert downloads.record_of(path).sha256 == hashlib.sha256(new).hexdigest()
+    assert not recovery.exists()
+
+
 @pytest.mark.parametrize("reason", ["directory", "disk-full"])
 def test_nonsharing_replace_refusal_is_not_retried(monkeypatch, reason):
     url = "https://github.com/x/new/fw.bin"

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import contextvars
 import datetime
 import errno
 import functools
@@ -71,6 +72,7 @@ _RECOVERY_LOCKS: dict[str, threading.RLock] = {}
 # A brief Windows sharing/access refusal may clear as a scanner releases the file.
 REPLACE_RETRY_SECONDS = 0.2
 _REPLACE_RETRY_STEP_SECONDS = 0.02
+_RETRY_ACTIVE = contextvars.ContextVar("firmware_cache_replace_retry", default=False)
 
 
 class Refused(ValueError):
@@ -106,20 +108,26 @@ def retry_busy_replaces(action):
     """Retry a whole fetch after its locks have unwound; never wait inside a replace."""
     @functools.wraps(action)
     def retry(*args, _replace_wait=time.sleep, _replace_clock=time.monotonic, **kwargs):
-        until = _replace_clock() + REPLACE_RETRY_SECONDS
-        first_refusal = None
-        while True:
-            try:
-                return action(*args, **kwargs)
-            except Refused as exc:
-                if not _busy_replace_caused(exc):
-                    raise
-                if first_refusal is None:
-                    first_refusal = exc
-                remaining = until - _replace_clock()
-                if remaining <= 0:
-                    raise first_refusal
-                _replace_wait(min(_REPLACE_RETRY_STEP_SECONDS, remaining))
+        if _RETRY_ACTIVE.get():
+            return action(*args, **kwargs)
+        token = _RETRY_ACTIVE.set(True)
+        try:
+            until = _replace_clock() + REPLACE_RETRY_SECONDS
+            first_refusal = None
+            while True:
+                try:
+                    return action(*args, **kwargs)
+                except Refused as exc:
+                    if not _busy_replace_caused(exc):
+                        raise
+                    if first_refusal is None:
+                        first_refusal = exc
+                    remaining = until - _replace_clock()
+                    if remaining <= 0:
+                        raise first_refusal
+                    _replace_wait(min(_REPLACE_RETRY_STEP_SECONDS, remaining))
+        finally:
+            _RETRY_ACTIVE.reset(token)
     return retry
 
 
@@ -375,6 +383,7 @@ def _reconcile(path: str) -> None:
     _remove_empty_recovery_dir(aside)
 
 
+@retry_busy_replaces
 def record_of(path: str) -> Optional[Record]:
     """The record beside the download at *path*, or None when there is none that says what
     arrived: its address, its SHA-256, its length and when."""
