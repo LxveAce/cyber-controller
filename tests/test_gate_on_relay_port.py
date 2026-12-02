@@ -8,7 +8,7 @@ from src.core import serial_handler
 from src.core.broadcast import BroadcastVerb
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
-from src.core.device_manager import DeviceManager, Origin, PortGated, SendRefused
+from src.core.device_manager import DeviceManager, Origin, PortGated, SendRefused, Stop
 from src.core.flash_engine import FlashEngine
 from src.models.device import Device
 from src.ui.web import app as webapp
@@ -317,7 +317,7 @@ def test_a_new_connection_has_a_new_guard(monkeypatch, relay):
     printed(_port, PROMPT)
     assert dm.gate("COM9") is not None
 
-    dm.close_connection("COM9")
+    dm.close_connection("COM9", clear_gate=True)
     replacement = Recorder()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
     dm.open_connection("COM9")
@@ -433,3 +433,72 @@ def test_a_node_guard_and_erase_question_return_with_the_same_board(monkeypatch)
     finally:
         dm.close_connection("COM9")
         hub.close()
+
+
+def test_a_node_guard_survives_an_unasked_connection_close(monkeypatch, relay):
+    port, dm, _hub, _bus, _pool = relay
+    printed(port, PROMPT)
+    dm.close_connection("COM9")
+    replacement = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
+
+    dm.open_connection("COM9")
+
+    assert dm.gate("COM9") is not None
+    assert dm.gate("COM9").relay is True
+
+
+def test_a_different_board_does_not_inherit_a_node_guard(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    first = Device(port="COM9", firmware="lxvenode", vid="1234", pid="5678",
+                   serial_number="first")
+    dm.add_device(first)
+    try:
+        dm.open_connection("COM9")
+        printed(port, PROMPT)
+        dm.remove_device("COM9", gone=True)
+        replacement = Recorder()
+        monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
+        dm.add_device(Device(port="COM9", firmware="lxvenode", vid="1234", pid="5678",
+                             serial_number="second"))
+        dm.open_connection("COM9")
+
+        assert dm.gate("COM9") is None
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_an_unguarded_node_port_does_not_claim_the_far_gate_is_open(relay):
+    _port, dm, _hub, _bus, _pool = relay
+
+    with pytest.raises(SendRefused) as refusal:
+        dm.unlock_gate("COM9", "hunter2", timeout=0.1, settle=0.0)
+
+    assert "cannot tell" in str(refusal.value)
+    assert "board behind" in str(refusal.value)
+
+
+def test_broadcast_says_a_node_port_printed_a_gate_line(page):
+    port, _dm, _hub, client = page
+    printed(port, PROMPT)
+
+    response = client.post("/api/broadcast", json={"ports": ["COM9"], "command": "status"},
+                           headers=HDR)
+
+    assert response.status_code == 409
+    assert "printed" in response.get_json()["error"]
+    assert "cannot be sure" in response.get_json()["error"]
+
+
+def test_a_stop_held_at_send_time_warns_that_the_far_board_may_transmit(relay):
+    port, dm, _hub, _bus, _pool = relay
+    printed(port, PROMPT)
+
+    with pytest.raises(PortGated) as refusal:
+        dm.send_text("COM9", "stop", origin=Origin.BROADCAST, stop=Stop())
+
+    assert "may still be transmitting" in str(refusal.value)
+    assert "board itself" in str(refusal.value)
+    assert not any(event[0] == "write" for event in port.events)
