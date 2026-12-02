@@ -411,6 +411,21 @@ def test_a_secret_looking_network_name_stays_serial_data(bench, echoed):
     assert echoed == []
 
 
+def test_an_uncertain_write_keeps_only_the_earlier_clean_echo(bench, echoed, monkeypatch):
+    board = bench.plug()
+    secret = "join -a 3 -p hunter2"
+    bench.with_table(monkeypatch, TargetAction(
+        "Join", "status", "Join a network", ActionCategory.UTILITY, pre_commands=[secret]))
+    board.fails(2, flush_failed("status"))
+
+    run = bench.run("Join", (secret, "status"))
+
+    assert run.outcome == "unknown" and run.written == 1
+    assert "cannot tell whether command 2 of 2 reached" in run.reason
+    assert board.wire == [secret]
+    assert echoed == [("route", "[COM3] > join -a 3 -p [removed]")]
+
+
 def test_whoever_listens_to_the_port_hears_each_line_a_run_wrote(bench):
     board = bench.plug()
     board.fails(4, not_written("sniffpmkid"))
