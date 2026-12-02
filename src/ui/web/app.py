@@ -3057,7 +3057,7 @@ def create_app(
         body = {"error": error, "needs_confirm": True, "danger": danger,
                 "label": safety.lab_only_warning_text(text, danger)}
         device = device_manager.get_device(port)
-        if device is not None and arm_gate.supports_arm(device.firmware):
+        if device is not None and arm_gate.supports_arm(device.relays or device.firmware):
             body["arm_state"] = device.arm_state
             words = arm_gate.before_attack(device, text, time.monotonic())
             if words:

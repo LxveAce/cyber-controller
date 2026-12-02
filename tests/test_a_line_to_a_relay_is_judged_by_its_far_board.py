@@ -56,6 +56,33 @@ def test_an_attack_of_the_far_board_asks_as_it_does_on_that_board_connected_dire
     assert conn.wire == [ATTACK + "\n"]
 
 
+@pytest.mark.parametrize(("state", "words"), [
+    ("safe", "last said it is not armed"),
+    ("pending", "waiting for its arm code"),
+    ("armed", "does not know whether this board is armed"),
+    ("", "does not know whether this board is armed"),
+])
+def test_a_relay_consent_names_what_the_far_board_last_said(ws, relay, state, words):  # noqa: F811
+    conn, direct = relay
+    ws.start()
+    for port in ("COM9", "COM8"):
+        ws.dm.get_device(port).arm_state = state
+    for port in ("COM9", "COM8"):
+        status, body = typed(ws, port, ATTACK)
+        assert status == 403
+        assert body["arm_state"] == state
+        assert words in body["label"]
+    assert conn.wire == direct.wire == []
+
+
+def test_a_relay_without_a_chosen_arm_firmware_adds_no_arm_state(ws):  # noqa: F811
+    _node, conn = ws.node()
+    ws.start()
+    status, body = typed(ws, "COM9", ATTACK)
+    assert status == 403 and "arm_state" not in body
+    assert conn.wire == []
+
+
 def test_the_far_board_s_stop_goes_without_a_question(ws, relay):  # noqa: F811
     conn, direct = relay
     ws.start()
