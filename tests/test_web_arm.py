@@ -676,7 +676,9 @@ UP_ELEVEN_HOURS = 42421.5
 
 
 def test_no_answer_record_log_or_state_of_the_app_holds_the_code(ws, waits, caplog, monkeypatch):
-    monkeypatch.setattr(device_module, "time", SimpleNamespace(monotonic=lambda: UP_ELEVEN_HOURS))
+    arm_clock = SimpleNamespace(monotonic=lambda: UP_ELEVEN_HOURS)
+    monkeypatch.setattr(device_module, "time", arm_clock)
+    monkeypatch.setattr(arm_api, "time", arm_clock)
     board = ws.lxveos()
     ws.start()
     answers = []
@@ -696,10 +698,23 @@ def test_no_answer_record_log_or_state_of_the_app_holds_the_code(ws, waits, capl
     for answer in answers:
         assert CODE not in answer.get_data(as_text=True)
     assert CODE not in repr(ws.audit.records)
-    assert CODE not in caplog.text
+    assert all(CODE not in record.getMessage() for record in caplog.records)
     device_state = {name: value for name, value in vars(ws.dm.get_device("COM7")).items()
                     if name not in {"arm_state_at", "arm_state_since", "attack_sent_at", "link_ts"}}
     assert CODE not in repr(device_state)
+
+
+def test_secrecy_check_ignores_code_digits_in_a_clock_age(ws, waits, caplog, monkeypatch):
+    monkeypatch.setattr(arm_api, "time",
+                        SimpleNamespace(monotonic=lambda: UP_ELEVEN_HOURS + 4242.0))
+    test_no_answer_record_log_or_state_of_the_app_holds_the_code(ws, waits, caplog, monkeypatch)
+
+
+def test_secrecy_check_ignores_a_log_source_line_with_code_digits(
+        ws, waits, caplog, monkeypatch):
+    record = logging.LogRecord("tests.safe", logging.WARNING, "safe.py", 4242, "safe", (), None)
+    caplog.handler.handle(record)
+    test_no_answer_record_log_or_state_of_the_app_holds_the_code(ws, waits, caplog, monkeypatch)
 
 
 def test_secrecy_check_rejects_a_log_echo_with_the_code_joined_to_arm(
