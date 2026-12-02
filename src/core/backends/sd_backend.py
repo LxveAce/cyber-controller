@@ -649,23 +649,23 @@ def _write_direct(img_path: str, device: str, on_line: Line, *,
                   on_progress: Optional[Callable[[float], None]] = None,
                   on_open: Optional[Callable[[], None]] = None) -> int:
     image_size = os.path.getsize(img_path)
-    with open(device, "r+b", buffering=0) as drive:
-        observed = _disk_id_from_header(drive.read(1024))
+    with open(device, "r+b", buffering=0) as fh:
+        observed = _disk_id_from_header(fh.read(1024))
         if observed != expected_disk_id:
             raise ValueError("medium signature changed after the final drive scan")
-        drive.seek(0)
+        fh.seek(0)
         if on_open:
             on_open()
         written = 0
         with open(img_path, "rb") as image:
             for chunk in iter(lambda: image.read(4 * _CHUNK), b""):
-                if drive.write(chunk) != len(chunk):
+                if fh.write(chunk) != len(chunk):
                     raise OSError("short raw write; drive is incomplete")
                 written += len(chunk)
                 if on_progress and image_size:
                     on_progress(min(written / image_size, 1.0))
-        drive.flush()
-        os.fsync(drive.fileno())
+        fh.flush()
+        os.fsync(fh.fileno())
     on_line(f"[sd] wrote {written} bytes to {device}")
     return 0
 
