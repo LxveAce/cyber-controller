@@ -2313,13 +2313,18 @@ def create_app(
         """Running build version for the reform SETTINGS ▸ Updates card, with the result of the
         last update check that finished in this run (the one at start, or a manual one), or
         null. GET only, no network: it reads what the checker already has."""
+        from src.core import install
         from src.version import __version__
         update = None
         if availability is not None:
             finished = availability.checker.latest_completed()
             if finished is not None:
                 update = availability.terminal(finished)
-        return jsonify({"version": __version__, "update": update})
+        state = install.snapshot()
+        installation = {"current": state.current, "recorded": state.recorded,
+                        "outcome": state.outcome, "warning": state.warning}
+        return jsonify({"version": __version__, "update": update,
+                        "installation": installation})
 
     def _update_error(code, status, retry=None):
         body = {"schema_version": 2, "error": code}

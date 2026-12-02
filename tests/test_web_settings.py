@@ -322,6 +322,22 @@ def test_version_endpoint_reports_running_build():
     assert r.get_json()["version"] == __version__
 
 
+def test_version_endpoint_reports_downgrade_only_to_signed_in_reader(monkeypatch):
+    from src.core import install
+    from src.version import __version__
+
+    monkeypatch.setattr(install, "_last_reconciliation",
+                        install.VersionState(__version__, "2.1.0-beta.2", "downgrade"))
+    assert _client(authed=False).get("/api/version").status_code == 401
+    response = _client().get("/api/version")
+    assert response.status_code == 200
+    state = response.get_json()["installation"]
+    assert state["current"] == __version__
+    assert state["recorded"] == "2.1.0-beta.2"
+    assert state["outcome"] == "downgrade"
+    assert "newer record was kept" in state["warning"]
+
+
 def test_updates_check_requires_csrf():
     assert _client().post("/api/updates/check").status_code == 403
 
