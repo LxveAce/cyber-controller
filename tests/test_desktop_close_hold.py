@@ -64,7 +64,9 @@ def test_tracked_board_work_changes_from_unknown_to_erase():
     tracker, engine = WorkTracker(), FlashEngine()
     release = tracker.reserve("erase on board A", must_finish=True)
     try:
-        before, = tracked_board_work(tracker, engine)
+        before_rows = tracked_board_work(tracker, engine)
+        assert len(before_rows) == 1
+        before, = before_rows
         assert (before.kind, before.target, before.phase, before.stoppable) == (
             "erase", "board A", "unknown", False)
         with engine._port_guard("board A", "erase"):
@@ -171,7 +173,9 @@ def test_engine_work_without_a_dispatch_reservation_still_holds_close():
     tracker, engine = WorkTracker(), FlashEngine()
     with engine._port_guard("board C", "restore"):
         assert engine._writing()
-        running, = tracked_board_work(tracker, engine)
+        running_rows = tracked_board_work(tracker, engine)
+        assert len(running_rows) == 1
+        running, = running_rows
         assert (running.kind, running.target, running.phase) == (
             "restore", "board C", "writing")
         try:
