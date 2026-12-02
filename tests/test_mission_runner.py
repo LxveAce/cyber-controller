@@ -10,6 +10,7 @@ import logging
 
 import pytest
 
+from src.core import safety
 from src.core.mission_planner import MissionContext, plan_mission
 from src.core.mission_runner import (
     MissionRefused,
@@ -20,6 +21,7 @@ from src.core.mission_runner import (
     run_mission,
 )
 from src.models.mission import Mission, MissionStep, StepCondition
+from src.protocols import PROTOCOLS, get_protocol
 
 
 class RecordingSender:
@@ -155,6 +157,46 @@ def test_default_classifier_is_real_safety_gate():
     run = runner.run(plan_mission(mission))
     assert sends.sent == [("COM3", "scan")]  # real safety.classify refused the deauth
     assert run.refused[0].command == "deauth 0"
+
+
+def test_default_danger_uses_the_selected_port_at_each_step():
+    mission = _mission(
+        MissionStep("COM3", "START"),
+        MissionStep("COM7", "START"),
+        MissionStep("COM9", "evilportal stop"),
+        MissionStep("COM5", "evilportal stop"),
+        devices=["COM3", "COM7", "COM9", "COM5"],
+    )
+    firmware = {"COM3": ("bluestress", ""), "COM7": ("marauder", ""),
+                "COM9": ("lxvenode", "lxveos")}
+    sends = RecordingSender()
+    run = MissionRunner(sends, firmware_by_port=firmware, sleep=lambda _s: None).run(
+        plan_mission(mission))
+
+    assert [(result.status, result.port) for result in run.results] == [
+        (StepStatus.REFUSED_UNSAFE, "COM3"), (StepStatus.SENT, "COM7"),
+        (StepStatus.SENT, "COM9"), (StepStatus.REFUSED_UNSAFE, "COM5")]
+    assert sends.sent == [("COM7", "START"), ("COM9", "evilportal stop")]
+    assert "firmware not known" in run.results[-1].detail
+
+
+def test_a_selected_port_that_is_armed_keeps_the_send_route():
+    mission = _mission(MissionStep("COM3", "START"))
+    sends = RecordingSender()
+    run = run_mission(mission, send=sends, armed_ports=["COM3"],
+                      firmware_by_port={"COM3": ("bluestress", "")}, sleep=lambda _s: None)
+    assert [result.status for result in run.results] == [StepStatus.SENT]
+    assert sends.sent == [("COM3", "START")]
+
+
+def test_firmware_danger_never_lowers_the_old_command_only_reading():
+    from src.core.mission_runner import _danger_for
+
+    for firmware in PROTOCOLS:
+        for info in get_protocol(firmware).cached_commands():
+            old = safety.classify(info.name)
+            now, _unknown = _danger_for(info.name, "COM3", {"COM3": (firmware, "")})
+            assert safety.worst_of(old, now) == now, (firmware, info.name, old, now)
 
 
 def test_fail_closed_when_no_armed_source():

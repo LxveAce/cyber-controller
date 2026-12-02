@@ -10,8 +10,8 @@ send for production; :func:`run_mission` is the plan-then-run convenience.
 
 Safety (never bypass :mod:`src.core.safety`):
 
-* Every command is classified with the SAME :func:`safety.classify` the Operate console's send path
-  uses. A command it marks ``lab-only`` / ``illegal-tx`` is an **offensive verb**.
+* Every command is classified for the selected port's firmware. An unknown firmware uses the
+  most dangerous catalog reading. The prior command-only reading remains a floor.
 * An offensive verb is **refused on a device that is not ARMED** — recorded as ``refused-unsafe``
   with no byte reaching the port. This mirrors the Operate console, whose offensive-TX buttons stay
   disabled until the device is ARMED.
@@ -24,7 +24,7 @@ forwards command strings the mission already contains.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -38,6 +38,7 @@ from src.core.mission_planner import (
     plan_mission,
 )
 from src.models.mission import Mission
+from src.protocols import resolve_protocol_name
 
 log = logging.getLogger(__name__)
 
@@ -46,10 +47,11 @@ log = logging.getLogger(__name__)
 Sender = Callable[[str, str], str | None]
 #: True when a port is ARMED (offensive verbs allowed on it).
 ArmedCheck = Callable[[str], bool]
-#: Danger classifier — same contract as ``safety.classify(cmd) -> "" | "lab-only" | "illegal-tx"``.
+#: Optional one-command danger classifier for callers that supply their own reading.
 Classifier = Callable[[str], str]
 #: Sleep for N seconds (injected so tests never actually wait).
 Sleeper = Callable[[float], None]
+FirmwareByPort = Mapping[str, tuple[str, str]]
 
 
 class StepStatus(Enum):
@@ -113,6 +115,14 @@ def _default_armed(_port: str) -> bool:
     return False
 
 
+def _danger_for(command: str, port: str, firmware_by_port: FirmwareByPort) -> tuple[str, bool]:
+    firmware, relayed = firmware_by_port.get(port, ("", ""))
+    known = resolve_protocol_name(firmware) is not None
+    danger = (safety.command_danger(command, firmware, relayed) if known
+              else safety.command_danger(command, "lxvenode"))
+    return safety.worst_of(safety.classify(command), danger), not known
+
+
 class MissionRunner:
     """Executes a :class:`MissionPlan`. All effects (send / arm-check / sleep) are injected."""
 
@@ -121,11 +131,13 @@ class MissionRunner:
         send: Sender,
         *,
         classify: Classifier | None = None,
+        firmware_by_port: FirmwareByPort | None = None,
         is_armed: ArmedCheck | None = None,
         sleep: Sleeper | None = None,
     ) -> None:
         self._send = send
-        self._classify = classify if classify is not None else safety.classify
+        self._classify = classify
+        self._firmware_by_port = firmware_by_port if firmware_by_port is not None else {}
         self._is_armed = is_armed if is_armed is not None else _default_armed
         if sleep is not None:
             self._sleep = sleep
@@ -152,7 +164,10 @@ class MissionRunner:
             step = pstep.step
             port, command = step.device_port, step.command
 
-            danger = self._classify(command)
+            if self._classify is None:
+                danger, unknown = _danger_for(command, port, self._firmware_by_port)
+            else:
+                danger, unknown = self._classify(command), False
             if danger and not self._is_armed(port):
                 log.info("mission '%s': refusing %s on un-ARMED %s (%s)",
                          plan.mission_name, danger, port, first_word(command))
@@ -162,7 +177,9 @@ class MissionRunner:
                     StepResult(
                         pstep,
                         StepStatus.REFUSED_UNSAFE,
-                        f"'{command}' is {danger}; {port} is not ARMED",
+                        f"'{command}' is {danger}; "
+                        + ("firmware not known; " if unknown else "")
+                        + f"{port} is not ARMED",
                     )
                 )
                 continue
@@ -208,6 +225,7 @@ def run_mission(
     context: MissionContext | None = None,
     armed_ports: Iterable[str] = (),
     classify: Classifier | None = None,
+    firmware_by_port: FirmwareByPort | None = None,
     sleep: Sleeper | None = None,
 ) -> MissionRun:
     """Plan *mission* against *context*, then run it — the one-call convenience.
@@ -220,6 +238,7 @@ def run_mission(
     runner = MissionRunner(
         send,
         classify=classify,
+        firmware_by_port=firmware_by_port,
         is_armed=lambda p: p in armed,
         sleep=sleep,
     )
