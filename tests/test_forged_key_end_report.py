@@ -84,6 +84,32 @@ def test_an_end_inside_an_air_name_cannot_end_the_mask(position, monkeypatch):
     assert report.text.count("scan finished at channel 6") == 33
 
 
+def test_one_line_key_with_prose_after_end_holds_a_later_short_tail(monkeypatch):
+    data = _key_parts()
+    own = "I (7) app: "
+    unrelated = "I (8) wifi: scan finished at channel 6"
+    printed = [own + "-----BEGIN PRIVATE KEY----- " + data[1] +
+               " -----END PRIVATE KEY----- wrote it",
+               *[unrelated] * 33, own + data[-1]]
+    conn = SerialConnection("INERT")
+    heard: list[str] = []
+    conn.on_line(heard.append)
+    conn._serial = _Reads(conn, [("\n".join(printed) + "\n").encode()])
+    conn._set_state(ConnectionState.CONNECTED)
+    conn._reader_loop()
+
+    ring = diagnostics.RingLogHandler()
+    monkeypatch.setattr(diagnostics, "_RING", ring)
+    for line in heard:
+        ring.emit(logging.LogRecord("cc.board", logging.INFO, __file__, 1, line, None, None))
+    report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
+
+    assert len(heard) == len(printed)
+    assert not any(part in report.text for part in data[1:])
+    assert report.text.count(unrelated) == 33
+    assert report.removed.get("private-key") == 1
+
+
 def test_a_long_report_after_forged_end_reads_each_key_line_once(monkeypatch):
     data = _key_parts()
     ring = diagnostics.RingLogHandler()
