@@ -95,7 +95,8 @@ class Readers:
         conn.on_line(lambda line: self.noted.append((line, watch.gated)))
 
     def page(self) -> list[str]:
-        return [data["line"] for event, data in self.emitted if event == "serial_output"]
+        return [data["line"] for event, data in self.emitted
+                if event == "serial_output" and "line" in data]
 
     def close(self) -> None:
         self.app.extensions["cc_begin_close"]()
