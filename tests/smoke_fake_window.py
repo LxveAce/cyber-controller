@@ -71,8 +71,10 @@ def show_window(title: str) -> None:
         wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int,
         ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND, wintypes.HANDLE,
         wintypes.HANDLE, ctypes.c_void_p)
+    size = os.environ.get("SMOKE_FAKE_SIZE", "1280x820")
+    width, height = (int(value) for value in size.split("x"))
     made = user32.CreateWindowExW(0, "STATIC", title, WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                                  0, 0, 1280, 820, None, None, None, None)
+                                  0, 0, width, height, None, None, None, None)
     assert made, "the stand-in could not make its window"
 
 
