@@ -19,6 +19,8 @@ from __future__ import annotations
 import collections
 import contextlib
 import datetime
+import errno
+import functools
 import hashlib
 import io
 import os
@@ -66,12 +68,59 @@ _RECOVERY = ".recovery"
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _RECOVERY_LOCKS_GUARD = threading.Lock()
 _RECOVERY_LOCKS: dict[str, threading.RLock] = {}
+# A brief Windows sharing/access refusal may clear as a scanner releases the file.
+REPLACE_RETRY_SECONDS = 0.2
+_REPLACE_RETRY_STEP_SECONDS = 0.02
 
 
 class Refused(ValueError):
     """A download was refused. What it says is for the person.
 
     It is a ``ValueError``, as a name that was refused has always been."""
+
+
+class _BusyReplace(PermissionError):
+    """A replace refused for a moment, distinguished from other disk operations."""
+
+
+def _replace(origin: str, target: str) -> None:
+    try:
+        os.replace(origin, target)
+    except PermissionError as exc:
+        code = getattr(exc, "winerror", None)
+        busy = code in (5, 32, 33) or code is None and exc.errno == errno.EACCES
+        if busy and not os.path.isdir(target):
+            raise _BusyReplace(exc.errno, exc.strerror, origin, code, target) from exc
+        raise
+
+
+def _busy_replace_caused(exc: BaseException) -> bool:
+    while exc is not None:
+        if isinstance(exc, _BusyReplace):
+            return True
+        exc = exc.__cause__
+    return False
+
+
+def retry_busy_replaces(action):
+    """Retry a whole fetch after its locks have unwound; never wait inside a replace."""
+    @functools.wraps(action)
+    def retry(*args, _replace_wait=time.sleep, _replace_clock=time.monotonic, **kwargs):
+        until = _replace_clock() + REPLACE_RETRY_SECONDS
+        first_refusal = None
+        while True:
+            try:
+                return action(*args, **kwargs)
+            except Refused as exc:
+                if not _busy_replace_caused(exc):
+                    raise
+                if first_refusal is None:
+                    first_refusal = exc
+                remaining = until - _replace_clock()
+                if remaining <= 0:
+                    raise first_refusal
+                _replace_wait(min(_REPLACE_RETRY_STEP_SECONDS, remaining))
+    return retry
 
 
 class Said(NamedTuple):
@@ -319,7 +368,7 @@ def _reconcile(path: str) -> None:
         raise Refused(f"{name} has an older copy saved for recovery, but it does not match "
                       "its record. This download cannot be used yet.")
     try:
-        os.replace(aside, path)
+        _replace(aside, path)
     except OSError as exc:
         raise Refused(f"{name} has an older copy saved for recovery. The system will not "
                       "restore it yet, so this download cannot be used.") from exc
@@ -716,18 +765,18 @@ def _put_in_place(arriving: str, path: str, recorded: bool) -> None:
             os.makedirs(recovery_dir, exist_ok=True)
             kept_files.secure_dir(recovery_dir)
             try:
-                os.replace(path, aside)
+                _replace(path, aside)
             except BaseException:
                 _remove_empty_recovery_dir(aside)
                 raise
         try:
-            os.replace(arriving, path)
+            _replace(arriving, path)
             if recorded:
-                os.replace(arriving + _RECORD, path + _RECORD)
+                _replace(arriving + _RECORD, path + _RECORD)
         except BaseException:
             if had:
                 try:
-                    os.replace(aside, path)
+                    _replace(aside, path)
                 except OSError as exc:
                     raise Refused(f"{os.path.basename(path)} could not be replaced. The older "
                                   "copy is saved for recovery. This download cannot be used "

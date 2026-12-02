@@ -1307,6 +1307,7 @@ def _have(url: str, dest: str, most: int, on_line: Line) -> None:
     _downloaded_paths[dest] = url
 
 
+@downloads.retry_busy_replaces
 def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
     """Download `url` into `cache_dir` under the sanitized basename `name`, returning the path:
     of the kept file, or of the copy a flash takes of it (``copies_into``).
@@ -1390,6 +1391,7 @@ def _the_member_ending_in(zip_path: str, archive: str, ending: str) -> str:
     return found[0]
 
 
+@downloads.retry_busy_replaces
 def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str, on_line: Line,
                          by_ending: bool = False) -> str:
     """Download a `.zip` release asset into `cache_dir` and extract `member`

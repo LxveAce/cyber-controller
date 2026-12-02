@@ -85,12 +85,18 @@ def test_two_fetches_restore_an_older_copy_before_replacement(monkeypatch):
     replace = os.replace
     record_failed = []
     block_rollback = [True]
+    refuse_restore_once = [False]
+    restore_refused = []
 
     def refuses(origin, target):
         if target == path + ".meta" and not record_failed:
             record_failed.append(True)
             raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
         if target == path and record_failed and block_rollback[0]:
+            raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
+        if (target == path and refuse_restore_once[0] and not restore_refused
+                and origin == str(Path(path).parent / ".recovery" / Path(path).name)):
+            restore_refused.append(True)
             raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
         replace(origin, target)
 
@@ -100,6 +106,7 @@ def test_two_fetches_restore_an_older_copy_before_replacement(monkeypatch):
     recovery = Path(path).parent / ".recovery" / Path(path).name
     assert recovery.read_bytes() == old
     block_rollback[0] = False
+    refuse_restore_once[0] = True
     source.asked.clear()
     open_answer = source.open
 
@@ -127,11 +134,207 @@ def test_two_fetches_restore_an_older_copy_before_replacement(monkeypatch):
         thread.join()
 
     assert errors == []
+    assert restore_refused == [True]
     assert results == [path, path]
     assert source.asked == [newer_url]
     assert Path(path).read_bytes() == new
     assert downloads.record_of(path).sha256 == hashlib.sha256(new).hexdigest()
     assert not recovery.exists()
+
+
+@pytest.mark.parametrize("stage", ["move-old", "install-file", "install-record"])
+def test_one_refused_replace_is_retried_without_sleep(monkeypatch, stage):
+    old_url, new_url = "https://github.com/x/old/fw.bin", "https://github.com/x/new/fw.bin"
+    old, new = b"old firmware", b"new firmware"
+    cache = flash_core.cache_dir()
+    name = f"once-refused-{stage}.bin"
+    serve(monkeypatch, {old_url: old})
+    path = flash_core.download_to(old_url, cache, name, lambda _s: None)
+    flash_core._downloaded_paths.clear()
+    source = serve(monkeypatch, {new_url: new})
+    replace = os.replace
+    refused = []
+
+    def once(origin, target):
+        at_stage = {
+            "move-old": origin == path,
+            "install-file": target == path and origin.endswith(".part"),
+            "install-record": target == path + ".meta" and origin.endswith(".part.meta"),
+        }[stage]
+        if at_stage and not refused:
+            refused.append(True)
+            code = 32 if stage == "install-file" else None
+            raise PermissionError(errno.EACCES, "Access is denied", origin, code, target)
+        replace(origin, target)
+
+    monkeypatch.setattr(downloads.os, "replace", once)
+    now, waits = [0.0], []
+
+    def wait(seconds):
+        waits.append(seconds)
+        now[0] += seconds
+
+    assert flash_core.download_to(new_url, cache, name, lambda _s: None,
+                                  _replace_wait=wait, _replace_clock=lambda: now[0]) == path
+    assert refused == [True]
+    assert len(waits) == 1
+    assert source.asked == [new_url, new_url]
+    assert Path(path).read_bytes() == new
+    assert downloads.record_of(path).sha256 == hashlib.sha256(new).hexdigest()
+    assert not (Path(cache) / ".recovery" / name).exists()
+
+
+def test_refused_replace_outlasts_bound_and_keeps_old_copy(monkeypatch):
+    old_url, new_url = "https://github.com/x/old/fw.bin", "https://github.com/x/new/fw.bin"
+    old, new = b"old firmware", b"new firmware"
+    cache = flash_core.cache_dir()
+    name = "bound-refused.bin"
+    serve(monkeypatch, {old_url: old})
+    path = flash_core.download_to(old_url, cache, name, lambda _s: None)
+    old_record = downloads.record_of(path)
+    flash_core._downloaded_paths.clear()
+    serve(monkeypatch, {new_url: new})
+    replace = os.replace
+    attempts = []
+
+    def always(origin, target):
+        if target == path and origin.endswith(".part"):
+            attempts.append(origin)
+            raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
+        replace(origin, target)
+
+    monkeypatch.setattr(downloads.os, "replace", always)
+    now, waits = [0.0], []
+
+    def wait(seconds):
+        waits.append(seconds)
+        now[0] += seconds
+
+    with pytest.raises(downloads.Refused, match="Access is denied") as refused:
+        flash_core.download_to(new_url, cache, name, lambda _s: None,
+                               _replace_wait=wait, _replace_clock=lambda: now[0])
+    assert len(attempts) == len(waits) + 1 > 1
+    assert now[0] == downloads.REPLACE_RETRY_SECONDS
+    assert str(refused.value) == downloads._not_kept(name, "Access is denied")
+    assert Path(path).read_bytes() == old
+    assert downloads.record_of(path) == old_record
+    assert not (Path(cache) / ".recovery" / name).exists()
+    assert list(Path(cache).glob("*.part*")) == []
+
+
+def test_retry_wait_releases_fetch_lock_for_the_other_fetch(monkeypatch):
+    url = "https://github.com/x/new/fw.bin"
+    payload = b"new firmware"
+    source = serve(monkeypatch, {url: payload})
+    cache = flash_core.cache_dir()
+    name = "lock-refused.bin"
+    path = str(Path(cache) / name)
+    replace = os.replace
+    waiting, other_done, resume = threading.Event(), threading.Event(), threading.Event()
+    refused = []
+    results, errors = [], []
+
+    def once(origin, target):
+        if target == path and not refused:
+            refused.append(True)
+            raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
+        replace(origin, target)
+
+    monkeypatch.setattr(downloads.os, "replace", once)
+
+    def wait(_seconds):
+        waiting.set()
+        assert other_done.wait(5), "the other fetch was blocked by a retrying fetch"
+        assert resume.wait(5)
+
+    def first():
+        try:
+            results.append(flash_core.download_to(url, cache, name, lambda _s: None,
+                                                  _replace_wait=wait))
+        except BaseException as exc:
+            errors.append(exc)
+
+    def second():
+        try:
+            assert waiting.wait(5)
+            results.append(flash_core.download_to(url, cache, name, lambda _s: None))
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            other_done.set()
+            resume.set()
+
+    threads = [threading.Thread(target=first), threading.Thread(target=second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(6)
+    assert not any(thread.is_alive() for thread in threads)
+    assert errors == []
+    assert results == [path, path]
+    assert source.asked == [url, url]
+    assert Path(path).read_bytes() == payload
+    assert downloads.record_of(path).sha256 == hashlib.sha256(payload).hexdigest()
+
+
+@pytest.mark.parametrize("reason", ["directory", "disk-full"])
+def test_nonsharing_replace_refusal_is_not_retried(monkeypatch, reason):
+    url = "https://github.com/x/new/fw.bin"
+    cache = flash_core.cache_dir()
+    name = f"not-retried-{reason}.bin"
+    path = str(Path(cache) / name)
+    serve(monkeypatch, {url: b"new firmware"})
+    if reason == "directory":
+        Path(path).mkdir()
+    replace = os.replace
+    attempts = []
+
+    def refuses(origin, target):
+        if target == path:
+            attempts.append(True)
+            if reason == "directory":
+                raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
+            raise OSError(errno.ENOSPC, "No space left on device", origin, None, target)
+        replace(origin, target)
+
+    monkeypatch.setattr(downloads.os, "replace", refuses)
+    with pytest.raises(downloads.Refused):
+        flash_core.download_to(url, cache, name, lambda _s: None,
+                               _replace_wait=lambda _seconds: pytest.fail("unexpected retry"))
+    assert attempts == [True]
+
+
+def test_archive_member_replace_is_retried(monkeypatch):
+    import io
+    import zipfile
+
+    url = "https://github.com/x/new/bundle.zip"
+    cache = flash_core.cache_dir()
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("fw.bin", b"archive firmware")
+    source = serve(monkeypatch, {url: data.getvalue()})
+    member_path = str(Path(cache) / "retry-bundle_fw.bin")
+    replace = os.replace
+    refused = []
+
+    def once(origin, target):
+        if target == member_path and not refused:
+            refused.append(True)
+            raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
+        replace(origin, target)
+
+    monkeypatch.setattr(downloads.os, "replace", once)
+    now = [0.0]
+    result = flash_core.download_and_extract(
+        url, cache, "retry-bundle.zip", "fw.bin", lambda _s: None,
+        _replace_wait=lambda seconds: now.__setitem__(0, now[0] + seconds),
+        _replace_clock=lambda: now[0])
+    assert result == member_path
+    assert refused == [True]
+    assert source.asked == [url]
+    assert Path(result).read_bytes() == b"archive firmware"
+    assert downloads.record_of(result).sha256 == hashlib.sha256(b"archive firmware").hexdigest()
 
 
 def test_download_to_reuse_does_not_retruncate(monkeypatch, tmp_path):
