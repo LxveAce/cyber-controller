@@ -12,10 +12,35 @@ heavy optional deps; the ``importorskip`` is belt-and-suspenders.
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
 flash_core = pytest.importorskip("src.core.flash_core")
 from src.core import tool_process  # noqa: E402
+
+
+@pytest.mark.parametrize("code, gone, available", [
+    (0, True, True),
+    (0, False, False),
+    (1, True, False),
+    (tool_process.NOT_STARTED, True, False),
+    (tool_process.TIMED_OUT, True, False),
+    (tool_process.OUTPUT_HELD, True, False),
+])
+def test_esptool_availability_requires_a_completed_owned_tree(monkeypatch, code, gone, available):
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_k:
+                        (_ for _ in ()).throw(AssertionError("must use owned capture")))
+
+    def capture(argv, *, whole):
+        calls.append((argv, whole))
+        return tool_process.CaptureResult(code, "version", "", gone)
+
+    monkeypatch.setattr(tool_process, "capture", capture)
+
+    assert flash_core.esptool_available() is available
+    assert calls == [(flash_core.esptool_argv("version"), 20)]
 
 
 def test_an_argument_cannot_claim_esptool_wrote_and_verified_a_region() -> None:
