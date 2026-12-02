@@ -604,6 +604,21 @@ def test_a_bounded_special_record_outside_the_app_does_not_block_its_place():
         "factory", 0x10000, 0x100000, None)
 
 
+@pytest.mark.parametrize("record", [
+    VectorPartition("bootloader", 2, 0, 0x1000, 0x8000),
+    VectorPartition("partition_table", 3, 0, 0x7000, 0x1000),
+    VectorPartition("partition_table", 3, 0, 0x8000, 0x1001),
+    VectorPartition("ota_boot", 2, 1, 0x1000, 0x7000),
+], ids=["bootloader over the table", "table at the wrong offset",
+        "table beyond its sector", "nonprimary bootloader before the table"])
+def test_a_board_table_whose_early_record_is_not_bounded_gives_no_app_place(record):
+    listed = table(record, VectorPartition("factory", 0, 0, 0x10000, 0x100000))
+    image = b"\xff" * 0x8000 + listed
+
+    assert flash_core.partitions_end(image) is None
+    assert isinstance(firmware_file.app_place(listed, 4 * MIB), firmware_file.NoPlace)
+
+
 def test_a_zero_size_record_outside_the_app_cannot_authorize_its_place():
     listed = table(VectorPartition("nothing", 1, 0x40, 0x9000, 0),
                    VectorPartition("factory", 0, 0, 0x10000, 0x100000))

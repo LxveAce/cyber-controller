@@ -66,6 +66,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from contextlib import ExitStack, contextmanager
+from enum import Enum
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from src.core import downloads, kept_files, profile_loader, releases, tool_process
@@ -224,7 +225,7 @@ SECTOR_BYTES = 0x1000
 #: The type and subtype of the two records that begin before that, in a table that lists its
 #: bootloader and itself: ESP-IDF's tool lets a table do so from 5.5 on (``gen_esp32part.py``,
 #: ``BOOTLOADER_TYPE`` and ``PARTITION_TABLE_TYPE``, each with the subtype ``primary``).
-_LISTED_BEFORE_THE_PARTITIONS = (b"\x02\x00", b"\x03\x00")
+_LISTED_BEFORE_THE_PARTITIONS = ((2, 0), (3, 0))
 #: How much of a merged image is read to know what it asks of a board's flash.
 MERGED_IMAGE_HEAD = _PARTITION_TABLE_AT + _PARTITION_TABLE_BYTES
 
@@ -232,6 +233,56 @@ MERGED_IMAGE_HEAD = _PARTITION_TABLE_AT + _PARTITION_TABLE_BYTES
 class _PartitionBounds(NamedTuple):
     end: Optional[int]
     invalid_table: bool = False
+
+
+class _TableRecord(NamedTuple):
+    type: int
+    subtype: int
+    offset: int
+    size: int
+    name: bytes
+
+
+def _table_records(table: bytes) -> List[_TableRecord]:
+    """The 32-byte records up to the first end or checksum mark."""
+    found = []
+    for at in range(0, len(table) - _PARTITION_RECORD + 1, _PARTITION_RECORD):
+        record = table[at:at + _PARTITION_RECORD]
+        if record[:2] != b"\xaa\x50":
+            break
+        offset, size = struct.unpack_from("<II", record, 4)
+        found.append(_TableRecord(record[2], record[3], offset, size, record[12:28]))
+    return found
+
+
+class _RecordBounds(Enum):
+    PARTITION = 1
+    SPECIAL = 2
+    BAD_SPECIAL = 3
+    EARLY = 4
+    EMPTY = 5
+    OUTSIDE = 6
+
+
+def _record_bounds(kind: int, subtype: int, offset: int, size: int) -> _RecordBounds:
+    """Whether one table record fits the space its kind may occupy."""
+    end = offset + size
+    if offset < _PARTITIONS_FROM and (kind, subtype) in _LISTED_BEFORE_THE_PARTITIONS:
+        if size == 0 or end >= 0x100000000:
+            return _RecordBounds.BAD_SPECIAL
+        if kind == 2:
+            return (_RecordBounds.SPECIAL if end <= _PARTITION_TABLE_AT
+                    else _RecordBounds.BAD_SPECIAL)
+        return (_RecordBounds.SPECIAL
+                if offset == _PARTITION_TABLE_AT and end <= _PARTITIONS_FROM
+                else _RecordBounds.BAD_SPECIAL)
+    if size == 0:
+        return _RecordBounds.EMPTY
+    if end >= 0x100000000:
+        return _RecordBounds.OUTSIDE
+    if offset < _PARTITIONS_FROM:
+        return _RecordBounds.EARLY
+    return _RecordBounds.PARTITION
 
 
 def _partition_bounds(image: bytes) -> _PartitionBounds:
@@ -247,21 +298,14 @@ def _partition_bounds(image: bytes) -> _PartitionBounds:
     end. One that begins later is a partition like any other.
     """
     end = None
-    last = _PARTITION_TABLE_AT + _PARTITION_TABLE_BYTES
-    for at in range(_PARTITION_TABLE_AT, last, _PARTITION_RECORD):
-        record = image[at:at + _PARTITION_RECORD]
-        if len(record) < _PARTITION_RECORD or record[:2] != b"\xaa\x50":
-            break
-        offset, size = struct.unpack_from("<II", record, 4)
-        if offset < _PARTITIONS_FROM and record[2:4] in _LISTED_BEFORE_THE_PARTITIONS:
-            if (size == 0 or (record[2] == 2 and offset + size > _PARTITION_TABLE_AT)
-                    or (record[2] == 3 and (offset != _PARTITION_TABLE_AT
-                                                or offset + size > _PARTITIONS_FROM))):
-                return _PartitionBounds(None, True)
+    table = image[_PARTITION_TABLE_AT:_PARTITION_TABLE_AT + _PARTITION_TABLE_BYTES]
+    for record in _table_records(table):
+        bounds = _record_bounds(record.type, record.subtype, record.offset, record.size)
+        if bounds == _RecordBounds.SPECIAL:
             continue
-        if offset < _PARTITIONS_FROM or size == 0:
-            return _PartitionBounds(None)
-        end = max(end or 0, offset + size)
+        if bounds != _RecordBounds.PARTITION:
+            return _PartitionBounds(None, bounds == _RecordBounds.BAD_SPECIAL)
+        end = max(end or 0, record.offset + record.size)
     return _PartitionBounds(end)
 
 

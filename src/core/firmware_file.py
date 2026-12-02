@@ -323,14 +323,8 @@ class Partition(NamedTuple):
 def partitions(table: bytes) -> List[Partition]:
     """The records of the partition table that begins at the start of *table*, up to the first
     that is none. Nothing in the bytes makes this fail: what is no table has no records."""
-    table, found = bytes(table), []
-    for at in range(0, len(table) - _RECORD_BYTES + 1, _RECORD_BYTES):
-        record = table[at:at + _RECORD_BYTES]
-        if record[:2] != b"\xaa\x50":
-            break
-        offset, size = struct.unpack_from("<II", record, 4)
-        found.append(Partition(_text(record[12:28]), record[2], record[3], offset, size))
-    return found
+    return [Partition(_text(record.name), record.type, record.subtype, record.offset, record.size)
+            for record in flash_core._table_records(bytes(table))]
 
 
 class AppPlace(NamedTuple):
@@ -415,11 +409,16 @@ def app_place(table: bytes, flash_bytes: Optional[int] = None) -> Union[AppPlace
                        f"started, is said to hold {which.size} bytes, and it always holds "
                        f"{SLOT_DATA_BYTES}")
     for record in records:
-        if record.size == 0:
+        bounds = flash_core._record_bounds(
+            record.type, record.subtype, record.offset, record.size)
+        if bounds == flash_core._RecordBounds.EMPTY:
             return NoPlace(f"the partition {record.name} of its table is said to hold 0 bytes")
-        if record.offset + record.size >= 0x100000000:
+        if bounds == flash_core._RecordBounds.OUTSIDE:
             return NoPlace(f"the partition {record.name} of its table reaches past the flash "
                            "address range")
+        if bounds in (flash_core._RecordBounds.BAD_SPECIAL, flash_core._RecordBounds.EARLY):
+            return NoPlace(f"the partition {record.name} of its table has invalid bounds before "
+                           "0x9000")
     sector = flash_core.SECTOR_BYTES
     erased_to = -(-(place.offset + place.size) // sector) * sector
     for other in records:
