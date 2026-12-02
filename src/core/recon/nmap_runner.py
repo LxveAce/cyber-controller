@@ -6,12 +6,11 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.core import tool_process
+from src.core import flash_core, tool_process
 
 from .model import Scan
 from .nmap_command import build_argv
@@ -40,40 +39,29 @@ def find_nmap(configured: str | None = None, *, which=shutil.which, environ=os.e
     )
 
 
-def _stop(process):
-    process.terminate()
-    try:
-        process.wait(timeout=3)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait(timeout=3)
-
-
 def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should_cancel,
-             popen=subprocess.Popen, clock=time.monotonic) -> Scan:
+             start_tree=tool_process._Tree, clock=time.monotonic) -> Scan:
     xml_path = Path(scan_dir) / "nmap.xml"
     argv = build_argv(command, nmap.path, str(xml_path))
     started = clock()
-    process = popen(
-        argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, encoding="utf-8", errors="replace", bufsize=1, shell=False,
-        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-    )
-    try:
-        output_fd = process.stdout.fileno()
-        os.set_blocking(output_fd, False)
-    except (OSError, ValueError):
-        try:
-            if process.poll() is None:
-                _stop(process)
-        finally:
-            process.stdout.close()
+    if should_cancel():
         return Scan(id=Path(scan_dir).name, engine="nmap", command=shlex.join(argv),
-                    state="failed", message="Could not enable nonblocking Nmap output reads.")
+                    state="cancelled", message="The Nmap scan was cancelled before it started.")
+    try:
+        tree = start_tree(argv, None, split=False)
+    except OSError:
+        return Scan(id=Path(scan_dir).name, engine="nmap", command=shlex.join(argv),
+                    state="failed", message="The Nmap scan could not be started.")
+    process = tree.process
+    try:
+        output_fd = tree.output
+    except BaseException:
+        tree.end()
+        tree.close()
+        raise
     decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), True)
     pending_output = ""
     output_eof = False
-    output_warning = ""
     exit_deadline = None
     feed = NmapXmlFeed()
     offset = 0
@@ -81,15 +69,16 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
     last_line = ""
     cancelled = False
     code = None
+    stop_code = None
+    seen_gone = False
 
     def cancel_if_requested():
-        nonlocal cancelled, code
-        if not cancelled and code is None and should_cancel():
+        nonlocal cancelled, code, stop_code, seen_gone
+        if not cancelled and should_cancel() and not tree.gone():
+            cancelled = True
+            stop_code = tool_process.CANCELLED
+            seen_gone = tree.end()
             code = process.poll()
-            if code is None:
-                cancelled = True
-                _stop(process)
-                code = process.poll()
 
     def drain_output():
         nonlocal last_line, pending_output, output_eof
@@ -115,7 +104,7 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
                 last_line = line.strip()
             on_output(line)
             count += 1
-            if code is None and should_cancel():
+            if not cancelled and should_cancel():
                 break
         return activity or bool(count)
 
@@ -141,7 +130,6 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
 
     try:
         while True:
-            was_running = code is None
             cancel_if_requested()
             output_count = drain_output()
             cancel_if_requested()
@@ -153,28 +141,37 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
                 if exit_deadline is None:
                     exit_deadline = clock() + 1.0
                 elif clock() >= exit_deadline:
-                    output_warning = ("Nmap's output pipe was not closed within one second after "
-                                      "exit; later text may be missing.")
+                    if not cancelled:
+                        stop_code = tool_process.OUTPUT_HELD
+                        seen_gone = tree.end()
                     pending_output += decoder.decode(b"", final=True)
                     output_eof = True
-            if not was_running and output_eof and not pending_output and not xml_read:
+            if (tree.gone() or cancelled or stop_code is tool_process.OUTPUT_HELD) and (
+                    output_eof and not pending_output and not xml_read):
                 break
             if not output_count and not xml_read:
                 time.sleep(0.02)
     finally:
         try:
-            if process.poll() is None:
-                _stop(process)
+            if not tree.gone():
+                seen_gone = tree.end()
+            else:
+                seen_gone = True
         finally:
-            process.stdout.close()
+            tree.close()
     try:
         scan = feed.close()
     except NmapXmlError:
         scan = Scan(state="failed", message="Nmap did not produce readable XML output.")
-    if output_warning:
-        scan.warnings.append(output_warning)
-    if cancelled:
+    outcome = tool_process.CANCELLED if cancelled else stop_code if stop_code is not None else code
+    ending = flash_core.tool_ended(outcome, nmap.path, seen_gone=seen_gone,
+                                   on_port=False, writes_board=False)
+    if not ending.ok and (not seen_gone or stop_code is tool_process.OUTPUT_HELD):
+        scan.state = "failed"
+        scan.message = ending.message
+    elif cancelled:
         scan.state = "cancelled"
+        scan.message = ending.message
     elif code != 0:
         scan.state = "failed"
         scan.message = last_line or f"Nmap exited with status {code}."
