@@ -275,6 +275,76 @@ def test_patch_serializes_read_merge_write(store, monkeypatch):
     assert stored["interface"]["touch_mode"] == "on"
 
 
+def test_direct_saves_do_not_share_an_open_temporary_file(store, monkeypatch):
+    first_dump = threading.Event()
+    contended = threading.Event()
+    release_first = threading.Event()
+    release_second = threading.Event()
+    real_lock = settings._WRITE_LOCK
+    real_dump = settings.json.dump
+    real_replace = settings.os.replace
+
+    class WatchedLock:
+        holder = None
+        depth = 0
+
+        def __enter__(self):
+            current = threading.get_ident()
+            if self.holder is not None and self.holder != current:
+                contended.set()
+            real_lock.acquire()
+            self.holder, self.depth = current, self.depth + 1
+
+        def __exit__(self, *_error):
+            self.depth -= 1
+            if not self.depth:
+                self.holder = None
+            real_lock.release()
+
+    def dump(value, fh, **kwargs):
+        real_dump(value, fh, **kwargs)
+        if threading.current_thread().name == "first-save":
+            first_dump.set()
+            assert release_first.wait(20)
+        else:
+            contended.set()
+            assert release_second.wait(20)
+
+    def replace(source, target):
+        try:
+            return real_replace(source, target)
+        finally:
+            if threading.current_thread().name == "first-save":
+                release_second.set()
+
+    monkeypatch.setattr(settings, "_WRITE_LOCK", WatchedLock())
+    monkeypatch.setattr(settings.json, "dump", dump)
+    monkeypatch.setattr(settings.os, "replace", replace)
+    first = threading.Thread(target=lambda: save(9600), name="first-save")
+    second = threading.Thread(target=lambda: save(230400), name="second-save")
+    errors = []
+
+    def save(baud):
+        try:
+            settings.save_settings({"serial": {"default_baud": baud}})
+        except BaseException as exc:
+            errors.append(exc)
+
+    first.start()
+    try:
+        assert first_dump.wait(20)
+        second.start()
+        assert contended.wait(20)
+    finally:
+        release_first.set()
+    first.join(20)
+    second.join(20)
+
+    assert not first.is_alive() and not second.is_alive() and not errors
+    assert settings.load_settings()["serial"]["default_baud"] == 230400
+    assert not store.with_suffix(".json.tmp").exists()
+
+
 def test_reset_removes_unknowns_and_replacement_api_stays_replacement(store):
     settings.save_settings({"future": {"x": 1}, "serial": {"default_baud": 9600}})
     committed = settings.patch_settings({}, reset=True)
