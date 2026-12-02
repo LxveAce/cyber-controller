@@ -426,6 +426,7 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
         answer = service.engines(path)
         if not app_settings.last_change_written():
             answer["problem"] = app_settings.problem()
+            answer["run_only"] = True
         return jsonify(answer)
 
     @app.route("/api/recon/profiles")
