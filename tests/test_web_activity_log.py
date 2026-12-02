@@ -482,6 +482,18 @@ def test_a_clear_without_the_shared_lock_removes_nothing(home, rig, monkeypatch)
     assert rig.actions() == ["before"]
 
 
+def test_a_clear_reports_when_its_own_record_could_not_be_written(home, rig, monkeypatch):
+    rig.trail.record("before")
+
+    def refused(_path, _entry):
+        raise OSError(28, "disk full")
+
+    monkeypatch.setattr(rig.trail, "_write", refused)
+    answer = rig.clear().get_json()
+    assert (answer["removed"], answer["recorded"]) == (1, "not_written")
+    assert "clear was not recorded" in answer["message"]
+
+
 def test_an_oldest_file_delete_without_the_shared_lock_removes_nothing(
         home, full, monkeypatch):
     before = {path.name: path.read_bytes() for path in full.trail.files()}
@@ -495,6 +507,18 @@ def test_an_oldest_file_delete_without_the_shared_lock_removes_nothing(
     assert answer.status_code == 409
     assert "Another program holds the activity log" in answer.get_json()["message"]
     assert {path.name: path.read_bytes() for path in full.trail.files()} == before
+
+
+def test_an_oldest_file_delete_reports_when_its_own_record_could_not_be_written(
+        home, full, monkeypatch):
+    def refused(_path, _entry):
+        raise OSError(28, "disk full")
+
+    monkeypatch.setattr(full.trail, "_write", refused)
+    answer = delete(full, "audit-trail.2.jsonl").get_json()
+    assert answer["recorded"] == "not_written"
+    assert answer["removed"] > 0
+    assert "delete was not recorded" in answer["message"]
 
 
 @pytest.mark.parametrize("how", [
@@ -600,6 +624,7 @@ def test_a_clear_that_leaves_a_copy_says_it_with_the_rest_of_what_the_log_says(
 
     assert answer.get_json()["message"] == " ".join([
         activity_api.COPY_LEFT.format(copy.name),
+        "The clear was not recorded in the activity log.",
         activity_api.REFUSED.format("There is not enough space on the disk"),
         "1 record was not written."])
 
