@@ -42,13 +42,14 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 import tarfile
 import tempfile
 import urllib.request
 import zipfile
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Callable, NamedTuple, Optional
+
+from . import tool_process
 
 Line = Callable[[str], None]
 
@@ -307,11 +308,17 @@ def _stream_capped(resp, out) -> None:
 
 
 def _launches(cli: str) -> bool:
-    try:
-        subprocess.run([cli, "--version"], capture_output=True, timeout=15)
-        return True
-    except (OSError, subprocess.SubprocessError):
-        return False
+    unseen = False
+
+    def heard(line: str) -> None:
+        nonlocal unseen
+        if isinstance(line, tool_process.RunnerNotice) and tool_process.NOT_SEEN_END in line:
+            unseen = True
+
+    with tool_process.off_the_port():
+        code = tool_process.run([cli, "--version"], heard, echo=f"$ {cli} --version",
+                                name=os.path.basename(cli), silence=15, whole=15)
+    return not isinstance(code, tool_process.Cut) and not unseen
 
 
 def can_provision() -> bool:
@@ -424,20 +431,24 @@ def say_what_the_cli_leaves_out(tgz_path: str, on_line: Line) -> None:
                 "the on-device updater.")
 
 
-def _default_runner(argv: list[str], on_line: Line) -> int:
-    """Minimal streaming subprocess runner used when the caller doesn't inject one. The engine passes
-    ``flash_core._run_stream`` instead (it has stdin/kill/reap handling); this keeps the module usable
-    standalone/in tests without importing flash_core."""
-    try:
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, text=True, bufsize=1)
-    except OSError as exc:
-        on_line(f"[error] could not launch qFlipper-cli: {exc}")
-        return 1
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        on_line(line.rstrip("\r\n"))
-    return proc.wait()
+class _OwnedRun(NamedTuple):
+    code: int
+    seen_gone: bool
+
+
+def _default_runner(argv: list[str], on_line: Line) -> _OwnedRun:
+    """Run the standalone flash in the owned tree and retain whether it was seen gone."""
+    seen_gone = True
+
+    def heard(line: str) -> None:
+        nonlocal seen_gone
+        if isinstance(line, tool_process.RunnerNotice) and tool_process.NOT_SEEN_GONE in line:
+            seen_gone = False
+        on_line(line)
+
+    code = tool_process.run(argv, heard, echo="$ " + " ".join(argv),
+                            name=os.path.basename(argv[0]), silence=tool_process.TOOL_SILENCE)
+    return _OwnedRun(code, seen_gone)
 
 
 def flash_bundle(path: str, on_line: Line, *, allow_provision: bool = False,
@@ -492,7 +503,7 @@ def flash_bundle(path: str, on_line: Line, *, allow_provision: bool = False,
 
     on_line(f"[qflipper] using {cli}")
     try:
-        rc = run(build_firmware_argv(cli, dfu), on_line)
+        result = run(build_firmware_argv(cli, dfu), on_line)
     finally:
         if cleanup:
             try:
@@ -501,6 +512,10 @@ def flash_bundle(path: str, on_line: Line, *, allow_provision: bool = False,
                 # A scanner can hold a file open just after the tool read it.
                 log.warning("the folder %s of a flash could not be removed, and is left",
                             cleanup, exc_info=True)
-    if rc != 0:
-        on_line(f"[error] qFlipper-cli exited {rc} — firmware not flashed")
-    return rc
+    code, seen_gone = result if isinstance(result, _OwnedRun) else (result, True)
+    from .flash_engine import FlashEngine
+
+    outcome = FlashEngine._tool_ended(code, cli, None, seen_gone=seen_gone)
+    if not outcome.ok:
+        on_line(f"[error] {outcome.message}")
+    return code if code != 0 else (0 if outcome.ok else 1)
