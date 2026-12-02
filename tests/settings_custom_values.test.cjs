@@ -86,7 +86,7 @@ function settings(serialBaud, flashBaud) {
   return {
     ok: true,
     settings: {
-      serial: { default_baud: serialBaud }, flash: { flash_baud: flashBaud }, interface: { mode: "simple" },
+      serial: { default_baud: serialBaud }, flash: { flash_baud: flashBaud }, interface: { mode: "simple", theme: "dark" },
       updates: { enabled: true }, safety: { confirm_dangerous: true, suppress_all_warnings: false, identify_on_connect: false },
       security: { secure_container: false }, vault: { dir: "/data/vault" }, uploads: { wigle_token_set: false },
     },
