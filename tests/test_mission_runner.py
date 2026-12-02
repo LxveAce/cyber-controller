@@ -126,6 +126,19 @@ def test_a_refused_step_logs_only_its_first_word_even_at_debug(caplog):
     assert not any('Home Net 5G' in str(r.args) for r in caplog.records)
 
 
+def test_a_refused_command_password_is_absent_from_debug_log(caplog):
+    command = "join -a 3 -p hunter2 and more"
+    mission = _mission(MissionStep("COM3", command))
+    caplog.set_level(logging.DEBUG, logger="src.core.mission_runner")
+
+    run, sends, _naps = _run(mission, classify=lambda _command: "lab-only")
+
+    assert sends.sent == [] and run.refused[0].command == command
+    debug = [record.getMessage() for record in caplog.records if record.levelno == logging.DEBUG]
+    assert len(debug) == 1 and "hunter2" not in debug[0]
+    assert debug == ["mission 'm': refused command begins: join"]
+
+
 def test_offensive_verb_runs_when_port_armed():
     mission = _mission(MissionStep("COM3", "deauth 0"))
     run, sends, _naps = _run(

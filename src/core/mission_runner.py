@@ -171,6 +171,8 @@ class MissionRunner:
             if danger and not self._is_armed(port):
                 log.info("mission '%s': refusing %s on un-ARMED %s (%s)",
                          plan.mission_name, danger, port, first_word(command))
+                log.debug("mission '%s': refused command begins: %s",
+                          plan.mission_name, first_word(command))
                 results.append(
                     StepResult(
                         pstep,
