@@ -83,10 +83,10 @@ LINES_FROM_A_NAME = (
 )
 
 
-def _read_named_line(monkeypatch, printed: bytes, relay: str):
+def _read_named_line(monkeypatch, printed: bytes, relay: str, running=()):
     dev = Device(port=PORT, firmware="lxvenode" if relay else "lxveos", connected=True,
                  relayed_firmware="lxveos" if relay else "", arm_state="armed",
-                 arm_state_at=50.0, arm_state_since=50.0)
+                 arm_state_at=50.0, arm_state_since=50.0, seen_running=running)
     protocol = LxveNodeProtocol() if relay else LxveOSProtocol()
     if relay:
         protocol.set_target_protocol("lxveos")
@@ -107,24 +107,29 @@ def _read_named_line(monkeypatch, printed: bytes, relay: str):
 @pytest.mark.parametrize("name,line,event_type,started", LINES_FROM_A_NAME)
 def test_a_line_inside_a_network_name_changes_no_gate_decision(
         monkeypatch, relay, name, line, event_type, started):
+    running = (("the evil portal",) if name == "portal stop" else
+               ("the BLE keyboard",) if name == "keyboard stop" else ())
     row = ("  " + line + " -40dB 6 wpa2 aa:bb:cc:dd:ee:ff\r\n").encode()
-    dev, events = _read_named_line(monkeypatch, row, relay)
+    dev, events = _read_named_line(monkeypatch, row, relay, running)
     assert not any(event.event_type == event_type for event in events), name
-    assert (dev.arm_state, dev.seen_running) == ("armed", ())
+    assert (dev.arm_state, dev.seen_running) == ("armed", running)
 
 
 @pytest.mark.parametrize("relay", ["", "bare", "framed"])
 @pytest.mark.parametrize("name,line,event_type,started", LINES_FROM_A_NAME)
 def test_a_name_can_write_a_whole_line_at_any_place(
         monkeypatch, relay, name, line, event_type, started):
+    running = (("the evil portal",) if name == "portal stop" else
+               ("the BLE keyboard",) if name == "keyboard stop" else ())
     for ending in (b"\n", b"\r\n", b"\r"):
         for before, after in ((b"", b"noise\r\n"),
                               (b"noise\r\n", b"noise\r\n"),
                               (b"noise\r\n", b"")):
             row = before + b"  HomeNet" + ending + line.encode() + ending + b"  -40dB\r\n" + after
-            dev, events = _read_named_line(monkeypatch, row, relay)
+            dev, events = _read_named_line(monkeypatch, row, relay, running)
             assert any(event.event_type == event_type for event in events), (name, ending, relay)
-            assert dev.seen_running == ((started,) if started else ()), (name, ending, relay)
+            expected = running + ((started,) if started else ())
+            assert dev.seen_running == expected, (name, ending, relay)
             assert dev.arm_state == "armed", (name, ending, relay)
             assert arm_gate.lamp([dev], now=100.0)["still_running"] == (
-                [{"port": PORT, "what": [started]}] if started else [])
+                [{"port": PORT, "what": list(expected)}] if expected else [])
