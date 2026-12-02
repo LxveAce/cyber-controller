@@ -44,7 +44,7 @@ def test_legacy_rtl_paths_use_tree_outcome(monkeypatch, tmp_path, operation, cod
                                  on_line=lines.append, tool=program)
 
     expected = flash_core.tool_ended(code, program, seen_gone=gone, whole=600,
-                                     on_port=operation == "write")
+                                     writes_board=operation == "write")
     assert answer == (code if code != 0 else (0 if gone else 1))
     if operation == "read":
         assert expected.wrote is False
