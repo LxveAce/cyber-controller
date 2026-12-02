@@ -378,9 +378,17 @@ def test_cancel_after_parent_exit_ends_child_and_keeps_xml_host(tmp_path):
 
     tree = HeldChild(process)
     hosts = []
+    cancel_checks = []
+
+    def should_cancel():
+        if hosts:
+            cancel_checks.append(True)
+            assert len(cancel_checks) < 10, "a child outlived its cancelled parent"
+        return bool(hosts)
+
     scan = run_scan(parse_command(""), NmapInfo("fake", "1"), tmp_path,
                     on_output=lambda line: None, on_host=hosts.append,
-                    on_progress=lambda value: None, should_cancel=lambda: bool(hosts),
+                    on_progress=lambda value: None, should_cancel=should_cancel,
                     start_tree=lambda *args, **kwargs: tree)
     assert scan.state == "cancelled" and len(scan.hosts) == 1
     assert tree.ended
@@ -429,10 +437,16 @@ def test_cancel_before_scan_start_constructs_no_tree(tmp_path):
     from src.core.recon.nmap_runner import NmapInfo, run_scan
 
     started = []
+
+    def start(*args, **kwargs):
+        started.append(args)
+        process = SimpleNamespace(stdout=pipe_output(""), poll=lambda: 0, returncode=0)
+        return FakeTree(process)
+
     scan = run_scan(parse_command(""), NmapInfo("fake", "1"), tmp_path,
                     on_output=lambda line: None, on_host=lambda host: None,
                     on_progress=lambda value: None, should_cancel=lambda: True,
-                    start_tree=lambda *args, **kwargs: started.append(args))
+                    start_tree=start)
     assert scan.state == "cancelled" and started == []
 
 
