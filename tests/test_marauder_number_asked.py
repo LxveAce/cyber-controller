@@ -1,19 +1,11 @@
-"""Before an action on a number of a Marauder board's list, the app asks the board which network
-it holds at that number, in the same hold of the port as the action's lines.
-
-The app counts the board's list from the rows it reads, and some changes to the list show in no
-row (an add that failed after its row was printed, a scan started on the board's screen, a name
-over 32 bytes). ``info -a <n>`` prints the network the list holds at n. Unless the answer comes
-whole and names the target's network, none of the action's lines goes. An answer that names it
-is not sure, as a device nearby can write it, so it decides nothing of what the person is asked.
-
-The boards here are the stand-ins of tests/test_target_action_run.py, read by Marauder's parser
-in a real ingestor. Their answers are as the kept firmware prints them
-(tests/marauder_answers.py), and they print them while the question is written, so the run's
-wait is no time at all.
+"""Some changes to the board's network list produce no row. After any required confirmation, the
+app must check the network under the same port lock as the action. An incomplete or mismatched
+answer blocks the write. A nearby device can supply a matching line, so the answer cannot
+replace consent. The simulated boards reply synchronously using tests/marauder_answers.py.
 """
 from __future__ import annotations
 
+import threading
 import types
 
 import pytest
@@ -31,6 +23,7 @@ from src.core.device_manager import (
     Origin,
     PortGated,
 )
+from src.core.serial_handler import IncompleteSerialWrite
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import Target, TargetType
 from src.protocols import marauder
@@ -68,8 +61,9 @@ def slept(monkeypatch) -> list[float]:
 
 
 def other_network(found: str, target: str = TARGET, port: str = "COM3") -> str:
-    return (f"{port} says its network number 3 is {found}, not {target}. The app's numbers are "
-            "off. The app sent only the question info -a 3. Scan again, then run the action.")
+    return (f"{port} answered {found} for network number 3; the app expected {target}. A device "
+            "nearby can write such an answer. The app sent only the question info -a 3. Scan "
+            "again for fresh numbers, then run the action.")
 
 
 def no_answer(port: str = "COM3") -> str:
@@ -120,7 +114,7 @@ def test_the_board_is_asked_which_network_its_number_is_before_the_action(bench,
 
     run = bench.run()
 
-    assert (run.outcome, run.written, run.lines, run.reason) == ("sent", 2, DEAUTH, "")
+    assert (run.outcome, run.written, run.lines, run.reason) == ("sent", 2, DEAUTH, said())
     assert (run.check, run.check_seen) == (CHECK, True)
     assert board.wire == [CHECK, *DEAUTH]
     assert slept == [marauder.NUMBER_CHECK_WAIT_S] == [0]
@@ -175,18 +169,105 @@ def test_what_another_board_prints_is_no_answer(bench):
     assert board.wire == [CHECK]
 
 
-def test_the_person_is_asked_with_the_board_s_answer_at_the_end_of_the_words(bench):
+def test_the_person_is_asked_before_the_board_gets_a_question(bench):
     board = bench.plug()
 
     run = bench.run(confirmed=False)
 
-    assert (run.outcome, run.written, run.check) == ("needs_confirm", 0, CHECK)
-    assert run.reason == asked_words(" ; ".join(DEAUTH), answered=said())
+    assert (run.outcome, run.written, run.check) == ("needs_confirm", 0, "")
+    assert run.reason == asked_words(" ; ".join(DEAUTH))
+    assert board.wire == []
+
+
+class SilentGate(Board):
+    """A gate whose prompt passed before connection and whose wrong line gets no answer."""
+
+    def _put(self, written):
+        self.wire.append(written)
+
+
+def test_an_unconfirmed_action_writes_no_line_to_a_silent_gate(bench):
+    board = bench.plug(board=SilentGate("COM3"), known=False)
+
+    run = bench.run(confirmed=False)
+
+    assert run.outcome == "needs_confirm"
+    assert board.wire == []
+
+
+def test_a_stop_takes_the_write_lock_while_the_check_waits(bench, monkeypatch):
+    board = bench.plug()
+    acquired = []
+
+    def during_wait(_seconds):
+        def write_stop():
+            acquired.append(bench.dm._wires["COM3"].lock.acquire(blocking=False))
+            if acquired[-1]:
+                bench.dm._wires["COM3"].lock.release()
+
+        worker = threading.Thread(target=write_stop)
+        worker.start()
+        worker.join()
+
+    monkeypatch.setattr(action_resolver, "time", types.SimpleNamespace(sleep=during_wait))
+
+    bench.run(settings=NO_CONFIRM)
+
+    assert acquired == [True]
+    assert board.wire == [CHECK, *DEAUTH]
+
+
+@pytest.mark.parametrize("line", ["stopscan", "disarm", "evilportal -c stop"])
+def test_a_stop_during_the_check_prevents_the_action(bench, monkeypatch, line):
+    board = bench.plug()
+
+    def during_wait(_seconds):
+        def write_stop():
+            lock = bench.dm._wires["COM3"].lock
+            if lock.acquire(blocking=False):
+                lock.release()
+                bench.dm.send_text("COM3", line, origin=Origin.PERSON)
+
+        worker = threading.Thread(target=write_stop)
+        worker.start()
+        worker.join()
+
+    monkeypatch.setattr(action_resolver, "time", types.SimpleNamespace(sleep=during_wait))
+
+    run = bench.run(settings=NO_CONFIRM)
+
+    assert board.wire == [CHECK, line]
+    assert run.outcome == "not_sure"
+    assert run.reason == action_resolver.STOP_FIRST.format(port="COM3", check=CHECK)
+
+
+def test_a_stop_that_may_have_gone_during_the_check_prevents_the_action(bench, monkeypatch):
+    board = bench.plug()
+    board.fails(1, flush_failed("stopscan"))
+    failures = []
+
+    def during_wait(_seconds):
+        def try_stop():
+            try:
+                bench.dm.send_text("COM3", "stopscan", origin=Origin.PERSON)
+            except IncompleteSerialWrite as failure:
+                failures.append(failure)
+
+        worker = threading.Thread(target=try_stop)
+        worker.start()
+        worker.join()
+
+    monkeypatch.setattr(action_resolver, "time", types.SimpleNamespace(sleep=during_wait))
+
+    run = bench.run(settings=NO_CONFIRM)
+
+    assert len(failures) == 1
     assert board.wire == [CHECK]
+    assert run.outcome == "not_sure"
+    assert run.reason == action_resolver.STOP_FIRST.format(port="COM3", check=CHECK)
 
 
-def test_a_yes_to_words_without_the_board_s_answer_is_asked_again_and_then_runs(bench):
-    # The list's own words carry no answer: the board had not been asked when it was made.
+def test_a_yes_to_the_words_asked_before_the_check_runs(bench):
     board = bench.plug()
     found = bench.found()
     offered = next(action for offer in action_resolver.ActionResolver(bench.dm).offers(found)
@@ -200,10 +281,9 @@ def test_a_yes_to_words_without_the_board_s_answer_is_asked_again_and_then_runs(
                              origin=Origin.PERSON, confirmed=True, settings=DEFAULTS,
                              asked=bench.asked, hear=bench.ingestor)
 
-    assert (again.outcome, again.reason) == ("needs_confirm",
-                                             asked_words(" ; ".join(DEAUTH), answered=said()))
-    assert went.outcome == "sent"
-    assert board.wire == [CHECK, CHECK, *DEAUTH]
+    assert (again.outcome, again.reason) == ("sent", said())
+    assert went.outcome == "needs_confirm"
+    assert board.wire == [CHECK, *DEAUTH]
 
 
 def test_with_no_question_in_the_settings_a_match_sends_and_says_it_is_not_sure(bench):
@@ -228,7 +308,7 @@ def test_a_run_nobody_was_asked_about_that_did_not_go_says_why_and_not_the_answe
     assert board.wire == [CHECK, "select -a 3"]
 
 
-def test_a_doubtful_row_is_asked_about_with_the_board_s_answer_whatever_the_settings(bench):
+def test_a_doubtful_row_is_asked_about_before_the_check_whatever_the_settings(bench):
     board = bench.plug()
     found = bench.found()
     found.extra["doubt"] = [{"reason": "broken", "numbers": [3], "names": []}]
@@ -237,8 +317,8 @@ def test_a_doubtful_row_is_asked_about_with_the_board_s_answer_whatever_the_sett
 
     assert run.outcome == "needs_confirm"
     assert run.reason.startswith("In this scan COM3 printed a line inside its list")
-    assert run.reason.endswith("\n\n" + said())
-    assert board.wire == [CHECK]
+    assert run.reason.endswith("The board's list read at row 3: Lab")
+    assert board.wire == []
 
 
 def test_the_address_is_compared_whatever_case_the_pool_holds_it_in(bench):
@@ -289,6 +369,19 @@ def test_a_board_that_names_another_network_at_the_number_gets_no_action(bench):
     assert executed == []
 
 
+def test_an_other_address_message_says_what_was_seen_without_a_cause(bench):
+    bench.plug(board=Printing("COM3", printed=answer(3, NEIGHBOUR)))
+
+    run = bench.run(settings=NO_CONFIRM)
+
+    assert run.outcome == "not_sure"
+    assert TARGET in run.reason
+    assert NEIGHBOUR.lower() in run.reason
+    assert "A device nearby can" in run.reason
+    assert "Scan again" in run.reason
+    assert "The app's numbers are off" not in run.reason
+
+
 @pytest.mark.parametrize("printed", [
     [],
     answer(3, BSSID)[:-1],
@@ -299,7 +392,7 @@ def test_no_whole_answer_from_the_board_sends_no_action(bench, printed):
     board = bench.plug(board=Printing("COM3", printed))
     executed = bench.told("action.executed")
 
-    run = bench.run(confirmed=False)
+    run = bench.run(confirmed=False, settings=NO_CONFIRM)
 
     assert (run.outcome, run.written, run.reason) == ("not_sure", 0, no_answer())
     assert board.wire == [CHECK]
@@ -310,7 +403,7 @@ def test_a_number_past_the_board_s_list_is_answered_with_its_empty_entry_and_no_
     board = bench.plug()
     board.listed = {}
 
-    run = bench.run(confirmed=False)
+    run = bench.run(confirmed=False, settings=NO_CONFIRM)
 
     assert (run.outcome, run.reason) == ("not_sure", no_answer())
     assert board.wire == [CHECK]
@@ -542,7 +635,7 @@ def test_a_yes_whose_action_went_is_taken(bench):
                               asked=bench.asked, hear=bench.ingestor)
 
     assert again.outcome == "needs_confirm"
-    assert board.wire == [CHECK, *DEAUTH, CHECK]
+    assert board.wire == [CHECK, *DEAUTH]
 
 
 def test_the_port_is_let_go_after_a_run_that_was_not_sure(bench):
