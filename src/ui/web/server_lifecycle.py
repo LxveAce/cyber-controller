@@ -49,6 +49,18 @@ class TrackedWork:
     relation: str = "on"
 
 
+def close_work_facts(kind: str, phase: str) -> tuple[str, bool]:
+    if kind == "OS image":
+        if phase in ("writing", "read-back"):
+            return "The drive may be incomplete and need another write.", False
+        return "This work can stop before writing to the drive.", True
+    if phase in ("writing", "unknown"):
+        if kind == "erase":
+            return "The erase may still be running on the chip.", False
+        return "The board may be left without working firmware.", False
+    return "This work can stop before writing to the board.", True
+
+
 class DesktopCloseHold:
     """The desktop runtime's single answer about closing and its admission fence."""
 
@@ -151,34 +163,20 @@ def tracked_board_work(tracker, engine) -> tuple[CloseWork, ...]:
         phase = ("writing" if row["writing"] else "reading") if row else "unknown"
         if row and row["over"]:
             phase = "unknown"
-        consequence = ("The erase may still be running on the chip."
-                       if kind == "erase" and phase in ("writing", "unknown") else
-                       "The board may be left without working firmware."
-                       if phase in ("writing", "unknown") else
-                       "This work can stop before writing to the board.")
-        result.append(CloseWork(kind, target, phase, consequence,
-                                phase in ("preparing", "reading"), entry.relation))
+        consequence, stoppable = close_work_facts(kind, phase)
+        result.append(CloseWork(kind, target, phase, consequence, stoppable, entry.relation))
     for row in running.values():
         phase = "unknown" if row["over"] else "writing" if row["writing"] else "reading"
-        result.append(CloseWork(
-            row["kind"] or "board work", row["port"], phase,
-            "The erase may still be running on the chip."
-            if row["kind"] == "erase" and phase in ("writing", "unknown") else
-            "The board may be left without working firmware."
-            if phase in ("writing", "unknown") else
-            "This work can stop before writing to the board.",
-            phase == "reading"))
+        kind = row["kind"] or "board work"
+        consequence, stoppable = close_work_facts(kind, phase)
+        result.append(CloseWork(kind, row["port"], phase, consequence, stoppable))
     return tuple(result)
 
 
 def os_close_work(service) -> tuple[CloseWork, ...]:
-    return tuple(CloseWork(
-        "OS image", row["target"], row["phase"],
-        "The drive may be incomplete and need another write."
-        if row["phase"] in ("writing", "read-back") else
-        "This work can stop before writing to the drive.",
-        row["phase"] not in ("writing", "read-back"))
-        for row in service.close_work())
+    return tuple(CloseWork("OS image", row["target"], row["phase"],
+                           *close_work_facts("OS image", row["phase"]))
+                 for row in service.close_work())
 
 
 class DesktopCleanupError(RuntimeError):

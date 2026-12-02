@@ -8,6 +8,7 @@ from src.ui.web.server_lifecycle import (
     CloseWork,
     DesktopCloseHold,
     WorkTracker,
+    close_work_facts,
     os_close_work,
     tracked_board_work,
 )
@@ -28,6 +29,21 @@ def test_one_answer_names_simultaneous_dangerous_work():
     assert [(work.kind, work.target, work.phase) for work in answer.work] == [
         ("erase", "board A", "writing"), ("OS image", "External SSD", "read-back")]
     assert begun == []
+
+
+def test_one_consequence_rule_covers_board_and_drive_phases():
+    assert close_work_facts("erase", "writing") == (
+        "The erase may still be running on the chip.", False)
+    assert close_work_facts("erase", "unknown") == (
+        "The erase may still be running on the chip.", False)
+    assert close_work_facts("flash", "writing") == (
+        "The board may be left without working firmware.", False)
+    assert close_work_facts("backup", "reading") == (
+        "This work can stop before writing to the board.", True)
+    assert close_work_facts("OS image", "checking") == (
+        "This work can stop before writing to the drive.", True)
+    assert close_work_facts("OS image", "read-back") == (
+        "The drive may be incomplete and need another write.", False)
 
 
 def test_safe_close_fences_before_answering_and_only_once():
