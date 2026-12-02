@@ -32,6 +32,7 @@ function setup(storedMode) {
     depth: { addEventListener(type, fn) { if (type === "click") depthHandlers.push(fn); } },
     app: { classList: { contains: c => appClasses.has(c), toggle(c, v) { if (v) appClasses.add(c); else appClasses.delete(c); } } },
     "first-run": firstRun,
+    "set-status": { textContent: "", innerHTML: "untouched", style: {} },
   };
   const document = {
     getElementById(id) { return els[id]; },
@@ -56,7 +57,7 @@ function setup(storedMode) {
     return event;
   }
   return {
-    posts, key, firstRun, pro, simple: simpleBtn, ctx,
+    posts, key, firstRun, pro, simple: simpleBtn, ctx, els,
     mode() { return appClasses.has("pro-hidden") ? "simple" : "pro"; },
   };
 }
@@ -74,6 +75,18 @@ test("Ctrl+M switches depth and stores each choice", () => {
     { url: "/api/settings", body: { interface: { mode: "simple" } } },
     { url: "/api/settings", body: { interface: { mode: "pro" } } },
   ]);
+});
+
+test("a depth change held for this run warns in the Settings status", async () => {
+  const f = setup("pro");
+  const problem = "Could not write <b>settings.json</b>.";
+  f.ctx.postJSON = (url, body) => Promise.resolve({ ok: true, run_only: true, problem });
+  f.simple.click();
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  assert.equal(f.els["set-status"].textContent,
+    "In use now, but not written to disk. This change will be lost when the app closes. " + problem);
+  assert.equal(f.els["set-status"].style.color, "var(--red)");
+  assert.equal(f.els["set-status"].innerHTML, "untouched");
 });
 
 test("other keys and other modifier combinations do nothing", () => {

@@ -340,6 +340,38 @@ test('saving sends the address and the token and takes what the app made of them
   assert.match(p.texts().join('\n'), /Connected to RuView 0\.3\.5\./);
 });
 
+test('a RuView address held for this run warns with the file problem as text', async () => {
+  const problem = 'Could not write <img src=x> in settings.json.';
+  const p = page({ posts: { '/api/ruview/config': { url: 'http://127.0.0.1:3000', token_set: false,
+    problem, run_only: true } }, states: [NOT_SET_UP] });
+  p.view.syncVisibility();
+  await settle();
+  byId(p.root, 'ruview-url').value = 'http://127.0.0.1:3000';
+  const note = all(p.root, node => node.className.includes('ruview-form-note'))[0];
+  note.innerHTML = 'untouched';
+  tagged(p.root, 'form')[0].fire('submit');
+  await settle();
+  assert.equal(note.textContent,
+    'In use now, but not written to disk. This change will be lost when the app closes. ' + problem);
+  assert.equal(note.style.color, 'var(--red)');
+  assert.equal(note.innerHTML, 'untouched');
+});
+
+test('a RuView address saved with a problem says saved and shows it as text', async () => {
+  const problem = 'An older file was kept as <b>settings.old</b>.';
+  const p = page({ posts: { '/api/ruview/config': { url: 'http://127.0.0.1:3000', token_set: false,
+    problem } }, states: [NOT_SET_UP] });
+  p.view.syncVisibility();
+  await settle();
+  byId(p.root, 'ruview-url').value = 'http://127.0.0.1:3000';
+  const note = all(p.root, node => node.className.includes('ruview-form-note'))[0];
+  note.innerHTML = 'untouched';
+  tagged(p.root, 'form')[0].fire('submit');
+  await settle();
+  assert.equal(note.textContent, 'Saved. ' + problem);
+  assert.equal(note.innerHTML, 'untouched');
+});
+
 test('an address the app refuses is answered with the app\'s own sentence', async () => {
   const p = page({ posts: { '/api/ruview/config': { status: 400, body: { error: 'RuView servers are expected on this computer or your local network.' } } } });
   p.view.syncVisibility();
