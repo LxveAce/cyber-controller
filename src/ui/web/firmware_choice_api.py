@@ -27,6 +27,8 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
         if name and not can_choose_firmware(name):
             return jsonify({"error": "This firmware needs its own answer. Press Identify to name "
                                      "a stream or node board."}), 400
+        if name and getattr(dm.get_connection(port), "gateway_port", None):
+            return jsonify({"error": "This is a node link. Press Identify to name its firmware."}), 400
         state = dm.port_state(port)
         if state is None:
             return jsonify({"error": f"No active connection on {port}"}), 400
@@ -36,6 +38,7 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
         transition: dict[str, str] = {}
         if name:
             accepted = dm.set_firmware(port, name, forced=True, require_live=True,
+                                       require_direct=True,
                                        transition=transition)
         else:
             restored = dm.clear_firmware_choice(port, transition=transition)
@@ -46,6 +49,9 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
             if dm.port_state(port) is PortState.GATED:
                 return jsonify({"error": f"Unlock the board on {port} or disconnect it before "
                                          "changing its firmware choice."}), 409
+            if name and getattr(dm.get_connection(port), "gateway_port", None):
+                return jsonify({"error": "This is a node link. Press Identify to name its "
+                                         "firmware."}), 400
             if dm.port_state(port) is None:
                 return jsonify({"error": f"No active connection on {port}"}), 400
             return jsonify({"error": f"There is no firmware choice to clear on {port}."}), 400

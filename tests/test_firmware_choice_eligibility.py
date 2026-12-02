@@ -6,9 +6,12 @@ import pytest
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
+from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
+from src.models.device import Device
 from src.ui.web.app import create_app
 from tests.test_broadcast import _Bus
+from tests.test_node_link import _pair
 from tests.test_target_action_run import Bench, Board
 
 PORT = "TEST_PORT"
@@ -34,20 +37,25 @@ class LineBoard(Board):
         pass
 
 
-@pytest.mark.parametrize("firmware", ["meshtastic", "lxvenode"])
-def test_route_refuses_a_stream_or_node_without_a_board_write(monkeypatch, tmp_path, firmware):
-    bench = Bench(monkeypatch)
-    board = bench.plug(PORT, "marauder", board=LineBoard(PORT), known=True)
-    CrossCommHub(bench.dm)
+def client_for(dm, monkeypatch, tmp_path):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    app, _ = create_app(bench.dm, FlashEngine(), EventBus(), TargetPool())
+    app, _ = create_app(dm, FlashEngine(), EventBus(), TargetPool())
     client = app.test_client()
     with client.session_transaction() as session:
         session["authenticated"] = True
         session["cred_gen"] = app.extensions["cc_web_credentials"].generation
         session["csrf"] = "tok"
+    return client
+
+
+@pytest.mark.parametrize("firmware", ["meshtastic", "lxvenode"])
+def test_route_refuses_a_stream_or_node_without_a_board_write(monkeypatch, tmp_path, firmware):
+    bench = Bench(monkeypatch)
+    board = bench.plug(PORT, "marauder", board=LineBoard(PORT), known=True)
+    CrossCommHub(bench.dm)
+    client = client_for(bench.dm, monkeypatch, tmp_path)
 
     response = client.post("/api/device/firmware", json={"port": PORT, "firmware": firmware},
                            headers={"X-CSRF-Token": "tok"})
@@ -56,6 +64,24 @@ def test_route_refuses_a_stream_or_node_without_a_board_write(monkeypatch, tmp_p
     assert "Identify" in response.get_json()["error"]
     assert bench.dm.get_device(PORT).firmware == "marauder"
     assert (board.wire, board.raw) == ([], False)
+
+
+def test_route_refuses_to_choose_a_node_links_own_firmware(monkeypatch, tmp_path):
+    host, host_gateway, _node, _node_gateway = _pair()
+    dm = DeviceManager()
+    device = Device(port=host.port, firmware="lxvenode")
+    dm.add_device(device)
+    dm.attach_connection(device, host)
+    client = client_for(dm, monkeypatch, tmp_path)
+
+    response = client.post("/api/device/firmware",
+                           json={"port": host.port, "firmware": "marauder"},
+                           headers={"X-CSRF-Token": "tok"})
+
+    assert response.status_code == 400
+    assert "Identify" in response.get_json()["error"]
+    assert device.firmware == "lxvenode" and not device.firmware_forced
+    assert host_gateway.sent == []
 
 
 def test_direct_legacy_node_choice_cannot_claim_that_a_plain_board_has_nothing_to_stop(monkeypatch):
