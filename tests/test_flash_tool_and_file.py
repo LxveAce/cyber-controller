@@ -1859,11 +1859,12 @@ def test_each_one_file_backend_refuses_before_download_or_tool_start(rig, backen
 @pytest.mark.parametrize("place", ["before", "during", "after"])
 @pytest.mark.parametrize("ending", [b"\n", b"\r\n", b"\r"])
 @pytest.mark.parametrize("whole", [False, True], ids=["in-row", "whole-line"])
-def test_a_network_name_through_the_serial_reader_cannot_select_a_build(
-        rig, monkeypatch, place, ending, whole):
+@pytest.mark.parametrize("accepted", [False, True], ids=["refused", "selected"])
+def test_a_network_name_through_the_serial_reader_cannot_change_build_selection(
+        rig, monkeypatch, place, ending, whole, accepted):
     rig.programs["dfu-util"] = "/usr/bin/dfu-util"
     rig.build("fw.dfu", dfuse_file())
-    boards = [{"name": "Pico", "chip": "rp2040", "backend": "uf2"}]
+    boards = [] if accepted else [{"name": "Pico", "chip": "rp2040", "backend": "uf2"}]
     conn = SerialConnection(PORT)
     port = _Reads(conn, [])
     conn._serial = port
@@ -1898,9 +1899,14 @@ def test_a_network_name_through_the_serial_reader_cannot_select_a_build(
     assert heard
     if whole:
         assert claim.decode() in heard
-    assert outcome.wrote is False and outcome.choose_from == ()
-    assert "board rules do not accept fw.dfu" in outcome.message
-    assert rig.nothing_happened()
+    if accepted:
+        assert outcome.ok and outcome.wrote is True
+        assert [build["name"] for build in rig.downloaded] == ["fw.dfu"]
+        assert len(rig.started) == 1
+    else:
+        assert outcome.wrote is False and outcome.choose_from == ()
+        assert "board rules do not accept fw.dfu" in outcome.message
+        assert rig.nothing_happened()
 
 
 @pytest.mark.parametrize("backend", EVERY_ONE_FILE_BACKEND)
