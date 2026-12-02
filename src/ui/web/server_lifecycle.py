@@ -36,19 +36,34 @@ class CloseDecision:
     may_close: bool
     work: tuple[CloseWork, ...]
     error: str = ""
+    requested: bool = False
 
 
 class DesktopCloseHold:
     """The desktop runtime's single answer about closing and its admission fence."""
 
     def __init__(self, active: Callable[[], tuple[CloseWork, ...]],
-                 begin_close: Callable[[], None], before_request: Callable[[], None] = lambda: None):
+                 begin_close: Callable[[], None],
+                 before_request: Callable[[], list[str]] = lambda: [],
+                 wait: Callable[[], None] | None = None):
         self._active = active
         self._begin_close = begin_close
         self._before_request = before_request
+        self._wait = wait
         self._lock = threading.Lock()
         self._started = False
         self._error = ""
+        self._requested = False
+        self._stopped: tuple[CloseWork, ...] = ()
+        self._wait_started = False
+        self._on_safe: Callable[[], None] = lambda: None
+        self._on_error: Callable[[], None] = lambda: None
+
+    def on_safe(self, callback: Callable[[], None]) -> None:
+        self._on_safe = callback
+
+    def on_error(self, callback: Callable[[], None]) -> None:
+        self._on_error = callback
 
     def _begin(self) -> None:
         if self._started or self._error:
@@ -61,26 +76,55 @@ class DesktopCloseHold:
 
     def status(self) -> CloseDecision:
         with self._lock:
-            work = self._active()
-            return CloseDecision(self._started and not work and not self._error, work,
-                                 self._error)
+            return self._decision()
+
+    def _decision(self) -> CloseDecision:
+        active = self._active()
+        return CloseDecision(self._started and not active and not self._error,
+                             active + self._stopped, self._error, self._requested)
 
     def request(self) -> CloseDecision:
         with self._lock:
-            self._before_request()
-            work = self._active()
-            if not work:
-                self._begin()
-                work = self._active()
-            return CloseDecision(self._started and not work and not self._error, work,
-                                 self._error)
+            stopped = self._before_request() or []
+            self._stopped += tuple(CloseWork("OS image", target, "stopped",
+                                             "Nothing was written to this drive.", True)
+                                   for target in stopped)
+            if not self._active() and not self._stopped:
+                if self._started:
+                    self._error = ""
+                else:
+                    self._begin()
+            answer = self._decision()
+            self._requested = not answer.may_close
+            return self._decision()
+
+    def dismiss(self) -> CloseDecision:
+        with self._lock:
+            if not self._started:
+                self._requested = False
+                self._stopped = ()
+            return self._decision()
 
     def close_when_safe(self) -> CloseDecision:
         with self._lock:
+            self._requested = True
+            self._stopped = ()
             self._begin()
-            work = self._active()
-            return CloseDecision(self._started and not work and not self._error, work,
-                                 self._error)
+            if self._wait is not None and not self._wait_started and not self._error:
+                self._wait_started = True
+                threading.Thread(target=self._wait_and_report, name="cc-desktop-close-wait",
+                                 daemon=True).start()
+            return self._decision()
+
+    def _wait_and_report(self) -> None:
+        try:
+            self._wait()
+        except Exception as exc:
+            with self._lock:
+                self._error = str(exc)
+            self._on_error()
+        else:
+            self._on_safe()
 
 
 def tracked_board_work(tracker, engine) -> tuple[CloseWork, ...]:
@@ -94,7 +138,7 @@ def tracked_board_work(tracker, engine) -> tuple[CloseWork, ...]:
         if not separator:
             kind, target = "flash", label
         row = running.pop(target, None)
-        phase = ("writing" if row["writing"] else "reading") if row else "preparing"
+        phase = ("writing" if row["writing"] else "reading") if row else "unknown"
         if row and row["over"]:
             phase = "unknown"
         consequence = ("The erase may still be running on the chip."
@@ -105,11 +149,15 @@ def tracked_board_work(tracker, engine) -> tuple[CloseWork, ...]:
         result.append(CloseWork(kind, target, phase, consequence,
                                 phase in ("preparing", "reading")))
     for row in running.values():
-        result.append(CloseWork(row["kind"] or "board work", row["port"],
-                                "unknown" if row["over"] else
-                                "writing" if row["writing"] else "reading",
-                                "The board may be left without working firmware.",
-                                not row["writing"] and not row["over"]))
+        phase = "unknown" if row["over"] else "writing" if row["writing"] else "reading"
+        result.append(CloseWork(
+            row["kind"] or "board work", row["port"], phase,
+            "The erase may still be running on the chip."
+            if row["kind"] == "erase" and phase in ("writing", "unknown") else
+            "The board may be left without working firmware."
+            if phase in ("writing", "unknown") else
+            "This work can stop before writing to the board.",
+            phase == "reading"))
     return tuple(result)
 
 

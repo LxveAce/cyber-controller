@@ -1,9 +1,16 @@
 """Close decisions use stand-in work; no desktop or device is opened."""
 
+import threading
+
 from src.core.flash_engine import FlashEngine
 from src.core.os_work import OSWorkService
-from src.ui.web.server_lifecycle import (CloseWork, DesktopCloseHold, WorkTracker,
-                                         os_close_work, tracked_board_work)
+from src.ui.web.server_lifecycle import (
+    CloseWork,
+    DesktopCloseHold,
+    WorkTracker,
+    os_close_work,
+    tracked_board_work,
+)
 
 
 def item(kind="erase", phase="writing", target="board A"):
@@ -53,13 +60,13 @@ def test_failed_fence_keeps_window_held_with_error():
     assert "stop failed" in answer.error
 
 
-def test_tracked_board_work_changes_from_preparation_to_erase():
+def test_tracked_board_work_changes_from_unknown_to_erase():
     tracker, engine = WorkTracker(), FlashEngine()
     release = tracker.reserve("erase on board A", must_finish=True)
     try:
         before, = tracked_board_work(tracker, engine)
         assert (before.kind, before.target, before.phase, before.stoppable) == (
-            "erase", "board A", "preparing", True)
+            "erase", "board A", "unknown", False)
         with engine._port_guard("board A", "erase"):
             during, = tracked_board_work(tracker, engine)
             assert during.phase == "reading" and during.stoppable
@@ -90,3 +97,87 @@ def test_os_close_work_names_checking_and_read_back(tmp_path):
     reading, = os_close_work(work)
     assert reading.phase == "read-back" and not reading.stoppable
     assert "incomplete" in reading.consequence
+
+
+def test_wait_choice_reports_release_without_a_second_close_request():
+    active = [item()]
+    waiting, release, closed = threading.Event(), threading.Event(), threading.Event()
+
+    def wait():
+        waiting.set()
+        release.wait()
+        active.clear()
+
+    hold = DesktopCloseHold(lambda: tuple(active), lambda: None, wait=wait)
+    hold.on_safe(closed.set)
+    assert not hold.request().may_close
+    assert not hold.close_when_safe().may_close
+    try:
+        assert waiting.wait(5)
+        assert not closed.is_set()
+    finally:
+        release.set()
+    assert closed.wait(5)
+    assert hold.status().may_close
+
+
+def test_wait_error_keeps_window_open_and_names_work():
+    active = [item()]
+    failed = threading.Event()
+
+    def wait():
+        raise TimeoutError("erase did not end")
+
+    hold = DesktopCloseHold(lambda: tuple(active), lambda: None, wait=wait)
+    hold.on_error(lambda: failed.set())
+    assert not hold.request().may_close
+    hold.close_when_safe()
+    assert failed.wait(5)
+    answer = hold.status()
+    assert not answer.may_close and answer.work == tuple(active)
+    assert "erase did not end" in answer.error
+
+
+def test_stopped_checking_is_named_until_the_request_is_dismissed():
+    stopped = ["External SSD"]
+    hold = DesktopCloseHold(lambda: (), lambda: None,
+                            before_request=lambda: stopped.pop(0) and ["External SSD"]
+                            if stopped else [])
+    first = hold.request()
+    assert not first.may_close and first.requested
+    assert [(work.phase, work.consequence) for work in first.work] == [
+        ("stopped", "Nothing was written to this drive.")]
+    assert hold.status().work == first.work
+    hold.dismiss()
+    assert not hold.status().requested
+    assert hold.request().may_close
+
+
+def test_second_close_after_a_bounded_error_can_finish():
+    active = [item()]
+    failed = threading.Event()
+    hold = DesktopCloseHold(lambda: tuple(active), lambda: None,
+                            wait=lambda: (_ for _ in ()).throw(TimeoutError("still erasing")))
+    hold.on_error(failed.set)
+    assert not hold.request().may_close
+    hold.close_when_safe()
+    assert failed.wait(5)
+    assert not hold.status().may_close
+    active.clear()
+    assert hold.request().may_close
+
+
+def test_engine_work_without_a_dispatch_reservation_still_holds_close():
+    tracker, engine = WorkTracker(), FlashEngine()
+    with engine._port_guard("board C", "restore"):
+        assert engine._writing()
+        running, = tracked_board_work(tracker, engine)
+        assert (running.kind, running.target, running.phase) == (
+            "restore", "board C", "writing")
+        try:
+            engine.wait_for_close(0)
+        except TimeoutError as exc:
+            assert "board C" in str(exc)
+        else:
+            raise AssertionError("close wait missed an active board write")
+    engine.wait_for_close(0)

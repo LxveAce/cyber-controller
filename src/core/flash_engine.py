@@ -1263,9 +1263,21 @@ class FlashEngine:
     def close_work(self) -> tuple[dict, ...]:
         """Snapshot board jobs and whether a tool has begun to write or erase."""
         with self._lock:
+            for port in tuple(self._busy_ports):
+                self._holder(port)
             return tuple({"port": port, "kind": work.kind, "writing": work.writing,
                           "over": work.over}
                          for port, work in self._busy_ports.items())
+
+    def wait_for_close(self, timeout: float) -> None:
+        """Wait for board jobs and tools still holding a port, up to the close ceiling."""
+        deadline = time.monotonic() + timeout
+        while running := self.close_work():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("still running after the close wait: "
+                                   + ", ".join(row["port"] for row in running))
+            time.sleep(min(0.05, remaining))
 
     def held_ports(self) -> list[str]:
         """The ports no work runs on that a tool the app ended there and did not see gone may
