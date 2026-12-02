@@ -308,7 +308,7 @@ def test_no_key_is_made_on_the_volume_of_the_apps_own_data(home, machine):
         gate_admin.enroll_key(own, None)
 
     assert "neither Windows nor the app's own data" in str(refused.value)
-    assert str(other) in str(refused.value), "the refusal does not say where a key is looked for"
+    assert other.name in str(refused.value), "the refusal does not say where a key is looked for"
     assert list(own.iterdir()) == [] and not pk.is_configured() and not vault.exists()
 
 

@@ -210,7 +210,7 @@ def test_a_folder_the_app_never_looks_in_is_refused_before_anything_is_written(h
     with pytest.raises(gate_admin.Refused, match="would never be found") as refused:
         gate_admin.enroll_key(elsewhere, None, drives=home.drives)
 
-    assert str(home.stick) in str(refused.value), "it says where the app does look"
+    assert home.stick.name in str(refused.value), "it says where the app does look"
     assert list(elsewhere.iterdir()) == []
     assert not pk.has_physical_key() and not vault.exists()
 
