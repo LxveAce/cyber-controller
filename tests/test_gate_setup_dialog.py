@@ -317,6 +317,33 @@ def test_the_recovery_code_is_removed_after_asking_and_with_the_gate(
     assert pk.has_recovery() is False, "a cleared gate kept a recovery code"
 
 
+def test_the_dialog_names_the_closed_vault_and_offers_gate_only_removal(
+        qapp, monkeypatch, tmp_path):
+    gsd, d, _asked, told = _dialog_on_a_gate_with_a_password(monkeypatch, tmp_path)
+    from src.security import physical_key as pk
+    from src.security import vault
+
+    monkeypatch.setattr(d, "_written_down", lambda _code: True)
+    d._make_recovery_code()
+    monkeypatch.setattr(gsd.QInputDialog, "getText", lambda *a, **k: ("wrong", True))
+    offered = []
+
+    def refuse(_parent, _title, message, *_args):
+        offered.append(message)
+        return gsd.QMessageBox.Cancel
+
+    monkeypatch.setattr(gsd, "warn", refuse)
+    d._remove_recovery_code()
+    assert pk.has_recovery() and "recovery" in vault.factors()
+    assert "Open the vault" in offered[-1]
+
+    monkeypatch.setattr(gsd, "warn", lambda *args: offered.append(args[2]) or gsd.QMessageBox.Yes)
+    d._remove_recovery_code()
+    assert not pk.has_recovery() and "recovery" in vault.factors()
+    assert "may still open the vault's file" in offered[-1]
+    assert not told or all("wrong" not in message for message in told)
+
+
 def test_settings_tab_has_gate_button(qapp, monkeypatch, tmp_path):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
     from src.ui.qt.settings_tab import SettingsTab

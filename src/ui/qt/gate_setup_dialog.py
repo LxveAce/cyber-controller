@@ -348,13 +348,31 @@ class GateSetupDialog(QDialog):
                 "key then has no way back. Remove it?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
-        authority = access_gate.open_vault_for_change()
-        try:
-            gate_admin.remove_recovery_code(authority)
-        except gate_admin.NeedsAnswer as price:
-            if warn(self, "Remove the recovery code", str(price),
-                    QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) == QMessageBox.Yes:
-                gate_admin.remove_recovery_code(authority, without_code=True)
+        authority = access_gate.open_vault_for_change(self._ask_password)
+        without_code = gate_only = False
+        while True:
+            try:
+                gate_admin.remove_recovery_code(
+                    authority, without_code=without_code, gate_only=gate_only)
+                break
+            except gate_admin.NeedsAnswer as price:
+                answer = warn(self, "Remove the recovery code", str(price),
+                              QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+                if answer != QMessageBox.Yes:
+                    return
+                without_code = True
+            except gate_admin.NeedsOpenVault as closed:
+                answer = warn(self, "Remove it from the gate anyway", str(closed),
+                              QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+                if answer != QMessageBox.Yes:
+                    return
+                gate_only = True
+            except gate_admin.Refused as refused:
+                QMessageBox.warning(self, "Recovery code not removed", str(refused))
+                return
+            except gate_admin.Unfinished as unfinished:
+                QMessageBox.warning(self, "Recovery code removal unfinished", str(unfinished))
+                return
         self._refresh()
 
     def _ask_password(self):

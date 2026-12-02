@@ -72,6 +72,8 @@ test('each change of the gate has its own words', () => {
   assert.equal(says('access_gate_duress_wipe_set', { after_failures: 0 }), 'The duress wipe was turned off.');
   assert.equal(says('access_gate_recovery_code_confirmed', { by: 'use' }),
     "The new recovery code was used at the gate, and is the gate's code now.");
+  assert.equal(says('access_gate_recovery_code_removed', { vault_slot_kept: true }),
+    "The gate's recovery code was removed. It may still open the vault's file until the vault is next opened and settled.");
   assert.equal(says('access_gate_removed', { vault_kept: true }),
     'The access gate was removed. The encrypted vault is kept, and the app opens it by itself.');
   assert.equal(says('access_gate_removed', { vault_kept: false }), 'The access gate was removed.');

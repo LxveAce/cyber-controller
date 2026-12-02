@@ -618,3 +618,22 @@ def test_removing_the_code_of_a_joint_vault_is_answered_with_the_price_first(hom
     done = rig.post("/api/gate/recovery-code/remove", {"current": "p0", "without_code": "yes"})
 
     assert done.status_code == 200 and not pk.has_recovery()
+
+
+def test_removal_with_no_open_vault_offers_a_separate_gate_only_choice(
+        home, rig, monkeypatch):
+    opened = home.with_password("p0")
+    code = gate_admin.make_recovery_code(opened)
+    gate_admin.confirm_recovery_code(code, opened)
+    before = home.everything()
+    monkeypatch.setattr(access_gate, "open_vault_for_change", lambda _ask=None: None)
+
+    asked = rig.post("/api/gate/recovery-code/remove", {"current": "p0"})
+    assert asked.status_code == 409
+    assert asked.get_json()["error"] == "needs_open_vault"
+    assert home.everything() == before
+
+    done = rig.post("/api/gate/recovery-code/remove",
+                    {"current": "p0", "gate_only": "yes"})
+    assert done.status_code == 200 and done.get_json()["gate_only"] is True
+    assert not pk.has_recovery() and "recovery" in vault.factors()
