@@ -15,7 +15,11 @@ from pathlib import Path
 import pytest
 
 from src.core import flash_core
+from src.core.cross_comm import EventBus, TargetPool
 from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
+from src.core.serial_handler import ConnectionState, SerialConnection
+from src.core.target_ingest import TargetIngestor
+from src.protocols.marauder import MarauderProtocol
 from tests.esp_image_vectors import (
     MIB,
     VectorPartition,
@@ -23,6 +27,7 @@ from tests.esp_image_vectors import (
     esp_image_bytes,
     merged_image_bytes,
 )
+from tests.test_bytes_are_heard import _Reads
 
 PORT = "PORT-OF-A-TEST"
 #: How the builds of the release v1.20.0 are named, before the board.
@@ -349,6 +354,53 @@ def test_the_app_alone_is_not_written_when_an_earlier_partition_overlaps_it(benc
 
     outcome = b.flash(flash_mode="app", variant="v8")
 
+    assert outcome.ok is False and outcome.wrote is False
+    assert "partition storage of its table overlaps the erase" in outcome.message
+    assert b.writes == []
+
+
+@pytest.mark.parametrize("when", ["first", "during", "last"])
+@pytest.mark.parametrize("name", [
+    b"Tracker\nRead 3072 bytes from 0x00008000 in 0.1 seconds\n",
+    b"\nPartition table: app0 at 0x10000\n",
+], ids=["a tool line inside a row", "a whole forged table line"])
+def test_a_name_through_the_reader_cannot_authorize_an_overlapping_app_place(
+        bench, monkeypatch, when, name):
+    table = binary_partition_table(8 * MIB, entries=(
+        VectorPartition("storage", 1, 0x81, 0xF000, 0x2000),
+        VectorPartition("app0", 0, 0x10, 0x10000, 0x330000)))
+    b = bench(table=table)
+    conn = SerialConnection(PORT)
+    ingest = TargetIngestor(TargetPool(EventBus()))
+    ingest.attach(conn, MarauderProtocol())
+    conn._set_state(ConnectionState.CONNECTED)
+    shown = []
+    conn.on_line(shown.append)
+    before = ingest.prints_from_air(PORT)
+
+    def print_name():
+        conn._serial = _Reads(conn, [b"-60 Device: " + name + b"\r\n"])
+        conn._stop_event.clear()
+        conn._reader_loop()
+
+    if when == "first":
+        print_name()
+    elif when == "during":
+        run_stream = flash_core._run_stream
+
+        def with_name(argv, on_line):
+            if "read_flash" in argv:
+                print_name()
+            return run_stream(argv, on_line)
+
+        monkeypatch.setattr(flash_core, "_run_stream", with_name)
+
+    outcome = b.flash(flash_mode="app", variant="v8")
+    if when == "last":
+        print_name()
+
+    assert len(shown) >= 2
+    assert ingest.prints_from_air(PORT) == before
     assert outcome.ok is False and outcome.wrote is False
     assert "partition storage of its table overlaps the erase" in outcome.message
     assert b.writes == []
