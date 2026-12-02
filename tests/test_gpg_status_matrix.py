@@ -70,9 +70,27 @@ def test_signature_outcome_matrix(monkeypatch, verify, args, kind, exit_code,
         assert any(end.message in line for line in lines)
 
 
-def test_detached_revoked_status_refuses_without_a_pin(monkeypatch):
+@pytest.mark.parametrize("verify,args", VERIFY)
+@pytest.mark.parametrize("kind,exit_code", RUN)
+@pytest.mark.parametrize("status", STATUS.values())
+def test_unpinned_signature_never_decides(monkeypatch, verify, args, kind, exit_code, status):
+    code = exit_code
+    if kind == "cut":
+        code = tool_process.OUTPUT_HELD if exit_code == 0 else tool_process.TIMED_OUT
+    gone = kind != "unseen"
+    calls = []
     monkeypatch.setattr(os_catalog, "_gpg", lambda: "fake-gpg")
-    monkeypatch.setattr(tool_process, "capture", lambda *_a, **_k:
-                        tool_process.CaptureResult(0, STATUS["revoked"], "", True))
 
-    assert os_catalog.verify_gpg_detached("image", "signature", None, lambda _line: None) is False
+    def capture(*_args, **_kwargs):
+        calls.append(True)
+        return tool_process.CaptureResult(code, status, "", gone)
+
+    monkeypatch.setattr(tool_process, "capture", capture)
+    lines = []
+
+    assert verify(*args, None, lines.append) is None
+    assert calls == ([] if verify is os_catalog.verify_gpg_clearsigned else [True])
+    if calls and kind != "completed":
+        end = flash_core.tool_ended(code, "fake-gpg", seen_gone=gone, whole=120,
+                                    on_port=False, writes_board=False)
+        assert any(end.message in line for line in lines)
