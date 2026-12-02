@@ -568,3 +568,19 @@ test('a successful write with unavailable verification says Flashed', async () =
   }
 });
 
+test('the tool error sentence remains text in the Flash output beside its headline', async () => {
+  const output = template.match(/<section class="card fw-output"[\s\S]*?<\/section>/)?.[0];
+  assert.match(output, /id="fw-status"/);
+  assert.match(output, /id="fw-log"/);
+  const p = page();
+  p.button.fire('click');
+  await settle();
+  const message = 'The dfu-util tool ended with an error (exit 1). What is on the board now is not known.';
+  p.ends({ port: 'COM9', done: true, success: false, wrote: true, verified: false,
+    message });
+  assert.equal(p.byId['fw-status'].textContent,
+    '⚠ Write may have happened. Check the board before retrying');
+  assert.equal(p.byId['fw-log'].lastChild.textContent, message);
+  assert.equal(p.byId['fw-log'].lastChild.innerHTML, '');
+});
+
