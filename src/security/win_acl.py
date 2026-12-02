@@ -164,9 +164,12 @@ def _run_icacls(path: Path, grant_spec: str) -> bool:
         kernel32.LocalFree.argtypes = [ctypes.c_void_p]
         kernel32.LocalFree.restype = ctypes.c_void_p
 
+        owner_sid = _token_user_sid_ctypes()
+        if not owner_sid:
+            raise OSError("current token SID could not be resolved")
         flags = "OICI" if grant_spec.startswith("(OI)(CI)") else ""
         descriptor = ctypes.c_void_p()
-        sddl = f"D:P(A;{flags};FA;;;{sid})(A;{flags};FA;;;SY)"
+        sddl = f"D:P(A;{flags};FA;;;{owner_sid})(A;{flags};FA;;;SY)"
         if not convert(sddl, 1, ctypes.byref(descriptor), None):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
