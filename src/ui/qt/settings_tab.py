@@ -28,6 +28,7 @@ from PyQt5.QtWidgets import (
 )
 
 from src.config.settings import DEFAULTS, load_settings, save_settings
+from src.version import parse_release_tag, parse_version
 
 log = logging.getLogger(__name__)
 
@@ -44,8 +45,7 @@ def format_update_status(current: str, updates: dict) -> str:
     parts.append(f"last checked {last.replace('T', ' ')}" if last else "not checked yet")
     seen = str((updates or {}).get("last_seen_latest") or "").strip()
     if seen:
-        from src.core import install
-        if install._parse(seen) > install._parse(current):
+        if parse_release_tag(seen) > parse_version(current):
             parts.append(f"newer release available: {seen}")
         else:
             parts.append("up to date")
