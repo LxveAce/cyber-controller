@@ -28,8 +28,7 @@ def no_real_drive(monkeypatch):
     for name in ("detect_sd_cards", "_write_windows", "_write_windows_after_volume_locks",
                  "_write_dd", "_write_direct", "verify_write", "_verify_read_via_sudo_dd"):
         monkeypatch.setattr(sd, name, refuse)
-    monkeypatch.setattr(sd.subprocess, "run", refuse)
-    monkeypatch.setattr(sd.subprocess, "Popen", refuse)
+    monkeypatch.setattr(sd, "subprocess", SimpleNamespace(run=refuse, Popen=refuse))
 
 
 def card(**changes):
@@ -160,7 +159,7 @@ def test_close_during_confirmation_check_spends_it_before_write(tmp_path, monkey
     thread.start()
     assert entered.wait(5)
     try:
-        work.begin_close()
+        assert work.prepare_desktop_close() == []
         status = work.status(work_id, "owner")
         assert status["phase"] == "failure" and status["terminal"] is True
         assert "nothing was written" in status["message"]
@@ -192,7 +191,7 @@ def test_window_close_marks_pending_os_check_closed_before_return():
     closing = Closing()
     view.create_window = lambda *_a, **_k: SimpleNamespace(
         events=SimpleNamespace(closing=closing))
-    work = SimpleNamespace(active_writes=lambda: [], begin_close=lambda: order.append("closed"))
+    work = SimpleNamespace(prepare_desktop_close=lambda: order.append("closed") or [])
     assert desktop._run_desktop_window(view, 45678, "token", os_work=work) == 0
     assert closing.handler() is True
     assert order == ["closed"]
