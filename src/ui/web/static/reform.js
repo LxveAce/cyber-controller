@@ -68,7 +68,7 @@
       accept.disabled = true;
       status.textContent = "";
       postJSON("/api/first-run", {}).then(function (r) {
-        settingsWriteFeedback(r, "Acceptance saved.");
+        if (r.run_only || r.problem) settingsWriteFeedback(r, "Acceptance saved.");
         close();
       }).catch(function () {
         status.textContent = "Could not save your acceptance. Check that the app is still running, then press Accept again.";
@@ -326,7 +326,7 @@
     if (!b || b.dataset.depth === storedDepth) return;
     storedDepth = b.dataset.depth;
     postJSON("/api/settings", { interface: { mode: storedDepth } }).then(function (r) {
-      settingsWriteFeedback(r, "saved ✓");
+      if (r.run_only || r.problem) settingsWriteFeedback(r, "saved ✓");
     }).catch(function () {
       /* the view still switched; the next change saves again */
     });

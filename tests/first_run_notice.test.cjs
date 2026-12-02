@@ -118,6 +118,15 @@ test("Accept stores the acknowledgement, closes the dialog and gives focus to th
   assert.equal(f.document.activeElement, f.railTab);
 });
 
+test("a clean acceptance leaves the Settings status as it was", async () => {
+  const f = setup(true);
+  f.els["first-run-accept"].fire("click");
+  f.calls[0].res({ due: false });
+  await flush();
+  assert.equal(f.els["first-run"].hidden, true);
+  assert.equal(f.els["set-status"].textContent, "");
+});
+
 test("a run-only acceptance closes the notice and warns in Settings as text", async () => {
   const f = setup(true);
   const problem = "Could not write <img src=x> in settings.json.";

@@ -12,6 +12,23 @@ const endMarker = "});   // Ctrl+M";
 const end = source.indexOf(endMarker, start);
 assert(start >= 0 && end > start, "depth block markers not found");
 const block = source.slice(start, end + endMarker.length);
+const settingsStart = source.indexOf("// Every chip is a keyboard-operable switch");
+const resetAnchor = source.indexOf('setStatus("reset failed"', settingsStart);
+const settingsEnd = source.indexOf("\n    });", resetAnchor) + "\n    });".length;
+assert(settingsStart >= 0 && resetAnchor > settingsStart && settingsEnd > resetAnchor);
+const settingsBlock = source.slice(settingsStart, settingsEnd);
+
+function makeEl() {
+  const handlers = {}, attrs = {};
+  return {
+    value: "", textContent: "", hidden: false, disabled: false, style: {},
+    addEventListener(type, fn) { (handlers[type] ||= []).push(fn); },
+    fire(type) { (handlers[type] || []).forEach(fn => fn({ key: "", preventDefault() {} })); },
+    getAttribute(name) { return attrs[name] || null; },
+    setAttribute(name, value) { attrs[name] = String(value); },
+    matches() { return true; },
+  };
+}
 
 function setup(storedMode) {
   const posts = [], keyHandlers = [], depthHandlers = [];
@@ -34,10 +51,10 @@ function setup(storedMode) {
     depth: { addEventListener(type, fn) { if (type === "click") depthHandlers.push(fn); } },
     app: { classList: { contains: c => appClasses.has(c), toggle(c, v) { if (v) appClasses.add(c); else appClasses.delete(c); } } },
     "first-run": firstRun,
-    "set-status": { textContent: "", innerHTML: "untouched", style: {}, setAttribute() {} },
+    "set-status": Object.assign(makeEl(), { innerHTML: "untouched" }),
   };
   const document = {
-    getElementById(id) { return els[id]; },
+    getElementById(id) { return els[id] || (els[id] = makeEl()); },
     querySelectorAll(selector) { return selector === "#depth button" ? [pro, simpleBtn] : []; },
     querySelector(selector) {
       if (selector === "#depth button:not(.on)") return pro.classList.contains("on") ? simpleBtn : pro;
@@ -48,6 +65,16 @@ function setup(storedMode) {
   };
   const ctx = vm.createContext({
     document,
+    window: { confirm() { return true; } },
+    getJSON() { return Promise.resolve({ ok: true, settings: {
+      serial: { default_baud: 115200 }, flash: { flash_baud: null },
+      interface: { mode: storedMode, theme: "dark" }, updates: { enabled: true },
+      safety: { confirm_dangerous: true, suppress_all_warnings: false, identify_on_connect: false },
+      security: { secure_container: false }, vault: { dir: "/data/vault" }, uploads: { wigle_token_set: false },
+    } }); },
+    chipOn(el) { return !!el._on; },
+    setChip(el, on) { el._on = !!on; },
+    setSelect(el, value) { el.value = String(value); },
     // The body is built inside the vm realm; copy it so deepEqual compares plain host objects.
     postJSON(url, body) { posts.push({ url, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({ ok: true }); },
   });
@@ -78,6 +105,16 @@ test("Ctrl+M switches depth and stores each choice", () => {
     { url: "/api/settings", body: { interface: { mode: "simple" } } },
     { url: "/api/settings", body: { interface: { mode: "pro" } } },
   ]);
+});
+
+test("a clean depth switch leaves the Settings status as it was", async () => {
+  const f = setup("pro");
+  vm.runInContext(settingsBlock, f.ctx);
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  f.simple.click();
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  f.ctx.document.getElementById("set-serial-baud").fire("change");
+  assert.equal(f.els["set-status"].textContent, "");
 });
 
 test("a depth change held for this run warns in the Settings status", async () => {
