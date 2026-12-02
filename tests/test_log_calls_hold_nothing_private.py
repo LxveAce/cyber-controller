@@ -4,7 +4,8 @@ place, a device's address, a URL, a path, a host or a user. What is written at I
 log file and the recent-log buffer that a report is made from.
 
 Every file under src is read, but the Qt and Tk windows, which nothing starts. A call is a log
-call when it calls debug, info, warning, warn, error, exception or critical on a logger; log on a logger
+call when it calls debug, info, warning, warn, error, exception or critical on a
+logger; log on a logger
 with any level; or a helper of the app's own that hands a level it was given on
 to a logger's log. Every argument of such a call is read, the format among them, and every
 keyword's value. A name, an attribute and a key read with ["..."] or .get("...") are looked at.
