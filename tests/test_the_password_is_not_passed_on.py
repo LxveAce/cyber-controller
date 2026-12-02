@@ -168,6 +168,23 @@ def test_echo_after_ordinary_output_is_still_redacted(marauder, monkeypatch):
     assert readers.page() == [OFFICE.decode().rstrip("\r\n"), "#unlock [removed]"]
 
 
+def test_echo_after_other_row_bytes_is_redacted_without_lifting_the_gate():
+    watch = GateWatch("COM7")
+    watch.feed("suicide-gate: enter")
+    conn = SerialConnection("COM7")
+    delivered: list[str] = []
+    conn.on_line(watch.feed)
+    conn.on_line(delivered.append)
+
+    def send(_line: str) -> None:
+        conn._emit_line(f"scan bytes#unlock {PASSWORD}")
+        assert watch.gated
+        conn._emit_line("ordinary output")
+
+    assert watch.unlock(PASSWORD, send, timeout=0) == UNLOCKED
+    assert delivered == ["scan bytes#unlock [removed]", "ordinary output"]
+
+
 def test_trimmed_echo_of_password_with_trailing_space_stays_private(marauder):
     port, dm, readers = marauder
 
@@ -203,6 +220,24 @@ def test_gate_notice_does_not_return_password_from_safety_state(marauder, monkey
     response = client.get("/api/safety-state")
     assert response.status_code == 200
     assert PASSWORD not in response.get_data(as_text=True)
+
+
+def test_password_split_across_serial_reads_is_redacted():
+    watch = GateWatch("COM7")
+    watch.feed("suicide-gate: enter")
+    conn = SerialConnection("COM7")
+    delivered: list[str] = []
+    conn.on_line(watch.feed)
+    conn.on_line(delivered.append)
+    conn._serial = _Reads(conn, [b"#unlock made-", b"up-pw\r\n"])
+    conn._set_state(ConnectionState.CONNECTED)
+
+    def send(_line: str) -> None:
+        conn._reader_loop()
+        conn._emit_line("ordinary output")
+
+    assert watch.unlock(PASSWORD, send, timeout=0) == UNLOCKED
+    assert delivered == ["#unlock [removed]", "ordinary output"]
 
 
 def test_password_split_by_reader_line_cap_stays_out_of_delivered_text():
