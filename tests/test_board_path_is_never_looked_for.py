@@ -227,12 +227,15 @@ def test_the_line_s_file_is_gone_when_a_start_is_refused_and_when_the_crack_ends
 
     first = _crack(client, store, wordlist, "native")
     second = _crack(client, store, wordlist, "native")
-    while_it_runs = [made.suffix for made in made_in.iterdir()]
+    while_it_runs = list(made_in.iterdir())
+    inside_scratch = [made.suffix for made in while_it_runs[0].iterdir()]
     for work, args in started:
         work(*args)
 
     assert (first.status_code, second.status_code, len(started)) == (202, 409, 1)
-    assert while_it_runs == [".hc22000"]
+    assert len(while_it_runs) == 1
+    assert while_it_runs[0].name.startswith("cc-crack-")
+    assert inside_scratch == [".hc22000"]
     assert list(made_in.iterdir()) == []
 
 
@@ -312,14 +315,14 @@ def test_a_line_s_file_that_cannot_be_removed_is_said_in_the_log_and_hides_nothi
     socketio.emit = lambda event, data, *_args, **_kwargs: said.append((event, data))
     started: list = []
     socketio.start_background_task = lambda work, *args: started.append((work, args))
-    remove = os.remove
+    remove = shutil.rmtree
 
     def held(path, *args, **kwargs):
         if os.path.dirname(path) == str(made_in):
             raise PermissionError(13, "The process cannot access the file")
         return remove(path, *args, **kwargs)
 
-    monkeypatch.setattr(os, "remove", held)
+    monkeypatch.setattr(shutil, "rmtree", held)
     first = _crack(client, store, wordlist, "native")
     caplog.clear()
     with caplog.at_level("WARNING", logger="src.ui.web.app"):
@@ -331,7 +334,7 @@ def test_a_line_s_file_that_cannot_be_removed_is_said_in_the_log_and_hides_nothi
     assert ("crack_done", {"cracked": False, "key": store.all()[0].key,
                            "detail": "key not in wordlist"}) in said
     assert [r.getMessage() for r in caplog.records if r.name == "src.ui.web.app"] == [
-        "The crack's line file could not be removed: The process cannot access the file"]
+        "The crack's scratch folder could not be removed: The process cannot access the file"]
 
 
 #: Nothing in the app fetches a file from a board, and the app does not look for one here.
