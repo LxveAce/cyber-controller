@@ -339,6 +339,14 @@ def decompress(src: str, dest_dir: str, on_line: Line,
 # SD card detection (cross-platform)
 # --------------------------------------------------------------------------- #
 
+def _medium_id(disk_id, volumes) -> str:
+    parts = [str(disk_id).strip()] if disk_id not in (None, "", 0) else []
+    parts.extend(str(value).strip() for value in volumes if value not in (None, "", 0))
+    if not parts:
+        return ""
+    return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
+
+
 def _detect_sd_windows(on_line: Line) -> List[Dict]:
     """List removable disk drives on Windows via WMI/PowerShell."""
     cards: List[Dict] = []
@@ -351,8 +359,9 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
         "| ForEach-Object { $disk = $_; $win = @($winDisks | Where-Object { $_.Index -eq $disk.Number })[0]; "
         "$labels = @(); $labelsKnown = $true; "
         "try { $parts = @(Get-Partition -DiskNumber $disk.Number -ErrorAction Stop); "
-        "foreach ($part in $parts) { "
+        "$volumeIds = @(); foreach ($part in $parts) { "
         "$volume = $part | Get-Volume -ErrorAction Stop; "
+        "$volumeIds += @($part.Guid, $volume.UniqueId); "
         "if ($volume.FileSystemLabel) { $labels += $volume.FileSystemLabel } "
         "else { $labels += '(unlabeled)' } } } "
         "catch { $labelsKnown = $false }; "
@@ -361,6 +370,7 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
         "IsBoot=$disk.IsBoot; IsOffline=$disk.IsOffline; "
         "MediaType=$win.MediaType; Capabilities=@($win.Capabilities); "
         "UniqueId=$disk.UniqueId; SerialNumber=$disk.SerialNumber; "
+        "DiskGuid=$disk.Guid; DiskSignature=$disk.Signature; VolumeIds=$volumeIds; "
         "VolumeLabels=$labels; LabelsKnown=$labelsKnown } } "
         "| ConvertTo-Json -Compress -Depth 4"
     )
@@ -401,6 +411,10 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
             labels = d.get("VolumeLabels") or []
             if isinstance(labels, str):
                 labels = [labels]
+            volume_ids = d.get("VolumeIds") or []
+            if isinstance(volume_ids, str):
+                volume_ids = [volume_ids]
+            disk_id = d.get("DiskGuid") or d.get("DiskSignature")
             media = str(d.get("MediaType") or "").lower()
             capabilities = d.get("Capabilities") or []
             reported_removable = "removable" in media or 7 in capabilities
@@ -413,6 +427,7 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
                 "bus": bus,
                 "removable": removable,
                 "identity": str(d.get("UniqueId") or d.get("SerialNumber") or "").strip(),
+                "medium_id": _medium_id(disk_id, volume_ids),
                 "system": bool(d.get("IsSystem")),
                 "boot": bool(d.get("IsBoot")),
                 "fixed": fixed,
@@ -430,7 +445,7 @@ def _detect_sd_linux(on_line: Line) -> List[Dict]:
     try:
         r = subprocess.run(
             ["lsblk", "-J", "-b", "-o",
-             "NAME,SIZE,RM,TYPE,TRAN,MODEL,SERIAL,WWN,MOUNTPOINTS,LABEL,FSTYPE"],
+             "NAME,SIZE,RM,TYPE,TRAN,MODEL,SERIAL,WWN,PTUUID,UUID,PARTUUID,MOUNTPOINTS,LABEL,FSTYPE"],
             capture_output=True, text=True, timeout=10,
         )
         if r.returncode != 0:
@@ -466,6 +481,9 @@ def _detect_sd_linux(on_line: Line) -> List[Dict]:
                 "bus": tran,
                 "removable": True,
                 "identity": str(dev.get("wwn") or dev.get("serial") or "").strip(),
+                "medium_id": _medium_id(dev.get("ptuuid"),
+                                        [value for part in descendants
+                                         for value in (part.get("partuuid"), part.get("uuid"))]),
                 "system": "/" in mountpoints,
                 "boot": any(m in ("/", "/boot", "/boot/efi") for m in mountpoints),
                 "fixed": not removable,
@@ -522,6 +540,9 @@ def _detect_sd_macos(on_line: Line) -> List[Dict]:
                 "bus": info.get("BusProtocol", ""),
                 "removable": True,
                 "identity": str(info.get("SerialNumber") or info.get("MediaUUID") or "").strip(),
+                "medium_id": _medium_id(info.get("MediaUUID"),
+                                        [part.get("PartitionUUID") or part.get("VolumeUUID")
+                                         for part in partitions]),
                 "system": "/" in mounts,
                 "boot": any(m in ("/", "/boot", "/boot/efi") for m in mounts),
                 "fixed": not bool(removable),
@@ -569,7 +590,7 @@ def _validate_write_target(device: str, cards: List[Dict], on_line: Line,
             if expected_target:
                 if not c.get("identity"):
                     raise ValueError("drive identity is unavailable")
-                for field in ("identity", "size", "bus", "system", "boot", "fixed",
+                for field in ("identity", "medium_id", "size", "bus", "system", "boot", "fixed",
                               "labels", "labels_known"):
                     if c.get(field) != expected_target.get(field):
                         raise ValueError(f"drive {field} changed since selection")

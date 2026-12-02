@@ -110,6 +110,26 @@ def test_swapped_disk_and_changed_image_refuse_before_raw_write(service):
     assert writes == []
 
 
+def test_swapped_card_with_same_reader_and_labels_refuses_confirmation(service):
+    work, disk, disks, _prepared, writes, _events = service
+    disk["medium_id"] = "volume-a"
+    work_id = _ready(service)
+    preview = work.status(work_id, "owner")["preview"]
+    disks[0] = dict(disk, medium_id="volume-b")
+    with pytest.raises(ValueError, match="medium"):
+        work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
+    assert writes == []
+
+
+def test_blank_same_size_media_have_an_explicit_swap_warning(service):
+    work, disk, _disks, *_ = service
+    disk["medium_id"] = ""
+    work_id = _ready(service)
+    question = work.status(work_id, "owner")["preview"]["erase_question"]
+    assert "cannot tell two blank" in question
+    assert "Do not change" in question
+
+
 @pytest.mark.parametrize("size", [0, 256 * (1 << 30)])
 def test_unknown_or_overfull_capacity_refuses_before_preparation(service, size):
     work, disk, disks, _prepared, writes, _events = service

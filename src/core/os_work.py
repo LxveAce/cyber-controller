@@ -16,7 +16,7 @@ from typing import Callable
 from src.core import os_catalog
 from src.core.backends import sd_backend as sd
 
-_DISK_FIELDS = ("identity", "device", "name", "size", "bus", "system", "boot",
+_DISK_FIELDS = ("identity", "medium_id", "device", "name", "size", "bus", "system", "boot",
                 "fixed", "labels", "labels_known")
 _BUSES = {"USB", "SD", "MMC"}
 log = logging.getLogger(__name__)
@@ -77,7 +77,7 @@ class OSWorkService:
         if sum(disk.get("identity") == current["identity"] for disk in disks) != 1:
             raise ValueError("drive identity is ambiguous")
         for field in _DISK_FIELDS:
-            if current[field] != selected[field]:
+            if current.get(field) != selected.get(field):
                 raise ValueError(f"drive {field} changed since selection")
         return current
 
@@ -177,6 +177,9 @@ class OSWorkService:
                                 f"({job.disk['size']} bytes, {job.disk['device']}; "
                                 f"volumes: {labels}) with {entry.name} "
                                 f"{prepared.resolved.version} ({prepared.digest})?")
+                if not job.disk.get("medium_id"):
+                    job.question += (" This app cannot tell two blank media of the same size apart."
+                                     " Do not change the card or stick after confirming.")
                 job.phase = "ready"
                 self._event(job)
         except Exception as exc:
