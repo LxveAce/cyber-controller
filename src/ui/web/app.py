@@ -1359,8 +1359,17 @@ def create_app(
             argv = qflipper_tool.build_wipe_argv(cli)
         _audit("qflipper_control", user=session.get("user"), op=op)
         log_lines: list[str] = []
-        rc = flash_core._run_stream(argv, lambda line: log_lines.append(str(line)))
-        return jsonify({"ok": rc == 0, "op": op, "rc": rc, "log": log_lines})
+        said: list[str] = []
+
+        def capture(line: str) -> None:
+            said.append(line)
+            log_lines.append(str(line))
+
+        run = flash_core.stream_result(flash_core._run_stream(argv, capture, result=True), said)
+        outcome = flash_core.tool_ended(run.code, cli, seen_gone=run.seen_gone)
+        if not outcome.ok:
+            log_lines.append(f"[error] {outcome.message}")
+        return jsonify({"ok": outcome.ok, "op": op, "rc": run.code, "log": log_lines})
 
     @app.route("/api/rayhunter")
     @requires_auth
