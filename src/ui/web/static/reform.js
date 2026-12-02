@@ -513,9 +513,9 @@
       if (!res.ok) { status.textContent = answer.error || "The board could not be asked."; return; }
       if (answer.identified) setDevMsg("identified " + port + " as " + answer.firmware);
       else {
-        status.textContent = answer.alive ?
+        status.textContent = answer.note || (answer.alive ?
           "The board answered, but not with anything that says what it runs. It is still not identified." :
-          "The board did not answer. One command was sent and nothing more.";
+          "The board did not answer. One command was sent and nothing more.");
       }
       return refreshDevices();
     }).catch(function () {
