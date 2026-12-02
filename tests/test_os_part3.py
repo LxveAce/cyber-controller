@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +16,8 @@ from src.core import os_catalog, tails
 from src.core.backends import sd_backend as sd
 from src.core.os_work import OSWorkService
 from src.ui.web import desktop
+
+_DIRECT_TO_TEMP_FILE = sd._write_direct
 
 
 @pytest.fixture(autouse=True)
@@ -236,3 +239,27 @@ def test_unfinished_note_stays_with_its_medium_after_other_card_succeeds(tmp_pat
     question = work.status(id_a, "owner")["preview"]["erase_question"]
     assert "recorded medium was Reader" in question
     assert "bootfs" in question
+
+
+def test_hybrid_mbr_gpt_uses_the_confirmed_identity_and_names_a_mismatch(tmp_path):
+    header = bytearray(1024)
+    header[440:444] = bytes.fromhex("efbeadde")
+    header[510:512] = b"\x55\xaa"
+    header[512:520] = b"EFI PART"
+    header[568:584] = uuid.UUID("12345678-1234-5678-1234-567812345678").bytes_le
+    image = tmp_path / "new.iso"
+    image.write_bytes(b"NEW-IMAGE")
+    fake_drive = tmp_path / "hybrid-stick.bin"
+    fake_drive.write_bytes(header)
+
+    opened = []
+    with pytest.raises(ValueError, match="read a different identity for this drive"):
+        _DIRECT_TO_TEMP_FILE(str(image), str(fake_drive), lambda _line: None,
+                             expected_disk_id="cafebabe", on_open=lambda: opened.append(True))
+    assert opened == [] and fake_drive.read_bytes() == header
+
+    assert _DIRECT_TO_TEMP_FILE(str(image), str(fake_drive), lambda _line: None,
+                                expected_disk_id="deadbeef",
+                                on_open=lambda: opened.append(True)) == 0
+    assert opened == [True]
+    assert fake_drive.read_bytes().startswith(b"NEW-IMAGE")
