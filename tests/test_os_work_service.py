@@ -102,12 +102,17 @@ def test_swapped_disk_and_changed_image_refuse_before_raw_write(service):
     with pytest.raises(ValueError, match="identity"):
         work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
     assert writes == []
+    assert work.status(work_id, "owner")["phase"] == "failure"
     disks[0] = disk
+    next_id = _ready(service)
+    next_preview = work.status(next_id, "owner")["preview"]
     with open(prepared.image_path, "r+b") as fh:
         fh.write(b"x")
     with pytest.raises(ValueError, match="image changed"):
-        work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
+        work.confirm(next_id, "owner", next_preview["confirmation"],
+                     next_preview["erase_question"], True)
     assert writes == []
+    assert work.status(next_id, "owner")["phase"] == "failure"
 
 
 def test_swapped_card_with_same_reader_and_labels_refuses_confirmation(service):
@@ -119,6 +124,9 @@ def test_swapped_card_with_same_reader_and_labels_refuses_confirmation(service):
     with pytest.raises(ValueError, match="medium"):
         work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
     assert writes == []
+    assert work.status(work_id, "owner")["phase"] == "failure"
+    with pytest.raises(ValueError, match="ready"):
+        work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
 
 
 def test_blank_same_size_media_have_an_explicit_swap_warning(service):
