@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import threading
 import types
+from contextlib import contextmanager
 
 import pytest
 
@@ -86,6 +87,11 @@ def said(port: str = "COM3", found: str = TARGET) -> str:
     return (f"The app asked {port} which network number 3 is, and it answered {found}, this "
             "network's address. A device nearby can send a name that writes that answer, so the "
             "app is not sure of it.")
+
+
+def other_write(port: str = "COM3") -> str:
+    return (f"Something else was written to {port} while the app waited for {CHECK}. "
+            "The app sent nothing of the action. Run the action again.")
 
 
 class Printing(Board):
@@ -222,30 +228,110 @@ def test_a_yes_without_a_prior_question_on_a_disconnected_board_asks_first(bench
     assert board.wire == []
 
 
-def test_a_stop_takes_the_write_lock_while_the_check_waits(bench, monkeypatch):
+def test_a_second_thread_writes_while_the_check_waits(bench, monkeypatch):
     board = bench.plug()
     acquired = []
 
     def during_wait(_seconds):
-        def write_stop():
+        def write_line():
             acquired.append(bench.dm._wires["COM3"].lock.acquire(blocking=False))
             if acquired[-1]:
                 bench.dm._wires["COM3"].lock.release()
+                bench.dm.send_text("COM3", "scanap", origin=Origin.PERSON)
 
-        worker = threading.Thread(target=write_stop)
+        worker = threading.Thread(target=write_line)
         worker.start()
         worker.join()
 
     monkeypatch.setattr(action_resolver, "time", types.SimpleNamespace(sleep=during_wait))
 
-    bench.run(settings=NO_CONFIRM)
+    run = bench.run(settings=NO_CONFIRM)
 
     assert acquired == [True]
+    assert board.wire == [CHECK, "scanap"]
+    assert run.outcome == "not_sure"
+    assert run.reason == other_write()
+
+
+def test_another_action_between_the_check_and_action_gives_the_first_up(bench, monkeypatch):
+    board = bench.plug()
+    other = []
+
+    def during_wait(_seconds):
+        other.append(bench.run("Sniff PMKID", PMKID, confirmed=False))
+
+    monkeypatch.setattr(action_resolver, "time", types.SimpleNamespace(sleep=during_wait))
+
+    run = bench.run(settings=NO_CONFIRM)
+
+    assert [item.outcome for item in other] == ["sent"]
+    assert board.wire == [CHECK, *PMKID]
+    assert run.outcome == "not_sure"
+    assert run.reason == other_write()
+
+
+def test_no_write_between_the_check_and_action_sends_as_before(bench, monkeypatch):
+    board = bench.plug()
+    waits = []
+    monkeypatch.setattr(action_resolver, "time", types.SimpleNamespace(
+        sleep=lambda seconds: waits.append(seconds)))
+
+    run = bench.run(settings=NO_CONFIRM)
+
+    assert waits == [0]
     assert board.wire == [CHECK, *DEAUTH]
+    assert run.outcome == "sent"
 
 
-@pytest.mark.parametrize("line", ["stopscan", "disarm", "evilportal -c stop"])
-def test_a_stop_during_the_check_prevents_the_action(bench, monkeypatch, line):
+def test_a_line_on_another_port_does_not_cancel_the_action(bench, monkeypatch):
+    board = bench.plug()
+    other = bench.plug("COM4")
+
+    def during_wait(_seconds):
+        bench.dm.send_text("COM4", "scanap", origin=Origin.PERSON)
+
+    monkeypatch.setattr(action_resolver, "time", types.SimpleNamespace(sleep=during_wait))
+
+    run = bench.run(settings=NO_CONFIRM)
+
+    assert board.wire == [CHECK, *DEAUTH]
+    assert other.wire == ["scanap"]
+    assert run.outcome == "sent"
+
+
+def test_a_nested_write_lock_does_not_hold_it_during_the_wait(bench, monkeypatch):
+    board = bench.plug()
+    hold = bench.dm.hold
+    available = []
+
+    @contextmanager
+    def twice(port, binding, *, wait=0.0):
+        with hold(port, binding, wait=wait):
+            with binding.wire.lock:
+                yield
+
+    def during_wait(_seconds):
+        def write_line():
+            available.append(bench.dm._wires["COM3"].lock.acquire(blocking=False))
+            if available[-1]:
+                bench.dm._wires["COM3"].lock.release()
+                bench.dm.send_text("COM3", "scanap", origin=Origin.PERSON)
+
+        worker = threading.Thread(target=write_line)
+        worker.start()
+        worker.join()
+
+    monkeypatch.setattr(bench.dm, "hold", twice)
+    monkeypatch.setattr(action_resolver, "time", types.SimpleNamespace(sleep=during_wait))
+
+    run = bench.run(settings=NO_CONFIRM)
+
+    assert available == [True]
+    assert board.wire == [CHECK, "scanap"]
+    assert run.outcome == "not_sure"
+
+
+def test_a_stop_during_the_check_prevents_the_action(bench, monkeypatch):
     board = bench.plug()
 
     def during_wait(_seconds):
@@ -253,7 +339,7 @@ def test_a_stop_during_the_check_prevents_the_action(bench, monkeypatch, line):
             lock = bench.dm._wires["COM3"].lock
             if lock.acquire(blocking=False):
                 lock.release()
-                bench.dm.send_text("COM3", line, origin=Origin.PERSON)
+                bench.dm.send_text("COM3", "stopscan", origin=Origin.PERSON)
 
         worker = threading.Thread(target=write_stop)
         worker.start()
@@ -263,9 +349,9 @@ def test_a_stop_during_the_check_prevents_the_action(bench, monkeypatch, line):
 
     run = bench.run(settings=NO_CONFIRM)
 
-    assert board.wire == [CHECK, line]
+    assert board.wire == [CHECK, "stopscan"]
     assert run.outcome == "not_sure"
-    assert run.reason == action_resolver.STOP_FIRST.format(port="COM3", check=CHECK)
+    assert run.reason == other_write()
 
 
 def test_a_stop_that_may_have_gone_during_the_check_prevents_the_action(bench, monkeypatch):
@@ -291,7 +377,7 @@ def test_a_stop_that_may_have_gone_during_the_check_prevents_the_action(bench, m
     assert len(failures) == 1
     assert board.wire == [CHECK]
     assert run.outcome == "not_sure"
-    assert run.reason == action_resolver.STOP_FIRST.format(port="COM3", check=CHECK)
+    assert run.reason == other_write()
 
 
 def test_a_yes_to_the_words_asked_before_the_check_runs(bench):
