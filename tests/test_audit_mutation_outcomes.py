@@ -76,3 +76,27 @@ def test_a_memory_count_is_added_to_a_second_process_count(tmp_path, monkeypatch
     second.record("from_second")
     first.record("again_from_first")
     assert first.not_written()["records"] == 3
+
+
+def test_a_failed_count_update_does_not_count_the_disk_baseline_twice(tmp_path, monkeypatch):
+    path = tmp_path / "audit.jsonl"
+    first = audit_trail.AuditTrail(path, max_bytes=1, kept_files=0)
+    first.record("initial")
+    first.record("on_disk")
+    real_write = audit_trail._atomic_write_bytes
+    refused_once = True
+
+    def refuse_one_count(target, data):
+        nonlocal refused_once
+        if refused_once and target.name.endswith(".unwritten"):
+            refused_once = False
+            raise OSError(28, "disk full")
+        real_write(target, data)
+
+    monkeypatch.setattr(audit_trail, "_atomic_write_bytes", refuse_one_count)
+    first.record("memory_only")
+    assert first.not_written()["records"] == 2
+    second = audit_trail.AuditTrail(path, max_bytes=1, kept_files=0)
+    second.record("other_process")
+    first.record("after_other_process")
+    assert first.not_written()["records"] == 4

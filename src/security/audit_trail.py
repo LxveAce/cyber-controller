@@ -328,6 +328,18 @@ def _one_more(counted: NotWritten | None, at: str) -> NotWritten:
     return {"records": counted["records"] + 1, "from": counted["from"], "to": at, "mark": mark}
 
 
+def _together(disk: NotWritten | None, pending: NotWritten | None) -> NotWritten | None:
+    """The shared count and this process's count that has not reached its file."""
+    if disk is None or pending is None:
+        return disk or pending
+    mark = disk["mark"] or pending["mark"]
+    if disk["records"] is None or pending["records"] is None:
+        return {**UNKNOWN, "mark": mark}
+    return {"records": disk["records"] + pending["records"],
+            "from": min(disk["from"], pending["from"]),
+            "to": max(disk["to"], pending["to"]), "mark": mark}
+
+
 def _says(line: bytes, mark: str) -> bool:
     """Whether *line* is the record of the count *mark*."""
     if mark.encode("utf-8") not in line:
@@ -468,7 +480,7 @@ class AuditTrail:
         self._persist_path: Path | None = Path(persist_path) if persist_path else None
         self._max_bytes, self._kept_files = max_bytes, kept_files
         self._memory: list[AuditEntry] = []
-        # The count of a trail in memory, and of one whose count file could not be written.
+        # The count of a trail in memory, or this process's part when its count file refused it.
         self._unwritten: NotWritten | None = None
         self._not_on_disk: str | None = None     # what the system said when it could not
         # What the count's file held when its count was written to the log and the system did
@@ -769,16 +781,17 @@ class AuditTrail:
     def not_written(self) -> NotWritten | None:
         """What the log counted and did not write. None when it counted nothing, or when the
         record of what the count's file holds stands in the log already, and :data:`UNKNOWN`
-        when its count is there and cannot be read."""
+        when its count is there and cannot be read. A memory-only part is added to the shared
+        count; only a writer under the shared lock saves that sum."""
         with self._lock:
-            if self._persist_path is None or self._unwritten is not None:
+            if self._persist_path is None:
                 return self._unwritten
             counted = self._kept()
             if counted is None or counted == self._said:
-                return None
-            if counted["mark"] is not None and self._stands(counted["mark"]):
-                return None
-            return counted
+                counted = None
+            elif counted["mark"] is not None and self._stands(counted["mark"]):
+                counted = None
+            return _together(counted, self._unwritten)
 
     def _kept(self) -> NotWritten | None:
         """What the count's file holds: None when it is not there, :data:`UNKNOWN` when it
@@ -827,8 +840,8 @@ class AuditTrail:
         kept in memory for this run instead. None when it is not."""
         return self._not_on_disk
 
-    def _keep_count(self, counted: NotWritten) -> None:
-        """Keep *counted* in its file, or in memory when the file cannot be written."""
+    def _keep_count(self, counted: NotWritten, pending: NotWritten | None = None) -> None:
+        """Keep *counted* in its file, or its local *pending* part in memory on refusal."""
         if self._persist_path is None:
             self._unwritten = counted
             return
@@ -837,7 +850,7 @@ class AuditTrail:
             # new file in the log's folder is the account's alone, as the folder is.
             _atomic_write_bytes(self._unwritten_path(), json.dumps(counted).encode("utf-8"))
         except OSError as failed:
-            self._unwritten, self._not_on_disk = counted, failed.strerror
+            self._unwritten, self._not_on_disk = pending or counted, failed.strerror
             return
         self._unwritten = self._not_on_disk = self._said = None
 
@@ -930,7 +943,8 @@ class AuditTrail:
                ) -> AuditEntry:
         """Count a record that is not written, and give it back outside the chain."""
         at = self._now()
-        self._keep_count(_one_more(counted, at))
+        pending = (_one_more(self._unwritten, at) if self._persist_path is not None else None)
+        self._keep_count(_one_more(counted, at), pending)
         self._last_recorded = "not_written"
         return AuditEntry(at, action, details, _GENESIS_HASH)
 
