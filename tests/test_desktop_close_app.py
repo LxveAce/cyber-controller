@@ -14,6 +14,14 @@ def test_desktop_close_route_holds_board_work_then_fences_on_choice(request):
     closed = threading.Event()
     hold.on_safe(closed.set)
     tracker = live.app.extensions["cc_runtime_work"]
+    entered = threading.Event()
+    original_close = tracker.close
+
+    def close(timeout, must_finish_timeout=None):
+        entered.set()
+        return original_close(timeout, must_finish_timeout)
+
+    tracker.close = close
     release = tracker.reserve("erase on board A", must_finish=True,
                               kind="erase", target="board A")
     try:
@@ -26,6 +34,7 @@ def test_desktop_close_route_holds_board_work_then_fences_on_choice(request):
         assert response.status_code == 200
         assert not response.get_json()["may_close"]
         assert live.post("/api/backup", {}).status_code == 503
+        assert entered.wait(5)
         assert not closed.is_set()
     finally:
         release()
