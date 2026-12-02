@@ -63,8 +63,12 @@ class Unlock:
             # The policy joins what the gate has. With only one thing set there is nothing to
             # join, and the prompt does not ask for a key or a password the gate never had.
             policy = "password" if password else "key"
-        self.asks = Asks(policy=_POLICY.get(policy, "Authenticate to continue."),
-                         password=password, key=key, recovery=pk.has_recovery())
+        recovery = pk.has_recovery()
+        sentence = _POLICY.get(policy, "Authenticate to continue.")
+        if policy == "both" and recovery:
+            # The pair opens the vault, and the code is the one other way in.
+            sentence = sentence[:-1] + ", or type the recovery code."
+        self.asks = Asks(policy=sentence, password=password, key=key, recovery=recovery)
         self._tries = 0
 
     def key_line(self) -> tuple[str, bool]:

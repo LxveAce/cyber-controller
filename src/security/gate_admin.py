@@ -79,8 +79,9 @@ log = logging.getLogger(__name__)
 _GATE_FIELDS = {"password": ("password",), "key": ("key", "key_next"),
                 "recovery": ("recovery", "recovery_next"), "open": ("open",)}
 
-#: True when the last change-over of the vault to the joint slot in this process failed.
-_change_over_failed = False
+#: The vault (by :func:`vault.generation`) whose last change-over to the joint slot in this
+#: process failed, or None.
+_change_over_failed_for: Optional[str] = None
 
 
 def _factor_slots(cfg: dict) -> set[str]:
@@ -93,7 +94,7 @@ def _factor_slots(cfg: dict) -> set[str]:
     return {"both": {vault.JOINT}, "either": {"password", "key"}}.get(policy, {policy})
 
 
-def _way_out() -> bool:
+def way_out() -> bool:
     """True when a confirmed recovery code opens the gate and the vault: the one way in that is
     left when a joint vault's password or key is lost."""
     return "recovery" in pk.load_config() and vault.RECOVERY in vault.factors()
@@ -109,7 +110,9 @@ def vault_both() -> Optional[str]:
     slots = set(vault.factors())
     if vault.JOINT in slots and not slots & {"password", "key"}:
         return "done"
-    return "failed" if _change_over_failed else "waiting"
+    failed = _change_over_failed_for is not None \
+        and _change_over_failed_for == vault.generation()
+    return "failed" if failed else "waiting"
 
 
 class Refused(Exception):
@@ -507,15 +510,14 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
     if not vault.exists() or not (cfg.get("password") and cfg.get("key")):
         _write_policy(policy)
         return
-    one_factor = have & {"password", "key"}
     if wanted == {vault.JOINT}:
-        if vault.JOINT in have and not one_factor:
+        if not _to_write(wanted, have):
             _write_policy(policy)
             return
         _needs_the_vault_open(authority)
         joint = vault.joint_secret(_secret("password", password, drives),
                                    _secret("key", password, drives))
-        if vault.JOINT not in have and not _way_out() and not without_code:
+        if vault.JOINT not in have and not way_out() and not without_code:
             raise NeedsAnswer(BOTH_WITHOUT_CODE)
         _staged_and_opened(authority, vault.JOINT, joint, beside_joint=False)
         _write_policy(policy)
@@ -524,7 +526,7 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
         except Exception as failed:  # noqa: BLE001 (the gate has the policy: say what is true)
             raise Unfinished(_UNFINISHED.format(policy=policy)) from failed
         return
-    missing = wanted - have
+    missing = _to_write(wanted, have)
     if missing or (have & {"password", "key", vault.JOINT}) - wanted:
         _needs_the_vault_open(authority)
     made = {name: _secret(name, password, drives) for name in sorted(missing)}
@@ -536,6 +538,26 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
             _follow_the_gate(authority)
         except Exception as failed:  # noqa: BLE001 (the gate has the policy: say what is true)
             raise Unfinished(_UNFINISHED.format(policy=policy)) from failed
+
+
+def _to_write(wanted: set[str], have: set[str]) -> set[str]:
+    """The slots a change to a policy that wants the slots *wanted* writes into a vault that
+    has *have*. The joint slot is written again while a slot of one factor alone is beside it:
+    the change-over that removes those checks the joint slot first."""
+    if wanted == {vault.JOINT}:
+        return set() if vault.JOINT in have and not have & {"password", "key"} else {vault.JOINT}
+    return wanted - have
+
+
+def secrets_for_policy(policy: str) -> set[str]:
+    """What a change to *policy* needs typed or put in now: ``password``, ``key``, both, or
+    nothing. For a caller that asks the user only for what is needed."""
+    cfg = pk.load_config()
+    if policy not in pk.POLICIES or not vault.exists() \
+            or not (cfg.get("password") and cfg.get("key")):
+        return set()
+    written = _to_write(_factor_slots({**cfg, "policy": policy}), set(vault.factors()))
+    return {"password", "key"} if vault.JOINT in written else written
 
 
 _UNFINISHED = ("The gate now asks for what the policy '{policy}' says. The encrypted vault is not "
@@ -679,21 +701,20 @@ def _change_over(handle: "vault.Vault", joint: bytes) -> None:
     vault waits, and still opens with one factor. A failure leaves it as it was, and it is
     tried again at the next such unlock.
     """
-    global _change_over_failed
+    global _change_over_failed_for
+    _change_over_failed_for = None
     slots = set(vault.factors())
     if vault.JOINT in slots and not slots & {"password", "key"}:
-        _change_over_failed = False
         return
-    if vault.JOINT not in slots and not _way_out():
+    if vault.JOINT not in slots and not way_out():
         return
     try:
         handle.join(joint)
     except Exception:  # noqa: BLE001 (the vault opened as it was: the change-over waits)
-        _change_over_failed = True
+        _change_over_failed_for = vault.generation()
         log.warning("The encrypted vault was not changed over to need the password and the "
                     "key together. It still opens with either one alone.", exc_info=True)
         return
-    _change_over_failed = False
 
 
 def _follow_the_gate(handle: "vault.Vault") -> None:
