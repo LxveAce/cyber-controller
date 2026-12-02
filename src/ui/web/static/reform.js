@@ -493,7 +493,7 @@
       ". It was asked what it runs and did not answer. It is not identified.");
   }
   var identifyPanel = document.getElementById("identify-panel");
-  var identifyButton = document.getElementById("identify-run");
+  var identifyButton = /** @type {HTMLButtonElement} */ (document.getElementById("identify-run"));
   var identifyShown = "";
   function renderIdentifyPanel(dev) {
     if (!identifyPanel) return;
