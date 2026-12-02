@@ -4,8 +4,8 @@ import sys
 import threading
 from types import SimpleNamespace
 
-import pytest
 import psutil
+import pytest
 
 from src.core import tool_process
 from src.core.recon.nmap_command import parse_command
@@ -466,6 +466,102 @@ def test_cancel_ends_inert_parent_and_child(tmp_path):
         assert not process.is_running() or process.status() == psutil.STATUS_ZOMBIE
     except psutil.NoSuchProcess:
         pass
+
+
+def test_quiet_scan_waits_for_completion_handoff(tmp_path):
+    from src.core.recon.nmap_runner import NmapInfo, run_scan
+
+    started = threading.Event()
+    release = threading.Event()
+    process = SimpleNamespace(stdout=pipe_output(""), returncode=None)
+    process.poll = lambda: process.returncode
+    xml_path = tmp_path / "nmap.xml"
+    xml_path.write_bytes(OPEN)
+
+    class QuietTree(FakeTree):
+        def gone(self):
+            if release.is_set():
+                process.returncode = 0
+                return True
+            return False
+
+        def end(self):
+            self.ended = True
+            return True
+
+    tree = QuietTree(process)
+    outcome = []
+
+    def start(*args, **kwargs):
+        started.set()
+        return tree
+
+    worker = threading.Thread(target=lambda: outcome.append(run_scan(
+        parse_command(""), NmapInfo("fake", "1"), tmp_path,
+        on_output=lambda line: None, on_host=lambda host: None,
+        on_progress=lambda value: None, should_cancel=lambda: False,
+        start_tree=start)), daemon=True)
+    worker.start()
+    try:
+        assert started.wait(30)
+        assert worker.is_alive() and outcome == []
+        with xml_path.open("ab") as stream:
+            stream.write(HOST + FINISH)
+        release.set()
+        worker.join(30)
+        assert not worker.is_alive()
+        assert outcome[0].state == "done" and len(outcome[0].hosts) == 1
+        assert not tree.ended
+    finally:
+        release.set()
+        worker.join(30)
+
+
+def test_service_close_keeps_unseen_nmap_child_uncertain(tmp_path):
+    from src.core.recon.nmap_runner import NmapInfo, run_scan
+    from src.core.recon.scan_store import ScanStore
+    from src.core.recon.service import ReconService
+
+    started = threading.Event()
+    finished = threading.Event()
+    process = SimpleNamespace(stdout=pipe_output(""), poll=lambda: 0, returncode=0)
+
+    class UnseenChild(FakeTree):
+        def gone(self):
+            return False
+
+        def end(self):
+            self.ended = True
+            return False
+
+    tree = UnseenChild(process)
+
+    def start_tree(*args, **kwargs):
+        started.set()
+        return tree
+
+    def scan(command, nmap, folder, **hooks):
+        (folder / "nmap.xml").write_bytes(OPEN + HOST + FINISH)
+        return run_scan(command, nmap, folder, start_tree=start_tree, **hooks)
+
+    def start_thread(target, name):
+        def run():
+            try:
+                target()
+            finally:
+                finished.set()
+        threading.Thread(target=run, daemon=True, name=name).start()
+
+    store = ScanStore(tmp_path / "scans")
+    service = ReconService(store, run_nmap=scan, start_thread=start_thread)
+    begun = service.start_nmap(parse_command(""), ["192.0.2.1"], "", NmapInfo("fake", "1"))
+    assert started.wait(30)
+    service.cancel_all()
+    assert finished.wait(30)
+    service.close()
+    saved = store.load(begun.id)
+    assert saved.state == "failed" and "could not see the tool end" in saved.message
+    assert tree.ended and len(saved.hosts) == 1
 
 
 def test_pipe_text_decodes_split_utf8_newlines_and_final_fragment(tmp_path, monkeypatch):
