@@ -236,6 +236,13 @@ def test_a_failed_confirm_of_another_command_changes_nothing():
     assert dev.arm_state == "pending"
 
 
+def test_capital_failed_confirm_is_not_read_as_the_boards_answer():
+    dev = _board_after(ARMED, Asked("arm status"),
+                       FAILED.format("ESP_ERR_TIMEOUT", "safe").upper())
+
+    assert dev.arm_state == "armed"
+
+
 # The lines of the firmware that carry text other people choose (lxveos_cli.c):
 #   :474  scan:   printf("  %-32s %4ddB %3u %-8s %02x:%02x:%02x:%02x:%02x:%02x\n", ssid, ...)
 #   :777  probes: printf("  "); the probed name, control bytes as '.', padded to 32 (:780-786);
