@@ -9,6 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/deskto
 function page(options = {}) {
   const elements = new Map();
   const calls = [];
+  const requests = [];
   const timers = [];
   const heldStatus = [];
   let answer = options.initial || { requested: false, work: [], error: '' };
@@ -19,13 +20,19 @@ function page(options = {}) {
         hidden: true, disabled: false, textContent: '', handlers,
         addEventListener(name, callback) { handlers[name] = callback; },
         click() { return handlers.click(); },
+        keydown(key) {
+          const event = { key, prevented: false, preventDefault() { this.prevented = true; } };
+          if (handlers.keydown) handlers.keydown(event);
+          return event;
+        },
       });
     }
     return elements.get(id);
   }
   const document = { getElementById: element };
-  const fetch = async (url) => {
+  const fetch = async (url, requestOptions) => {
     calls.push(url);
+    requests.push({ url, options: requestOptions });
     if (options.deferStatus && url.endsWith('/status')) {
       const snapshot = answer;
       return new Promise((resolve) => heldStatus.push(() => resolve({
@@ -39,7 +46,7 @@ function page(options = {}) {
     document, window: { CSRF_TOKEN: 'test-token' }, fetch,
     setInterval(callback) { timers.push(callback); },
   });
-  return { element, calls, timers, set(value) { answer = value; },
+  return { element, calls, requests, timers, set(value) { answer = value; },
     releaseStatus() { heldStatus.shift()(); } };
 }
 
@@ -106,6 +113,64 @@ test('dismissal and bounded error keep the single notice honest', async () => {
   assert.match(view.element('desktop-close-words').textContent, /board B/);
   assert.match(view.element('desktop-close-status').textContent, /still running/);
   await turn();
+});
+
+test('the second step names every work row and refusal sends no stop', async () => {
+  const view = page();
+  await turn();
+  view.set({ requested: true, error: '', waiting: false, work: [
+    { kind: 'erase', target: '<board A>', phase: 'writing',
+      consequence: 'The erase may still be running on the chip.' },
+    { kind: 'OS image', target: 'External SSD', phase: 'read-back',
+      consequence: 'The drive may be incomplete and need another write.' },
+  ] });
+  await view.timers[0]();
+  await view.element('desktop-close-end-now').click();
+  const detail = view.element('desktop-close-confirm-words').textContent;
+  assert.match(detail, /<board A>/);
+  assert.match(detail, /External SSD/);
+  assert.match(detail, /erase may still be running/);
+  assert.match(detail, /drive may be incomplete/);
+  assert.equal(view.calls.filter((url) => url.endsWith('/end-now')).length, 0);
+  assert.equal(view.element('desktop-close-confirm-end').keydown('Enter').prevented, true);
+  assert.equal(view.element('desktop-close-confirm-end').keydown('Escape').prevented, true);
+  assert.equal(view.calls.filter((url) => url.endsWith('/end-now')).length, 0);
+  await view.element('desktop-close-back').click();
+  assert.equal(view.calls.filter((url) => url.endsWith('/end-now')).length, 0);
+});
+
+test('a bounded error restores choices and another wait can start', async () => {
+  const view = page();
+  await turn();
+  view.set({ requested: true, error: '', waiting: false, work: [
+    { kind: 'flash', target: 'board B', phase: 'writing', consequence: 'Board may be incomplete.' },
+  ] });
+  await view.timers[0]();
+  await view.element('desktop-close-when-safe').click();
+  view.set({ requested: true, error: 'still running', waiting: false, work: [
+    { kind: 'flash', target: 'board B', phase: 'writing', consequence: 'Board may be incomplete.' },
+  ] });
+  await view.timers[0]();
+  assert.equal(view.element('desktop-close-keep').disabled, false);
+  assert.equal(view.element('desktop-close-when-safe').disabled, false);
+  assert.equal(view.element('desktop-close-end-now').disabled, false);
+  await view.element('desktop-close-when-safe').click();
+  assert.equal(view.calls.filter((url) => url.endsWith('/when-safe')).length, 2);
+});
+
+test('only a click on the second yes sends the explicit close', async () => {
+  const view = page();
+  await turn();
+  view.set({ requested: true, error: '', waiting: false, work: [
+    { kind: 'erase', target: 'board A', phase: 'writing', consequence: 'Erase may continue.' },
+  ] });
+  await view.timers[0]();
+  await view.element('desktop-close-end-now').click();
+  assert.equal(view.calls.filter((url) => url.endsWith('/end-now')).length, 0);
+  await view.element('desktop-close-confirm-end').click();
+  const explicit = view.requests.filter((entry) => entry.url.endsWith('/end-now'));
+  assert.equal(explicit.length, 1);
+  assert.equal(JSON.parse(explicit[0].options.body).confirm, 'end-this-work');
 });
 
 test('a stale status response does not reopen a dismissed request', async () => {
