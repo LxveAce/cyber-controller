@@ -83,6 +83,7 @@ from src.ui.web import (
     firmware_files_api,
     flash_list_api,
     gate_api,
+    help_api,
     logs_api,
     macro_api,
     map_cache_api,
@@ -572,6 +573,8 @@ def create_app(
     gate_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf,
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
+
+    help_api.register(app, requires_auth=requires_auth)
 
     firmware_files_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf,
