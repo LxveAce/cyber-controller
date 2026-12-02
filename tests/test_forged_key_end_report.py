@@ -53,7 +53,8 @@ def test_forged_end_from_serial_reader_stays_masked_in_report(place, gap, monkey
 
 
 @pytest.mark.parametrize("position", ["start", "middle", "end", "whole"])
-def test_an_end_inside_an_air_name_cannot_end_the_mask(position, monkeypatch):
+@pytest.mark.parametrize("eol", ["\n", "\r", "\r\n"], ids=["lf", "cr", "crlf"])
+def test_an_end_inside_an_air_name_cannot_end_the_mask(position, eol, monkeypatch):
     data = _key_parts()
     own = "I (7) app: "
     end = "-----END PRIVATE KEY-----"
@@ -69,7 +70,7 @@ def test_an_end_inside_an_air_name_cannot_end_the_mask(position, monkeypatch):
     conn = SerialConnection("INERT")
     heard: list[str] = []
     conn.on_line(heard.append)
-    conn._serial = _Reads(conn, [("\n".join(printed) + "\n").encode()])
+    conn._serial = _Reads(conn, [(eol.join(printed) + eol).encode()])
     conn._set_state(ConnectionState.CONNECTED)
     conn._reader_loop()
     assert len(heard) == len(printed)

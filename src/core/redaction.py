@@ -528,12 +528,20 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
         opens = _KEY_BEGIN.search(body) if after_end or not long or closed else None
         if after_end and opens and _shape(body[:opens.start()]) == dress[0]:
             return closed or marks, start
-        inside = _inside(_shape(body), dress)
+        shape = _shape(body)
+        inside = _inside(shape, dress)
+        tail_inside = inside
         data_after_end = after_end and inside is not None and bool(_DATA_LINE.fullmatch(inside))
         if after_end and not data_after_end and tail_dress != dress:
-            tail_inside = _inside(_shape(body), tail_dress)
+            tail_inside = _inside(shape, tail_dress)
             data_after_end = tail_inside is not None and bool(_DATA_LINE.fullmatch(tail_inside))
-        if closed and (opens or data_after_end):
+        same_dress = inside is not None or tail_inside is not None
+        tail = _LAST_RUN.search(body) if after_end and same_dress else None
+        mixed_tail = bool(not data_after_end and tail and 4 <= len(tail["run"]) < 16
+                          and _DATA_LINE.fullmatch(tail["run"])
+                          and (":" in (tail_inside or "") or tail["run"].endswith("=")))
+        continuation = data_after_end or (after_end and same_dress and (bool(long) or mixed_tail))
+        if closed and (opens or continuation):
             marks, closed = [*closed, *marks], None
             broad_after_end = bool(opens)
         elif after_end and opens:
@@ -545,10 +553,10 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
             plain = headers and not data and bool(_HEADER_NAME.match(inside))
         elif plain:
             plain = inside == ""
-        if not after_end or opens or broad_after_end:
+        if not after_end or opens or broad_after_end or same_dress:
             marks += [(start + run.start(), start + run.end(), "<private-key>", None)
                       for run in long]
-        if data_after_end and (tail := _LAST_RUN.search(body)):
+        if (data_after_end or mixed_tail) and tail:
             marks.append((start + tail.start("run"), start + tail.end("run"),
                           "<private-key>", None))
         if not after_end:
