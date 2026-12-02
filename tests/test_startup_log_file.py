@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 import os
-import secrets
 import string
 import sys
 
@@ -264,7 +263,7 @@ def _ring_lines_of(write):
     ring = diagnostics.install_ring_handler()
     for number in range(500):
         logging.getLogger("tests.earlier").info("an earlier line %d", number)
-    name = f"tests.ring-{secrets.token_hex(4)}"
+    name = "tests.ring-redaction"
     write(logging.getLogger(name))
     return [line for line in ring.records() if f" {name}: " in line]
 
