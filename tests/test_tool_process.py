@@ -1131,7 +1131,47 @@ def test_a_flipper_operation_that_hangs_ends_the_request_with_its_answer(bounded
     assert (body["ok"], body["op"], body["rc"]) == (False, "erase", -1)
     assert body["log"][1:] == [
         "Waiting for devices...", f"[ended] {PYTHON} printed nothing for 10 minutes, so the app "
-        "ended it."]
+        "ended it.",
+        f"[error] {flash_core.tool_ended(tool_process.SILENT, sys.executable).message}"]
+
+
+@pytest.mark.parametrize("code,gone", [
+    (0, True), (0, False), (tool_process.CANCELLED, True),
+    (tool_process.TIMED_OUT, True),
+])
+def test_qflipper_control_uses_its_owned_tree_outcome(client, monkeypatch, code, gone):
+    from src.core import flash_core, qflipper_tool
+
+    cli = "qflipper-cli-stand-in"
+    monkeypatch.setattr(qflipper_tool, "find_qflipper",
+                        lambda: qflipper_tool.QFlipperTools(cli, None, "PATH"))
+    monkeypatch.setattr(qflipper_tool, "build_erase_argv", lambda chosen: [chosen, "erase"])
+
+    class Tree:
+        def gone(self):
+            return gone
+
+    tree = Tree()
+
+    def run(argv, on_line, **_kwargs):
+        assert argv == [cli, "erase"]
+        if not tree.gone():
+            on_line(tool_process.RunnerNotice(f"[note] {tool_process.NOT_SEEN_GONE}"))
+        return code
+
+    monkeypatch.setattr(tool_process, "run", run)
+    answer = client.post("/api/qflipper/control", headers={"X-CSRF-Token": client.csrf},
+                         json={"op": "erase", "confirm": True})
+    body = answer.get_json()
+    expected = flash_core.tool_ended(code, cli, seen_gone=gone)
+    assert answer.status_code == 200
+    assert body["ok"] is expected.ok
+    assert (body["op"], body["rc"]) == ("erase", code)
+    if expected.ok:
+        assert body["log"] == ["[exit 0]"]
+    else:
+        assert body["log"][-1] == f"[error] {expected.message}"
+        assert "[exit 0]" not in body["log"]
 
 
 def test_an_installer_that_hangs_ends_the_install_with_its_answer(bounded, client, monkeypatch,
