@@ -293,16 +293,23 @@ def command_danger(command: str, firmware: str = "", relayed: str = "") -> str:
     to an LxveNode may reach a board the app does not know, so the most dangerous reading of
     every firmware's catalog holds, the node's own among them.
     """
-    from src.protocols import PROTOCOLS, get_protocol, resolve_protocol_name
+    from src.protocols import get_protocol, resolve_protocol_name
 
     if relayed:
         info = get_protocol(relayed).command_info(command)
         if info is not None:
             return _reading(command, info)
     if resolve_protocol_name(firmware) == "lxvenode":
-        return worst_of(*(_reading(command, cls().command_info(command))
-                          for cls in dict.fromkeys(PROTOCOLS.values())))
+        return worst_catalog_danger(command)
     return _reading(command, get_protocol(firmware).command_info(command))
+
+
+def worst_catalog_danger(command: str) -> str:
+    """The most dangerous reading of a line across every registered firmware's catalog."""
+    from src.protocols import PROTOCOLS
+
+    return worst_of(*(_reading(command, cls().command_info(command))
+                      for cls in dict.fromkeys(PROTOCOLS.values())))
 
 
 def _reading(command: str, info: CommandInfo | None) -> str:

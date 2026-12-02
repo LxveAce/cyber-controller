@@ -119,7 +119,7 @@ def _danger_for(command: str, port: str, firmware_by_port: FirmwareByPort) -> tu
     firmware, relayed = firmware_by_port.get(port, ("", ""))
     known = resolve_protocol_name(firmware) is not None
     danger = (safety.command_danger(command, firmware, relayed) if known
-              else safety.command_danger(command, "lxvenode"))
+              else safety.worst_catalog_danger(command))
     return safety.worst_of(safety.classify(command), danger), not known
 
 

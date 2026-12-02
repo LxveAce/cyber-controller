@@ -216,6 +216,12 @@ CATALOGS = _catalogs()
 TYPED = (ATTACK, STOP, NODE_LINE, "jam 2.4", "attack -t deauth", "scan", "")
 
 
+def test_named_worst_catalog_reading_matches_an_unknown_relay_for_every_catalog_line():
+    for _firmware, lines in CATALOGS:
+        for line in lines:
+            assert safety.worst_catalog_danger(line) == safety.command_danger(line, "lxvenode")
+
+
 @pytest.mark.parametrize(("firmware", "lines"), CATALOGS, ids=[name for name, _ in CATALOGS])
 def test_a_board_that_is_no_relay_is_judged_as_before_whatever_its_record_holds(
         firmware, lines):
