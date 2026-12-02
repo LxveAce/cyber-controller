@@ -98,6 +98,7 @@ def test_clear_before_dispatch_skips_with_continuing_transmission_warning(bench)
     result, = engine.dispatch(plan, origin=Origin.BROADCAST)
 
     assert result.status == "skipped"
+    assert "STOP ALL sent this board nothing" in result.detail
     assert "may still be transmitting" in result.detail
     assert board.wire == []
 
@@ -116,6 +117,8 @@ def test_removed_record_before_stop_selection_reports_nothing_sent(bench, monkey
     result, = engine.dispatch(plan, origin=Origin.BROADCAST)
 
     assert result.status == "skipped"
+    assert "STOP ALL sent this board nothing" in result.detail
+    assert "may still be transmitting" in result.detail
     assert result.written == 0 and result.of == 0 and result.lines == ()
     assert "Nothing was sent" in result.detail
     assert board.wire == []
