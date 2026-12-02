@@ -402,6 +402,8 @@ _KEY_DATA = re.compile(r"[A-Za-z0-9+/=]+")
 #: A line of a key's data after an END line: base64's letters with its padding at the end only,
 #: as a decoder of base64 takes them, and not ``password=hunter2``.
 _DATA_LINE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+_SHORT_DATA_RUN = re.compile(r"(?<![A-Za-z0-9+/=])(?P<run>[A-Za-z0-9+/]{4,15}={0,2})"
+                             r"(?![A-Za-z0-9+/=])")
 
 
 def _data_run(run: str) -> bool:
@@ -551,13 +553,28 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
                           and 4 <= len(tail["run"]) < 16
                           and _DATA_LINE.fullmatch(tail["run"])
                           and (":" in (tail_inside or "") or tail["run"].endswith("=")))
+        mixed_runs: list[re.Match[str]] = []
+        if after_end and same_dress and not data_after_end and not mixed_tail:
+            label = -1
+            for _ in range(dress[0].count(":") + 1):
+                label = body.find(":", label + 1)
+                if label < 0:
+                    break
+            for run in _SHORT_DATA_RUN.finditer(body):
+                token = run["run"]
+                if run.start() < len(dress[0]) or len(token) >= 16:
+                    continue
+                if (token.endswith("=") or (label >= 0 and run.start() > label
+                        and (any(char.isdigit() or char in "+/" for char in token)
+                             or sum(char.isupper() for char in token) >= 2))):
+                    mixed_runs.append(run)
         foreign_tail = bool(tail and not data_after_end and len(tail["run"]) < 16
                             and foreign_dresses
                             and (_shape(body[:tail.start("run")]),
                                  _shape(body[tail.end("run"):])) in foreign_dresses
                             and _DATA_LINE.fullmatch(tail["run"]))
         continuation = data_after_end or (after_end and same_dress
-                                          and (bool(key_long) or mixed_tail))
+                                          and (bool(key_long) or mixed_tail or bool(mixed_runs)))
         if closed and (opens or continuation):
             marks, closed = [*closed, *marks], None
             broad_after_end = bool(opens)
@@ -581,6 +598,8 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
             key_long if same_dress else [])
         marks += [(start + run.start(), start + run.end(), "<private-key>", None)
                   for run in marked_long]
+        marks += [(start + run.start("run"), start + run.end("run"), "<private-key>", None)
+                  for run in mixed_runs]
         if (data_after_end or mixed_tail or foreign_tail) and tail:
             marks.append((start + tail.start("run"), start + tail.end("run"),
                           "<private-key>", None))

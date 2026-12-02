@@ -49,6 +49,19 @@ def test_mixed_long_key_line_after_end_stays_hidden():
     assert safe is True
 
 
+@pytest.mark.parametrize("tail", ["VGVzdA", "VGVzdA=="], ids=["unpadded", "padded"])
+def test_short_key_token_before_trailing_prose_stays_hidden(tail):
+    prefix = "I (7) app: "
+    lines = [prefix + "-----BEGIN PRIVATE KEY-----", prefix + _parts()[0],
+             prefix + "-----END PRIVATE KEY-----", prefix + "note: " + tail + " wrote it"]
+
+    result = redaction.redact("\n".join(lines), redaction.Known())
+
+    safe = _no_run(result.text, [_parts()[0], tail])
+    assert safe is True
+    assert "wrote it" in result.text
+
+
 def test_plain_prose_and_other_dress_stay_visible_after_end():
     prefix = "I (7) app: "
     lines = [prefix + "-----BEGIN PRIVATE KEY-----", prefix + _parts()[0],
