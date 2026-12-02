@@ -99,8 +99,8 @@ class ActionRun:
     """What became of one run of an action. *written* counts the lines the app saw written.
     *reason* says in plain words why the run did not start or stopped, and is empty when every
     line went, unless the board's command line was not open (see :func:`send_held`) or the run
-    asked the board about its number and asked the person nothing (see
-    :func:`run_target_action`); for ``needs_confirm`` it holds the words to ask with."""
+    asked the board about its number (see :func:`run_target_action`); for
+    ``needs_confirm`` it holds the words to ask with."""
 
     port: str
     name: str
@@ -114,6 +114,11 @@ class ActionRun:
     check: str = ""
     #: False when the write of *check* failed in a way that may have put it on the board.
     check_seen: bool = True
+    #: A separate yes is needed for an incomplete scan row.
+    doubt_question: bool = False
+    doubt_stamp: tuple[object, int] | None = None
+    #: The action went while a scan row left its network number in doubt.
+    doubt_sent: bool = False
 
 
 class ActionResolver:
@@ -356,29 +361,38 @@ class AskedWords:
     or a doubt that came. The newest :data:`MOST_ASKED` are kept, and a yes is taken once."""
 
     def __init__(self) -> None:
-        self._words: OrderedDict[tuple[str, str, str], str] = OrderedDict()
+        self._words: OrderedDict[tuple, tuple[str, object | None]] = OrderedDict()
         self._lock = threading.Lock()
 
-    def ask(self, key: tuple[str, str, str], words: str) -> None:
+    def ask(self, key: tuple, words: str, context: object | None = None) -> None:
         with self._lock:
-            self._words[key] = words
+            self._words[key] = (words, context)
             self._words.move_to_end(key)
             if len(self._words) > MOST_ASKED:
                 self._words.popitem(last=False)
 
-    def kept(self, key: tuple[str, str, str]) -> bool:
+    def kept(self, key: tuple) -> bool:
         """Whether words are kept for *key*: a question was asked and its yes not yet taken."""
         with self._lock:
             return key in self._words
 
-    def take(self, key: tuple[str, str, str], words: str) -> bool:
+    def take(self, key: tuple, words: str) -> bool:
         """Whether *words* are the ones the app asked with last for *key*. When they are, the
         question goes in the same step, so that one yes never runs two requests."""
         with self._lock:
-            if self._words.get(key) != words:
+            if self._words.get(key, (None, None))[0] != words:
                 return False
             del self._words[key]
             return True
+
+    def take_context(self, key: tuple, words: str) -> tuple[bool, object | None]:
+        """Take one yes and the state kept when its question was asked."""
+        with self._lock:
+            stored = self._words.get(key)
+            if stored is None or stored[0] != words:
+                return False, None
+            del self._words[key]
+            return True, stored[1]
 
 
 def _echo_routed(device_port: str, cmd: str) -> None:
@@ -430,9 +444,11 @@ OTHER_WRITE = ("Something else was written to {port} while the app waited for {c
                "The app sent nothing of the action. Run the action again.")
 HELD_AFTER_CHECK = ("Another action holds {port} after the app wrote the question {check}. "
                     "The app sent only that question. Run the action again.")
-ROW_NOT_SURE = ("A scan row on {port} was incomplete. "
-                "The app cannot tell which network that number stands for. It sent only the "
-                "question {check}. Stop the scan and scan again before running the action.")
+ROW_QUESTION = ("A scan row on {port} was incomplete. The app cannot be sure which network "
+                "number {index} stands for. You chose {network}. It sent only the question "
+                "{check}. Send the action anyway?")
+ROW_SENT = ("The app sent network number {index} on {port} while it could not be sure which "
+            "network that number stands for.")
 READER_NOT_SURE = ("The scan reader for {port} changed or was unavailable while the app "
                    "checked {check}. The app cannot tell which network that number stands for. "
                    "It sent only the question. Stop the scan and scan again before running "
@@ -616,6 +632,7 @@ def run_target_action(
     lines: Sequence[str],
     origin: Origin,
     confirmed: bool,
+    acknowledged_doubt: bool = False,
     settings: dict[str, Any] | None,
     asked: AskedWords,
     busy: Callable[[str], bool] | None = None,
@@ -639,7 +656,9 @@ def run_target_action(
     An action whose firmware has a question for its number (:attr:`OfferedAction.check`) asks
     the person first when confirmation is required. Once they say yes, it asks the board in
     the same hold of the port as its lines (see :func:`_checked_run`). Its answer is heard
-    through *hear*, the ingestor of the port's lines, and none comes without one.
+    through *hear*, the ingestor of the port's lines, and none comes without one. An incomplete
+    scan row asks a separate question after the board's matching answer. Its yes checks the
+    board again; a new incomplete row asks again. Safety can turn that question off.
     Then each line goes through
     :meth:`DeviceManager.send_text` as *origin*, bound to that connection, and the first refusal
     or failed write ends the run. A board the app has not identified is given time to answer
@@ -671,7 +690,15 @@ def run_target_action(
     if busy is not None and busy(port):
         return not_run("busy", f"{port} is busy with a flash. Nothing was sent.")
     question = (target.key, port, name)
+    ask_doubt = safety.confirmation_required(safety.LAB_ONLY, settings)
     must_ask = bool(offered.doubt) or safety.confirmation_required(offered.danger, settings)
+    doubt_key = (target.key, port, name, offered.lines, ask_words(offered), "row")
+    doubt_words_now = (ROW_QUESTION.format(
+        port=port, index=target.extra["index"],
+        network=(target.extra["ap_mac"] if target.target_type is TargetType.CLIENT
+                 else target.mac).lower(), check=offered.check) if offered.check else "")
+    pending_doubt = bool(offered.check) and asked.kept(doubt_key)
+    accepted_doubt: tuple[object, int] | None = None
 
     def ask(words: str) -> ActionRun:
         asked.ask(question, words)
@@ -688,16 +715,29 @@ def run_target_action(
     if binding is None:
         return unreached("refused", f"{port} has no live connection. Nothing was sent.")
     if offered.check:
+        if pending_doubt:
+            if ask_doubt and acknowledged_doubt is not True:
+                return ActionRun(port, name, offered.lines, 0, "needs_confirm",
+                                 offered.danger, doubt_words_now, doubt_question=True)
+            taken, stamp = asked.take_context(doubt_key, doubt_words_now)
+            if not taken:
+                return ActionRun(port, name, offered.lines, 0, "needs_confirm",
+                                 offered.danger, doubt_words_now, doubt_question=True)
+            accepted_doubt = stamp
         words = ask_words(offered) if must_ask else ""
-        if words and (confirmed is not True or not asked.take(question, words)):
+        if words and not pending_doubt and (confirmed is not True or not asked.take(question, words)):
             return ask(words)
         try:
             run = _checked_run(dm, binding, target, offered, port, origin=origin, hear=hear,
-                               wait=get_protocol_module(firmware).NUMBER_CHECK_WAIT_S)
+                               wait=get_protocol_module(firmware).NUMBER_CHECK_WAIT_S,
+                               ask_doubt=ask_doubt,
+                               acknowledged_doubt=accepted_doubt)
         except PortRunning as running:
             if words:
                 asked.ask(question, words)
             return unreached("busy", str(running))
+        if run.doubt_question:
+            asked.ask(doubt_key, run.reason, run.doubt_stamp)
         if words and run.outcome == "refused":
             asked.ask(question, words)
     else:
@@ -725,7 +765,8 @@ def run_target_action(
 
 def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
                  offered: OfferedAction, port: str, *, origin: Origin,
-                 hear: TargetIngestor | None, wait: float) -> ActionRun:
+                 hear: TargetIngestor | None, wait: float, ask_doubt: bool,
+                 acknowledged_doubt: tuple[object, int] | None) -> ActionRun:
     """Run *offered*, an action on a number of the board's list. Ask the board which
     network it holds at that number, then write the action if no other line went to the port.
 
@@ -736,10 +777,10 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
     The question and action have separate port holds, so other writes can go during the wait.
     Unless the board's answer counts (:func:`answered`) and its address is the target's network
     (for a client, the access point it was seen with), the run ends ``not_sure`` and none of
-    the lines goes. When it is the target's, the run goes on as any other: a match is no proof,
-    as a device nearby can write the answer, so it adds no question and takes none away. It is
-    said in the reason of a sent run. The person's yes is held to the words the app asked
-    before the check. Any other line written during the wait gives up the action.
+    the lines goes. A matching address is no proof, as a device nearby can write the answer.
+    If a scan row was incomplete, the app asks separately before sending, unless Safety turned
+    questions off. A yes repeats the board check and counts only if no new incomplete row came.
+    Any other line written during the wait gives up the action.
 
     Raises:
         PortRunning: Another run held *port* before the question. Nothing was written.
@@ -749,9 +790,11 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
                else target.mac).lower()
 
     def run(outcome: RunOutcome, reason: str, written: int = 0, check: str = offered.check,
-            seen: bool = True) -> ActionRun:
+            seen: bool = True, *, doubt_question: bool = False,
+            doubt_stamp: tuple[object, int] | None = None,
+            doubt_sent: bool = False) -> ActionRun:
         return ActionRun(port, offered.name, offered.lines, written, outcome, offered.danger,
-                         reason, check, seen)
+                         reason, check, seen, doubt_question, doubt_stamp, doubt_sent)
 
     if refusal := _refused_whole(port, offered.lines):
         return run("refused", refusal, check="")
@@ -759,8 +802,7 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
     watching = False
     other_wrote = False
     parser = hear.parser_for(port) if hear is not None else None
-    doubt = getattr(parser, "number_check_doubt", None)
-    row_doubt = doubt() if callable(doubt) else None
+    row_doubt = parser.number_check_doubt() if parser is not None else None
 
     def on_event(event: Any, from_port: str) -> None:
         if from_port == port:
@@ -794,9 +836,6 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
                     if current is not parser or row_doubt is None:
                         return run("not_sure", READER_NOT_SURE.format(
                             port=port, check=offered.check))
-                    if row_doubt[0] or current.number_check_doubt()[1] != row_doubt[1]:
-                        return run("not_sure", ROW_NOT_SURE.format(
-                            port=port, check=offered.check))
                 found = answered(heard, index)
                 if not found:
                     return run("not_sure", NO_ANSWER.format(port=port, check=offered.check))
@@ -804,8 +843,32 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
                     return run("not_sure", OTHER_NETWORK.format(
                         port=port, index=index, found=found, target=network,
                         check=offered.check))
+                # A long cut name can print a whole forged answer before the board's own
+                # address. The parser has already ended that answer, so its later bare BSSID
+                # line is plain output. It still contradicts the address just accepted.
+                for kind, data in heard:
+                    raw = data.get("message", "") if kind == "info" else ""
+                    extra_address = re.fullmatch(r"\s*BSSID:\s*([\da-fA-F:]{17})\s*", raw)
+                    if extra_address and extra_address.group(1).lower() != network:
+                        return run("not_sure", OTHER_NETWORK.format(
+                            port=port, index=index, found=extra_address.group(1).lower(),
+                            target=network, check=offered.check))
+                current_doubt = current.number_check_doubt() if hear is not None else (False, 0)
+                under_doubt = (row_doubt is not None and
+                               (row_doubt[0] or current_doubt[1] != row_doubt[1]))
+                stamp = (parser, current_doubt[1])
+                if under_doubt and ask_doubt and (
+                        acknowledged_doubt is None or
+                        acknowledged_doubt[0] is not parser or
+                        acknowledged_doubt[1] != row_doubt[1] or
+                        current_doubt[1] != row_doubt[1]):
+                    return run("needs_confirm", ROW_QUESTION.format(
+                        port=port, index=index, network=network, check=offered.check),
+                        doubt_question=True, doubt_stamp=stamp)
                 dm.remove_command_writing_callback(on_writing)
                 said = ANSWERED.format(port=port, index=index, found=found)
+                if under_doubt:
+                    said += " " + ROW_SENT.format(port=port, index=index)
                 went = _write_lines(dm, port, binding, offered.lines, origin, None)
         except PortRunning:
             if other_wrote:
@@ -816,4 +879,8 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
         if hear is not None:
             hear.remove_event_observer(on_event)
     outcome, written, reason = _outcome(port, offered.lines, *went)
-    return run(outcome, said if outcome == "sent" else reason, written)
+    may_have_sent = bool(written)
+    if under_doubt and may_have_sent and outcome != "sent":
+        reason += " " + ROW_SENT.format(port=port, index=index)
+    return run(outcome, said if outcome == "sent" else reason, written,
+               doubt_sent=bool(under_doubt and may_have_sent))

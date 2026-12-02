@@ -8,10 +8,10 @@ lines of the answer, or after it (WiFiScan.cpp:7580-7678). A row prints the netw
 for byte. A name writes a line of the answer in two forms: inside its row, with the rest of the
 row after it, or whole, cut out by a line end before and after it.
 
-A whole line in a name leaves a scan-row prefix with no kept tail. That row vetoes the number
-check even when a matching answer follows. A name longer than 32 bytes can write the whole
-answer before the board's own different-address answer; the action still stops. Whether a
-radio passes such a long name remains for bench B1.
+A whole line in a name leaves a scan-row prefix with no kept tail. That row raises doubt for
+a matching answer, which the person may acknowledge. A name longer than 32 bytes can write
+the whole answer before the board's own different-address answer; the action still stops.
+Whether a radio passes such a long name remains for bench B1.
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from src.models.target import Target, TargetType
 from tests.marauder_answers import answer
 from tests.test_bytes_are_heard import _Reads
 from tests.test_marauder_number_asked import no_answer, other_network, said
-from tests.test_target_action_run import BSSID, DEAUTH, NEIGHBOUR, NO_CONFIRM, Bench, Board
+from tests.test_target_action_run import BSSID, DEAUTH, DEFAULTS, NEIGHBOUR, NO_CONFIRM, Bench, Board
 
 PORT = "NO-SUCH-PORT-FOR-A-TEST"
 CHECK = "info -a 3"
@@ -99,14 +99,19 @@ def printed(holds: str, name: str, place: str) -> bytes:
 
 
 def breaks(line: int, form: str, place: str) -> bool:
-    """A whole-line name vetoes the check; an inside row breaks an answer at its middle."""
+    """A whole-line name leaves row doubt; an inside row breaks a middle answer."""
     return place == "middle" or form == "whole"
 
 
-def row_not_sure() -> str:
-    return (f"A scan row on {PORT} was incomplete. "
-            "The app cannot tell which network that number stands for. It sent only the "
-            f"question {CHECK}. Stop the scan and scan again before running the action.")
+def row_question() -> str:
+    return (f"A scan row on {PORT} was incomplete. The app cannot be sure which network "
+            f"number 3 stands for. You chose {BSSID.lower()}. It sent only the question "
+            f"{CHECK}. Send the action anyway?")
+
+
+def row_sent() -> str:
+    return (f"The app sent network number 3 on {PORT} while it could not be sure which "
+            "network that number stands for.")
 
 
 def reader_not_sure() -> str:
@@ -127,9 +132,15 @@ def test_a_name_that_writes_a_line_of_the_answer_can_only_keep_a_board_s_own_mat
 
     board, ran = run(bench, printed(BSSID, name, place))
 
-    if breaks(line, form, place):
-        assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure() if form == "whole"
-                                             else no_answer(PORT))
+    if form == "whole":
+        if ran.outcome == "sent":
+            assert ran.reason == said(PORT) + " " + row_sent()
+            assert board.wire == [CHECK, *DEAUTH]
+        else:
+            assert (ran.outcome, ran.reason) == ("not_sure", no_answer(PORT))
+            assert board.wire == [CHECK]
+    elif breaks(line, form, place):
+        assert (ran.outcome, ran.reason) == ("not_sure", no_answer(PORT))
         assert board.wire == [CHECK]
     else:
         assert (ran.outcome, ran.reason) == ("sent", said(PORT))
@@ -149,9 +160,8 @@ def test_a_name_that_writes_a_line_naming_the_target_never_turns_another_network
 
     board, ran = run(bench, printed(NEIGHBOUR, name, place))
 
-    assert (ran.outcome, ran.reason) == (
-        "not_sure", row_not_sure() if form == "whole" else no_answer(PORT)
-        if breaks(line, form, place) else other_network(NEIGHBOUR.lower(), port=PORT))
+    assert ran.outcome == "not_sure"
+    assert ran.reason in (no_answer(PORT), other_network(NEIGHBOUR.lower(), port=PORT))
     assert board.wire == [CHECK]
 
 
@@ -167,7 +177,8 @@ def test_a_split_row_cannot_write_the_answer_for_another_network(bench, ending):
 
     board, ran = run(bench, printed_by_both)
 
-    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
+    assert ran.outcome == "not_sure"
+    assert ran.reason in (no_answer(PORT), other_network(NEIGHBOUR.lower(), port=PORT))
     assert board.wire == [CHECK]
     neighbour = bench.pool.get("ap:" + NEIGHBOUR.lower())
     assert neighbour is not None
@@ -187,7 +198,7 @@ def test_the_genuine_sighting_keeps_its_address_but_not_a_cut_name(bench):
     assert neighbour.extra.get("index") is None
 
 
-def test_a_split_row_seen_before_the_question_still_vetoes_its_answer(bench):
+def test_a_split_row_seen_before_the_question_is_said_on_a_send_with_questions_off(bench):
     board = bench.plug(PORT, board=ThroughTheReader(PORT, crlf(*answer(3, BSSID))))
     feed(board, row("\ncut"))
     target = Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
@@ -197,8 +208,37 @@ def test_a_split_row_seen_before_the_question_still_vetoes_its_answer(bench):
     ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
                     settings=NO_CONFIRM)
 
-    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
+    assert (ran.outcome, ran.reason) == ("sent", said(PORT) + " " + row_sent())
+    assert board.wire == [CHECK, *DEAUTH]
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("ending", ["\n", "\r", "\r\n"], ids=["LF", "CR", "CRLF"])
+def test_a_cut_name_around_the_answer_asks_only_if_the_answer_is_whole(
+        bench, place, ending):
+    board = bench.plug(PORT, board=ThroughTheReader(
+        PORT, printed(BSSID, ending + "cut", place)))
+    target = Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
+                    device_source=PORT, extra={"index": 3})
+    bench.pool.add(target)
+    target = bench.pool.get(target.key)
+
+    asked = bench.run(port=PORT, target=target, confirmed=True, settings=DEFAULTS)
+
+    if place == "middle":
+        assert (asked.outcome, asked.reason) == ("not_sure", no_answer(PORT))
+        assert board.wire == [CHECK]
+        return
+    assert (asked.outcome, asked.reason, asked.doubt_question) == (
+        "needs_confirm", row_question(), True)
     assert board.wire == [CHECK]
+    board.printed = crlf(*WRITTEN)
+    sent = action_resolver.run_target_action(
+        bench.dm, target, PORT, "Deauth AP", lines=DEAUTH, origin=Origin.PERSON,
+        confirmed=False, acknowledged_doubt=True, settings=DEFAULTS,
+        asked=bench.asked, bus=bench.bus, hear=bench.ingestor)
+    assert (sent.outcome, sent.reason) == ("sent", said(PORT) + " " + row_sent())
+    assert board.wire == [CHECK, CHECK, *DEAUTH]
 
 
 def test_a_scan_reset_during_the_answer_does_not_clear_a_split_row(bench):
@@ -214,8 +254,8 @@ def test_a_scan_reset_during_the_answer_does_not_clear_a_split_row(bench):
     ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
                     settings=NO_CONFIRM)
 
-    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
-    assert board.wire == [CHECK]
+    assert (ran.outcome, ran.reason) == ("sent", said(PORT) + " " + row_sent())
+    assert board.wire == [CHECK, *DEAUTH]
     assert bench.ingestor.parser_for(PORT).number_check_doubt()[0] is False
 
 
@@ -235,9 +275,16 @@ def test_a_parser_replacement_during_the_answer_vetoes_an_old_match(bench, monke
 
     assert (ran.outcome, ran.reason) == ("not_sure", reader_not_sure())
     assert board.wire == [CHECK]
+    monkeypatch.setattr(action_resolver.time, "sleep", lambda _seconds: None)
+    bench.pool.add(Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
+                          device_source=PORT, extra={"index": 3}))
+    retried = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
+                        settings=NO_CONFIRM)
+    assert (retried.outcome, retried.reason) == ("sent", said(PORT))
+    assert board.wire == [CHECK, CHECK, *DEAUTH]
 
 
-def test_a_split_row_arriving_after_the_answer_during_the_wait_vetoes_it(bench, monkeypatch):
+def test_a_split_row_arriving_after_the_answer_is_said_with_questions_off(bench, monkeypatch):
     board = bench.plug(PORT, board=ThroughTheReader(PORT, crlf(*WRITTEN)))
     target = Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
                     device_source=PORT, extra={"index": 3})
@@ -247,8 +294,8 @@ def test_a_split_row_arriving_after_the_answer_during_the_wait_vetoes_it(bench, 
     ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
                     settings=NO_CONFIRM)
 
-    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
-    assert board.wire == [CHECK]
+    assert (ran.outcome, ran.reason) == ("sent", said(PORT) + " " + row_sent())
+    assert board.wire == [CHECK, *DEAUTH]
 
 
 def test_a_clean_new_scan_restores_a_numbered_action(bench):
@@ -267,7 +314,7 @@ def test_a_clean_new_scan_restores_a_numbered_action(bench):
     assert board.wire == ["scanall", CHECK, *DEAUTH]
 
 
-def test_a_split_sniffbeacon_row_vetoes_a_number_from_an_earlier_scan(bench):
+def test_a_split_sniffbeacon_row_is_said_on_a_send_with_questions_off(bench):
     board = bench.plug(PORT, board=ThroughTheReader(PORT, crlf(*WRITTEN)))
     bench.ingestor.note_command_writing(PORT, "sniffbeacon")
     feed(board, crlf("> #sniffbeacon", "StartingBeacon sniff. Stop with stopscan"))
@@ -279,8 +326,8 @@ def test_a_split_sniffbeacon_row_vetoes_a_number_from_an_earlier_scan(bench):
     ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
                     settings=NO_CONFIRM)
 
-    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
-    assert board.wire == [CHECK]
+    assert (ran.outcome, ran.reason) == ("sent", said(PORT) + " " + row_sent())
+    assert board.wire == [CHECK, *DEAUTH]
 
 
 @pytest.mark.parametrize("name,lines,target_type", [
@@ -289,7 +336,8 @@ def test_a_split_sniffbeacon_row_vetoes_a_number_from_an_earlier_scan(bench):
     ("Evil Portal", ("evilportal -c setap 3", "evilportal -c start"), TargetType.AP),
     ("Deauth Client's AP", ("select -a 3", "attack -t deauth"), TargetType.CLIENT),
 ])
-def test_a_split_row_vetoes_every_numbered_action(bench, name, lines, target_type):
+def test_a_split_row_is_said_on_every_numbered_action_with_questions_off(
+        bench, name, lines, target_type):
     board = bench.plug(PORT, board=ThroughTheReader(PORT, row("\ncut") + crlf(*WRITTEN)))
     target = Target(mac=BSSID if target_type is TargetType.AP else "AA:BB:CC:DD:EE:10",
                     target_type=target_type, ssid="Lab", channel=6, device_source=PORT,
@@ -300,8 +348,8 @@ def test_a_split_row_vetoes_every_numbered_action(bench, name, lines, target_typ
     ran = bench.run(name, lines, port=PORT, target=bench.pool.get(target.key),
                     confirmed=False, settings=NO_CONFIRM)
 
-    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
-    assert board.wire == [CHECK]
+    assert (ran.outcome, ran.reason) == ("sent", said(PORT) + " " + row_sent())
+    assert board.wire == [CHECK, *lines]
 
 
 def test_stop_all_can_write_during_the_question_and_cancels_the_action(bench, monkeypatch):

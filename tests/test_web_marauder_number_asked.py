@@ -12,7 +12,7 @@ import pytest
 
 pytest.importorskip("flask")
 
-from src.core import safety
+from src.core import action_resolver, safety
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager, Origin
 from src.core.flash_engine import FlashEngine
@@ -257,7 +257,14 @@ def test_a_board_that_gives_no_whole_answer_is_sent_no_action_and_the_run_says_w
     assert conn.wire == ["scanall\n", "info -a 2\n"]
 
 
-def test_a_split_row_refuses_a_matching_number_from_the_workspace(ws):
+ROW_QUESTION = ("A scan row on COM7 was incomplete. The app cannot be sure which network "
+                "number 1 stands for. You chose 02:00:00:00:00:0c. It sent only the question "
+                "info -a 1. Send the action anyway?")
+ROW_SENT = ("The app sent network number 1 on COM7 while it could not be sure which network "
+            "that number stands for.")
+
+
+def split_row_action(ws):
     ws.start()
     conn = ws.board()
     ws.holds = {0: A, 1: C}
@@ -266,21 +273,94 @@ def test_a_split_row_refuses_a_matching_number_from_the_workspace(ws):
     key = "ap:" + C
     [board] = ws.actions(key).get_json()["boards"]
     deauth = next(action for action in board["actions"] if action["name"] == "Deauth AP")
+    return conn, {"target": key, "port": "COM7", "action": "Deauth AP",
+                  "lines": deauth["lines"]}
 
-    answer = ws.run({"target": key, "port": "COM7", "action": "Deauth AP",
-                     "lines": deauth["lines"]})
 
-    assert (answer.status_code, answer.get_json()) == (409, {
-        "error": "A scan row on COM7 was incomplete. The app cannot tell which network that "
-                 "number stands for. It sent only the question info -a 1. Stop the scan and "
-                 "scan again before running the action.", "sent": 0})
+def test_a_split_row_asks_its_own_question_after_the_danger_yes(ws):
+    conn, body = split_row_action(ws)
+    danger = ws.post("/api/targets/action", body)
+    doubt = ws.post("/api/targets/action", {**body, "confirm": True})
+
+    assert danger.status_code == 403
+    assert (doubt.status_code, doubt.get_json().get("label"),
+            doubt.get_json().get("number_doubt")) == (403, ROW_QUESTION, True)
+    assert ws.post("/api/targets/action", {**body, "confirm": True}).get_json().get("label") == ROW_QUESTION
+    assert conn.wire == ["scanall\n", "info -a 1\n"]
     neighbour = ws.pool.get("ap:" + B)
     assert neighbour is not None
     assert (neighbour.ssid, neighbour.rssi, neighbour.channel) == ("", -50, 6)
     assert neighbour.extra.get("name_incomplete") is True
-    assert conn.wire == ["scanall\n", "info -a 1\n"]
     assert [(record["command"], record["written"], record["of"], record["offensive"])
             for record in records(ws)] == [("info -a 1", 1, 1, False)]
+
+
+def test_the_split_row_acknowledgement_checks_again_and_records_the_doubt(ws):
+    conn, body = split_row_action(ws)
+    assert ws.post("/api/targets/action", body).status_code == 403
+    assert ws.post("/api/targets/action", {**body, "confirm": True}).status_code == 403
+
+    sent = ws.post("/api/targets/action", {**body, "acknowledge_number_doubt": True})
+
+    assert sent.status_code == 200
+    assert ROW_SENT in sent.get_json()["note"]
+    assert conn.wire == ["scanall\n", "info -a 1\n", "info -a 1\n",
+                         "select -a 1\n", "attack -t deauth\n"]
+    assert ROW_SENT in records(ws)[-1].get("note", "")
+
+
+def test_the_split_row_acknowledgement_refuses_a_contradictory_fresh_answer(ws):
+    conn, body = split_row_action(ws)
+    assert ws.post("/api/targets/action", body).status_code == 403
+    assert ws.post("/api/targets/action", {**body, "confirm": True}).status_code == 403
+    ws.holds[1] = B
+
+    refused = ws.post("/api/targets/action", {**body, "acknowledge_number_doubt": True})
+
+    assert refused.status_code == 409
+    assert "answered 02:00:00:00:00:0b" in refused.get_json()["error"]
+    assert conn.wire == ["scanall\n", "info -a 1\n", "info -a 1\n"]
+
+
+def test_a_new_split_row_after_the_acknowledgement_requires_a_new_yes(ws, monkeypatch):
+    conn, body = split_row_action(ws)
+    assert ws.post("/api/targets/action", body).status_code == 403
+    assert ws.post("/api/targets/action", {**body, "confirm": True}).status_code == 403
+    monkeypatch.setattr(action_resolver.time, "sleep",
+                        lambda _seconds: emit(conn, printed(B, "New\ncut", kept=False)))
+    again = ws.post("/api/targets/action", {**body, "acknowledge_number_doubt": True})
+
+    assert (again.status_code, again.get_json().get("label")) == (403, ROW_QUESTION), again.get_json()
+    assert conn.wire == ["scanall\n", "info -a 1\n", "info -a 1\n"]
+
+
+def test_questions_off_sends_under_doubt_and_says_so(ws, safety_settings):
+    conn, body = split_row_action(ws)
+    safety_settings(confirm=False)
+
+    sent = ws.post("/api/targets/action", body)
+
+    assert sent.status_code == 200
+    assert ROW_SENT in sent.get_json()["note"]
+    assert ROW_SENT in records(ws)[-1]["note"]
+    assert conn.wire == ["scanall\n", "info -a 1\n",
+                         "select -a 1\n", "attack -t deauth\n"]
+
+
+def test_switching_questions_off_after_the_doubt_question_sends_and_says_so(
+        ws, safety_settings):
+    conn, body = split_row_action(ws)
+    assert ws.post("/api/targets/action", body).status_code == 403
+    assert ws.post("/api/targets/action", {**body, "confirm": True}).status_code == 403
+    safety_settings(confirm=False)
+
+    sent = ws.post("/api/targets/action", body)
+
+    assert sent.status_code == 200
+    assert ROW_SENT in sent.get_json()["note"]
+    assert ROW_SENT in records(ws)[-1]["note"]
+    assert conn.wire == ["scanall\n", "info -a 1\n", "info -a 1\n",
+                         "select -a 1\n", "attack -t deauth\n"]
 
 
 def test_with_no_question_in_the_settings_the_sent_run_says_the_board_s_answer_is_not_sure(

@@ -184,9 +184,10 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         if run.outcome in NOT_STARTED:
             return jsonify({"error": run.reason, "sent": 0}), NOT_STARTED[run.outcome]
         if run.outcome == "needs_confirm":
-            # The core's words: a doubt about the row comes before the danger's.
+            # A row doubt has its own question after the danger label's yes.
             return jsonify({**confirm_body(run.danger, as_one(run.lines), ASK),
-                            "label": run.reason}), 403
+                            "label": run.reason,
+                            **({"number_doubt": True} if run.doubt_question else {})}), 403
         if run.outcome == "refused":
             if at_gate:
                 status, said = gated(run.port)
@@ -220,7 +221,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             return jsonify({"error": GONE}), 404
         run = run_target_action(
             found.dm, target, port, data["action"], lines=data["lines"], origin=Origin.PERSON,
-            confirmed=confirmed(data), settings=load_settings(), asked=asked, busy=busy,
+            confirmed=confirmed(data),
+            acknowledged_doubt=data.get("acknowledge_number_doubt") is True,
+            settings=load_settings(), asked=asked, busy=busy,
             bus=found.bus, hear=found.ingestor)
         # A line whose write the app cannot be sure of may be on the board, so it is recorded,
         # apart from the lines that went. The question the run asked the board first is a
@@ -235,5 +238,6 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
                           user=session.get("user"), port=port, target=target.key,
                           name=run.name,
                           offensive=transmits(run, lambda line: danger_of(line, port)),
-                          written=run.written, of=len(run.lines), **not_known(run))
+                          written=run.written, of=len(run.lines), **not_known(run),
+                          **({"note": run.reason} if run.doubt_sent else {}))
         return answer(run, found.dm.gate(port) is not None)
