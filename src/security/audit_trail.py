@@ -232,6 +232,35 @@ def _last_object_begins(line: bytes) -> int:
     return -1
 
 
+def _closed_container(line: bytes) -> bool:
+    """Conservatively keep a balanced container too deep for the JSON decoder."""
+    data = line.strip()
+    if not data or data[0] not in (ord("["), ord("{")):
+        return False
+    stack: list[int] = []
+    quoted = escaped = False
+    for char in data:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == ord("\\"):
+                escaped = True
+            elif char == ord('"'):
+                quoted = False
+        elif char == ord('"'):
+            quoted = True
+        elif char == ord("["):
+            stack.append(ord("]"))
+        elif char == ord("{"):
+            stack.append(ord("}"))
+        elif char in (ord("]"), ord("}")):
+            if not stack or stack.pop() != char:
+                return False
+        elif not stack and char not in b" \t\r\n":
+            return False
+    return not stack and not quoted and data[-1] in (ord("]"), ord("}"))
+
+
 def _holds_a_whole(line: bytes) -> bool:
     """Whether *line* is whole JSON, or ends in a whole object that a write ran on to the start
     of a record a crash tore. What a crash leaves of a record is neither: a record is an object,
@@ -241,8 +270,9 @@ def _holds_a_whole(line: bytes) -> bool:
         try:
             _json(line[at:])
             return True
-        except ValueError:
-            pass
+        except ValueError as unreadable:
+            if str(unreadable) == "a line nested too deep" and _closed_container(line[at:]):
+                return True
     return False
 
 
