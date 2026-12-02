@@ -583,4 +583,3 @@ test('the tool error sentence remains text in the Flash output beside its headli
   assert.equal(p.byId['fw-log'].lastChild.textContent, message);
   assert.equal(p.byId['fw-log'].lastChild.innerHTML, '');
 });
-
