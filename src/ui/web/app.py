@@ -2024,6 +2024,7 @@ def create_app(
     from src.core import safety
 
     _SETTINGS_BAUDS = (9600, 115200, 230400, 460800, 921600)
+    _SERIAL_BAUDS = (9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)
 
     def _settings_public(s: dict) -> dict:
         """A secret-free projection of the settings the reform surface shows."""
@@ -2108,6 +2109,9 @@ def create_app(
             v = _sec(section).get(key)
             if v is None:
                 return
+            if type(v) not in (int, str):
+                errors.append(f"{section}.{key}")
+                return
             try:
                 iv = int(v)
             except (TypeError, ValueError):
@@ -2147,7 +2151,7 @@ def create_app(
                 return
             _put("flash", "flash_baud", iv)
 
-        _apply_int("serial", "default_baud", (*_SETTINGS_BAUDS, stored["serial"]["default_baud"]))
+        _apply_int("serial", "default_baud", (*_SERIAL_BAUDS, stored["serial"]["default_baud"]))
         _apply_flash_baud()
         mode = _sec("interface").get("mode")
         if mode in ("pro", "simple"):
