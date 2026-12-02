@@ -113,9 +113,9 @@ def row_not_sure() -> str:
 
 
 def reader_not_sure() -> str:
-    return (f"The scan reader for {PORT} changed while the app checked {CHECK}. The app "
-            "cannot tell which network that number stands for. It sent only the question. "
-            "Stop the scan and scan again before running the action.")
+    return (f"The scan reader for {PORT} changed or was unavailable while the app checked "
+            f"{CHECK}. The app cannot tell which network that number stands for. It sent only "
+            "the question. Stop the scan and scan again before running the action.")
 
 
 @pytest.mark.parametrize("place", PLACES)
