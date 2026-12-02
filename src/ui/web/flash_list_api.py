@@ -2,14 +2,9 @@
 flash_badges.Row.as_dict() form in list order, with local tools and cats in display order. The
 flash route checks this same list, so refusal messages match.
 
-``GET /api/firmware-list`` answers ``{"rows": [...], "cats": [...]}``: each row as
-``flash_badges.Row.as_dict()`` gives it, in the list's order, with the tools of this computer,
-and the groups the rows are in, in the order a page shows them. The flash route asks the same
-list before it starts, so a program reads here the words a refused flash answers with.
-
-The route only reads. It writes nothing to the activity log, starts no program, asks nothing of
-the network and gives no path of the computer, so it takes a signed-in session and no request
-token.
+The list runs no program and makes no network request. Require sign-in because requirements may
+name a local tool path. Only a separate requirements request with check_versions=1 starts a
+bounded version probe.
 """
 from __future__ import annotations
 
