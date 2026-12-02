@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any
 
-from src.core.device_manager import ConnectionBinding, Origin, Stop, as_shown, stop_held
+from src.core.device_manager import ConnectionBinding, Origin, PortState, Stop, as_shown, stop_held
 from src.models.action import ActionCategory
 from src.models.target import TargetType
 
@@ -177,6 +177,8 @@ AT_GATE = "waiting at its Dead Man's Switch prompt"
 UNSUPPORTED = "unsupported by this firmware"
 CHOSEN_STOP = ("The firmware was chosen by you and is unverified. The app cannot tell whether "
                "the board stopped transmitting.")
+CHOSEN_STOP_IDENTIFIED = ("The firmware was chosen by you. The app cannot tell whether the "
+                          "board stopped transmitting.")
 #: Why STOP ALL leaves out an LxveNode. Whether the base passes a typed line on to the board
 #: behind it is not read, so the far board's stop is not sent through it: a person types it.
 NODE_NOT_STOPPED = ("{port} is an LxveNode, which has nothing of its own to stop. STOP ALL was "
@@ -304,7 +306,9 @@ class BroadcastEngine:
         def skipped(reason: str) -> None:
             if verb is BroadcastVerb.STOP_ALL:
                 if getattr(device, "firmware_forced", False):
-                    reason += f" {CHOSEN_STOP}"
+                    note = (CHOSEN_STOP_IDENTIFIED if self._dm.port_state(port) is PortState.IDENTIFIED
+                            else CHOSEN_STOP)
+                    reason += f" {note}"
                 reason = (reason.rstrip(".") + ". STOP ALL sent this board nothing. "
                           "The board may still be transmitting.")
             plan.skipped.append((port, fw or "(unknown)", reason))
@@ -418,6 +422,7 @@ class BroadcastEngine:
             actual = cc
             selected_lines = cc.lines
             forced = False
+            identified = False
             try:
                 if cc.binding is None:
                     status, written, detail = "failed", 0, "no live connection"
@@ -450,6 +455,7 @@ class BroadcastEngine:
                         if stop_run.selection is not None:
                             fw = stop_run.selection.firmware
                             forced = stop_run.selection.forced
+                            identified = stop_run.selection.identified
                             actual = replace(cc, firmware=fw,
                                              pre_commands=selected_lines[:-1],
                                              command=selected_lines[-1] if selected_lines else "")
@@ -474,7 +480,7 @@ class BroadcastEngine:
                     elif outcome == "busy":
                         detail = "running another action"
                     if stop and forced:
-                        detail += " " + CHOSEN_STOP
+                        detail += " " + (CHOSEN_STOP_IDENTIFIED if identified else CHOSEN_STOP)
             except Exception as failure:  # noqa: BLE001 - every board gives its own account
                 reason = str(failure).rstrip(".")
                 if sending:

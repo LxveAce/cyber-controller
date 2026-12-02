@@ -39,6 +39,18 @@ def test_stop_uses_choice_at_dispatch_not_the_older_plan(bench):
     assert recorded(plan.concrete[0], result)["command"] == ("stop",)
 
 
+def test_stop_of_a_proved_name_chosen_by_hand_does_not_call_it_unverified(bench):
+    board = bench.plug("TEST_PORT", "marauder", board=ChoiceBoard("TEST_PORT"), known=True)
+    bench.dm.set_firmware("TEST_PORT", "marauder", forced=True)
+    engine = BroadcastEngine(bench.dm, _Bus())
+
+    result, = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.BROADCAST)
+
+    assert result.status == "sent" and board.wire == ["stopscan"]
+    assert "chosen by you" in result.detail
+    assert "unverified" not in result.detail
+
+
 def test_stop_reports_a_choice_changed_between_lines(bench, monkeypatch):
     board = bench.plug("TEST_PORT", "lxveos", board=ChoiceBoard("TEST_PORT"), known=False)
     bench.dm.set_firmware("TEST_PORT", "lxveos", forced=True)

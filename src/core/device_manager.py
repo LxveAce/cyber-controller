@@ -295,6 +295,7 @@ class FirmwareSelection:
     firmware: str
     forced: bool
     generation: int
+    identified: bool
 
 
 def _guess_board_type(info: ListPortInfo) -> BoardType:
@@ -666,8 +667,11 @@ class DeviceManager:
                 dev = self._devices.get(port)
                 if dev is None:
                     return None
+                conn = self._connections.get(port)
+                identified = conn is not None and self._state(
+                    conn, self._wire_for(port)) is PortState.IDENTIFIED
                 return FirmwareSelection(dev.firmware, dev.firmware_forced,
-                                         self._firmware_generation.get(port, 0))
+                                         self._firmware_generation.get(port, 0), identified)
 
     def selection_is_current(self, port: str, generation: int) -> bool:
         with self.firmware_choice(port):

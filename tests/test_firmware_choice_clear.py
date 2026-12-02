@@ -101,6 +101,17 @@ def test_clear_of_a_choice_of_the_proved_name_says_it_is_still_identified(monkey
     assert "has not proved" not in cleared["message"]
 
 
+def test_choice_of_the_proved_name_does_not_say_it_is_unproved(monkeypatch, tmp_path):
+    bench, _board, client = connected(monkeypatch, tmp_path, known=True)
+
+    chosen = choose(client, "marauder").get_json()
+
+    assert bench.dm.port_state(PORT) is PortState.IDENTIFIED
+    assert chosen["port_state"] == PortState.IDENTIFIED.value
+    assert "identified this firmware on this connection" in chosen["message"]
+    assert "has not proved" not in chosen["message"]
+
+
 def test_clear_without_an_earlier_name_says_stop_will_skip(monkeypatch, tmp_path):
     bench, board, client = connected(monkeypatch, tmp_path, firmware="")
     assert choose(client, "ghost-esp").status_code == 200
