@@ -457,12 +457,15 @@ def test_a_file_is_moved_onto_a_name_with_no_file_under_it(monkeypatch):
     assert Path(firmware_files.path_of("fw.bin")).read_bytes() == b"what arrived"
 
 
-def test_a_name_an_arrival_held_when_the_program_was_stopped_is_free_again_after_a_day():
+def test_a_name_an_arrival_held_when_the_program_was_stopped_is_free_again_after_a_day(
+        monkeypatch):
     """The arrival was whole and the program stopped before it was moved onto its name."""
     left = kept_files.Kept("firmware-files").take_name("fw")
     then = time.time() - 25 * 3600
     for name in os.listdir(firmware_files.folder()):
         os.utime(os.path.join(firmware_files.folder(), name), (then, then))
+
+    monkeypatch.setattr(kept_files, "_holder_alive", lambda _owner: False)
 
     assert take("fw.bin", b"x") == os.path.basename(left) == "fw.bin"
     assert in_the_store() == ["fw.bin"]
