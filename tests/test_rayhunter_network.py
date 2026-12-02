@@ -53,7 +53,7 @@ def test_install_orbic_network_nonzero_exit_is_failure(monkeypatch):
     lines = []
     rc = a.install_orbic_network("pw", lines.append, runner=lambda argv, on_line: 2)
     assert rc == 2
-    assert any("exited 2" in ln for ln in lines)
+    assert any("ended with an error (exit 2)" in ln for ln in lines)
 
 
 class _Raw:
