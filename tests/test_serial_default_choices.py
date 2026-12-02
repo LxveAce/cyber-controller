@@ -116,7 +116,7 @@ def test_refused_file_keeps_rate_for_run_then_writes_pending_edits(workspace, mo
     assert answer.status_code == 200
     body = answer.get_json()
     assert body["settings"]["serial"]["default_baud"] == rate
-    assert body["run_only"] is True
+    assert body.get("run_only") is True
     assert "could not be opened" in body["problem"]
     assert path.read_bytes() == original
 
