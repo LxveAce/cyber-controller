@@ -1603,22 +1603,24 @@
   initOperate();
 
   // ── firmware card: how a flash ended ──
-  // The last line of a flash, from its final event. A flash that was refused before anything was
-  // written is not a flash that failed, and "verified" is said only when esptool said it of every
-  // region it wrote. `note` is the title of the desktop notification.
+  // The final event decides the card's words. `note` is the desktop notification title.
   function flashEnding(d) {
-    if (d.success) {
-      return { text: d.verified ? "✔ Flashed and verified" : "✔ Flashed", cls: "ok", note: "Flash complete" };
+    if (d.success === true && d.wrote === true) {
+      if (d.verified === true) {
+        return { text: "✔ Flashed and verified", cls: "ok", note: "Flash complete" };
+      }
+      if (d.verified === false) return { text: "✔ Flashed", cls: "ok", note: "Flash complete" };
     }
-    if (d.wrote === false && d.choose_from && d.choose_from.length) {
+    if (d.success === false && d.wrote === false && d.verified === false &&
+        d.choose_from && d.choose_from.length) {
       return { text: "Choose the build for your board, then press Flash", cls: "", note: "Choose a build",
                choose: true };
     }
-    if (d.wrote === false) return { text: "✖ Nothing was written", cls: "er", note: "Nothing was written" };
-    if (d.message && d.message.includes(" tool ended with an error ")) {
-      return { text: "✖ Tool ended with an error", cls: "er", note: "Tool ended with an error" };
+    if (d.success === false && d.wrote === false && d.verified === false) {
+      return { text: "✖ Nothing was written", cls: "er", note: "Nothing was written" };
     }
-    return { text: "✖ Flash failed", cls: "er", note: "Flash failed" };
+    return { text: "⚠ Write may have happened. Check the board before retrying", cls: "er",
+             note: "Write may have happened. Check the board before retrying" };
   }
   // Put the builds the server sent back into a firmware's picker, in the place of what it held, and
   // put the keyboard there. They are the builds for the chip the board said it is.
@@ -1822,7 +1824,7 @@
           if (lastLine && lastLine.parentNode === logEl && lastLine.textContent === d.message) lastLine.className = kind;
           else appendLine(logEl, kind, d.message);
         }
-        if (pctEl) pctEl.textContent = d.success ? "100%" : "";
+        if (pctEl) pctEl.textContent = ending.cls === "ok" ? "100%" : "";
         setStatusLine(ending.text, ending.cls);
         if (ending.choose && fwFlashing) {
           var picker = document.querySelector('.fw-variant[data-profile="' + fwFlashing + '"]');
