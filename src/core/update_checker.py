@@ -405,9 +405,9 @@ def classify_releases(current_version: str, releases: Sequence[dict]) -> "tuple[
 def _classify_releases_with_count(current_version: str, releases: Sequence[dict]) -> tuple:
     """Shared classification pass; the public classifier keeps its original three-item shape."""
     rels = list(releases)
-    tags = updater.release_tags(rels)
+    tags = updater.release_tags(rels, current_version)
     behind = updater.behind_count(current_version, tags)
-    tag, url = updater._newest(rels)
+    tag, url = updater._newest(rels, current_version)
     tag_out = _cap(tag, MAX_TAG_CHARS) if tag else None
     # Validate the entire URL before applying the length limit. Use the known releases page if
     # the supplied link fails either check.
