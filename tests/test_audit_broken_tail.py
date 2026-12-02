@@ -23,6 +23,17 @@ def lines(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_bytes().splitlines()]
 
 
+def kept(path: Path) -> bytes:
+    assert path.exists(), f"the kept segment is missing: {path.name}"
+    return path.read_bytes()
+
+
+def counted(trail: AuditTrail) -> int:
+    count = trail.not_written()
+    assert count is not None
+    return count["records"]
+
+
 @pytest.mark.parametrize("after_start", [False, True])
 def test_whole_invalid_tail_starts_a_named_segment(path, after_start):
     trail = AuditTrail(path, max_bytes=4096)
@@ -36,9 +47,10 @@ def test_whole_invalid_tail_starts_a_named_segment(path, after_start):
     event = trail.record("next")
 
     older = path.with_name("audit-trail.1.jsonl")
-    assert older.read_bytes() == damaged
+    assert kept(older) == damaged
     assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "next"]
     assert lines(path)[0]["details"]["file_before"] == older.name
+    assert "cannot be linked" in lines(path)[0]["details"]["reason"]
     assert lines(path)[0]["prev_hash"] == "0" * 64
     assert event.prev_hash == lines(path)[0]["entry_hash"]
     assert trail.verify_integrity() == (False, 1)
@@ -63,8 +75,21 @@ def test_busy_lock_refuses_restart_without_changing_either_file(path, monkeypatc
 
     assert path.read_bytes() == damaged
     assert not path.with_name("audit-trail.1.jsonl").exists()
-    assert trail.not_written()["records"] == 1
+    assert counted(trail) == 1
     assert trail.refusal is not None and trail.refusal.held
+
+
+def test_busy_lock_does_not_add_a_line_end_to_whole_evidence(path, monkeypatch):
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+    damaged = path.read_bytes() + b'{"action":"broken"}'
+    path.write_bytes(damaged)
+    monkeypatch.setattr(trail, "_locked", lambda: _refused_lock())
+
+    trail.record("next")
+
+    assert kept(path) == damaged
+    assert counted(trail) == 1
 
 
 def test_failed_move_keeps_the_damaged_file_and_counts_the_event(path, monkeypatch):
@@ -84,7 +109,7 @@ def test_failed_move_keeps_the_damaged_file_and_counts_the_event(path, monkeypat
 
     assert path.read_bytes() == damaged
     assert not path.with_name("audit-trail.1.jsonl").exists()
-    assert trail.not_written()["records"] == 1
+    assert counted(trail) == 1
     assert trail.refusal is not None
 
 
@@ -103,9 +128,9 @@ def test_failed_restart_record_rolls_the_move_back(path, monkeypatch):
     monkeypatch.setattr(trail, "_write", refuse_restart)
     trail.record("next")
 
-    assert path.read_bytes() == damaged
+    assert kept(path) == damaged
     assert not path.with_name("audit-trail.1.jsonl").exists()
-    assert trail.not_written()["records"] == 1
+    assert counted(trail) == 1
 
 
 def test_restart_shifts_an_older_file_without_losing_it(path):
@@ -115,14 +140,14 @@ def test_restart_shifts_an_older_file_without_losing_it(path):
             break
         trail.record("first", {"n": number})
     first_older = path.with_name("audit-trail.1.jsonl")
-    original_older = first_older.read_bytes()
+    original_older = kept(first_older)
     damaged = path.read_bytes() + b'{"action":"broken"}\n'
     path.write_bytes(damaged)
 
     trail.record("next")
 
-    assert path.with_name("audit-trail.2.jsonl").read_bytes() == original_older
-    assert first_older.read_bytes() == damaged
+    assert kept(path.with_name("audit-trail.2.jsonl")) == original_older
+    assert kept(first_older) == damaged
     assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "next"]
 
 
@@ -138,7 +163,7 @@ def test_complete_deep_json_is_kept_as_a_broken_segment(path, after_start):
 
     trail.record("next")
 
-    assert path.with_name("audit-trail.1.jsonl").read_bytes() == original
+    assert kept(path.with_name("audit-trail.1.jsonl")) == original
     assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "next"]
     assert trail.verify_integrity() == (False, 1)
 
@@ -154,7 +179,7 @@ def test_a_hash_that_cannot_link_starts_a_new_segment(path, bad_hash):
 
     trail.record("next")
 
-    assert path.with_name("audit-trail.1.jsonl").read_bytes().endswith(damaged)
+    assert kept(path.with_name("audit-trail.1.jsonl")).endswith(damaged)
     assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "next"]
 
 
@@ -175,7 +200,7 @@ def test_an_appender_that_wins_the_lock_is_not_overwritten(path, monkeypatch):
     monkeypatch.setattr(first, "_locked", after_second)
     first.record("next")
 
-    assert path.with_name("audit-trail.1.jsonl").read_bytes() == damaged
+    assert kept(path.with_name("audit-trail.1.jsonl")) == damaged
     assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "other", "next"]
     assert lines(path)[-1]["prev_hash"] == lines(path)[-2]["entry_hash"]
 
@@ -189,7 +214,7 @@ def test_a_full_set_of_older_files_keeps_the_broken_tail(path):
     trail.record("next")
 
     assert path.read_bytes() == damaged
-    assert trail.not_written()["records"] == 1
+    assert counted(trail) == 1
     assert trail.full
 
 
@@ -238,7 +263,7 @@ def test_a_network_name_through_the_reader_cannot_link_the_audit_tail(path, monk
     trail.record("next")
 
     assert forged in seen
-    assert path.with_name("audit-trail.1.jsonl").read_bytes().endswith(b'{"action":"broken"}\n')
+    assert kept(path.with_name("audit-trail.1.jsonl")).endswith(b'{"action":"broken"}\n')
     assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "next"]
     assert trail.verify_integrity() == (False, 1)
 
