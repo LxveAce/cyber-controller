@@ -7,7 +7,6 @@ import logging
 import os
 import platform
 import secrets
-import shutil
 import tempfile
 import threading
 from dataclasses import dataclass
@@ -29,6 +28,7 @@ class _Job:
     owner: str
     disk: dict
     folder: str
+    scratch: tempfile.TemporaryDirectory
     phase: str = "resolve"
     prepared: os_catalog.PreparedImage | None = None
     confirmation: str = ""
@@ -126,7 +126,11 @@ class OSWorkService:
             job.terminal = True
             self._busy.discard(job.disk["identity"])
             self._event(job)
-        shutil.rmtree(job.folder)
+        try:
+            job.scratch.cleanup()
+        except OSError:
+            log.warning("temporary OS image folder could not be removed: %s", job.folder,
+                        exc_info=True)
 
     def start(self, image_id: str, selection: str, owner: str) -> str:
         entry = os_catalog.get_image(image_id)
@@ -139,9 +143,9 @@ class OSWorkService:
             disk = self._fresh_disk(choice[1])
             if disk["identity"] in self._busy:
                 raise ValueError("drive is busy with another OS write")
-            folder = tempfile.mkdtemp(prefix="cc-os-", dir=self._scratch_root)
+            scratch = tempfile.TemporaryDirectory(prefix="cc-os-", dir=self._scratch_root)
             work_id = secrets.token_urlsafe(18)
-            job = _Job(work_id, owner, disk, folder)
+            job = _Job(work_id, owner, disk, scratch.name, scratch)
             self._busy.add(disk["identity"])
             self._jobs[work_id] = job
             job.thread = threading.Thread(target=self._prepare, args=(job, entry), daemon=True)
