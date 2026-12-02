@@ -1609,7 +1609,7 @@
       if (d.verified === true) {
         return { text: "✔ Flashed and verified", cls: "ok", note: "Flash complete" };
       }
-      if (d.verified === false) return { text: "✔ Flashed", cls: "ok", note: "Flash complete" };
+      return { text: "✔ Flashed", cls: "ok", note: "Flash complete" };
     }
     if (d.success === false && d.wrote === false && d.verified === false &&
         d.choose_from && d.choose_from.length) {
