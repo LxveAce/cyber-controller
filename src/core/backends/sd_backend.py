@@ -311,8 +311,10 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
     cards: List[Dict] = []
     # Get-Disk lacks a reliable MediaType. Check BusType and exclude system and boot disks.
     ps_cmd = (
+        "$winDisks = @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue); "
         "Get-Disk | Where-Object { $_.BusType -ne 'NVMe' -and $_.BusType -ne 'SATA' -and $_.BusType -ne 'RAID' } "
-        "| ForEach-Object { $disk = $_; $labels = @(); $labelsKnown = $true; "
+        "| ForEach-Object { $disk = $_; $win = @($winDisks | Where-Object { $_.Index -eq $disk.Number })[0]; "
+        "$labels = @(); $labelsKnown = $true; "
         "try { $parts = @(Get-Partition -DiskNumber $disk.Number -ErrorAction Stop); "
         "foreach ($part in $parts) { "
         "$volume = $part | Get-Volume -ErrorAction Stop; "
@@ -321,7 +323,8 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
         "catch { $labelsKnown = $false }; "
         "[pscustomobject]@{ Number=$disk.Number; FriendlyName=$disk.FriendlyName; "
         "Size=$disk.Size; BusType=$disk.BusType; IsSystem=$disk.IsSystem; "
-        "IsBoot=$disk.IsBoot; IsOffline=$disk.IsOffline; IsRemovable=$disk.IsRemovable; "
+        "IsBoot=$disk.IsBoot; IsOffline=$disk.IsOffline; "
+        "MediaType=$win.MediaType; Capabilities=@($win.Capabilities); "
         "UniqueId=$disk.UniqueId; SerialNumber=$disk.SerialNumber; "
         "VolumeLabels=$labels; LabelsKnown=$labelsKnown } } "
         "| ConvertTo-Json -Compress -Depth 4"
@@ -362,6 +365,11 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
             labels = d.get("VolumeLabels") or []
             if isinstance(labels, str):
                 labels = [labels]
+            media = str(d.get("MediaType") or "").lower()
+            capabilities = d.get("Capabilities") or []
+            reported_removable = "removable" in media or 7 in capabilities
+            reported_fixed = "fixed" in media or "hard disk" in media
+            fixed = None if reported_removable == reported_fixed else reported_fixed
             cards.append({
                 "device": f"\\\\.\\PhysicalDrive{num}",
                 "name": name,
@@ -371,7 +379,7 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
                 "identity": str(d.get("UniqueId") or d.get("SerialNumber") or "").strip(),
                 "system": bool(d.get("IsSystem")),
                 "boot": bool(d.get("IsBoot")),
-                "fixed": not bool(d.get("IsRemovable")),
+                "fixed": fixed,
                 "labels": [str(label) for label in labels],
                 "labels_known": d.get("LabelsKnown") is True,
             })

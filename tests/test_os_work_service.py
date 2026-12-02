@@ -83,6 +83,17 @@ def test_exact_preview_and_explicit_unverified_acknowledgement(service):
     assert sum(event["terminal"] for event in events if event["work_id"] == work_id) == 1
 
 
+def test_unknown_removability_is_named_in_the_erase_question(service):
+    work, disk, disks, *_ = service
+    disks[0] = dict(disk, fixed=None)
+    choice, = work.choices("owner")
+    work_id = work.start("arch", choice["selection"], "owner")
+    work.wait(work_id)
+    preview = work.status(work_id, "owner")["preview"]
+    assert preview["disk"]["fixed"] is None
+    assert "removability is not known" in preview["erase_question"]
+
+
 def test_swapped_disk_and_changed_image_refuse_before_raw_write(service):
     work, disk, disks, prepared, writes, _events = service
     work_id = _ready(service)
