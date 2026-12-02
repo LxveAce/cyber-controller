@@ -571,6 +571,11 @@ def create_app(
         requires_csrf=requires_csrf, body=lambda: _json_body(),
         known_port=lambda port: _known_port(port))
 
+    from src.ui.web import firmware_choice_api
+    firmware_choice_api.register(
+        app, dm=device_manager, requires_auth=requires_auth,
+        requires_csrf=requires_csrf, body=lambda: _json_body())
+
     from src.ui.web import broadcast_api
     broadcast_api.register(
         app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth,
