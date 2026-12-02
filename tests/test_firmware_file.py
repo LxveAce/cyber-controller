@@ -586,15 +586,22 @@ def test_data_for_the_slot_that_cannot_be_what_the_table_says_gives_no_place(par
     assert firmware_file.app_place(slots) == firmware_file.NoPlace(said)
 
 
-def test_a_partition_the_app_does_not_use_is_not_held_to_any_of_this():
+def test_a_bounded_special_record_outside_the_app_does_not_block_its_place():
     """A table of ESP-IDF 5.5 or later can list its bootloader and itself, before 0x9000."""
     listed = table(VectorPartition("bootloader", 2, 0, 0x1000, 0x7000),
                    VectorPartition("partition_table", 3, 0, 0x8000, 0x1000),
-                   VectorPartition("nothing", 1, 0x40, 0x9000, 0),
                    VectorPartition("factory", 0, 0, 0x10000, 0x100000))
 
     assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.AppPlace(
         "factory", 0x10000, 0x100000, None)
+
+
+def test_a_zero_size_record_outside_the_app_cannot_authorize_its_place():
+    listed = table(VectorPartition("nothing", 1, 0x40, 0x9000, 0),
+                   VectorPartition("factory", 0, 0, 0x10000, 0x100000))
+
+    assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.NoPlace(
+        "the partition nothing of its table is said to hold 0 bytes")
 
 
 def test_a_table_that_reaches_past_the_boards_flash_gives_no_place():
