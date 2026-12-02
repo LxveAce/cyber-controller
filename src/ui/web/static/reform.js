@@ -1717,7 +1717,7 @@
 
     // lazy-load each profile's variants on first interaction. A picker that was filled with the
     // builds for the board's chip, after a flash had to ask, is left as it is.
-    document.querySelectorAll(".fw-variant").forEach(function (sel) {
+    /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll(".fw-variant")).forEach(function (sel) {
       sel.addEventListener("focus", function () {
         if (sel.dataset.loaded) return;
         sel.dataset.loaded = "1";
