@@ -91,6 +91,10 @@ class OSWorkService:
                              if value[0] != owner}
             for disk in disks:
                 if not self._valid_disk(disk):
+                    if disk.get("unavailable_reason"):
+                        offered.append({"selection": None, "device": disk["device"],
+                                        "name": disk["name"],
+                                        "unavailable_reason": disk["unavailable_reason"]})
                     continue
                 if sum(other.get("device") == disk["device"] or
                        other.get("identity") == disk["identity"] for other in disks) != 1:
