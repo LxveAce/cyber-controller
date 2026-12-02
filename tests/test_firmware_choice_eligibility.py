@@ -1,6 +1,8 @@
 """The web choice is for a line based board with its own commands."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
@@ -80,6 +82,31 @@ def test_route_refuses_to_choose_a_node_links_own_firmware(monkeypatch, tmp_path
 
     assert response.status_code == 400
     assert "Identify" in response.get_json()["error"]
+    assert device.firmware == "lxvenode" and not device.firmware_forced
+    assert host_gateway.sent == []
+
+
+def test_node_link_replaced_after_route_check_is_refused(monkeypatch, tmp_path):
+    host, host_gateway, _node, _node_gateway = _pair()
+    dm = DeviceManager()
+    device = Device(port=host.port, firmware="lxvenode")
+    dm.add_device(device)
+    dm.attach_connection(device, host)
+    client = client_for(dm, monkeypatch, tmp_path)
+    get_connection = dm.get_connection
+    seen = []
+
+    def older_view(port):
+        seen.append(port)
+        return (SimpleNamespace(gateway_port=None) if len(seen) == 1
+                else get_connection(port))
+
+    monkeypatch.setattr(dm, "get_connection", older_view)
+    response = client.post("/api/device/firmware",
+                           json={"port": host.port, "firmware": "marauder"},
+                           headers={"X-CSRF-Token": "tok"})
+
+    assert response.status_code == 400
     assert device.firmware == "lxvenode" and not device.firmware_forced
     assert host_gateway.sent == []
 
