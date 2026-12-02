@@ -344,6 +344,11 @@ DEVICE_HANDED = {
     "serial_number": "the USB serial number names one board",
     "tags": "words the person gave it",
     "port": "handed as a port, which a report numbers",
+    "fw_banner": "the text of a firmware reply",
+    "telemetry": "text the device said of itself or a target",
+    "last_alert": "text in the board's latest alert",
+    "last_snapshot": "text in the board's latest airspace snapshot",
+    "link": "text in the relay's latest link state",
 }
 DEVICE_NOT_HANDED = {
     "description": "the name the app gives a device with no other, handed as its name",
@@ -358,9 +363,7 @@ DEVICE_NOT_HANDED = {
     "vid": "the maker's USB number, the same on every board of the kind",
     "pid": "the product's USB number, the same on every board of the kind",
     "health": "one of four words",
-    "fw_banner": "the line a firmware says of itself",
     "runtime_capabilities": "the radios a firmware says it has",
-    "telemetry": "versions, counts and the board's kind",
     "arm_state": "one of five words",
     "arm_state_at": "a time",
     "arm_said": "a number",
@@ -372,10 +375,7 @@ DEVICE_NOT_HANDED = {
     "running_when_ended": "the names of attacks the app knows",
     "may_be_another": "yes or no",
     "not_taken": "one of three words",
-    "last_alert": "what a detector of the board saw, as the board said it",
     "alert_count": "a number",
-    "last_snapshot": "counts of what is on the air",
-    "link": "the state of a relay's radio link",
     "link_ts": "a time",
 }
 
@@ -390,9 +390,35 @@ def test_every_field_of_a_device_is_known_for_whether_a_report_is_handed_it(rig)
         tags=["tag-of-the-test", "other-tag-of-the-test"], description="description-of-the-test",
         firmware="marauder", fw_banner="banner-of-the-test"))
     known = made.gather().known
-    assert sorted(known.device_names) == ["name-of-the-test", "other-tag-of-the-test",
-                                          "serial-of-the-test", "tag-of-the-test"]
+    assert sorted(known.device_names) == ["banner-of-the-test", "name-of-the-test",
+                                          "other-tag-of-the-test", "serial-of-the-test",
+                                          "tag-of-the-test"]
     assert known.ports == ("COM7",)
+
+
+@pytest.mark.parametrize("field, held, name", [
+    ("fw_banner", "banner-name-of-the-test", "banner-name-of-the-test"),
+    ("telemetry", {"target_said": "target-name-of-the-test", "nested": [False, 17]},
+     "target-name-of-the-test"),
+    ("last_alert", {"vendor": "vendor-name-of-the-test"}, "vendor-name-of-the-test"),
+    ("last_snapshot", {"nearby": {"name": "snapshot-name-of-the-test"}},
+     "snapshot-name-of-the-test"),
+    ("link", {"peer": "peer-name-of-the-test"}, "peer-name-of-the-test"),
+])
+def test_device_held_text_leaves_leave_a_note_and_record(rig, ring, field, held, name):
+    made = rig()
+    device = Device(port="COM7")
+    setattr(device, field, held)
+    made.devices.add_device(device)
+    logged(ring, f"saw {name}")
+
+    text = made.make(note=f"saw {name}").get_json()["text"]
+
+    assert name not in text
+    assert "saw <device-name>" in text
+    assert " INFO cc.test: saw <device-name>\n" in text
+    assert "17" not in made.gather().known.device_names
+    assert "False" not in made.gather().known.device_names
 
 
 def test_a_board_s_serial_number_and_its_tags_are_handed_over_as_its_names(rig):

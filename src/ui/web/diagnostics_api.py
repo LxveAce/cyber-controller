@@ -215,6 +215,22 @@ def _names_of(device) -> list[str]:
     return [*([device.name] if _named(device) else []), device.serial_number, *device.tags]
 
 
+def _text_leaves(value) -> Iterable[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping):
+        for part in value.values():
+            yield from _text_leaves(part)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for part in value:
+            yield from _text_leaves(part)
+
+
+def _held_text_of(device) -> Iterable[str]:
+    for field in ("fw_banner", "telemetry", "last_alert", "last_snapshot", "link"):
+        yield from _text_leaves(getattr(device, field))
+
+
 def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable],
              held_apart: Callable[[], Iterable], devices: Callable[[], Iterable], credentials,
              settings_file: Path, environ: Mapping[str, str], ui: str) -> Gathered:
@@ -224,7 +240,8 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     holds apart and does not list, the devices' names, serial numbers, tags and ports, the web
     user, a web password the app made, every value of the settings under a field whose name or
     whose parent's name says it holds a secret, what a RuView address holds of the person's,
-    the secrets of the environment, and this computer's home, user and name. A value is handed
+    text held in the devices' replies and displays, the secrets of the environment, and this
+    computer's home, user and name. A value is handed
     over without the spaces around it, also when it is too short for the redactor to look for,
     so that the redactor counts it. A value that is not text, as a capture file written by hand
     can hold, is not handed over and is in ``passed_over``, and so is a part of the RuView
@@ -284,7 +301,8 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     named_user = credentials.source == "saved" or environ.get("CC_WEB_USER")
     own = _with_this_computer(redaction.Known(
         secrets=handed(tokens, "secret"),
-        device_names=handed((name for device in found or () for name in _names_of(device)),
+        device_names=handed((name for device in found or ()
+                             for name in (*_names_of(device), *_held_text_of(device))),
                             "device-name"),
         user_names=handed([*([credentials.username] if named_user else []),
                            *(value for kind, value in of_settings if kind == "user")], "user"),
