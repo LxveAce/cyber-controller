@@ -121,10 +121,12 @@ def _run_desktop_window(webview, port: int, token: str) -> int:
     # pywebview picked and how large the screen is, before any window exists.
     gui = webview.initialize(backend)
     if gui.renderer == "mshtml":
-        # Without the WebView2 runtime pywebview does not fail: it opens the Internet Explorer
-        # engine, which cannot run the workspace.
-        log.warning("The WebView2 runtime is not installed, so the system webview cannot show "
-                    "the workspace.")
+        if os.environ.get("PYWEBVIEW_GUI", "").strip().lower() == "mshtml":
+            log.warning("PYWEBVIEW_GUI=mshtml selected the Internet Explorer engine, which cannot "
+                        "show the workspace.")
+        else:
+            log.warning("The WebView2 runtime is not installed, so the system webview cannot show "
+                        "the workspace.")
         return NO_ENGINE
 
     from src.ui.qt.screen import adaptive_launch_size, adaptive_minimum_size

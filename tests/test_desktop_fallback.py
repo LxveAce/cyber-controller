@@ -85,6 +85,20 @@ def test_with_no_webview2_and_no_qt_the_user_is_told_why_before_the_browser_open
     assert calls == ["server closed", ("told", app.NO_WEBVIEW2), "browser mode"]
 
 
+def test_explicit_mshtml_choice_is_named_without_claiming_webview2_is_missing(
+        shells, monkeypatch, caplog):
+    calls, install = shells
+    monkeypatch.setenv("PYWEBVIEW_GUI", "mshtml")
+    webview = install(fake_webview(renderer="mshtml"))
+    _qt_is(False, monkeypatch)
+
+    assert _launch() == 0
+    assert webview.windows == [] and webview.starts == []
+    assert calls == ["server closed", ("told", app.FORCED_MSHTML), "browser mode"]
+    assert "PYWEBVIEW_GUI=mshtml" in caplog.text
+    assert "WebView2 runtime is not installed" not in caplog.text
+
+
 def test_the_words_about_a_missing_webview2_say_what_why_and_where():
     """What could not be done, what is missing, what happens instead, and where the missing
     part is to be had. Nothing is offered that the app would have to download."""

@@ -336,6 +336,10 @@ NO_WEBVIEW2 = (
     "Microsoft's WebView2 runtime. The workspace opens in your browser instead.\n\n"
     "To get the window, install the WebView2 runtime from "
     "https://developer.microsoft.com/microsoft-edge/webview2/ and start Cyber Controller again.")
+FORCED_MSHTML = (
+    "Cyber Controller could not open its own window because PYWEBVIEW_GUI=mshtml selected the "
+    "Internet Explorer engine. That engine cannot show the workspace, so it opens in your browser "
+    "instead. Remove PYWEBVIEW_GUI=mshtml to let the app choose a supported window engine.")
 
 
 def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None) -> int:
@@ -407,7 +411,8 @@ def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None) -> i
     log.warning("No native desktop window shell available; falling back to the browser UI.")
     if no_engine:
         # The app was started as a window and comes up as a tab. Say why, once, before it does.
-        _tell_user(NO_WEBVIEW2)
+        forced_mshtml = os.environ.get("PYWEBVIEW_GUI", "").strip().lower() == "mshtml"
+        _tell_user(FORCED_MSHTML if forced_mshtml else NO_WEBVIEW2)
     return _launch_web(dm, fe, bus, pool, health, macro, audit=audit)
 
 
