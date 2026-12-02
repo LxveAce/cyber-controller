@@ -173,7 +173,7 @@ def test_the_two_records_say_nothing_of_where_the_partitions_end():
 
     assert flash_core.partitions_end(huge) is None
     assert flash_core.read_merged_image(huge, "esp32s3").invalid_table is True
-    assert read(huge).kind == UNKNOWN
+    assert read(huge).kind == WHOLE
     assert flash_core.partitions_end(alone) is None
 
 
@@ -186,12 +186,12 @@ def test_the_two_records_say_nothing_of_where_the_partitions_end():
     VectorPartition("partition_table", 3, 0, 0x8000, 0x1001),
 ], ids=["empty bootloader", "bootloader crosses the table", "table before its place",
         "table inside its sector", "empty table", "table crosses its sector"])
-def test_an_invalid_primary_special_record_makes_no_whole_image(record):
+def test_an_invalid_primary_special_record_stays_a_whole_image(record):
     image = listing(record)
 
     assert flash_core.partitions_end(image) is None
     assert flash_core.read_merged_image(image, "esp32s3").invalid_table is True
-    assert read(image).kind == UNKNOWN
+    assert read(image).kind == WHOLE
 
 
 # -- an app ---------------------------------------------------------------------------------------
