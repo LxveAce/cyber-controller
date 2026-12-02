@@ -153,7 +153,7 @@ def test_a_trail_with_no_file_writes_its_count_after_a_clear(monkeypatch):
         trail.record("event", {"n": number})
     counted = trail.not_written()
 
-    assert trail.clear() == 5
+    assert trail.clear().removed == 5
 
     assert actions(trail) == [audit_trail.UNWRITTEN, audit_trail.CLEARED]
     assert trail.entries[0].details == counted and trail.not_written() is None
@@ -630,7 +630,7 @@ def test_a_folder_where_the_count_should_be_leaves_the_count_in_memory_and_the_l
     assert trail.not_written() is None and trail.count_not_on_disk() is None
     assert caplog.text.count("Failed to append") == 0 and folder.is_dir()
     assert trail.verify_integrity() == (True, -1)
-    assert trail.clear() > 0 and actions(trail) == [audit_trail.CLEARED]
+    assert trail.clear().removed > 0 and actions(trail) == [audit_trail.CLEARED]
 
 
 def test_a_count_goes_back_to_its_file_once_the_file_can_be_written(path):
@@ -680,7 +680,7 @@ def lines_of(file) -> int:
     return sum(1 for line in file.read_bytes().split(b"\n") if line.strip())
 
 
-def delete(trail, name) -> dict:
+def delete(trail, name):
     """Delete *name*, saying which file was seen as the oldest, as the list gives it."""
     return trail.delete_oldest(name, trail.described_files()[0]["first"])
 
@@ -691,7 +691,7 @@ def test_the_oldest_file_is_deleted_by_hand_and_the_rest_still_checks(path):
     oldest = path.parent / "audit-trail.2.jsonl"
     held = lines_of(oldest)
 
-    assert delete(trail, "audit-trail.2.jsonl") == {"records": held}
+    assert delete(trail, "audit-trail.2.jsonl").removed == held
 
     assert actions(trail)[-3:] == [audit_trail.CONTINUED, audit_trail.UNWRITTEN,
                                    "activity_log_file_deleted"]
@@ -707,7 +707,7 @@ def test_a_blank_line_of_a_deleted_file_is_not_counted_as_a_record(path):
     held = lines_of(oldest)
     oldest.write_bytes(oldest.read_bytes().replace(b"\n", b"\n\n", 1))
 
-    assert delete(trail, "audit-trail.2.jsonl") == {"records": held}
+    assert delete(trail, "audit-trail.2.jsonl").removed == held
 
 
 def test_only_the_oldest_older_file_is_deleted(path):
@@ -1138,7 +1138,7 @@ def test_clearing_removes_every_file_and_leaves_one_record_that_says_so(path):
     there = trail.length
     assert len(trail.files()) == 3 and trail.not_written() is None
 
-    assert trail.clear() == there
+    assert trail.clear().removed == there
 
     assert [file.name for file in trail.files()] == ["audit-trail.jsonl"]
     (left,) = trail.entries
@@ -1153,7 +1153,7 @@ def test_clearing_a_full_log_removes_its_count_too(path):
     there = trail.length
     assert trail.not_written() is not None
 
-    assert trail.clear() == there
+    assert trail.clear().removed == there
 
     (left,) = trail.entries
     assert left.action == audit_trail.CLEARED and left.details == {"records_removed": there}
@@ -1307,7 +1307,8 @@ def test_an_oldest_file_with_no_record_is_deleted_when_none_was_seen_and_the_res
     assert trail.described_files()[0]["first"] is None
     lines = held.count(b"\n")
 
-    assert trail.delete_oldest("audit-trail.2.jsonl", None) == {"records": 0, "lines": lines}
+    outcome = trail.delete_oldest("audit-trail.2.jsonl", None)
+    assert (outcome.removed, outcome.lines) == (0, lines)
 
     assert trail.entries[-1].action == "activity_log_file_deleted"
     assert trail.entries[-1].details == {"name": "audit-trail.2.jsonl", "records": 0,
@@ -1320,7 +1321,8 @@ def test_an_oldest_file_with_damaged_lines_among_its_records_counts_only_its_rec
     oldest = path.parent / "audit-trail.2.jsonl"
     oldest.write_bytes(oldest.read_bytes().split(b"\n")[0] + b"\n{damaged\n\n{damaged\n")
 
-    assert delete(trail, "audit-trail.2.jsonl") == {"records": 1, "lines": 3}
+    outcome = delete(trail, "audit-trail.2.jsonl")
+    assert (outcome.removed, outcome.lines) == (1, 3)
 
     assert trail.entries[-1].details == {"name": "audit-trail.2.jsonl", "records": 1,
                                          "lines": 3}
@@ -1427,7 +1429,7 @@ def test_a_file_gone_before_the_clear_reached_it_does_not_stop_the_clear(path, m
     monkeypatch.setattr(AuditTrail, "files", lambda self: [
         path.with_name("audit-trail.2.jsonl"), *real(self)])
 
-    assert trail.clear() == there
+    assert trail.clear().removed == there
 
     monkeypatch.setattr(AuditTrail, "files", real)
     (left,) = trail.entries
@@ -1474,7 +1476,7 @@ def test_a_blank_line_is_not_counted_among_the_records_a_clear_removed(path):
     there = trail.length
     path.write_bytes(path.read_bytes().replace(b"\n", b"\n\n", 1))
 
-    assert trail.clear() == there
+    assert trail.clear().removed == there
 
 
 # -- a file of the log that another program holds -------------------------------------------------
