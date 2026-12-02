@@ -112,6 +112,12 @@ def row_not_sure() -> str:
             f"question {CHECK}. Stop the scan and scan again before running the action.")
 
 
+def reader_not_sure() -> str:
+    return (f"The scan reader for {PORT} changed while the app checked {CHECK}. The app "
+            "cannot tell which network that number stands for. It sent only the question. "
+            "Stop the scan and scan again before running the action.")
+
+
 @pytest.mark.parametrize("place", PLACES)
 @pytest.mark.parametrize("form,ending", [("inside", ""), ("whole", "\n"),
                                          ("whole", "\r"), ("whole", "\r\n")],
@@ -230,7 +236,7 @@ def test_a_parser_replacement_during_the_answer_vetoes_an_old_match(bench, monke
     ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
                     settings=NO_CONFIRM)
 
-    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
+    assert (ran.outcome, ran.reason) == ("not_sure", reader_not_sure())
     assert board.wire == [CHECK]
 
 
