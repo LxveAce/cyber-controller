@@ -1462,7 +1462,7 @@ def a_realtek_flash(monkeypatch, tmp_path, during):
 
     def flashed(*_args, **_how):
         during()
-        return 0
+        return rtl8720_backend.RunResult(0, True, 300)
 
     monkeypatch.setattr(rtl8720_backend, "find_ambd_tool", lambda: "C:/tools/amebad_image_tool.exe")
     monkeypatch.setattr(rtl8720_backend, "flash_ambd", flashed)
