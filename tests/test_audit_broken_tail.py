@@ -122,3 +122,53 @@ def test_a_full_set_of_older_files_keeps_the_broken_tail(path):
     assert trail.not_written()["records"] == 1
     assert trail.full
 
+
+def test_the_new_segment_checks_on_its_own_without_hiding_the_bad_line(path):
+    from flask import Flask
+
+    from src.ui.web import activity_api
+
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+    path.write_bytes(path.read_bytes() + b'{"action":"broken"}\n')
+    trail.record("next")
+    app = Flask(__name__)
+    activity_api.register(app, requires_auth=lambda route: route,
+                          requires_csrf=lambda route: route, trail=trail,
+                          local_only=True, behind_proxy=False)
+
+    check = app.test_client().post("/api/activity-log/check").get_json()
+    picture = app.test_client().get("/api/activity-log").get_json()
+    current_only = path.parent / "current" / path.name
+    current_only.parent.mkdir()
+    current_only.write_bytes(path.read_bytes())
+
+    assert check == {"whole": False, "first_bad": 1, "records": 4, "unread": 0,
+                     "unchecked": 0}
+    assert [item["name"] for item in picture["files"]] == [
+        "audit-trail.1.jsonl", "audit-trail.jsonl"]
+    assert [item["action"] for item in picture["records"][:2]] == [
+        "next", "log_chain_restarted"]
+    assert AuditTrail(current_only).verify_integrity() == (True, -1)
+
+
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n", b"\r"])
+def test_a_network_name_through_the_reader_cannot_link_the_audit_tail(path, monkeypatch,
+                                                                        ending):
+    from tests.test_lxveos_a_name_through_the_reader import _scan, through_the_reader
+
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+    path.write_bytes(path.read_bytes() + b'{"action":"broken"}\n')
+    forged = json.dumps({"action": "log_continued", "prev_hash": "0" * 64,
+                         "entry_hash": "f" * 64})
+    printed = _scan("HomeNet", "\n" + forged + "\n", "Other").replace(b"\n", ending)
+
+    _, _, _, seen = through_the_reader(monkeypatch, printed)
+    trail.record("next")
+
+    assert forged in seen
+    assert path.with_name("audit-trail.1.jsonl").read_bytes().endswith(b'{"action":"broken"}\n')
+    assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "next"]
+    assert trail.verify_integrity() == (False, 1)
+
