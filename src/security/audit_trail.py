@@ -415,6 +415,15 @@ class LogBusy(Exception):
     """Another program holds the shared lock, so no destructive action began."""
 
 
+@dataclass(frozen=True)
+class ChangeOutcome:
+    """How many records went, and whether the action's own record reached the log."""
+
+    removed: int
+    recorded: str
+    lines: int | None = None
+
+
 def _lines_from_the_end(path: Path) -> Iterator[bytes]:
     """The lines of the file that are not empty, last first, read in pieces from its end. A long
     file is not read whole for its last line or its last page."""
@@ -469,6 +478,7 @@ class AuditTrail:
         self._unsaid: tuple[str, int, int] | None = None
         self._refusal: Refusal | None = None
         self._unconfirmed: str | None = None
+        self._last_recorded = "not_written"
         # By the name of each file: its id, size and time when it was read, and how many records
         # this version cannot read, and could not check, it held then.
         self._tallied: dict[str, tuple[tuple[int, int, int], int, int]] = {}
@@ -895,6 +905,7 @@ class AuditTrail:
                         return self._count(action, details, self.not_written())
             except Exception:
                 log.exception("Failed to append audit entry to %s", self._persist_path)
+                self._last_recorded = "not_written"
                 return AuditEntry(self._now(), action, details, _GENESIS_HASH)
 
     def _put(self, action: str, details: dict[str, Any]) -> AuditEntry:
@@ -920,6 +931,7 @@ class AuditTrail:
         """Count a record that is not written, and give it back outside the chain."""
         at = self._now()
         self._keep_count(_one_more(counted, at))
+        self._last_recorded = "not_written"
         return AuditEntry(at, action, details, _GENESIS_HASH)
 
     def _append(self, action: str, details: dict[str, Any]) -> AuditEntry:
@@ -933,6 +945,7 @@ class AuditTrail:
                 last = self._continue(last)
             entry = AuditEntry(self._now(), action, details, last)
             self._write(self._persist_path, entry)
+        self._last_recorded = "unconfirmed" if self._unconfirmed is not None else "written"
         return entry
 
     def record_repeat(self, action: str, details: dict[str, Any] | None = None, *,
@@ -1121,7 +1134,7 @@ class AuditTrail:
                 expected_prev = entry.entry_hash
             return True, -1
 
-    def delete_oldest(self, name: str, first: str | None) -> dict[str, int]:
+    def delete_oldest(self, name: str, first: str | None) -> ChangeOutcome:
         """Delete the older file called *name* whose first record has the hash *first*, and give
         what it held as the record of the delete says it: the lines that are ``records``, and
         when some lines are no record, or none is, its ``lines`` too. *first* is None for a file
@@ -1164,10 +1177,10 @@ class AuditTrail:
             held = ({"records": records} if seen is not None and records == lines
                     else {"records": records, "lines": lines})
             self.record("activity_log_file_deleted", {"name": name, **held})
-            return held
+            return ChangeOutcome(records, self._last_recorded, held.get("lines"))
 
-    def clear(self) -> int:
-        """Delete every record and start again. Returns how many there were. One record is left,
+    def clear(self) -> ChangeOutcome:
+        """Delete every record and report its removal and recording. One record is left,
         which says that the log was cleared and how many records went. The count of what a full
         log did not write goes with the files, and stays when the system stops the clear before
         any file went. A trail in memory keeps it, and writes it before that record.
@@ -1222,7 +1235,7 @@ class AuditTrail:
             self._repeats.clear()
             self.record(CLEARED, {"records_removed": gone})
             log.info("Audit trail cleared (%d records)", gone)
-            return gone
+            return ChangeOutcome(gone, self._last_recorded)
 
 
 def default_path() -> Path:
