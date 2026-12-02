@@ -652,22 +652,29 @@ def get_policy() -> str:
     return load_config().get("policy", DEFAULT_POLICY)
 
 
-def set_policy(policy: str) -> None:
+def check_policy(policy: str, cfg: dict) -> None:
+    """Raise ValueError when *policy* is not one the gate in *cfg* can take."""
     if policy not in POLICIES:
         raise ValueError(f"policy must be one of {POLICIES}")
+    # Refuse an exclusive policy whose required factor is not configured — otherwise
+    # _evaluate_policy can never grant, and because every gate mutation runs enforce() first, the
+    # owner is locked out of the app AND of correcting the policy in-app (recovery = deleting the
+    # gate config + vault = data loss). 'both'/'either' stay allowed: _evaluate_policy only requires
+    # factors that exist.
+    if policy == "key" and not cfg.get("key"):
+        raise ValueError(
+            "cannot set policy 'key': no physical key is configured — create one first"
+        )
+    if policy == "password" and not cfg.get("password"):
+        raise ValueError("cannot set policy 'password': no admin password is set — set one first")
+
+
+def set_policy(policy: str) -> None:
     # Route through _locked_config_update (both locks) so this whole-config rewrite can't clobber a
     # concurrent lockout-counter increment with a stale snapshot (SEC lost-update) — see the note at
     # _locked_config_update. The factor-existence checks run inside the lock against the FRESH config.
     def _set(cfg):
-        # Refuse an exclusive policy whose required factor is not configured — otherwise
-        # _evaluate_policy can never grant, and because every gate mutation runs enforce() first, the
-        # owner is locked out of the app AND of correcting the policy in-app (recovery = deleting the
-        # gate config + vault = data loss). 'both'/'either' stay allowed: _evaluate_policy only requires
-        # factors that exist.
-        if policy == "key" and not cfg.get("key"):
-            raise ValueError("cannot set policy 'key': no physical key is configured — create one first")
-        if policy == "password" and not cfg.get("password"):
-            raise ValueError("cannot set policy 'password': no admin password is set — set one first")
+        check_policy(policy, cfg)
         cfg["policy"] = policy
     _locked_config_update(_set)
 
@@ -691,12 +698,19 @@ def password_bytes(password) -> bytes:
         raise ValueError("password holds a character that cannot be stored") from bad
 
 
-def set_admin_password(password: str) -> None:
+def set_admin_password(password: str, policy: Optional[str] = None) -> None:
+    """Set the admin password, and with *policy* the policy too, in the same write."""
     # Compute the (slow) scrypt verifier BEFORE taking the lock, then apply it under
     # _locked_config_update so this whole-config rewrite can't roll back a concurrent lockout-counter
     # increment with a stale snapshot (SEC lost-update).
     ver = _make_verifier(password_bytes(password))
-    _locked_config_update(lambda cfg: cfg.__setitem__("password", ver))
+
+    def _set(cfg):
+        cfg["password"] = ver
+        if policy is not None:
+            check_policy(policy, cfg)
+            cfg["policy"] = policy
+    _locked_config_update(_set)
 
 
 def has_admin_password() -> bool:
