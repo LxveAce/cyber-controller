@@ -11,7 +11,7 @@ from src.core.flash_engine import FlashEngine
 def _capture_backup_argv(monkeypatch, *, baud):
     seen = {}
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, *, result=False):
         seen["argv"] = argv
         return 0
 
@@ -33,7 +33,7 @@ def test_backup_uses_the_passed_baud(monkeypatch):
 def test_backup_defaults_to_921600(monkeypatch):
     seen = {}
     monkeypatch.setattr(flash_core, "_run_stream",
-                        lambda argv, on_line: seen.setdefault("argv", argv) or 0)
+                        lambda argv, on_line, *, result=False: seen.setdefault("argv", argv) or 0)
     engine = FlashEngine()
     monkeypatch.setattr(engine, "_write_backup_meta", lambda *a, **k: None)
     engine.backup("COM7", "out.bin", chip="esp32", size="4MB")

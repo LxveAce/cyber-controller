@@ -46,7 +46,7 @@ def test_dfu_builds_argv_without_id_and_succeeds(monkeypatch, tmp_path):
     app = _file(tmp_path, "app.dfu", dfuse_file())
     _wire_download(monkeypatch, flash_core, app)
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, *, result=False):
         rec["argv"] = list(argv)
         return 0
 
@@ -67,7 +67,7 @@ def test_dfu_builds_argv_with_id_and_alt(monkeypatch, tmp_path):
     app = _file(tmp_path, "app.dfu", dfuse_file())
     _wire_download(monkeypatch, flash_core, app)
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, *, result=False):
         rec["argv"] = list(argv)
         return 0
 
@@ -86,7 +86,7 @@ def test_dfu_returns_false_on_nonzero_rc(monkeypatch, tmp_path):
 
     monkeypatch.setattr(flash_engine.shutil, "which", lambda name: "/usr/bin/dfu-util")
     _wire_download(monkeypatch, flash_core, _file(tmp_path, "app.dfu", dfuse_file()))
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 1)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, *, result=False: 1)
 
     prof = FirmwareProfile(backend="dfu", core_id="pico", local_path="")
     assert FlashEngine()._flash_dfu("AUTO", prof, None).ok is False
@@ -99,7 +99,7 @@ def test_dfu_returns_false_when_dfu_util_missing(monkeypatch):
     called = {"run": False}
     monkeypatch.setattr(flash_engine.shutil, "which", lambda name: None)
 
-    def boom_run(argv, on_line):
+    def boom_run(argv, on_line, *, result=False):
         called["run"] = True
         return 0
 
@@ -239,7 +239,7 @@ def test_nrf_dfu_adafruit_argv_and_succeeds(monkeypatch, tmp_path):
     app = str(nrf_package(tmp_path / "app.zip"))
     _wire_download(monkeypatch, flash_core, app)
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, *, result=False):
         rec["argv"] = list(argv)
         return 0
 
@@ -261,7 +261,7 @@ def test_nrf_dfu_flow_control_and_baud_from_raw(monkeypatch, tmp_path):
     app = str(nrf_package(tmp_path / "app.zip"))
     _wire_download(monkeypatch, flash_core, app)
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, *, result=False):
         rec["argv"] = list(argv)
         return 0
 
@@ -284,7 +284,7 @@ def test_nrf_dfu_legacy_nrfutil_uses_usb_serial(monkeypatch, tmp_path):
     app = str(nrf_package(tmp_path / "app.zip"))
     _wire_download(monkeypatch, flash_core, app)
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, *, result=False):
         rec["argv"] = list(argv)
         return 0
 
@@ -304,7 +304,7 @@ def test_nrf_dfu_returns_false_when_tool_missing(monkeypatch):
     called = {"run": False}
     monkeypatch.setattr(flash_engine.shutil, "which", lambda name: None)
     monkeypatch.setattr(flash_core, "_run_stream",
-                        lambda argv, on_line: called.__setitem__("run", True) or 0)
+                        lambda argv, on_line, *, result=False: called.__setitem__("run", True) or 0)
 
     prof = FirmwareProfile(backend="nrf_dfu", core_id="pico", local_path="")
     outcome = FlashEngine()._flash_nrf_dfu("COM7", prof, None)
@@ -318,7 +318,7 @@ def test_nrf_dfu_returns_false_on_nonzero_rc(monkeypatch, tmp_path):
 
     monkeypatch.setattr(flash_engine.shutil, "which", lambda name: "/usr/bin/" + name)
     _wire_download(monkeypatch, flash_core, str(nrf_package(tmp_path / "app.zip")))
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 1)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, *, result=False: 1)
 
     prof = FirmwareProfile(backend="nrf_dfu", core_id="pico", local_path="")
     assert FlashEngine()._flash_nrf_dfu("COM7", prof, None).ok is False
@@ -353,7 +353,7 @@ def test_nrf_dfu_raw_hex_generates_pkg_first_classic(monkeypatch, tmp_path):
     hex_path = _file(tmp_path, "sniffer.hex", INTEL_HEX)
     _wire_download(monkeypatch, flash_core, hex_path)
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, *, result=False):
         calls.append(list(argv))
         return 0
 
@@ -390,7 +390,7 @@ def test_nrf_dfu_raw_hex_adafruit_uses_genpkg(monkeypatch, tmp_path):
     hex_path = _file(tmp_path, "sniffer.hex", INTEL_HEX)
     _wire_download(monkeypatch, flash_core, hex_path)
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, *, result=False):
         calls.append(list(argv))
         return 0
 
@@ -418,7 +418,7 @@ def test_nrf_dfu_raw_hex_pkg_generate_failure_aborts(monkeypatch, tmp_path):
                         lambda name: "/usr/bin/nrfutil" if name == "nrfutil" else None)
     _wire_download(monkeypatch, flash_core, _file(tmp_path, "sniffer.hex", INTEL_HEX))
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, *, result=False):
         calls.append(list(argv))
         return 1  # generate step fails
 
@@ -453,7 +453,7 @@ def test_cc2538_bsl_builds_argv_and_succeeds(monkeypatch, tmp_path):
     app = _file(tmp_path, "sniffle.hex", INTEL_HEX)
     _wire_download(monkeypatch, flash_core, app)
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, *, result=False):
         rec["argv"] = list(argv)
         return 0
 
@@ -489,7 +489,7 @@ def test_hackrf_spiflash_builds_argv_and_succeeds(monkeypatch, tmp_path):
     app = _file(tmp_path, "firmware_hackrf.bin", b"\x5a" * 1024)
     _wire_download(monkeypatch, flash_core, app)
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, *, result=False):
         rec["argv"] = list(argv)
         return 0
 
