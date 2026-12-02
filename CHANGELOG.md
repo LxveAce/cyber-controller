@@ -6,6 +6,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 ## [Unreleased]
 
 ### Added
+- Local OS workspace routes can prepare Tails, Kali Live, Arch, and Parrot images, show their source and check state, and write one after an erase question names the selected disk and its volumes. Work status reports the write and read-back. The Software OS page does not offer these controls yet.
 - A firmware file of your own can be handed to the app, through `/api/firmware-files`. The app says what the file is: a whole image or an app, and for which chip. The files are kept in `firmware-files` in the app's own folder, for your account only, and can be listed and deleted. A file can have 64 MB at most.
 - A file of your own can be flashed, through `/api/flash-file`. The board is read first, and a file built for another chip is not written. A whole image goes to the start of the flash. An app goes into the partition the board's own table gives for one, and a board that was last updated over the air starts it afterwards. A file that is not known for what it is can be written as it is, at a place you name, after the app has asked. The pages of the workspace do not offer any of this yet.
 - A whole image of your own that is written at a place you name, from 0x0, is held against the board's flash as it is without a place, and the size in its bootloader's header counts, because such a write leaves the header as it is. At any other place a file is written as bytes.
@@ -99,6 +100,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `GET /api/recon/requirements` gives the Nmap path and version Recon found and says that its built-in scanner needs no outside tool. The active Orbic install says it needs no adb, while the retained legacy install still does.
 
 ### Changed
+- The interactive `--flash-os` erase question names the drive model, capacity, volume labels, and whether the disk reports as fixed. The existing OS drive list also marks fixed disks.
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
 - The unlock prompt of a gate with only a password, or only a key, asks for that one thing. It used to say "Enter the admin password AND insert the physical key" either way.
 - After a duress wipe the app stays shut and says why. Before, the wipe removed the access gate along with the keys, and the next start let in whoever had been guessing.
