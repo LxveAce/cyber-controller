@@ -6,6 +6,7 @@ from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.device_manager import NotIdentified, Origin, SendRefused
 from src.ui.web.broadcast_api import _sent, reached, recorded
 from tests.ports import identified
+from tests.support.sim_gate import PROMPT
 from tests.test_broadcast import _Bus
 from tests.test_target_action_run import Bench, Board
 
@@ -97,3 +98,15 @@ def test_choice_and_banner_have_equal_write_admission(bench, forced, proven):
         Origin.IDENTIFY_ON_CONNECT: "SendRefused",
     }
     assert len(board.wire) == (4 if proven else 3)
+
+
+def test_chosen_board_at_a_gate_gets_no_stop_and_a_warning(bench):
+    board = bench.plug("TEST_PORT", "marauder", board=ChoiceBoard("TEST_PORT"), known=False)
+    bench.dm.set_firmware("TEST_PORT", "marauder", forced=True)
+    board.prints(PROMPT)
+    plan = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.STOP_ALL)
+
+    assert plan.concrete == [] and board.wire == []
+    assert "waiting at its Dead Man's Switch prompt" in plan.skipped[0][2]
+    assert "unverified" in plan.skipped[0][2]
+    assert "may still be transmitting" in plan.skipped[0][2]
