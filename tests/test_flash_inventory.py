@@ -85,7 +85,9 @@ def test_a_hanging_version_program_and_its_child_are_ended(monkeypatch, tmp_path
                       "subprocess.Popen([sys.executable, '-c', "
                       "'import time; time.sleep(600)'], stdout=subprocess.DEVNULL)\n"
                       "print('started', flush=True)\n"
-                      "time.sleep(600)\n")
+                      "while True:\n"
+                      " print('tick', flush=True)\n"
+                      " time.sleep(0.1)\n")
             super().__init__([sys.executable, "-c", script], env)
             trees.append(self)
 
