@@ -31,11 +31,13 @@ class _Elements(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.nodes = {}
+        self.all = []
         self.stack = []
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
         node = {"tag": tag, "attrs": attributes, "text": ""}
+        self.all.append(node)
         if attributes.get("id"):
             self.nodes[attributes["id"]] = node
         if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -316,6 +318,7 @@ class Evidence:
         self.pool.add(target)
         listed = self.client.get("/api/targets")
         assert listed.status_code == 200
+        assert len(listed.get_json()) == 1
         assert listed.get_json()[0]["ssid"] == "guide-network"
 
     def check_rule_controls(self):
@@ -405,7 +408,7 @@ class Evidence:
         assert board.erased_by == "ATTEMPTS"
 
     def check_no_dms_setup(self):
-        for node in self.page.nodes.values():
+        for node in self.page.all:
             if node["tag"] in {"button", "input", "select"}:
                 assert not re.search(r"boot password|arm a pin|duress|DMS wipe", node["text"], re.I)
         paths = {rule.rule for rule in self.app.url_map.iter_rules()}
