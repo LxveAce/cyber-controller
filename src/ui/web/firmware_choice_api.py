@@ -5,7 +5,7 @@ from typing import Callable
 
 from flask import jsonify
 
-from src.core.device_manager import DeviceManager
+from src.core.device_manager import DeviceManager, PortState
 from src.protocols import resolve_protocol_name
 
 
@@ -24,9 +24,16 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
         name = resolve_protocol_name(requested) if requested.strip() else ""
         if name is None:
             return jsonify({"error": "firmware must name a registered firmware, not generic or raw"}), 400
-        if dm.port_state(port) is None:
+        state = dm.port_state(port)
+        if state is None:
             return jsonify({"error": f"No active connection on {port}"}), 400
+        if state is PortState.GATED:
+            return jsonify({"error": f"Unlock the board on {port} or disconnect it before "
+                                     "changing its firmware choice."}), 409
         if not dm.set_firmware(port, name, forced=bool(name), require_live=True):
+            if dm.port_state(port) is PortState.GATED:
+                return jsonify({"error": f"Unlock the board on {port} or disconnect it before "
+                                         "changing its firmware choice."}), 409
             return jsonify({"error": f"No active connection on {port}"}), 400
         state = dm.port_state(port)
         if name:
