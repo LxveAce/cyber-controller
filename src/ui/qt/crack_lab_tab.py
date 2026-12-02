@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import shutil
 import tempfile
 import threading
 from pathlib import Path
@@ -41,6 +42,7 @@ from src.core.capture_export import (
     export_captures_csv,
     export_captures_json,
 )
+from src.core.flash_engine import CRACK_SCRATCH_FOLDER
 from src.ui.qt.plain_text import inform
 
 log = logging.getLogger(__name__)
@@ -86,6 +88,7 @@ class _CrackWorker(QThread):
     def run(self) -> None:  # noqa: D401 - QThread entry point
         emit = self.line.emit
         tmp_hash = None
+        scratch_folder = None
         try:
             tools = cp.detect_tools()
             if self._backend == "native":
@@ -101,7 +104,8 @@ class _CrackWorker(QThread):
                 if os.path.splitext(self._capture)[1].lower() == ".hc22000":
                     hash_file = self._capture
                 else:
-                    fd, hash_file = tempfile.mkstemp(suffix=".hc22000", prefix="cc_wifi_")
+                    scratch_folder = tempfile.mkdtemp(prefix=CRACK_SCRATCH_FOLDER)
+                    fd, hash_file = tempfile.mkstemp(suffix=".hc22000", dir=scratch_folder)
                     os.close(fd)
                     tmp_hash = hash_file  # ours to clean up (never the user's own .hc22000)
                     # Pass on_proc so Stop can kill hcxpcapngtool mid-convert (a large capture is slow).
@@ -116,16 +120,20 @@ class _CrackWorker(QThread):
                 if result is None:
                     result = cp.run_hashcat(hash_file, self._wordlist, emit, tools=tools,
                                             on_proc=self._register_proc)
+        except cp.ToolTreeUnseen as exc:
+            result = cp.CrackResult(detail=f"error: {exc}", tree_seen_gone=False)
         except Exception as exc:
             log.exception("wifi-audit crack worker failed")
             result = cp.CrackResult(detail=f"error: {exc}")
         finally:
-            if tmp_hash is not None:  # delete the temp .hc22000 we created (leak-free on any exit)
+            if tmp_hash is not None and not result.tree_seen_gone:
+                result = cp.with_retained_hash_file(result, tmp_hash)
+            if scratch_folder is not None and result.tree_seen_gone:
                 try:
-                    os.remove(tmp_hash)
+                    shutil.rmtree(scratch_folder)
                 except OSError:
                     pass
-        if self._stop and not result.cracked:
+        if self._stop and not result.cracked and result.tree_seen_gone:
             # Cancellation can cause a nonzero exit. Keep a result that completed before Stop
             # arrived.
             result = cp.CrackResult(detail="stopped")
@@ -146,7 +154,7 @@ class _WordlistInstallWorker(QThread):
         try:
             path = wm.download_wordlist(self._spec, on_line=self.line.emit)
             self.done.emit(path, "")
-        except Exception as exc:  # never let the worker die silently
+        except Exception as exc:
             log.exception("wordlist install failed")
             self.done.emit("", str(exc))
 
@@ -258,7 +266,7 @@ class _ToolEnableWorker(QThread):
             from src.core import tool_bundle
             ok, msg = tool_bundle.enable_bundled(self._pack, on_line=self.line.emit)
             self.done.emit(ok, msg)
-        except Exception as exc:  # never let the worker die silently
+        except Exception as exc:
             log.exception("enable bundled tool failed")
             self.done.emit(False, str(exc))
 

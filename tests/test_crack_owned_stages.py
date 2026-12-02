@@ -68,6 +68,7 @@ def test_hashcat_exit_zero_with_unseen_tree_starts_no_readback(tmp_path, monkeyp
     result = cp.run_hashcat(hashes, wordlist, lambda _line: None, tools=tools)
 
     assert not result.cracked and "could not see" in result.detail
+    assert result.tree_seen_gone is False
 
 
 def test_readback_runner_stop_cannot_become_a_key(tmp_path, monkeypatch):
