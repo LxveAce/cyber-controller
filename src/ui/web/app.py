@@ -241,6 +241,7 @@ def create_app(
     from src.ui.web import server_lifecycle
 
     work = server_lifecycle.WorkTracker()
+    app.extensions["cc_runtime_work"] = work
     # A crack, a macro and a tool install can be stopped, and closing stops them. Each of them
     # starts under this lock, and close begins under it. So work that started first is stopped
     # by the close, and a request that was admitted earlier cannot start any afterwards.
@@ -252,6 +253,8 @@ def create_app(
 
     @app.before_request
     def _enter_runtime_request():
+        if request.path.startswith("/api/desktop-close/"):
+            return None
         lease = callbacks.activity()
         try:
             lease.__enter__()
@@ -593,6 +596,14 @@ def create_app(
 
     request_log.register(app, behind_proxy=bool(trusted_proxy_ips))
 
+    def _dispatch_board(run, label):
+        with _start_lock:
+            if _closing.is_set():
+                abort(503)
+            return work.dispatch(
+                lambda go: threading.Thread(target=go, daemon=True).start(), run, label,
+                must_finish=True)
+
     board_api.register(
         app, engine=flash_engine, emit=lambda event, payload: socketio.emit(event, payload),
         requires_auth=requires_auth, requires_csrf=requires_csrf, body=lambda: _json_body(),
@@ -600,9 +611,7 @@ def create_app(
         limited=lambda: not cmd_limiter.allow(_client_ip()),
         known_port=lambda port: _known_port(port),
         release_port=lambda port: device_manager.close_connection(port),
-        dispatch=lambda run, label: work.dispatch(
-            lambda go: threading.Thread(target=go, daemon=True).start(), run, label,
-            must_finish=True),
+        dispatch=_dispatch_board,
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
     flash_list_api.register(app, requires_auth=requires_auth, profiles=profiles)
@@ -1033,6 +1042,7 @@ def create_app(
             simple_depth=stored["interface"]["mode"] == "simple",
             first_run_due=safety.needs_first_run_disclaimer(stored),
             first_run_text=safety.legal_disclaimer_text(),
+            ui="desktop" if desktop_token is not None else "web",
         )
 
     @app.route("/api/system-health")
@@ -2719,8 +2729,6 @@ def create_app(
             last_message = msg
             socketio.emit("flash_progress", {**heard, "percent": pct, "message": msg})
 
-        import threading
-
         def flash_thread() -> None:
             if left_alone:
                 progress_cb(0, flash_backends.left_alone(row.backend, left_alone))
@@ -2765,8 +2773,7 @@ def create_app(
                 },
             )
 
-        work.dispatch(lambda run: threading.Thread(target=run, daemon=True).start(), flash_thread,
-                      f"flash on {port}" if port else f"flash with {row.label}", must_finish=True)
+        _dispatch_board(flash_thread, f"flash on {port}" if port else f"flash with {row.label}")
         return jsonify({"status": "flashing", **which})
 
     @app.route("/api/variants")
@@ -4387,6 +4394,51 @@ def create_app(
             for ident, (conn, feed) in tuple(_gps_connections.items()):
                 conn.remove_line_callback(feed)
                 del _gps_connections[ident]
+
+    def _close_work():
+        return (server_lifecycle.tracked_board_work(work, flash_engine)
+                + server_lifecycle.os_close_work(os_work))
+
+    def _wait_for_safe_close():
+        deadline = time.monotonic() + server_lifecycle.FLASH_WAIT_SECONDS
+        os_work.wait_for_close(server_lifecycle.FLASH_WAIT_SECONDS)
+        work.close(server_lifecycle.STOP_WAIT_SECONDS, max(0, deadline - time.monotonic()))
+        flash_engine.wait_for_close(max(0, deadline - time.monotonic()))
+
+    close_hold = server_lifecycle.DesktopCloseHold(
+        _close_work, _begin_close, os_work.stop_checking_for_close,
+        wait=_wait_for_safe_close)
+    app.extensions["cc_close_hold"] = close_hold
+
+    def _desktop_close_only():
+        if desktop_token is None:
+            abort(404)
+
+    def _close_answer(answer):
+        return jsonify({"may_close": answer.may_close,
+                        "work": [vars(item) for item in answer.work],
+                        "error": answer.error, "requested": answer.requested})
+
+    @app.route("/api/desktop-close/status", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def desktop_close_status():
+        _desktop_close_only()
+        return _close_answer(close_hold.status())
+
+    @app.route("/api/desktop-close/when-safe", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def desktop_close_when_safe():
+        _desktop_close_only()
+        return _close_answer(close_hold.close_when_safe())
+
+    @app.route("/api/desktop-close/dismiss", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def desktop_close_dismiss():
+        _desktop_close_only()
+        return _close_answer(close_hold.dismiss())
 
     app.extensions["cc_begin_close"] = _begin_close
     app.extensions["cc_finish_close"] = _finish_close
