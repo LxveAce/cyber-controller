@@ -280,6 +280,7 @@ class GateWatch:
         self._answer: Optional[str] = None
         self._said = ""  # the gate's last line: it decides the form of the unlock
         self._rx_tail = ""
+        self._remember_relay_gate = True
 
     def feed(self, line: str) -> str:
         """Take one line from the device, as it came, and give the line the port's other
@@ -433,15 +434,14 @@ class GateWatch:
                     self._rx_tail = ""
             self.relay = self._line_relay
 
-    def clear_gate(self) -> None:
-        """A person's Disconnect clears the guard even if another owner keeps the link open."""
+    def forget_relay_gate_on_close(self) -> None:
+        """Do not give back this link's guard after a person released a shared connection."""
         with self._changed:
-            self._lift("", untyped=False)
-            self._changed.notify_all()
+            self._remember_relay_gate = False
 
     def remember_relay_gate(self) -> RelayGateMemory | None:
         with self._changed:
-            if not self.relay or not self.gated:
+            if not self._remember_relay_gate or not self.relay or not self.gated:
                 return None
             return RelayGateMemory(self.erase_asked, self.prompt, self.notice,
                                    self.attempts_left)

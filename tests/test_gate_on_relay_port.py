@@ -344,7 +344,7 @@ def test_a_new_connection_has_a_new_guard(monkeypatch, relay):
     assert dm.gate("COM9") is None
 
 
-def test_the_persons_disconnect_clears_a_guard_with_another_owner(relay):
+def test_a_persons_disconnect_keeps_the_live_guard_for_another_owner(relay):
     port, dm, _hub, _bus, _pool = relay
     dm.open_connection("COM9", owner="wardrive_multi")
     dm.open_connection("COM9", owner="web")
@@ -352,6 +352,36 @@ def test_the_persons_disconnect_clears_a_guard_with_another_owner(relay):
     assert dm.gate("COM9") is not None
 
     dm.close_connection("COM9", owner="web", clear_gate=True)
+    with pytest.raises(PortGated):
+        dm.send_text("COM9", "status", origin=Origin.STEP)
+    assert dm.gate("COM9") is not None
+    assert not any(event[0] == "write" for event in port.events)
+
+
+def test_a_persons_disconnect_with_another_owner_forgets_the_returned_guard(monkeypatch, relay):
+    port, dm, _hub, _bus, _pool = relay
+    dm.open_connection("COM9", owner="wardrive_multi")
+    dm.open_connection("COM9", owner="web")
+    printed(port, PROMPT)
+
+    dm.close_connection("COM9", owner="web", clear_gate=True)
+    assert dm.gate("COM9") is not None
+    dm.close_connection("COM9", owner="wardrive_multi")
+    replacement = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
+    dm.open_connection("COM9", owner="web")
+
+    assert dm.gate("COM9") is None
+
+
+def test_a_persons_disconnect_with_no_other_owner_starts_clear(monkeypatch, relay):
+    port, dm, _hub, _bus, _pool = relay
+    dm.open_connection("COM9", owner="web")
+    printed(port, PROMPT)
+
+    dm.close_connection("COM9", owner="web", clear_gate=True)
+    replacement = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
     dm.open_connection("COM9", owner="web")
 
     assert dm.gate("COM9") is None

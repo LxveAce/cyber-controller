@@ -892,7 +892,7 @@ class DeviceManager:
                         self._held_relay_gates.pop(port, None)
                         wire = self._wires.get(port)
                         if wire is not None:
-                            wire.watch.clear_gate()
+                            wire.watch.forget_relay_gate_on_close()
                     return  # other owners still using it -> keep it alive
             conn = self._connections.pop(port, None)
             wire = self._wires.pop(port, None)
