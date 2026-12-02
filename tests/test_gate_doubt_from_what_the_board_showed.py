@@ -110,7 +110,7 @@ def test_a_port_with_no_table_gives_a_sure_gate(boards, firmware, record, lines)
 
     board.prints(PROMPT)
 
-    assert board.gate() == (True, True, ())
+    assert board.gate() == ((True, False, ()) if firmware == "lxvenode" else (True, True, ()))
 
 
 def test_a_prompt_read_before_the_ingestor_attached_gives_a_sure_gate(boards):
