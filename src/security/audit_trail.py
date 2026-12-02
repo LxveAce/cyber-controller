@@ -191,12 +191,14 @@ def _read(line: bytes) -> AuditEntry | Unread:
             begins the chain anew (:meth:`AuditTrail._head`).
     """
     row = _json(line)
+    if (type(row) is not dict or type(row.get("prev_hash")) is not str
+            or not row["prev_hash"] or type(row.get("entry_hash")) is not str
+            or not row["entry_hash"]):
+        raise ValueError("a line that is no record")
     try:
         return AuditEntry(**row)
     except TypeError:
-        if (type(row) is not dict or type(row.get("prev_hash")) is not str
-                or type(row.get("entry_hash")) is not str):
-            raise ValueError("a line that is no record") from None
+        pass
     try:
         hashed = AuditEntry(row["timestamp"], row["action"], row["details"], row["prev_hash"])
     except KeyError:
