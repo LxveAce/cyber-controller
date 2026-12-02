@@ -264,7 +264,8 @@ def test_run_stream_timeout_kills_stalled_child(monkeypatch):
 
     def run(argv, on_line, **options):
         seen.append(options)
-        on_line(rtl.tool_process.RunnerNotice("[ended] rtltool ran for 1 second, so the app ended it."))
+        on_line(rtl.tool_process.RunnerNotice(
+            "[ended] rtltool ran for 1 second, so the app ended it."))
         return rtl.tool_process.TIMED_OUT
 
     monkeypatch.setattr(rtl.tool_process, "run", run)
@@ -276,7 +277,8 @@ def test_run_stream_timeout_kills_stalled_child(monkeypatch):
 def test_run_stream_timeout_message_and_no_port_leak(monkeypatch):
     """On the streaming timeout the user sees the timeout notice and the child is reaped."""
     def run(argv, on_line, **options):
-        on_line(rtl.tool_process.RunnerNotice("[ended] rtltool ran for 1 second, so the app ended it."))
+        on_line(rtl.tool_process.RunnerNotice(
+            "[ended] rtltool ran for 1 second, so the app ended it."))
         return rtl.tool_process.TIMED_OUT
 
     monkeypatch.setattr(rtl.tool_process, "run", run)
@@ -669,7 +671,8 @@ def test_flash_ambd_success_argv_and_detection(tmp_path, monkeypatch):
 
 
 def test_flash_ambd_does_not_verify_a_tree_not_seen_gone(tmp_path, monkeypatch):
-    monkeypatch.setattr(rtl, "find_ambd_tool", lambda explicit=None: "/fake/upload_image_tool_linux")
+    monkeypatch.setattr(
+        rtl, "find_ambd_tool", lambda explicit=None: "/fake/upload_image_tool_linux")
 
     def run(argv, on_line, **options):
         on_line("verifying km0 km4 and app blocks....ok.")
