@@ -372,7 +372,8 @@ class GateWatch:
         except Exception:  # noqa: BLE001 - another unit's code; a gate is never left open
             if not self._air_failed:
                 self._air_failed = True
-                log.warning("the air rule failed: its gate is taken as one the app is sure of")
+                log.error("the air rule failed for %s: its gate is taken as one the app is sure of",
+                          self.port)
             return ()
 
     @property
