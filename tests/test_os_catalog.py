@@ -291,13 +291,14 @@ def test_gpg_good_status_needs_zero_exit_and_whole_tree(monkeypatch, verify, arg
 ])
 @pytest.mark.parametrize("code", [tool_process.NOT_STARTED, tool_process.TIMED_OUT,
                                     tool_process.OUTPUT_HELD])
-def test_gpg_cut_bad_status_is_unknown(monkeypatch, verify, args, code):
+def test_gpg_cut_bad_status_refuses(monkeypatch, verify, args, code):
     _mock_gpg_status(monkeypatch, f"[GNUPG:] BADSIG {_PARROT_FPR} signer\n", code=code)
     lines = []
 
-    assert verify(*args, _PARROT_FPR, lines.append) is None
+    assert verify(*args, _PARROT_FPR, lines.append) is False
     end = flash_core.tool_ended(code, "gpg", whole=120, on_port=False, writes_board=False)
     assert any(end.message in line for line in lines)
+    assert any("NOT valid" in line for line in lines)
 
 
 @pytest.mark.parametrize("verify,args,tail", [
