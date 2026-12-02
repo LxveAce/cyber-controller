@@ -24,6 +24,12 @@ log = logging.getLogger(__name__)
 # exhaust memory. When the buffer passes this without a terminator, flush it as one line so memory
 # stays bounded. 64 KiB is far larger than any real protocol line yet small enough to stay cheap.
 _MAX_LINE_CHARS = 64 * 1024
+
+
+class _CappedLine(str):
+    """A fragment of one unterminated line flushed at the reader's size limit."""
+
+
 # A callback can block forever. Lifecycle methods must still return, and queued state metadata must
 # remain finite while later callers churn the connection behind that observer.
 _MAX_PENDING_STATE_NOTIFICATIONS = 64
@@ -515,9 +521,10 @@ class SerialConnection:
     # ── Callback registration ────────────────────────────────────────
 
     def on_line(self, cb: Callable[[str], str | None]) -> None:
-        """Register a callback fired for every received line. A string it returns is the line
-        the callbacks registered after it get: the gate's watch, the first, takes a password
-        the board printed back out of it (``GateWatch.feed``)."""
+        """Register a line callback. Only the first callback can replace what later ones get.
+
+        DeviceManager registers the gate's watch first so it can remove a password the board
+        printed back before any other reader sees the line."""
         self._line_callbacks.append(cb)
 
     def remove_line_callback(self, cb: Callable[[str], str | None]) -> None:
@@ -2252,6 +2259,7 @@ class SerialConnection:
     def _run_reader_loop(self, loop_attempt: _ReaderLoopAttempt) -> None:
         """Read until stop/failure; :meth:`_reader_loop` owns adapter-call interruption."""
         buf = ""
+        capped_tail = False
         seeded_failure = loop_attempt.active_failure
         if seeded_failure is None:
             seeded_failure = self._new_reader_failure_attempt()
@@ -2354,22 +2362,24 @@ class SerialConnection:
                     buf = parts.pop()
                     for line in parts:
                         if line:
-                            self._emit_line(line)
+                            self._emit_line(_CappedLine(line) if capped_tail else line)
                             if not self._reader_incarnation_is_current(
                                 serial_handle,
                                 incarnation,
                             ):
                                 return
+                        capped_tail = False
                 # Cap the un-terminated tail: a device streaming without any CR/LF would grow `buf`
                 # forever. Once it exceeds the cap, flush it as a line and reset so memory is bounded.
                 if len(buf) > _MAX_LINE_CHARS:
-                    self._emit_line(buf)
+                    self._emit_line(_CappedLine(buf))
                     if not self._reader_incarnation_is_current(
                         serial_handle,
                         incarnation,
                     ):
                         return
                     buf = ""
+                    capped_tail = True
             except serial.SerialException as exc:
                 if managed is not None:
                     self._retire_managed_stream(managed, lost=True)
@@ -3309,13 +3319,13 @@ class SerialConnection:
             )
 
     def _emit_line(self, line: str) -> None:
-        for cb in list(self._line_callbacks):
+        for index, cb in enumerate(list(self._line_callbacks)):
             try:
                 passed_on = cb(line)
             except Exception as exc:
                 self._log_callback_failure("Line", exc)
             else:
-                if isinstance(passed_on, str):
+                if index == 0 and isinstance(passed_on, str):
                     line = passed_on
 
     def _emit_bytes(self, data: bytes) -> None:

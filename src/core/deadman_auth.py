@@ -13,6 +13,8 @@ import threading
 import time
 from typing import Callable, Optional
 
+from src.core.serial_handler import _CappedLine
+
 log = logging.getLogger(__name__)
 
 # Patterns the device might send when it needs auth.
@@ -91,7 +93,7 @@ _GATE_SPEAKS = (PROMPT, REFUSED, ERASE_ASKED)
 #: 863bf3a, SPEC.md:143, :175-177).
 MOST_WRONG = "2 by default, or as few as 1"
 
-#: What the port's other readers get in place of the password while an unlock is unanswered.
+#: What the port's other readers get in place of a password sent on this connection.
 REMOVED = "[removed]"
 
 
@@ -114,39 +116,54 @@ def unlock_line(password: str, said: str) -> str:
 
 
 class _Echo:
-    """Recognises a password in a later line, and takes it out, without keeping the password.
+    """Recognise the unlock command and redact its password without keeping either as text."""
 
-    A board, or a cable, that repeats what was typed has not booted, so the watch has to tell
-    that echo from boot text for as long as the unlock is unanswered. That can be long after the
-    call that sent it returned. What is kept is the password's length and a fingerprint under a
-    key made for this one unlock."""
-
-    def __init__(self, password: str) -> None:
+    def __init__(self, password: str, command: str) -> None:
         self._key = os.urandom(16)
-        self._length = len(password)
-        self._print = self._of(password)
+        trimmed = password.strip()
+        forms = {password, trimmed} - {""}
+        self._prints = tuple((len(form), self._of(form)) for form in
+                             sorted(forms, key=len, reverse=True))
+        self._short = len(trimmed) <= 3
+        commands = {command, command.strip()}
+        self._commands = {(len(form), self._of(form))
+                          for item in commands for form in (item, "#" + item)}
 
     def _of(self, text: str) -> bytes:
         return hashlib.blake2b(
             text.encode("utf-8", "surrogatepass"), key=self._key, digest_size=16).digest()
 
     def _starts(self, line: str):
-        """Every place in *line* where the password starts, from the left."""
-        size = self._length
-        return (start for start in range(len(line) - size + 1)
-                if hmac.compare_digest(self._of(line[start:start + size]), self._print))
+        """Every place in *line* where a password form starts, longest first."""
+        for start in range(len(line)):
+            for size, fingerprint in self._prints:
+                if start + size <= len(line) and hmac.compare_digest(
+                        self._of(line[start:start + size]), fingerprint):
+                    yield start, size
 
     def in_line(self, line: str) -> bool:
         return next(self._starts(line), None) is not None
 
+    def is_echo(self, line: str) -> bool:
+        text = line.strip()
+        starts = {0, text.rfind("#"), text.rfind("unlock ")}
+        return any(
+            (len(text) - start, self._of(text[start:])) in self._commands
+            for start in starts if start >= 0
+        )
+
+    def blocks_lift(self, line: str) -> bool:
+        return not self._short and self.in_line(line)
+
     def removed(self, line: str) -> str:
-        """*line* with the password replaced by :data:`REMOVED` wherever it stands, from the
-        left, as ``str.replace`` would. *line* itself when it holds none."""
+        """Replace a long password wherever it stands, or a short one in its command echo."""
+        if self._short and not self.is_echo(line):
+            return line
         parts, end = [], 0
-        for start in self._starts(line):
+        for start, size in self._starts(line):
             if start >= end:
                 parts += (line[end:start], REMOVED)
-                end = start + self._length
+                end = start + size
         return "".join(parts) + line[end:] if parts else line
 
 
@@ -232,6 +249,7 @@ class GateWatch:
         self.lifted_untyped = False
         self._unlock_sent = False
         self._echo: Optional[_Echo] = None
+        self._echoes: list[_Echo] = []
         self._answer: Optional[str] = None
         self._said = ""  # the gate's last line: it decides the form of the unlock
 
@@ -239,10 +257,9 @@ class GateWatch:
         """Take one line from the device, as it came, and give the line the port's other
         readers get. Called on the serial reader thread, before those readers.
 
-        While an unlock is unanswered, a board that is not at its gate can print the password
-        back: Marauder prints every command it reads after a ``#`` (CommandLine.cpp:263-270,
-        v1.20.0). So the line given then has the password replaced by :data:`REMOVED`.
-        Otherwise it is *line* itself.
+        A board that is not at its gate can print the password back. Marauder prints every
+        command it reads after a ``#`` (CommandLine.cpp:263-270, v1.20.0). Passwords sent
+        on this connection stay redacted until the connection closes.
 
         The port is gated before this returns, and any write admitted before the line was read
         has finished. It cannot do more than that: a line still unread in the serial driver is
@@ -254,8 +271,13 @@ class GateWatch:
         with self._changed:
             # Read before the line moves the gate: the line that answers the unlock was printed
             # while it waited.
-            passed_on = line if self._echo is None else self._echo.removed(line)
-            self._take(kind, line, doubt)
+            if self._echoes and isinstance(line, _CappedLine):
+                passed_on = REMOVED
+            else:
+                passed_on = line
+                for echo in self._echoes:
+                    passed_on = echo.removed(passed_on)
+            self._take(kind, line, passed_on, doubt)
         if shuts and self._barrier is not None:
             with self._barrier:
                 pass
@@ -280,9 +302,12 @@ class GateWatch:
         """Whether the gate showed while nothing was known to print what other devices send."""
         return not self.doubt
 
-    def _take(self, kind: Optional[str], line: str, doubt: tuple[str, ...]) -> None:
+    def _take(self, kind: Optional[str], line: str, passed_on: str,
+              doubt: tuple[str, ...]) -> None:
         """Move the gate for one classified line. *doubt* is what the air rule named for a line
         of the gate. Call with the condition held."""
+        if self._echo is not None and self._echo.is_echo(line):
+            return
         if kind in _GATE_SPEAKS:
             if not self.gated:
                 self.gatings += 1
@@ -295,19 +320,19 @@ class GateWatch:
                 self.notice = ""
             self.erase_asked = kind == ERASE_ASKED
         if kind == PROMPT:
-            self.prompt = line.strip()
+            self.prompt = passed_on.strip()
             if not self._unlock_sent:
                 self._changed.notify_all()
                 return
             answer = REFUSED
         elif kind == REFUSED:
-            self.notice = line.strip()
+            self.notice = passed_on.strip()
             left = attempts_left(line)
             if left is not None:
                 self.attempts_left = left
             answer = REFUSED
         elif kind == ERASE_ASKED:
-            self.notice = line.strip()
+            self.notice = passed_on.strip()
             if not self._unlock_sent:
                 self._changed.notify_all()
                 return
@@ -320,8 +345,7 @@ class GateWatch:
             return
         else:
             return
-        # The board has answered the unlock that was sent, so its echo no longer matters.
-        self._unlock_sent, self._echo = False, None
+        self._unlock_sent = False
         self._answer = answer
         self._changed.notify_all()
 
@@ -339,16 +363,17 @@ class GateWatch:
             self.doubt = ()
 
     def forget(self) -> None:
-        """Forget an unlock the board never answered. For a closed connection."""
+        """Forget the passwords when this connection closes."""
         with self._changed:
             self._unlock_sent, self._echo = False, None
+            self._echoes.clear()
 
     def _moved_on(self, line: str) -> bool:
         """Ordinary output after an unlock: the firmware booted. Not the gate's own chatter and
         not an echo of the line just sent."""
         if not line.strip() or _GATE_CHATTER.search(line):
             return False
-        return self._echo is None or not self._echo.in_line(line)
+        return self._echo is None or not self._echo.blocks_lift(line)
 
     def wait_for_prompt(self, timeout: float) -> bool:
         """Wait up to *timeout* seconds for the gate to show. True as soon as the port is gated."""
@@ -364,8 +389,8 @@ class GateWatch:
 
         A late answer still moves the gate, and a late echo of the password does not: a board,
         or a cable, that repeats what was typed has not booted. The watch keeps no copy of the
-        password for that, only a keyed fingerprint, until the board answers or the connection
-        closes (:meth:`forget`).
+        password for that, only keyed fingerprints, until the connection closes
+        (:meth:`forget`).
 
         A board that restarts after a wrong password prints boot text too, then the prompt again.
         So an unlock is reported only if the prompt stays away for *settle* seconds.
@@ -381,8 +406,10 @@ class GateWatch:
                     raise GateNotShowing
                 if self.erase_asked:
                     raise EraseAsked
-                self._answer, self._echo, self._unlock_sent = None, _Echo(password), True
                 line = unlock_line(password, self._said)
+                echo = _Echo(password, line)
+                self._answer, self._echo, self._unlock_sent = None, echo, True
+                self._echoes.append(echo)
             sent = False
             try:
                 send(line)
@@ -395,7 +422,8 @@ class GateWatch:
                     return self._answer
             finally:
                 if not sent:
-                    self.forget()
+                    with self._changed:
+                        self._unlock_sent = False
 
 
 class DeadManAuth:
