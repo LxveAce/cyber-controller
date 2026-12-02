@@ -44,7 +44,7 @@ function setup(src) {
   vm.runInContext(feedback, ctx);
   vm.runInContext(src, ctx);
   return {
-    els, calls,
+    els, calls, ctx,
     el(id) { return els[id] || (els[id] = makeEl()); },
     status() { return els["set-status"].textContent; },
     post() { return calls.find(function (c) { return c.type === "post"; }); },
@@ -184,6 +184,14 @@ test("a save held for this run warns until the next load and prints the problem 
   f.calls.filter(c => c.type === "get")[1].res(VALID);
   await flush();
   assert.equal(f.status(), "");
+});
+
+test("a depth warning stays through form edits after an earlier saved confirmation", async () => {
+  const f = await savedOk(block);
+  f.ctx.settingsWriteFeedback({ run_only: true, problem: "Disk refused the change." }, "saved ✓");
+  f.el("set-serial-baud").fire("change");
+  assert.equal(f.status(),
+    "In use now, but not written to disk. This change will be lost when the app closes. Disk refused the change.");
 });
 
 test("a save with a problem but no run-only flag says saved and keeps the problem as text", async () => {
