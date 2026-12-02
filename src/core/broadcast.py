@@ -319,7 +319,10 @@ class BroadcastEngine:
             skipped(why)
             return
         if not fw:
-            skipped("firmware unknown")
+            reason = "firmware unknown"
+            if verb is BroadcastVerb.STOP_ALL:
+                reason += ". The board may still be transmitting."
+            skipped(reason)
             return
         mod = get_protocol_module(fw)
         caps = getattr(mod, "BROADCAST_CAPABILITIES", {}) if mod else {}

@@ -400,7 +400,7 @@ class DeviceManager:
         self._build_locks: dict[str, threading.Lock] = {}
         self._firmware_locks: dict[str, threading.RLock] = {}
         self._firmware_generation: dict[str, int] = {}
-        self._choice_before: dict[str, tuple[Device, str]] = {}
+        self._choice_before: dict[str, tuple[Device, Any, int, str]] = {}
         self._probe_tokens: dict[str, _Probe] = {}
         # port -> the serial connection this manager opened, with its gate watch and write lock.
         # A link injected through attach_connection is not a serial port and has no entry of its
@@ -650,6 +650,27 @@ class DeviceManager:
             self._fire_changed(dev)
         return True
 
+    def clear_firmware_choice(self, port: str) -> str | None:
+        """Give this connection its pre-choice name back, or refuse when no choice is in force."""
+        with self.firmware_choice(port):
+            with self._lock:
+                dev = self._devices.get(port)
+                conn = self._connections.get(port)
+                wire = self._wire_for(port)
+                if (dev is None or conn is None or not conn.is_connected or not dev.firmware_forced
+                        or (wire is not None and wire.watch.gated)):
+                    return None
+                before = self._choice_before.get(port)
+                epoch = wire.epoch if wire is not None else 0
+                restored = (before[3] if (before is not None and before[0] is dev
+                                          and before[1] is conn and before[2] == epoch) else "")
+                changed = self._choose_firmware(port, dev, restored, False)
+            if changed:
+                self._set_line(port)
+        if changed:
+            self._fire_changed(dev)
+        return restored
+
     @contextmanager
     def firmware_choice(self, port: str) -> Iterator[None]:
         """Keep one firmware selection stable while admitting a STOP ALL line on *port*."""
@@ -670,7 +691,9 @@ class DeviceManager:
             self._probe_tokens.pop(port, None)
             self._firmware_generation[port] = self._firmware_generation.get(port, 0) + 1
         if forced and not dev.firmware_forced:
-            self._choice_before[port] = (dev, dev.firmware)
+            conn = self._connections.get(port)
+            self._choice_before[port] = (dev, conn, wire.epoch if wire is not None else 0,
+                                         dev.firmware)
         elif not forced:
             self._choice_before.pop(port, None)
         if drop_proof:
