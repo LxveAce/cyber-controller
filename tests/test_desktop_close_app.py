@@ -80,11 +80,20 @@ def test_untracked_board_write_still_holds_the_chosen_close(request):
     live = request.getfixturevalue("desktop_fixture")()
     hold = live.app.extensions["cc_close_hold"]
     closed = threading.Event()
+    entered = threading.Event()
+    original_wait = live.engine.wait_for_close
+
+    def wait(timeout):
+        entered.set()
+        return original_wait(timeout)
+
+    live.engine.wait_for_close = wait
     hold.on_safe(closed.set)
     with live.engine._port_guard("board C", "restore"):
         assert live.engine._writing()
         assert not hold.request().may_close
         assert live.post("/api/desktop-close/when-safe", {}).status_code == 200
+        assert entered.wait(5)
         assert not closed.is_set()
     assert closed.wait(5)
 
