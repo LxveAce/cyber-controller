@@ -152,7 +152,8 @@ class CrossCommHub:
         self.router = AutoRouter(self.bus, self._route, needs_confirm=self._needs_confirm)
 
         from src.core.broadcast import BroadcastEngine
-        self.broadcast = BroadcastEngine(self.dm, self.bus, busy=self._busy)
+        self.broadcast = BroadcastEngine(self.dm, self.bus, busy=self._busy,
+                                         prints_from_air=self.ingestor.prints_from_air)
 
         # A missing resolver disables actions without blocking startup.
         self.action_resolver = None
