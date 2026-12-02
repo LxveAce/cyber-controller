@@ -59,21 +59,6 @@ from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, Macr
 from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
 from src.core.target_freshness import summarize_freshness
-from src.ui.web import activity_api
-from src.ui.web import board_api
-from src.ui.web import diagnostics_api
-from src.ui.web import downloads_api
-from src.ui.web import firmware_files_api
-from src.ui.web import flash_list_api
-from src.ui.web import gate_api
-from src.ui.web import logs_api
-from src.ui.web import macro_api
-from src.ui.web import map_cache_api
-from src.ui.web import mesh_api
-from src.ui.web import recon_api
-from src.ui.web import recon_boards
-from src.ui.web import request_log
-from src.ui.web import ruview_api
 from src.security import web_lockout
 from src.security.audit_trail import AuditTrail
 from src.security.desktop_bootstrap import LOOPBACK_HOSTS, BootstrapResult, DesktopBootstrap
@@ -83,6 +68,23 @@ from src.security.web_auth import (
     load_or_create_secret_key,
     new_csrf_token,
     resolve_web_credentials,
+)
+from src.ui.web import (
+    activity_api,
+    board_api,
+    diagnostics_api,
+    downloads_api,
+    firmware_files_api,
+    flash_list_api,
+    gate_api,
+    logs_api,
+    macro_api,
+    map_cache_api,
+    mesh_api,
+    recon_api,
+    recon_boards,
+    request_log,
+    ruview_api,
 )
 
 log = logging.getLogger(__name__)
@@ -1038,8 +1040,8 @@ def create_app(
         up to the parser's 262144-byte cap, bypassing Flask body accessors without raising the
         global limit. No client paths, files, outbound sends, storage or device access.
         """
-        from src.ui.web import offline_metadata_api
         from src.core.sigmf_metadata import summarize_sigmf_metadata
+        from src.ui.web import offline_metadata_api
         status, body, headers = offline_metadata_api.summarize_response(
             content_type=request.content_type,
             content_length=offline_metadata_api.validated_content_length(request.environ.get("CONTENT_LENGTH")),
@@ -1129,10 +1131,9 @@ def create_app(
         """Read-only crack-engine availability for the CRACK card (native always works; hashcat +
         aircrack are optional accelerators). Detection only — running a crack stays behind its
         per-run consent gate and is NOT exposed here."""
-        from src.core.crack_pipeline import available_backends, detect_tools
-        from src.core.tool_installer import (
-            default_tools_dir, installable_tools, tool_availability)
         from src.core import defender, tool_bundle
+        from src.core.crack_pipeline import available_backends, detect_tools
+        from src.core.tool_installer import default_tools_dir, installable_tools, tool_availability
 
         tools = detect_tools()
         enable_dir = tool_bundle.enable_dir()
@@ -2621,6 +2622,8 @@ def create_app(
 
     from src.core.device_manager import (
         FLIPPER_LINE_LOW,
+        RELAY_ERASE,
+        RELAY_GATE,
         Origin,
         PortGated,
         PortState,
@@ -2889,17 +2892,22 @@ def create_app(
         gate = device_manager.gate(port)
         if gate is None:
             return None
-        return {"port": port, "prompt": gate.prompt, "notice": gate.notice,
+        body = {"port": port, "prompt": gate.prompt, "notice": gate.notice,
                 "attempts_left": gate.attempts_left, "erase_asked": gate.erase_asked,
                 "sure": gate.sure,
-                "why": str(PortGated(gate.port, erase_asked=gate.erase_asked, doubt=gate.doubt))
-                if gate.doubt else ""}
+                "why": ((RELAY_ERASE if gate.erase_asked else RELAY_GATE).format(port=gate.port)
+                        if gate.relay else
+                        str(PortGated(gate.port, erase_asked=gate.erase_asked, doubt=gate.doubt))
+                        if gate.doubt else "")}
+        if gate.relay:
+            body["relay"] = True
+        return body
 
     def _gated(port: str) -> tuple[int, dict]:
         watch = device_manager.gate(port)
         refusal = PortGated(watch.port if watch else port,
                             erase_asked=bool(watch and watch.erase_asked),
-                            doubt=watch.doubt if watch else ())
+                            doubt=watch.doubt if watch else (), relay=bool(watch and watch.relay))
         return 409, {"error": str(refusal), "gated": True, "gate": _gate_body(port)}
 
     def _send(port: str, command: str, confirmed: bool, *,
