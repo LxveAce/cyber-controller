@@ -18,12 +18,12 @@ import argparse
 import importlib.util
 import inspect
 import os
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from src.core.resources import resource_path
+from src.core import flash_core, tool_process
 
 _SUBMODULE = resource_path("deadmans-switch")
 _HOST = _SUBMODULE / "host"
@@ -249,21 +249,14 @@ def _nvs_generator_interface_error(selection) -> str | None:
                 "in this frozen application"
             )
 
-        probe = subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=5,
-            check=False,
-        )
-        if probe.returncode == 0:
+        probe = tool_process.capture(command, whole=5)
+        if isinstance(probe.code, tool_process.Cut) or not probe.seen_gone:
+            end = flash_core.tool_ended(probe.code, command[0], seen_gone=probe.seen_gone,
+                                        whole=5, on_port=False, writes_board=False)
+            return f"the selected NVS generator interface could not be validated: {end.message}"
+        if probe.code == 0:
             return None
-        output = (
-            probe.stdout.decode("utf-8", "replace")
-            if isinstance(probe.stdout, bytes)
-            else probe.stdout
-        )
+        output = probe.stdout + probe.stderr
         detail = " ".join(str(output or "").split())[:240]
         suffix = f": {detail}" if detail else ""
         return f"the selected CLI-only generator rejected its generate interface ({label}){suffix}"
