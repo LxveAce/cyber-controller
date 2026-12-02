@@ -140,7 +140,7 @@ def _flash_probe(port: str, baud: int = 460800, timeout: float = 120.0) -> None:
     def capture(line: str) -> None:
         nonlocal held
         if isinstance(line, tool_process.RunnerNotice):
-            held |= line == f"[note] {tool_process.NOT_SEEN_GONE}"
+            held |= line.endswith(tool_process.NOT_SEEN_GONE)
         elif not isinstance(line, tool_process.CommandEcho):
             lines.append(line)
 
@@ -160,6 +160,8 @@ def _flash_probe(port: str, baud: int = 460800, timeout: float = 120.0) -> None:
         reason = tool_process.NOT_SEEN_GONE
     else:
         reason = f"probe flash failed (exit {code}); what reached the board is not known"
+    if held and reason != tool_process.NOT_SEEN_GONE:
+        reason += " " + tool_process.NOT_SEEN_GONE
     raise RuntimeError(f"{reason}: {tail}" if tail else reason)
 
 

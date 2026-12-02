@@ -75,6 +75,18 @@ def test_flash_probe_keeps_only_the_last_400_error_characters(monkeypatch):
     assert len(str(error.value).split(": ", 1)[1]) == 400
 
 
+def test_flash_probe_says_when_a_timed_out_tree_may_still_hold_the_port(monkeypatch):
+    def run(argv, on_line, **options):
+        on_line(cyd_detect.tool_process.RunnerNotice(
+            f"[ended] esptool timed out. {cyd_detect.tool_process.NOT_SEEN_GONE}"))
+        return cyd_detect.tool_process.TIMED_OUT
+
+    monkeypatch.setattr(cyd_detect.tool_process, "run", run)
+    monkeypatch.setattr(cyd_detect, "esptool_argv", lambda *args: ["inert-tool"])
+    with pytest.raises(RuntimeError, match="may still hold the port"):
+        cyd_detect._flash_probe("PORT-OF-A-TEST")
+
+
 def _block(cyd, conf, ctrl, touch, variant, alive, ldr, r04="0x00000000", cap="0x00"):
     return (
         "\n=====CYD_PROBE=====\n"
