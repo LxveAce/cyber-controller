@@ -23,3 +23,12 @@ def test_channel_bars_keep_baseline_and_order_extra_channels():
     assert [bar[0] for bar in bars] == [*range(1, 15), 36, 44]
     assert bars[-1] == (44, 2, -50)
     assert channel_bars(model, now=200) == [(channel, 0, None) for channel in range(1, 15)]
+
+
+def test_graph_includes_window_edge_but_excludes_older_and_missing_samples():
+    model = BleAnalyzerModel()
+    model.observe({"mac": "00:00:00:00:00:01", "rssi": -50}, now=40.0)
+    model.observe({"mac": "00:00:00:00:00:02", "rssi": -10}, now=39.0)
+    model.observe({"mac": "00:00:00:00:00:03"}, now=100.0)
+    assert [device.addr for device in graph_devices(model, now=100.0)] == [
+        "00:00:00:00:00:01"]
