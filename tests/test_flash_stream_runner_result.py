@@ -45,6 +45,7 @@ def test_stream_result_keeps_runner_answer_and_notice_kind(monkeypatch, gone):
         result = flash_core._run_stream(["cli-stand-in", "firmware", "file.dfu"],
                                         lines.append, result=True)
 
+    assert isinstance(result, flash_core.StreamResult)
     assert result.code == 0
     assert result.seen_gone is gone
     assert any(isinstance(line, tool_process.RunnerNotice) for line in lines) is not gone
