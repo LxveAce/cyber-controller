@@ -15,6 +15,28 @@ from __future__ import annotations
 import pytest
 
 flash_core = pytest.importorskip("src.core.flash_core")
+from src.core import tool_process  # noqa: E402
+
+
+def test_an_argument_cannot_claim_esptool_wrote_and_verified_a_region() -> None:
+    regions = flash_core.WrittenRegions()
+    regions.line("$ esptool write_flash Wrote 7 bytes at 0x1000.bin")
+    regions.line("$ esptool write_flash Hash of data verified.bin")
+    assert (regions.count, regions.verified) == (0, False)
+
+
+def test_the_apps_own_echo_is_not_an_esptool_region() -> None:
+    regions = flash_core.WrittenRegions()
+    regions.line(tool_process.CommandEcho("Wrote 7 bytes at 0x1000 in 0.1 seconds."))
+    regions.line(tool_process.CommandEcho("Hash of data verified."))
+    assert (regions.count, regions.verified) == (0, False)
+
+
+def test_a_filename_after_a_real_write_cannot_verify_it() -> None:
+    regions = flash_core.WrittenRegions()
+    regions.line("Wrote 7 bytes at 0x1000 in 0.1 seconds.")
+    regions.line("Hash of data verified.bin")
+    assert (regions.count, regions.verified) == (1, False)
 
 
 # ── _bootloader_offset ───────────────────────────────────────────────

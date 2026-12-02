@@ -36,6 +36,19 @@ PYTHON = os.path.basename(sys.executable)
 PORT = "PORT-OF-A-TEST"
 
 
+def test_command_echo_keeps_its_origin_after_paths_are_shortened():
+    lines = []
+    code = tool_process.run(
+        [sys.executable, "-c", "print('Hash of data verified.')"], lines.append,
+        echo="Wrote 7 bytes at 0x1000 in 0.1 seconds.", name=PYTHON, silence=10)
+    assert code == 0
+    assert isinstance(lines[0], tool_process.CommandEcho)
+    regions = flash_core.WrittenRegions()
+    for line in lines:
+        regions.line(line)
+    assert (regions.count, regions.verified) == (0, False)
+
+
 def tool(script: str) -> list:
     return [sys.executable, "-c", script]
 

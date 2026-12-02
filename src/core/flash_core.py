@@ -546,7 +546,10 @@ _DOWNLOAD_MODE_FAIL = (
 #: restart an ESP32-S2 or S3 that was put into download mode with its BOOT button and is
 #: reached over the chip's own USB. 4.7 prints the words and 4.8 ends with them. From 4.9
 #: esptool restarts such a chip with its watchdog and ends with 0.
-_STAYS_IN_DOWNLOAD_MODE = "can not exit the download mode over USB"
+_STAYS_IN_DOWNLOAD_MODE = re.compile(
+    r"^(?:WARNING: |Error: )?esptool\.py can not exit the download mode over USB\."
+    r"(?: To run the app, reset the chip manually\.)?$"
+)
 
 #: The cursor and colour codes a tool writes for a terminal.
 _TERMINAL_CODES = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -603,15 +606,25 @@ def _run_stream(argv: List[str], on_line: Line) -> int:
         _warn_esptool_version_once(on_line)
     saw_download_mode_fail = False
     stays_in_download_mode = False
+    regions = WrittenRegions()
+    chip = argv[argv.index("--chip") + 1] if "--chip" in argv else ""
+    reset_after_write = esptool and "write_flash" in argv and chip in ("esp32s2", "esp32s3")
 
     def heard(line: str) -> None:
         nonlocal saw_download_mode_fail, stays_in_download_mode
         # A tool that writes for a terminal all the same is read without its codes.
         text = _plain(line)
-        if any(sig in text.lower() for sig in _DOWNLOAD_MODE_FAIL):
+        if isinstance(line, tool_process.CommandEcho):
+            on_line(tool_process.CommandEcho(text))
+            return
+        if text.startswith("A fatal error occurred:") and any(
+                sig in text.lower() for sig in _DOWNLOAD_MODE_FAIL):
             saw_download_mode_fail = True
-        if _STAYS_IN_DOWNLOAD_MODE in text:
-            stays_in_download_mode = True
+        if reset_after_write:
+            if _STAYS_IN_DOWNLOAD_MODE.fullmatch(text):
+                stays_in_download_mode = regions.verified
+            else:
+                regions.line(text)
         on_line(text)
 
     try:
@@ -626,7 +639,7 @@ def _run_stream(argv: List[str], on_line: Line) -> int:
     if isinstance(code, tool_process.Cut):
         return code
     on_line(f"[exit {code}]")
-    if code == 1 and stays_in_download_mode:
+    if code == 1 and stays_in_download_mode and regions.verified:
         # esptool comes to these words only when the command it was given has been done. A
         # command that fails ends with 2 before esptool tries to restart the board.
         on_line("[note] The work is done. esptool could not restart the board over its USB "
@@ -873,11 +886,15 @@ _BEGINS_TO_CHANGE = ("Erasing flash", "Writing at 0x")
 
 def began_to_change(lines) -> bool:
     """Whether esptool said in *lines* that it began to erase or to write the board's flash."""
-    return any(_plain(line).startswith(_BEGINS_TO_CHANGE) for line in lines)
+    return any(not isinstance(line, tool_process.CommandEcho)
+               and _plain(line).startswith(_BEGINS_TO_CHANGE) for line in lines)
 
 
-_WROTE_RE = re.compile(r"\bWrote \d+ bytes\b.*\bat (0x[0-9a-fA-F]+)")
-_VERIFIED = "Hash of data verified"
+_WROTE_RE = re.compile(
+    r"Wrote \d+ bytes(?: \(\d+ compressed\))? at (0x[0-9a-fA-F]+)"
+    r"(?: in \d+(?:\.\d+)? seconds(?: \([^()\n]*\))?\.{0,3})?"
+)
+_VERIFIED = "Hash of data verified."
 
 
 class WrittenRegions:
@@ -901,12 +918,14 @@ class WrittenRegions:
 
     def line(self, text: str) -> None:
         """Take one line of esptool's output."""
+        if isinstance(text, tool_process.CommandEcho):
+            return
         text = _plain(text or "")
-        wrote = _WROTE_RE.search(text)
+        wrote = _WROTE_RE.fullmatch(text)
         if wrote:
             self._last = int(wrote.group(1), 16)
             self._verified[self._last] = False
-        elif _VERIFIED in text and self._last is not None:
+        elif text == _VERIFIED and self._last is not None:
             self._verified[self._last] = True
 
     @property

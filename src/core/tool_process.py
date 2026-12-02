@@ -343,10 +343,17 @@ def _as_names(argv) -> list:
     return [(path, os.path.basename(path.rstrip("\\/")) or path) for path in paths]
 
 
+class CommandEcho(str):
+    """A line the app wrote for the log, rather than a line printed by the tool."""
+
+
 def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: float,
         env=None) -> int:
     """Run the tool *argv*, say *echo* and then each line the tool prints to *on_line*, and
     give its exit code.
+
+    The echo is a ``CommandEcho`` string, so a reader can show it without taking it for a
+    line printed by the tool.
 
     In every line said, each absolute path of *argv* shows as the name of what it names: the
     lines go to a page and to a log a person can export.
@@ -371,13 +378,14 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     names = _as_names(argv)
 
     def say(line: str) -> None:
+        echo_line = isinstance(line, CommandEcho)
         for path, its_name in names:
             line = line.replace(path, its_name)
-        on_line(line)
+        on_line(CommandEcho(line) if echo_line else line)
 
     if stop_asked():
         return not_started_cancelled(say, name)
-    say(echo)
+    say(CommandEcho(echo))
     try:
         tree = _Tree(argv, env)
     except OSError as exc:

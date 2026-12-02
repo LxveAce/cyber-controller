@@ -1879,11 +1879,12 @@ class FlashEngine:
         said: list[str] = []
 
         def capture(line: str) -> None:
-            mb = flash_core.parse_detected_flash_mb(line)
-            if mb:
-                detected_mb[0] = mb
-            if flash_core.header_was_kept(line):
-                header_kept[0] = True
+            if not isinstance(line, tool_process.CommandEcho):
+                mb = flash_core.parse_detected_flash_mb(line)
+                if mb:
+                    detected_mb[0] = mb
+                if flash_core.header_was_kept(line):
+                    header_kept[0] = True
             regions.line(line)
             said.append(line)
             on_line(line)

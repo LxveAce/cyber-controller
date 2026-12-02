@@ -12,6 +12,7 @@ import sys
 import pytest
 
 flash_core = pytest.importorskip("src.core.flash_core")
+from src.core import tool_process  # noqa: E402
 
 
 def _run(argv):
@@ -86,3 +87,56 @@ def test_no_hint_on_unrelated_failure():
     rc, lines = _run(argv)
     assert rc == 2
     assert not _has_hint(lines)
+
+
+def test_a_reset_phrase_in_a_non_esptool_argument_does_not_change_its_exit(monkeypatch):
+    def failed(_argv, on_line, *, echo, **_kwargs):
+        on_line(echo)
+        return 1
+
+    monkeypatch.setattr(tool_process, "run", failed)
+    code, _lines = _run(["fake-flasher", "can not exit the download mode over USB.dfu"])
+    assert code == 1
+
+
+USB_RESET_LINE = (
+    "esptool.py can not exit the download mode over USB. "
+    "To run the app, reset the chip manually."
+)
+
+
+@pytest.mark.parametrize("chip, command, output, expected", [
+    ("esp32s2", "write_flash", [
+        "Wrote 7 bytes at 0x00001000 in 0.1 seconds.", "Hash of data verified.",
+        USB_RESET_LINE,
+    ], 0),
+    ("esp32s3", "write_flash", [
+        USB_RESET_LINE,
+        "Wrote 7 bytes at 0x00001000 in 0.1 seconds.", "Hash of data verified."
+    ], 1),
+    ("esp32", "write_flash", [
+        "Wrote 7 bytes at 0x00001000 in 0.1 seconds.", "Hash of data verified.",
+        USB_RESET_LINE,
+    ], 1),
+    ("esp32s2", "read_flash", [
+        "Wrote 7 bytes at 0x00001000 in 0.1 seconds.", "Hash of data verified.",
+        USB_RESET_LINE,
+    ], 1),
+    ("esp32s2", "write_flash", [
+        "Wrote 7 bytes at 0x00001000 in 0.1 seconds.", "Hash of data verified.",
+        tool_process.CommandEcho(USB_RESET_LINE),
+    ], 1),
+])
+def test_only_a_verified_s2_or_s3_write_can_complete_at_usb_reset(
+        monkeypatch, chip, command, output, expected):
+    monkeypatch.setattr(flash_core, "_warn_esptool_version_once", lambda _on_line: None)
+
+    def tool(_argv, on_line, *, echo, **_kwargs):
+        on_line(tool_process.CommandEcho(echo))
+        for line in output:
+            on_line(line)
+        return 1
+
+    monkeypatch.setattr(tool_process, "run", tool)
+    code, _lines = _run(["python", "-m", "esptool", "--chip", chip, command])
+    assert code == expected
