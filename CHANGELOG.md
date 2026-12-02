@@ -550,6 +550,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A successful flash whose final event confirms writing but has no verification result now says "Flashed" on the card, not that the write may have happened. It does not claim verification.
 - The Settings activity card keeps a warning for a full log, records not written or records it cannot read. The warning stays through view changes and failed reads until a successful read reports no gap. A chain check with unread or unchecked records says that the readable links check out but the whole trail could not be confirmed.
 - After Clear, the activity card says whether the clear record was written, not written or unconfirmed. When the clear answer cannot be read, it says the result is unknown until Refresh.
+- If the first reader of a board line cannot mask it, that line is withheld from the terminal, other readers and events. The log says a line was withheld without showing any of it, and the gate stays closed until the link changes.
+- A diagnostics report keeps masking private-key data after an END found in device text, even after many unrelated lines. Short data tails are hidden too; a short benign word in the same log dress can also be hidden.
+- Decoded Meshtastic debug text uses passwords retained for its live connection before it reaches `mesh.log`. If that view fails or the connection changed, the text is withheld and a fixed log notice says so.
 
 ## [2.0.1] — 2026-09-04
 
