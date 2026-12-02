@@ -29,14 +29,22 @@ def test_removal_with_a_closed_vault_keeps_both_files_until_it_can_open(home):
     assert home.everything() == before
     gate_works, vault_opens = passes_the_gate(code), opens_the_vault(code)
     assert gate_works and vault_opens
-    assert gate_admin.remove_recovery_code(vault.open_vault({"password": b"p0"}))
+    try:
+        removed = gate_admin.remove_recovery_code(vault.open_vault({"password": b"p0"}))
+    except gate_admin.Unfinished:
+        removed = False
+    assert removed
     gate_works, vault_opens = passes_the_gate(code), opens_the_vault(code)
     assert not gate_works and not vault_opens
 
 
 def test_an_absent_code_needs_no_vault_handle_to_report_that_it_is_absent(home):
     home.with_password()
-    assert gate_admin.remove_recovery_code(None) is False
+    try:
+        removed = gate_admin.remove_recovery_code(None)
+    except gate_admin.Refused:
+        removed = None
+    assert removed is False
 
 
 @pytest.mark.parametrize("unavailable", ["stale", "unreadable"])
@@ -66,7 +74,11 @@ def test_gate_only_removal_requires_an_explicit_choice_and_says_what_remains(hom
     code = code_for(opened)
     access_gate.revoke_current_vault()
 
-    assert gate_admin.remove_recovery_code(None, gate_only=True)
+    try:
+        removed = gate_admin.remove_recovery_code(None, gate_only=True)
+    except gate_admin.Refused:
+        removed = False
+    assert removed
     gate_works, vault_opens = passes_the_gate(code), opens_the_vault(code)
     assert not gate_works and vault_opens
     assert home.recorded()[-1] == ("access_gate_recovery_code_removed",
@@ -143,6 +155,6 @@ def test_the_command_offers_gate_only_removal_after_the_vault_refusal(
     assert access_gate.remove_recovery_code_cli() == 0
     said = capsys.readouterr().out
     assert "Open the vault" in said
-    assert "may still open the vault's file" in said
+    assert said.strip().splitlines()[-1].startswith("The code may still open the vault's file")
     gate_works, vault_opens = passes_the_gate(code), opens_the_vault(code)
     assert not gate_works and vault_opens
