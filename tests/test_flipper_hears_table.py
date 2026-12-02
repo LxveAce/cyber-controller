@@ -32,6 +32,7 @@ STARTS = {
     "log": "the system log",
     "log debug": "the system log",
     "storage read /ext/a.txt": "a file read from storage",
+    "storage read_chunks /ext/a.txt 64": "a file read from storage",
 }
 
 #: What the app writes that prints nothing a device nearby chose, as the table reads it.
@@ -57,7 +58,8 @@ def test_each_command_that_starts_one_is_known_by_its_first_words():
     assert {" ".join(words): name for words, name in flipper.HEARS.starts.items()} == {
         "subghz chat": "a Sub-GHz chat", "subghz rx": "Sub-GHz receive",
         "subghz decode_raw": "Sub-GHz decode", "nfc": "the nfc shell", "log": "the system log",
-        "storage read": "a file read from storage"}
+        "storage read": "a file read from storage",
+        "storage read_chunks": "a file read from storage"}
 
 
 def test_the_flipper_s_parser_is_handed_its_table_and_nothing_else_of_its_own():
