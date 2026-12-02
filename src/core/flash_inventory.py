@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
+import threading
 from pathlib import Path
 from typing import Any, Mapping
 
-from src.core import flash_backends, qflipper_tool
+from src.core import flash_backends, qflipper_tool, tool_process
 from src.core.backends import adb_backend, rtl8720_backend
 
 
@@ -18,20 +18,38 @@ def _absolute(path: str | None) -> str:
 def _version(path: str, backend: str) -> tuple[str, str]:
     if backend not in ("qflipper", "nrf_dfu"):
         return "unknown", "No safe version command is known for this tool."
+    name = os.path.basename(path).lower()
+    if backend == "qflipper" and name not in {n.lower() for n in qflipper_tool._CLI_NAMES}:
+        return "unknown", "The selected qFlipper program is windowed; no version check was started."
+    if backend == "nrf_dfu" and name not in {
+            "adafruit-nrfutil", "adafruit-nrfutil.exe", "nrfutil", "nrfutil.exe"}:
+        return "unknown", "No safe version command is known for this selected program."
+    stop = threading.Event()
+    timer = threading.Timer(3, stop.set)
+    timer.daemon = True
+    lines: list[str] = []
+
+    def heard(line: str) -> None:
+        if sum(map(len, lines)) < 8192:
+            lines.append(line)
+
+    timer.start()
     try:
-        result = subprocess.run(
-            [path, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-            timeout=3, shell=False,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-    except subprocess.TimeoutExpired:
-        return "unknown", "The version check timed out."
-    except OSError:
+        with tool_process.for_work(stop), tool_process.off_the_port():
+            code = tool_process.run([path, "--version"], heard, echo="$ --version",
+                                    name=name, silence=3)
+    finally:
+        timer.cancel()
+    if any(tool_process.NOT_SEEN_END in line for line in lines):
+        return "unknown", "The version check ended, but the program may still be running."
+    if code is tool_process.SILENT or code is tool_process.CANCELLED:
+        return "unknown", "The version check timed out; the tool and its children were ended."
+    if code is tool_process.NOT_STARTED:
         return "unknown", "The version check could not start the program."
-    if result.returncode:
+    if code:
         return "unknown", "The version command did not finish successfully."
     match = re.search(r"\b(?:qflipper(?:-cli)?|adafruit-nrfutil|nrfutil)\s+"
-                      r"(?:version\s+)?v?(\d+(?:\.\d+){1,3})\b", result.stdout, re.I)
+                      r"(?:version\s+)?v?(\d+(?:\.\d+){1,3})\b", "\n".join(lines), re.I)
     return (match.group(1), "") if match else ("unknown", "The tool gave no readable version.")
 
 
