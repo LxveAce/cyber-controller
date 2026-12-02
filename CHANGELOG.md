@@ -534,6 +534,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Consent for a line to an LxveNode that relays a named LxveOS board now includes what the far board last said of its arm state and the app's uncertainty about that line. Consent for a node without a named far board includes no invented arm state.
 - Mission steps now use each selected port's firmware and relayed firmware to label danger. A step whose firmware is not known uses the most dangerous catalog reading and names that uncertainty; an unarmed port sends no line judged dangerous. The preview uses the same reading. The dry run says that it sent no command.
 - A refused mission step no longer writes the full command to the DEBUG log. The INFO log keeps the command's first word, and the step result still carries the command for its caller.
+- When a connected board has no detected firmware but its name is a registered firmware, web consent uses that name and keeps the earlier danger reading if it is stricter. Typed sends, broadcasts, macros and rules use this reading, and a partial target action's record uses it too. An unregistered name remains unknown; a line that asked before still asks.
 
 ## [2.0.1] — 2026-09-04
 
