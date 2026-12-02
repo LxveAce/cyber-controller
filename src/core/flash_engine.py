@@ -600,7 +600,8 @@ def _no_place_for_an_app(port: str, why: str) -> str:
 
 
 def _app_too_large(name: str, size: int, partition: str, room: int) -> str:
-    return (f"Nothing was written. {name} holds {size} bytes, and the partition {partition} of "
+    return (f"Nothing was written. {name} holds {size} bytes, and the partition "
+            f"{firmware_file.shown_partition(partition)} of "
             f"the board holds {room}.")
 
 
@@ -3262,7 +3263,8 @@ class FlashEngine:
                       then or "Flash a whole image to it first.")
         if size > room.size:
             return no(_app_too_large(name, size, room.name, room.size))
-        on_line(f"[file] {name} is an app, and goes into the partition {room.name} "
+        on_line(f"[file] {name} is an app, and goes into the partition "
+                f"{firmware_file.shown_partition(room.name)} "
                 f"at {hex(room.offset)}")
         if room.which_slot is None:
             return write({}, room.offset)
