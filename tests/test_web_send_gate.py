@@ -10,6 +10,7 @@ import copy
 import functools
 import logging
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -669,6 +670,20 @@ def test_identify_on_a_silent_board_sends_one_line(rig, monkeypatch):
     body = rig.post("/api/device/identify", {"port": "COM7"}).get_json()
     assert body["identified"] is False and body["alive"] is False
     assert conn.wire == ["help\n"]
+
+
+def test_identify_route_returns_the_line_note_as_plain_data(rig, monkeypatch):
+    conn = rig.open(firmware="")
+    rig.start()
+    note = "The port reports its last accepted DTR setting as high. <img src=x>"
+    monkeypatch.setattr(rig.dm, "identify", lambda *_a, **_k: SimpleNamespace(
+        stale=False, gated=False, identified=False, alive=False, firmware="", banner="",
+        note=note))
+
+    body = rig.post("/api/device/identify", {"port": "COM7"}).get_json()
+
+    assert body["note"] == note and body["state"] == "unknown"
+    assert conn.wire == []
 
 
 def test_identify_that_meets_a_gate_stops_and_says_what_it_may_have_cost(rig, monkeypatch):
