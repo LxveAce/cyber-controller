@@ -2146,10 +2146,9 @@ def _windows(lines: list[str]) -> set[str]:
 
 def _taken_and_kept(text: str, data: list[str], keep: list[str], known: Known) -> Redacted:
     done = redact(text, known)
-    assert not [window for window in _windows(data) if window in done.text], done.text
+    assert not any(window in done.text for window in _windows(data))
     counted = Counter(keep)
-    assert [(stays, done.text.count(stays)) for stays in counted] == [
-        (stays, text.count(stays)) for stays in counted], done.text
+    assert all(done.text.count(stays) == text.count(stays) for stays in counted)
     assert done.removed.get("private-key") == 1, done.removed
     return done
 
@@ -2200,6 +2199,30 @@ def test_a_forged_end_cannot_expose_even_a_short_key_tail(place, gap):
     assert done.text.count(unrelated) == gap + 1
     assert done.removed.get("private-key") == 1
     assert done.key_lines >= len(data)
+
+
+def test_a_short_key_tail_on_the_end_line_is_withheld():
+    data = _key_parts_for_false_end()
+    text = f"{BEGIN} {data[0]} {END} {data[-1]} {END} wrote it"
+
+    done = redact(text, Known())
+
+    assert not any(part in done.text for part in data)
+    assert "wrote it" in done.text
+    assert done.removed.get("private-key") == 1
+
+
+def test_another_log_dress_keeps_its_long_token_after_a_forged_end():
+    data = _key_parts_for_false_end()
+    other = "I (8) wifi: UnrelatedLogString123456"
+    own = "I (7) app: "
+    text = "\n".join([own + BEGIN, own + data[0], own + END, own + data[-1],
+                      other, own + data[1], own + END])
+
+    done = redact(text, Known())
+
+    assert not any(part in done.text for part in data)
+    assert done.text.count(other) == 1
 
 
 # Key data can resume after a path, another secret, unrelated records or a blank macro line.
