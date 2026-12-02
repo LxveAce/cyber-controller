@@ -641,7 +641,7 @@ class DeviceTab(QWidget):
             # Preserve the source port for unlock replies. Keep the callback so it can be
             # removed on disconnect even if another tab keeps the connection open.
             cb = lambda line, p=port: self._line_signal.line_received.emit(p, line)
-            conn.on_line(cb)
+            getattr(conn, "on_terminal_line", conn.on_line)(cb)
             self._devtab_line_cbs[port] = cb
             # Cross-comm ingestion: parse this device's serial output into the shared target pool so a
             # scan here can auto-route a command to another connected device (AutoRouter). Defaults to

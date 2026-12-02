@@ -1293,7 +1293,7 @@ class CyberControllerWindow(QMainWindow):
                 # Capture port in closure
                 _port = port
                 cb = lambda line, p=_port: self._pterm_line_signal.line_received.emit(p, line)
-                conn.on_line(cb)
+                getattr(conn, "on_terminal_line", conn.on_line)(cb)
                 self._pterm_line_cbs[port] = cb
                 self._pterm_output.append(
                     f'<span style="color:{color};">[{port}] Connected</span>'

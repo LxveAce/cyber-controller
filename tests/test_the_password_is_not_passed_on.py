@@ -514,7 +514,9 @@ def test_a_failed_gate_mask_sends_no_password_to_any_reader_or_log(marauder, mon
     displayed = str(readers.page()) + str(readers.parsed) + str(readers.noted)
     assert not any(PASSWORD in place for place in (displayed, caplog.text))
     assert "A serial line was withheld because its mask failed" in caplog.text
-    assert readers.page() == readers.parsed == readers.noted == []
+    assert readers.page() == ["A line from COM7 was withheld because it could not be masked."]
+    assert readers.parsed == readers.noted == []
+    assert readers.replies.read(0) == ""
     assert watch.gated
     monkeypatch.setattr(watch, "_relay_now", None)
     watch.feed("ordinary output")

@@ -377,6 +377,7 @@ class SerialConnection:
         self._managed_preparation: object | None = None
 
         self._line_callbacks: list[Callable[[str], str | None]] = []
+        self._terminal_line_callbacks: list[Callable[[str], str | None]] = []
         self._byte_callbacks: list[Callable[[bytes], None]] = []
         self._state_callbacks: list[Callable[[ConnectionState], None]] = []
         self._error_callbacks: list[Callable[[Exception], None]] = []
@@ -521,12 +522,21 @@ class SerialConnection:
         printed back before any other reader sees the line."""
         self._line_callbacks.append(cb)
 
+    def on_terminal_line(self, cb: Callable[[str], str | None]) -> None:
+        """Register a terminal reader that also receives a fixed withheld-line notice."""
+        self.on_line(cb)
+        self._terminal_line_callbacks.append(cb)
+
     def remove_line_callback(self, cb: Callable[[str], str | None]) -> None:
         """Detach a line callback if present. TargetIngestor.detach and reconnecting clients
         need this to avoid retaining subscribers and delivering each line multiple times.
         """
         try:
             self._line_callbacks.remove(cb)
+        except ValueError:
+            pass
+        try:
+            self._terminal_line_callbacks.remove(cb)
         except ValueError:
             pass
 
@@ -3294,6 +3304,15 @@ class SerialConnection:
                 self._log_callback_failure("Line", exc)
                 if index == 0:
                     self._safe_log(logging.WARNING, "A serial line was withheld because its mask failed")
+                    notice = (f"A line from {self.port} was withheld because it could not be "
+                              "masked.")
+                    for terminal in list(self._terminal_line_callbacks):
+                        if terminal is cb:
+                            continue
+                        try:
+                            terminal(notice)
+                        except Exception as notice_exc:
+                            self._log_callback_failure("Line", notice_exc)
                     return
             else:
                 if index == 0 and isinstance(passed_on, str):

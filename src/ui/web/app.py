@@ -3840,7 +3840,7 @@ def create_app(
                 cb = callbacks.guard(
                     lambda line, p=port: socketio.emit("serial_output", {"port": p, "line": line}))
                 _serial_subs[port] = (cb, conn)
-                conn.on_line(cb)
+                getattr(conn, "on_terminal_line", conn.on_line)(cb)
                 subscribed = True
         if subscribed:
             emit("serial_output", {"port": port, "line": f"[Subscribed to {port}]"})
@@ -3869,7 +3869,7 @@ def create_app(
                 prev_conn.remove_line_callback(cb)
             current.remove_line_callback(cb)  # Avoid registering the callback twice.
             _serial_subs[port] = (cb, current)
-            current.on_line(cb)
+            getattr(current, "on_terminal_line", current.on_line)(cb)
 
     callbacks.register(device_manager.on_connection_opened,
                        device_manager.remove_connection_opened_callback, _reconcile_serial_on_open)
