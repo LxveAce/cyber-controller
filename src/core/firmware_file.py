@@ -420,7 +420,7 @@ def app_place(table: bytes, flash_bytes: Optional[int] = None) -> Union[AppPlace
     for record in records:
         if record.size == 0:
             return NoPlace(f"the partition {record.name} of its table is said to hold 0 bytes")
-        if record.offset + record.size > 0x100000000:
+        if record.offset + record.size >= 0x100000000:
             return NoPlace(f"the partition {record.name} of its table reaches past the flash "
                            "address range")
     sector = flash_core.SECTOR_BYTES

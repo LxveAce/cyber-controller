@@ -956,8 +956,9 @@ def test_an_interval_overlapping_the_slot_data_erase_gives_no_place(offset, size
         "the partition storage of its table overlaps the erase of the partition otadata")
 
 
-def test_a_record_whose_end_wraps_the_flash_address_gives_no_place():
-    listed = table(VectorPartition("storage", 1, 0x81, 0xFFFFFF00, 0x200),
+@pytest.mark.parametrize("size", [0x100, 0x200], ids=["ends at the limit", "passes the limit"])
+def test_a_record_whose_end_wraps_the_flash_address_gives_no_place(size):
+    listed = table(VectorPartition("storage", 1, 0x81, 0xFFFFFF00, size),
                    VectorPartition("factory", 0, 0, 0x10000, 0x10000))
 
     assert firmware_file.app_place(listed) == firmware_file.NoPlace(
