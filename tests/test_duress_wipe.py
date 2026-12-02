@@ -336,6 +336,51 @@ def test_unreadable_container_folder_is_named_in_reset_refusal(home, monkeypatch
     assert start(monkeypatch) is False
 
 
+def test_inaccessible_container_keeps_the_wipe_mark(home, monkeypatch):
+    home.with_password("p0")
+    ciphertext = container(home, "private.enc")[0]
+    folder = home.state / "secure"
+    pk.mark_wiped()
+    original_lstat = os.lstat
+
+    def inaccessible(path, *args, **kwargs):
+        if str(path) == str(folder):
+            raise PermissionError("cannot inspect container")
+        return original_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", inaccessible)
+    monkeypatch.setattr(duress_wipe.shutil, "rmtree", lambda *_args, **_kwargs: None)
+
+    assert duress_wipe.reset() == [folder]
+    assert ciphertext.exists()
+    assert pk.config_state() == "wiped"
+
+
+def test_container_removal_cannot_claim_unknown_path_is_gone(home, monkeypatch):
+    folder = home.state / "secure"
+    folder.mkdir()
+    original_lstat = os.lstat
+
+    def inaccessible(path, *args, **kwargs):
+        if str(path) == str(folder):
+            raise PermissionError("cannot inspect container")
+        return original_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", inaccessible)
+    monkeypatch.setattr(duress_wipe.shutil, "rmtree", lambda *_args, **_kwargs: None)
+
+    assert duress_wipe._remove_container() is False
+
+
+def test_empty_container_removal_has_no_false_file_failure(home, caplog):
+    home.with_password("p0")
+    (home.state / "secure").mkdir(parents=True)
+    pk.mark_wiped()
+
+    assert duress_wipe.reset() == []
+    assert "FAILED to destroy" not in caplog.text
+
+
 @pytest.mark.parametrize("state", ["no gate", "a gate"])
 def test_a_copy_that_was_not_wiped_is_not_reset(home, state, capsys):
     if state == "a gate":
