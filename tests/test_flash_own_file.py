@@ -355,7 +355,7 @@ def test_an_app_goes_into_the_factory_partition_of_the_boards_own_table(bench):
     assert table_read[:6] == ["--chip", "esp32s3", "--port", PORT, "read_flash", "0x8000"]
     assert table_read[6] == "0xc00" and len(table_read) == 8
     assert write == written(b.copy, "0x10000")
-    assert "[file] mine.bin is an app, and goes into the partition factory at 0x10000" in b.lines
+    assert "[file] mine.bin is an app, and goes into the partition \"factory\" at 0x10000" in b.lines
     assert not os.path.exists(table_read[7]), "what was read of the board is not left lying"
 
 
@@ -373,7 +373,7 @@ def test_an_app_goes_into_the_first_slot_and_the_data_that_says_which_slot_is_em
     assert write[-2:] == ["0x20000", b.copy], "the app is the last thing in the one write"
     assert b.written == {"0xf000": b"\xff" * 0x2000, "0x20000": app(9)}
     assert not os.path.exists(write[-3]), "the emptied data is not left lying"
-    assert "[file] mine.bin is an app, and goes into the partition ota_0 at 0x20000" in b.lines
+    assert "[file] mine.bin is an app, and goes into the partition \"ota_0\" at 0x20000" in b.lines
 
 
 def test_an_app_is_flashed_for_a_caller_that_listens_to_nothing(bench):
@@ -448,13 +448,13 @@ def slots(*otadata) -> bytes:
     (TWO_SLOTS, "its partition table reaches 8388608 bytes into the flash, and the flash has "
                 "4194304"),
     (binary_partition_table(4 * MIB, entries=(VectorPartition("factory", 0, 0, 0x8000, 0x10000),)),
-     "the partition factory of its table is said to begin at 0x8000 and to hold 65536 bytes, "
+     "the partition \"factory\" of its table is said to begin at 0x8000 and to hold 65536 bytes, "
      "and a partition begins at 0x9000 or later and holds something"),
-    (slots(0xD000, 0), "the partition otadata of its table is said to begin at 0xd000 and to "
+    (slots(0xD000, 0), "the partition \"otadata\" of its table is said to begin at 0xd000 and to "
                        "hold 0 bytes, and a partition begins at 0x9000 or later and holds "
                        "something"),
     (slots(0xD000, 0xFFFFFFFF),
-     "the partition otadata of its table, which says which slot is started, is said to hold "
+     "the partition \"otadata\" of its table, which says which slot is started, is said to hold "
      "4294967295 bytes, and it always holds 8192"),
 ], ids=["an erased board", "zeros", "a table with no app in it",
         "a table that does not match its own checksum", "a table with no end mark",
@@ -518,7 +518,7 @@ def test_an_app_one_byte_larger_than_its_partition_is_not_written(bench):
     b = bench(table=one_short)
 
     assert b.flash().message == (f"Nothing was written. mine.bin holds {size} bytes, and the "
-                                 f"partition factory of the board holds {size - 1}.")
+                                 f"partition \"factory\" of the board holds {size - 1}.")
     assert len(b.ran) == 1
 
 
@@ -1072,11 +1072,11 @@ def test_a_whole_image_that_fits_the_board_is_written_at_the_start_as_it_is(benc
 @pytest.mark.parametrize("entries, said", [
     ((VectorPartition("nvs", 1, 2, 0x9000, 0x7800),
       VectorPartition("factory", 0, 0, 0x10800, 0x100000)),
-     "the partition factory of its table is said to begin at 0x10800"),
+     "the partition \"factory\" of its table is said to begin at 0x10800"),
     ((VectorPartition("nvs", 1, 2, 0x9000, 0x4800),
       VectorPartition("otadata", 1, 0, 0xD800, 0x2000),
       VectorPartition("ota_0", 0, 0x10, 0x10000, 0x100000)),
-     "the partition otadata of its table is said to begin at 0xd800"),
+     "the partition \"otadata\" of its table is said to begin at 0xd800"),
 ], ids=["the app's partition", "the slot data"])
 def test_nothing_is_written_into_a_partition_that_begins_inside_a_sector(bench, entries, said):
     """esptool would erase the end of the partition before it, from the start of the sector,
@@ -1105,8 +1105,8 @@ def test_nothing_is_written_into_a_partition_whose_last_sector_holds_the_start_o
 
     assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
         f"Nothing was written. An app alone would not start on the board on {PORT}: the "
-        "partition storage of its table is said to begin at 0x20800, inside the last sector of "
-        "the partition factory, and a write into factory would erase the start of storage. Flash "
+        "partition \"storage\" of its table is said to begin at 0x20800, inside the last sector of "
+        "the partition \"factory\", and a write into \"factory\" would erase the start of \"storage\". Flash "
         "a whole image to it first."))
     assert len(b.ran) == 1 and "read_flash" in b.ran[0]
 

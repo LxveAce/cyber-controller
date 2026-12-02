@@ -541,13 +541,13 @@ def test_the_md5_is_looked_for_only_where_the_records_end():
 
 @pytest.mark.parametrize("partition, said", [
     (VectorPartition("factory", 0, 0, 0x8000, 0x100000),
-     "the partition factory of its table is said to begin at 0x8000 and to hold 1048576 bytes"),
+     "the partition \"factory\" of its table is said to begin at 0x8000 and to hold 1048576 bytes"),
     (VectorPartition("factory", 0, 0, 0x8FFF, 0x100000),
-     "the partition factory of its table is said to begin at 0x8fff and to hold 1048576 bytes"),
+     "the partition \"factory\" of its table is said to begin at 0x8fff and to hold 1048576 bytes"),
     (VectorPartition("factory", 0, 0, 0, 0x100000),
-     "the partition factory of its table is said to begin at 0x0 and to hold 1048576 bytes"),
+     "the partition \"factory\" of its table is said to begin at 0x0 and to hold 1048576 bytes"),
     (VectorPartition("ota_0", 0, 0x10, 0x10000, 0),
-     "the partition ota_0 of its table is said to begin at 0x10000 and to hold 0 bytes"),
+     "the partition \"ota_0\" of its table is said to begin at 0x10000 and to hold 0 bytes"),
 ], ids=["in the table's own sector", "a byte before the first place", "over the bootloader",
         "of no size"])
 def test_a_partition_for_the_app_that_cannot_be_one_gives_no_place(partition, said):
@@ -570,19 +570,19 @@ def test_a_sector_aligned_app_offset_that_is_not_0x10000_aligned_is_currently_ac
 
 @pytest.mark.parametrize("partition, said", [
     (VectorPartition("otadata", 1, 0, 0x8000, 0x2000),
-     "the partition otadata of its table is said to begin at 0x8000 and to hold 8192 bytes, "
+     "the partition \"otadata\" of its table is said to begin at 0x8000 and to hold 8192 bytes, "
      "and a partition begins at 0x9000 or later and holds something"),
     (VectorPartition("otadata", 1, 0, 0xD000, 0),
-     "the partition otadata of its table is said to begin at 0xd000 and to hold 0 bytes, and a "
+     "the partition \"otadata\" of its table is said to begin at 0xd000 and to hold 0 bytes, and a "
      "partition begins at 0x9000 or later and holds something"),
     (VectorPartition("otadata", 1, 0, 0xD000, 0x1000),
-     "the partition otadata of its table, which says which slot is started, is said to hold "
+     "the partition \"otadata\" of its table, which says which slot is started, is said to hold "
      "4096 bytes, and it always holds 8192"),
     (VectorPartition("otadata", 1, 0, 0xD000, 0x2001),
-     "the partition otadata of its table, which says which slot is started, is said to hold "
+     "the partition \"otadata\" of its table, which says which slot is started, is said to hold "
      "8193 bytes, and it always holds 8192"),
     (VectorPartition("otadata", 1, 0, 0xD000, 0xFFFFFFFF),
-     "the partition otadata of its table, which says which slot is started, is said to hold "
+     "the partition \"otadata\" of its table, which says which slot is started, is said to hold "
      "4294967295 bytes, and it always holds 8192"),
 ], ids=["in the table's own sector", "of no size", "half as long", "a byte longer",
         "as long as a number of 32 bits goes"])
@@ -624,7 +624,7 @@ def test_a_zero_size_record_outside_the_app_cannot_authorize_its_place():
                    VectorPartition("factory", 0, 0, 0x10000, 0x100000))
 
     assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.NoPlace(
-        "the partition nothing of its table is said to hold 0 bytes")
+        "the partition \"nothing\" of its table is said to hold 0 bytes")
 
 
 def test_a_table_that_reaches_past_the_boards_flash_gives_no_place():
@@ -703,6 +703,23 @@ def test_two_partitions_claiming_one_boot_role_give_no_app_place(entries, first,
 
     assert isinstance(answer, firmware_file.NoPlace)
     assert first in answer.why and second in answer.why
+
+
+@pytest.mark.parametrize("name", ["<svg onload=1>", "raw\n\x1b[2J name"],
+                         ids=["markup", "controls"])
+def test_a_partition_name_in_a_refusal_is_quoted_plain_text(name):
+    listed = table(VectorPartition("factory", 0, 0, 0x10000, 0x100000),
+                   VectorPartition(name, 1, 0x81, 0x20000, 0x1000))
+
+    answer = firmware_file.app_place(listed)
+
+    assert isinstance(answer, firmware_file.NoPlace)
+    assert '"' in answer.why
+    assert "<" not in answer.why and "\n" not in answer.why and "\x1b" not in answer.why
+    if name.startswith("<"):
+        assert '"&lt;svg onload=1&gt;"' in answer.why
+    else:
+        assert '"raw[2J name"' in answer.why
 
 
 def test_the_first_slot_is_the_one_with_the_lowest_number_wherever_it_stands_in_the_table():
@@ -870,14 +887,14 @@ INSIDE_A_SECTOR = (", inside a sector of 0x1000 bytes, and a write there would e
 
 @pytest.mark.parametrize("entries, said", [
     ((VectorPartition("factory", 0, 0, 0x10800, 0x100000),),
-     "the partition factory of its table is said to begin at 0x10800"),
+     "the partition \"factory\" of its table is said to begin at 0x10800"),
     ((VectorPartition("ota_0", 0, 0x10, 0x10001, 0x100000),),
-     "the partition ota_0 of its table is said to begin at 0x10001"),
+     "the partition \"ota_0\" of its table is said to begin at 0x10001"),
     ((VectorPartition("factory", 0, 0, 0x10FFF, 0x100000),),
-     "the partition factory of its table is said to begin at 0x10fff"),
+     "the partition \"factory\" of its table is said to begin at 0x10fff"),
     ((VectorPartition("otadata", 1, 0, 0xD800, 0x2000),
       VectorPartition("ota_0", 0, 0x10, 0x10000, 0x100000)),
-     "the partition otadata of its table is said to begin at 0xd800"),
+     "the partition \"otadata\" of its table is said to begin at 0xd800"),
 ], ids=["an app half a sector in", "an app a byte in", "an app a byte before the next sector",
         "the slot data half a sector in"])
 def test_a_partition_the_app_writes_that_begins_inside_a_sector_gives_no_place(entries, said):
@@ -909,9 +926,9 @@ def test_a_table_in_which_another_partition_begins_inside_the_last_sector_of_the
                    VectorPartition("storage", 1, 0x81, begins, 0x1000))
 
     assert firmware_file.app_place(listed) == firmware_file.NoPlace(
-        f"the partition storage of its table is said to begin at {hex(begins)}, inside the last "
-        "sector of the partition factory, and a write into factory would erase the start of "
-        "storage")
+        f"the partition \"storage\" of its table is said to begin at {hex(begins)}, inside the last "
+        "sector of the partition \"factory\", and a write into \"factory\" would erase the start of "
+        "\"storage\"")
 
 
 def test_the_last_sector_is_the_one_the_partition_ends_in_and_not_the_one_after_it():
@@ -954,7 +971,7 @@ def test_a_partition_wholly_inside_the_app_erase_interval_gives_no_place():
                    VectorPartition("storage", 1, 0x81, 0x1F000, 0x1000))
 
     assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.NoPlace(
-        "the partition storage of its table overlaps the erase of the partition factory")
+        "the partition \"storage\" of its table overlaps the erase of the partition \"factory\"")
 
 
 @pytest.mark.parametrize("offset, size", [
@@ -965,7 +982,7 @@ def test_any_interval_that_overlaps_the_app_erase_gives_no_place(offset, size):
                    VectorPartition("factory", 0, 0, 0x10000, 0x10000))
 
     assert firmware_file.app_place(listed) == firmware_file.NoPlace(
-        "the partition storage of its table overlaps the erase of the partition factory")
+        "the partition \"storage\" of its table overlaps the erase of the partition \"factory\"")
 
 
 @pytest.mark.parametrize("offset, size", [(0xE000, 0x2000), (0x20000, 0x1000)])
@@ -984,7 +1001,7 @@ def test_an_interval_overlapping_the_slot_data_erase_gives_no_place(offset, size
                    VectorPartition("ota_0", 0, 0x10, 0x20000, 0x10000))
 
     assert firmware_file.app_place(listed) == firmware_file.NoPlace(
-        "the partition storage of its table overlaps the erase of the partition otadata")
+        "the partition \"storage\" of its table overlaps the erase of the partition \"otadata\"")
 
 
 @pytest.mark.parametrize("size", [0x100, 0x200], ids=["ends at the limit", "passes the limit"])
@@ -993,15 +1010,15 @@ def test_a_record_whose_end_wraps_the_flash_address_gives_no_place(size):
                    VectorPartition("factory", 0, 0, 0x10000, 0x10000))
 
     assert firmware_file.app_place(listed) == firmware_file.NoPlace(
-        "the partition storage of its table reaches past the flash address range")
+        "the partition \"storage\" of its table reaches past the flash address range")
 
 
 def cut_into(name: str, begins: int) -> firmware_file.NoPlace:
     """What a table says that has *name* begin at *begins* in the last sector of the factory."""
     return firmware_file.NoPlace(
-        f"the partition {name} of its table is said to begin at {hex(begins)}, inside the last "
-        f"sector of the partition factory, and a write into factory would erase the start of "
-        f"{name}")
+        f"the partition \"{name}\" of its table is said to begin at {hex(begins)}, inside the last "
+        f"sector of the partition \"factory\", and a write into \"factory\" would erase the start of "
+        f"\"{name}\"")
 
 
 def test_a_partition_that_is_listed_twice_is_cut_into_by_its_twin():
@@ -1036,7 +1053,7 @@ def test_a_start_inside_a_sector_is_said_before_a_partition_that_is_cut_into():
                    VectorPartition("storage", 1, 0x81, 0x11800, 0x1000))
 
     assert firmware_file.app_place(listed) == firmware_file.NoPlace(
-        "the partition factory of its table is said to begin at 0x10800, inside a sector of "
+        "the partition \"factory\" of its table is said to begin at 0x10800, inside a sector of "
         "0x1000 bytes, and a write there would erase what lies before the partition in that "
         "sector")
 
@@ -1047,7 +1064,7 @@ def test_a_data_partition_of_the_wrong_length_is_said_before_a_partition_that_is
                    VectorPartition("storage", 1, 0x81, 0x20800, 0x1000))
 
     assert firmware_file.app_place(listed) == firmware_file.NoPlace(
-        "the partition otadata of its table, which says which slot is started, is said to hold "
+        "the partition \"otadata\" of its table, which says which slot is started, is said to hold "
         "4096 bytes, and it always holds 8192")
 
 
