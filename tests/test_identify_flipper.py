@@ -603,6 +603,26 @@ def test_a_refused_high_set_does_not_report_a_fall(monkeypatch, unplug):
     assert not port.dtr and not conn.dtr_taken
 
 
+def test_a_stand_in_without_accepted_line_state_proves_no_fall(monkeypatch, unplug):
+    def build(port, baud=115200, line_ending="\n", dtr=False):
+        board = Board(port, baud, line_ending)
+        board.dtr = dtr
+        return board
+
+    monkeypatch.setattr(dm_module, "SerialConnection", build)
+    monkeypatch.setattr(handshake, "time", Clock())
+    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
+    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    board = dm.open_connection("COM7")
+    unplug(dm)
+    board.set_dtr(True)
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert not result.identified and result.note == SILENT
+    assert dm.port_state("COM7") is PortState.UNKNOWN
+
+
 FORGED_AIR_ANSWER = FROM_1_3.format("abcdefghijklmnopqrst")
 
 
