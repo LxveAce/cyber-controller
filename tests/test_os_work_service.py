@@ -188,6 +188,37 @@ def test_ready_image_expires_on_the_next_request(service, tmp_path):
     assert writes == []
 
 
+def test_confirmation_scans_and_hashes_outside_the_service_lock(service, monkeypatch):
+    from src.core import os_work
+
+    work, _disk, _disks, _prepared, writes, _events = service
+    work_id = _ready(service)
+    preview = work.status(work_id, "owner")["preview"]
+    original_scan = work._fresh_disk
+    original_hash = hashlib.sha256
+
+    def checked_scan(selected):
+        assert not work._lock._is_owned()
+        return original_scan(selected)
+
+    class CheckedHash:
+        def __init__(self):
+            self.digest = original_hash()
+
+        def update(self, data):
+            assert not work._lock._is_owned()
+            self.digest.update(data)
+
+        def hexdigest(self):
+            return self.digest.hexdigest()
+
+    monkeypatch.setattr(work, "_fresh_disk", checked_scan)
+    monkeypatch.setattr(os_work.hashlib, "sha256", CheckedHash)
+    work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
+    work.wait(work_id)
+    assert len(writes) == 1
+
+
 @pytest.mark.parametrize("size", [0, 256 * (1 << 30)])
 def test_unknown_or_overfull_capacity_refuses_before_preparation(service, size):
     work, disk, disks, _prepared, writes, _events = service

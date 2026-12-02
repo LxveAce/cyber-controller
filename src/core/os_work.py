@@ -251,15 +251,29 @@ class OSWorkService:
                 raise ValueError("confirmation no longer matches this image and drive")
             if job.prepared.verification == "unverified" and not acknowledge_unverified:
                 raise ValueError("acknowledge that this image has no verified check")
-            self._fresh_disk(job.disk)
-            self._capacity(job.prepared, job.disk)
+            job.phase = "checking"
+            prepared, disk = job.prepared, job.disk
+        try:
+            self._fresh_disk(disk)
+            self._capacity(prepared, disk)
             digest = hashlib.sha256()
-            with open(job.prepared.image_path, "rb") as fh:
+            with open(prepared.image_path, "rb") as fh:
                 for chunk in iter(lambda: fh.read(1 << 20), b""):
                     digest.update(chunk)
-            if digest.hexdigest() != job.prepared.digest or \
-                    os.path.getsize(job.prepared.image_path) != job.prepared.size:
+            if digest.hexdigest() != prepared.digest or \
+                    os.path.getsize(prepared.image_path) != prepared.size:
                 raise ValueError("image changed after preparation")
+        except Exception:
+            with self._lock:
+                if self._closing:
+                    self._finish(job, "failure", "app closed before writing; nothing was written")
+                elif job.phase == "checking":
+                    job.phase = "ready"
+            raise
+        with self._lock:
+            if self._closing:
+                self._finish(job, "failure", "app closed before writing; nothing was written")
+                raise ValueError("application is closing")
             job.confirmation = ""
             job.phase = "writing"
             self._event(job)
