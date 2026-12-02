@@ -80,6 +80,23 @@ def test_check_respects_the_running_release_channel(monkeypatch, running, releas
     assert result.latest_tag == tag
 
 
+@pytest.mark.parametrize("running, releases", [
+    ("not-a-version", [_rel("v2.1.0")]),
+    ("2.1.0", [_rel("vnot-a-version")]),
+    ("2.1.0", [{"tag_name": ""}]),
+    ("2.1.0", [None]),
+    ("2.1.0", [_rel("v1.0.0") for _ in range(30)]),
+])
+def test_check_does_not_call_unknown_release_data_up_to_date(monkeypatch, running, releases):
+    _patch_releases(monkeypatch, releases)
+    assert updater.check(running).status == updater.OFFLINE
+
+
+def test_a_short_valid_release_list_can_prove_no_update(monkeypatch):
+    _patch_releases(monkeypatch, [_rel("v1.0.0")])
+    assert updater.check("2.1.0").status == updater.UP_TO_DATE
+
+
 # ── should_prompt truth table ────────────────────────────────────────
 # state = (suppressed, suppressed_at_behind)
 @pytest.mark.parametrize("suppressed, at_behind, behind, expected", [

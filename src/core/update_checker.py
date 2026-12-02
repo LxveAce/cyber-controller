@@ -427,9 +427,10 @@ def fetch_releases_bounded(deadline_seconds: float = DEFAULT_FETCH_DEADLINE_SECO
 
 
 def classify_releases(current_version: str, releases: Sequence[dict]) -> "tuple[str, Optional[str], Optional[str]]":
-    """Pure classification: (state, latest_tag, latest_url). AVAILABLE when a published (non-draft,
-    non-prerelease) release is strictly ahead of *current_version*, else UP_TO_DATE. Tag/URL are the newest
-    published release's, bounded; None when there is no published release at all."""
+    """Pure classification of releases eligible for the running version.
+
+    Invalid version data and a full page with no eligible newer release yield ERROR.
+    """
     state, tag, url, _ = _classify_releases_with_count(current_version, releases)
     return state, tag, url
 
@@ -437,9 +438,14 @@ def classify_releases(current_version: str, releases: Sequence[dict]) -> "tuple[
 def _classify_releases_with_count(current_version: str, releases: Sequence[dict]) -> tuple:
     """Shared classification pass; the public classifier keeps its original three-item shape."""
     rels = list(releases)
-    tags = updater.release_tags(rels, current_version)
-    behind = updater.behind_count(current_version, tags)
-    tag, url = updater._newest(rels, current_version)
+    try:
+        tags = updater.release_tags(rels, current_version)
+        behind = updater.behind_count(current_version, tags)
+        tag, url = updater._newest(rels, current_version)
+    except ValueError:
+        return ERROR, None, None, 0
+    if behind == 0 and len(rels) >= updater.RELEASES_PAGE_SIZE:
+        return ERROR, None, None, 0
     tag_out = _cap(tag, MAX_TAG_CHARS) if tag else None
     # UC-5: publish a link ONLY if it validates as this repository's HTTPS release URL; otherwise fall back
     # to the known releases page. Truncation is never a substitute for validation. (Validate first, then cap.)
@@ -876,4 +882,4 @@ class UpdateChecker:
             state, tag, url, behind = _classify_releases_with_count(self._current, releases)
         except Exception:  # noqa: BLE001 — a classification bug is ERROR, distinct from offline
             return ERROR, self._latest_tag, self._latest_url, ERR_PAYLOAD, None
-        return state, tag, url, None, behind
+        return state, tag, url, ERR_PAYLOAD if state == ERROR else None, behind

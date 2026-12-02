@@ -135,6 +135,21 @@ def test_a_running_beta_is_offered_its_later_beta():
     assert uc.classify_releases("2.1.0", releases)[0] == uc.UP_TO_DATE
 
 
+@pytest.mark.parametrize("running, releases", [
+    ("not-a-version", [_release("v2.1.0")]),
+    ("2.1.0", [_release("vbad")]),
+    ("2.1.0", [{"tag_name": ""}]),
+    ("2.1.0", [None]),
+    ("2.1.0", [_release("v1.0.0") for _ in range(30)]),
+])
+def test_ambiguous_release_data_is_an_error(running, releases):
+    assert uc.classify_releases(running, releases)[0] == uc.ERROR
+
+
+def test_short_valid_release_data_is_up_to_date():
+    assert uc.classify_releases("2.1.0", [_release("v1.0.0")])[0] == uc.UP_TO_DATE
+
+
 def test_prerelease_and_draft_are_not_offered():
     fetch = _FakeFetch(result=[_release("v9.9.9", prerelease=True), _release("v9.9.8", draft=True)])
     c = uc.UpdateChecker("2.0.1", fetch=fetch)

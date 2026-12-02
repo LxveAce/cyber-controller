@@ -10,8 +10,8 @@ Design notes
 * The network fetch reuses the SSRF-hardened opener + allowlist from :mod:`src.core.flash_core`
   (``api.github.com`` is already on that allowlist), so a redirect can never point the fetch off the
   trusted GitHub host set. Any network/parse failure is folded into a clean :class:`UpdaterOffline`.
-* Versions compare by :func:`_version_key`: a ``v`` prefix is tolerated, missing parts read as zero
-  (``v2.0.0`` == ``2.0``), and a prerelease is older than its final (``2.0.0-beta`` < ``2.0.0``).
+* Release inputs accept historical short forms at this boundary. Comparisons use the full
+  application version order, including prerelease stage and serial.
 * :func:`should_prompt` is a PURE decision so it can be table-tested exhaustively with no network.
 """
 
@@ -36,6 +36,8 @@ log = logging.getLogger(__name__)
 RELEASES_API = "https://api.github.com/repos/LxveAce/cyber-controller/releases"
 # Fallback deep-link when a specific release carries no html_url.
 RELEASES_PAGE = "https://github.com/LxveAce/cyber-controller/releases"
+# The releases endpoint returns 30 rows unless asked for another page size.
+RELEASES_PAGE_SIZE = 30
 # The only release links the desktop update dialog and its browser handoff are ever handed:
 # the repository releases page itself, or one of its tag pages. Anything else in the metadata
 # falls back to RELEASES_PAGE. The character policy is checked on the ORIGINAL string before
@@ -112,10 +114,12 @@ def _published_releases(releases: list[dict], installed: str = "0.0.0") -> list[
     out: list[dict] = []
     for rel in releases:
         if not isinstance(rel, dict):
+            raise ValueError("release row is not an object")
+        if rel.get("draft"):
             continue
-        if rel.get("draft") or not rel.get("tag_name"):
-            continue
-        tag = str(rel["tag_name"])
+        tag = rel.get("tag_name")
+        if not isinstance(tag, str) or not tag:
+            raise ValueError("release row has no version tag")
         key = _version_key(tag)
         prerelease = bool(rel.get("prerelease")) or key[3] < 3
         if prerelease and (current[3] == 3 or key[:3] != current[:3] or key[3] == 3):
@@ -211,9 +215,14 @@ def check(installed: str, settings_updates: Mapping[str, Any] | None = None,
     except UpdaterOffline as exc:
         log.debug("update check offline: %s", exc)
         return CheckResult(status=OFFLINE)
-    tags = release_tags(releases, installed)
-    behind = behind_count(installed, tags)
-    latest_tag, latest_url = _newest(releases, installed)
+    try:
+        tags = release_tags(releases, installed)
+        behind = behind_count(installed, tags)
+        latest_tag, latest_url = _newest(releases, installed)
+    except ValueError:
+        return CheckResult(status=OFFLINE)
+    if behind == 0 and len(releases) >= RELEASES_PAGE_SIZE:
+        return CheckResult(status=OFFLINE)
     status = NEWER if behind >= 1 else UP_TO_DATE
     return CheckResult(status=status, latest_tag=latest_tag, latest_url=latest_url,
                        behind=behind, tags=tags)
