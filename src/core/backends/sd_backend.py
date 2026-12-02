@@ -514,6 +514,8 @@ def _detect_sd_macos(on_line: Line) -> List[Dict]:
         details = {part.get("DeviceIdentifier"): part
                    for part in plist.get("AllDisksAndPartitions", [])}
         for disk_id in whole_disks:
+            if details.get(disk_id, {}).get("APFSPhysicalStores"):
+                continue
             dev = f"/dev/{disk_id}"
             # get size via diskutil info
             info_r = subprocess.run(
@@ -527,7 +529,14 @@ def _detect_sd_macos(on_line: Line) -> List[Dict]:
             removable = info.get("Removable", info.get("RemovableMedia", False))
             name = info.get("MediaName", disk_id)
             partitions = details.get(disk_id, {}).get("Partitions", [])
-            mounts = [part.get("MountPoint") for part in partitions]
+            apfs_parts = {part.get("DeviceIdentifier") for part in partitions
+                          if "APFS" in str(part.get("Content", ""))}
+            containers = [part for part in details.values()
+                          if any(store.get("DeviceIdentifier") in apfs_parts
+                                 for store in part.get("APFSPhysicalStores", []))]
+            apfs_volumes = [volume for container in containers
+                            for volume in container.get("APFSVolumes", [])]
+            mounts = [part.get("MountPoint") for part in [*partitions, *apfs_volumes]]
             if size >= _MAX_SD_BYTES:
                 continue
             # only offer removable or external media
@@ -542,13 +551,16 @@ def _detect_sd_macos(on_line: Line) -> List[Dict]:
                 "identity": str(info.get("SerialNumber") or info.get("MediaUUID") or "").strip(),
                 "medium_id": _medium_id(info.get("MediaUUID"),
                                         [part.get("PartitionUUID") or part.get("VolumeUUID")
-                                         for part in partitions]),
+                                         for part in [*partitions, *apfs_volumes]]),
                 "system": "/" in mounts,
                 "boot": any(m in ("/", "/boot", "/boot/efi") for m in mounts),
                 "fixed": not bool(removable),
                 "labels": [str(part.get("VolumeName") or "(unlabeled)")
-                           for part in partitions if part.get("VolumeName") or part.get("MountPoint")],
-                "labels_known": disk_id in details,
+                           for part in [*partitions, *apfs_volumes]
+                           if part.get("VolumeName") or part.get("MountPoint")],
+                "labels_known": disk_id in details and not apfs_parts,
+                "unavailable_reason": ("APFS volumes and boot status are not verified on this Mac"
+                                       if apfs_parts else ""),
             })
     except Exception as e:
         on_line(f"[sd] macOS disk detection error: {e}")

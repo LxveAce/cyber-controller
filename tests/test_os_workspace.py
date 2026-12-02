@@ -269,6 +269,34 @@ def test_macos_external_disk_carries_volume_labels(monkeypatch):
     assert card["labels"] == ["DATA"]
 
 
+def test_macos_apfs_disk_is_not_offered_without_all_its_volumes(monkeypatch):
+    from src.core.os_work import OSWorkService
+
+    listing = {"WholeDisks": ["disk4"], "AllDisksAndPartitions": [
+        {"DeviceIdentifier": "disk4", "Partitions": [
+            {"DeviceIdentifier": "disk4s1", "VolumeName": "EFI"},
+            {"DeviceIdentifier": "disk4s2", "Content": "Apple_APFS"}]},
+        {"DeviceIdentifier": "disk5", "APFSPhysicalStores": [
+            {"DeviceIdentifier": "disk4s2"}], "APFSVolumes": [
+                {"VolumeName": "Backup", "MountPoint": "/Volumes/Backup"},
+                {"VolumeName": "Macintosh HD", "MountPoint": "/"}]}]}
+    info = {"TotalSize": 4096, "Removable": False, "Internal": False,
+            "MediaName": "External", "BusProtocol": "USB", "SerialNumber": "reader"}
+    replies = iter([listing, info])
+    monkeypatch.setattr(sd.subprocess, "run", lambda *_a, **_k: SimpleNamespace(
+        returncode=0, stdout=plistlib.dumps(next(replies)).decode(), stderr=""))
+
+    card, = _DETECT_MACOS(lambda _line: None)
+    assert card["system"] is True
+    assert card["labels_known"] is False
+    assert "APFS" in card["unavailable_reason"]
+    assert not OSWorkService._valid_disk(card)
+    monkeypatch.setattr(sd, "detect_sd_cards", lambda _line: [card])
+    choices = OSWorkService(lambda _event: None).choices("owner")
+    assert choices == [{"device": "/dev/disk4", "name": "External",
+                        "selection": None, "unavailable_reason": card["unavailable_reason"]}]
+
+
 def test_writer_refuses_a_reused_disk_path_before_raw_open(tmp_path, monkeypatch):
     image = tmp_path / "image.iso"
     image.write_bytes(b"image bytes")
