@@ -61,6 +61,9 @@ _KNOWN = frozenset(name + end for name in ("password", "key", RECOVERY, "open", 
                    for end in ("", STAGED))
 #: How a header that is being changed over is named while it is written beside the header.
 _CANDIDATE = ".candidate"
+_ONE_FACTOR = frozenset(name + end for name in ("password", "key") for end in ("", STAGED))
+_BESIDE_JOINT = ("the vault holds the joint slot of the policy both, and a slot of the password "
+                 "or the key alone is put beside it only by a change of policy")
 
 # What a header may hold. A slot's name is a factor's, and a version that knows more factors
 # than this one may have written one this version never asks for, so a name is admitted by its
@@ -426,6 +429,8 @@ def _set_factor_locked(name: str, secret: bytes, unlock_with: Optional[dict]) ->
         }
         _save_hdr(hdr)
         return
+    if name in _ONE_FACTOR and JOINT in hdr.get("slots", {}):
+        raise ValueError(_BESIDE_JOINT)
     avail = dict(unlock_with or {})
     # A re-set of the SAME factor can unlock itself with the new secret — but only if the caller did
     # not supply that factor's CURRENT secret in unlock_with. When CHANGING a slot's secret (e.g. a
@@ -560,8 +565,13 @@ class Vault:
     # takes the place of the first (promote). In between both secrets open the vault, and a
     # crash at any moment leaves one of them that still does.
 
-    def _edit_slots(self, edit) -> bool:
-        """Apply *edit(slots, wrap)* to the header on disk. True when it changed something."""
+    def _edit_slots(self, edit, *, beside_joint: bool = False) -> bool:
+        """Apply *edit(slots, wrap)* to the header on disk. True when it changed something.
+
+        Raises:
+            ValueError: the edit wraps a new slot for the password or the key alone beside the
+                joint slot, and *beside_joint* does not say that a change of policy does that.
+        """
         with storage_fence():
             self._require_current()
             hdr = _load_hdr()
@@ -569,13 +579,25 @@ class Vault:
             if not salt_hex:
                 raise StorageUnavailable("gate vault header unavailable")
             salt = bytes.fromhex(salt_hex)
-            before = json.dumps(hdr.get("slots", {}), sort_keys=True)
+            was = dict(hdr.get("slots", {}))
+            before = json.dumps(was, sort_keys=True)
             edit(hdr.setdefault("slots", {}),
                  lambda secret: _wrap(self._dek, _scrypt(secret, salt)))
             if json.dumps(hdr["slots"], sort_keys=True) == before:
                 return False
+            # A slot moved from one name to another, as a promotion moves one, is not new.
+            if JOINT in was and not beside_joint and any(
+                    slot not in was.values() for name, slot in hdr["slots"].items()
+                    if name in _ONE_FACTOR):
+                raise ValueError(_BESIDE_JOINT)
             _save_hdr(hdr)
             return True
+
+    def beside_joint(self, name: str, secret: bytes) -> bool:
+        """Give *name* a slot wrapped by *secret* beside the joint slot, for a change of policy
+        away from ``both``: the one writer that may. True when a slot was written."""
+        return self._edit_slots(lambda slots, wrap: slots.__setitem__(name, wrap(secret)),
+                                beside_joint=True)
 
     def slot_opened_by(self, name: str, secret: bytes) -> Optional[str]:
         """The slot of *name* that *secret* opens: ``name``, the staged ``name-next``, or None."""
