@@ -203,6 +203,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A change of policy brings the encrypted vault in line with it: under `password` or `key` only that factor opens the vault, under `either` each one does, and under `both` only the two together. It asks for the current password when the vault needs it for the change.
 - Under `both`, a new password needs the key in its drive, and a new key needs the current password. If the password is forgotten and the key is lost, unlock with the recovery code: `--set-admin-password` then offers to make the new password the one thing the app asks for.
 - Settings, Access Gate and `--gate-status` say whether the encrypted vault needs the password and the key together yet, and where the policy is chosen they say that the two together open it and a recovery code is the one other way in.
+- A recovery code counts as the way out of a vault that needs both only once it has opened this vault: when it is confirmed or used with the vault open. A code whose keyslot was changed since is not, and the app asks.
+- Under the policy `password` or `key`, the other factor's way into the encrypted vault is no longer taken away at an unlock or by a change of policy without a word. It stays, and the status says so, until you answer the same question as for `both`.
+- The unlock prompt says when the encrypted vault still opens with one factor alone, and once you are in it asks what to do: make or prove a recovery code, go on with your yes, or leave it for now.
+- Settings, Access Gate offers, after an unlock by the recovery code, a new password that alone opens the app, as `--set-admin-password` does.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -529,6 +533,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Settings save and reset, first-run acknowledgement, Recon Nmap, and RuView configuration responses include `run_only: true` when an edit holds only until the app closes. A written edit has no `run_only` field.
 - With a password and a key under the policy `both`, the encrypted vault now needs the two together. A copy of its files and the key file no longer opens it with the key alone, and the password alone no longer opens it either. A recovery code, if one is set, still does. A vault from an earlier version is changed over at an unlock with the password and the key once a recovery code is confirmed, or when you choose `both` again and answer. Until then it opens as before, and the app says so. A copy of its files made before the change-over still opens with one factor.
 - `--recover-gate` rebuilds the gate of a vault that needs both from the password and the key together, or from the recovery code. One of them alone rebuilds nothing, and it says why.
+- A change of policy that removes a way into the encrypted vault first opens the vault with every way in the new policy relies on. A keyslot its factor cannot open stops the change, and nothing is changed.
+- A refusal of a new key and the log name the key's folder by its name, not by its whole path.
 
 ## [2.0.1] — 2026-09-04
 
