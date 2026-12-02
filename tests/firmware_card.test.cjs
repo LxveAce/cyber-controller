@@ -524,3 +524,11 @@ test('a board or network name cannot choose the card ending', async () => {
     assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
   }
 });
+
+test('a truthy value that is not verified true cannot claim verification', () => {
+  const { context } = page();
+  for (const verified of ['true', 1]) {
+    const ending = context.flashEnding({ success: true, wrote: true, verified });
+    assert.equal(ending.text, '⚠ Write may have happened. Check the board before retrying');
+  }
+});
