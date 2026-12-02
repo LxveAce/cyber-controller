@@ -3922,7 +3922,8 @@ def create_app(
     from src.ui.web import os_api
     os_work = os_api.register(app, socketio, requires_auth=requires_auth,
                               requires_csrf=requires_csrf, body=_json_body,
-                              local_only=bool(host_shell_loopback))
+                              local_only=bool(host_shell_loopback),
+                              behind_proxy=bool(trusted_proxy_ips))
     app.extensions["cc_os_work"] = os_work
 
     @app.route("/api/channels")

@@ -856,6 +856,27 @@ def test_every_mutating_route_is_csrf_gated():
     assert checked >= 10  # sanity: we actually exercised the mutating routes
 
 
+def test_os_write_routes_refuse_requests_through_a_local_proxy(monkeypatch):
+    from src.core.backends import sd_backend
+
+    monkeypatch.setattr(sd_backend, "detect_sd_cards",
+                        lambda _line: pytest.fail("a proxied request scanned drives"))
+    app, _socketio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                                host_shell_loopback=True, trusted_proxies=["127.0.0.1"])
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["authenticated"] = True
+        sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
+        sess["csrf"] = "token"
+    headers = {"X-Forwarded-For": "203.0.113.9", "X-CSRF-Token": "token"}
+    for method, path in (("get", "/api/os/choices"),
+                         ("get", "/api/os/work/status?work_id=missing"),
+                         ("post", "/api/os/work"),
+                         ("post", "/api/os/work/confirm")):
+        response = getattr(client, method)(path, headers=headers)
+        assert response.status_code == 403, path
+
+
 def test_tails_reports_a_persistent_device():
     # Inject a tracker with a device seen across the last few windows (relative to real now, so the
     # endpoint's time.time() query lands in the same span) → it flags as a persistent tail.

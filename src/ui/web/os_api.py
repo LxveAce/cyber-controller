@@ -2,22 +2,17 @@
 
 from __future__ import annotations
 
-import ipaddress
-
 from flask import abort, jsonify, request, session
 
 from src.core.os_work import OSWorkService
+from src.ui.web import gate_api
 
 
-def register(app, socketio, *, requires_auth, requires_csrf, body, local_only):
+def register(app, socketio, *, requires_auth, requires_csrf, body, local_only, behind_proxy):
     work = OSWorkService(lambda event: socketio.emit("os_work", event))
 
     def local_request():
-        try:
-            loopback = ipaddress.ip_address(request.remote_addr).is_loopback
-        except (TypeError, ValueError):
-            loopback = False
-        if not local_only or not loopback:
+        if not local_only or not gate_api.made_here(behind_proxy):
             abort(403)
 
     @app.route("/api/os/choices")
