@@ -75,7 +75,7 @@ def test_restore_checks_the_private_copy_after_the_backup_changes(tmp_path, monk
     assert (outcome.ok, handed) == (True, [b"original"])
 
 
-@pytest.mark.parametrize("end", [1, -1, RuntimeError("tool stopped")])
+@pytest.mark.parametrize("end", [1, -1, OSError(5, "tool stopped")])
 def test_failed_plain_backup_keeps_the_chosen_file_and_removes_its_stage(
         monkeypatch, tmp_path, end):
     out = tmp_path / "bk.bin"
@@ -123,9 +123,116 @@ def test_failed_stage_that_cannot_be_removed_is_named(monkeypatch, tmp_path):
                                 lambda percent, message: said.append(message),
                                 chip="esp32", size="0x8") is False
     assert stage is not None and stage.is_file()
-    assert str(stage) in said[-1]
+    assert stage.name in said[-1]
+    assert str(stage) not in said[-1]
     assert "incomplete" in said[-1].lower()
     assert not out.exists()
+
+
+def test_non_os_runner_fault_is_not_reported_as_a_backup_failure(monkeypatch, tmp_path):
+    def fake_run_stream(argv, on_line):
+        Path(argv[-1]).write_bytes(b"part")
+        raise RuntimeError("runner bug")
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+    out = tmp_path / "bk.bin"
+
+    with pytest.raises(RuntimeError, match="runner bug"):
+        FlashEngine().backup("TEST-PORT", out, chip="esp32", size="0x8")
+    assert sorted(tmp_path.iterdir()) == []
+
+
+def test_qt_worker_logs_a_non_os_fault(caplog):
+    from src.ui.qt.flash_tab import _OpWorker
+
+    def fail(_progress):
+        raise RuntimeError("runner bug")
+
+    _OpWorker(fail).run()
+
+    assert "Flash operation failed" in caplog.text
+    assert "runner bug" in caplog.text
+
+
+@pytest.mark.parametrize("size, expected", [
+    ("8", 8), ("0x8", 8), ("1MB", 1024 * 1024), ("4MB", 4 * 1024 * 1024),
+])
+def test_backup_size_bytes(size, expected):
+    assert flash_engine._backup_size_bytes(size) == expected
+
+
+@pytest.mark.parametrize("prior", [False, True], ids=["new name", "prior pair"])
+def test_publish_pair_moves_both_files_and_removes_the_prior_pair(tmp_path, prior):
+    stage = tmp_path / ".stage"
+    stage.write_bytes(b"new image")
+    Path(str(stage) + ".meta").write_bytes(b"new metadata")
+    out = tmp_path / "bk.bin"
+    meta = tmp_path / "bk.bin.meta"
+    if prior:
+        out.write_bytes(b"old image")
+        meta.write_bytes(b"old metadata")
+
+    assert flash_engine._publish_backup_pair(str(stage), str(out)) == []
+    assert out.read_bytes() == b"new image"
+    assert meta.read_bytes() == b"new metadata"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["bk.bin", "bk.bin.meta"]
+
+
+@pytest.mark.parametrize("prior, fail_at", [
+    (False, 1), (False, 2), (True, 1), (True, 2), (True, 3), (True, 4),
+])
+def test_publish_pair_restores_each_file_after_a_failed_rename(
+        monkeypatch, tmp_path, prior, fail_at):
+    stage = tmp_path / ".stage"
+    stage.write_bytes(b"new image")
+    staged_meta = Path(str(stage) + ".meta")
+    staged_meta.write_bytes(b"new metadata")
+    out = tmp_path / "bk.bin"
+    meta = tmp_path / "bk.bin.meta"
+    if prior:
+        out.write_bytes(b"old image")
+        meta.write_bytes(b"old metadata")
+    replace = flash_engine.os.replace
+    calls = 0
+
+    def fail_one(src, dst):
+        nonlocal calls
+        calls += 1
+        if calls == fail_at:
+            raise OSError(5, "rename refused")
+        return replace(src, dst)
+
+    monkeypatch.setattr(flash_engine.os, "replace", fail_one)
+
+    with pytest.raises(OSError) as failed:
+        flash_engine._publish_backup_pair(str(stage), str(out))
+    assert "rename refused" in str(failed.value)
+    assert stage.read_bytes() == b"new image"
+    assert staged_meta.read_bytes() == b"new metadata"
+    assert out.exists() is prior
+    assert meta.exists() is prior
+    if prior:
+        assert out.read_bytes() == b"old image"
+        assert meta.read_bytes() == b"old metadata"
+    assert sorted(p.name for p in tmp_path.iterdir()) == (
+        [".stage", ".stage.meta", "bk.bin", "bk.bin.meta"] if prior else
+        [".stage", ".stage.meta"])
+
+
+def test_backup_failure_uses_system_reason_without_raw_exception_path(monkeypatch, tmp_path):
+    def fake_run_stream(argv, on_line):
+        Path(argv[-1]).write_bytes(b"part")
+        raise OSError(13, "Access denied", str(tmp_path / "private-name"))
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+    said = []
+
+    assert FlashEngine().backup("TEST-PORT", tmp_path / "bk.bin",
+                                lambda percent, message: said.append(message),
+                                chip="esp32", size="0x8") is False
+    assert "Access denied" in said[-1]
+    assert str(tmp_path) not in said[-1]
+    assert "[Errno" not in said[-1]
 
 
 @pytest.mark.parametrize("length", [0, 4, 8, 9])
@@ -160,7 +267,7 @@ def test_metadata_failure_publishes_neither_artifact(monkeypatch, tmp_path, exis
 
     def fail_meta(path, **kwargs):
         Path(path + ".meta").write_text("partial", encoding="utf-8")
-        raise OSError("metadata refused")
+        raise OSError(5, "metadata refused")
 
     monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
     monkeypatch.setattr(backup, "write_meta", fail_meta)
@@ -197,7 +304,7 @@ def test_failed_publication_preserves_the_previous_pair(monkeypatch, tmp_path, f
         nonlocal calls
         calls += 1
         if calls == fail_at:
-            raise OSError("rename refused")
+            raise OSError(5, "rename refused")
         return replace(src, dst)
 
     monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
@@ -228,7 +335,7 @@ def test_failed_sidecar_move_to_new_path_leaves_no_backup(monkeypatch, tmp_path)
         nonlocal calls
         calls += 1
         if calls == 2:
-            raise OSError("sidecar move refused")
+            raise OSError(5, "sidecar move refused")
         return replace(src, dst)
 
     monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
