@@ -59,6 +59,24 @@ def test_stop_reports_a_choice_changed_between_lines(bench, monkeypatch):
     assert "may still be transmitting" in result.detail
 
 
+def test_stop_cuts_later_lines_when_choice_flag_changes_but_name_stays(bench, monkeypatch):
+    board = bench.plug("TEST_PORT", "lxveos", board=ChoiceBoard("TEST_PORT"), known=False)
+    bench.dm.set_firmware("TEST_PORT", "lxveos", forced=True)
+    engine = BroadcastEngine(bench.dm, _Bus())
+    original = bench.dm.wait_for_answer
+
+    def release_choice_after_first(binding):
+        bench.dm.set_firmware("TEST_PORT", "lxveos", forced=False)
+        return original(binding)
+
+    monkeypatch.setattr(bench.dm, "wait_for_answer", release_choice_after_first)
+    result, = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.BROADCAST)
+
+    assert board.wire == ["evilportal stop"]
+    assert result.status == "failed" and result.written == 1 and result.of == 3
+    assert "may still be transmitting" in result.detail
+
+
 def test_clear_before_dispatch_skips_with_continuing_transmission_warning(bench):
     board = bench.plug("TEST_PORT", "marauder", board=ChoiceBoard("TEST_PORT"), known=False)
     engine = BroadcastEngine(bench.dm, _Bus())
