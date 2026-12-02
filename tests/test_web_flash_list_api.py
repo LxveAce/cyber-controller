@@ -20,7 +20,7 @@ pytest.importorskip("flask")
 
 from conftest import PROFILES_DIR
 
-from src.core import flash_badges, qflipper_tool
+from src.core import flash_badges, flash_inventory, qflipper_tool
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine, FlashOutcome
@@ -148,6 +148,27 @@ def _shipped_names():
 
 
 # -- GET /api/firmware-list ---------------------------------------------------------------------
+
+
+def test_requirement_check_is_a_separate_authenticated_request(rig, monkeypatch):
+    checked = []
+    original = flash_inventory.for_profile
+
+    def inspect(raw, build="", *, check_versions=False):
+        checked.append(check_versions)
+        return original(raw, build, check_versions=check_versions)
+
+    monkeypatch.setattr(flash_inventory, "for_profile", inspect)
+    signed_out = rig.app.test_client()
+    assert signed_out.get("/api/firmware-requirements?profile_id=catsniffer").status_code == 401
+    answer = rig.client.get("/api/firmware-requirements?profile_id=catsniffer")
+    assert answer.status_code == 200
+    assert answer.get_json()["backend"] == "cc2538_bsl"
+    assert checked == [False]
+    answer = rig.client.get("/api/firmware-requirements?profile_id=catsniffer&check_versions=1")
+    assert answer.status_code == 200
+    assert checked[-1] is True
+    assert rig.client.get("/api/firmware-requirements?profile_id=absent").status_code == 404
 
 def test_signed_out_the_list_is_answered_as_every_route_is(rig):
     signed_out = rig.app.test_client()

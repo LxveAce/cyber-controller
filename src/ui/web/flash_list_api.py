@@ -15,9 +15,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
-from flask import jsonify
+from flask import jsonify, request
 
-from src.core import flash_badges
+from src.core import flash_badges, flash_inventory
 
 
 def refusal(row: flash_badges.Row, unproven: Any) -> dict[str, Any] | None:
@@ -46,3 +46,18 @@ def register(app, *, requires_auth, profiles: Mapping[str, Path]) -> None:
         listing = flash_badges.rows(paths=profiles)
         return jsonify({"rows": [row.as_dict() for row in listing],
                         "cats": flash_badges.categories(listing)})
+
+    @app.route("/api/firmware-requirements")
+    @requires_auth
+    def api_firmware_requirements():
+        profile_id = request.args.get("profile_id", "")
+        build = request.args.get("build", "")
+        check = request.args.get("check_versions", "0")
+        if (len(profile_id) > 100 or len(build) > 120 or not build.isprintable()
+                or check not in ("0", "1")):
+            return jsonify({"error": "invalid request"}), 400
+        for path in profiles.values():
+            raw = flash_badges._read(path)
+            if raw and raw.get("id") == profile_id:
+                return jsonify(flash_inventory.for_profile(raw, build, check_versions=check == "1"))
+        return jsonify({"error": "unknown profile"}), 404

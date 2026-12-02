@@ -1,6 +1,8 @@
 """External requirements of a selected firmware build, without starting a tool."""
 from __future__ import annotations
 
+import subprocess
+
 from src.core import flash_backends, flash_badges, flash_inventory, qflipper_tool
 from src.core.backends import rtl8720_backend
 
@@ -86,3 +88,67 @@ def test_named_nrf_program_precedes_the_default_and_bad_override_is_named(monkey
     assert item["path"] == fallback
     assert item["configured_path_missing"] == "gone"
     assert "gone" in item["next_step"]
+
+
+def test_version_check_is_explicit_bounded_and_uses_no_board_argument(monkeypatch, tmp_path):
+    program = str(tmp_path / "qFlipper-cli.exe")
+    (tmp_path / "qFlipper-cli.exe").touch()
+    monkeypatch.setenv("CC_QFLIPPER", program)
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 0, "qFlipper 1.3.3")
+
+    monkeypatch.setattr(flash_inventory.subprocess, "run", run)
+    raw = {"id": "f", "backend": "qflipper"}
+    assert flash_inventory.for_profile(raw)["requirements"][0]["version"] == "unknown"
+    assert calls == []
+    item = flash_inventory.for_profile(raw, check_versions=True)["requirements"][0]
+    assert item["version"] == "1.3.3"
+    assert calls[0][0] == [program, "--version"]
+    assert calls[0][1]["timeout"] <= 3
+    assert calls[0][1]["shell"] is False
+    assert calls[0][1]["stdin"] == subprocess.DEVNULL
+
+
+def test_a_timeout_and_a_program_that_cannot_start_leave_version_unknown(monkeypatch, tmp_path):
+    program = str(tmp_path / "nrfutil")
+    monkeypatch.setattr(flash_backends.shutil, "which", lambda name: program
+                        if name == "nrfutil" else None)
+    raw = {"id": "n", "backend": "nrf_dfu"}
+
+    def timed_out(argv, **_kwargs):
+        raise subprocess.TimeoutExpired(argv, 3)
+
+    monkeypatch.setattr(flash_inventory.subprocess, "run", timed_out)
+    item = flash_inventory.for_profile(raw, check_versions=True)["requirements"][0]
+    assert item["version"] == "unknown"
+    assert "timed out" in item["version_reason"]
+    monkeypatch.setattr(flash_inventory.subprocess, "run", lambda *_a, **_k:
+                        (_ for _ in ()).throw(OSError("cannot start")))
+    item = flash_inventory.for_profile(raw, check_versions=True)["requirements"][0]
+    assert item["version"] == "unknown"
+    assert "could not start" in item["version_reason"]
+
+
+def test_an_unreadable_version_and_a_tool_without_safe_probe_remain_unknown(monkeypatch, tmp_path):
+    program = str(tmp_path / "nrfutil")
+    monkeypatch.setattr(flash_backends.shutil, "which", lambda name: program
+                        if name in ("nrfutil", "hackrf_spiflash") else None)
+    calls = []
+
+    def run(argv, **_kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "help only")
+
+    monkeypatch.setattr(flash_inventory.subprocess, "run", run)
+    nrf = flash_inventory.for_profile({"id": "n", "backend": "nrf_dfu"},
+                                      check_versions=True)["requirements"][0]
+    hackrf = flash_inventory.for_profile({"id": "h", "backend": "hackrf_spiflash"},
+                                         check_versions=True)["requirements"][0]
+    assert nrf["version"] == "unknown"
+    assert "no readable version" in nrf["version_reason"]
+    assert hackrf["version"] == "unknown"
+    assert "No safe version" in hackrf["version_reason"]
+    assert calls == [[program, "--version"]]
