@@ -59,6 +59,7 @@ from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, Macr
 from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
 from src.core.target_freshness import summarize_freshness
+from src.protocols import resolve_protocol_name
 from src.security import web_lockout
 from src.security.audit_trail import AuditTrail
 from src.security.desktop_bootstrap import LOOPBACK_HOSTS, BootstrapResult, DesktopBootstrap
@@ -563,7 +564,7 @@ def create_app(
         confirmed=lambda data: _confirmed(data),
         confirm_body=lambda danger, text, error: _confirm_body(danger, text, error),
         gated=lambda port: _gated(port), max_line=_MAX_COMMAND_LEN,
-        firmware_of=lambda port: _firmware_of(port))
+        danger_of=lambda line, port: _danger_of(line, port))
 
     from src.ui.web import relay_api
     relay_api.register(
@@ -2846,14 +2847,26 @@ def create_app(
         return jsonify({"status": "disconnected", "port": port})
 
     def _firmware_of(port: str) -> str:
-        """The detected firmware for *port* (or "") — used to make the consent gates info-aware."""
+        """The registered action identity of a port, or empty when none is known."""
         dev = device_manager.get_device(port) if port else None
-        return getattr(dev, "firmware", "") if dev is not None else ""
+        if dev is None:
+            return ""
+        return dev.firmware or resolve_protocol_name(dev.name) or ""
 
     def _relayed_of(port: str) -> str:
         """What a person said runs on the board the LxveNode on *port* relays, or ""."""
         dev = device_manager.get_device(port) if port else None
         return dev.relays if dev is not None else ""
+
+    def _danger_of(command: str, port: str) -> str:
+        """The worse of today's firmware reading and the action identity's reading."""
+        dev = device_manager.get_device(port) if port else None
+        firmware = dev.firmware if dev is not None else ""
+        relayed = dev.relays if dev is not None else ""
+        today = safety.command_danger(command, firmware, relayed)
+        aligned = _firmware_of(port)
+        return (today if aligned == firmware else safety.worst_of(
+            today, safety.command_danger(command, aligned, relayed)))
 
     # All device writes share these checks. Safety settings govern when a dangerous
     # command requires explicit confirmation. A board waiting at its Dead Man's Switch
@@ -2914,7 +2927,7 @@ def create_app(
         person started, and a broadcast's as a line to several boards (*origin*)."""
         if device_manager.gate(port) is not None:
             return _gated(port)
-        danger = safety.command_danger(command, _firmware_of(port), _relayed_of(port))
+        danger = _danger_of(command, port)
         if _needs_confirm(danger) and not confirmed:
             return 403, _confirm_body(
                 danger, command, "This command is dangerous. Confirm it to send it.", port)
@@ -3068,8 +3081,7 @@ def create_app(
                          "was sent to any device. Unlock it or leave it out.",
                 "gated": True, "ports": gated, "gates": [_gate_body(port) for port in gated],
             }), 409
-        danger = safety.worst_of(*(safety.command_danger(command, _firmware_of(p), _relayed_of(p))
-                                   for p in ports))
+        danger = safety.worst_of(*(_danger_of(command, p) for p in ports))
         offensive = bool(danger)
         if _needs_confirm(danger) and not _confirmed(data):
             return jsonify(_confirm_body(
@@ -3426,7 +3438,12 @@ def create_app(
                 "missing": missing,
             }), 400
         resolved = resolve_macro(macro, variables)
-        danger = macro_danger(resolved, _firmware_of(port), _relayed_of(port))
+        firmware = _firmware_of(port)
+        relayed = _relayed_of(port)
+        danger = macro_danger(resolved, firmware, relayed)
+        device = device_manager.get_device(port)
+        if device is not None and firmware != device.firmware:
+            danger = safety.worst_of(danger, macro_danger(resolved, device.firmware, relayed))
         offensive = bool(danger)
         if _needs_confirm(danger) and not _confirmed(data):
             return jsonify(_confirm_body(
@@ -3507,7 +3524,7 @@ def create_app(
     # send a dangerous command, and the router checks again after filling in target values.
     def _rule_danger(rule: Any) -> str:
         port = rule.device_port
-        return safety.command_danger(rule.command_template, _firmware_of(port), _relayed_of(port))
+        return _danger_of(rule.command_template, port)
 
     def _rule_to_dict(r: Any) -> dict:
         tt = r.target_type.value if getattr(r, "target_type", None) is not None else ""
@@ -3569,7 +3586,7 @@ def create_app(
         port = str(data.get("device_port", "")).strip()
         if not name or not command or not port:
             return jsonify({"error": "name, command_template and device_port are required"}), 400
-        danger = safety.command_danger(command, _firmware_of(port), _relayed_of(port))
+        danger = _danger_of(command, port)
         offensive = bool(danger)
         if _needs_confirm(danger) and not _confirmed(data):
             return jsonify(_confirm_body(
