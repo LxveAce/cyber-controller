@@ -1852,6 +1852,22 @@ def test_the_only_build_rejected_by_every_matching_board_starts_no_tool(rig):
     assert rig.nothing_happened()
 
 
+@pytest.mark.parametrize("variant", ["fw_rp2040.dfu", "rp2040"])
+def test_a_named_build_rejected_by_every_matching_board_starts_no_tool(rig, variant):
+    rig.programs["dfu-util"] = "/usr/bin/dfu-util"
+    rig.build("fw_rp2040.dfu", dfuse_file())
+    boards = [{"name": "Pico", "chip": "rp2040", "backend": "uf2"},
+              {"name": "Tiny", "chip": "rp2040", "dfu_package": "tiny.dfu"}]
+
+    outcome = rig.flash("dfu", boards=boards, variant=variant)
+
+    assert outcome == FlashOutcome(
+        False, message="Nothing was written. This profile's board rules do not accept "
+                       "fw_rp2040.dfu for Pico or Tiny. Choose a build accepted by this profile.",
+        wrote=False, chip="rp2040")
+    assert rig.nothing_happened()
+
+
 def test_a_name_that_fits_several_builds_of_the_profiles_chip_names_the_chip(rig):
     builds = three_builds(rig)
 

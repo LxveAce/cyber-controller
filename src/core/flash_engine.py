@@ -2042,6 +2042,12 @@ class FlashEngine:
         if profile.variant:
             named = self._named_build(builds, profile.variant, on_line, progress, chip)
             if named:
+                if not isinstance(named, FlashOutcome):
+                    takes, others = _boards_of(named, profile)
+                    if not takes and others:
+                        on_line(f"[variant] {named['name']} is not accepted for "
+                                f"{', '.join(others)}")
+                        return self._refused(progress, _no_board_takes(named, others), chip=chip)
                 return named
             if builds:
                 on_line(f"[variant] {profile.variant} is not among the {len(builds)} builds")
