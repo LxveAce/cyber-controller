@@ -34,7 +34,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
-from src.core import flash_core, kept_files, tails as _tails, tool_process
+from src.core import flash_core, kept_files, tool_process
+from src.core import tails as _tails
 from src.core.backends import sd_backend as sd
 from src.core.resources import resource_path
 
