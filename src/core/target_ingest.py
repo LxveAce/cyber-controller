@@ -507,7 +507,20 @@ class TargetIngestor:
         if record is None:
             return None
         hearing, current = record
-        return hearing.prints_from_air() if current() else None
+        if not current():
+            return None
+        if self._devices is not None:
+            device = self._devices.get_device(port)
+            if device is not None and device.firmware == "flipper":
+                bind = getattr(self._devices, "bind", None)
+                if bind is not None:
+                    bound = bind(port)
+                    if (bound is None or bound.wire is None
+                            or bound.wire.answered_on != bound.epoch):
+                        return None
+                elif device.firmware_forced:
+                    return None
+        return hearing.prints_from_air()
 
     def note_command_writing(self, port: str, command: str) -> Callable[[], None] | None:
         """Tell the ingestor that *command* is about to be written to *port*.
