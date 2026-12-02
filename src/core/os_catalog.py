@@ -588,7 +588,7 @@ def flash_os_image(entry: OSImage, resolved: Resolved, image_path: str, device: 
 
 def write_prepared_image(prepared: PreparedImage, device: str, on_line: Line,
                          on_progress: Progress = None, *,
-                         expected_identity: Optional[str] = None) -> int:
+                         expected_target: Optional[Dict] = None) -> int:
     """Write bytes that still match the checked image, then read them back."""
     digest = hashlib.sha256()
     with open(prepared.image_path, "rb") as fh:
@@ -597,8 +597,8 @@ def write_prepared_image(prepared: PreparedImage, device: str, on_line: Line,
     if digest.hexdigest() != prepared.digest or os.path.getsize(prepared.image_path) != prepared.size:
         raise ValueError("image changed after verification; prepare it again")
     kwargs = {"confirmed": True}
-    if expected_identity is not None:
-        kwargs["expected_identity"] = expected_identity
+    if expected_target is not None:
+        kwargs["expected_target"] = expected_target
     rc = sd.write_image(prepared.image_path, device, on_line, on_progress, **kwargs)
     if rc != 0:
         on_line(f"[os] write FAILED (exit {rc})")

@@ -347,8 +347,13 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
     # reads "Fixed"), so removability must key off the real MSFT_Disk signals: BusType + IsSystem/IsBoot.
     ps_cmd = (
         "Get-Disk | Where-Object { $_.BusType -ne 'NVMe' -and $_.BusType -ne 'SATA' -and $_.BusType -ne 'RAID' } "
-        "| Select-Object Number, FriendlyName, Size, BusType, IsSystem, IsBoot, IsOffline "
-        "| ConvertTo-Json -Compress"
+        "| Select-Object Number, FriendlyName, Size, BusType, IsSystem, IsBoot, IsOffline, "
+        "IsRemovable, UniqueId, SerialNumber, "
+        "@{Name='VolumeLabels';Expression={@(Get-Partition -DiskNumber $_.Number "
+        "-ErrorAction SilentlyContinue "
+        "| Get-Volume -ErrorAction SilentlyContinue | ForEach-Object { "
+        "if ($_.FileSystemLabel) { $_.FileSystemLabel } else { '(unlabeled)' } })}} "
+        "| ConvertTo-Json -Compress -Depth 4"
     )
     try:
         r = subprocess.run(
@@ -370,6 +375,8 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
         removable_buses = ("USB", "SD", "MMC")
         for d in data:
             num = d.get("Number")
+            if num is None:
+                continue
             size = d.get("Size", 0)
             name = d.get("FriendlyName", f"Disk {num}")
             bus = d.get("BusType", "")
@@ -388,6 +395,11 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
                 "size": size,
                 "bus": bus,
                 "removable": removable,
+                "identity": str(d.get("UniqueId") or d.get("SerialNumber") or "").strip(),
+                "system": bool(d.get("IsSystem")),
+                "boot": bool(d.get("IsBoot")),
+                "fixed": not bool(d.get("IsRemovable")),
+                "labels": [str(label) for label in (d.get("VolumeLabels") or [])],
             })
     except Exception as e:
         on_line(f"[sd] Windows disk detection error: {e}")
@@ -399,7 +411,7 @@ def _detect_sd_linux(on_line: Line) -> List[Dict]:
     cards: List[Dict] = []
     try:
         r = subprocess.run(
-            ["lsblk", "-J", "-b", "-o", "NAME,SIZE,RM,TYPE,TRAN,MODEL"],
+            ["lsblk", "-J", "-b", "-o", "NAME,SIZE,RM,TYPE,TRAN,MODEL,SERIAL,WWN,MOUNTPOINTS"],
             capture_output=True, text=True, timeout=10,
         )
         if r.returncode != 0:
@@ -429,6 +441,13 @@ def _detect_sd_linux(on_line: Line) -> List[Dict]:
                 "size": size,
                 "bus": tran,
                 "removable": True,
+                "identity": str(dev.get("wwn") or dev.get("serial") or "").strip(),
+                "system": any(m in ("/", "/boot", "/boot/efi") for m in
+                              (dev.get("mountpoints") or [])),
+                "boot": any(m in ("/", "/boot", "/boot/efi") for child in
+                            (dev.get("children") or []) for m in (child.get("mountpoints") or [])),
+                "fixed": not removable,
+                "labels": [],
             })
     except Exception as e:
         on_line(f"[sd] Linux disk detection error: {e}")
@@ -474,6 +493,11 @@ def _detect_sd_macos(on_line: Line) -> List[Dict]:
                 "size": size,
                 "bus": info.get("BusProtocol", ""),
                 "removable": True,
+                "identity": str(info.get("SerialNumber") or info.get("MediaUUID") or "").strip(),
+                "system": bool(info.get("Internal", True)),
+                "boot": bool(info.get("Bootable", False)),
+                "fixed": not bool(removable),
+                "labels": [],
             })
     except Exception as e:
         on_line(f"[sd] macOS disk detection error: {e}")
@@ -505,10 +529,21 @@ def detect_sd_cards(on_line: Line) -> List[Dict]:
 # SD card write (cross-platform block-level)
 # --------------------------------------------------------------------------- #
 
-def _validate_write_target(device: str, cards: List[Dict], on_line: Line) -> Dict:
+def _validate_write_target(device: str, cards: List[Dict], on_line: Line,
+                           expected_target: Optional[Dict] = None) -> Dict:
     """Confirm device is in the detected-removable list. Returns the card dict or raises."""
+    if expected_target and sum(c["device"] == device for c in cards) != 1:
+        raise ValueError("drive path is absent or ambiguous")
     for c in cards:
         if c["device"] == device:
+            if expected_target:
+                if not c.get("identity"):
+                    raise ValueError("drive identity is unavailable")
+                for field in ("identity", "size", "bus", "system", "boot", "fixed", "labels"):
+                    if c.get(field) != expected_target.get(field):
+                        raise ValueError(f"drive {field} changed since selection")
+                if c.get("system") or c.get("boot"):
+                    raise ValueError("refusing a system or boot drive")
             if not c.get("removable"):
                 raise ValueError(f"refusing to write to non-removable drive: {device}")
             if c["size"] and c["size"] >= _MAX_SD_BYTES:
@@ -694,7 +729,7 @@ def _write_windows(img_path: str, device: str, on_line: Line,
 
 def write_image(img_path: str, device: str, on_line: Line,
                 on_progress: Optional[Callable[[float], None]] = None,
-                confirmed: bool = False) -> int:
+                confirmed: bool = False, expected_target: Optional[Dict] = None) -> int:
     """Write a raw .img to an SD card device. Returns 0 on success.
 
     Safety: device MUST have been returned by detect_sd_cards(). The confirmed
@@ -707,7 +742,7 @@ def write_image(img_path: str, device: str, on_line: Line,
 
     # re-detect and validate the target is still a removable drive
     cards = detect_sd_cards(on_line)
-    card = _validate_write_target(device, cards, on_line)
+    card = _validate_write_target(device, cards, on_line, expected_target)
     on_line(f"[sd] target confirmed: {card['name']} ({card['device']})")
 
     # Refuse an image that can't fit the card BEFORE opening the device — otherwise the write fails
