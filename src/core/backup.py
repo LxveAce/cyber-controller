@@ -108,6 +108,8 @@ def list_backups(backup_dir: Optional[str] = None):
         if not f.endswith(".bin"):
             continue
         path = os.path.join(d, f)
+        if not os.path.isfile(path) or os.path.islink(path):
+            continue
         try:
             size = os.path.getsize(path)
         except OSError:
