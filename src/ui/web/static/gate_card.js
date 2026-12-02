@@ -374,7 +374,7 @@
       } catch (_) {
         if (!response) return { ok: false, status: 0, data: null };
       }
-      const readable = data !== null && typeof data === "object";
+      const readable = data !== null && typeof data === "object" && !Array.isArray(data);
       return { ok: response.status === 200 && readable, status: response.status, data: readable ? data : null };
     }
 
@@ -442,6 +442,9 @@
         if (answer.ok && answer.data.ok === true) {
           if (answer.data.state && typeof answer.data.state === "object") state = answer.data.state;
           say(done(answer.data) || "");
+        } else if (answer.status === 200 && !answer.data) {
+          say("The change may have been made. The app's answer could not be read. Checking the access gate again.");
+          return refresh();
         } else say(refused(answer));
         render();
       });
