@@ -352,8 +352,8 @@ def test_a_dangerous_action_asks_first_and_sends_nothing(ws):
     body = answer.get_json()
     assert (body["needs_confirm"], body["danger"]) == (True, "lab-only")
     assert body["error"] == "This action transmits. Confirm authorized use to run it."
-    assert body["label"] == asked_words("select -a 3 ; attack -t deauth", answered=ANSWERED)
-    assert conn.wire == [ASKED]
+    assert body["label"] == asked_words("select -a 3 ; attack -t deauth")
+    assert conn.wire == []
 
 
 @pytest.mark.parametrize("said", ["true", 1, "yes"])
@@ -364,7 +364,7 @@ def test_only_a_literal_true_confirms_a_run(ws, said):
     answer = ws.post("/api/targets/action", run_body(ws.found(), confirm=said, consent=said))
 
     assert answer.status_code == 403
-    assert conn.wire == [ASKED]
+    assert conn.wire == []
 
 
 @pytest.mark.parametrize("word", ["confirm", "consent"])
@@ -378,8 +378,8 @@ def test_a_confirmed_run_writes_every_line_with_the_firmware_s_terminator(ws, wo
 
     assert answer.status_code == 200
     assert answer.get_json() == {"status": "sent", "port": "COM7", "action": "Deauth AP",
-                                 "lines": DEAUTH}
-    assert conn.wire == [ASKED, ASKED, "select -a 3\n", "attack -t deauth\n"]
+                                 "lines": DEAUTH, "note": ANSWERED}
+    assert conn.wire == [ASKED, "select -a 3\n", "attack -t deauth\n"]
     assert [(event["action"], event["port"], event["status"]) for event in ran] == [
         ("Deauth AP", "COM7", "sent")]
 
@@ -417,7 +417,7 @@ def test_the_safety_settings_and_the_notice_decide_for_a_run_as_for_a_typed_comm
     typed = ws.post("/api/command", {"port": "COM7", "command": "attack -t deauth"})
 
     assert (run.status_code, typed.status_code) == ((403, 403) if asked else (200, 200))
-    assert conn.wire == ([ASKED] if asked else
+    assert conn.wire == ([] if asked else
                          [ASKED, "select -a 3\n", "attack -t deauth\n", "attack -t deauth\n"])
 
 
@@ -505,9 +505,9 @@ def test_a_board_that_answers_the_first_line_with_its_prompt_gets_no_more(ws, mo
     body = answer.get_json()
     assert (body["status"], body["written"], body["of"]) == ("partly", 1, 2)
     assert "gated" not in body and "Dead Man's Switch" in body["error"]
-    assert conn.wire == [ASKED, ASKED, "select -a 3\n"]
+    assert conn.wire == [ASKED, "select -a 3\n"]
     *asked, record = records(ws)
-    assert [question["command"] for question in asked] == ["info -a 3"] * 2
+    assert [question["command"] for question in asked] == ["info -a 3"]
     assert (record["command"], record["offensive"]) == ("select -a 3", False)
 
 
@@ -554,7 +554,7 @@ def test_a_run_cut_off_after_its_first_line_says_how_many_went(ws):
         "status": "partly", "written": 1, "of": 2,
         "error": "1 of 2 commands went to COM7. The next was not sent: COM7 is not the "
                  "connection this was started on. The rest were not sent."}
-    assert conn.wire == [ASKED, ASKED, "select -a 3\n"]
+    assert conn.wire == [ASKED, "select -a 3\n"]
     assert replacement["conn"].wire == []
 
 
@@ -587,7 +587,7 @@ def test_a_line_that_may_have_reached_the_board_is_said_to_be_unknown(ws):
         "status": "unknown", "written": 1, "of": 2,
         "error": "The app cannot tell whether command 2 of 2 reached COM7: The port went "
                  "away. Nothing after it was sent."}
-    assert conn.wire == [ASKED, ASKED, "select -a 3\n"], "it is not tried again"
+    assert conn.wire == [ASKED, "select -a 3\n"], "it is not tried again"
 
 
 def test_a_run_needs_the_page_s_token(ws):
@@ -634,7 +634,7 @@ def test_a_run_draws_on_the_same_limit_as_a_typed_command(ws, clock):
     clock[0] += WINDOW
 
     assert ws.run(run_body(key)).status_code == 200
-    assert conn.wire == [*sent, ASKED, ASKED, "select -a 3\n", "attack -t deauth\n"]
+    assert conn.wire == [*sent, ASKED, "select -a 3\n", "attack -t deauth\n"]
 
 
 def test_a_run_refused_for_its_fields_still_counts_against_the_limit(ws, clock):
@@ -774,10 +774,10 @@ def test_a_run_goes_to_the_board_it_names_and_to_no_other(ws):
     on_com7 = ws.run(run_body(key))
 
     assert (on_com7.status_code, on_com7.get_json()["port"]) == (200, "COM7")
-    assert com7.wire == [ASKED, ASKED, "select -a 3\n", "attack -t deauth\n"]
+    assert com7.wire == [ASKED, "select -a 3\n", "attack -t deauth\n"]
     assert com8.wire == ["channel -s 6\n", "sniffpmkid\n"]
     assert [(record["port"], record["name"]) for record in records(ws)] == [
-        ("COM8", "Sniff PMKID"), *[("COM7", "Deauth AP")] * 3]
+        ("COM8", "Sniff PMKID"), *[("COM7", "Deauth AP")] * 2]
 
 
 def test_a_run_cut_off_on_the_board_it_names_leaves_the_other_alone(ws):
@@ -809,7 +809,7 @@ def test_a_board_at_its_prompt_stops_only_the_runs_that_name_it(ws):
     went = ws.run(run_body(key))
 
     assert went.status_code == 200
-    assert (com7.wire, com8.wire) == ([ASKED, ASKED, "select -a 3\n", "attack -t deauth\n"], [])
+    assert (com7.wire, com8.wire) == ([ASKED, "select -a 3\n", "attack -t deauth\n"], [])
 
 
 def test_a_target_action_is_not_put_into_a_macro_being_recorded(ws, tmp_path):
@@ -823,7 +823,7 @@ def test_a_target_action_is_not_put_into_a_macro_being_recorded(ws, tmp_path):
 
     assert ws.run(run_body(ws.found())).status_code == 200
 
-    assert conn.wire == ["scanap\n", ASKED, ASKED, "select -a 3\n", "attack -t deauth\n"]
+    assert conn.wire == ["scanap\n", ASKED, "select -a 3\n", "attack -t deauth\n"]
     assert recorder.recording_status()["steps"] == 1
 
 
@@ -841,7 +841,7 @@ def test_a_run_that_wrote_is_recorded_once_with_every_line(ws):
     assert ws.run(run_body(key)).status_code == 200
 
     *asked, record = records(ws)
-    assert [question["command"] for question in asked] == ["info -a 3"] * 2
+    assert [question["command"] for question in asked] == ["info -a 3"]
     assert {name: value for name, value in record.items() if name != "ip"} == {
         "command": "select -a 3 ; attack -t deauth", "user": "admin", "port": "COM7",
         "target": key, "name": "Deauth AP", "offensive": True, "written": 2, "of": 2}
@@ -868,7 +868,7 @@ def test_a_run_that_wrote_nothing_is_not_recorded(ws):
     conn.emit(PROMPT_LINE)
     ws.run(run_body(key))
 
-    assert [record["command"] for record in records(ws)] == ["info -a 3"]
+    assert [record["command"] for record in records(ws)] == []
 
 
 def test_a_run_cut_off_part_way_is_recorded_with_only_the_lines_that_went(ws):
@@ -879,9 +879,9 @@ def test_a_run_cut_off_part_way_is_recorded_with_only_the_lines_that_went(ws):
 
     ws.run(run_body(key))
 
-    assert conn.wire == [ASKED, ASKED, "select -a 3\n"]
+    assert conn.wire == [ASKED, "select -a 3\n"]
     *asked, record = records(ws)
-    assert [question["command"] for question in asked] == ["info -a 3"] * 2
+    assert [question["command"] for question in asked] == ["info -a 3"]
     assert (record["command"], record["written"], record["of"]) == ("select -a 3", 1, 2)
     assert record["offensive"] is False, "only the selection went, and it transmits nothing"
     assert "not_known" not in record
@@ -898,9 +898,9 @@ def test_a_line_cut_off_before_it_went_is_not_judged_but_one_that_went_is(ws):
 
     ws.run(run_body(key, action="Evil Portal", lines=lines))
 
-    assert conn.wire == [ASKED, ASKED, "evilportal -c setap 3\n"]
+    assert conn.wire == [ASKED, "evilportal -c setap 3\n"]
     *asked, record = records(ws)
-    assert [question["command"] for question in asked] == ["info -a 3"] * 2
+    assert [question["command"] for question in asked] == ["info -a 3"]
     assert (record["command"], record["offensive"]) == ("evilportal -c setap 3", True)
 
 
@@ -984,7 +984,7 @@ def test_a_line_that_may_have_gone_is_recorded_apart_as_not_known(
     assert ws.run(run_body(key)).status_code == 502
 
     *asked, record = records(ws)
-    assert [question["command"] for question in asked] == ["info -a 3"] * 2
+    assert [question["command"] for question in asked] == ["info -a 3"]
     assert (record["command"], record["not_known"]) == (command, not_known)
     assert (record["written"], record["of"], record["offensive"]) == (seen, 2, offensive)
 

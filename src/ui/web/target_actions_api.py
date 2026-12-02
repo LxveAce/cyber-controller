@@ -11,8 +11,9 @@ network's name may have printed is asked about whatever they say, with the reaso
 (``doubt`` in the list). A yes counts only for the words this app asked with last for that
 action on that target, which it keeps itself: with none, or other words, it asks again. An
 action by number on a board whose firmware has a question for it (``check`` in the list) asks
-the board first which network the number is, and none of its lines goes (409) unless the board
-names the target's. The core's run makes every check before
+the person first when confirmation is required. On yes, it asks the board which network the
+number is, and none of its lines goes (409) unless the board names the target's. The run's
+answer says the board's reply is not sure. The core's run makes every check before
 anything is written, and writes each line bound to the connection the run began on, so it is
 the only way these routes reach a board. A run is never tried again here: a line that may have
 reached the board is said to be not known.

@@ -204,7 +204,7 @@ def deauth_c(**changed):
             "lines": ["select -a 2", "attack -t deauth"], **changed}
 
 
-def test_a_run_on_a_number_of_a_scan_asks_the_board_first_and_a_yes_asks_again(ws):
+def test_a_run_on_a_number_of_a_scan_asks_the_person_before_the_board(ws):
     # The board scanned three networks and holds them at 0, 1 and 2, as the app counted.
     ws.start()
     conn = ws.board()
@@ -215,12 +215,11 @@ def test_a_run_on_a_number_of_a_scan_asks_the_board_first_and_a_yes_asks_again(w
     went = ws.post("/api/targets/action", deauth_c(confirm=True))
 
     assert asked.status_code == 403
-    assert asked.get_json()["label"] == asked_words("select -a 2 ; attack -t deauth", 2,
-                                                    answered=SAID)
+    assert asked.get_json()["label"] == asked_words("select -a 2 ; attack -t deauth", 2)
     assert (went.status_code, went.get_json()) == (200, {
         "status": "sent", "port": "COM7", "action": "Deauth AP",
-        "lines": ["select -a 2", "attack -t deauth"]})
-    assert conn.wire == ["scanall\n", "info -a 2\n", "info -a 2\n", "select -a 2\n",
+        "lines": ["select -a 2", "attack -t deauth"], "note": SAID})
+    assert conn.wire == ["scanall\n", "info -a 2\n", "select -a 2\n",
                          "attack -t deauth\n"]
 
 
@@ -235,9 +234,10 @@ def test_a_board_that_names_another_network_is_sent_no_action_and_the_run_says_w
     answer = ws.run(deauth_c())
 
     assert (answer.status_code, answer.get_json()) == (409, {
-        "error": "COM7 says its network number 2 is 02:00:00:00:00:0b, not 02:00:00:00:00:0c. "
-                 "The app's numbers are off. The app sent only the question info -a 2. Scan "
-                 "again, then run the action.", "sent": 0})
+        "error": "COM7 answered 02:00:00:00:00:0b for network number 2; the app expected "
+                 "02:00:00:00:00:0c. A device nearby can write such an answer. The app sent "
+                 "only the question info -a 2. Scan again for fresh numbers, then run the "
+                 "action.", "sent": 0})
     assert conn.wire == ["scanall\n", "info -a 2\n"]
 
 
@@ -308,7 +308,7 @@ def test_the_question_is_recorded_on_its_own_before_the_action(ws):
 
     assert ws.run(deauth_c()).status_code == 200
 
-    assert records(ws) == [QUESTION, QUESTION, {
+    assert records(ws) == [QUESTION, {
         "command": "select -a 2 ; attack -t deauth", "user": "admin", "port": "COM7",
         "target": "ap:" + C, "name": "Deauth AP", "offensive": True, "written": 2, "of": 2}]
 

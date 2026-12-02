@@ -250,21 +250,12 @@ class Bench:
         return self.pool.get(seen.key)
 
     def ask(self, target: Target, name: str = "Deauth AP", port: str = "COM3") -> None:
-        """The app asks the person about *name* on *target* in the words it would ask with
-        now, as it does before a run they must confirm: for an action by number, with what the
-        board on *port* answers about its number at their end."""
+        """Keep the words the app asks before a run that needs confirmation."""
         for offer in ActionResolver(self.dm).offers(target):
             for action in offer.actions:
                 if (offer.port, action.name) == (port, name):
-                    self.asked.ask((target.key, port, name), self.words(target, action, port))
-
-    def words(self, target: Target, action, port: str = "COM3") -> str:
-        words = action_resolver.ask_words(action)
-        if not action.check:
-            return words
-        number = target.extra["index"]
-        return words + "\n\n" + action_resolver.ANSWERED.format(
-            port=port, index=number, found=self.boards[port].listed.get(number, "").lower())
+                    self.asked.ask((target.key, port, name),
+                                   action_resolver.ask_words(action))
 
     def run(self, name: str = "Deauth AP", lines=DEAUTH, *, port: str = "COM3",
             confirmed: bool = True, settings: dict | None = None,
@@ -344,7 +335,8 @@ def test_a_confirmed_run_writes_every_line_to_the_board(bench):
     run = bench.run(lines=list(DEAUTH))
 
     assert (run.port, run.name, run.lines) == ("COM3", "Deauth AP", DEAUTH)
-    assert (run.outcome, run.written, run.danger, run.reason) == ("sent", 2, "lab-only", "")
+    assert (run.outcome, run.written, run.danger, run.reason) == (
+        "sent", 2, "lab-only", ANSWERED_3)
     assert board.wire == [CHECK, *DEAUTH]
 
 
@@ -387,9 +379,9 @@ def test_a_dangerous_action_waits_for_a_confirmation_and_writes_nothing(bench):
     run = bench.run(confirmed=False)
 
     assert (run.outcome, run.written, run.danger) == ("needs_confirm", 0, "lab-only")
-    assert run.reason == asked_words("select -a 3 ; attack -t deauth", answered=ANSWERED_3)
+    assert run.reason == asked_words("select -a 3 ; attack -t deauth")
     assert "Command:  select -a 3 ; attack -t deauth" in run.reason
-    assert board.wire == [CHECK]
+    assert board.wire == []
 
 
 @pytest.mark.parametrize("said", ["false", "no", 1])
@@ -400,7 +392,7 @@ def test_only_a_literal_true_confirms_a_dangerous_action(bench, said):
     run = bench.run(confirmed=said)
 
     assert (run.outcome, run.written) == ("needs_confirm", 0)
-    assert board.wire == [CHECK]
+    assert board.wire == []
 
 
 def test_an_illegal_action_is_asked_about_in_the_words_for_it(bench, monkeypatch):
@@ -876,8 +868,8 @@ def test_a_yes_counts_only_for_the_words_the_app_asked_with_last(bench):
                              asked=bench.asked, hear=bench.ingestor)
 
     assert (told.outcome, told.reason) == (
-        "needs_confirm", asked_words(" ; ".join(DEAUTH), answered=ANSWERED_3))
-    assert went.outcome == "sent" and board.wire == [CHECK, CHECK, *DEAUTH]
+        "needs_confirm", asked_words(" ; ".join(DEAUTH)))
+    assert went.outcome == "sent" and board.wire == [CHECK, *DEAUTH]
     assert not bench.asked.take((found.key, "COM3", "Deauth AP"), told.reason)
 
 
@@ -942,7 +934,7 @@ def test_a_yes_whose_run_may_have_written_is_taken(bench, at, failure, outcome):
     again = say_yes(bench, found)
 
     assert (ran.outcome, again.outcome) == (outcome, "needs_confirm")
-    assert board.wire == [CHECK, *DEAUTH[:at - 1], CHECK]
+    assert board.wire == [CHECK, *DEAUTH[:at - 1]]
 
 
 def test_the_app_keeps_the_words_of_its_newest_questions():
@@ -1028,7 +1020,7 @@ def test_only_a_literal_true_answers_the_words_the_app_asked_with(bench, said):
                             origin=Origin.PERSON, confirmed=said, settings=DEFAULTS,
                             asked=bench.asked, hear=bench.ingestor)
 
-    assert (run.outcome, board.wire) == ("needs_confirm", [CHECK, CHECK])
+    assert (run.outcome, board.wire) == ("needs_confirm", [])
 
 
 def test_a_yes_counts_for_the_action_it_was_asked_about_and_for_no_other(bench):
@@ -1043,7 +1035,7 @@ def test_a_yes_counts_for_the_action_it_was_asked_about_and_for_no_other(bench):
                              asked=bench.asked, hear=bench.ingestor)
 
     assert (asked.outcome, went.outcome) == ("needs_confirm", "sent")
-    assert board.wire == [CHECK, CHECK, CHECK, *DEAUTH]
+    assert board.wire == [CHECK, *DEAUTH]
 
 
 def test_a_yes_on_one_board_is_asked_again_on_another(bench):
