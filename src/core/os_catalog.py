@@ -346,6 +346,12 @@ def verify_gpg_detached(target_path: str, sig_path: str, fingerprint: Optional[s
     ended = (flash_core.tool_ended(proc.code, gpg, seen_gone=proc.seen_gone,
                                    whole=120, on_port=False, writes_board=False)
              if isinstance(proc.code, tool_process.Cut) or not proc.seen_gone else None)
+    if not fingerprint:
+        if ended:
+            on_line(f"[os] gpg verify error: {ended.message}")
+        on_line("[os] no pinned key fingerprint for this image — a GPG signature alone can't prove "
+                "authenticity; deferring to the SHA-256 check.")
+        return None
     if "BADSIG" in flat:
         on_line("[os] GPG signature NOT valid for the expected key")
         if ended:
@@ -365,14 +371,6 @@ def verify_gpg_detached(target_path: str, sig_path: str, fingerprint: Optional[s
         return False
     if ended:
         on_line(f"[os] gpg verify error: {ended.message}")
-        return None
-    if not fingerprint:
-        # A good signature from an UNPINNED key proves nothing about authenticity — ANY key in the local
-        # keyring (including one an attacker planted) satisfies VALIDSIG. Don't rubber-stamp it as trusted:
-        # report "can't establish" (None) so the caller falls through to the SHA-256 anchor instead of
-        # writing an image on the strength of a meaningless signature.
-        on_line("[os] no pinned key fingerprint for this image — a GPG signature alone can't prove "
-                "authenticity; deferring to the SHA-256 check.")
         return None
     if have_good and proc.code != 0:
         end = flash_core.tool_ended(proc.code, gpg, whole=120,
