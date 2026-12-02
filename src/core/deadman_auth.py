@@ -79,6 +79,7 @@ _GATE_CHATTER = re.compile(r"suicide-gate\s*:|^\s*SM>", re.IGNORECASE)
 # board behind it does, so it says nothing of a gate there.
 _NODE_FRAME = re.compile(r"\s*LX(?:VE)?NODE/\d{1,20}\s+\w+\b")
 _NODE_RX_FRAME = re.compile(r"\s*LX(?:VE)?NODE/\d{1,20}\s+rx\b")
+_NODE_LIKE = re.compile(r"\s*LX(?:VE)?NODE/", re.IGNORECASE)
 
 #: What the watch keeps when ordinary output lifted a gate with no unlock waiting for its answer.
 #: The gate prints nothing after its prompt until a line is typed (GateInput_serial.cpp:72-99,
@@ -210,7 +211,7 @@ def attempts_left(line: str) -> Optional[int]:
 def _printed_on(line: str) -> bool:
     """Whether *line* is ordinary output: not blank, and begun neither as the gate's own nor as
     an LxveNode base's."""
-    return bool(line.strip()) and not _GATE_OWN.match(line) and not _NODE_FRAME.match(line)
+    return bool(line.strip()) and not _GATE_OWN.match(line) and not _NODE_LIKE.match(line)
 
 
 class GateWatch:

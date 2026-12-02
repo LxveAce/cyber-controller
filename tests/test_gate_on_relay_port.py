@@ -288,6 +288,21 @@ def test_a_plain_port_still_lifts_its_guard_on_ordinary_output(monkeypatch):
         hub.close()
 
 
+def test_a_lowercase_node_like_line_does_not_lift_a_plain_guard(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9", firmware="marauder"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, PROMPT, "lxnode/1 link tier=lora")
+
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is False
+    finally:
+        dm.close_connection("COM9")
+
+
 def test_stop_all_holds_the_node_and_still_reaches_another_board(page, monkeypatch):
     port, dm, hub, _client = page
     other = Recorder()
