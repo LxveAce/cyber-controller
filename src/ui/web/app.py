@@ -52,7 +52,7 @@ from flask import (
 from flask_socketio import SocketIO, emit
 
 from src.config import settings as app_settings
-from src.core import flash_backends, flash_badges, host_shell, node_provision
+from src.core import flash_backends, flash_badges, host_shell, node_provision, tool_process
 from src.core.channel_survey import survey_channels
 from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
@@ -1960,15 +1960,21 @@ def create_app(
 
     # One crack at a time. The flag is read by the worker's should_stop and guarded by the lock; a UI can
     # only ever have one run in flight (409 otherwise), so we don't track per-run identity.
-    _crack_run = {"busy": False, "stop": False, "proc": None, "key": "", "wordlist": ""}
+    _crack_run = {"busy": False, "stop": False, "handle": None, "key": "", "wordlist": ""}
     _crack_lock = threading.Lock()
+
+    def _cancel_crack_handle(handle: Any) -> None:
+        if isinstance(handle, tool_process.CaptureHandle):
+            handle.cancel()
+        else:
+            handle.terminate()
 
     def _stop_crack() -> None:
         with _crack_lock:
             _crack_run["stop"] = True
-            proc = _crack_run["proc"]
-        if proc is not None:
-            proc.terminate()
+            handle = _crack_run["handle"]
+        if handle is not None:
+            _cancel_crack_handle(handle)
 
     @app.route("/api/crack/run", methods=["POST"])
     @requires_auth
@@ -2049,15 +2055,12 @@ def create_app(
         def _emit(line: Any) -> None:
             socketio.emit("crack_log", {"line": str(line)})
 
-        def _register_proc(proc: Any) -> None:
-            # Hold the external tool's process so a stop can kill it (native cancels via should_stop).
-            # A run starts its next tool after the first one exits, so one that starts after the
-            # stop is terminated here.
+        def _register_proc(handle: Any) -> None:
             with _crack_lock:
-                _crack_run["proc"] = proc
+                _crack_run["handle"] = handle
                 stopped = _crack_run["stop"]
             if stopped:
-                proc.terminate()
+                _cancel_crack_handle(handle)
 
         def _worker() -> None:
             try:
@@ -2096,7 +2099,7 @@ def create_app(
             _remove_hash_file()
             with _crack_lock:
                 _crack_run["busy"] = False
-                _crack_run["proc"] = None
+                _crack_run["handle"] = None
                 _crack_run["key"] = ""
                 _crack_run["wordlist"] = ""
             release_work()
@@ -2109,7 +2112,7 @@ def create_app(
     @requires_csrf
     def api_crack_stop():
         """Cancel the in-flight crack: the native engine polls should_stop; an external engine
-        (aircrack/hashcat) is killed via the process handle registered during the run."""
+        is ended through its owned cancellation handle."""
         _stop_crack()
         return jsonify({"stopping": True})
 
