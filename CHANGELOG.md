@@ -536,6 +536,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A refused mission step no longer writes the full command to the DEBUG log. The INFO log keeps the command's first word, and the step result still carries the command for its caller.
 - When a connected board has no detected firmware but its name is a registered firmware, web consent uses that name and keeps the earlier danger reading if it is stricter. Typed sends, broadcasts, macros and rules use this reading, and a partial target action's record uses it too. An unregistered name remains unknown; a line that asked before still asks.
 - A release build that none of a firmware profile's matching boards accepts is refused before download or tool start, even when named as a variant. The workspace offers only builds allowed by the profile's board rules and says when none fit.
+- On Windows, a tool is put into the app's job before it runs. If the app cannot hold or resume it, the tool is ended and the app says it did not start.
+- ADB, Realtek and the CYD flash probe now ask the system to end the tool and its children on a whole-run timeout or cancellation. Output that continues to arrive no longer keeps ADB or Realtek running past its limit. If the app cannot see the tree end, these helpers say it may still hold the port and do not report success.
 
 ## [2.0.1] — 2026-09-04
 
