@@ -176,8 +176,15 @@ class TargetIngestor:
             firmware = ""
         source_ctx = {"port": port, "firmware": firmware, "connection_id": str(connection_epoch)}
         hearing = getattr(protocol, "hearing", None)
+        device = None
+        bind = None
+        bound = None
         if hearing is not None:
             device = None if self._devices is None else self._devices.get_device(port)
+            if firmware == "flipper" and self._devices is not None:
+                bind = getattr(self._devices, "bind", None)
+                if bind is not None:
+                    bound = bind(port)
             # What the app saw run on the board and has not seen stopped, in this connection
             # or before it.
             running = () if device is None else device.seen_running + device.running_when_ended
@@ -192,7 +199,15 @@ class TargetIngestor:
         def this_connection() -> bool:
             # A board that came back is a new connection, and its record is the one attached
             # to that connection, seeded with what the app saw run before.
-            return current_attachment() and getattr(conn, "is_connected", False)
+            if not current_attachment() or not getattr(conn, "is_connected", False):
+                return False
+            if firmware != "flipper":
+                return True
+            if bound is None:
+                return device is not None and not device.firmware_forced and bind is None
+            wire = bound.wire
+            return (wire is not None and wire.epoch == bound.epoch
+                    and wire.answered_on == bound.epoch)
 
         def on_line(line: str) -> None:
             # A firmware that prints some records with no line end hands several over in one
@@ -507,20 +522,7 @@ class TargetIngestor:
         if record is None:
             return None
         hearing, current = record
-        if not current():
-            return None
-        if self._devices is not None:
-            device = self._devices.get_device(port)
-            if device is not None and device.firmware == "flipper":
-                bind = getattr(self._devices, "bind", None)
-                if bind is not None:
-                    bound = bind(port)
-                    if (bound is None or bound.wire is None
-                            or bound.wire.answered_on != bound.epoch):
-                        return None
-                elif device.firmware_forced:
-                    return None
-        return hearing.prints_from_air()
+        return hearing.prints_from_air() if current() else None
 
     def note_command_writing(self, port: str, command: str) -> Callable[[], None] | None:
         """Tell the ingestor that *command* is about to be written to *port*.
