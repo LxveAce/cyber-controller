@@ -837,9 +837,18 @@
     <h2 id="desktop-close-title">Work is still running</h2>
     <p id="desktop-close-words" style="white-space:pre-line;overflow-wrap:anywhere"></p>
     <p id="desktop-close-status" role="status"></p>
-    <div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">
+    <div class="row" id="desktop-close-choices" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">
       <button type="button" class="btn" id="desktop-close-keep">Keep the app open</button>
       <button type="button" class="btn acc" id="desktop-close-when-safe">Close when this work is safe to leave</button>
+      <button type="button" class="btn" id="desktop-close-end-now">End this work and close now</button>
+    </div>
+    <div id="desktop-close-confirmation" hidden>
+      <p>Ending now can leave this work incomplete:</p>
+      <p id="desktop-close-confirm-words" style="white-space:pre-line;overflow-wrap:anywhere"></p>
+      <div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn" id="desktop-close-back">Go back</button>
+        <button type="button" class="btn" id="desktop-close-confirm-end">Yes, end this work and close now</button>
+      </div>
     </div>
   </div>
 </div>

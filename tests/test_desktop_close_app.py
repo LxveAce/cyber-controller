@@ -87,3 +87,48 @@ def test_untracked_board_write_still_holds_the_chosen_close(request):
         assert live.post("/api/desktop-close/when-safe", {}).status_code == 200
         assert not closed.is_set()
     assert closed.wait(5)
+
+
+def test_end_now_route_requires_the_explicit_second_yes(request):
+    live = request.getfixturevalue("desktop_fixture")()
+    hold = live.app.extensions["cc_close_hold"]
+    release = live.app.extensions["cc_runtime_work"].reserve(
+        "erase on board A", must_finish=True, kind="erase", target="board A")
+    try:
+        assert not hold.request().may_close
+        refused = live.post("/api/desktop-close/end-now", {})
+        assert refused.status_code == 400
+        assert not hold.status().may_close
+        accepted = live.post("/api/desktop-close/end-now", {"confirm": "end-this-work"})
+        assert accepted.status_code == 200
+        assert accepted.get_json()["may_close"]
+    finally:
+        release()
+
+
+def test_end_now_asks_a_board_write_to_stop_as_meant(request):
+    live = request.getfixturevalue("desktop_fixture")()
+    hold = live.app.extensions["cc_close_hold"]
+    with live.engine._port_guard("board A", "erase"):
+        assert live.engine._writing()
+        assert not hold.request().may_close
+        response = live.post("/api/desktop-close/end-now", {"confirm": "end-this-work"})
+        assert response.status_code == 200
+        assert live.engine._busy_ports["board A"].stop.is_set()
+
+
+def test_end_now_reaches_the_window_exit_once_when_a_tool_keeps_its_port(request):
+    from src.core.flash_engine import _Work
+
+    live = request.getfixturevalue("desktop_fixture")()
+    held = _Work("board A", "erase", "work", 0)
+    held.over = True
+    held.held.append(type("Tool", (), {"gone": lambda self: False})())
+    live.engine._busy_ports["board A"] = held
+    hold = live.app.extensions["cc_close_hold"]
+    exits = []
+    hold.on_safe(lambda: exits.append(True))
+    assert not hold.request().may_close
+    assert live.post("/api/desktop-close/end-now", {"confirm": "end-this-work"}).status_code == 200
+    assert hold.request().may_close
+    assert exits == [True]

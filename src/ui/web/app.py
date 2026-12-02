@@ -4407,9 +4407,25 @@ def create_app(
         work.close(server_lifecycle.STOP_WAIT_SECONDS, max(0, deadline - time.monotonic()))
         flash_engine.wait_for_close(max(0, deadline - time.monotonic()))
 
+    def _stop_for_explicit_close():
+        failed = []
+        for row in flash_engine.close_work():
+            if row["over"]:
+                continue
+            try:
+                flash_engine.cancel(row["port"], meant=True)
+            except Exception as exc:
+                failed.append(exc)
+        try:
+            os_work.begin_close()
+        except Exception as exc:
+            failed.append(exc)
+        if failed:
+            raise ExceptionGroup("some work could not be asked to stop", failed)
+
     close_hold = server_lifecycle.DesktopCloseHold(
         _close_work, _begin_close, os_work.stop_checking_for_close,
-        wait=_wait_for_safe_close)
+        wait=_wait_for_safe_close, stop_now=_stop_for_explicit_close)
     app.extensions["cc_close_hold"] = close_hold
 
     def _desktop_close_only():
@@ -4419,7 +4435,8 @@ def create_app(
     def _close_answer(answer):
         return jsonify({"may_close": answer.may_close,
                         "work": [vars(item) for item in answer.work],
-                        "error": answer.error, "requested": answer.requested})
+                        "error": answer.error, "requested": answer.requested,
+                        "waiting": answer.waiting})
 
     @app.route("/api/desktop-close/status", methods=["POST"])
     @requires_auth
@@ -4441,6 +4458,15 @@ def create_app(
     def desktop_close_dismiss():
         _desktop_close_only()
         return _close_answer(close_hold.dismiss())
+
+    @app.route("/api/desktop-close/end-now", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def desktop_close_end_now():
+        _desktop_close_only()
+        if _json_body().get("confirm") != "end-this-work":
+            return jsonify({"error": "confirm the work that may be left incomplete"}), 400
+        return _close_answer(close_hold.end_now())
 
     app.extensions["cc_begin_close"] = _begin_close
     app.extensions["cc_finish_close"] = _finish_close

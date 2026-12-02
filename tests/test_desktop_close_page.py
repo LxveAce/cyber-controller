@@ -21,8 +21,11 @@ def test_desktop_page_has_one_notice_with_exact_choices(monkeypatch, tmp_path):
         assert page.count('id="desktop-close-notice"') == 1
         assert page.count('id="desktop-close-keep"') == 1
         assert page.count('id="desktop-close-when-safe"') == 1
+        assert page.count('id="desktop-close-end-now"') == 1
+        assert page.count('id="desktop-close-confirm-end"') == 1
         assert "Keep the app open" in page
         assert "Close when this work is safe to leave" in page
+        assert "End this work and close now" in page
         assert "desktop_close_notice.js" in page
     finally:
         app.extensions["cc_begin_close"]()
