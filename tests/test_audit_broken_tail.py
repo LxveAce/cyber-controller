@@ -126,6 +126,23 @@ def test_restart_shifts_an_older_file_without_losing_it(path):
     assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "next"]
 
 
+@pytest.mark.parametrize("after_start", [False, True])
+def test_complete_deep_json_is_kept_as_a_broken_segment(path, after_start):
+    trail = AuditTrail(path, max_bytes=1_000_000)
+    trail.record("first")
+    deep = b"[" * 100_000 + b"]" * 100_000 + b"\n"
+    original = path.read_bytes() + deep
+    path.write_bytes(original)
+    if not after_start:
+        trail = AuditTrail(path, max_bytes=1_000_000)
+
+    trail.record("next")
+
+    assert path.with_name("audit-trail.1.jsonl").read_bytes() == original
+    assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "next"]
+    assert trail.verify_integrity() == (False, 1)
+
+
 def test_an_appender_that_wins_the_lock_is_not_overwritten(path, monkeypatch):
     first = AuditTrail(path, max_bytes=4096)
     second = AuditTrail(path, max_bytes=4096)
