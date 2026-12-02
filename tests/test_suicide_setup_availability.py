@@ -1,13 +1,13 @@
 """Fail-closed packaging behavior for the optional Dead Man's Switch runtime."""
 
 import getpass
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from src.core import suicide_setup
+from src.core import tool_process
 
 
 def test_cli_reports_unavailable_before_collecting_secrets(monkeypatch, tmp_path, capsys):
@@ -133,9 +133,9 @@ def test_runtime_rejects_importable_module_with_no_usable_interface(monkeypatch,
     module = SimpleNamespace(__name__="synthetic_broken_nvs_parent")
     _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))
     monkeypatch.setattr(
-        suicide_setup.subprocess,
-        "run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1, b"missing leaf dependency"),
+        tool_process,
+        "capture",
+        lambda *_args, **_kwargs: tool_process.CaptureResult(1, "missing leaf dependency", "", True),
     )
 
     available, reason = suicide_setup.dms_runtime_status()
@@ -149,8 +149,8 @@ def test_runtime_accepts_nested_callable_generator_without_cli_probe(monkeypatch
     module = SimpleNamespace(nvs_part_gen=SimpleNamespace(generate=lambda *_args: None))
     _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))
     monkeypatch.setattr(
-        suicide_setup.subprocess,
-        "run",
+        tool_process,
+        "capture",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not launch CLI")),
     )
 
@@ -164,9 +164,9 @@ def test_runtime_accepts_probed_cli_only_generator(monkeypatch, tmp_path):
 
     def fake_run(command, **kwargs):
         calls.append((command, kwargs))
-        return subprocess.CompletedProcess(command, 0, b"usage: synthetic_cli_nvs generate")
+        return tool_process.CaptureResult(0, "usage: synthetic_cli_nvs generate", "", True)
 
-    monkeypatch.setattr(suicide_setup.subprocess, "run", fake_run)
+    monkeypatch.setattr(tool_process, "capture", fake_run)
 
     assert suicide_setup.dms_runtime_status() == (True, "ready")
     assert calls[0][0] == [
@@ -176,15 +176,14 @@ def test_runtime_accepts_probed_cli_only_generator(monkeypatch, tmp_path):
         "generate",
         "--help",
     ]
-    assert calls[0][1]["stdin"] is subprocess.DEVNULL
-    assert calls[0][1]["timeout"] == 5
+    assert calls[0][1]["whole"] == 5
 
 
 def test_runtime_rejects_malformed_script_descriptor_without_raising(monkeypatch, tmp_path):
     _patch_complete_runtime(monkeypatch, tmp_path, ("script", object()))
     monkeypatch.setattr(
-        suicide_setup.subprocess,
-        "run",
+        tool_process,
+        "capture",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not launch CLI")),
     )
 
@@ -201,9 +200,9 @@ def test_runtime_rejects_wrong_callable_signature_when_cli_fallback_fails(monkey
 
     def fake_run(command, **_kwargs):
         calls.append(command)
-        return subprocess.CompletedProcess(command, 1, b"no runnable module")
+        return tool_process.CaptureResult(1, "no runnable module", "", True)
 
-    monkeypatch.setattr(suicide_setup.subprocess, "run", fake_run)
+    monkeypatch.setattr(tool_process, "capture", fake_run)
 
     available, reason = suicide_setup.dms_runtime_status()
 
@@ -228,9 +227,9 @@ def test_runtime_probes_nested_noncallable_generator_fallback(monkeypatch, tmp_p
 
     def fake_run(command, **_kwargs):
         calls.append(command)
-        return subprocess.CompletedProcess(command, 0, b"nested generate usage")
+        return tool_process.CaptureResult(0, "nested generate usage", "", True)
 
-    monkeypatch.setattr(suicide_setup.subprocess, "run", fake_run)
+    monkeypatch.setattr(tool_process, "capture", fake_run)
 
     assert suicide_setup.dms_runtime_status() == (True, "ready")
     assert calls == [
@@ -249,8 +248,8 @@ def test_runtime_rejects_cli_only_generator_in_frozen_app(monkeypatch, tmp_path)
     _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))
     monkeypatch.setattr(suicide_setup.sys, "frozen", True, raising=False)
     monkeypatch.setattr(
-        suicide_setup.subprocess,
-        "run",
+        tool_process,
+        "capture",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not launch app exe")),
     )
 
@@ -265,8 +264,8 @@ def test_runtime_accepts_callable_generator_in_frozen_app(monkeypatch, tmp_path)
     _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))
     monkeypatch.setattr(suicide_setup.sys, "frozen", True, raising=False)
     monkeypatch.setattr(
-        suicide_setup.subprocess,
-        "run",
+        tool_process,
+        "capture",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not launch app exe")),
     )
 
@@ -279,8 +278,8 @@ def test_runtime_rejects_script_generator_in_frozen_app(monkeypatch, tmp_path):
     _patch_complete_runtime(monkeypatch, tmp_path, ("script", script))
     monkeypatch.setattr(suicide_setup.sys, "frozen", True, raising=False)
     monkeypatch.setattr(
-        suicide_setup.subprocess,
-        "run",
+        tool_process,
+        "capture",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not launch app exe")),
     )
 
@@ -290,23 +289,32 @@ def test_runtime_rejects_script_generator_in_frozen_app(monkeypatch, tmp_path):
     assert "unavailable in this frozen application" in reason
 
 
-@pytest.mark.parametrize(
-    "failure",
-    [OSError("cannot launch generator"), subprocess.TimeoutExpired(["generator"], 5)],
-)
-def test_runtime_cli_probe_failures_are_unavailable(monkeypatch, tmp_path, failure):
+@pytest.mark.parametrize("code", [tool_process.NOT_STARTED, tool_process.TIMED_OUT])
+def test_runtime_cli_probe_failures_are_unavailable(monkeypatch, tmp_path, code):
     module = SimpleNamespace(__name__="synthetic_cli_nvs")
     _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))
 
     def fail_probe(*_args, **_kwargs):
-        raise failure
+        return tool_process.CaptureResult(code, "", "", True)
 
-    monkeypatch.setattr(suicide_setup.subprocess, "run", fail_probe)
+    monkeypatch.setattr(tool_process, "capture", fail_probe)
 
     available, reason = suicide_setup.dms_runtime_status()
 
     assert available is False
     assert "could not be validated" in reason
+
+
+def test_runtime_rejects_zero_exit_with_unseen_child(monkeypatch, tmp_path):
+    module = SimpleNamespace(__name__="synthetic_cli_nvs")
+    _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))
+    monkeypatch.setattr(tool_process, "capture", lambda *_a, **_k:
+                        tool_process.CaptureResult(0, "usage: generate", "", False))
+
+    available, reason = suicide_setup.dms_runtime_status()
+
+    assert not available
+    assert "not seen to end" in reason
 
 
 def test_runtime_rejects_incompatible_build_bundle_before_prompt(monkeypatch, tmp_path):
@@ -371,8 +379,8 @@ def test_runtime_rejects_deferred_generator_interfaces(monkeypatch, tmp_path, ge
     module = SimpleNamespace(generate=generators[generator_kind])
     _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))
     monkeypatch.setattr(
-        suicide_setup.subprocess,
-        "run",
+        tool_process,
+        "capture",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not probe CLI")),
     )
 
