@@ -3292,6 +3292,9 @@ class SerialConnection:
                 passed_on = cb(line)
             except Exception as exc:
                 self._log_callback_failure("Line", exc)
+                if index == 0:
+                    self._safe_log(logging.WARNING, "A serial line was withheld because its mask failed")
+                    return
             else:
                 if index == 0 and isinstance(passed_on, str):
                     line = passed_on

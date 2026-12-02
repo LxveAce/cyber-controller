@@ -277,6 +277,17 @@ class GateWatch:
         self._said = ""  # the gate's last line: it decides the form of the unlock
         self._rx_tail = ""
         self._remember_relay_gate = True
+        self._mask_failed = False
+
+    def mask_failed(self) -> None:
+        """Keep the gate closed when its first line reader could not establish a safe view."""
+        with self._changed:
+            self._mask_failed = self.gated = True
+            self.prompt = ""
+            self.notice = "A serial line was withheld because its mask failed."
+            self._answer = NOT_SURE
+            self._unlock_sent = False
+            self._changed.notify_all()
 
     def feed(self, line: str) -> str:
         """Take one line from the device, as it came, and give the line the port's other
@@ -289,6 +300,13 @@ class GateWatch:
         The port is gated before this returns, and any write admitted before the line was read
         has finished. It cannot do more than that: a line still unread in the serial driver is
         not known here, so a write can still cross a prompt that is on its way in."""
+        try:
+            return self._feed(line)
+        except Exception:
+            self.mask_failed()
+            raise
+
+    def _feed(self, line: str) -> str:
         record = self._relay_now() if self._relay_now is not None else None
         if record is not None:
             self.use_record(record)
@@ -358,6 +376,8 @@ class GateWatch:
               doubt: tuple[str, ...]) -> None:
         """Move the gate for one classified line. *doubt* is what the air rule named for a line
         of the gate. Call with the condition held."""
+        if self._mask_failed:
+            return
         if any(echo.is_echo(line) for echo in self._echoes):
             return
         if kind in _GATE_SPEAKS:
@@ -419,6 +439,7 @@ class GateWatch:
         nothing known."""
         with self._changed:
             self.doubt = ()
+            self._mask_failed = False
 
     def use_record(self, node: bool | None) -> None:
         """A named firmware decides the port rule. With no name, a line may have named a node."""
@@ -491,6 +512,8 @@ class GateWatch:
             EraseAsked: The gate is asking to confirm an erase, so nothing was written."""
         with self._one_unlock:
             with self._changed:
+                if self._mask_failed:
+                    raise GateNotShowing
                 if not self.gated:
                     raise GateNotShowing
                 if self.erase_asked:

@@ -513,6 +513,9 @@ def test_a_failed_gate_mask_sends_no_password_to_any_reader_or_log(marauder, mon
     assert not any(PASSWORD in place for place in (displayed, caplog.text))
     assert readers.page() == readers.parsed == readers.noted == []
     assert watch.gated
+    monkeypatch.setattr(watch, "_relay_now", None)
+    watch.feed("ordinary output")
+    assert watch.gated
 
 
 def test_a_later_reader_failure_cannot_restore_the_unmasked_line():
