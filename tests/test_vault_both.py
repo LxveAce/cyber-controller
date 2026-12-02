@@ -1735,3 +1735,14 @@ def test_an_unlock_with_a_proven_code_takes_away_a_kept_slot(home):
 
     assert granted and opened is not None and vault.factors() == ["password", "recovery"]
     assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
+
+
+def test_the_status_says_a_kept_slot_still_opens_the_vault(home, capsys):
+    an_old_password_policy_gate(home)
+    home.unlock("p0")
+
+    access_gate.status_cli()
+
+    assert ("  vault      : " + ONE_FACTOR_WORDS + " Choose 'password' again (--gate-policy "
+            "password) to take that away: after a recovery code is proven, or with your yes to "
+            "going on without one\n") in capsys.readouterr().out
