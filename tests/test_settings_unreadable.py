@@ -165,38 +165,66 @@ def test_a_file_that_reads_and_a_file_that_is_not_there_set_nothing_aside(path):
     assert kept_beside(path) == []
 
 
-def test_a_second_caller_at_the_same_moment_finds_no_file_and_takes_the_defaults(
-        path, monkeypatch):
+@pytest.mark.parametrize("callers", [2, 3])
+def test_readers_do_not_hold_the_unreadable_file_open_during_its_move(
+        path, monkeypatch, callers):
     path.write_bytes(GARBAGE)
-    both_have_read = threading.Barrier(2)
-    reads = []
+    first_read = threading.Event()
+    contended = threading.Event()
+    release_first = threading.Event()
+    release_others = threading.Event()
     real_load = S.json.load
+    real_rename = S.os.rename
+    monkeypatch.setattr(S, "_WRITE_LOCK", WriteLockWatched(S._WRITE_LOCK, contended))
 
     def load(fh):
         try:
             return real_load(fh)
         except ValueError:
-            reads.append(1)
-            if len(reads) <= 2:
-                both_have_read.wait(HAND_OVER_LIMIT)
+            if threading.current_thread().name == "first-reader" and not first_read.is_set():
+                first_read.set()
+                assert release_first.wait(HAND_OVER_LIMIT)
+            elif threading.current_thread().name.startswith("other-reader"):
+                contended.set()
+                assert release_others.wait(HAND_OVER_LIMIT)
             raise
 
+    def rename(source, target):
+        try:
+            return real_rename(source, target)
+        finally:
+            release_others.set()
+
     monkeypatch.setattr(S.json, "load", load)
+    monkeypatch.setattr(S.os, "rename", rename)
     loaded = []
+    errors = []
 
     def call():
-        loaded.append(S.load_settings())
+        try:
+            loaded.append(S.load_settings())
+        except BaseException as exc:
+            errors.append(exc)
 
-    threads = [threading.Thread(target=call) for _ in range(2)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    first = threading.Thread(target=call, name="first-reader")
+    others = [threading.Thread(target=call, name=f"other-reader-{n}")
+              for n in range(callers - 1)]
+    first.start()
+    try:
+        assert first_read.wait(HAND_OVER_LIMIT)
+        for thread in others:
+            thread.start()
+        assert contended.wait(HAND_OVER_LIMIT)
+    finally:
+        release_first.set()
+    for thread in [first, *others]:
+        thread.join(HAND_OVER_LIMIT)
 
-    assert loaded == [S._defaults_copy()] * 2
+    assert not errors and all(not thread.is_alive() for thread in [first, *others])
+    assert loaded == [S._defaults_copy()] * callers
     (kept,) = kept_beside(path)
     assert kept.read_bytes() == GARBAGE
-    assert path not in S._NOT_TO_WRITE, "the second caller found the file gone and held settings"
+    assert path not in S._NOT_TO_WRITE
     S.save_settings(loaded[0])
     assert path.is_file()
 
