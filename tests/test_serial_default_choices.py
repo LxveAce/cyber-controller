@@ -60,7 +60,7 @@ def test_serial_rate_is_saved_read_back_and_used_by_connect(workspace, monkeypat
     assert seen == [("COM7", rate, "web")]
 
 
-@pytest.mark.parametrize("bad", ["not a rate", 19200.5, -19200, 74880, 0])
+@pytest.mark.parametrize("bad", ["not a rate", 19200.5, -19200, 74880, 0, None])
 def test_unlisted_or_malformed_rate_is_refused_before_connect(workspace, monkeypatch, bad):
     client, manager, path = workspace
     assert client.post("/api/settings", json={"serial": {"default_baud": 38400}},
