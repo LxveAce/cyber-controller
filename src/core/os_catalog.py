@@ -384,8 +384,8 @@ def verify_gpg_detached(target_path: str, sig_path: str, fingerprint: Optional[s
             on_line("[os] the pinned signing key isn't in your keyring — can't verify the GPG signature; "
                     "deferring to the SHA-256 check (import the pinned key for full PGP assurance).")
             return None
-        on_line("[os] GPG signature could not be verified")
-        return None
+        on_line("[os] GPG signature NOT valid for the expected key")
+        return False
     good = fingerprint.replace(" ", "") in flat
     on_line("[os] GPG signature " + ("VALID" if good else "NOT valid for the expected key"))
     return good
@@ -446,8 +446,8 @@ def verify_gpg_clearsigned(clearsigned_path: str, fingerprint: Optional[str],
             on_line("[os] the pinned signing key isn't in your keyring — can't verify the clearsigned "
                     "hashes; deferring to the SHA-256 check (import the pinned key for full assurance).")
             return None
-        on_line("[os] clearsigned hashes could not be verified")
-        return None
+        on_line("[os] clearsigned hashes NOT valid for the expected key")
+        return False
     good = fingerprint.replace(" ", "") in flat
     on_line("[os] clearsigned hashes " + ("VALID" if good else "NOT valid for the expected key"))
     return good
