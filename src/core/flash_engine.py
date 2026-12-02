@@ -808,8 +808,11 @@ def _no_folder(why: str) -> str:
             f"folder. The system said: {why}.")
 
 
-def _in_a_scratch_folder(name: str, progress: ProgressCallback | None,
-                         work: Callable[[str], FlashOutcome]) -> FlashOutcome:
+def _in_a_scratch_folder(
+        name: str, progress: ProgressCallback | None,
+        work: Callable[[str], FlashOutcome | RestoreOutcome],
+        refuse: Callable[[str], RestoreOutcome] | None = None,
+        ) -> FlashOutcome | RestoreOutcome:
     """Do *work* in a folder that only this flash has, called *name* and what ``tempfile``
     adds, and remove the folder when the work ends, however it ends. One that the system does
     not let go of is left, and that is logged: it changes nothing of what was written. The
@@ -819,7 +822,12 @@ def _in_a_scratch_folder(name: str, progress: ProgressCallback | None,
     try:
         folder = tempfile.mkdtemp(prefix=name)
     except OSError as exc:
-        return FlashEngine._refused(progress, _no_folder(exc.strerror))
+        message = _no_folder(exc.strerror)
+        if refuse:
+            if progress:
+                progress(0, message)
+            return refuse(message)
+        return FlashEngine._refused(progress, message)
     try:
         return work(folder)
     finally:
@@ -2784,14 +2792,18 @@ class FlashEngine:
         """
         return self._on_the_port(
             port, progress_callback, FlashStatus.FLASHING,
-            lambda: self._restore_from_the_store(port, name, progress_callback, baud),
+            lambda: _in_a_scratch_folder(
+                _A_FILE, progress_callback,
+                lambda scratch: self._restore_from_the_store(
+                    port, name, progress_callback, baud, scratch),
+                lambda message: RestoreOutcome(False, message=message, wrote=False)),
             RestoreOutcome(False, busy=True, message=(
                 f"Port {port} is busy with another flash/backup/erase. Nothing was written.")),
             lambda why: RestoreOutcome(False, wrote=None, message=f"Restore failed. {why}"),
             kind="restore", work_id=work_id)
 
     def _restore_from_the_store(self, port: str, name: str, progress: ProgressCallback | None,
-                                baud: int) -> RestoreOutcome:
+                                baud: int, scratch: str) -> RestoreOutcome:
         on_line = _percent_adapter(progress)
 
         def refused(message: str, **what) -> RestoreOutcome:
@@ -2802,21 +2814,28 @@ class FlashEngine:
         path = flash_backups.path_of(name)
         if path is None:
             return refused(_no_such_backup(name))
-        if _nothing_in((path,)):
+        try:
+            copy = flash_core.copy_into(path, scratch)
+        except OSError:
+            return refused(_nothing_to_write(name))
+        if _nothing_in((copy,)):
             return refused(_nothing_to_write(name))
         record = flash_backups._read_meta(path)
-        intact = flash_backups.verify_backup_integrity(path)["status"]
-        if intact == "mismatch":
-            return refused(_backup_changed(name))
-        if intact != "ok" or not record.get("chip"):
+        if not record.get("sha256") or not record.get("chip"):
             return refused(_backup_with_no_record(name))
+        try:
+            intact = flash_backups._sha256_file(copy) == record["sha256"]
+        except OSError:
+            return refused(_nothing_to_write(name))
+        if not intact:
+            return refused(_backup_changed(name))
         board = flash_core.read_board(port, on_line)
         if not board.chip:
             return refused(_board_not_read(port, board, "restore"), **_unread(board))
         if record["chip"] != board.chip:
             return refused(_backup_of_another_chip(name, record["chip"], port, board.chip),
                            chip=board.chip)
-        size = os.path.getsize(path)
+        size = os.path.getsize(copy)
         if board.flash_mb and size > board.flash_mb * 1024 * 1024:
             return refused(_backup_too_large(name, size, board.flash_mb), chip=board.chip)
         if record.get("size_detected") == "False":
@@ -2836,7 +2855,7 @@ class FlashEngine:
             return refused(_cancelled("restore"), chip=board.chip, stopped=STOPPED_CANCELLED)
         code = flash_core._run_stream(flash_core.esptool_argv(
             "--chip", board.chip, "--port", port, "--baud", str(baud),
-            "write_flash", "-z", *flash_core.AS_IT_IS, "0x0", path), capture)
+            "write_flash", "-z", *flash_core.AS_IT_IS, "0x0", copy), capture)
         if code == tool_process.NOT_STARTED:
             return refused(_not_started("esptool", "restore"), chip=board.chip)
         cut = _cut_short(said, "restore")
