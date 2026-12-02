@@ -62,6 +62,9 @@ FLIPPER_SILENT_AFTER_AN_ANSWER = (
     "The app treats it as an unknown board again and has set its DTR line low, so a command it "
     "was running may have ended. It takes lines from the app again once it answers Identify, or "
     "once you mark it as a Flipper Zero.")
+FLIPPER_SILENT_DTR_STILL_HIGH = (
+    FLIPPER_SILENT + " The app asked the port to set its DTR line low, but the port reports its "
+    "last accepted DTR setting as high. A command may still be running.")
 
 #: What identify says when a newer identify of the port started before it ended.
 IDENTIFY_OVERTAKEN = "Another identify of this port started after this one and took its place."
@@ -1361,9 +1364,8 @@ class DeviceManager:
         cannot hold a word made a moment ago here. Otherwise DTR is asked low again before this
         returns, also when the port answered an earlier question: the same silence is what an
         ESP32 behind the bridge looks like. The port is then unknown again, and the result's
-        ``note`` is :data:`FLIPPER_SILENT`, or :data:`FLIPPER_SILENT_AFTER_AN_ANSWER` where the
-        port took a high line as the question went out and took a low line by its end. The word
-        goes to the board and into no log, record or error.
+        ``note`` names a high-to-low set the port took, a low set it refused, or plain silence.
+        The word goes to the board and into no log, record or error.
         RTS is never raised. A port a person marked a Flipper is asked the same word, its line
         high on their word, since no line a board prints by itself names a Flipper. A probe holds
         the line from the write that raises it to its end. The end of an older probe leaves the
@@ -1500,10 +1502,14 @@ class DeviceManager:
             if changed or moved or proven:
                 self._fire_changed(dev)
         if ask_flipper and flipper_identity and not result.identified:
-            # The port took high before the question and took low by the probe's end.
-            fell = was_high and not conn.dtr_taken
-            return replace(result, note=FLIPPER_SILENT_AFTER_AN_ANSWER if fell
-                           else FLIPPER_SILENT)
+            now_high = conn.dtr_taken
+            if was_high and not now_high:
+                note = FLIPPER_SILENT_AFTER_AN_ANSWER
+            elif not conn.dtr and now_high:
+                note = FLIPPER_SILENT_DTR_STILL_HIGH
+            else:
+                note = FLIPPER_SILENT
+            return replace(result, note=note)
         return result
 
     def start_hotplug(self, poll_interval: float = 2.0) -> None:
