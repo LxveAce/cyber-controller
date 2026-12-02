@@ -1176,7 +1176,8 @@
       tile("orange", open.length, "Open");
     var wr = document.getElementById("hunt-wifi-rows");
     if (wr) wr.innerHTML = wifi.length ? wifi.map(function (t) {
-      return targetRowStart(t) + esc(t.ssid || "(hidden)") + '</td><td class="mono dim">' + esc(t.mac || "—") +
+      var name = t.extra && t.extra.name_incomplete ? "(name incomplete)" : (t.ssid || "(hidden)");
+      return targetRowStart(t) + esc(name) + '</td><td class="mono dim">' + esc(t.mac || "—") +
         '</td><td class="dim">' + esc(t.vendor || "—") + '</td><td class="r">' + (t.channel != null ? esc(t.channel) : "—") + '</td><td class="r">' +
         (t.rssi != null ? esc(t.rssi) : "—") + "</td><td>" + esc(t.encryption || "—") + "</td></tr>";
     }).join("") : '<tr><td class="off" colspan="7">no Wi-Fi targets yet — scan from a connected device</td></tr>';
