@@ -432,6 +432,7 @@ def gate_state() -> dict:
         "vault": "corrupt" if header == "absent" and vault.exists() else header,
         "vault_factors": vault.factors(),
         "vault_both": both,
+        "vault_opens_alone": gate_admin.opens_beyond_policy(),
         "both_needs_answer": both in ("waiting", "failed")
                              and not gate_admin.way_out(get_current_vault())
                              and vault.JOINT not in vault.factors(),

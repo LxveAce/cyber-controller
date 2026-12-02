@@ -1439,3 +1439,90 @@ def test_the_proof_holds_nothing_of_the_code(home):
     secret = recovery_code.secret(code)
     assert code not in said and code.replace("-", "") not in said and secret.hex() not in said
     assert set(json.loads(said)) == {"version", "salt", "slots", "check", "recovery_proof"}
+
+
+# -- no way into the vault is taken away without a word ------------------------------------------
+
+def an_old_password_policy_gate(home, *, code=False):
+    """A password and a key, both with their own slot as an earlier version left them, and the
+    policy password, which an earlier version set without touching the vault."""
+    made = a_gate_with_both(home, code=code)
+    pk.set_policy("password")
+    return made
+
+
+def test_an_old_other_factor_slot_is_not_silently_removed_at_unlock(home):
+    an_old_password_policy_gate(home)
+    before = home.header.read_bytes()
+
+    granted, opened = home.unlock("p0")
+
+    assert granted and opened is not None
+    assert reads_what_was_stored({"key": home.key()})
+    assert home.header.read_bytes() == before
+
+
+def test_the_state_says_the_vault_still_opens_with_the_other_factor_too(home):
+    an_old_password_policy_gate(home)
+    home.unlock("p0")
+
+    assert access_gate.gate_state()["vault_opens_alone"] == ["key"]
+
+
+def test_a_one_factor_policy_asks_before_removing_the_other_slot(home):
+    a_gate_with_both(home, code=False)
+    opened = vault.open_vault({"password": b"p0"})
+    before = home.everything()
+
+    with pytest.raises(gate_admin.NeedsAnswer) as asked:
+        gate_admin.set_policy("password", opened)
+
+    assert str(asked.value) == gate_admin.price("password")
+    assert home.everything() == before
+
+
+def test_the_question_is_one_for_every_policy_that_takes_a_way_in(home):
+    assert gate_admin.BOTH_WITHOUT_CODE == gate_admin.price("both")
+    assert gate_admin.price("password") == (
+        "With 'password' only the admin password opens the encrypted vault, and the key no "
+        "longer does. There is no recovery code that was seen to open this vault, so if the "
+        "password is ever lost, everything in the vault is lost for good. Make a recovery code "
+        "first, or answer yes to go on without one. Nothing was changed.")
+    assert "only the key opens the encrypted vault, and the admin password no longer does" in \
+        gate_admin.price("key")
+
+
+@pytest.mark.parametrize("policy, gone", [("password", "key"), ("key", "password")])
+def test_on_yes_the_other_factor_no_longer_opens_the_vault(home, policy, gone):
+    a_gate_with_both(home, code=False)
+    opened = vault.open_vault({"password": b"p0"})
+
+    gate_admin.set_policy(policy, opened, password="p0", drives=home.drives, without_code=True)
+
+    assert gone not in vault.factors() and pk.get_policy() == policy
+    pair = {"password": b"p0", "key": home.key()}
+    assert reads_what_was_stored({policy: pair[policy]})
+    assert not reads_what_was_stored({gone: pair[gone]})
+    assert access_gate.gate_state()["vault_opens_alone"] == []
+
+
+def test_with_a_proven_code_the_other_slot_goes_without_a_question(home):
+    code = a_gate_with_both(home)
+    opened = vault.open_vault({"password": b"p0"})
+
+    gate_admin.set_policy("password", opened, password="p0", drives=home.drives)
+
+    assert sorted(vault.factors()) == ["password", "recovery"]
+    assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
+
+
+def test_an_old_gate_s_question_is_answered_by_choosing_its_policy_again(home):
+    an_old_password_policy_gate(home)
+    opened = home.unlock("p0")[1]
+
+    with pytest.raises(gate_admin.NeedsAnswer):
+        gate_admin.set_policy("password", opened, password="p0", drives=home.drives)
+    gate_admin.set_policy("password", opened, password="p0", drives=home.drives,
+                          without_code=True)
+
+    assert vault.factors() == ["password"]
