@@ -542,6 +542,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - An app alone is refused when any other partition overlaps the sectors its write would erase, or the slot data it would erase. A record contained inside the app, one extending into it from before its start, and two records claiming the same factory, slot-data or OTA-slot role stop before the write. Partition names in refusals are quoted as plain escaped text.
 - A routed command with a known password now shows `[removed]` from the first password onward in the activity echo, including the Qt terminal. The full command still goes to the board, and a command without a known password keeps its echo.
 - With debug logging on, routed actions, AutoRouter rules, recorded macros, and refused missions now show `[removed]` from the first known password onward in command details. The full command still goes to the board or into a recorded macro step where it did before.
+- The firmware card says a write may have happened and asks you to check the board before retrying when the final flash result cannot prove what was written. It says "Flashed and verified" only when success, writing and verification are all confirmed. Its desktop notice gives the same warning.
 
 ## [2.0.1] — 2026-09-04
 
