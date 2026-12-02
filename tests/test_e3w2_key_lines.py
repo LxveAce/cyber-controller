@@ -87,7 +87,6 @@ def test_data_only_lines_keep_the_stretch_open():
     assert ("latekey" in result.text) is False
     assert (result.key_lines == 66) is True
 
-
 def test_long_runs_among_other_words_keep_the_stretch_open():
     source = "\n".join(("-----BEGIN PRIVATE KEY-----",
                         *(f"prefix A{index:08x}B{index:08x}" for index in range(33)),
