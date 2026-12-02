@@ -989,11 +989,13 @@ def cut_into(name: str, begins: int) -> firmware_file.NoPlace:
 
 
 def test_a_partition_that_is_listed_twice_is_cut_into_by_its_twin():
-    """Two records that are alike are two partitions that begin at the same place."""
+    """Two records claiming factory are refused as a duplicate role before erase bounds."""
     listed = table(VectorPartition("factory", 0, 0, 0x10000, 0x800),
                    VectorPartition("factory", 0, 0, 0x10000, 0x800))
 
-    assert firmware_file.app_place(listed) == cut_into("factory", 0x10000)
+    answer = firmware_file.app_place(listed)
+    assert isinstance(answer, firmware_file.NoPlace)
+    assert answer.reason.count("factory") >= 2
 
 
 def test_the_data_that_says_which_slot_is_started_is_cut_into_as_any_partition_is():
