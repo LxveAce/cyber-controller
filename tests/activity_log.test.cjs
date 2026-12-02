@@ -256,7 +256,7 @@ test('a log that is not kept, or cannot be read, is never worded as an empty log
 });
 
 test('a whole chain is said to prove no more than it proves', () => {
-  const whole = log.verdict({ whole: true, first_bad: -1, records: 3 });
+  const whole = log.verdict({ whole: true, first_bad: -1, records: 3, unread: 0, unchecked: 0 });
   assert.match(whole, /^The chain is whole over 3 records: none was damaged, cut off or moved\./);
   assert.match(whole, /does not prove that nobody rewrote the file/);
   assert.equal(log.verdict({ whole: false, first_bad: 1, records: 3 }),
@@ -355,7 +355,8 @@ test('refresh reads the log again', async () => {
 });
 
 test('a check says what it found, and sends the page\'s token', async () => {
-  const p = await page({ answers: { '/api/activity-log/check': { status: 200, body: { whole: true, first_bad: -1, records: 1 } } } });
+  const p = await page({ answers: { '/api/activity-log/check': { status: 200,
+    body: { whole: true, first_bad: -1, records: 1, unread: 0, unchecked: 0 } } } });
 
   await p.press('Check the chain');
 
