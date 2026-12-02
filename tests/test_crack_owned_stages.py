@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from src.core import crack_pipeline as cp
-from src.core import tool_process
+from src.core import flash_core, tool_process
 
 
 def inputs(tmp_path):
@@ -35,6 +35,9 @@ def test_converter_runner_stop_is_not_no_handshake(tmp_path, monkeypatch, code):
     with pytest.raises(RuntimeError) as error:
         cp.convert_capture(capture, hashes, lines.append, tools=tools)
 
+    assert str(error.value) == flash_core.tool_ended(
+        code, tools[cp.CONVERTER].path, seen_gone=code is not tool_process.OUTPUT_HELD,
+        whole=120, on_port=False, writes_board=False).message
     assert "handshake" not in str(error.value).lower()
     assert "board" not in str(error.value).lower()
 
@@ -105,6 +108,19 @@ def test_stop_between_hashcat_and_readback_starts_no_readback_tool(tmp_path, mon
     assert not result.cracked and "cancel" in result.detail.lower()
 
 
+def test_readback_nonzero_exit_is_not_a_result(tmp_path, monkeypatch):
+    _, hashes, wordlist, tools = inputs(tmp_path)
+    results = iter((tool_process.CaptureResult(0, "Status: Cracked\n", "", True),
+                    tool_process.CaptureResult(255, "WPA*01*fake:key\n", "failed\n", True)))
+    monkeypatch.setattr(cp, "_run_tool", lambda *a, **k: next(results))
+
+    result = cp.run_hashcat(hashes, wordlist, lambda _line: None, tools=tools)
+
+    assert not result.cracked
+    assert "exit 255" in result.detail
+    assert "not in wordlist" not in result.detail
+
+
 def test_owned_crack_tool_runs_off_the_port(tmp_path, monkeypatch):
     calls = []
 
@@ -142,6 +158,8 @@ def test_aircrack_runner_stop_is_not_a_key_or_exhaustion(tmp_path, monkeypatch, 
     result = cp.run_aircrack(capture, wordlist, lambda _line: None, tools=tools)
 
     assert not result.cracked
+    assert result.detail == flash_core.tool_ended(
+        code, tools[cp.AIRCRACK].path, on_port=False, writes_board=False).message
     assert "not in wordlist" not in result.detail
 
 
