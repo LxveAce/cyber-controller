@@ -524,6 +524,10 @@ Nothing was removed.
 - Invalidate existing web sessions when the password changes. Report transport refusals accurately and check expanded macro commands before sending them.
 - Protect Windows installer layouts from standalone binary replacement. Dismissing an update-failure notice preserves staged files. Automatic installer upgrades remain in development.
 - Clarify that the Map survey controls are not implemented in the shared desktop/browser view yet, and that CSV upload sends an existing survey to WiGLE.
+- A flash reads esptool's own complete write and hash lines for verification. An ESP32-S2 or S3 write that ends with exit 1 at the USB reset step counts as complete only after esptool said it wrote and verified the image.
+- A Realtek flash says the bundle was verified only after ImageTool prints its bundle checksum line and final `done.` line. If those lines are missing, the app cannot tell what is on the board.
+- A restore writes the same private copy of the backup that it checked against the recorded SHA-256, even if the stored backup changes while the board is read.
+- When a started flashing tool ends with an error, the workspace says so and says that what is on the board is not known.
 
 ### Added
 - **Flipper Zero: qFlipper is now provisioned and driven by CC.** The Device dashboard has a Flipper card
