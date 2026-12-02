@@ -29,7 +29,7 @@ def test_a_flipper_needs_an_answer_on_the_current_connection():
     class Devices(_Devices):
         def __init__(self):
             super().__init__(Device(port=port, firmware="flipper"))
-            self.wire = SimpleNamespace(answered_on=None)
+            self.wire = SimpleNamespace(answered_on=None, epoch=2)
 
         def bind(self, _port):
             return SimpleNamespace(wire=self.wire, epoch=2)
@@ -37,6 +37,8 @@ def test_a_flipper_needs_an_answer_on_the_current_connection():
     devices = Devices()
     ingestor = TargetIngestor(pool=_Pool(), devices=devices)
     ingestor.attach(_Conn(port), get_protocol("flipper"))
+    devices.bind = lambda _port: (_ for _ in ()).throw(AssertionError("queried after attach"))
+    devices.get_device = lambda _port: (_ for _ in ()).throw(AssertionError("queried after attach"))
     assert ingestor.prints_from_air(port) is None
 
     devices.wire.answered_on = 1
@@ -44,3 +46,6 @@ def test_a_flipper_needs_an_answer_on_the_current_connection():
 
     devices.wire.answered_on = 2
     assert ingestor.prints_from_air(port) == ()
+
+    devices.wire.epoch = 3
+    assert ingestor.prints_from_air(port) is None
