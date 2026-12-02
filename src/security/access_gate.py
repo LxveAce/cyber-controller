@@ -338,20 +338,28 @@ def enforce(ui: str | None) -> bool:
 
 
 #: What the console asks once the owner is in, while the vault still opens with a factor the
-#: policy does not ask for alone.
+#: policy does not ask for alone and no recovery code is proven. With one proven, the question
+#: is only whether to take the way in away now (PROVEN_QUESTION).
 STILL_OPENS_QUESTION = ("  Type YES to go on without a recovery code, CODE to make one now, the "
                         "recovery code you have to prove it, or press Enter to leave it for now: ")
+PROVEN_QUESTION = "  Type YES to take that way in away now, or press Enter to leave it for now: "
+#: Said, with what still opens the vault, when a recovery code is proven to open it.
+_PROVEN = "The recovery code that was seen to open this vault stays the other way in."
 
 
 def _ask_about_what_still_opens(gui: bool, typed: Optional[str]) -> None:
     """Once the owner is in: say that the vault still opens with a factor the policy does not
     ask for alone, tell what taking it away costs, and offer the choices. Asked at every
-    unlock until it is done. Nothing is taken away without the owner's answer or a recovery
-    code that was seen to open the vault."""
+    unlock until it is done. This is the one place an unlock takes such a way in away, and only
+    on the answer given here. A recovery code proven to open the vault makes the price needless,
+    and the owner is still asked."""
     still = gate_admin.what_still_opens()
     if not still or _CURRENT_VAULT is None:
         return
     policy = pk.get_policy()
+    if gate_admin.way_out(_CURRENT_VAULT):
+        _ask_with_a_proven_code(gui, f"{still} {_PROVEN}", policy, typed)
+        return
     price = gate_admin.price(policy)
     if gui:
         try:
@@ -386,6 +394,27 @@ def _ask_about_what_still_opens(gui: bool, typed: Optional[str]) -> None:
               "is. You are asked again at the next unlock.", file=sys.stderr)
     else:
         print("Left as it is. You are asked again at the next unlock.", file=sys.stderr)
+
+
+def _ask_with_a_proven_code(gui: bool, said: str, policy: str, typed: Optional[str]) -> None:
+    if gui:
+        try:
+            from src.ui.dialogs import ask_after_unlock
+            yes = ask_after_unlock(said, yes="Yes, take it away now")
+        except Exception:  # noqa: BLE001 (a question that cannot be shown asks nothing)
+            log.warning("The question about the vault could not be shown.", exc_info=True)
+            return
+    else:
+        print(said, file=sys.stderr)
+        if not _has_console():
+            print(f"Choose '{policy}' again (cyber-controller --gate-policy {policy}, or "
+                  "Settings) to finish it.", file=sys.stderr)
+            return
+        yes = _answer(PROVEN_QUESTION) == "YES"
+        if not yes:
+            print("Left as it is. You are asked again at the next unlock.", file=sys.stderr)
+    if yes:
+        _finish_the_policy(policy, typed)
 
 
 def _finish_the_policy(policy: str, typed: Optional[str], *, without_code: bool = False) -> None:

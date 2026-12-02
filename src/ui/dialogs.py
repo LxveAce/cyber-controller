@@ -33,14 +33,14 @@ def select_ui() -> str:
     return select_qt()
 
 
-def ask_after_unlock(words: str) -> bool:
-    """Ask, once the gate is passed, whether to go on as *words* say without a recovery code.
-    True for yes; Not now and closing are no."""
+def ask_after_unlock(words: str, yes: str = "Yes, go on without a recovery code") -> bool:
+    """Ask, once the gate is passed, whether to go on as *words* say. *yes* is the words of
+    the button that does. True for yes; Not now and closing are no."""
     if sys.platform == "win32":
         from src.ui.native.gate_dialog import ask_native
-        return ask_native(words)
+        return ask_native(words, yes)
     from src.ui.qt.access_gate_dialog import ask_after_unlock as ask_qt
-    return ask_qt(words)
+    return ask_qt(words, yes)
 
 
 def unlock_gui() -> tuple[bool, str | None]:
