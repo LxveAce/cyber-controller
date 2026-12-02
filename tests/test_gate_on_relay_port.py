@@ -197,7 +197,7 @@ def test_a_line_from_a_visitor_before_the_port_is_named_a_node_cannot_lift_it_la
         hub.close()
 
 
-def test_a_port_known_as_a_node_keeps_its_guard_if_renamed_while_opening(monkeypatch):
+def test_a_port_renamed_plain_while_opening_uses_the_plain_gate_rule(monkeypatch):
     port = Recorder()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
     dm = DeviceManager(identify_on_connect=lambda: False)
@@ -215,8 +215,8 @@ def test_a_port_known_as_a_node_keeps_its_guard_if_renamed_while_opening(monkeyp
         dm.open_connection("COM9")
         printed(port, PROMPT, "BOOTGATE: unlocked", "ordinary output")
 
-        assert dm.gate("COM9") is not None
-        assert dm.gate("COM9").relay is True
+        assert dm.gate("COM9") is None
+        assert dm._wires["COM9"].watch.relay is False
     finally:
         dm.close_connection("COM9")
         hub.close()
@@ -500,6 +500,58 @@ def test_a_node_guard_and_erase_question_return_with_the_same_board(monkeypatch)
         with pytest.raises(SendRefused):
             dm.unlock_gate("COM9", "hunter2", timeout=0.1, settle=0.0)
         assert not any(event[0] == "write" for event in replacement.events)
+    finally:
+        dm.close_connection("COM9")
+        hub.close()
+
+
+@pytest.mark.parametrize("firmware, relay, held", [
+    ("", True, True),
+    ("marauder", False, False),
+    ("lxvenode", True, True),
+])
+def test_a_returned_guard_follows_the_current_firmware_record(monkeypatch, firmware, relay, held):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    identity = {"port": "COM9", "vid": "1234", "pid": "5678",
+                "serial_number": "same-node"}
+    dm.add_device(Device(**identity))
+    try:
+        dm.open_connection("COM9")
+        printed(port, "LXNODE/1 node role=base fw=0.1.0", PROMPT)
+        assert dm.gate("COM9") is not None
+        dm.remove_device("COM9", gone=True)
+        replacement = Recorder()
+        monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
+        dm.add_device(Device(**identity, firmware=firmware))
+        dm.open_connection("COM9")
+
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is relay
+        printed(replacement, "ordinary output")
+        assert (dm.gate("COM9") is not None) is held
+    finally:
+        dm.close_connection("COM9")
+
+
+@pytest.mark.parametrize("node_frame", [False, True])
+def test_stop_all_does_not_reach_a_port_with_no_firmware_named(monkeypatch, node_frame):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    bus = EventBus()
+    hub = CrossCommHub(dm, bus, TargetPool(bus))
+    dm.add_device(Device(port="COM9"))
+    try:
+        dm.open_connection("COM9")
+        if node_frame:
+            printed(port, "LXNODE/1 node role=base fw=0.1.0", PROMPT)
+        plan = hub.broadcast.plan(BroadcastVerb.STOP_ALL)
+
+        assert plan.concrete == []
+        assert plan.skipped[0][0] == "COM9"
+        assert not any(event[0] == "write" for event in port.events)
     finally:
         dm.close_connection("COM9")
         hub.close()
