@@ -142,7 +142,7 @@ test('what is offered follows the state, in one table', () => {
     any: true,
     current: { label: 'Current admin password, or the recovery code',
       note: 'With the key in its drive this can stay empty.' },
-    password: 'Change the password', key: 'Make a new key', policy: true,
+    password: 'Change the password', key: 'Make a new key', alone: false, policy: true,
     code: 'Make a new recovery code', dropCode: true, removeCode: true, removeGate: true, duress: true });
   assert.equal(gate.offers(NONE).duress, false, 'a wipe is offered with no gate for a wrong secret to be given to');
   assert.deepEqual(gate.offers(withPassword()).current, { label: 'Current admin password', note: '' });
