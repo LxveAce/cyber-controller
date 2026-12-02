@@ -1223,6 +1223,7 @@ def _have(url: str, dest: str, most: int, on_line: Line) -> None:
     _downloaded_paths[dest] = url
 
 
+@downloads.retry_busy_replaces
 def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
     """Return the cached path or the flash's private copy (``copies_into``). Release
     asset names are untrusted. Before joining, ``_safe_cache_name`` rejects empty names,
@@ -1299,6 +1300,7 @@ def _the_member_ending_in(zip_path: str, archive: str, ending: str) -> str:
     return found[0]
 
 
+@downloads.retry_busy_replaces
 def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str, on_line: Line,
                          by_ending: bool = False) -> str:
     """Return the extracted member's cached path or a private copy (``copies_into``).
