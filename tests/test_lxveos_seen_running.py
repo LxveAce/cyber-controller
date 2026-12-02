@@ -151,6 +151,16 @@ def test_two_left_running_are_both_said_in_the_order_seen():
     assert dev.seen_running == ("the evil portal",)
 
 
+def test_two_running_when_the_connection_ends_are_called_them():
+    dev = _board_after(ARMED, KEYBOARD_UP, PORTAL_UP.format("Free_WiFi"))
+    dev.connection_ended()
+
+    assert dev.running_when_ended == ("the BLE keyboard", "the evil portal")
+    words = arm_gate.not_known(dev)["words"]
+    assert "the app did not see them stop" in words
+    assert "Stop them at the board" in words
+
+
 def test_three_are_listed_with_and_before_the_last():
     dev = Device(port="COM23", firmware="lxveos",
                  running_when_ended=("the BLE keyboard", "the karma access point",
