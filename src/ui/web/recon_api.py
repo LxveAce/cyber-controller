@@ -16,7 +16,7 @@ from typing import Any, Callable, ContextManager
 from flask import Response, jsonify, request, send_file, session
 
 from src.config import settings as app_settings
-from src.core import safety
+from src.core import flash_inventory, safety
 from src.core.recon import builtin_scan, inventory, nmap_command, radio, radio_net
 from src.core.recon import targets as target_parser
 from src.core.recon.compare import compare_scans
@@ -398,6 +398,11 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
     @requires_auth
     def recon_engines():
         return jsonify(service.engines(nmap_path()))
+
+    @app.route("/api/recon/requirements")
+    @requires_auth
+    def recon_requirements():
+        return jsonify(flash_inventory.for_recon(service.engines(nmap_path())))
 
     @app.route("/api/recon/engines/nmap", methods=["POST"])
     @requires_auth

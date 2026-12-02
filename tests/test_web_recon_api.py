@@ -213,6 +213,14 @@ def test_engines_says_what_this_computer_has(rig):
         "available": False, "path": "", "version": ""}
 
 
+def test_recon_requirements_keep_the_engine_selected_nmap_path(rig):
+    engines = rig.get("/api/recon/engines").get_json()
+    requirements = rig.get("/api/recon/requirements").get_json()
+    assert requirements["nmap"]["path"] == engines["nmap"]["path"]
+    assert requirements["nmap"]["version"] == engines["nmap"]["version"]
+    assert requirements["builtin"]["no_external_tool"]
+
+
 def test_profiles_are_listed(rig):
     profiles = rig.get("/api/recon/profiles").get_json()["profiles"]
     assert {"id", "label", "args", "description"} == set(profiles[0])

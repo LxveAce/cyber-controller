@@ -4,7 +4,7 @@ from __future__ import annotations
 import subprocess
 
 from src.core import flash_backends, flash_badges, flash_inventory, qflipper_tool
-from src.core.backends import rtl8720_backend
+from src.core.backends import adb_backend, rtl8720_backend
 
 
 def test_every_shipped_profile_and_selected_uf2_build_has_its_own_requirement():
@@ -211,3 +211,22 @@ def test_realtek_without_its_windows_dll_gives_a_specific_step(monkeypatch, tmp_
     assert "cygwin1.dll" in item["next_step"]
     assert "CYBERC_AMEBAD_TOOL" in item["next_step"]
     assert "tools/realtek/" in item["next_step"]
+
+
+def test_orbic_network_install_and_retained_legacy_adb_have_different_needs(monkeypatch):
+    monkeypatch.setattr(adb_backend, "find_adb", lambda: None)
+    active = flash_inventory.for_profile({"id": "rayhunter", "backend": "adb"})
+    legacy = flash_inventory.legacy_rayhunter()
+    assert active["requirements"] == []
+    assert "no adb" in active["no_external_tool"].lower()
+    assert legacy["requirements"][0]["id"] == "adb"
+    assert legacy["requirements"][0]["state"] == "missing"
+
+
+def test_recon_requirements_use_the_engine_answer_as_the_nmap_source():
+    engines = {"nmap": {"available": True, "path": "/chosen/nmap", "version": "7.95"},
+               "builtin": {"available": True}}
+    answer = flash_inventory.for_recon(engines)
+    assert answer["nmap"]["path"] == "/chosen/nmap"
+    assert answer["nmap"]["version"] == "7.95"
+    assert answer["builtin"]["no_external_tool"]

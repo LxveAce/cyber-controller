@@ -93,8 +93,8 @@ def for_profile(raw: Mapping[str, Any], build: str = "",
     backend, _chip = flash_backends.backend_of(raw, build)
     if raw.get("id") == "rayhunter" and backend == "adb":
         return {"backend": backend, "requirements": [],
-                "no_external_tool": "The Orbic card installs RayHunter over the network. "
-                                    "Its retained legacy install uses adb."}
+                "no_external_tool": "The Orbic card installs RayHunter over the network "
+                                    "and needs no adb. Its retained legacy install uses adb."}
     if backend == "uf2":
         return {"backend": backend, "requirements": [{
             "id": "uf2_drive", "purpose": "Copy firmware to the board's UF2 bootloader drive",
@@ -154,3 +154,24 @@ def for_profile(raw: Mapping[str, Any], build: str = "",
         "windows_dll_present": windows_dll_present,
     }
     return {"backend": backend, "requirements": [requirement], "no_external_tool": ""}
+
+
+def legacy_rayhunter() -> dict[str, Any]:
+    """The retained adb installer, separate from the active Orbic card."""
+    return for_profile({"id": "rayhunter_legacy", "backend": "adb"})
+
+
+def for_recon(engines: Mapping[str, Any]) -> dict[str, Any]:
+    """Use ReconService.engines' selected Nmap path and observed version as its facts."""
+    nmap = engines["nmap"]
+    found = nmap["available"]
+    return {
+        "nmap": {"id": "nmap", "state": "installed" if found else "missing",
+                 "path": nmap["path"], "version": nmap["version"] or "unknown",
+                 "compatibility": "unknown",
+                 "next_step": ("Use this Nmap to scan." if found else
+                               "Install Nmap from its project or set its local path in Recon, "
+                               "then retry inspection.")},
+        "builtin": {"id": "builtin", "state": "built_in",
+                    "no_external_tool": "The built-in Recon scanner needs no external tool."},
+    }
