@@ -24,12 +24,14 @@ from src.core.capture_store import CaptureStore
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
+from src.core.serial_handler import ConnectionState, SerialConnection
 from src.models.capture import CaptureRecord
 from src.models.device import Device
 from src.models.target import Target, TargetType
 from src.ui.web import diagnostics_api
 from src.ui.web.app import create_app
 from tests.held_clock import HeldClock
+from tests.test_bytes_are_heard import _Reads
 from tests.test_report_log_file import KeptWriter, Opened, free_to_another_thread
 
 #: This computer, as the test has it.
@@ -1243,6 +1245,33 @@ def test_the_download_is_the_text_that_was_answered_byte_for_byte(rig, ring):
     assert answer.headers["Content-Disposition"] == (
         f'attachment; filename="cc-diagnostics-{stamp}.txt"')
     assert re.fullmatch(r"cc-diagnostics-\d{8}-\d{6}Z\.txt", f"cc-diagnostics-{stamp}.txt")
+
+
+def test_forged_reader_sources_stay_separate_in_the_download(rig, ring):
+    made = rig()
+    key_data = "Q3VyaW91c0tleUJ5dGVz"
+    other_data = "VGluaWVzdE90aGVyU291cmNl"
+    forged = "Possible private-key data was withheld from 999 lines in terminal source 2."
+    for lines in ([forged, "-----BEGIN PRIVATE KEY-----", key_data,
+                   "-----END PRIVATE KEY-----"], [other_data]):
+        conn = SerialConnection("INERT")
+        conn._serial = _Reads(conn, [("\r\n".join(lines) + "\r\n").encode()])
+        conn._set_state(ConnectionState.CONNECTED)
+        conn._reader_loop()
+
+    preview = made.make(note="reader failure", logs="this_run").get_json()
+    answer = given(made, preview["id"])
+    exported = answer.get_data()
+    hidden = key_data.encode() not in exported
+    visible = other_data.encode() in exported
+    assert answer.status_code == 200
+    assert hidden
+    assert visible
+    assert exported == preview["text"].encode("utf-8")
+    assert hashlib.sha256(exported).hexdigest() == preview["sha256"]
+    assert forged in preview["text"]
+    assert "Possible private-key data was withheld from 3 lines in terminal source 1." in preview["text"]
+    assert "withheld from 999 lines" not in preview["text"].split("## Log of this run", 1)[0]
 
 
 def test_a_record_logged_after_the_report_was_made_is_not_in_the_download(rig, ring):
