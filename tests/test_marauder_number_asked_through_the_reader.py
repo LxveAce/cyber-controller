@@ -22,6 +22,8 @@ from types import SimpleNamespace
 import pytest
 
 from src.core import action_resolver, serial_handler
+from src.core.broadcast import BroadcastEngine, BroadcastVerb
+from src.core.device_manager import Origin
 from src.core.serial_handler import ConnectionState, SerialConnection
 from src.models.target import Target, TargetType
 from tests.marauder_answers import answer
@@ -232,6 +234,36 @@ def test_a_parser_replacement_during_the_answer_vetoes_an_old_match(bench, monke
     assert board.wire == [CHECK]
 
 
+def test_a_split_row_arriving_after_the_answer_during_the_wait_vetoes_it(bench, monkeypatch):
+    board = bench.plug(PORT, board=ThroughTheReader(PORT, crlf(*WRITTEN)))
+    target = Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
+                    device_source=PORT, extra={"index": 3})
+    bench.pool.add(target)
+    monkeypatch.setattr(action_resolver.time, "sleep", lambda _seconds: feed(board, row("\ncut")))
+
+    ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
+                    settings=NO_CONFIRM)
+
+    assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
+    assert board.wire == [CHECK]
+
+
+def test_a_clean_new_scan_restores_a_numbered_action(bench):
+    board = bench.plug(PORT, board=ThroughTheReader(PORT, crlf(*WRITTEN)))
+    feed(board, row("\ncut"))
+    bench.dm.send_text(PORT, "scanall", origin=Origin.PERSON)
+    rows = [f"-50 Ch: 6 02:00:00:00:00:0{n} ESSID: N{n} 31 04 " for n in (1, 2, 3)]
+    rows.append(f"-50 Ch: 6 {BSSID} ESSID: Lab 31 04 ")
+    feed(board, crlf("> #scanall", "Scanning for APs and Stations. Stop with stopscan", *rows))
+    target = bench.pool.get("ap:" + BSSID.lower())
+    assert target.extra["index"] == 3
+
+    ran = bench.run(port=PORT, target=target, confirmed=False, settings=NO_CONFIRM)
+
+    assert (ran.outcome, ran.reason) == ("sent", said(PORT))
+    assert board.wire == ["scanall", CHECK, *DEAUTH]
+
+
 def test_a_split_sniffbeacon_row_vetoes_a_number_from_an_earlier_scan(bench):
     board = bench.plug(PORT, board=ThroughTheReader(PORT, crlf(*WRITTEN)))
     bench.ingestor.note_command_writing(PORT, "sniffbeacon")
@@ -267,3 +299,23 @@ def test_a_split_row_vetoes_every_numbered_action(bench, name, lines, target_typ
 
     assert (ran.outcome, ran.reason) == ("not_sure", row_not_sure())
     assert board.wire == [CHECK]
+
+
+def test_stop_all_can_write_during_the_question_and_cancels_the_action(bench, monkeypatch):
+    board = bench.plug(PORT, board=ThroughTheReader(PORT, crlf(*WRITTEN)))
+    target = Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
+                    device_source=PORT, extra={"index": 3})
+    bench.pool.add(target)
+    engine = BroadcastEngine(bench.dm, bench.bus)
+
+    def during_wait(_seconds):
+        engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), confirmed=False,
+                        origin=Origin.PERSON)
+
+    monkeypatch.setattr(action_resolver.time, "sleep", during_wait)
+    ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
+                    settings=NO_CONFIRM)
+
+    assert ran.outcome == "not_sure"
+    assert "Something else was written" in ran.reason
+    assert board.wire == [CHECK, "stopscan"]
