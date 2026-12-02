@@ -596,13 +596,13 @@ def create_app(
 
     request_log.register(app, behind_proxy=bool(trusted_proxy_ips))
 
-    def _dispatch_board(run, label):
+    def _dispatch_board(run, label, *, kind, target, relation="on"):
         with _start_lock:
             if _closing.is_set():
                 abort(503)
             return work.dispatch(
                 lambda go: threading.Thread(target=go, daemon=True).start(), run, label,
-                must_finish=True)
+                must_finish=True, kind=kind, target=target, relation=relation)
 
     board_api.register(
         app, engine=flash_engine, emit=lambda event, payload: socketio.emit(event, payload),
@@ -2773,7 +2773,9 @@ def create_app(
                 },
             )
 
-        _dispatch_board(flash_thread, f"flash on {port}" if port else f"flash with {row.label}")
+        _dispatch_board(flash_thread, f"flash on {port}" if port else f"flash with {row.label}",
+                        kind="flash", target=port or row.label,
+                        relation="on" if port else "with")
         return jsonify({"status": "flashing", **which})
 
     @app.route("/api/variants")

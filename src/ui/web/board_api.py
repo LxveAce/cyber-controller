@@ -112,7 +112,7 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
 
         # A connection the app holds on the port would keep esptool from opening it.
         release_port(port)
-        dispatch(run, f"{label} on {port}")
+        dispatch(run, f"{label} on {port}", kind=label, target=port)
         return jsonify({"status": label, **which})
 
     @app.route("/api/board", methods=["POST"])

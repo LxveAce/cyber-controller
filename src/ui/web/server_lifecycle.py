@@ -29,6 +29,7 @@ class CloseWork:
     phase: str
     consequence: str
     stoppable: bool
+    relation: str = "on"
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,15 @@ class CloseDecision:
     work: tuple[CloseWork, ...]
     error: str = ""
     requested: bool = False
+
+
+@dataclass(frozen=True)
+class TrackedWork:
+    label: str
+    must_finish: bool
+    kind: str
+    target: str
+    relation: str = "on"
 
 
 class DesktopCloseHold:
@@ -133,12 +143,10 @@ def tracked_board_work(tracker, engine) -> tuple[CloseWork, ...]:
     """Join dispatch reservations to the board engine's current write phase."""
     running = {row["port"]: row for row in engine.close_work()}
     result = []
-    for label, must_finish in tracker.snapshot():
-        if not must_finish:
+    for entry in tracker.snapshot():
+        if not entry.must_finish:
             continue
-        kind, separator, target = label.partition(" on ")
-        if not separator:
-            kind, target = "flash", label
+        kind, target = entry.kind, entry.target
         row = running.pop(target, None)
         phase = ("writing" if row["writing"] else "reading") if row else "unknown"
         if row and row["over"]:
@@ -149,7 +157,7 @@ def tracked_board_work(tracker, engine) -> tuple[CloseWork, ...]:
                        if phase in ("writing", "unknown") else
                        "This work can stop before writing to the board.")
         result.append(CloseWork(kind, target, phase, consequence,
-                                phase in ("preparing", "reading")))
+                                phase in ("preparing", "reading"), entry.relation))
     for row in running.values():
         phase = "unknown" if row["over"] else "writing" if row["writing"] else "reading"
         result.append(CloseWork(
@@ -244,12 +252,13 @@ class WorkTracker:
 
     def __init__(self) -> None:
         self._condition = threading.Condition()
-        self._active: list[tuple[str, bool]] = []
+        self._active: list[TrackedWork] = []
         self._closing = False
 
     def reserve(self, label: str = _UNNAMED_WORK, *,
-                must_finish: bool = False) -> Callable[[], None]:
-        entry = (label, must_finish)
+                must_finish: bool = False, kind: str = "work",
+                target: str = "", relation: str = "on") -> Callable[[], None]:
+        entry = TrackedWork(label, must_finish, kind, target or label, relation)
         with self._condition:
             if self._closing:
                 raise ScopeClosedError("web runtime is closing")
@@ -266,13 +275,15 @@ class WorkTracker:
 
         return release
 
-    def snapshot(self) -> tuple[tuple[str, bool], ...]:
+    def snapshot(self) -> tuple[TrackedWork, ...]:
         with self._condition:
             return tuple(self._active)
 
     def dispatch(self, start: Callable[[Callable[[], None]], Any], work: Callable[[], None],
-                 label: str = _UNNAMED_WORK, *, must_finish: bool = False) -> Any:
-        return dispatch_owned(start, work, self.reserve(label, must_finish=must_finish))
+                 label: str = _UNNAMED_WORK, *, must_finish: bool = False,
+                 kind: str = "work", target: str = "", relation: str = "on") -> Any:
+        return dispatch_owned(start, work, self.reserve(
+            label, must_finish=must_finish, kind=kind, target=target, relation=relation))
 
     def close(self, timeout: float, must_finish_timeout: float | None = None) -> None:
         """Refuse new work, then wait for what is running.
@@ -289,14 +300,16 @@ class WorkTracker:
             if self._active:
                 log.info("Waiting for %s to finish before closing", self._running())
             while self._active:
-                limit = must_finish_timeout if any(must for _, must in self._active) else timeout
+                limit = (
+                    must_finish_timeout if any(row.must_finish for row in self._active) else timeout
+                )
                 remaining = started + limit - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError(f"still running after the close wait: {self._running()}")
                 self._condition.wait(remaining)
 
     def _running(self) -> str:
-        return ", ".join(sorted(label for label, _ in self._active))
+        return ", ".join(sorted(row.label for row in self._active))
 
 
 class OwnedWebServer:

@@ -72,6 +72,18 @@ test('one notice changes its text and treats work names as text', async () => {
   assert.equal(view.calls.filter((url) => url.endsWith('/status')).length, 4);
 });
 
+test('a flash without a port names its profile naturally', async () => {
+  const view = page();
+  await turn();
+  view.set({ requested: true, error: '', work: [
+    { kind: 'flash', target: 'Sample on a desk', relation: 'with', phase: 'unknown',
+      consequence: 'The board may be left without working firmware.' },
+  ] });
+  await view.timers[0]();
+  assert.match(view.element('desktop-close-words').textContent,
+    /flash with Sample on a desk: unknown/);
+});
+
 test('dismissal and bounded error keep the single notice honest', async () => {
   const view = page();
   view.set({ requested: true, error: '', work: [

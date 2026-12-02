@@ -14,7 +14,8 @@ def test_desktop_close_route_holds_board_work_then_fences_on_choice(request):
     closed = threading.Event()
     hold.on_safe(closed.set)
     tracker = live.app.extensions["cc_runtime_work"]
-    release = tracker.reserve("erase on board A", must_finish=True)
+    release = tracker.reserve("erase on board A", must_finish=True,
+                              kind="erase", target="board A")
     try:
         answer = hold.request()
         assert not answer.may_close
@@ -36,7 +37,7 @@ def test_desktop_close_route_reports_work_after_the_fence(request):
     live = request.getfixturevalue("desktop_fixture")()
     hold = live.app.extensions["cc_close_hold"]
     release = live.app.extensions["cc_runtime_work"].reserve(
-        "flash on board B", must_finish=True)
+        "flash on board B", must_finish=True, kind="flash", target="board B")
     try:
         assert not hold.request().may_close
         assert live.post("/api/desktop-close/when-safe", {}).status_code == 200
@@ -60,7 +61,8 @@ def test_one_live_answer_names_board_erase_and_os_write(request):
                                   "identity": "disk"}, "unused", Scratch())
     job.phase = "writing"
     os_work._jobs[job.work_id] = job
-    release = tracker.reserve("erase on board A", must_finish=True)
+    release = tracker.reserve("erase on board A", must_finish=True,
+                              kind="erase", target="board A")
     try:
         with live.engine._port_guard("board A", "erase"):
             assert live.engine._writing()
