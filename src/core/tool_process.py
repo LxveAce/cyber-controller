@@ -143,29 +143,30 @@ def ended_silent(on_line: Callable[[str], None], name: str, silence: float, *,
     """Say that the app ended the tool *name* for its silence, and give what the run answers.
     The runner calls it once it has ended the tree, and a stand-in for the runner calls it to
     cut a run the way the runner does."""
-    on_line(ENDED_MARK + silent_said(name, silence) + ("" if gone else " " + _not_seen_gone()))
+    on_line(RunnerNotice(ENDED_MARK + silent_said(name, silence)
+                         + ("" if gone else " " + _not_seen_gone())))
     return SILENT
 
 
 def ended_timed_out(on_line: Callable[[str], None], name: str, whole: float, *,
                     gone: bool = True) -> Cut:
-    on_line(f"{ENDED_MARK}{name} ran for {_how_long(whole)}, so the app ended it."
-            + ("" if gone else " " + _not_seen_gone()))
+    on_line(RunnerNotice(f"{ENDED_MARK}{name} ran for {_how_long(whole)}, so the app ended it."
+                         + ("" if gone else " " + _not_seen_gone())))
     return TIMED_OUT
 
 
 def ended_cancelled(on_line: Callable[[str], None], name: str, *, gone: bool = True) -> Cut:
     """Say that the app ended the tool *name* because its work was cancelled, and give what the
     run answers. The runner calls it once it has ended the tree, and so can a stand-in."""
-    on_line(f"{ENDED_MARK}{WORK_CANCELLED}ended {name}." + (
-        "" if gone else " " + _not_seen_gone()))
+    on_line(RunnerNotice(f"{ENDED_MARK}{WORK_CANCELLED}ended {name}." + (
+        "" if gone else " " + _not_seen_gone())))
     return CANCELLED
 
 
 def not_started_cancelled(on_line: Callable[[str], None], name: str) -> Cut:
     """Say that the app did not start the tool *name* because its work had been cancelled, and
     give what the run answers. The runner calls it, and so can a stand-in."""
-    on_line(f"{CANCELLED_MARK}{WORK_CANCELLED}did not start {name}.")
+    on_line(RunnerNotice(f"{CANCELLED_MARK}{WORK_CANCELLED}did not start {name}."))
     return CANCELLED
 
 
@@ -375,6 +376,10 @@ class CommandEcho(str):
     """A line the app wrote for the log, rather than a line printed by the tool."""
 
 
+class RunnerNotice(str):
+    """A status line from the runner, rather than a line printed by the tool."""
+
+
 def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: float,
         env=None, whole: Optional[float] = None) -> int:
     """Run the tool *argv*, say *echo* and then each line the tool prints to *on_line*, and
@@ -407,10 +412,10 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     names = _as_names(argv)
 
     def say(line: str) -> None:
-        echo_line = isinstance(line, CommandEcho)
+        kind = type(line) if isinstance(line, (CommandEcho, RunnerNotice)) else str
         for path, its_name in names:
             line = line.replace(path, its_name)
-        on_line(CommandEcho(line) if echo_line else line)
+        on_line(kind(line))
 
     if stop_asked():
         return not_started_cancelled(say, name)
@@ -418,7 +423,7 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     try:
         tree = _Tree(argv, env)
     except OSError as exc:
-        say(f"[error] {exc}")
+        say(RunnerNotice(f"[error] {exc}"))
         return NOT_STARTED
     gone = False
     try:
@@ -440,5 +445,5 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     if cut is CANCELLED:
         return ended_cancelled(say, name, gone=gone)
     if not gone:
-        say(f"[note] {_not_seen_gone()}")
+        say(RunnerNotice(f"[note] {_not_seen_gone()}"))
     return tree.process.returncode

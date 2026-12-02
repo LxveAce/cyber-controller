@@ -202,69 +202,34 @@ def _redacted_cmdline(args: List[str]) -> str:
 
 
 def _run_adb(args: List[str], on_line: Line, timeout: int = 120) -> Tuple[int, str]:
-    on_line(_redacted_cmdline(args))
-    try:
-        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, text=True, bufsize=1)
-    except FileNotFoundError as e:
-        on_line(f"[error] {e}")
-        return 127, ""
     lines: List[str] = []
+    held = False
 
-    # Drain stdout on a separate thread so the wall-clock timeout below is enforced
-    # independently of the read loop. A child that stalls without emitting output
-    # (e.g. `adb wait-for-device` with nothing attached) never yields EOF; if we read
-    # inline, `for line in proc.stdout` blocks forever and proc.wait(timeout=...) is
-    # never reached, so the timeout is silently ignored and the child is leaked.
-    def _reader() -> None:
-        try:
-            for line in proc.stdout:  # type: ignore[union-attr]
-                stripped = line.rstrip("\n")
-                lines.append(stripped)
-                on_line(stripped)
-        except Exception:
-            pass
+    def capture(line: str) -> None:
+        nonlocal held
+        on_line(line)
+        if isinstance(line, tool_process.RunnerNotice) and line == (
+                f"[note] {tool_process.NOT_SEEN_GONE}"):
+            held = True
+        elif not isinstance(line, (tool_process.CommandEcho, tool_process.RunnerNotice)):
+            lines.append(line)
 
-    reader = threading.Thread(target=_reader, daemon=True)
-    reader.start()
-    try:
-        proc.wait(timeout=timeout)
-        reader.join(timeout=5)
-    except subprocess.TimeoutExpired:
-        try:
-            proc.kill()
-            proc.wait(timeout=5)
-        except Exception:
-            pass
-        reader.join(timeout=5)
+    code = tool_process.run(args, capture, echo=_redacted_cmdline(args), name="adb",
+                            silence=tool_process.TOOL_SILENCE, whole=timeout)
+    if code == tool_process.TIMED_OUT:
         on_line("[error] adb command timed out")
-        return -1, "\n".join(lines)
-    except Exception as e:
-        try:
-            proc.kill()
-            proc.wait(timeout=5)
-        except Exception:
-            pass
-        reader.join(timeout=5)
-        on_line(f"[error] {e}")
-        return -1, "\n".join(lines)
-    finally:
-        try:
-            if proc.stdout:
-                proc.stdout.close()
-        except Exception:
-            pass
-    on_line(f"[exit {proc.returncode}]")
-    return proc.returncode, "\n".join(lines)
+        code = -1
+    elif held and code == 0:
+        on_line(f"[error] {tool_process.NOT_SEEN_GONE}")
+        code = -1
+    elif not isinstance(code, tool_process.Cut):
+        on_line(f"[exit {code}]")
+    return code, "\n".join(lines)
 
 
 def _run_adb_quiet(args: List[str], timeout: int = 30) -> Tuple[int, str]:
-    try:
-        r = subprocess.run(args, capture_output=True, text=True,
-                           stdin=subprocess.DEVNULL, timeout=timeout)
-        return r.returncode, (r.stdout + r.stderr).strip()
-    except Exception:
-        return -1, ""
+    code, output = _run_adb(args, lambda _line: None, timeout=timeout)
+    return code, output.strip()
 
 
 # ---------------------------------------------------------------------------

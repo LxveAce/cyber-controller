@@ -13,6 +13,41 @@ import pytest
 adb = pytest.importorskip("src.core.backends.adb_backend")
 
 
+@pytest.mark.parametrize("answer, expected", [
+    (0, 0), (7, 7), (127, 127), (-3, -1), (-2, -2),
+])
+def test_adb_uses_the_owned_runner_and_keeps_its_result(monkeypatch, answer, expected):
+    seen = []
+
+    def run(argv, on_line, **options):
+        seen.append((argv, options))
+        on_line("adb row")
+        return answer
+
+    monkeypatch.setattr(adb.tool_process, "run", run)
+    lines = []
+    argv = [sys.executable, "-c", "pass"]
+    code, output = adb._run_adb(argv, lines.append)
+    assert code == expected
+    assert output == "adb row"
+    assert seen[0][0] == argv
+    assert seen[0][1]["whole"] == 120
+    assert lines[0] == "adb row"
+
+
+def test_adb_quiet_uses_the_owned_runner(monkeypatch):
+    seen = []
+
+    def run(argv, on_line, **options):
+        seen.append(options)
+        on_line("device ready")
+        return 0
+
+    monkeypatch.setattr(adb.tool_process, "run", run)
+    assert adb._run_adb_quiet([sys.executable, "-c", "pass"]) == (0, "device ready")
+    assert seen[0]["whole"] == 30
+
+
 # ── _host_allowed (narrower than sd_backend — github only, no kali) ────────
 @pytest.mark.parametrize("host,ok", [
     ("github.com", True),
