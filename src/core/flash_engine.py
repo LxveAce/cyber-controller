@@ -2744,6 +2744,8 @@ class FlashEngine:
             with self._lock:
                 self._status = FlashStatus.FLASHING
             try:
+                if flash_probe and not self._writing():
+                    raise RuntimeError("Detection probe was cancelled before its write started.")
                 # read_retries uses cyd_detect.detect_cyd's default (non-destructive re-read on a
                 # missed first report); not surfaced on the engine API to keep it minimal.
                 result = _detect_cyd(port, flash_probe=flash_probe, read_secs=read_secs,
