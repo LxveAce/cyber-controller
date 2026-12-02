@@ -30,6 +30,7 @@ function setup(src) {
   const document = { getElementById(id) { return els[id] || (els[id] = makeEl()); } };
   const ctx = vm.createContext({
     document,
+    window: { confirm() { return true; } },
     getJSON(url) { return new Promise(function (res, rej) { calls.push({ url, type: "get", res, rej }); }); },
     postJSON(url, body) { return new Promise(function (res, rej) { calls.push({ url, body, type: "post", res, rej }); }); },
     chipOn(el) { return !!(el && el._on); },
@@ -84,6 +85,60 @@ test("initial load clears the status and marks the form ready", async () => {
 test("saved shows the confirmation", async () => {
   const f = await savedOk(block);
   assert.equal(f.status(), "saved ✓");
+});
+
+test("a save held for this run warns until the next load and prints the problem as text", async () => {
+  const f = await loaded(block);
+  const problem = "Could not open <img src=x onerror=alert(1)> in C:/settings.json.";
+  f.el("set-status").innerHTML = "untouched";
+  f.el("set-save").fire("click");
+  f.post().res({ ...VALID, run_only: true, problem });
+  await flush();
+  assert.equal(f.status(),
+    "In use now, but not written to disk. This change will be lost when the app closes. " + problem);
+  assert.equal(f.el("set-status").style.color, "var(--red)");
+  assert.equal(f.el("set-status").innerHTML, "untouched");
+  f.el("set-serial-baud").fire("change");
+  assert.equal(f.status().endsWith(problem), true);
+  f.el("set-retry").fire("click");
+  f.calls.filter(c => c.type === "get")[1].res(VALID);
+  await flush();
+  assert.equal(f.status(), "");
+});
+
+test("a save with a problem but no run-only flag says saved and keeps the problem as text", async () => {
+  const f = await loaded(block);
+  const problem = "An older file was kept as <b>settings.old</b>.";
+  f.el("set-status").innerHTML = "untouched";
+  f.el("set-save").fire("click");
+  f.post().res({ ...VALID, problem });
+  await flush();
+  assert.equal(f.status(), "saved ✓. " + problem);
+  assert.equal(f.el("set-status").innerHTML, "untouched");
+});
+
+test("reset held for this run reports the loss instead of a saved reset", async () => {
+  const f = await loaded(block);
+  const problem = "Cannot write <script>alert(1)</script>.";
+  f.el("set-status").innerHTML = "untouched";
+  f.el("set-reset").fire("click");
+  f.post().res({ ...VALID, run_only: true, problem });
+  await flush();
+  assert.equal(f.status(),
+    "In use now, but not written to disk. This change will be lost when the app closes. " + problem);
+  assert.equal(f.el("set-status").style.color, "var(--red)");
+  assert.equal(f.el("set-status").innerHTML, "untouched");
+});
+
+test("load shows a settings problem before any edit", async () => {
+  const f = setup(block);
+  const problem = "Could not read <b>settings.json</b>.";
+  f.el("set-status").innerHTML = "untouched";
+  f.calls[0].res({ ...VALID, problem });
+  await flush();
+  assert.equal(f.status(), "Settings problem. " + problem);
+  assert.equal(f.el("set-status").style.color, "var(--red)");
+  assert.equal(f.el("set-status").innerHTML, "untouched");
 });
 
 test("toggling a settings switch after a save clears the stale 'saved ✓' confirmation", async () => {
