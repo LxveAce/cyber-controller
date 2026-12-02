@@ -54,7 +54,7 @@ class MeshMessages:
 
     def heard(self, event: dict) -> dict | None:
         """Keep the message of a ``mesh.text`` event, as the hub publishes it. Gives the record,
-        or ``None`` when this packet is already kept."""
+        or ``None`` when this packet is already kept or was dropped and is still remembered."""
         to_num = event["to_num"]
         record = {
             "direction": "in", "port": event["port"],
