@@ -1829,7 +1829,7 @@ class FlashEngine:
         the Realtek tool's as a plain 127. Only the answer of ``flash_core._run_stream`` *is*
         ``tool_process.SILENT`` or ``CANCELLED``: the Realtek tool's runner answers -1 at a
         limit of its own on the whole run, and a tool an interrupt ended answers -2 on POSIX."""
-        if code == tool_process.NOT_STARTED:
+        if code is tool_process.NOT_STARTED:
             return cls._refused(progress, _not_started(program))
         if code is tool_process.SILENT or code is tool_process.CANCELLED:
             message, stopped = ((_tool_silent(program), STOPPED_SILENT)
@@ -1991,7 +1991,7 @@ class FlashEngine:
         if cancelled := self._cancelled_at_the_write(progress, chip):
             return cancelled
         rc = run(capture)
-        if rc == tool_process.NOT_STARTED:
+        if rc is tool_process.NOT_STARTED:
             return self._refused(progress, _not_started("esptool"), chip=chip)
         cut = _cut_short(said, "flash")
         if cut:
@@ -2861,7 +2861,7 @@ class FlashEngine:
                 "--chip", board.chip, "--port", port, "--baud", str(baud),
                 "read_flash", "0x0", size, path), capture)
             got = os.path.getsize(path) if os.path.isfile(path) else 0
-            if code == tool_process.NOT_STARTED:
+            if code is tool_process.NOT_STARTED:
                 return ended(_not_started("esptool", "backup"), chip=board.chip)
             cut = _cut_short(said, "backup")
             if cut:
@@ -2970,7 +2970,7 @@ class FlashEngine:
         code = flash_core._run_stream(flash_core.esptool_argv(
             "--chip", board.chip, "--port", port, "--baud", str(baud),
             "write_flash", "-z", *flash_core.AS_IT_IS, "0x0", copy), capture)
-        if code == tool_process.NOT_STARTED:
+        if code is tool_process.NOT_STARTED:
             return refused(_not_started("esptool", "restore"), chip=board.chip)
         cut = _cut_short(said, "restore")
         if cut:
@@ -3031,7 +3031,7 @@ class FlashEngine:
                 progress(0, message)
             return EraseOutcome(False, message=message, chip=chip, stopped=STOPPED_CANCELLED)
         code = flash_core.erase(port, chip, capture)
-        if code == tool_process.NOT_STARTED:
+        if code is tool_process.NOT_STARTED:
             message = _not_started("esptool", "erase")
             if progress:
                 progress(0, message)

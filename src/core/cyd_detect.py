@@ -150,11 +150,11 @@ def _flash_probe(port: str, baud: int = 460800, timeout: float = 120.0) -> None:
     if code == 0 and not held:
         return
     tail = "\n".join(lines).strip().replace(str(PROBE_BIN), PROBE_BIN.name)[-400:]
-    if code == tool_process.NOT_STARTED:
+    if code is tool_process.NOT_STARTED:
         reason = "probe flash tool could not start"
-    elif code == tool_process.TIMED_OUT:
+    elif code is tool_process.TIMED_OUT:
         reason = "probe flash timed out; what reached the board is not known"
-    elif code == tool_process.CANCELLED:
+    elif code is tool_process.CANCELLED:
         reason = "probe flash was cancelled; what reached the board is not known"
     elif held:
         reason = tool_process.NOT_SEEN_GONE

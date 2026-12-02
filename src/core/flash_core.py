@@ -804,7 +804,7 @@ def _why_no_chip(code: int, lines) -> Tuple[str, str]:
     text = [_plain(line or "").strip() for line in lines]
     fatal = fatal_said(text)
     missing = [line for line in text if "No module named esptool" in line]
-    if code == tool_process.NOT_STARTED or missing:
+    if code is tool_process.NOT_STARTED or missing:
         errors = [line[len("[error] "):] for line in text if line.startswith("[error] ")]
         return NO_TOOL, (missing or errors or [""])[0]
     for at, line in enumerate(text):

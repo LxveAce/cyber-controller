@@ -216,7 +216,7 @@ def _run_adb(args: List[str], on_line: Line, timeout: int = 120) -> Tuple[int, s
 
     code = tool_process.run(args, capture, echo=_redacted_cmdline(args), name="adb",
                             silence=tool_process.TOOL_SILENCE, whole=timeout)
-    if code == tool_process.TIMED_OUT:
+    if code is tool_process.TIMED_OUT:
         on_line("[error] adb command timed out")
         code = -1
     elif held and code == 0:

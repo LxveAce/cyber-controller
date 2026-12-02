@@ -320,7 +320,7 @@ def _run_stream(argv: List[str], on_line: Line, timeout: int) -> int:
     code = tool_process.run(argv, capture, echo="$ " + " ".join(argv),
                             name=os.path.basename(argv[0]), silence=tool_process.TOOL_SILENCE,
                             whole=timeout)
-    if code == tool_process.TIMED_OUT:
+    if code is tool_process.TIMED_OUT:
         on_line("[error] rtltool timed out")
         return -1
     if held and code == 0:
