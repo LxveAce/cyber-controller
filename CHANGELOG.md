@@ -6,7 +6,6 @@ All notable changes to Cyber Controller are documented here. This project adhere
 ## [Unreleased]
 
 ### Added
-- Local OS workspace routes can prepare Tails, Kali Live, Arch, and Parrot images, show their source and check state, and write one after an erase question names the selected disk and its volumes. Work status reports the write and read-back. The Software OS page does not offer these controls yet.
 - A firmware file of your own can be handed to the app, through `/api/firmware-files`. The app says what the file is: a whole image or an app, and for which chip. The files are kept in `firmware-files` in the app's own folder, for your account only, and can be listed and deleted. A file can have 64 MB at most.
 - A file of your own can be flashed, through `/api/flash-file`. The board is read first, and a file built for another chip is not written. A whole image goes to the start of the flash. An app goes into the partition the board's own table gives for one, and a board that was last updated over the air starts it afterwards. A file that is not known for what it is can be written as it is, at a place you name, after the app has asked. The pages of the workspace do not offer any of this yet.
 - A whole image of your own that is written at a place you name, from 0x0, is held against the board's flash as it is without a place, and the size in its bootloader's header counts, because such a write leaves the header as it is. At any other place a file is written as bytes.
@@ -96,8 +95,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - When a routing rule sends a command, the destination board's terminal says which target a board reported and that a nearby device may have made it print the row. If the write raises, the terminal says the command may have reached the board.
 - Adding or arming a dangerous routing rule asks for consent with words that say a nearby device can make a connected board report a target that is not there, with an address or a name it chose.
 
+- Local OS workspace routes can prepare Tails, Kali Live, Arch, and Parrot images, show their source and check state, and write one after an erase question names the selected disk and its volumes. Work status reports the write and read-back. The Software OS page does not offer these controls yet.
+
 ### Changed
-- The interactive `--flash-os` erase question names the drive model, capacity, volume labels, and whether the disk reports as fixed. The existing OS drive list also marks fixed disks.
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
 - The unlock prompt of a gate with only a password, or only a key, asks for that one thing. It used to say "Enter the admin password AND insert the physical key" either way.
 - After a duress wipe the app stays shut and says why. Before, the wipe removed the access gate along with the keys, and the next start let in whoever had been guessing.
@@ -197,6 +197,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - STOP ALL says of an LxveNode that the node has nothing of its own to stop and that the stop was NOT sent to the board behind it, and, when a firmware is named for that board, the lines that stop it, to type in the node's terminal, and that the app does not take that board's word that it stopped, so what the app shows of it stays. It used to say "unsupported by this firmware". Nothing is sent to the node, as before.
 - A Recon survey or sweep that ended because a stopscan was sent to the board from outside it, from the Console, STOP ALL or a macro, now says that a stopscan was sent from outside and that the survey ended and sent no stop of its own, and tells you to send stopscan from the Console if the board is still scanning. It said the board had stopped. The board's stop line is one a Bluetooth name with line ends can write, so the app knows only that a stopscan went to the board and that line was read. The survey still ends at once, and what is sent to the board is as before.
 - A macro whose step checks were met ends with "Playback complete. A step's check was met by a line read from the board's port" and says that the app cannot be sure the board itself answered, because a board that prints the names of devices nearby can print a name that reads like the line a check waits for. The next step still goes on a met check, and a check that is not met still stops the run. A macro with no check ends as before.
+
+- The interactive `--flash-os` erase question names the drive model, capacity, volume labels, and whether the disk reports as fixed. The existing OS drive list also marks fixed disks.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
