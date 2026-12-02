@@ -296,3 +296,24 @@ def test_the_nmap_path_cleared_while_the_file_is_refused_holds_for_the_run(local
     assert answer.get_json() == {**NoRecon().engines(""), "problem": HELD}
     assert S.load_settings()["recon"]["nmap_path"] == ""
     untouched(refused)
+
+
+def test_each_edit_stays_in_memory_after_the_refused_file_opens_again(local, refused,
+                                                                       monkeypatch):
+    original = refused.read_bytes()
+    assert local.post("/api/first-run", json={}, headers=TOKEN).status_code == 200
+    assert local.post("/api/settings", json={"serial": {"default_baud": 230400}},
+                      headers=TOKEN).status_code == 200
+    assert local.post("/api/recon/engines/nmap", json={"path": NMAP},
+                      headers=TOKEN).status_code == 200
+    assert local.post("/api/ruview/config", json={"url": URL, "token": "abc"},
+                      headers=TOKEN).status_code == 200
+
+    monkeypatch.setattr(S, "open", open, raising=False)
+    held = S.load_settings()
+    assert held["_disclaimer_ack"] is True
+    assert held["serial"]["default_baud"] == 230400
+    assert held["recon"]["nmap_path"] == NMAP
+    assert held["ruview"] == {"url": URL, "token": "abc"}
+    assert refused.read_bytes() == original
+    assert not (refused.parent / "gate.json").exists()
