@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
+from types import SimpleNamespace
 
 import psutil
 import pytest
@@ -141,5 +143,34 @@ def test_delayed_admission_keeps_first_child_inside_the_job(monkeypatch):
     assert not thread.is_alive()
     assert result["run"].code is tool_process.CANCELLED
     assert pids[0] == parent[0]
+    for pid in pids:
+        assert_ended(pid)
+
+
+def test_printing_child_reaches_whole_run_limit(monkeypatch):
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(tool_process, "time", SimpleNamespace(
+        monotonic=lambda: clock.now, sleep=time.sleep))
+    pids = []
+    child_script = "import time\nfor _ in range(10): print('row', flush=True)\ntime.sleep(600)"
+    script = ("import os, subprocess, sys, time\n"
+              f"child = subprocess.Popen([sys.executable, '-u', '-c', {child_script!r}], "
+              "stdout=sys.stdout)\n"
+              "print('started', os.getpid(), child.pid, flush=True)\n"
+              "time.sleep(600)\n")
+
+    def read(line, is_error):
+        if line.startswith("started "):
+            pids.extend(map(int, line.split()[1:]))
+        elif line == "row\n":
+            clock.now += 1
+
+    result = tool_process.capture([sys.executable, "-c", script], whole=3,
+                                  on_line=read)
+
+    assert result.code is tool_process.TIMED_OUT
+    assert result.seen_gone
+    assert clock.now >= 3
+    assert len(pids) == 2
     for pid in pids:
         assert_ended(pid)
