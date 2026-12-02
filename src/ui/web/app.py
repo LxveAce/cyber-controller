@@ -77,6 +77,7 @@ from src.security.web_auth import (
 )
 from src.ui.web import (
     activity_api,
+    analysis_api,
     board_api,
     diagnostics_api,
     downloads_api,
@@ -203,6 +204,7 @@ def create_app(
     ble_history=None,
     recon=None,
     clock: Callable[[], float] | None = None,
+    analyzer_ingestor: Any = None,
 ) -> tuple[Flask, SocketIO]:
     """Create and configure the hardened Flask application and SocketIO instance.
 
@@ -232,6 +234,10 @@ def create_app(
         static_folder=str(_STATIC_DIR),
     )
     callbacks = lifecycle if lifecycle is not None else CallbackScope()
+    analyzers = analysis_api.AnalyzerState(now=clock or time.monotonic)
+    app.extensions["cc_analyzers"] = analyzers
+    if analyzer_ingestor is not None:
+        analyzers.attach(analyzer_ingestor, callbacks)
     from src.ui.web import server_lifecycle
 
     work = server_lifecycle.WorkTracker()
@@ -4463,6 +4469,7 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
             host_shell_loopback=host in ("127.0.0.1", "localhost", "::1"),
             auto_router=hub.router, sensing_model=hub.sensing, lifecycle=callbacks,
             availability=UpdateAvailability(owner.checker), ble_history=history,
+            analyzer_ingestor=hub.ingestor,
         )
         app.config["cc_hub"] = hub
         owner.attach_app(app)
