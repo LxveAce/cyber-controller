@@ -50,10 +50,10 @@ def test_defaults_read_the_process_metadata(monkeypatch):
     assert desktop._preferred_backend() is None, "other platform"
 
 
-def test_window_stays_visible_and_names_an_active_os_write(monkeypatch):
+def test_window_stays_visible_and_uses_the_server_close_hold(monkeypatch):
     view = fake_webview()
     dialogs = []
-    writing = ["External SSD (4096 bytes)"]
+    writing = ["External SSD"]
 
     class Closing:
         def __iadd__(self, handler):
@@ -61,20 +61,29 @@ def test_window_stays_visible_and_names_an_active_os_write(monkeypatch):
             return self
 
     closing = Closing()
-    window = SimpleNamespace(events=SimpleNamespace(closing=closing),
+    window = SimpleNamespace(events=SimpleNamespace(closing=closing), destroy=lambda: None,
                              create_confirmation_dialog=lambda title, message:
                              dialogs.append((title, message)))
     view.create_window = lambda *_a, **_k: window
-    closed = []
-    work = SimpleNamespace(prepare_desktop_close=lambda:
-                           writing if writing else closed.append(True) or [])
-    assert desktop._run_desktop_window(view, PORT, "token", os_work=work) == 0
+    calls = []
+    decision = SimpleNamespace(may_close=False, work=())
+
+    class Hold:
+        def request(self):
+            calls.append("asked")
+            decision.may_close = not writing
+            return decision
+
+        def on_safe(self, callback):
+            self.safe = callback
+
+    hold = Hold()
+    assert desktop._run_desktop_window(view, PORT, "token", close_hold=hold) == 0
     assert closing.handler() is False
-    assert "External SSD" in dialogs[0][1]
-    assert "must be written again" in dialogs[0][1]
+    assert dialogs == []
     writing.clear()
     assert closing.handler() is True
-    assert closed == [True]
+    assert calls == ["asked", "asked"]
 
 
 # The window step, with webview doubled.
