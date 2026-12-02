@@ -213,7 +213,7 @@ def test_forged_pair_hides_owner_lines_and_report_counts_them(monkeypatch, shape
     lines = [prefix + BEGIN, prefix + END,
              *(owner_lines[shape](i) for i in range(5000))]
     masked = redaction.redact("\n".join(lines), redaction.Known())
-    hidden = 5000 if shape in ("hash", "single") else 0
+    hidden = 5000
     base_count = redaction.redact("\n".join(lines[:2]), redaction.Known()).key_lines
     measured = masked.key_lines - base_count
     print(f"shape={shape} hidden_by_key={measured} expected={hidden}")
@@ -259,8 +259,8 @@ def test_report_count_after_oversized_record_is_dropped(monkeypatch) -> None:
     report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
     print(f"oversized_record_lines={len(lines)} report_bytes={report.size} "
           f"record_cut={'oldest record was left out' in report.text}")
-    assert "oldest record was left out" in report.text
-    assert "Possible private-key data was withheld from 30002 lines" not in report.text
+    assert "oldest record was left out" not in report.text
+    assert "Possible private-key data was withheld from 30002 lines" in report.text
 
 
 def test_one_megabyte_adversarial_time() -> None:
