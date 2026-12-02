@@ -79,6 +79,38 @@ log = logging.getLogger(__name__)
 _GATE_FIELDS = {"password": ("password",), "key": ("key", "key_next"),
                 "recovery": ("recovery", "recovery_next"), "open": ("open",)}
 
+#: True when the last change-over of the vault to the joint slot in this process failed.
+_change_over_failed = False
+
+
+def _factor_slots(cfg: dict) -> set[str]:
+    """The slots the gate's password and key have in the vault under its policy. With one of
+    the two set the policy has nothing to join, and that one has its own slot."""
+    password, key = bool(cfg.get("password")), bool(cfg.get("key"))
+    if not (password and key):
+        return {"password"} if password else {"key"} if key else set()
+    policy = cfg.get("policy", pk.DEFAULT_POLICY)
+    return {"both": {vault.JOINT}, "either": {"password", "key"}}.get(policy, {policy})
+
+
+def _way_out() -> bool:
+    """True when a confirmed recovery code opens the gate and the vault: the one way in that is
+    left when a joint vault's password or key is lost."""
+    return "recovery" in pk.load_config() and vault.RECOVERY in vault.factors()
+
+
+def vault_both() -> Optional[str]:
+    """Where the vault is in its change-over to the joint slot, for a gate that asks for its
+    password and its key together: ``done``, ``waiting`` (it still opens with one factor) or
+    ``failed`` (the last try in this process did not finish, and it still opens with one).
+    None for any other gate."""
+    if _factor_slots(pk.load_config()) != {vault.JOINT} or vault.header_state() != "ok":
+        return None
+    slots = set(vault.factors())
+    if vault.JOINT in slots and not slots & {"password", "key"}:
+        return "done"
+    return "failed" if _change_over_failed else "waiting"
+
 
 class Refused(Exception):
     """The change was not made, and nothing was changed. The message is for the user."""
@@ -437,8 +469,36 @@ def settle(password: Optional[str] = None,
                 handle.ensure(name, secret)
             elif name != "recovery":
                 handle.discard(name)
+        if _factor_slots(pk.load_config()) == {vault.JOINT} \
+                and {"password", "key"} <= set(presented):
+            _change_over(handle, vault.joint_secret(presented["password"], presented["key"]))
         _follow_the_gate(handle)
         return handle
+
+
+def _change_over(handle: "vault.Vault", joint: bytes) -> None:
+    """Change the vault over to the joint slot, after an unlock with the password and the key.
+
+    Only when the price of it was told: a confirmed recovery code opens the vault, or a joint
+    slot is there already, put there by a change of policy that was answered. Otherwise the
+    vault waits, and still opens with one factor. A failure leaves it as it was, and it is
+    tried again at the next such unlock.
+    """
+    global _change_over_failed
+    slots = set(vault.factors())
+    if vault.JOINT in slots and not slots & {"password", "key"}:
+        _change_over_failed = False
+        return
+    if vault.JOINT not in slots and not _way_out():
+        return
+    try:
+        handle.join(joint)
+    except Exception:  # noqa: BLE001 (the vault opened as it was: the change-over waits)
+        _change_over_failed = True
+        log.warning("The encrypted vault was not changed over to need the password and the "
+                    "key together. It still opens with either one alone.", exc_info=True)
+        return
+    _change_over_failed = False
 
 
 def _follow_the_gate(handle: "vault.Vault") -> None:
