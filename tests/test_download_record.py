@@ -617,6 +617,34 @@ def test_a_newer_file_takes_its_place_with_its_newer_record(monkeypatch):
     assert downloads.record_of(path).sha256 == sha256(NEWER)
 
 
+def test_a_failed_rollback_keeps_the_old_file_past_incoming_cleanup(monkeypatch):
+    path, record = a_file_kept_before(monkeypatch)
+    flash_core._downloaded_paths.clear()
+    replace = os.replace
+    record_failed = []
+
+    def refuses(source, target):
+        if target == path + ".meta":
+            record_failed.append(True)
+            raise PermissionError(errno.EACCES, "Access is denied", source, None, target)
+        if target == path and record_failed:
+            raise PermissionError(errno.EACCES, "Access is denied", source, None, target)
+        replace(source, target)
+
+    monkeypatch.setattr(downloads.os, "replace", refuses)
+    with pytest.raises(Refused) as refused:
+        of_build(build(digest="sha256:" + sha256(NEWER)))
+
+    recovery = Path(path + ".recovery")
+    assert recovery.read_bytes() == BODY
+    assert Path(path + ".meta").read_bytes() == record
+    assert "fw.bin" in str(refused.value) and path not in str(refused.value)
+    downloads._remove_what_an_interrupted_download_left(downloads.folder(),
+                                                         recovery.stat().st_mtime + 3700)
+    assert recovery.read_bytes() == BODY
+    assert Path(path + ".meta").read_bytes() == record
+
+
 @pytest.mark.parametrize("age, removed", [(3500, False), (3700, True)])
 def test_the_record_an_interrupted_download_left_is_removed_with_it(monkeypatch, age, removed):
     left = Path(downloads.folder(), "00112233445566aa.part.meta")

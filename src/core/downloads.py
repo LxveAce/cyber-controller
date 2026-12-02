@@ -61,6 +61,7 @@ _SLOWEST_WINDOW_SECONDS = 60
 _SLOWEST_BYTES = 16 * 1024
 #: What the record of a kept download is called: the download's name with this after it.
 _RECORD = ".meta"
+_RECOVERY = ".recovery"
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -600,7 +601,7 @@ def _put_in_place(arriving: str, path: str, recorded: bool) -> None:
     already is moved aside first, and when a later step fails it is put back, where its own
     record still lies beside it."""
     had = os.path.isfile(path)
-    aside = _arriving_in(os.path.dirname(path))
+    aside = path + _RECOVERY
     if had:
         os.replace(path, aside)
     try:
@@ -608,10 +609,14 @@ def _put_in_place(arriving: str, path: str, recorded: bool) -> None:
         if recorded:
             os.replace(arriving + _RECORD, path + _RECORD)
     except BaseException:
-        with contextlib.suppress(OSError):
-            if had:
+        if had:
+            try:
                 os.replace(aside, path)
-            else:
+            except OSError as exc:
+                raise Refused(f"{os.path.basename(path)} could not be replaced. The older copy "
+                              "is saved for recovery. This download cannot be used yet.") from exc
+        else:
+            with contextlib.suppress(OSError):
                 os.remove(path)
         raise
     if had:
