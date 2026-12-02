@@ -692,6 +692,16 @@ def test_the_record_an_interrupted_download_left_is_removed_with_it(monkeypatch,
     assert left.exists() is not removed
 
 
+def test_cleanup_removes_an_abandoned_incoming_file():
+    left = Path(downloads.folder(), "00112233445566aa.part")
+    left.write_bytes(b"INCOMPLETE")
+
+    downloads._remove_what_an_interrupted_download_left(downloads.folder(),
+                                                         left.stat().st_mtime + 3700)
+
+    assert not left.exists()
+
+
 def test_a_file_kept_before_that_cannot_be_removed_does_not_end_the_download(monkeypatch):
     path, _record = a_file_kept_before(monkeypatch)
     flash_core._downloaded_paths.clear()
