@@ -8,7 +8,7 @@ from src.core import legal
 from src.core.resources import resource_path
 
 
-_DOCUMENTS = {"guide": "USER_GUIDE.md", "howto": "HOWTO.md"}
+_DOCUMENTS = {"guide": "WORKSPACE_GUIDE.md", "howto": "HOWTO.md"}
 
 
 def register(app, *, requires_auth) -> None:

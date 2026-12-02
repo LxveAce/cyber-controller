@@ -304,6 +304,9 @@ def _assemble_command(onedir: bool, *, available=_module_available,
     guide = _ROOT / "docs" / "USER_GUIDE.md"
     if guide.is_file():
         cmd.extend(["--add-data", f"{guide}{sep}docs"])
+    workspace_guide = _ROOT / "docs" / "WORKSPACE_GUIDE.md"
+    if workspace_guide.is_file():
+        cmd.extend(["--add-data", f"{workspace_guide}{sep}docs"])
 
     # Bundled starter macros (cc_*.json) seeded on first run by MacroRecorder.seed_default_macros()
     # via resource_path("src", "core", "default_macros"). Without this the installed Macros tab is
