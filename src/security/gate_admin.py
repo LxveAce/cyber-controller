@@ -116,6 +116,32 @@ class Refused(Exception):
     """The change was not made, and nothing was changed. The message is for the user."""
 
 
+class NeedsAnswer(Refused):
+    """The change would leave the vault with no way in but the password and the key together,
+    and the user has not been told so. It is made when they answer yes (``without_code``), or
+    once a recovery code is confirmed. Nothing was changed. The message says the price."""
+
+
+class Unfinished(Exception):
+    """The gate took the change and the vault is not yet in line with it. The message is for
+    the user and says what is still true."""
+
+
+#: What is said before the vault is left with no way in but the password and the key together.
+BOTH_WITHOUT_CODE = (
+    "With 'both' the encrypted vault opens only with the admin password and the key together. "
+    "There is no confirmed recovery code, so if either the password or the key is ever lost, "
+    "everything in the vault is lost for good. Make a recovery code first, or answer yes to go "
+    "on without one. Nothing was changed.")
+
+#: What is said before the recovery code of a vault that needs both is removed.
+LAST_WAY_OUT = (
+    "The encrypted vault opens only with the admin password and the key together, and the "
+    "recovery code is the one other way in. Without it, if either the password or the key is "
+    "ever lost, everything in the vault is lost for good. Answer yes to remove it all the same. "
+    "Nothing was changed.")
+
+
 #: What a change is refused with on a copy whose duress wipe ran.
 WIPED = ("This copy of Cyber Controller was wiped after failed unlocks, and its gate cannot be "
          "changed. Nothing was changed. Run cyber-controller --reset-after-wipe to start it "
@@ -167,10 +193,15 @@ def _joint(authority: Optional["vault.Vault"]) -> bool:
 
 @_alone
 def change_password(new: str, authority: Optional["vault.Vault"], *,
-                    drives: Optional[list[Path]] = None) -> None:
+                    drives: Optional[list[Path]] = None, alone: bool = False) -> None:
     """Set or replace the admin password. *authority* is the open vault, or None when there is
     no vault yet. Under the joint slot the new password is paired with the key that is in, on
     *drives* or the system's key drives.
+
+    *alone* makes the new password the one thing the gate asks for (the policy ``password``)
+    in the same write: the way back in for a session opened by the recovery code, when the
+    password is forgotten and the key lost. The vault drops the joint slot when the gate has
+    taken the change.
 
     Raises:
         Refused: a vault exists and is not open, the password is empty, or the vault needs the
@@ -183,7 +214,8 @@ def change_password(new: str, authority: Optional["vault.Vault"], *,
             from unusable
     _needs_the_vault_open(authority)
     name = "password"
-    if _joint(authority):
+    joint = _joint(authority)
+    if joint and not alone:
         key = pk.present_key_secret(drives)
         if key is None:
             raise Refused(
@@ -191,16 +223,23 @@ def change_password(new: str, authority: Optional["vault.Vault"], *,
                 "new password is paired with the key. Put the key in its drive and try again. "
                 "Nothing was changed.")
         name, secret = vault.JOINT, vault.joint_secret(secret, key)
-    if authority is not None:
+    if joint and alone:
+        authority.beside_joint(name + vault.STAGED, secret)
+    elif authority is not None:
         authority.stage(name, secret)
     try:
-        pk.set_admin_password(new)
+        if alone:
+            pk.set_admin_password(new, policy="password")
+        else:
+            pk.set_admin_password(new)
     except BaseException:
         if authority is not None:
             with contextlib.suppress(Exception):
                 authority.discard(name)
         raise
     audit_trail.note("access_gate_password_set")
+    if alone:
+        audit_trail.note("access_gate_policy_set", {"policy": "password"})
     _finish(name, secret, authority)
 
 
@@ -306,6 +345,11 @@ def remove_gate(authority: Optional["vault.Vault"]) -> bool:
         return True
     opening = secrets.token_bytes(32)
     authority.ensure("open", opening)
+    if authority.slot_opened_by("open", opening) != "open":
+        with contextlib.suppress(Exception):
+            authority.drop("open")
+        raise Refused("The encrypted vault could not be given a slot that the app opens by "
+                      "itself, so the gate is kept. Nothing was changed.")
     try:
         pk.remove_factors(opening)
     except BaseException:
@@ -407,8 +451,16 @@ def drop_unconfirmed_recovery_code(authority: Optional["vault.Vault"]) -> bool:
 
 
 @_alone
-def remove_recovery_code(authority: Optional["vault.Vault"] = None) -> bool:
-    """The gate accepts no recovery code any more, confirmed or not. False when it had none."""
+def remove_recovery_code(authority: Optional["vault.Vault"] = None, *,
+                         without_code: bool = False) -> bool:
+    """The gate accepts no recovery code any more, confirmed or not. False when it had none.
+
+    Raises:
+        NeedsAnswer: the vault needs the password and the key together and the code is its one
+            other way in, and *without_code* does not say yes to losing that.
+    """
+    if (pk.has_recovery() and vault.JOINT in vault.factors() and not without_code):
+        raise NeedsAnswer(LAST_WAY_OUT)
     had = pk.clear_recovery()
     if had:
         audit_trail.note("access_gate_recovery_code_removed")
@@ -423,16 +475,112 @@ def remove_recovery_code(authority: Optional["vault.Vault"] = None) -> bool:
 
 # ── what the gate asks for ───────────────────────────────────────────
 
-def set_policy(policy: str) -> None:
-    """Which of the factors the gate asks for.
+@_alone
+def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
+               password: Optional[str] = None, drives: Optional[list[Path]] = None,
+               without_code: bool = False) -> None:
+    """Which of the factors the gate asks for, and the vault's slots to match.
+
+    With a password and a key set, the vault ends with the slots of the new policy: the joint
+    slot for ``both``, one for each factor for ``either``, and the named factor's alone for
+    ``password`` and ``key``. The slots the new policy needs are written and opened first,
+    while the old ones stay, then the gate takes the policy, then the old slots go. So the old
+    policy starts the app until the gate's write and the new one from then on. A slot that has
+    to be written needs its secret: *password* is the admin password as typed, and the key is
+    read from *drives* or the system's key drives. *authority* is the open vault.
+
+    Entering ``both`` when no confirmed recovery code opens the vault is refused with the price
+    (:class:`NeedsAnswer`) unless *without_code* is the user's yes. Choosing ``both`` again
+    finishes the change-over of a vault that waits for it.
 
     Raises:
         ValueError: no such policy, or one that asks for a factor the gate does not have.
-        Refused: this copy was wiped.
+        Refused: this copy was wiped, the vault is not open, or a secret it needs is missing.
+            Nothing was changed.
+        NeedsAnswer: see above. Nothing was changed.
+        Unfinished: the gate has the new policy and the vault could not yet drop its old slots.
     """
-    _not_on_a_wiped_copy()
+    cfg = pk.load_config()
+    pk.check_policy(policy, cfg)
+    wanted = _factor_slots({**cfg, "policy": policy})
+    have = set(vault.factors())
+    if not vault.exists() or not (cfg.get("password") and cfg.get("key")):
+        _write_policy(policy)
+        return
+    one_factor = have & {"password", "key"}
+    if wanted == {vault.JOINT}:
+        if vault.JOINT in have and not one_factor:
+            _write_policy(policy)
+            return
+        _needs_the_vault_open(authority)
+        joint = vault.joint_secret(_secret("password", password, drives),
+                                   _secret("key", password, drives))
+        if vault.JOINT not in have and not _way_out() and not without_code:
+            raise NeedsAnswer(BOTH_WITHOUT_CODE)
+        _staged_and_opened(authority, vault.JOINT, joint, beside_joint=False)
+        _write_policy(policy)
+        try:
+            authority.join(joint)
+        except Exception as failed:  # noqa: BLE001 (the gate has the policy: say what is true)
+            raise Unfinished(_UNFINISHED.format(policy=policy)) from failed
+        return
+    missing = wanted - have
+    if missing or (have & {"password", "key", vault.JOINT}) - wanted:
+        _needs_the_vault_open(authority)
+    made = {name: _secret(name, password, drives) for name in sorted(missing)}
+    for name, secret in made.items():
+        _staged_and_opened(authority, name, secret, beside_joint=vault.JOINT in have)
+    _write_policy(policy)
+    if authority is not None:
+        try:
+            _follow_the_gate(authority)
+        except Exception as failed:  # noqa: BLE001 (the gate has the policy: say what is true)
+            raise Unfinished(_UNFINISHED.format(policy=policy)) from failed
+
+
+_UNFINISHED = ("The gate now asks for what the policy '{policy}' says. The encrypted vault is not "
+               "yet in line with it: until the next unlock with the password and the key it "
+               "still opens as it did before the change, and may still open a copy of its files "
+               "that way. Nothing that it holds is lost.")
+
+
+def _write_policy(policy: str) -> None:
     pk.set_policy(policy)
     audit_trail.note("access_gate_policy_set", {"policy": policy})
+
+
+def _secret(name: str, password: Optional[str], drives: Optional[list[Path]]) -> bytes:
+    """The secret of the password or the key, which a slot about to be written needs.
+
+    Raises:
+        Refused: it is not in hand. Nothing was changed.
+    """
+    if name == "key":
+        key = pk.present_key_secret(drives)
+        if key is None:
+            raise Refused("This change gives the encrypted vault a slot for the key, and the key "
+                          "is not in. Put the key in its drive and try again. Nothing was "
+                          "changed.")
+        return key
+    if not password or not pk.verify_admin_password(password):
+        raise Refused("This change gives the encrypted vault a slot for the admin password. Type "
+                      "the current admin password and try again. Nothing was changed.")
+    return pk.password_bytes(password)
+
+
+def _staged_and_opened(authority: "vault.Vault", name: str, secret: bytes, *,
+                       beside_joint: bool) -> None:
+    """Write the slot *name* for *secret*, and read it back opening the vault, before the gate
+    is changed. A slot that does not open is taken out again and nothing is changed."""
+    if beside_joint:
+        authority.beside_joint(name, secret)
+    else:
+        authority.ensure(name, secret)
+    if authority.slot_opened_by(name, secret) != name:
+        with contextlib.suppress(Exception):
+            authority.drop(name)
+        raise Refused("The new slot of the encrypted vault did not open it, so the policy is "
+                      "not changed. Nothing was changed.")
 
 
 def set_duress_wipe(threshold: int) -> None:
@@ -500,8 +648,11 @@ def settle(password: Optional[str] = None,
             if opened == name + vault.STAGED:
                 handle.promote(name)
             elif opened is None:
-                # A joint slot is made only by the change-over below, which asks first.
-                if name != vault.JOINT:
+                # A joint slot is made only by the change-over below, which asks first. A
+                # policy other than both that finds one is a change away from it, cut short.
+                if name != vault.JOINT and vault.JOINT in vault.factors():
+                    handle.beside_joint(name, secret)
+                elif name != vault.JOINT:
                     handle.ensure(name, secret)
             elif name != "recovery":
                 handle.discard(name)
@@ -556,6 +707,18 @@ def _follow_the_gate(handle: "vault.Vault") -> None:
     cfg = pk.load_config()
     for name, fields in _GATE_FIELDS.items():
         if not any(cfg.get(field) for field in fields):
+            handle.drop(name)
+    if not (cfg.get("password") and cfg.get("key")):
+        handle.drop(vault.JOINT)
+    wanted, have = _factor_slots(cfg), set(vault.factors())
+    if wanted == {vault.JOINT}:
+        # The slots of one factor alone go in one checked write, at an unlock with the pair.
+        # A second slot of one is what a change away from both left before the gate took it.
+        if vault.JOINT in have:
+            handle.discard("password")
+            handle.discard("key")
+    elif wanted <= have:
+        for name in sorted({"password", "key", vault.JOINT} - wanted):
             handle.drop(name)
     waiting, staged = "recovery_next" in cfg, "recovery" in vault.staged()
     if staged and not waiting:

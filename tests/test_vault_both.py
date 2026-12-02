@@ -730,3 +730,302 @@ def test_the_code_opens_a_joint_vault_whose_password_and_key_were_both_changed(h
     assert pk.check_access(password=code, drives=[])[0] is True
     assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
     joint_and_code_only(home, b"p1", code)
+
+
+# -- decision 5: a change of policy, and removing the gate, end with the vault they promise ------
+
+#: What the vault holds beside the code's slot under each policy, with a password and a key.
+UNDER = {"both": {"both"}, "either": {"password", "key"}, "password": {"password"},
+         "key": {"key"}}
+
+
+def an_either_gate(home, *, code: bool = True):
+    made = a_gate_with_both(home, code=code)
+    pk.set_policy("either")
+    granted, opened = home.unlock("p0")
+    assert granted and slots() == {"password", "key"} | ({"recovery"} if code else set())
+    return made, opened
+
+
+def opens_as(policy: str, home, code) -> None:
+    """The vault holds what *policy* promises and nothing more, each factor it names opens it on
+    its own, and the code opens it too."""
+    assert slots() - {"recovery"} == UNDER[policy] and vault.staged() == []
+    pair = {"password": b"p0", "key": home.key()}
+    assert reads_what_was_stored(pair)
+    for name in ("password", "key"):
+        alone = policy in (name, "either")
+        assert reads_what_was_stored({name: pair[name]}) is alone, name
+    if code is not None:
+        assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
+
+
+def test_either_becomes_both_when_a_confirmed_code_is_the_way_out(home):
+    code, opened = an_either_gate(home)
+
+    gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+
+    assert pk.get_policy() == "both" and gate_admin.vault_both() == "done"
+    opens_as("both", home, code)
+
+
+def test_both_without_a_code_is_asked_about_first_and_nothing_changes(home):
+    _code, opened = an_either_gate(home, code=False)
+    before = home.everything()
+
+    with pytest.raises(gate_admin.NeedsAnswer) as asked:
+        gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+
+    assert str(asked.value) == gate_admin.BOTH_WITHOUT_CODE
+    assert home.everything() == before and pk.get_policy() == "either"
+
+
+def test_both_without_a_code_is_made_when_the_answer_is_yes(home):
+    _code, opened = an_either_gate(home, code=False)
+
+    gate_admin.set_policy("both", opened, password="p0", drives=home.drives, without_code=True)
+
+    assert pk.get_policy() == "both"
+    opens_as("both", home, None)
+    assert slots() == {"both"}
+
+
+def test_a_vault_that_waits_is_changed_over_by_choosing_both_again(home):
+    a_gate_with_both(home, code=False)
+    opened = home.unlock("p0")[1]
+    assert gate_admin.vault_both() == "waiting"
+    with pytest.raises(gate_admin.NeedsAnswer):
+        gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+
+    gate_admin.set_policy("both", opened, password="p0", drives=home.drives, without_code=True)
+
+    assert gate_admin.vault_both() == "done" and slots() == {"both"}
+
+
+@pytest.mark.parametrize("missing", ["the password", "a wrong password", "the key"])
+def test_entering_both_without_a_secret_it_needs_changes_nothing(home, missing):
+    _code, opened = an_either_gate(home)
+    before = home.everything()
+    password = {"the password": None, "a wrong password": "p9"}.get(missing, "p0")
+    drives = [] if missing == "the key" else home.drives
+
+    with pytest.raises(gate_admin.Refused, match="Nothing was changed"):
+        gate_admin.set_policy("both", opened, password=password, drives=drives)
+
+    assert home.everything() == before
+
+
+@pytest.mark.parametrize("policy", ["either", "password", "key"])
+def test_leaving_both_ends_with_the_slots_of_the_new_policy(home, policy):
+    code, opened = a_joint_gate(home)
+
+    gate_admin.set_policy(policy, opened, password="p0", drives=home.drives)
+
+    assert pk.get_policy() == policy and gate_admin.vault_both() is None
+    opens_as(policy, home, code)
+
+
+@pytest.mark.parametrize("policy, missing", [("either", "the key"), ("either", "the password"),
+                                             ("password", "the password"), ("key", "the key")])
+def test_leaving_both_without_a_secret_it_needs_changes_nothing(home, policy, missing):
+    _code, opened = a_joint_gate(home)
+    before = home.everything()
+
+    with pytest.raises(gate_admin.Refused, match="Nothing was changed"):
+        gate_admin.set_policy(policy, opened, password=None if missing == "the password" else "p0",
+                              drives=[] if missing == "the key" else home.drives)
+
+    assert home.everything() == before
+
+
+def test_a_policy_with_one_factor_set_changes_no_slot(home):
+    opened = home.with_password("p0")
+    before = home.header.read_bytes()
+
+    gate_admin.set_policy("password")
+    gate_admin.set_policy("both", opened)
+
+    assert home.header.read_bytes() == before and vault.factors() == ["password"]
+
+
+@contextlib.contextmanager
+def dies_at_write_of_either_file(number: int, monkeypatch):
+    """The process ends just before its *number*-th write of the gate file or the header,
+    counted from 1, whole headers put in place among them."""
+    made = [0]
+
+    def counted(real):
+        def write(*args, **kwargs):
+            if made[0] >= number - 1:
+                raise Died(f"before write {number}")
+            made[0] += 1
+            return real(*args, **kwargs)
+        return write
+
+    with monkeypatch.context() as patch:
+        for holder, name in ((pk, "save_config"), (vault, "_save_hdr"),
+                             (vault, "_replace_header")):
+            patch.setattr(holder, name, counted(getattr(holder, name)))
+        yield made
+
+
+TRANSITIONS = {
+    "either to both": ("either", "both"),
+    "both to either": ("both", "either"),
+    "both to password": ("both", "password"),
+    "both to key": ("both", "key"),
+}
+MOST_TRANSITION_WRITES = 4
+
+
+def from_policy(home, policy):
+    return an_either_gate(home) if policy == "either" else a_joint_gate(home)
+
+
+@pytest.mark.parametrize("write", range(1, MOST_TRANSITION_WRITES + 2))
+@pytest.mark.parametrize("transition", TRANSITIONS)
+def test_the_app_ended_at_each_write_of_a_change_of_policy_starts_and_settles(
+        home, monkeypatch, transition, write):
+    old, new = TRANSITIONS[transition]
+    code, opened = from_policy(home, old)
+
+    try:
+        with dies_at_write_of_either_file(write, monkeypatch):
+            gate_admin.set_policy(new, opened, password="p0", drives=home.drives)
+    except Died:
+        pass
+
+    access_gate.revoke_current_vault()
+    now = pk.get_policy()
+    assert now in (old, new)
+    assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
+    for _launch in range(2):
+        granted, reopened = home.unlock("p0")
+        assert granted and reopened is not None
+        assert reopened.get("node_keys") == STORED["node_keys"]
+    opens_as(now, home, code)
+
+
+@pytest.mark.parametrize("transition", TRANSITIONS)
+def test_the_ends_above_reach_past_the_last_write_of_every_change_of_policy(
+        home, monkeypatch, transition):
+    old, new = TRANSITIONS[transition]
+    _code, opened = from_policy(home, old)
+
+    with dies_at_write_of_either_file(99, monkeypatch) as made:
+        gate_admin.set_policy(new, opened, password="p0", drives=home.drives)
+
+    assert 1 <= made[0] <= MOST_TRANSITION_WRITES
+
+
+def test_removing_the_gate_of_a_joint_vault_keeps_it_open_by_the_app_alone(home, monkeypatch):
+    code, opened = a_joint_gate(home)
+    key = home.key()
+
+    assert gate_admin.remove_gate(opened) is True
+
+    assert slots() == {"open"}
+    assert reads_what_was_stored({"open": pk.open_secret()})
+    copied_elsewhere(home, monkeypatch)
+    assert reads_what_was_stored({"open": pk.open_secret()})
+    assert not reads_what_was_stored({"password": b"p0", "key": key})
+    assert not reads_what_was_stored({"recovery": recovery_code.secret(code)})
+
+
+MOST_REMOVAL_WRITES = 4
+
+
+@pytest.mark.parametrize("write", range(1, MOST_REMOVAL_WRITES + 2))
+def test_the_app_ended_at_each_write_of_removing_a_joint_gate_starts_and_opens(
+        home, monkeypatch, write):
+    code, opened = a_joint_gate(home)
+
+    try:
+        with dies_at_write_of_either_file(write, monkeypatch):
+            gate_admin.remove_gate(opened)
+    except Died:
+        pass
+
+    access_gate.revoke_current_vault()
+    for _launch in range(2):
+        if pk.is_configured():
+            granted, reopened = home.unlock("p0")
+            assert granted
+        else:
+            reopened = gate_admin.settle()
+        assert reopened is not None and reopened.get("node_keys") == STORED["node_keys"]
+    if pk.is_configured():
+        assert slots() == {"both", "recovery"}
+    else:
+        assert slots() == {"open"}
+
+
+def test_the_ends_above_reach_past_the_last_write_of_removing_a_joint_gate(home, monkeypatch):
+    _code, opened = a_joint_gate(home)
+
+    with dies_at_write_of_either_file(99, monkeypatch) as made:
+        gate_admin.remove_gate(opened)
+
+    assert 1 <= made[0] <= MOST_REMOVAL_WRITES
+
+
+def test_removing_the_code_of_a_joint_vault_is_asked_about_first(home):
+    code, opened = a_joint_gate(home)
+    before = home.everything()
+
+    with pytest.raises(gate_admin.NeedsAnswer) as asked:
+        gate_admin.remove_recovery_code(opened)
+
+    assert str(asked.value) == gate_admin.LAST_WAY_OUT
+    assert home.everything() == before and pk.has_recovery()
+    assert gate_admin.remove_recovery_code(opened, without_code=True) is True
+    assert slots() == {"both"} and not pk.has_recovery()
+    assert not reads_what_was_stored({"recovery": recovery_code.secret(code)})
+
+
+# -- a session opened by the code puts a one-factor gate in place of a lost pair -----------------
+
+def a_session_opened_by_the_code(home):
+    code, _opened = a_joint_gate(home)
+    (home.stick / pk.KEY_FILENAME).unlink()      # the key is lost, and the password forgotten
+    access_gate.revoke_current_vault()
+    granted, opened = home.unlock(code)
+    assert granted and opened is not None
+    return code, opened
+
+
+def test_a_session_opened_by_the_code_sets_a_password_that_alone_opens_everything(home):
+    code, opened = a_session_opened_by_the_code(home)
+
+    gate_admin.change_password("p-new", opened, alone=True)
+
+    assert pk.get_policy() == "password" and pk.verify_admin_password("p-new")
+    assert slots() == {"password", "recovery"} and vault.staged() == []
+    assert reads_what_was_stored({"password": b"p-new"})
+    assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
+    access_gate.revoke_current_vault()
+    granted, reopened = home.unlock("p-new")
+    assert granted and reopened.get("node_keys") == STORED["node_keys"]
+
+
+ALONE_STEPS = [("vault", "beside_joint"), ("gate", "set_admin_password"), ("vault", "promote")]
+
+
+@pytest.mark.parametrize("step", ALONE_STEPS, ids=lambda step: step[1])
+def test_the_app_ended_before_each_step_of_that_change_leaves_a_way_in(
+        home, monkeypatch, step):
+    code, opened = a_session_opened_by_the_code(home)
+
+    with dies_before(step, monkeypatch), pytest.raises(Died):
+        gate_admin.change_password("p-new", opened, alone=True)
+
+    access_gate.revoke_current_vault()
+    if pk.verify_admin_password("p-new"):
+        granted, reopened = home.unlock("p-new")
+        assert granted and reopened.get("node_keys") == STORED["node_keys"]
+        assert slots() == {"password", "recovery"}
+    else:
+        granted, reopened = home.unlock(code)
+        assert granted and reopened.get("node_keys") == STORED["node_keys"]
+        assert slots() == {"both", "recovery"} and vault.staged() == []
+    assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
