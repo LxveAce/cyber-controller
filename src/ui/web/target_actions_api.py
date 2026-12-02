@@ -30,7 +30,6 @@ from typing import Any, Callable
 
 from flask import jsonify, request, session
 
-from src.core import safety
 from src.core.action_resolver import (
     ActionRun,
     AskedWords,
@@ -95,14 +94,14 @@ def reached(run: ActionRun) -> tuple[str, ...]:
     return run.lines[:run.written + 1 if run.outcome == "unknown" else run.written]
 
 
-def transmits(run: ActionRun, firmware: str) -> bool:
+def transmits(run: ActionRun, danger_of: Callable[[str], str]) -> bool:
     """Whether what *run* put on the board, or may have, transmits. Once the last line went, or
-    may have, that is the action's own danger. Before it, each line is read as a command typed
-    to a board running *firmware* is."""
+    may have, that is the action's own danger. Before it, each line uses the web's consent
+    reading for this port."""
     lines = reached(run)
     if len(lines) == len(run.lines):
         return bool(run.danger)
-    return any(safety.command_danger(line, firmware) for line in lines)
+    return any(danger_of(line) for line in lines)
 
 
 def not_known(run: ActionRun) -> dict:
@@ -143,13 +142,12 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
              load_settings: Callable[[], dict], confirmed: Callable[[dict], bool],
              confirm_body: Callable[[str, str, str], dict],
              gated: Callable[[str], tuple[int, dict]], max_line: int,
-             firmware_of: Callable[[str], str]) -> None:
+             danger_of: Callable[[str, str], str]) -> None:
     """Add the routes to *app*. Everything they need of the app is handed in. *hub* gives the
     device layer, or ``None``. *audit_command* records what went to a board, without a password
     in it. *busy* says whether a flash holds a port. *confirmed* reads the consent of a request,
     *confirm_body* says what is asked, and *gated* answers for a board at its Dead Man's Switch
-    prompt, as every web send does. *firmware_of* names the firmware a command typed to a port
-    is read with."""
+    prompt, as every web send does. *danger_of* gives the consent reading for a line and port."""
 
     asked = AskedWords()
 
@@ -235,6 +233,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         if reached(run):
             audit_command("target_action", run.lines[:run.written],
                           user=session.get("user"), port=port, target=target.key,
-                          name=run.name, offensive=transmits(run, firmware_of(port)),
+                          name=run.name,
+                          offensive=transmits(run, lambda line: danger_of(line, port)),
                           written=run.written, of=len(run.lines), **not_known(run))
         return answer(run, found.dm.gate(port) is not None)

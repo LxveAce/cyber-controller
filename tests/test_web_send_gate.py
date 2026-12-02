@@ -27,6 +27,7 @@ from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
 from src.core.node_link import NodeLink
 from src.models.device import Device
 from src.models.target import Target, TargetType
+from src.protocols import PROTOCOLS, get_protocol
 from src.ui.web import app as webapp
 from tests.marauder_lines import start_scanall
 from tests.ports import identified
@@ -289,6 +290,49 @@ def test_danger_follows_the_firmware_of_the_port(rig):
     refused = rig.post("/api/command", {"port": "COM8", "command": "START"})
     assert refused.status_code == 403 and refused.get_json()["danger"] == "illegal-tx"
     assert marauder.wire == ["START\n"] and stress.wire == []
+
+
+def test_a_known_device_name_asks_before_a_catalog_only_transmit(rig):
+    conn = rig.open("COM7", "")
+    rig.dm.get_device("COM7").name = "bluestress"
+    rig.start()
+
+    asked = rig.post("/api/command", {"port": "COM7", "command": "START"})
+    assert (asked.status_code, asked.get_json()["danger"]) == (403, "illegal-tx")
+    assert conn.wire == []
+
+
+def test_name_fallback_never_lowers_the_base_reading_of_any_catalog_line(rig, monkeypatch):
+    from src.core import safety
+
+    monkeypatch.setattr(webapp.RateLimiter, "allow", lambda self, *_a, **_k: True)
+    conn = rig.open("COM7", "")
+    device = rig.dm.get_device("COM7")
+    rig.start()
+
+    for firmware in PROTOCOLS:
+        device.name = firmware
+        for info in get_protocol(firmware).cached_commands():
+            old = safety.command_danger(info.name, "")
+            aligned = safety.command_danger(info.name, firmware)
+            answer = rig.post("/api/command", {"port": "COM7", "command": info.name})
+            if old or aligned:
+                assert answer.status_code == 403, (firmware, info.name, old, aligned)
+                assert answer.get_json()["danger"] == safety.worst_of(old, aligned)
+            else:
+                assert answer.status_code == 200, (firmware, info.name)
+    assert len(conn.wire) == sum(
+        not safety.command_danger(info.name, "")
+        and not safety.command_danger(info.name, firmware)
+        for firmware in PROTOCOLS for info in get_protocol(firmware).cached_commands())
+
+
+def test_a_partial_target_action_audit_uses_the_web_danger_reading():
+    from src.core.action_resolver import ActionRun
+    from src.ui.web.target_actions_api import transmits
+
+    run = ActionRun("COM7", "Stop", ("evilportal stop", "scan"), 1, "partly", "", "")
+    assert transmits(run, lambda _line: "lab-only") is True
 
 
 def test_with_confirmations_turned_off_no_confirm_is_needed(rig, settings):
