@@ -431,3 +431,42 @@ def test_closing_refuses_new_choices_and_confirms_nothing(service):
     with pytest.raises(ValueError, match="closing"):
         work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
     assert writes == []
+
+
+def test_close_probe_stops_checking_before_a_write_and_keeps_service_open(service, monkeypatch):
+    work, disk, _disks, _prepared, writes, _events = service
+    work_id = _ready(service)
+    preview = work.status(work_id, "owner")["preview"]
+    checking, release = threading.Event(), threading.Event()
+    real_fresh = work._fresh_disk
+
+    def held_fresh(selected):
+        checking.set()
+        release.wait()
+        return real_fresh(selected)
+
+    monkeypatch.setattr(work, "_fresh_disk", held_fresh)
+    errors = []
+    thread = threading.Thread(target=lambda: _confirm_and_record(
+        work, work_id, preview, errors))
+    thread.start()
+    try:
+        assert checking.wait(5)
+        stopped = work.stop_checking_for_close()
+        assert stopped == [disk["name"]]
+    finally:
+        release.set()
+        thread.join(5)
+    assert not thread.is_alive()
+    assert len(errors) == 1 and "closing" in str(errors[0])
+    assert writes == []
+    assert work.status(work_id, "owner")["phase"] == "failure"
+    assert work.choices("owner")
+
+
+def _confirm_and_record(work, work_id, preview, errors):
+    try:
+        work.confirm(work_id, "owner", preview["confirmation"],
+                     preview["erase_question"], True)
+    except ValueError as exc:
+        errors.append(exc)
