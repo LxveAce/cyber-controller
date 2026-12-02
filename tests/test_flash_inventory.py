@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 
 import psutil
+from process_completion import has_exited
 
 from src.core import flash_backends, flash_badges, flash_inventory, qflipper_tool, tool_process
 from src.core.backends import adb_backend, rtl8720_backend
@@ -112,7 +113,7 @@ def test_a_hanging_version_program_and_its_child_are_ended(monkeypatch, tmp_path
     assert len(trees) == 1
     assert ended and ended[0][0]
     assert ended[0][1]
-    assert not any(psutil.pid_exists(pid) for pid in ended[0][1])
+    assert all(has_exited(pid) for pid in ended[0][1])
 
 
 def test_a_found_program_is_only_found_and_a_missing_one_has_a_next_step(monkeypatch, tmp_path):
