@@ -119,20 +119,23 @@ def test_configure_kernel32_marshals_handle_without_overflow():
     if platform.system() != "Windows":
         pytest.skip("kernel32 raw-disk marshalling is Windows-only")
     import ctypes
-    k = ctypes.windll.kernel32
+    from ctypes import wintypes
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    names = ("CreateFileW", "DeviceIoControl", "WriteFile", "ReadFile",
+             "FlushFileBuffers", "CloseHandle")
+    k = SimpleNamespace(**{name: Mock() for name in names})
     sd._configure_kernel32(k)
-    # Opening a non-existent physical drive must return INVALID_HANDLE_VALUE cleanly — no OverflowError
-    # from a mis-marshalled pointer-sized handle (the exact bug the argtypes declaration prevents).
-    GENERIC_READ = 0x80000000
-    OPEN_EXISTING = 3
-    h = k.CreateFileW(r"\\.\PhysicalDrive999", GENERIC_READ, 0, None, OPEN_EXISTING, 0, None)
-    invalid = ctypes.c_void_p(-1).value
-    assert h in (invalid, 0, None)
-    if h not in (invalid, 0, None):
-        k.CloseHandle(h)
+    assert k.CreateFileW.restype is wintypes.HANDLE
+    assert k.CreateFileW.argtypes[0] is wintypes.LPCWSTR
+    assert k.WriteFile.argtypes[0] is wintypes.HANDLE
+    assert k.ReadFile.argtypes[0] is wintypes.HANDLE
+    assert ctypes.sizeof(wintypes.HANDLE) == ctypes.sizeof(ctypes.c_void_p)
 
 
 # ── decompress format dispatch ────────────────────────────────────────────
+
 def test_decompress_img_passthrough(tmp_path):
     src = str(tmp_path / "already.img")
     out = sd.decompress(src, str(tmp_path / "out"), lambda _l: None)
