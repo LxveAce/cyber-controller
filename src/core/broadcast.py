@@ -487,10 +487,10 @@ class BroadcastEngine:
                                                         origin, wait=wait, stopping=stopping)
                             outcome, written, detail = (stop_run.outcome, stop_run.written,
                                                         stop_run.detail)
+                            selected_lines = stop_run.lines
                             if stop_run.selection is not None:
                                 fw = stop_run.selection.firmware
                                 forced = stop_run.selection.forced
-                                selected_lines = stop_run.lines
                                 actual = replace(cc, firmware=fw,
                                                  pre_commands=selected_lines[:-1],
                                                  command=selected_lines[-1] if selected_lines else "")
