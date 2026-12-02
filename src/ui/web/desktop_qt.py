@@ -65,6 +65,11 @@ _LEAN_CHROMIUM_FLAGS = (
 _SIGNAL_PUMP_MS = 200
 
 
+def quit_for_signal(app) -> None:
+    """Leave the Qt loop so the server's ordinary bounded teardown can run."""
+    app.quit()
+
+
 @contextlib.contextmanager
 def quit_on_termination(quit_app: Callable[[], None], start_pump: Callable[[], Callable[[], None]]):
     """Close the window on Ctrl+C, SIGTERM and Ctrl+Break while the body runs the Qt loop.
@@ -450,9 +455,9 @@ def launch_desktop_qt(
 
         window.show()
         log.info("Opening Cyber Controller PyQt/QtWebEngine window (loopback :%d)", port)
-        # A service stop or Ctrl+Break closes the window, and the finally below then closes the
-        # server, the way closing the window by hand does.
-        with quit_on_termination(window.close, lambda: start_signal_pump(QTimer)):
+        # A signal ends the loop directly; a held person's close must not swallow service stop.
+        with quit_on_termination(lambda: quit_for_signal(app),
+                                 lambda: start_signal_pump(QTimer)):
             return app.exec_()
 
     finally:

@@ -53,6 +53,27 @@ def test_a_termination_signal_asks_the_window_to_quit(signum):
     assert {s: signal.getsignal(s) for s in SIGNALS} == before, "the handlers were not put back"
 
 
+def test_signal_exits_past_a_held_person_close_and_reaches_teardown():
+    pump = Pump()
+    events = []
+
+    class Application:
+        def quit(self):
+            events.append("loop ended")
+
+    class HeldWindow:
+        def close(self):
+            events.append("person close held")
+            return False
+
+    app, window = Application(), HeldWindow()
+    with desktop_qt.quit_on_termination(lambda: desktop_qt.quit_for_signal(app), pump.start):
+        assert window.close() is False
+        _raise(signal.SIGTERM)
+    events.append("teardown")
+    assert events == ["person close held", "loop ended", "teardown"]
+
+
 def test_the_handlers_and_the_timer_are_removed_when_the_window_fails():
     pump = Pump()
     before = {s: signal.getsignal(s) for s in SIGNALS}
