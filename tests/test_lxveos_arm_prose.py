@@ -243,6 +243,12 @@ def test_capital_failed_confirm_is_not_read_as_the_boards_answer():
     assert dev.arm_state == "armed"
 
 
+def test_a_blank_arm_state_answer_does_not_clear_the_last_state():
+    dev = _board_after(ARMED, Asked("arm status"), "LXVEOS/1 arm state=")
+
+    assert dev.arm_state == "armed"
+
+
 # The lines of the firmware that carry text other people choose (lxveos_cli.c):
 #   :474  scan:   printf("  %-32s %4ddB %3u %-8s %02x:%02x:%02x:%02x:%02x:%02x\n", ssid, ...)
 #   :777  probes: printf("  "); the probed name, control bytes as '.', padded to 32 (:780-786);
