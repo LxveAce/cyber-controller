@@ -5,7 +5,7 @@ from typing import Callable
 
 from flask import jsonify
 
-from src.core.device_manager import DeviceManager, PortState
+from src.core.device_manager import DeviceManager, PortState, can_choose_firmware
 from src.protocols import resolve_protocol_name
 
 
@@ -24,6 +24,9 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
         name = resolve_protocol_name(requested) if requested.strip() else ""
         if name is None:
             return jsonify({"error": "firmware must name a registered firmware, not generic or raw"}), 400
+        if name and not can_choose_firmware(name):
+            return jsonify({"error": "This firmware needs its own answer. Press Identify to name "
+                                     "a stream or node board."}), 400
         state = dm.port_state(port)
         if state is None:
             return jsonify({"error": f"No active connection on {port}"}), 400
