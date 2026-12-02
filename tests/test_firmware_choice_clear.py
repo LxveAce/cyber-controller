@@ -89,6 +89,18 @@ def test_clear_says_stop_all_has_no_line_for_the_restored_name(monkeypatch, tmp_
     assert board.wire == []
 
 
+def test_clear_of_a_choice_of_the_proved_name_says_it_is_still_identified(monkeypatch, tmp_path):
+    bench, _board, client = connected(monkeypatch, tmp_path, known=True)
+    assert choose(client, "marauder").status_code == 200
+
+    cleared = choose(client, "").get_json()
+
+    assert bench.dm.port_state(PORT) is PortState.IDENTIFIED
+    assert cleared["port_state"] == PortState.IDENTIFIED.value
+    assert "unproven" not in cleared["message"]
+    assert "has not proved" not in cleared["message"]
+
+
 def test_clear_without_an_earlier_name_says_stop_will_skip(monkeypatch, tmp_path):
     bench, board, client = connected(monkeypatch, tmp_path, firmware="")
     assert choose(client, "ghost-esp").status_code == 200

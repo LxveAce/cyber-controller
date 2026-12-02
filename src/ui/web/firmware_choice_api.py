@@ -70,9 +70,12 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
                               if stop_row is not None else
                               f"STOP ALL will send this board nothing because {name} has no "
                               "STOP ALL line. The board may still be transmitting.")
-                message = (f"Firmware choice cleared for {port}. The earlier name {name} is back, "
-                           f"unproven. {stop_words} Press Identify to check what it runs. "
-                           "The app has not proved what this board runs.")
+                proved = state is PortState.IDENTIFIED
+                proof_words = ("It is still identified on this connection." if proved else
+                               "Press Identify to check what it runs. "
+                               "The app has not proved what this board runs.")
+                message = (f"Firmware choice cleared for {port}. The earlier name {name} is back"
+                           f"{'.' if proved else ', unproven.'} {stop_words} {proof_words}")
             else:
                 message = (f"Firmware choice cleared for {port}. STOP ALL will skip this board "
                            "and send it nothing until Identify names it. "
