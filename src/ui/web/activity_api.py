@@ -46,6 +46,14 @@ COPY_LEFT = ("The activity log was cleared, and a copy of it that the app made t
              "it once the system lets it go.")
 
 
+def _change_words(action: str, recorded: str) -> str | None:
+    if recorded == "not_written":
+        return f"The {action} was not recorded in the activity log."
+    if recorded == "unconfirmed":
+        return f"The system did not confirm that the {action} record is on disk."
+    return None
+
+
 def _last_refused(refusal: audit_trail.Refusal | None,
                   counted: audit_trail.NotWritten | None) -> list[str]:
     """The words for a last record the system refused, with how many records were not
@@ -143,7 +151,7 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
             return jsonify({"error": "not_kept", "message": "The app keeps no activity log."}), 404
         proved(sent("current"))
         try:
-            removed = trail.clear()
+            outcome = trail.clear()
         except audit_trail.LogBusy:
             return jsonify({"error": "log_busy", "message":
                             "Another program holds the activity log. Nothing was removed."}), 409
@@ -160,11 +168,12 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
             return jsonify({"error": "cleared_in_part", "message":
                             "The activity log was cleared only in part. The system said: "
                             f"{failed.strerror}. Some of its records may be gone."}), 500
-        answer = {"ok": True, "removed": removed, **picture()}
+        answer = {"ok": True, "removed": outcome.removed, "recorded": outcome.recorded,
+                  **picture()}
         left = trail.copies()
-        if left:
-            answer["message"] = " ".join(filter(None, [COPY_LEFT.format(", ".join(left)),
-                                                       answer["message"]]))
+        answer["message"] = " ".join(filter(None, [
+            COPY_LEFT.format(", ".join(left)) if left else None,
+            _change_words("clear", outcome.recorded), answer["message"]])) or None
         return jsonify(answer)
 
     @app.route("/api/activity-log/files/<name>", methods=["DELETE"])
@@ -182,7 +191,7 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
                             "Say which file: send the first the list gave for it."}), 400
         proved(asked)
         try:
-            held = trail.delete_oldest(name, asked["first"])
+            outcome = trail.delete_oldest(name, asked["first"])
         except audit_trail.LogBusy:
             return jsonify({"error": "log_busy", "message":
                             "Another program holds the activity log. Nothing was removed."}), 409
@@ -205,6 +214,9 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
             return jsonify({"error": "not_deleted", "message":
                             f"{name} was not deleted. The system said: {refused.strerror}."}), 409
         # A file with lines that are no record: the answer says how many lines it held too.
-        lines = {"lines": held["lines"]} if "lines" in held else {}
-        return jsonify({"ok": True, "deleted": name, "removed": held["records"], **lines,
-                        **picture()})
+        lines = {"lines": outcome.lines} if outcome.lines is not None else {}
+        answer = {"ok": True, "deleted": name, "removed": outcome.removed,
+                  "recorded": outcome.recorded, **lines, **picture()}
+        answer["message"] = " ".join(filter(None, [
+            _change_words("delete", outcome.recorded), answer["message"]])) or None
+        return jsonify(answer)
