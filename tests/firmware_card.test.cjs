@@ -415,8 +415,9 @@ test('the picker starts with no build chosen, and says what it is for', () => {
 });
 
 test('the note under the list says what happens with no build chosen', () => {
-  assert.equal(template.includes('With no build chosen, the app uses the only build for the '
-    + 'board&#8217;s chip, and asks you to choose when there are several.'), true);
+  assert.equal(template.includes('With no build chosen, the app uses a sole build only when its '
+    + 'checks allow it. It asks you to choose among multiple builds, and says why when the '
+    + 'profile&#8217;s board rules accept none.'), true);
   assert.equal(template.includes('Leave on'), false);
 });
 
