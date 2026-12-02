@@ -33,20 +33,36 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
         if state is PortState.GATED:
             return jsonify({"error": f"Unlock the board on {port} or disconnect it before "
                                      "changing its firmware choice."}), 409
-        if not dm.set_firmware(port, name, forced=bool(name), require_live=True):
+        if name:
+            accepted = dm.set_firmware(port, name, forced=True, require_live=True)
+        else:
+            restored = dm.clear_firmware_choice(port)
+            accepted = restored is not None
+            if accepted:
+                name = restored
+        if not accepted:
             if dm.port_state(port) is PortState.GATED:
                 return jsonify({"error": f"Unlock the board on {port} or disconnect it before "
                                          "changing its firmware choice."}), 409
-            return jsonify({"error": f"No active connection on {port}"}), 400
+            if dm.port_state(port) is None:
+                return jsonify({"error": f"No active connection on {port}"}), 400
+            return jsonify({"error": f"There is no firmware choice to clear on {port}."}), 400
         state = dm.port_state(port)
-        if name:
+        if requested.strip():
             message = (f"You chose {name} for {port}. The app will read its next lines and choose "
                        f"its commands as {name}, but has not proved that the board runs it. "
                        "The app cannot tell whether the board stopped transmitting. A wrong choice "
                        "can send a command the board reads differently, including a wrong password "
                        "at a Dead Man's Switch gate the app has not seen.")
         else:
-            message = (f"Firmware choice cleared for {port}. Press Identify to learn its firmware. "
-                       "The app has not proved what this board runs.")
-        return jsonify({"port": port, "firmware": name, "firmware_forced": bool(name),
+            if name:
+                message = (f"Firmware choice cleared for {port}. The earlier name {name} is back, "
+                           "unproven. STOP ALL will reach this board as that firmware. Press Identify "
+                           "to check what it runs. The app has not proved what this board runs.")
+            else:
+                message = (f"Firmware choice cleared for {port}. STOP ALL will skip this board "
+                           "until Identify names it. The board may still be transmitting. "
+                           "The app has not proved what this board runs.")
+        return jsonify({"port": port, "firmware": name,
+                        "firmware_forced": bool(requested.strip()),
                         "port_state": state.value if state else None, "message": message})
