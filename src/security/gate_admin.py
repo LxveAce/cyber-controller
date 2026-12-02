@@ -160,13 +160,21 @@ def _needs_the_vault_open(authority: Optional["vault.Vault"]) -> None:
             "opens the vault, then try again.")
 
 
+def _joint(authority: Optional["vault.Vault"]) -> bool:
+    """True when the open vault holds the joint slot: a new password or key is then a new pair."""
+    return authority is not None and vault.JOINT in vault.factors()
+
+
 @_alone
-def change_password(new: str, authority: Optional["vault.Vault"]) -> None:
+def change_password(new: str, authority: Optional["vault.Vault"], *,
+                    drives: Optional[list[Path]] = None) -> None:
     """Set or replace the admin password. *authority* is the open vault, or None when there is
-    no vault yet.
+    no vault yet. Under the joint slot the new password is paired with the key that is in, on
+    *drives* or the system's key drives.
 
     Raises:
-        Refused: a vault exists and is not open, or the password is empty.
+        Refused: a vault exists and is not open, the password is empty, or the vault needs the
+            key for the new pair and it is not in.
     """
     try:
         secret = pk.password_bytes(new)
@@ -174,17 +182,26 @@ def change_password(new: str, authority: Optional["vault.Vault"]) -> None:
         raise Refused(f"That cannot be the password: {unusable}. Nothing was changed.") \
             from unusable
     _needs_the_vault_open(authority)
+    name = "password"
+    if _joint(authority):
+        key = pk.present_key_secret(drives)
+        if key is None:
+            raise Refused(
+                "The encrypted vault opens only with the password and the key together, so a "
+                "new password is paired with the key. Put the key in its drive and try again. "
+                "Nothing was changed.")
+        name, secret = vault.JOINT, vault.joint_secret(secret, key)
     if authority is not None:
-        authority.stage("password", secret)
+        authority.stage(name, secret)
     try:
         pk.set_admin_password(new)
     except BaseException:
         if authority is not None:
             with contextlib.suppress(Exception):
-                authority.discard("password")
+                authority.discard(name)
         raise
     audit_trail.note("access_gate_password_set")
-    _finish("password", secret, authority)
+    _finish(name, secret, authority)
 
 
 def _is_scanned(target: Path, drives: Optional[list[Path]]) -> bool:
@@ -196,10 +213,12 @@ def _is_scanned(target: Path, drives: Optional[list[Path]]) -> bool:
 
 @_alone
 def enroll_key(target: str | Path, authority: Optional["vault.Vault"], *,
-               drives: Optional[list[Path]] = None) -> str:
+               drives: Optional[list[Path]] = None, password: Optional[str] = None) -> str:
     """Make a new physical key in *target* this gate's key, in place of any it has. Returns the
     key id. *authority* is the open vault, or None when there is no vault yet. *drives* is where
     the app looks for a key, for a caller that does not want the system's removable drives.
+    *password* is the admin password, which a vault that holds the joint slot pairs the new key
+    with.
 
     Raises:
         Refused: the change was not made, and the message says why. Nothing is left changed.
@@ -219,12 +238,20 @@ def enroll_key(target: str | Path, authority: Optional["vault.Vault"], *,
             f"{target / pk.KEY_FILENAME} is a key file that does not belong to this gate. It is "
             "not written over. Move it away or use another stick. Nothing was changed.")
     _needs_the_vault_open(authority)
+    joint = _joint(authority)
+    if joint and not (password and pk.verify_admin_password(password)):
+        raise Refused(
+            "The encrypted vault opens only with the password and the key together, so a new "
+            "key is paired with the admin password. Type the current admin password and try "
+            "again. Nothing was changed.")
 
     kid, secret = pk.new_key()
+    name, slot_secret = ((vault.JOINT, vault.joint_secret(pk.password_bytes(password), secret))
+                         if joint else ("key", secret))
     pk.stage_key_file(target, kid, secret)
     try:
         if authority is not None:
-            authority.stage("key", secret)
+            authority.stage(name, slot_secret)
         pk.stage_key_verifier(kid, secret)
         pk.commit_key_file(target)
     except BaseException:
@@ -232,7 +259,7 @@ def enroll_key(target: str | Path, authority: Optional["vault.Vault"], *,
             pk.discard_key_verifier()
         if authority is not None:
             with contextlib.suppress(Exception):
-                authority.discard("key")
+                authority.discard(name)
         pk.discard_key_file(target)
         raise
     audit_trail.note("access_gate_key_made", {"key_id": kid})
@@ -241,7 +268,7 @@ def enroll_key(target: str | Path, authority: Optional["vault.Vault"], *,
     except Exception:  # noqa: BLE001 (the key is in place and accepted: settle finishes this)
         log.warning("The new key works. Its verifier will be tidied at the next unlock.",
                     exc_info=True)
-    _finish("key", secret, authority)
+    _finish(name, slot_secret, authority)
     log.info("Physical key %s is this gate's key, on %s", kid, target)
     return kid
 
