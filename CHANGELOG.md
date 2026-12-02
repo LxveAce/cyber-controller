@@ -535,6 +535,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Mission steps now use each selected port's firmware and relayed firmware to label danger. A step whose firmware is not known uses the most dangerous catalog reading and names that uncertainty; an unarmed port sends no line judged dangerous. The preview uses the same reading. The dry run says that it sent no command.
 - A refused mission step no longer writes the full command to the DEBUG log. The INFO log keeps the command's first word, and the step result still carries the command for its caller.
 - When a connected board has no detected firmware but its name is a registered firmware, web consent uses that name and keeps the earlier danger reading if it is stricter. Typed sends, broadcasts, macros and rules use this reading, and a partial target action's record uses it too. An unregistered name remains unknown; a line that asked before still asks.
+- A release build that none of a firmware profile's matching boards accepts is refused before download or tool start, even when named as a variant. The workspace offers only builds allowed by the profile's board rules and says when none fit.
 
 ## [2.0.1] — 2026-09-04
 
