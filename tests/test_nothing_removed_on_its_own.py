@@ -170,6 +170,10 @@ REMOVALS = {
                               "The count of what came in a second that is more than a minute "
                               "past, in the figure that ends a download that has slowed to "
                               "almost nothing."),
+        "_reconcile": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
+                              "A recovery copy goes only when the installed file matches its "
+                              "record, or replaces unverified bytes after matching the older "
+                              "record."),
         "_remove_what_an_interrupted_download_left": Removal(
             NEVER_FINISHED, {"os.remove": 1},
             "A download's part file that has not changed for more than an hour."),
