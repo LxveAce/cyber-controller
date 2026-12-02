@@ -332,10 +332,12 @@ def test_a_flashing_a_gated_and_an_unlinked_board_are_skipped_and_get_nothing(be
     eng.dispatch(plan, confirmed=True, origin=PERSON)
 
     assert [c.port for c in plan.concrete] == ["COM6"]
+    warning = (". STOP ALL sent this board nothing. The board may still be transmitting."
+               if verb is BroadcastVerb.STOP_ALL else "")
     assert plan.skipped == [
-        ("COM3", "marauder", "busy with a flash"),
-        ("COM4", "marauder", "waiting at its Dead Man's Switch prompt"),
-        ("COM5", "marauder", "no live connection"),
+        ("COM3", "marauder", "busy with a flash" + warning),
+        ("COM4", "marauder", "waiting at its Dead Man's Switch prompt" + warning),
+        ("COM5", "marauder", "no live connection" + warning),
     ]
     assert asked == ["COM3", "COM4", "COM5", "COM6"]
     assert boards["COM3"].wire == boards["COM4"].wire == boards["COM5"].wire == []
