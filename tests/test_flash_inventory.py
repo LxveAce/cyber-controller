@@ -182,3 +182,32 @@ def test_only_grounded_cli_versions_get_a_compatibility_verdict(monkeypatch, tmp
     assert flash_inventory.for_profile({"id": "d", "backend": "dfu"},
                                        check_versions=True)["requirements"][0][
         "compatibility"] == "unknown"
+
+
+def test_missing_qflipper_instructions_match_the_platform_and_fetch_setting(monkeypatch):
+    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda directory=None:
+                        qflipper_tool.QFlipperTools(None, None, ""))
+    monkeypatch.setattr(qflipper_tool, "provision_qflipper", lambda *_a, **_k:
+                        (_ for _ in ()).throw(AssertionError("inspection must not fetch")))
+    monkeypatch.setenv("CC_QFLIPPER_AUTOFETCH", "1")
+    monkeypatch.setattr(qflipper_tool, "can_provision", lambda: True)
+    item = flash_inventory.for_profile({"id": "f", "backend": "qflipper"})["requirements"][0]
+    assert item["state"] == "configured_to_fetch"
+    assert "future" in item["next_step"]
+    monkeypatch.setattr(qflipper_tool, "can_provision", lambda: False)
+    item = flash_inventory.for_profile({"id": "f", "backend": "qflipper"})["requirements"][0]
+    assert item["state"] == "missing"
+    assert "qFlipper-cli" in item["next_step"]
+    assert "Dashboard" not in item["next_step"]
+
+
+def test_realtek_without_its_windows_dll_gives_a_specific_step(monkeypatch, tmp_path):
+    program = tmp_path / "upload_image_tool.exe"
+    program.touch()
+    monkeypatch.setenv("CYBERC_AMEBAD_TOOL", str(program))
+    item = flash_inventory.for_profile({"id": "r", "backend": "rtl8720"})["requirements"][0]
+    assert item["state"] == "incomplete"
+    assert item["windows_dll_present"] is False
+    assert "cygwin1.dll" in item["next_step"]
+    assert "CYBERC_AMEBAD_TOOL" in item["next_step"]
+    assert "tools/realtek/" in item["next_step"]
