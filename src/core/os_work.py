@@ -251,20 +251,28 @@ class OSWorkService:
             job.thread.start()
 
     def _write(self, job: _Job) -> None:
+        opened = False
+
+        def on_open() -> None:
+            nonlocal opened
+            opened = True
+
         try:
             assert job.prepared is not None
             rc = os_catalog.write_prepared_image(
                 job.prepared, job.disk["device"], lambda _line: None,
                 expected_target=job.disk,
-                on_phase=lambda phase: self._stage(job, phase))
+                on_phase=lambda phase: self._stage(job, phase), on_open=on_open)
             if rc:
-                self._finish(job, "failure", "write or read-back failed; drive may be incomplete",
-                             incomplete=True)
+                message = ("write or read-back failed; drive is incomplete and must be written again"
+                           if opened else "write refused before raw open; nothing was written")
+                self._finish(job, "failure", message, incomplete=opened)
             else:
                 self._finish(job, "success", "image written and read back")
         except Exception as exc:
-            self._finish(job, "failure", f"write stopped: {exc}; drive may be incomplete",
-                         incomplete=True)
+            message = (f"write stopped: {exc}; drive is incomplete and must be written again"
+                       if opened else f"write refused: {exc}; nothing was written")
+            self._finish(job, "failure", message, incomplete=opened)
 
     def begin_close(self) -> None:
         with self._lock:

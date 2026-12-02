@@ -130,6 +130,37 @@ def test_blank_same_size_media_have_an_explicit_swap_warning(service):
     assert "Do not change" in question
 
 
+def test_refusal_before_raw_open_says_nothing_was_written(service, monkeypatch):
+    work, _disk, _disks, _prepared, _writes, _events = service
+    work_id = _ready(service)
+    preview = work.status(work_id, "owner")["preview"]
+    monkeypatch.setattr(catalog, "write_prepared_image",
+                        lambda *_a, **_k: (_ for _ in ()).throw(ValueError("drive changed")))
+    work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
+    work.wait(work_id)
+    status = work.status(work_id, "owner")
+    assert status["phase"] == "failure"
+    assert status["may_be_incomplete"] is False
+    assert "nothing was written" in status["message"]
+
+
+def test_failed_write_after_raw_open_says_drive_must_be_written_again(service, monkeypatch):
+    work, _disk, _disks, _prepared, _writes, _events = service
+    work_id = _ready(service)
+    preview = work.status(work_id, "owner")["preview"]
+
+    def failed_after_open(*_args, on_open, **_kwargs):
+        on_open()
+        return 1
+
+    monkeypatch.setattr(catalog, "write_prepared_image", failed_after_open)
+    work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
+    work.wait(work_id)
+    status = work.status(work_id, "owner")
+    assert status["may_be_incomplete"] is True
+    assert "drive is incomplete and must be written again" in status["message"]
+
+
 @pytest.mark.parametrize("size", [0, 256 * (1 << 30)])
 def test_unknown_or_overfull_capacity_refuses_before_preparation(service, size):
     work, disk, disks, _prepared, writes, _events = service
