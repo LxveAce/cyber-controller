@@ -765,7 +765,7 @@ class DeviceTab(QWidget):
             if self._ingestor is not None:
                 self._ingestor.detach(conn)
         self._ingest_proto.pop(port, None)
-        self._dm.close_connection(port, owner="devices_tab")
+        self._dm.close_connection(port, owner="devices_tab", clear_gate=True)
         self._active_conn = None
         self._terminal.append(f"[Disconnected from {port}]")
         self._btn_connect.setEnabled(True)

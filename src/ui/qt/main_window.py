@@ -48,9 +48,10 @@ from src.ui.qt.detachable_tabs import DetachableTabWidget
 from src.ui.qt.device_tab import DeviceTab
 from src.ui.qt.flash_tab import FlashTab
 from src.ui.qt.flock_heatmap_tab import FlockHeatmapTab
-from src.ui.qt.nodes_tab import NodesTab
 from src.ui.qt.health_tab import HealthTab
+from src.ui.qt.icons import label_icon
 from src.ui.qt.macro_tab import MacroTab
+from src.ui.qt.nodes_tab import NodesTab
 from src.ui.qt.screen import (
     adaptive_launch_size,
     adaptive_minimum_size,
@@ -62,7 +63,6 @@ from src.ui.qt.software_tab import SoftwareTab
 from src.ui.qt.targets_tab import TargetsTab
 from src.ui.qt.theme import apply_theme
 from src.ui.qt.wardrive_tab import WardriveTab
-from src.ui.qt.icons import label_icon
 from src.ui.qt.widgets.cc_icon import create_cc_icon
 from src.ui.qt.widgets.command_palette import CommandPalette
 
@@ -1534,7 +1534,7 @@ class CyberControllerWindow(QMainWindow):
                     except Exception:
                         pass
             try:
-                self._dm.close_connection(port, owner="pterm")
+                self._dm.close_connection(port, owner="pterm", clear_gate=True)
             except Exception:
                 pass
             del self._pterm_conns[port]
@@ -2534,8 +2534,7 @@ class CyberControllerWindow(QMainWindow):
     def _on_update_check_done(self, result, force: bool) -> None:
         """Apply the update decision flow on the UI thread once the background check returns."""
         from src.config.settings import load_settings, save_settings
-        from src.core import updater
-        from src.core import self_update
+        from src.core import self_update, updater
         from src.ui.qt.update_dialog import (
             ACTION_SELF_UPDATE,
             ACTION_UPDATE,
@@ -2616,6 +2615,7 @@ class CyberControllerWindow(QMainWindow):
         def on_fail(msg: str) -> None:
             from PyQt5.QtCore import QUrl
             from PyQt5.QtGui import QDesktopServices
+
             from src.core import updater
             prog.close()
             QMessageBox.warning(

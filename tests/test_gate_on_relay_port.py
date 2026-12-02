@@ -405,6 +405,21 @@ def test_a_prompt_split_across_two_rx_frames_raises_a_guard(relay):
     assert dm.gate("COM9") is not None
 
 
+def test_an_unfinished_rx_part_cannot_hide_the_next_prompt(relay):
+    port, dm, _hub, _bus, _pool = relay
+    printed(port, "LXNODE/1 rx seq=1 src=target payload=" + "ordinary output".encode().hex(),
+            "LXNODE/1 rx seq=2 src=target payload=" + PROMPT.encode().hex())
+
+    assert dm.gate("COM9") is not None
+
+
+def test_an_rx_tail_is_bounded_on_a_node_port(relay):
+    port, dm, _hub, _bus, _pool = relay
+    printed(port, "LXNODE/1 rx seq=1 src=target payload=" + ("x" * 5000).encode().hex())
+
+    assert len(dm._wires["COM9"].watch._rx_tail) <= 256
+
+
 def test_a_node_guard_and_erase_question_return_with_the_same_board(monkeypatch):
     port = Recorder()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
@@ -448,6 +463,19 @@ def test_a_node_guard_survives_an_unasked_connection_close(monkeypatch, relay):
     assert dm.gate("COM9").relay is True
 
 
+def test_a_node_guard_survives_a_stale_connection_reopen(monkeypatch, relay):
+    port, dm, _hub, _bus, _pool = relay
+    printed(port, PROMPT)
+    dm.get_connection("COM9").disconnect()
+    replacement = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
+
+    dm.open_connection("COM9")
+
+    assert dm.gate("COM9") is not None
+    assert dm.gate("COM9").relay is True
+
+
 def test_a_different_board_does_not_inherit_a_node_guard(monkeypatch):
     port = Recorder()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
@@ -478,6 +506,17 @@ def test_an_unguarded_node_port_does_not_claim_the_far_gate_is_open(relay):
 
     assert "cannot tell" in str(refusal.value)
     assert "board behind" in str(refusal.value)
+
+
+def test_node_unlock_words_name_the_old_gate_limit(page):
+    port, _dm, _hub, client = page
+    printed(port, PROMPT)
+
+    body = client.get("/api/safety-state").get_json()
+    why = body["gates"][0]["why"]
+
+    assert "older gate" in why
+    assert "unlock it at the board" in why
 
 
 def test_broadcast_says_a_node_port_printed_a_gate_line(page):

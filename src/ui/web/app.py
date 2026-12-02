@@ -3025,7 +3025,7 @@ def create_app(
             return jsonify({"error": "port is required"}), 400
         if not _known_port(port):
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
-        device_manager.close_connection(port, owner="web")
+        device_manager.close_connection(port, owner="web", clear_gate=True)
         _audit("device_disconnect", user=session.get("user"), port=port)
         return jsonify({"status": "disconnected", "port": port})
 
@@ -3167,9 +3167,9 @@ def create_app(
         audit trail, not the response. The audit record says only that an unlock was attempted on
         the port and whether the board reported success.
 
-        ``status`` is ``unlocked``, ``refused``, ``no-answer``, or ``erase-asked`` when the board
-        took the line for a request to erase and now asks for the password to confirm it. A
-        board that is already asking gets nothing: 409."""
+        ``status`` is ``unlocked``, ``refused``, ``no-answer``, ``not-sure`` for a node port's
+        printed answer, or ``erase-asked`` when the board took the line for a request to erase
+        and now asks for the password to confirm it. A board already asking gets nothing: 409."""
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
@@ -3248,11 +3248,18 @@ def create_app(
         if len(ports) > 64:
             return jsonify({"error": "too many ports"}), 400
 
-        gated = [p for p in ports if device_manager.gate(p) is not None]
+        observed_gates = [(p, device_manager.gate(p)) for p in ports]
+        gated = [p for p, gate in observed_gates if gate is not None]
         if gated:
+            relay_gated = any(gate is not None and gate.relay for _, gate in observed_gates)
+            words = (f"{', '.join(gated)} printed a Dead Man's Switch gate line. A nearby device "
+                     "could have written it on a node's port, so the app cannot be sure whether "
+                     "the far board is waiting there. Nothing was sent to any device. Check the "
+                     "board itself or leave that port out." if relay_gated else
+                     f"{', '.join(gated)} is waiting at its Dead Man's Switch prompt. Nothing "
+                     "was sent to any device. Unlock it or leave it out.")
             return jsonify({
-                "error": f"{', '.join(gated)} is waiting at its Dead Man's Switch prompt. Nothing "
-                         "was sent to any device. Unlock it or leave it out.",
+                "error": words,
                 "gated": True, "ports": gated, "gates": [_gate_body(port) for port in gated],
             }), 409
         danger = safety.worst_of(*(safety.command_danger(command, _firmware_of(p), _relayed_of(p))

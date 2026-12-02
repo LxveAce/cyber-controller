@@ -11,6 +11,7 @@ import os
 import re
 import threading
 import time
+from dataclasses import dataclass
 from typing import Callable, Optional
 
 from src.core.serial_handler import _CappedLine
@@ -105,6 +106,14 @@ class GateNotShowing(Exception):
 
 class EraseAsked(Exception):
     """An unlock found the gate asking to confirm an erase. Nothing was written."""
+
+
+@dataclass(frozen=True)
+class RelayGateMemory:
+    erase_asked: bool
+    prompt: str
+    notice: str
+    attempts_left: int | None
 
 
 def unlock_line(password: str, said: str) -> str:
@@ -287,9 +296,11 @@ class GateWatch:
         else:
             records = [line]
         joined = []
+        rx_frame = _NODE_RX_FRAME.match(line) is not None
         for record in records:
-            if _NODE_RX_FRAME.match(line):
-                if self._rx_tail and not _GATE_OWN.match(record):
+            if rx_frame:
+                if (self._rx_tail and gate_line(record) is None
+                        and not _GATE_OWN.match(record)):
                     record = self._rx_tail + record
                 self._rx_tail = ""
                 if (not record.endswith(("\r", "\n")) and len(record) <= 256
@@ -401,6 +412,21 @@ class GateWatch:
         nothing known."""
         with self._changed:
             self.doubt = ()
+
+    def remember_relay_gate(self) -> RelayGateMemory | None:
+        with self._changed:
+            if not self.relay or not self.gated:
+                return None
+            return RelayGateMemory(self.erase_asked, self.prompt, self.notice,
+                                   self.attempts_left)
+
+    def restore_relay_gate(self, memory: RelayGateMemory) -> None:
+        with self._changed:
+            self.relay = self.gated = True
+            self.gatings = 1
+            self.erase_asked = memory.erase_asked
+            self.prompt, self.notice = memory.prompt, memory.notice
+            self.attempts_left = memory.attempts_left
 
     def forget(self) -> None:
         """Forget the passwords when this connection closes."""

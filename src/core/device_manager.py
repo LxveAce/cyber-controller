@@ -14,7 +14,7 @@ from typing import Any, Callable, Iterator
 import serial.tools.list_ports
 from serial.tools.list_ports_common import ListPortInfo
 
-from src.core.deadman_auth import MOST_WRONG, EraseAsked, GateNotShowing, GateWatch
+from src.core.deadman_auth import MOST_WRONG, EraseAsked, GateNotShowing, GateWatch, RelayGateMemory
 from src.core.drivers import driver_for
 from src.core.serial_handler import SerialConnection
 from src.models.device import BoardType, Device
@@ -116,18 +116,26 @@ TAKEN_AWAY = ("The app takes the gate away by itself when {port} prints a line t
 RELAY_GATE = (
     "{port} printed a Dead Man's Switch gate line. A nearby device can write lines on an "
     "LxveNode's port, so the app cannot be sure what the board behind it said. The app keeps "
-    "this guard on this connection. If the board itself shows that it is unlocked, disconnect "
-    "the node and connect it "
-    "again to clear this guard.")
+    "this guard. If the board itself shows it is unlocked, disconnect the node and connect it "
+    "again to clear this guard; an automatic link drop does not clear it. "
+    "An older gate that accepts only a bare password may count this app's unlock line as "
+    "wrong; unlock it at the board. The far board may still be transmitting. Use the board "
+    "itself to stop it.")
 RELAY_ERASE = (
     "{port} printed a question asking for the password to erase. A nearby device can write "
     "that line on an LxveNode's port, so the app cannot be sure the board behind it asked. "
-    "The app sends no further unlock while this question is shown, because the password could "
+    "The app sends no further unlock on this connection, because the password could "
     "erase the board. Check the board itself. "
-    "Disconnect and reconnect the node to clear this guard after the board is safe.")
+    "Disconnect and reconnect the node to clear this guard after the board is safe. The far "
+    "board may still be transmitting; use the board itself to stop it.")
 RELAY_STOP_HELD = (
     "STOP ALL was not sent to the board behind {port}. It may still be transmitting. Use the "
-    "board itself to stop it. The app keeps this guard until the node is disconnected.")
+    "board itself to stop it. The app keeps this guard until you disconnect and connect the "
+    "node yourself after checking the board.")
+
+RELAY_NOT_SHOWING = (
+    "The app cannot tell whether the board behind {port} is waiting at its Dead Man's Switch "
+    "prompt. This unlock was not sent.")
 
 #: What the account of a board says when its stop was held back at a gate in doubt.
 STOP_HELD = (
@@ -205,6 +213,12 @@ def _erase_refusal(port: str, *, relay: bool = False) -> SendRefused:
     return SendRefused(
         f"{port} is asking for its password to confirm an erase. The password was not sent, "
         "because it would erase the board. Restart the board to get its unlock prompt back.")
+
+
+def _not_showing_refusal(port: str, *, relay: bool = False) -> SendRefused:
+    if relay:
+        return SendRefused(RELAY_NOT_SHOWING.format(port=port))
+    return SendRefused(f"{port} is not waiting at a Dead Man's Switch prompt.")
 
 
 #: Why the app wrote nothing on its own to a board whose gate the watch lifted with nothing
@@ -366,6 +380,7 @@ class DeviceManager:
         # port -> the record of a board whose port the system no longer lists, kept while it may
         # still be sending (remove_device, gone=True) until the port is there again.
         self._gone: dict[str, Device] = {}
+        self._held_relay_gates: dict[str, tuple[Device, RelayGateMemory]] = {}
         self._connections: dict[str, SerialConnection] = {}
         self._conn_owners: dict[str, set[str]] = {}  # port -> UI owners sharing the connection
         self._lock = threading.Lock()
@@ -502,6 +517,13 @@ class DeviceManager:
                     device.given_back(old, True)
             self._devices[device.port] = device
             self._give_back(device)
+            held = self._held_relay_gates.get(device.port)
+            if held is not None:
+                previous, memory = held
+                if previous is device or _same_board(previous, device):
+                    self._held_relay_gates[device.port] = device, memory
+                else:
+                    self._held_relay_gates.pop(device.port, None)
             wire = self._wires.get(device.port)
             if wire is not None and self._relay_on_port(device.port):
                 wire.watch.relay = True
@@ -534,11 +556,17 @@ class DeviceManager:
             self._conn_owners.pop(port, None)  # a physical removal drops all owners
             self._gone.pop(port, None)
             if gone and device is not None:
+                memory = wire.watch.remember_relay_gate() if wire is not None else None
+                if memory is not None:
+                    self._held_relay_gates[port] = device, memory
                 # Its connection may not have said it ended yet, and now it never will.
                 device.connected = False
                 device.connection_ended()
-                if device.running_when_ended or device.armed_when_ended:
+                if (device.running_when_ended or device.armed_when_ended
+                        or port in self._held_relay_gates):
                     self._gone[port] = device
+            elif not gone:
+                self._held_relay_gates.pop(port, None)
         if conn:
             self._retire(wire)
             conn.disconnect()
@@ -719,6 +747,10 @@ class DeviceManager:
                 stale_wire = self._wires.pop(port, None) if stale is not None else None
                 if stale is not None:
                     self._connections.pop(port, None)
+                if stale_wire is not None:
+                    memory = stale_wire.watch.remember_relay_gate()
+                    if memory is not None:
+                        self._held_relay_gates[port] = self._devices[port], memory
                 fw = self._devices[port].firmware or ""
                 forced = self._devices[port].firmware_forced
                 # Only a person's choice holds the line from the open. A Flipper a probe named
@@ -750,6 +782,10 @@ class DeviceManager:
                 port, barrier=wire_lock, air=self._prints_from_air,
                 relay=resolve_protocol_name(fw) == "lxvenode",
                 relay_now=lambda: self._relay_on_port(port))
+            with self._lock:
+                held = self._held_relay_gates.get(port)
+                if held is not None and held[0] is self._devices.get(port):
+                    watch.restore_relay_gate(held[1])
             conn.on_line(watch.feed)
 
             def _reconcile(_state, _conn=conn, _port=port):
@@ -832,7 +868,8 @@ class DeviceManager:
         names = None if rule is None else rule(port)
         return names or ()
 
-    def close_connection(self, port: str, owner: str | None = None) -> None:
+    def close_connection(self, port: str, owner: str | None = None,
+                         *, clear_gate: bool = False) -> None:
         """Release the serial connection for *port*. With an *owner* tag only the LAST owner's release
         tears the connection down (so one panel disconnecting can't kill another's in-use connection); a
         release with no owner (shutdown / hot-unplug) force-closes regardless."""
@@ -847,6 +884,12 @@ class DeviceManager:
             self._probe_tokens.pop(port, None)
             self._conn_owners.pop(port, None)
             dev = self._devices.get(port)
+            if clear_gate:
+                self._held_relay_gates.pop(port, None)
+            elif wire is not None and dev is not None:
+                memory = wire.watch.remember_relay_gate()
+                if memory is not None:
+                    self._held_relay_gates[port] = dev, memory
         if conn:
             self._retire(wire)
             conn.disconnect()
@@ -1055,7 +1098,8 @@ class DeviceManager:
         with self._lock:
             wire = self._wire_for(port)
         if wire is None or not wire.watch.gated:
-            raise SendRefused(f"{port} is not waiting at a Dead Man's Switch prompt.")
+            raise _not_showing_refusal(
+                port, relay=wire.watch.relay if wire is not None else self._relay_on_port(port))
         epoch = wire.epoch
 
         def answer(text: str) -> None:
@@ -1074,7 +1118,7 @@ class DeviceManager:
                 if not wire.watch.gated:
                     # The gate lifted while this waited: an earlier unlock was answered late.
                     # The board has booted, and this would type the password into its firmware.
-                    raise SendRefused(f"{port} is not waiting at a Dead Man's Switch prompt.")
+                    raise _not_showing_refusal(port, relay=wire.watch.relay)
                 if wire.watch.erase_asked:
                     # The question was read while this waited for the port.
                     raise _erase_refusal(port, relay=wire.watch.relay)
@@ -1084,8 +1128,7 @@ class DeviceManager:
             return wire.watch.unlock(password, answer, timeout, settle)
         except GateNotShowing:
             # It waited its turn behind an unlock that worked. The board has booted.
-            raise SendRefused(
-                f"{port} is not waiting at a Dead Man's Switch prompt.") from None
+            raise _not_showing_refusal(port, relay=wire.watch.relay) from None
         except EraseAsked:
             raise _erase_refusal(port, relay=wire.watch.relay) from None
 
