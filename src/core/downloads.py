@@ -24,6 +24,7 @@ import io
 import os
 import re
 import secrets
+import threading
 import time
 from typing import Callable, Deque, List, NamedTuple, Optional, Tuple
 
@@ -63,6 +64,8 @@ _SLOWEST_BYTES = 16 * 1024
 _RECORD = ".meta"
 _RECOVERY = ".recovery"
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_RECOVERY_LOCKS_GUARD = threading.Lock()
+_RECOVERY_LOCKS: dict[str, threading.RLock] = {}
 
 
 class Refused(ValueError):
@@ -252,9 +255,15 @@ def _write_record(path: str, record: Record) -> None:
     kept_files.secure_file(path + _RECORD)
 
 
-def record_of(path: str) -> Optional[Record]:
-    """The record beside the download at *path*, or None when there is none that says what
-    arrived: its address, its SHA-256, its length and when."""
+def _recovery_lock(path: str) -> threading.RLock:
+    key = _as_written(path)
+    with _RECOVERY_LOCKS_GUARD:
+        if key not in _RECOVERY_LOCKS:
+            _RECOVERY_LOCKS[key] = threading.RLock()
+        return _RECOVERY_LOCKS[key]
+
+
+def _read_record(path: str) -> Optional[Record]:
     try:
         with open(path + _RECORD, encoding="utf-8") as f:
             noted = dict(line.rstrip("\r\n").split("=", 1) for line in f if "=" in line)
@@ -262,6 +271,48 @@ def record_of(path: str) -> Optional[Record]:
                       *(noted.get(key, "") for key in Record._fields[4:]))
     except (OSError, KeyError, ValueError):
         return None
+
+
+def _matches_record(path: str, record: Record) -> bool:
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            for piece in iter(lambda: f.read(_PIECE_BYTES), b""):
+                digest.update(piece)
+        return os.path.getsize(path) == record.size and digest.hexdigest() == record.sha256
+    except OSError:
+        return False
+
+
+def _reconcile(path: str) -> None:
+    aside = path + _RECOVERY
+    if not os.path.exists(aside):
+        return
+    name = os.path.basename(path)
+    record = _read_record(path)
+    if record is None:
+        raise Refused(f"{name} has an older copy saved for recovery, but its record cannot be "
+                      "read. This download cannot be used yet.")
+    if _matches_record(path, record):
+        with contextlib.suppress(OSError):
+            os.remove(aside)
+        return
+    if not _matches_record(aside, record):
+        raise Refused(f"{name} has an older copy saved for recovery, but it does not match "
+                      "its record. This download cannot be used yet.")
+    try:
+        os.replace(aside, path)
+    except OSError as exc:
+        raise Refused(f"{name} has an older copy saved for recovery. The system will not "
+                      "restore it yet, so this download cannot be used.") from exc
+
+
+def record_of(path: str) -> Optional[Record]:
+    """The record beside the download at *path*, or None when there is none that says what
+    arrived: its address, its SHA-256, its length and when."""
+    with _recovery_lock(path):
+        _reconcile(path)
+        return _read_record(path)
 
 
 def fits(record: Record, address: str, said: Said, this_run: bool) -> bool:
@@ -316,7 +367,7 @@ def kept_as(name) -> Optional[Record]:
     that name. A download is a file directly in the store's folder that has a record beside it:
     a record, what is still arriving and a folder of a bundle are none."""
     path = _STORE.path_of(name)
-    if path is None or _ARRIVING.fullmatch(str(name)):
+    if path is None or _ARRIVING.fullmatch(str(name)) or str(name).endswith(_RECOVERY):
         return None
     return record_of(path)
 
@@ -431,6 +482,7 @@ def _taken_for_another(name: str, recorded: bool) -> bool:
     where records are kept, a name that ends as a record does would lie where the record of
     another download lies, and that record over it."""
     return (name.rstrip(". ") != name or _ARRIVING.fullmatch(name) is not None
+            or name.endswith(_RECOVERY)
             or recorded and name.lower().endswith(_RECORD))
 
 
@@ -551,6 +603,8 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
     recorded = keeps_records(folder_)
     if _taken_for_another(name, recorded):
         raise Refused(not_a_name(name))
+    with _recovery_lock(path):
+        _reconcile(path)
     _remove_what_an_interrupted_download_left(folder(), time.time())
     room = _room(path)
     if said.size is not None:
@@ -600,25 +654,28 @@ def _put_in_place(arriving: str, path: str, recorded: bool) -> None:
     the name of *path*'s record. Both take their places, or neither: a file that has the name
     already is moved aside first, and when a later step fails it is put back, where its own
     record still lies beside it."""
-    had = os.path.isfile(path)
-    aside = path + _RECOVERY
-    if had:
-        os.replace(path, aside)
-    try:
-        os.replace(arriving, path)
-        if recorded:
-            os.replace(arriving + _RECORD, path + _RECORD)
-    except BaseException:
+    with _recovery_lock(path):
+        _reconcile(path)
+        had = os.path.isfile(path)
+        aside = path + _RECOVERY
         if had:
-            try:
-                os.replace(aside, path)
-            except OSError as exc:
-                raise Refused(f"{os.path.basename(path)} could not be replaced. The older copy "
-                              "is saved for recovery. This download cannot be used yet.") from exc
-        else:
+            os.replace(path, aside)
+        try:
+            os.replace(arriving, path)
+            if recorded:
+                os.replace(arriving + _RECORD, path + _RECORD)
+        except BaseException:
+            if had:
+                try:
+                    os.replace(aside, path)
+                except OSError as exc:
+                    raise Refused(f"{os.path.basename(path)} could not be replaced. The older "
+                                  "copy is saved for recovery. This download cannot be used "
+                                  "yet.") from exc
+            else:
+                with contextlib.suppress(OSError):
+                    os.remove(path)
+            raise
+        if had:
             with contextlib.suppress(OSError):
-                os.remove(path)
-        raise
-    if had:
-        with contextlib.suppress(OSError):
-            os.remove(aside)
+                os.remove(aside)

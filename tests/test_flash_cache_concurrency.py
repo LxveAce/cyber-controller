@@ -12,10 +12,15 @@ another in-flight flash may currently be reading).
 
 from __future__ import annotations
 
+import errno
+import hashlib
+import os
 import threading
+from pathlib import Path
 
 import pytest
 
+from src.core import downloads
 from tests.github_stand_in import serve
 
 flash_core = pytest.importorskip("src.core.flash_core")
@@ -67,6 +72,65 @@ def test_download_to_downloads_once_under_concurrency(monkeypatch, tmp_path):
     assert set(results.values()) == {str(dest)}
     # The cached image is byte-complete (never a truncated 0-byte / partial window).
     assert dest.read_bytes() == payload
+
+
+def test_two_fetches_restore_an_older_copy_before_replacement(monkeypatch):
+    older_url = "https://github.com/x/old/fw.bin"
+    newer_url = "https://github.com/x/new/fw.bin"
+    old, new = b"OLD-IMAGE" * 100, b"NEW-IMAGE" * 100
+    serve(monkeypatch, {older_url: old})
+    path = flash_core.download_to(older_url, flash_core.cache_dir(), "fw.bin", lambda _s: None)
+    flash_core._downloaded_paths.clear()
+    source = serve(monkeypatch, {newer_url: new})
+    replace = os.replace
+    record_failed = []
+    block_rollback = [True]
+
+    def refuses(origin, target):
+        if target == path + ".meta" and not record_failed:
+            record_failed.append(True)
+            raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
+        if target == path and record_failed and block_rollback[0]:
+            raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
+        replace(origin, target)
+
+    monkeypatch.setattr(downloads.os, "replace", refuses)
+    with pytest.raises(downloads.Refused):
+        flash_core.download_to(newer_url, flash_core.cache_dir(), "fw.bin", lambda _s: None)
+    assert Path(path + ".recovery").read_bytes() == old
+    block_rollback[0] = False
+    source.asked.clear()
+    open_answer = source.open
+
+    def after_recovery(request, timeout=None):
+        assert Path(path).read_bytes() == old
+        assert not Path(path + ".recovery").exists()
+        return open_answer(request, timeout=timeout)
+
+    monkeypatch.setattr(source, "open", after_recovery)
+    start = threading.Barrier(2)
+    results, errors = [], []
+
+    def fetch():
+        try:
+            start.wait()
+            results.append(flash_core.download_to(newer_url, flash_core.cache_dir(), "fw.bin",
+                                                  lambda _s: None))
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=fetch) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    assert results == [path, path]
+    assert source.asked == [newer_url]
+    assert Path(path).read_bytes() == new
+    assert downloads.record_of(path).sha256 == hashlib.sha256(new).hexdigest()
+    assert not Path(path + ".recovery").exists()
 
 
 def test_download_to_reuse_does_not_retruncate(monkeypatch, tmp_path):

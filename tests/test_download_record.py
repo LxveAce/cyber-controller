@@ -617,31 +617,66 @@ def test_a_newer_file_takes_its_place_with_its_newer_record(monkeypatch):
     assert downloads.record_of(path).sha256 == sha256(NEWER)
 
 
-def test_a_failed_rollback_keeps_the_old_file_past_incoming_cleanup(monkeypatch):
+def a_failed_rollback(monkeypatch):
     path, record = a_file_kept_before(monkeypatch)
     flash_core._downloaded_paths.clear()
     replace = os.replace
     record_failed = []
+    refused = [True]
 
     def refuses(source, target):
-        if target == path + ".meta":
+        if target == path + ".meta" and not record_failed:
             record_failed.append(True)
             raise PermissionError(errno.EACCES, "Access is denied", source, None, target)
-        if target == path and record_failed:
+        if target == path and record_failed and refused[0]:
             raise PermissionError(errno.EACCES, "Access is denied", source, None, target)
         replace(source, target)
 
     monkeypatch.setattr(downloads.os, "replace", refuses)
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(Refused) as error:
         of_build(build(digest="sha256:" + sha256(NEWER)))
+    return path, record, refused, error.value
+
+
+def test_a_failed_rollback_keeps_the_old_file_past_incoming_cleanup(monkeypatch):
+    path, record, _refused, error = a_failed_rollback(monkeypatch)
 
     recovery = Path(path + ".recovery")
     assert recovery.read_bytes() == BODY
     assert Path(path + ".meta").read_bytes() == record
-    assert "fw.bin" in str(refused.value) and path not in str(refused.value)
+    assert "fw.bin" in str(error) and path not in str(error)
     downloads._remove_what_an_interrupted_download_left(downloads.folder(),
                                                          recovery.stat().st_mtime + 3700)
     assert recovery.read_bytes() == BODY
+    assert Path(path + ".meta").read_bytes() == record
+
+
+def test_a_kept_download_recovers_before_its_record_is_used(monkeypatch):
+    path, record, refused, _error = a_failed_rollback(monkeypatch)
+
+    with pytest.raises(Refused) as error:
+        downloads.record_of(path)
+    assert "fw.bin" in str(error.value) and path not in str(error.value)
+    assert Path(path + ".recovery").read_bytes() == BODY
+
+    refused[0] = False
+    assert downloads.record_of(path).sha256 == sha256(BODY)
+    assert Path(path).read_bytes() == BODY
+    assert Path(path + ".meta").read_bytes() == record
+    assert not Path(path + ".recovery").exists()
+
+
+def test_an_unrestored_copy_refuses_another_fetch_and_a_kept_list(monkeypatch):
+    path, record, _refused, _error = a_failed_rollback(monkeypatch)
+    github = serve(monkeypatch, {FILE: NEWER})
+
+    with pytest.raises(Refused, match="older copy"):
+        of_build(build(digest="sha256:" + sha256(NEWER)))
+    with pytest.raises(Refused, match="older copy"):
+        downloads.kept()
+
+    assert github.asked == []
+    assert Path(path + ".recovery").read_bytes() == BODY
     assert Path(path + ".meta").read_bytes() == record
 
 
