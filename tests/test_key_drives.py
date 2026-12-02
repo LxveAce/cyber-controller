@@ -13,6 +13,7 @@ from tests.support.gate_home import NOTE, GateHome, holds_the_note
 
 # Taken before the suite's own fixture puts a machine with no drives in their place.
 REAL_SCAN, REAL_DEVICE, REAL_REMOVABLE = pk._windows_drives, pk._device, pk.list_removable_drives
+REAL_FIXED = pk.list_fixed_key_drives
 REMOVABLE, FIXED, REMOTE, CDROM, RAMDISK, UNKNOWN, NO_ROOT = 2, 3, 4, 5, 6, 0, 1
 SYSTEM = 1      # the volume Windows and the app's data are on
 
@@ -27,6 +28,8 @@ class Machine:
         self.volume: dict[Path, int] = {}
         monkeypatch.setattr(pk, "_windows_drives", lambda: list(self.listed))
         monkeypatch.setattr(pk, "list_removable_drives", REAL_REMOVABLE)
+        monkeypatch.setattr(pk, "list_fixed_key_drives", REAL_FIXED)
+        monkeypatch.setattr(pk, "_mounted_media", lambda: [])
         monkeypatch.setattr(pk, "_device", self.device)
 
     def device(self, folder: Path):
