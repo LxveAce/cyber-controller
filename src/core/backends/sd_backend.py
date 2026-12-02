@@ -617,7 +617,8 @@ def _validate_write_target(device: str, cards: List[Dict], on_line: Line,
 
 
 def _write_dd(img_path: str, device: str, on_line: Line,
-              on_progress: Optional[Callable[[float], None]] = None) -> int:
+              on_progress: Optional[Callable[[float], None]] = None,
+              on_open: Optional[Callable[[], None]] = None) -> int:
     """Write img to device using dd (Linux/macOS). Returns exit code."""
     img_size = os.path.getsize(img_path)
     # unmount any mounted partitions first
@@ -656,6 +657,8 @@ def _write_dd(img_path: str, device: str, on_line: Line,
     except FileNotFoundError as e:
         on_line(f"[error] {e}")
         return 127
+    if on_open:
+        on_open()
 
     try:
         for line in proc.stdout:  # type: ignore[union-attr]
@@ -709,7 +712,8 @@ def _configure_kernel32(k) -> None:
 
 
 def _write_windows(img_path: str, device: str, on_line: Line,
-                   on_progress: Optional[Callable[[float], None]] = None) -> int:
+                   on_progress: Optional[Callable[[float], None]] = None,
+                   on_open: Optional[Callable[[], None]] = None) -> int:
     """Write img to PhysicalDriveN on Windows using ctypes CreateFile + WriteFile."""
     img_size = os.path.getsize(img_path)
     on_line(f"[sd] writing {os.path.basename(img_path)} ({img_size} bytes) to {device}...")
@@ -743,6 +747,8 @@ def _write_windows(img_path: str, device: str, on_line: Line,
         return 1
 
     try:
+        if on_open:
+            on_open()
         # lock and dismount the volume so Windows doesn't interfere
         dummy = ctypes.c_ulong(0)
         kernel32.DeviceIoControl(handle, FSCTL_LOCK_VOLUME, None, 0, None, 0,
@@ -793,7 +799,8 @@ def _write_windows(img_path: str, device: str, on_line: Line,
 
 def write_image(img_path: str, device: str, on_line: Line,
                 on_progress: Optional[Callable[[float], None]] = None,
-                confirmed: bool = False, expected_target: Optional[Dict] = None) -> int:
+                confirmed: bool = False, expected_target: Optional[Dict] = None,
+                on_open: Optional[Callable[[], None]] = None) -> int:
     """Write a raw .img to an SD card device. Returns 0 on success.
 
     Safety: device MUST have been returned by detect_sd_cards(). The confirmed
@@ -821,8 +828,12 @@ def write_image(img_path: str, device: str, on_line: Line,
 
     system = platform.system()
     if system == "Windows":
+        if on_open is not None:
+            return _write_windows(img_path, device, on_line, on_progress, on_open=on_open)
         return _write_windows(img_path, device, on_line, on_progress)
     elif system in ("Linux", "Darwin"):
+        if on_open is not None:
+            return _write_dd(img_path, device, on_line, on_progress, on_open=on_open)
         return _write_dd(img_path, device, on_line, on_progress)
     else:
         on_line(f"[error] unsupported platform for SD write: {system}")
