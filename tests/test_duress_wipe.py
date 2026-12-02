@@ -313,6 +313,29 @@ def test_reset_keeps_wipe_mark_when_container_cannot_be_listed_or_removed(home, 
     assert pk.config_state() == "wiped"
 
 
+def test_unreadable_container_folder_is_named_in_reset_refusal(home, monkeypatch, capsys):
+    home.with_password("p0")
+    ciphertext = container(home, "private.enc")[0]
+    pk.mark_wiped()
+    original_scandir = pk.os.scandir
+    unreadable = ciphertext.parent
+
+    def scandir(folder):
+        if str(folder) == str(unreadable):
+            raise PermissionError("cannot list container")
+        return original_scandir(folder)
+
+    monkeypatch.setattr(pk.os, "scandir", scandir)
+    monkeypatch.setattr(duress_wipe.shutil, "rmtree", lambda *_args, **_kwargs: None)
+    typing(monkeypatch, "RESET")
+
+    assert access_gate.reset_after_wipe_cli() == 1
+    said = capsys.readouterr()
+    assert str(unreadable) in said.out and str(unreadable) in said.err
+    assert pk.config_state() == "wiped"
+    assert start(monkeypatch) is False
+
+
 @pytest.mark.parametrize("state", ["no gate", "a gate"])
 def test_a_copy_that_was_not_wiped_is_not_reset(home, state, capsys):
     if state == "a gate":
