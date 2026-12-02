@@ -2765,7 +2765,7 @@ class FlashEngine:
         """Do *work* with *port* held for it, and keep the engine's state.
 
         *busy* is the answer when the port is taken by other work: that work goes on, and this
-        did not start. *failed* makes the answer when *work* raised, from what it raised. The
+        did not start. *failed* makes the answer when *work* raised, without its private text. The
         port is held for work of *kind*, which its route calls *work_id*.
         """
         try:
@@ -2774,9 +2774,10 @@ class FlashEngine:
                     self._status = status
                 try:
                     outcome = work()
-                except Exception as exc:  # noqa: BLE001 - a failure with its word, not a crash
+                except Exception:  # noqa: BLE001 - log the full error, return a bounded answer
                     log.exception("work on %s failed", port)
-                    outcome = failed(str(exc))
+                    outcome = failed("The app cannot tell how far the work got. Check the "
+                                     "diagnostic report for details.")
                     if progress:
                         progress(0, outcome.message)
                 with self._lock:
