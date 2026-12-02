@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -192,3 +193,46 @@ def test_window_close_marks_pending_os_check_closed_before_return():
     assert desktop._run_desktop_window(view, 45678, "token", os_work=work) == 0
     assert closing.handler() is True
     assert order == ["closed"]
+
+
+def test_unfinished_note_stays_with_its_medium_after_other_card_succeeds(tmp_path, monkeypatch):
+    first = card(medium_id="card-a", disk_id="aaaa0001", labels=["bootfs"])
+    second = card(medium_id="card-b", disk_id="bbbb0002", labels=["PHOTOS"])
+    work = OSWorkService(lambda _event: None, scratch_root=tmp_path)
+    note_a = work._note_path(first)
+    note_b = work._note_path(second)
+    assert note_a != note_b
+    note_a.parent.mkdir(parents=True, exist_ok=True)
+    note_a.write_text(json.dumps({"model": "Reader", "size": first["size"],
+                                  "labels": first["labels"], "time": 1}), encoding="utf-8")
+    monkeypatch.setattr(sd, "detect_sd_cards", lambda _line: [dict(second)])
+    choice, = work.choices("owner")
+    assert choice["previous_write_unfinished"] is False
+
+    def prepare(entry, folder, _line, **_kwargs):
+        image = Path(folder) / "kali.iso"
+        image.write_bytes(b"image bytes")
+        resolved = os_catalog.Resolved(entry.id, "v1", "https://example.invalid/k.iso",
+                                       "iso", "image_sig")
+        return os_catalog.PreparedImage(entry, resolved, str(image),
+                                        hashlib.sha256(b"image bytes").hexdigest(), 11, "sha256")
+
+    monkeypatch.setattr(os_catalog, "prepare_os_image", prepare)
+    monkeypatch.setattr(os_catalog, "write_prepared_image",
+                        lambda *_a, on_open, **_k: on_open() or 0)
+    work_id = work.start("kali", choice["selection"], "owner")
+    work.wait(work_id)
+    preview = work.status(work_id, "owner")["preview"]
+    work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], False)
+    work.wait(work_id)
+    assert work.status(work_id, "owner")["phase"] == "success"
+    assert note_a.exists() and not note_b.exists()
+
+    monkeypatch.setattr(sd, "detect_sd_cards", lambda _line: [dict(first)])
+    choice_a, = work.choices("owner")
+    assert choice_a["previous_write_unfinished"] is True
+    id_a = work.start("kali", choice_a["selection"], "owner")
+    work.wait(id_a)
+    question = work.status(id_a, "owner")["preview"]["erase_question"]
+    assert "recorded medium was Reader" in question
+    assert "bootfs" in question
