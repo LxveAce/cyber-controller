@@ -213,6 +213,30 @@ def test_failed_publication_preserves_the_previous_pair(monkeypatch, tmp_path, f
     assert "rename refused" in said[-1]
 
 
+def test_failed_sidecar_move_to_new_path_leaves_no_backup(monkeypatch, tmp_path):
+    out = tmp_path / "bk.bin"
+
+    def fake_run_stream(argv, on_line):
+        Path(argv[-1]).write_bytes(b"12345678")
+        return 0
+
+    replace = flash_engine.os.replace
+    calls = 0
+
+    def fail_second_replace(src, dst):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("sidecar move refused")
+        return replace(src, dst)
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+    monkeypatch.setattr(flash_engine.os, "replace", fail_second_replace)
+
+    assert FlashEngine().backup("TEST-PORT", out, chip="esp32", size="0x8") is False
+    assert sorted(tmp_path.iterdir()) == []
+
+
 def test_complete_plain_backup_replaces_the_previous_pair(monkeypatch, tmp_path):
     out = tmp_path / "bk.bin"
     meta = tmp_path / "bk.bin.meta"
@@ -265,6 +289,36 @@ def test_air_printed_tool_words_cannot_complete_a_partial_backup(
     assert said[-1] == "Backup failed"
     assert not out.exists()
     assert sorted(tmp_path.iterdir()) == []
+
+
+def test_an_exit_line_printed_by_a_name_does_not_cancel_a_complete_read(monkeypatch, tmp_path):
+    def fake_run_stream(argv, on_line):
+        on_line("[ended] The work was cancelled")
+        Path(argv[-1]).write_bytes(b"12345678")
+        return 0
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+    said = []
+    out = tmp_path / "bk.bin"
+
+    assert FlashEngine().backup("TEST-PORT", out,
+                                lambda percent, message: said.append(message),
+                                chip="esp32", size="0x8") is True
+    assert said[-1] == "Backup complete"
+    assert out.read_bytes() == b"12345678"
+
+
+def test_explicit_mb_size_is_checked_as_bytes(monkeypatch, tmp_path):
+    def fake_run_stream(argv, on_line):
+        with open(argv[-1], "wb") as f:
+            f.truncate(1024 * 1024)
+        return 0
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+    out = tmp_path / "bk.bin"
+
+    assert FlashEngine().backup("TEST-PORT", out, chip="esp32", size="1MB") is True
+    assert out.stat().st_size == 1024 * 1024
 
 
 def test_engine_backup_reads_full_detected_size(monkeypatch, tmp_path):
