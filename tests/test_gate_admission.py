@@ -434,7 +434,7 @@ def test_the_state_of_a_gate_that_is_not_there(home):
         "unlocked_with_recovery": False, "vault_kept_open": False, "change_pending": False,
         "vault": "absent", "vault_factors": [], "locked": False, "remaining_secs": 0,
         "wiped_after": None, "wiped_at": None, "left_after_wipe": 0,
-        "duress_threshold": 0}
+        "duress_threshold": 0, "vault_both": None, "both_needs_answer": False}
 
 
 def test_the_state_of_a_configured_gate_names_what_is_set_and_holds_no_secret(home):
