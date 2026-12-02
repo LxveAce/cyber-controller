@@ -122,7 +122,14 @@ def register(app, *, requires_auth, requires_csrf, requires_csrf_header,
     @requires_auth
     def api_firmware_files():
         """The files in the store, the newest first, each with what it says it is."""
-        return jsonify({"files": firmware_files.known()})
+        try:
+            files = firmware_files.known()
+        except OSError as refused:
+            return jsonify({"error": (
+                "The firmware files could not be listed. The system said: "
+                f"{refused.strerror}. No file was removed. Check that this computer can read "
+                "the firmware-files folder, then try again.")}), 500
+        return jsonify({"files": files})
 
     @app.route("/api/firmware-files/<name>", methods=["DELETE"])
     @requires_auth

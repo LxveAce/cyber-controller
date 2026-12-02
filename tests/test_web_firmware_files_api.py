@@ -115,6 +115,29 @@ def in_the_store() -> list:
     return sorted(os.listdir(firmware_files.folder()))
 
 
+def test_a_refused_folder_list_says_what_to_do_and_keeps_the_files(rig, monkeypatch):
+    r = rig()
+    assert r.send(b"saved", name="mine.bin").status_code == 200
+    listed = os.listdir
+    store = firmware_files.folder()
+
+    def refused(path):
+        if path == store:
+            raise PermissionError(13, "Access is denied", path)
+        return listed(path)
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(firmware_files.os, "listdir", refused)
+        answer = r.client.get(FILES)
+
+    assert answer.status_code == 500
+    assert answer.get_json() == {"error": (
+        "The firmware files could not be listed. The system said: Access is denied. "
+        "No file was removed. Check that this computer can read the firmware-files folder, "
+        "then try again.")}
+    assert Path(firmware_files.path_of("mine.bin")).read_bytes() == b"saved"
+
+
 # -- a file is handed over ------------------------------------------------------------------------
 
 def test_a_file_is_taken_and_the_answer_says_what_it_is(rig):
