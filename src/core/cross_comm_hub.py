@@ -314,8 +314,17 @@ class CrossCommHub:
             self.bus.publish(topic, {**data, "port": _port, "session_id": backend.session_id})
 
         def _on_text(line: str, _port: str = port) -> None:
-            if _is_current():
-                self.bus.publish("mesh.log", {"port": _port, "session_id": backend.session_id, "line": line})
+            if not _is_current():
+                return
+            try:
+                view = self.dm.redacted_text_for(_port, conn, line)
+            except Exception:
+                view = None
+            if view is None:
+                log.warning("A stream text line was withheld because its mask failed")
+            elif _is_current():
+                self.bus.publish("mesh.log", {"port": _port, "session_id": backend.session_id,
+                                              "line": view})
 
         def _write(payload: bytes, _port: str = port) -> None:
             # The backend sends on its own (config requests, heartbeats), so its frames are

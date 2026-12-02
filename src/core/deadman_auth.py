@@ -289,6 +289,15 @@ class GateWatch:
             self._unlock_sent = False
             self._changed.notify_all()
 
+    def redact_text(self, line: str) -> str:
+        """Mask retained password echoes without treating decoded text as a gate line."""
+        with self._changed:
+            if self._mask_failed:
+                raise RuntimeError("The gate mask is uncertain")
+            for echo in self._echoes:
+                line = echo.removed(line)
+            return line
+
     def feed(self, line: str) -> str:
         """Take one line from the device, as it came, and give the line the port's other
         readers get. Called on the serial reader thread, before those readers.

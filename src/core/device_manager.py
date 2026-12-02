@@ -1035,6 +1035,18 @@ class DeviceManager:
             wire = self._wire_for(port)
         return wire.watch if wire is not None and wire.watch.gated else None
 
+    def redacted_text_for(self, port: str, conn: SerialConnection, line: str) -> str | None:
+        """A decoded line masked by this live connection's retained gate fingerprints."""
+        with self._lock:
+            wire = self._wire_for(port)
+            if self._connections.get(port) is not conn or wire is None or wire.conn is not conn:
+                return None
+        view = wire.watch.redact_text(line)
+        with self._lock:
+            if self._connections.get(port) is not conn or self._wires.get(port) is not wire:
+                return None
+        return view
+
     def listen(self, port: str, *, settle: float = GATE_SETTLE_SECONDS) -> PortState | None:
         """Give the port its settle time to show a Dead Man's Switch prompt and return its state.
         Nothing is written. Returns as soon as the prompt shows."""
