@@ -5,7 +5,9 @@ the parts that keep it from harming an install that is already on the computer.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -26,6 +28,174 @@ def _load():
 
 
 checker = _load()
+
+
+def receipt(setup, *, app_id=None, app_name="Cyber Controller", dir_name="CyberController",
+            version="2.1.0-beta.1"):
+    setup.write_bytes(b"stand-in setup")
+    path = setup.with_suffix(setup.suffix + ".receipt.json")
+    path.write_text(json.dumps({"sha256": hashlib.sha256(setup.read_bytes()).hexdigest(),
+                                "app_id": app_id or checker.APP_ID, "app_name": app_name,
+                                "dir_name": dir_name, "version": version}), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("damage", ["missing", "changed"])
+def test_receipt_must_match_the_exact_setup_before_any_run(tmp_path, monkeypatch, damage):
+    setup = tmp_path / "setup.exe"
+    path = receipt(setup)
+    if damage == "missing":
+        path.unlink()
+    else:
+        setup.write_bytes(b"changed setup")
+    monkeypatch.setattr(checker, "run_to_the_end", lambda *a, **k: pytest.fail("setup ran"))
+
+    assert checker.main([str(setup), "--expect-version", "2.1.0-beta.1",
+                         "--dir", str(tmp_path / "absent")]) == 1
+    assert not (tmp_path / "absent").exists()
+
+
+@pytest.mark.parametrize("binary_id,asserted_id", [
+    ("{11111111-2222-3333-4444-555555555555}", checker.APP_ID),
+    (checker.APP_ID, "{11111111-2222-3333-4444-555555555555}"),
+])
+def test_app_id_argument_only_asserts_receipt_identity(tmp_path, monkeypatch,
+                                                        binary_id, asserted_id):
+    setup = tmp_path / "setup.exe"
+    name = "Cyber Controller" if binary_id == checker.APP_ID else "Cyber Controller Test"
+    folder = "CyberController" if binary_id == checker.APP_ID else "CyberControllerTest"
+    receipt(setup, app_id=binary_id, app_name=name, dir_name=folder)
+    monkeypatch.setattr(checker, "run_to_the_end", lambda *a, **k: pytest.fail("setup ran"))
+    monkeypatch.setattr(checker, "uninstall_command",
+                        lambda *a, **k: pytest.fail("uninstaller selected"))
+
+    assert checker.main([str(setup), "--expect-version", "2.1.0-beta.1",
+                         "--dir", str(tmp_path / "absent"), "--app-id", asserted_id]) == 1
+
+
+def test_a_test_installer_cannot_target_the_real_install(tmp_path, monkeypatch):
+    setup = tmp_path / "setup.exe"
+    test_id = "{11111111-2222-3333-4444-555555555555}"
+    receipt(setup, app_id=test_id, app_name="Cyber Controller Test",
+            dir_name="CyberControllerTest")
+    target = tmp_path / "real-install"
+    target.mkdir()
+    monkeypatch.setattr(checker, "installed_entry", lambda app_id: (
+        {"DisplayName": "Cyber Controller", "InstallLocation": str(target)}
+        if app_id == checker.APP_ID else None))
+    monkeypatch.setattr(checker, "run_to_the_end", lambda *a, **k: pytest.fail("setup ran"))
+    monkeypatch.setattr(checker, "uninstall_command",
+                        lambda *a, **k: pytest.fail("uninstaller selected"))
+
+    assert checker.main([str(setup), "--expect-version", "2.1.0-beta.1",
+                         "--dir", str(target), "--app-id", test_id]) == 1
+
+
+@pytest.mark.parametrize("found,outcome", [
+    ({"ok": True, "cannot_tell": None, "problems": [], "windows": ["main"]}, "passed"),
+    ({"ok": False, "cannot_tell": None, "problems": ["no window"], "windows": []}, "failed"),
+    ({"ok": False, "cannot_tell": "no WebView2 runtime", "problems": [], "windows": []},
+     "inconclusive"),
+])
+def test_installed_window_has_three_outcomes(tmp_path, monkeypatch, found, outcome):
+    monkeypatch.setattr(checker.smoke_window, "smoke", lambda *a, **k: found)
+    check = checker.Check(tmp_path / "setup.exe", tmp_path / "install",
+                          checker.installer_receipt.production_identity("2.1.0-beta.1"),
+                          logs=tmp_path)
+
+    passed = check.opens_its_window()
+
+    assert passed is (outcome == "passed")
+    assert check.report["steps"][0]["outcome"] == outcome
+
+
+def test_hidden_desktop_sequence_records_the_evidence(tmp_path, monkeypatch):
+    setup = tmp_path / "setup.exe"
+    directory = tmp_path / "installed"
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    entry = None
+    running = False
+    commands = []
+
+    def installed(app_id):
+        assert app_id == checker.APP_ID
+        return entry
+
+    def run(command, seconds, visible):
+        nonlocal entry
+        assert visible is False
+        commands.append(command)
+        if running:
+            return {"command": command, "exit_code": 1, "ended_by_itself": True}
+        if command[0] == str(setup):
+            directory.mkdir(exist_ok=True)
+            inner = directory / "_internal"
+            if inner.exists():
+                import shutil
+                shutil.rmtree(inner)
+            inner.mkdir()
+            (directory / checker.EXE).write_bytes(b"program")
+            (directory / "unins000.exe").write_bytes(b"uninstaller")
+            entry = {"DisplayName": "Cyber Controller", "DisplayVersion": "2.1.0-beta.1",
+                     "InstallLocation": str(directory), "Inno Setup: Icon Group": None}
+        else:
+            assert command[0] == str(directory / "unins000.exe")
+            import shutil
+            shutil.rmtree(directory)
+            entry = None
+        return {"command": command, "exit_code": 0, "ended_by_itself": True}
+
+    class App:
+        def stop(self):
+            nonlocal running
+            running = False
+
+        def close(self):
+            pass
+
+        def poll(self):
+            return None
+
+    def start(*args, **kwargs):
+        nonlocal running
+        running = True
+        assert kwargs["visible"] is False
+        return App()
+
+    monkeypatch.setattr(checker, "installed_entry", installed)
+    monkeypatch.setattr(checker, "run_to_the_end", run)
+    monkeypatch.setattr(checker, "_data_folder", lambda: (False, 0))
+    monkeypatch.setattr(checker.smoke_web, "start", start)
+    monkeypatch.setattr(checker.smoke_web, "wait_for_address", lambda *a: "http://stand-in")
+    monkeypatch.setattr(checker.smoke_web, "smoke", lambda *a, **k: {
+        "problems": [], "probes": {"/": 200}, "seconds_to_serve": 0.1})
+    monkeypatch.setattr(checker.smoke_window, "smoke", lambda *a, **k: {
+        "ok": True, "cannot_tell": None, "problems": [], "windows": ["main"]})
+    monkeypatch.setattr(checker.check_built_resources, "check", lambda *a, **k: {
+        "missing": [], "different": [], "absent_in_source": [], "unwanted": [],
+        "files_checked": 1})
+
+    report = checker.Check(setup, directory,
+                           checker.installer_receipt.production_identity("2.1.0-beta.1"),
+                           source=tmp_path, logs=logs, setup_sha256="stand-in digest").run()
+
+    assert report["ok"] is True
+    assert report["setup_sha256"] == "stand-in digest"
+    assert [step["step"] for step in report["steps"]] == [
+        "install", "every resource is in the installed folder", "the installed app serves",
+        "the installed app opens its window", "install again over the first install",
+        "nothing of the first install is left in _internal", "the app serves after the upgrade",
+        "installer and uninstaller refuse while the app runs", "uninstall"]
+    assert report["steps"][0]["entry"]["InstallLocation"] == str(directory)
+    assert report["steps"][0]["command"][0] == str(setup)
+    assert report["steps"][0]["exit_code"] == 0
+    assert report["steps"][2]["probes"] == {"/": 200}
+    assert report["steps"][3]["outcome"] == "passed"
+    assert report["steps"][5]["entries_after"] == 0
+    assert report["steps"][7]["installer"]["exit_code"] == 1
+    assert report["steps"][8]["exit_code"] == 0
+    assert len(commands) == 5
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +226,7 @@ def test_an_app_that_is_already_installed_is_never_replaced(tmp_path, monkeypatc
     said = checker.refusal(tmp_path / "absent", checker.APP_ID)
 
     assert "Cyber Controller is already installed on this computer" in said
-    assert "C:/Programs/CyberController" in said and "--app-id" in said
+    assert "C:/Programs/CyberController" in said
 
 
 def test_nothing_is_tried_while_a_cyber_controller_runs(tmp_path, monkeypatch):
@@ -71,7 +241,8 @@ def test_a_refused_check_installs_nothing_and_fails(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(checker, "run_to_the_end",
                         lambda *a, **k: pytest.fail("something was run"))
 
-    report = checker.Check(tmp_path / "setup.exe", tmp_path / "taken", "2.1.0-beta.1",
+    report = checker.Check(tmp_path / "setup.exe", tmp_path / "taken",
+                           checker.installer_receipt.production_identity("2.1.0-beta.1"),
                            logs=tmp_path).run()
 
     assert report["ok"] is False and len(report["steps"]) == 1

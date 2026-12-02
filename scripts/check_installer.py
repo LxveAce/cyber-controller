@@ -21,7 +21,7 @@ It refuses to start when ``--dir`` holds anything, when the app with that id is 
 on this computer, or when a Cyber Controller is running: it would replace it and then remove it.
 So run it against the real installer only on a machine with no Cyber Controller you care about,
 such as a release runner. Anywhere else, build an installer with an identity of its own
-(``installer/README.md``) and pass the same ``--app-id``.
+(``installer/README.md``). The build receipt must match the setup executable.
 
 Nothing appears on screen: installer, uninstaller and app run on a desktop of their own. If a step
 fails after the install, the uninstall is still attempted. Exit 0 only when every step passed.
@@ -39,10 +39,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_built_resources  # noqa: E402
+import installer_receipt  # noqa: E402
 import smoke_web  # noqa: E402
 import smoke_window  # noqa: E402
 
-APP_ID = "{8F3C2A14-7B6E-4D59-9C2A-CC0DEADBEEF1}"
+APP_ID = installer_receipt.APP_ID
 EXE = "CyberController.exe"
 UNINSTALL_KEYS = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
 PLANTED = ("left_by_an_older_version.py", "old_package/old_module.pyd")
@@ -76,7 +77,12 @@ def refusal(directory: Path, app_id: str) -> str | None:
     if entry is not None:
         return (f"{entry.get('DisplayName') or 'This app'} is already installed on this computer "
                 f"({entry.get('InstallLocation')}). The check would replace it and then remove "
-                "it. Build an installer with an identity of its own and pass its --app-id.")
+                "it. Build an installer with an identity of its own.")
+    if app_id != APP_ID:
+        production = installed_entry(APP_ID)
+        if production and production.get("InstallLocation"):
+            if Path(production["InstallLocation"]).resolve() == directory.resolve():
+                return "the check folder is the installed Cyber Controller's folder"
     if smoke_web.app_is_running():
         return smoke_web.RUNNING
     return None
@@ -124,23 +130,28 @@ def _data_folder() -> tuple[bool, int]:
 
 
 class Check:
-    def __init__(self, setup: Path, directory: Path, version: str, *, app_id: str = APP_ID,
+    def __init__(self, setup: Path, directory: Path, identity: installer_receipt.Identity, *,
                  source: Path | None = None, shortcuts: bool = False, visible: bool = False,
-                 logs: Path | None = None) -> None:
-        self.setup, self.directory, self.version = setup, directory, version
-        self.app_id, self.source, self.shortcuts, self.visible = app_id, source, shortcuts, visible
+                 logs: Path | None = None, setup_sha256: str | None = None) -> None:
+        self.setup, self.directory, self.identity = setup, directory, identity
+        self.source, self.shortcuts, self.visible = source, shortcuts, visible
         self.logs = logs or Path(tempfile.mkdtemp(prefix="cc-installer-check-"))
-        self.report: dict = {"setup": str(setup), "dir": str(directory), "app_id": app_id,
-                             "expect_version": version, "logs": str(self.logs), "steps": [],
-                             "ok": False}
+        self.report: dict = {"setup": str(setup), "setup_sha256": setup_sha256,
+                             "dir": str(directory), "app_id": identity.app_id,
+                             "app_name": identity.app_name, "dir_name": identity.dir_name,
+                             "expect_version": identity.version, "logs": str(self.logs),
+                             "steps": [], "ok": False}
 
-    def step(self, name: str, problems: list[str], **detail) -> bool:
-        self.report["steps"].append({"step": name, "ok": not problems, "problems": problems,
-                                     **detail})
-        print(("ok    " if not problems else "FAIL  ") + name)
+    def step(self, name: str, problems: list[str], *, outcome: str | None = None, **detail) -> bool:
+        outcome = outcome or ("failed" if problems else "passed")
+        passed = outcome == "passed"
+        self.report["steps"].append({"step": name, "ok": passed, "outcome": outcome,
+                                     "problems": problems, **detail})
+        print(({"passed": "ok    ", "failed": "FAIL  ",
+                "inconclusive": "?     "}[outcome]) + name)
         for problem in problems:
             print("        " + problem)
-        return not problems
+        return passed
 
     def _files_in_place(self) -> list[str]:
         return [f"{name} is not in {self.directory}"
@@ -154,13 +165,13 @@ class Check:
         problems = ([] if ran["exit_code"] == 0 else
                     [f"the installer ended with exit code {ran['exit_code']}"])
         problems += self._files_in_place()
-        entry = installed_entry(self.app_id)
+        entry = installed_entry(self.identity.app_id)
         if entry is None:
             problems.append("there is no entry in Installed apps")
         else:
-            if entry["DisplayVersion"] != self.version:
+            if entry["DisplayVersion"] != self.identity.version:
                 problems.append(f"Installed apps says version {entry['DisplayVersion']!r}, "
-                                f"not {self.version!r}")
+                                f"not {self.identity.version!r}")
             where = Path(entry["InstallLocation"] or ".").resolve()
             if where != self.directory.resolve():
                 problems.append(f"Installed apps says it is in {where}")
@@ -184,7 +195,8 @@ class Check:
                          files_checked=found["files_checked"])
 
     def serves(self, name: str) -> bool:
-        found = smoke_web.smoke([str(self.directory / EXE)], self.version, visible=self.visible)
+        found = smoke_web.smoke([str(self.directory / EXE)], self.identity.version,
+                                visible=self.visible)
         return self.step(name, found["problems"], probes=found["probes"],
                          seconds_to_serve=found.get("seconds_to_serve"))
 
@@ -247,7 +259,7 @@ class Check:
         return self.step("installer and uninstaller refuse while the app runs", problems, **detail)
 
     def uninstall(self, data_before: tuple[bool, int]) -> bool:
-        folder = _shortcut_folder(installed_entry(self.app_id))
+        folder = _shortcut_folder(installed_entry(self.identity.app_id))
         ran = run_to_the_end(uninstall_command(self.directory, self.logs / "uninstall.log"),
                              600, self.visible)
         problems = ([] if ran["exit_code"] == 0 else
@@ -256,7 +268,7 @@ class Check:
             left = sorted(path.relative_to(self.directory).as_posix()
                           for path in self.directory.rglob("*"))[:10]
             problems.append(f"{self.directory} is still there, holding {left}")
-        if installed_entry(self.app_id) is not None:
+        if installed_entry(self.identity.app_id) is not None:
             problems.append("the entry in Installed apps is still there")
         if folder is not None and folder.exists():
             problems.append(f"the Start-menu folder {folder} is still there")
@@ -266,7 +278,7 @@ class Check:
         return self.step("uninstall", problems, **ran, data_folder_exists=data_before[0])
 
     def run(self) -> dict:
-        why = refusal(self.directory, self.app_id)
+        why = refusal(self.directory, self.identity.app_id)
         if why:
             self.step("this computer is free for the check", [why])
             return self.report
@@ -297,8 +309,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expect-version", required=True)
     parser.add_argument("--dir", type=Path, required=True,
                         help="where to install: a folder that is absent or empty")
-    parser.add_argument("--app-id", default=APP_ID,
-                        help="the installer's AppId, as Installed apps keys it")
+    parser.add_argument("--app-id", help="assert the AppId recorded by the installer build")
     parser.add_argument("--source", type=Path,
                         help="the repository the installer was built from: also check that "
                              "every resource is in the installed folder")
@@ -315,12 +326,21 @@ def main(argv: list[str] | None = None) -> int:
     if not args.setup.is_file():
         print(f"INSTALLER CHECK FAIL: {args.setup} is not a file")
         return 1
+    try:
+        identity, digest = installer_receipt.read_receipt(args.setup)
+        if args.app_id is not None and args.app_id != identity.app_id:
+            raise ValueError("--app-id does not match the installer receipt")
+        if args.expect_version != identity.version:
+            raise ValueError("--expect-version does not match the installer receipt")
+    except ValueError as exc:
+        print(f"INSTALLER CHECK FAIL: {exc}")
+        return 1
     if args.logs:
         args.logs.mkdir(parents=True, exist_ok=True)
-    report = Check(args.setup.resolve(), args.dir.resolve(), args.expect_version,
-                   app_id=args.app_id, source=args.source.resolve() if args.source else None,
+    report = Check(args.setup.resolve(), args.dir.resolve(), identity,
+                   source=args.source.resolve() if args.source else None,
                    shortcuts=args.with_shortcuts, visible=args.visible_desktop,
-                   logs=args.logs.resolve() if args.logs else None).run()
+                   logs=args.logs.resolve() if args.logs else None, setup_sha256=digest).run()
     if args.out:
         args.out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("installer check OK" if report["ok"] else "installer check FAILED")
