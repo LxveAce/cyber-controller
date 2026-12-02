@@ -102,6 +102,7 @@ class OSWorkService:
 
     def choices(self, owner: str) -> list[dict]:
         disks = self._scan()
+        permission_reason = sd.raw_write_permission_reason()
         offered = []
         with self._lock:
             self._expire_ready()
@@ -110,6 +111,11 @@ class OSWorkService:
             self._choices = {key: value for key, value in self._choices.items()
                              if value[0] != owner}
             for disk in disks:
+                if permission_reason and self._valid_disk(disk):
+                    offered.append({"selection": None, "device": disk["device"],
+                                    "name": disk["name"],
+                                    "unavailable_reason": permission_reason})
+                    continue
                 if not self._valid_disk(disk):
                     if disk.get("unavailable_reason"):
                         offered.append({"selection": None, "device": disk["device"],
