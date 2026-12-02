@@ -585,6 +585,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A detached or clearsigned GPG check trusts a good signature from the pinned key only when GPG exits zero and its whole tree is seen to end. A cut run or a child holding output open without a bad signature status is reported as unverified; the existing SHA-256 fallback remains where the image's verification rules allow it.
 - A GPG check that printed a bad signature, revoked key or expired key or signature refuses the image even if GPG was later cut off or its tree was not seen to end. The app also says how it ended the tool. An inconclusive check with no signature status remains unverified.
 - A Marauder action that uses a network number now stops if a scan row was incomplete before or during the board's answer, even when the answer names the chosen address. The app sends only `info -a <number>` and asks you to stop the scan and scan again.
+- A Marauder action that uses a network number asks for a separate yes if a scan row was incomplete before or during a matching board answer. The yes repeats `info -a <number>` and sends if the address still matches and no new row is incomplete. Turning questions off in Safety skips the yes. A sent result and its audit record say that the number was sent under doubt. A contradictory address still refuses the action.
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 
 ## [2.0.1] — 2026-09-04
