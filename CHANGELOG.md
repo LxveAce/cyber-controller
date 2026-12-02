@@ -215,6 +215,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Under the policy `password` or `key`, the other factor's way into the encrypted vault is no longer taken away at an unlock or by a change of policy without a word. It stays, and the status says so, until you answer the same question as for `both`.
 - The unlock prompt says when the encrypted vault still opens with one factor alone, and once you are in it asks what to do: make or prove a recovery code, go on with your yes, or leave it for now.
 - Settings, Access Gate offers, after an unlock by the recovery code, a new password that alone opens the app, as `--set-admin-password` does.
+- Removing a recovery code now needs the encrypted vault open and readable. If it is shut, the app says to open it and try again. You can explicitly remove the code from the gate alone; it then warns that the code may still open the vault's file until the vault is next opened and settled.
 
 - The interactive `--flash-os` and `--flash-tails` erase questions name the drive model, capacity, volume labels, and kind, and warn about indistinguishable blank or copied media. The selected drive is checked again at the write boundary even with `--yes`, which skips only the question. On Linux and macOS, these bound writes require the app to run with administrator rights and refuse before the question otherwise. The existing OS drive list also marks fixed and unknown disks.
 - Closing a desktop webview or Qt window while board work or an OS image is active keeps the window open and names the work in one page notice. You can keep the app open or ask it to close after the work is safe to leave. A bounded wait error leaves the window open and names what is still running. An OS image still being checked stops before writing.
@@ -587,6 +588,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Marauder action that uses a network number asks for a separate yes if a scan row was incomplete or a bare, different address line appeared beside a matching board answer. It says to stop the scan before checking again when a running scan may have printed the line. The yes repeats `info -a <number>` and sends if the address still matches and the doubt has not changed. Turning questions off in Safety skips the yes. A sent result and its audit record say that the number was sent under doubt. A whole contradictory answer still refuses the action.
 - If the first action write under that doubt has an unknown outcome, the route and audit say that the number may have been sent while the app could not be sure what it stands for.
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
+- If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 
 ## [2.0.1] — 2026-09-04
 
