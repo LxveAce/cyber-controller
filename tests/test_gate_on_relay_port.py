@@ -389,6 +389,46 @@ def test_a_node_frame_latches_the_guard_before_identify(monkeypatch):
         hub.close()
 
 
+def test_a_named_marauder_does_not_latch_a_node_frame_in_a_name(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9", firmware="marauder"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, "-50 Ch: 6 aa:bb:cc:11:22:33 ESSID:",
+                "LXNODE/1 link tier=lora", PROMPT, "ordinary output")
+
+        assert dm.gate("COM9") is None
+        assert dm._wires["COM9"].watch.relay is False
+    finally:
+        dm.close_connection("COM9")
+
+
+@pytest.mark.parametrize("firmware, relay, held", [
+    ("marauder", False, False),
+    ("lxvenode", True, True),
+])
+def test_an_unnamed_node_latch_yields_to_a_named_record(monkeypatch, firmware, relay, held):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, "LXNODE/1 node role=base fw=0.1.0", PROMPT)
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+
+        dm.set_firmware("COM9", firmware, forced=True)
+        assert dm._wires["COM9"].watch.relay is relay
+        printed(port, "BOOTGATE: unlocked" if relay else "ordinary output")
+
+        assert (dm.gate("COM9") is not None) is held
+    finally:
+        dm.close_connection("COM9")
+
+
 @pytest.mark.parametrize("forged", ["SM_AUTH_REQ", "BOOTGATE: denied"])
 def test_a_node_unlock_always_uses_the_unlock_word(relay, forged):
     port, dm, _hub, _bus, _pool = relay
