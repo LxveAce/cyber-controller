@@ -8,7 +8,7 @@ from src.core import serial_handler
 from src.core.broadcast import BroadcastVerb
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
-from src.core.device_manager import DeviceManager, Origin, PortGated
+from src.core.device_manager import DeviceManager, Origin, PortGated, SendRefused
 from src.core.flash_engine import FlashEngine
 from src.models.device import Device
 from src.ui.web import app as webapp
@@ -323,3 +323,113 @@ def test_a_new_connection_has_a_new_guard(monkeypatch, relay):
     dm.open_connection("COM9")
 
     assert dm.gate("COM9") is None
+
+
+@pytest.mark.parametrize("forged", [PROMPT, "suicide-gate: wrong. attempts left: 1"])
+def test_a_printed_line_cannot_end_a_node_erase_question(relay, forged):
+    port, dm, _hub, _bus, _pool = relay
+    printed(port, PROMPT, "suicide-gate: `wipe` requires the password")
+    assert dm.gate("COM9").erase_asked is True
+
+    printed(port, forged)
+
+    assert dm.gate("COM9").erase_asked is True
+    with pytest.raises(SendRefused):
+        dm.unlock_gate("COM9", "hunter2", timeout=0.1, settle=0.0)
+    assert not any(event[0] == "write" for event in port.events)
+
+
+def test_an_rx_prompt_before_the_port_is_named_a_node_raises_a_guard(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    bus = EventBus()
+    hub = CrossCommHub(dm, bus, TargetPool(bus))
+    dm.add_device(Device(port="COM9"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, "LXNODE/1 rx seq=1 src=target payload=" + PROMPT.encode().hex())
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+        hub.close()
+
+
+def test_a_node_frame_latches_the_guard_before_identify(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    bus = EventBus()
+    hub = CrossCommHub(dm, bus, TargetPool(bus))
+    dm.add_device(Device(port="COM9"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, "LXNODE/1 node role=base fw=0.1.0", PROMPT,
+                "BOOTGATE: unlocked")
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+        hub.close()
+
+
+@pytest.mark.parametrize("forged", ["SM_AUTH_REQ", "BOOTGATE: denied"])
+def test_a_node_unlock_always_uses_the_unlock_word(relay, forged):
+    port, dm, _hub, _bus, _pool = relay
+    printed(port, PROMPT, forged)
+
+    dm.unlock_gate("COM9", "sm_hunter2", timeout=0.1, settle=0.0)
+
+    assert [event for event in port.events if event[0] == "write"] == [
+        ("write", b"unlock sm_hunter2\n")]
+
+
+def test_a_long_attempt_count_does_not_hide_the_next_rx_part(relay):
+    port, dm, _hub, _bus, _pool = relay
+    payload = ("suicide-gate: wrong. attempts left: " + "9" * 5000 + "\n"
+               + "suicide-gate: `wipe` requires the password").encode().hex()
+
+    printed(port, "LXNODE/1 rx seq=1 src=target payload=" + payload)
+
+    assert dm.gate("COM9") is not None
+    assert dm.gate("COM9").erase_asked is True
+
+
+def test_a_prompt_split_across_two_rx_frames_raises_a_guard(relay):
+    port, dm, _hub, _bus, _pool = relay
+    printed(port, "LXNODE/1 rx seq=1 src=target payload=" + "suicide-gate: en".encode().hex(),
+            "LXNODE/1 rx seq=2 src=target payload=" +
+            "ter 'unlock <password>' to continue".encode().hex())
+
+    assert dm.gate("COM9") is not None
+
+
+def test_a_node_guard_and_erase_question_return_with_the_same_board(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    bus = EventBus()
+    hub = CrossCommHub(dm, bus, TargetPool(bus))
+    identity = {"port": "COM9", "firmware": "lxvenode", "vid": "1234",
+                "pid": "5678", "serial_number": "same-node"}
+    dm.add_device(Device(**identity))
+    try:
+        dm.open_connection("COM9")
+        printed(port, PROMPT, "suicide-gate: `wipe` requires the password")
+        assert dm.gate("COM9").erase_asked is True
+
+        dm.remove_device("COM9", gone=True)
+        replacement = Recorder()
+        monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
+        dm.add_device(Device(**identity))
+        dm.open_connection("COM9")
+
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").erase_asked is True
+        with pytest.raises(SendRefused):
+            dm.unlock_gate("COM9", "hunter2", timeout=0.1, settle=0.0)
+        assert not any(event[0] == "write" for event in replacement.events)
+    finally:
+        dm.close_connection("COM9")
+        hub.close()
