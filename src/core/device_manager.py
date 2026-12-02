@@ -1545,7 +1545,7 @@ class DeviceManager:
                         if self._probe_tokens.get(port) is not token:
                             raise SendRefused(IDENTIFY_OVERTAKEN)
                     if ask_flipper:
-                        was_high = conn.dtr_taken
+                        was_high = getattr(conn, "dtr_taken", False)
                         own.asker = token
                         own.answered_on = own.proven_at = None
                         conn.set_dtr(True)
@@ -1602,7 +1602,7 @@ class DeviceManager:
             if changed or moved or proven:
                 self._fire_changed(dev)
         if ask_flipper and flipper_identity and not result.identified:
-            now_high = conn.dtr_taken
+            now_high = getattr(conn, "dtr_taken", False)
             if was_high and not now_high:
                 note = FLIPPER_SILENT_AFTER_AN_ANSWER
             elif not conn.dtr and now_high:
