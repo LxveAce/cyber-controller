@@ -175,8 +175,8 @@ class Kept(NamedTuple):
         count, path = 1, os.path.join(folder, stem + self.ending)
         while True:
             try:
-                with open(path + _MARKER, "xb") as marker:
-                    marker.write(f"{os.getpid()}:{psutil.Process().create_time()}".encode("ascii"))
+                with open(path + _MARKER, "xb") as fh:
+                    fh.write(f"{os.getpid()}:{psutil.Process().create_time()}".encode("ascii"))
             except FileExistsError:
                 pass
             else:
