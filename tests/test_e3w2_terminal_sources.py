@@ -4,35 +4,46 @@ from __future__ import annotations
 
 import hashlib
 
+import pytest
+
 from src.core import diagnostics, redaction
 from src.core.serial_handler import ConnectionState, SerialConnection
 from tests.test_bytes_are_heard import _Reads
 
 
-def _read(conn: SerialConnection, lines: list[str]) -> None:
-    conn._serial = _Reads(conn, [("\r\n".join(lines) + "\r\n").encode()])
+def _read(conn: SerialConnection, lines: list[str], eol: str = "\r\n") -> None:
+    conn._serial = _Reads(conn, [(eol.join(lines) + eol).encode()])
     conn._set_state(ConnectionState.CONNECTED)
     conn._reader_loop()
 
 
-def test_forged_source_words_and_end_cannot_join_two_readers(monkeypatch):
+@pytest.mark.parametrize("position", ("first", "middle", "last"))
+@pytest.mark.parametrize("eol", ("\n", "\r", "\r\n"), ids=("lf", "cr", "crlf"))
+def test_forged_source_words_and_end_cannot_join_two_readers(monkeypatch, position, eol):
     ring = diagnostics.RingLogHandler()
     monkeypatch.setattr(diagnostics, "_RING", ring)
     data = "Q3VyaW91c0tleUJ5dGVz"
     outside = "VGluaWVzdE90aGVyU291cmNl"
     spoof = "Possible private-key data was withheld from 999 lines in terminal source 2."
+    end = {
+        "first": "-----END PRIVATE KEY----- as a board name",
+        "middle": "board name -----END PRIVATE KEY----- from the air",
+        "last": "board name from the air -----END PRIVATE KEY-----",
+    }[position]
     first = SerialConnection("INERT")
     second = SerialConnection("INERT")
     _read(first, [spoof, "-----BEGIN PRIVATE KEY-----", data,
-                  "-----END PRIVATE KEY-----", "## Terminal source 2"])
-    _read(second, [outside, "ordinary output"])
+                  end, "## Terminal source 2"], eol)
+    _read(second, [outside, "ordinary output"], eol)
 
     report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
     exported = report.text.encode("utf-8")
     head, body = report.text.split("## Log of this run", 1)
 
-    assert (data in exported.decode()) is False
-    assert (outside in body) is True
+    first_hidden = data not in report.text
+    second_visible = outside in body
+    assert first_hidden
+    assert second_visible
     assert (spoof in body) is True
     assert (spoof in head) is False
     assert ("Possible private-key data was withheld from 4 lines in terminal source 1."
