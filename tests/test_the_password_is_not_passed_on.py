@@ -480,7 +480,7 @@ def test_anything_else_a_reader_returns_changes_nothing(returns):
     assert all(mine is theirs for mine, theirs in zip(after, seen))
 
 
-def test_a_reader_that_fails_leaves_the_line_as_it_came_for_the_readers_after_it():
+def test_a_first_reader_failure_withholds_the_line_from_later_readers():
     seen: list[str] = []
     after: list[str] = []
 
@@ -490,5 +490,37 @@ def test_a_reader_that_fails_leaves_the_line_as_it_came_for_the_readers_after_it
 
     _read(fails, after.append)
 
-    assert after == ["#help", "> -50 Ch: 6"]
-    assert all(mine is theirs for mine, theirs in zip(after, seen))
+    assert seen == ["#help", "> -50 Ch: 6"]
+    assert after == []
+
+
+def test_a_failed_gate_mask_sends_no_password_to_any_reader_or_log(marauder, monkeypatch,
+                                                                    caplog):
+    port, dm, readers = marauder
+    watch = dm._wires["COM7"].watch
+    watch.unlock(PASSWORD, lambda _line: None, timeout=0)
+    watch.feed("ordinary output")
+    assert not watch.gated
+
+    def fails():
+        raise RuntimeError("a private value was in this failure: " + PASSWORD)
+
+    monkeypatch.setattr(watch, "_relay_now", fails)
+    with caplog.at_level("DEBUG"):
+        prints(port, f"#unlock {PASSWORD}\r\n".encode())
+
+    displayed = str(readers.page()) + str(readers.parsed) + str(readers.noted)
+    assert not any(PASSWORD in place for place in (displayed, caplog.text))
+    assert readers.page() == readers.parsed == readers.noted == []
+    assert watch.gated
+
+
+def test_a_later_reader_failure_cannot_restore_the_unmasked_line():
+    after: list[str] = []
+
+    def fails(_line):
+        raise RuntimeError("a later reader failed")
+
+    _read(lambda line: line.replace("#help", "[removed]"), fails, after.append)
+
+    assert after == ["[removed]", "> -50 Ch: 6"]
