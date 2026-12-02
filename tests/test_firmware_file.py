@@ -163,15 +163,17 @@ def test_any_other_record_that_begins_before_0x9000_still_makes_no_table(record)
 
 
 def test_the_two_records_say_nothing_of_where_the_partitions_end():
-    """One that is given a size past everything else does not move the end, and a table that
-    has those two and nothing else has no partitions to end."""
+    """An oversized special record invalidates the table, even with ordinary records after it.
+    A table that has only the two bounded records has no partitions to end."""
     huge = listing(VectorPartition("bootloader", 2, 0, 0x0, 64 * MIB),
                    VectorPartition("partition_table", 3, 0, 0x8000, 64 * MIB))
     alone = whole(9, 0, table=binary_partition_table(4 * MIB, entries=(
         VectorPartition("bootloader", 2, 0, 0x0, 0x8000),
         VectorPartition("partition_table", 3, 0, 0x8000, 0x1000))))
 
-    assert flash_core.partitions_end(huge) == END_OF_THE_PARTITIONS
+    assert flash_core.partitions_end(huge) is None
+    assert flash_core.read_merged_image(huge, "esp32s3").invalid_table is True
+    assert read(huge).kind == UNKNOWN
     assert flash_core.partitions_end(alone) is None
 
 
