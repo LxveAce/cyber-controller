@@ -1830,9 +1830,9 @@ def test_a_code_whose_slot_wraps_another_key_proves_nothing_when_it_is_typed(hom
     the_code_slot_wraps_another_key(home, code)
     before = home.header.read_bytes()
 
-    assert opened.prove_recovery(recovery_code.secret(code)) is False
+    assert gate_admin.prove_code(opened, recovery_code.secret(code)) is False
 
-    assert opened.recovery_proven() is False and home.header.read_bytes() == before
+    assert not gate_admin.way_out(opened) and home.header.read_bytes() == before
 
 
 # -- the proof belongs to the code the gate accepts now --------------------------------------------
