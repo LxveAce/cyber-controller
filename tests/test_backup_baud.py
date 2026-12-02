@@ -11,7 +11,7 @@ from src.core.flash_engine import FlashEngine
 def _capture_backup_argv(monkeypatch, tmp_path, *, baud):
     seen = {}
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, *, result=False):
         seen["argv"] = argv
         with open(argv[-1], "wb") as f:
             f.write(b"12345678")
@@ -36,7 +36,7 @@ def test_backup_uses_the_passed_baud(monkeypatch, tmp_path):
 def test_backup_defaults_to_921600(monkeypatch, tmp_path):
     # backup() defaults baud to 921600 when the caller passes nothing — prior behavior preserved.
     seen = {}
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, *, result=False):
         seen["argv"] = argv
         with open(argv[-1], "wb") as f:
             f.write(b"12345678")

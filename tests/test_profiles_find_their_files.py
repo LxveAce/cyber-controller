@@ -44,7 +44,7 @@ class Tools:
         monkeypatch.setattr(flash_engine.shutil, "which", FOUND.get)
         monkeypatch.setattr(flash_core, "_run_stream", self.run)
 
-    def run(self, argv, on_line):
+    def run(self, argv, on_line, *, result=False):
         handed = {word: Path(word).read_bytes() for word in argv[1:] if os.path.isfile(word)}
         self.started.append((list(argv), handed))
         return 0

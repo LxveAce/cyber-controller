@@ -78,7 +78,7 @@ def test_nrf_dfu_pkg_from_hex_uses_unique_path_per_call(monkeypatch, tmp_path):
         "/usr/bin/adafruit-nrfutil", str(tmp_path / "fw.hex"), "fw.hex", "intel hex"))
     packages = []
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, *, result=False):
         if "genpkg" in argv:  # out_zip is the last arg for both the adafruit and classic shapes
             packages.append(argv[-1])
             with open(argv[-1], "wb") as f:
@@ -104,7 +104,7 @@ def test_flash_nrf_dfu_cleans_up_generated_pkg_dir(monkeypatch):
         "/usr/bin/adafruit-nrfutil", "/tmp/fw.hex", "fw.hex", "intel hex"))
     seen: dict = {}
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, *, result=False):
         if "genpkg" in argv:  # the pkg-build step: create the out_zip and record its unique dir
             out = argv[-1]
             os.makedirs(os.path.dirname(out), exist_ok=True)

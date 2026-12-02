@@ -460,14 +460,14 @@ def tools_that_hang(monkeypatch):
     connecting, run, started = threading.Event(), flash_core._run_stream, []
     hangs = "import os, time; print('Connecting...', os.getpid(), flush=True); time.sleep(600)"
 
-    def run_stream(argv, on_line):
+    def run_stream(argv, on_line, *, result=False):
         def heard(line):
             on_line(line)
             if line.startswith("Connecting... "):
                 started.append(int(line.split()[-1]))
                 connecting.set()
 
-        return run([sys.executable, "-c", hangs], heard)
+        return run([sys.executable, "-c", hangs], heard, result=result)
 
     monkeypatch.setattr(flash_core, "_run_stream", run_stream)
     yield connecting

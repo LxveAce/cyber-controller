@@ -94,7 +94,7 @@ class Bench:
             on_line(READING)
             return flash_core.Board(*board)
 
-        def run_stream(argv, on_line):
+        def run_stream(argv, on_line, *, result=False):
             words = list(argv[3:])
             self.ran.append(words)
             if "read_flash" in words:

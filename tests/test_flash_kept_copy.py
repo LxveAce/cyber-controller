@@ -88,7 +88,7 @@ class Esptool:
         self.folders: list[set] = []
         monkeypatch.setattr(flash_core, "_run_stream", self.run)
 
-    def run(self, argv, on_line):
+    def run(self, argv, on_line, *, result=False):
         files = {place: path for place, path in zip(argv, argv[1:])
                  if place.startswith("0x") and os.path.isfile(path)}
         self.handed.append({place: Path(path).read_bytes() for place, path in files.items()})
@@ -547,7 +547,7 @@ def test_an_optional_part_whose_kept_copy_changed_writes_nothing(monkeypatch):
 def test_a_kept_copy_whose_write_failed_does_not_say_it_was_flashed(monkeypatch):
     rnode_was_flashed_once(monkeypatch)
     serve(monkeypatch, {RNODE_API: OFFLINE})
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 2)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, *, result=False: 2)
 
     outcome, said = flash_rnode(monkeypatch)
 
@@ -777,7 +777,7 @@ def test_a_flash_that_wrote_nothing_names_no_release(monkeypatch):
 
 def test_a_write_that_failed_names_the_release_it_wrote(monkeypatch):
     serve(monkeypatch, rnode_release("1.86"))
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 2)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, *, result=False: 2)
 
     outcome, _said = flash_rnode(monkeypatch)
 
@@ -1015,7 +1015,7 @@ def test_a_build_whose_flash_takes_no_kept_copy_is_not_said_to_be_kept(monkeypat
     to another tool needs GitHub at the time of its flash, whatever is kept of it."""
     github = serve(monkeypatch, mayhem_release())
     monkeypatch.setattr(shutil, "which", lambda program: "/usr/bin/" + program)
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 0)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, *, result=False: 0)
     mayhem = FirmwareProfile(name="Mayhem", core_id="mayhem", backend="hackrf_spiflash",
                              chip="lpc43xx", variant="hackrf")
     outcome = FlashEngine().flash_outcome(PORT, mayhem)

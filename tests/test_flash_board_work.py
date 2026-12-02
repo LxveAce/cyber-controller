@@ -79,7 +79,7 @@ class Bench:
             on_line(READING)
             return flash_core.Board(*board)
 
-        def run_stream(argv, on_line):
+        def run_stream(argv, on_line, *, result=False):
             self.ran.append(list(argv[3:]))
             if "write_flash" in argv:
                 self.handed.append((argv[-1], Path(argv[-1]).read_bytes()))
@@ -299,7 +299,7 @@ def test_while_the_flash_is_read_the_name_of_the_backup_is_held_and_nothing_is_l
     is held before that, so that no other backup is given it, and nothing is made under it."""
     b, seen = bench(), []
 
-    def run_stream(argv, _on_line):
+    def run_stream(argv, _on_line, *, result=False):
         seen.append((os.listdir(backup.folder()), os.path.lexists(argv[-1]), backup.known()))
         Path(argv[-1]).write_bytes(b"\xa5" * MB)
         return 0
@@ -319,7 +319,7 @@ def another_backup_while_the_first_is_read(b, monkeypatch, first_reads, code=0):
     the record of that other backup."""
     other = []
 
-    def run_stream(argv, _on_line):
+    def run_stream(argv, _on_line, *, result=False):
         if other:
             Path(argv[-1]).write_bytes(b"\x02" * MB)
             return 0
@@ -367,7 +367,7 @@ def test_a_backup_that_failed_removes_its_own_file_and_no_other(bench, monkeypat
 
 def test_a_backup_that_raises_once_its_name_is_taken_leaves_nothing(bench, monkeypatch):
     b = bench()
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 1 / 0)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, *, result=False: 1 / 0)
 
     outcome = b.engine.backup_outcome(PORT, b.progress)
 
@@ -671,7 +671,7 @@ def test_a_backup_that_is_being_read_cannot_be_deleted_and_its_name_stays_its_ow
     The first then fails, and its clean-up removes what is its own and nothing of the other."""
     b, other, deleted = bench(), [], []
 
-    def run_stream(argv, _on_line):
+    def run_stream(argv, _on_line, *, result=False):
         if other:
             Path(argv[-1]).write_bytes(b"\x02" * MB)
             return 0
