@@ -1474,9 +1474,10 @@ def test_a_one_factor_policy_asks_before_removing_the_other_slot(home):
     opened = vault.open_vault({"password": b"p0"})
     before = home.everything()
 
-    with pytest.raises(gate_admin.NeedsAnswer) as asked:
+    with pytest.raises(gate_admin.Refused) as asked:
         gate_admin.set_policy("password", opened)
 
+    assert type(asked.value) is gate_admin.NeedsAnswer, "the price is asked before anything else"
     assert str(asked.value) == gate_admin.price("password")
     assert home.everything() == before
 
