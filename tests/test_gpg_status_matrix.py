@@ -19,7 +19,9 @@ STATUS = {
     "expired_key": f"[GNUPG:] EXPKEYSIG signer\n[GNUPG:] VALIDSIG {FINGERPRINT}\n",
     "expired_sig": f"[GNUPG:] EXPSIG signer\n[GNUPG:] VALIDSIG {FINGERPRINT}\n",
     "no_key": "[GNUPG:] ERRSIG signer\n[GNUPG:] NO_PUBKEY signer\n",
+    "not_signature": "gpg: no valid OpenPGP data found\n",
     "empty": "",
+    "unknown": "[GNUPG:] MYSTERY signer\n",
 }
 BAD = frozenset(("bad", "both", "revoked", "expired_key", "expired_sig"))
 VERIFY = (
@@ -53,11 +55,15 @@ def test_signature_outcome_matrix(monkeypatch, verify, args, kind, exit_code,
         expected = False
     elif sign == "good" and kind == "completed" and exit_code == 0:
         expected = pinned == FINGERPRINT
+    elif sign in ("not_signature", "empty", "unknown") and kind == "completed":
+        expected = False
     else:
         expected = None
     assert outcome is expected
     if sign in BAD:
         assert any("NOT valid" in line or "REVOKED or EXPIRED" in line for line in lines)
+    if sign in ("not_signature", "empty", "unknown") and kind == "completed":
+        assert any("NOT valid for the expected key" in line for line in lines)
     if kind != "completed":
         end = flash_core.tool_ended(code, "fake-gpg", seen_gone=gone, whole=120,
                                     on_port=False, writes_board=False)
