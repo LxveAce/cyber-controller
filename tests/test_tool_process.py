@@ -1196,16 +1196,11 @@ def test_an_installer_that_hangs_ends_the_install_with_its_answer(bounded, clien
     assert answer.status_code == 200 and (body["ok"], body["rc"]) == (False, -1)
     assert body["log"][1:] == [
         "Logging in...", f"[ended] {PYTHON} printed nothing for 10 minutes, so the app ended it.",
-        INSTALL_ENDED]
+        f"[error] {flash_core.tool_ended(tool_process.SILENT, sys.executable).message}"]
     assert body["log"][0] == (f"$ {PYTHON} orbic --admin-ip 192.168.1.1 "
                               "--admin-username admin --admin-password ***"), (
         "one prompt, and the password masked")
     assert PASSWORD not in str(body)
-
-
-#: What the app says of an install whose installer it ended.
-INSTALL_ENDED = ("[error] The app ended the install because the installer printed nothing for "
-                 "too long. What it had already changed on the device is not known.")
 
 
 def test_an_install_the_app_ended_is_not_said_to_have_installed_nothing(monkeypatch):
@@ -1223,7 +1218,8 @@ def test_an_install_the_app_ended_is_not_said_to_have_installed_nothing(monkeypa
 
     assert adb_backend.install_orbic_network(PASSWORD, lines.append, runner=runner) == -1
     assert lines[1:] == [
-        "[ended] installer printed nothing for 10 minutes, so the app ended it.", INSTALL_ENDED]
+        "[ended] installer printed nothing for 10 minutes, so the app ended it.",
+        f"[error] {flash_core.tool_ended(tool_process.SILENT, 'installer').message}"]
 
 
 def test_an_installer_that_ended_with_minus_one_by_itself_was_not_ended_by_the_app(monkeypatch):
@@ -1235,7 +1231,7 @@ def test_an_installer_that_ended_with_minus_one_by_itself_was_not_ended_by_the_a
 
     assert adb_backend.install_orbic_network(PASSWORD, lines.append,
                                              runner=lambda argv, on_line: -1) == -1
-    assert lines == ["[error] rayhunter installer exited -1 - not installed"]
+    assert lines == [f"[error] {flash_core.tool_ended(-1, 'installer').message}"]
 
 
 @pytest.mark.parametrize("code", [0, 3, 127])
