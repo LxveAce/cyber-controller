@@ -306,7 +306,7 @@ class GateWatch:
               doubt: tuple[str, ...]) -> None:
         """Move the gate for one classified line. *doubt* is what the air rule named for a line
         of the gate. Call with the condition held."""
-        if self._echo is not None and self._echo.is_echo(line):
+        if any(echo.is_echo(line) for echo in self._echoes):
             return
         if kind in _GATE_SPEAKS:
             if not self.gated:

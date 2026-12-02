@@ -420,6 +420,23 @@ def test_a_failed_later_write_keeps_the_earlier_password_private():
     assert watch.feed("#unlock first-pass") == "#unlock [removed]"
 
 
+def test_an_older_unlock_echo_does_not_answer_a_newer_unlock():
+    watch = GateWatch("COM7")
+    watch.feed("suicide-gate: enter")
+    assert watch.unlock(
+        "first-pass", lambda _line: watch.feed("suicide-gate: wrong"), timeout=0
+    ) == REFUSED
+    delivered: list[str] = []
+
+    def send(_line: str) -> None:
+        delivered.append(watch.feed("#unlock first-pass"))
+        assert watch.gated
+        delivered.append(watch.feed("ordinary output"))
+
+    assert watch.unlock("second-pass", send, timeout=0) == UNLOCKED
+    assert delivered == ["#unlock [removed]", "ordinary output"]
+
+
 # -- the reader hands on what a reader returns ------------------------------------------------
 
 def _read(*callbacks) -> None:
