@@ -531,6 +531,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `GET /api/downloads` still lists other kept files when one older copy cannot be restored. Its `storage_warning` field names the waiting file, says why it cannot be used, and tells you to check storage access and refresh the list. The workspace page does not show this warning yet.
 - A flash using only files kept on this computer restores a verified older copy before deciding its name is missing. It does not fetch a replacement or use bytes that fail the kept record.
 - A diagnostics report takes out matching text from a device's handshake banner, telemetry, latest alert, airspace snapshot and relay link, including text that a nearby device made the board print. Device-held values are looked for after capture secrets and target names. The report counts names that do not fit its limit; it does not claim that a forged line was the board's own.
+- Consent for a line to an LxveNode that relays a named LxveOS board now includes what the far board last said of its arm state and the app's uncertainty about that line. Consent for a node without a named far board includes no invented arm state.
+- Mission steps now use each selected port's firmware and relayed firmware to label danger. A step whose firmware is not known uses the most dangerous catalog reading and names that uncertainty; an unarmed port sends no line judged dangerous. The preview uses the same reading. The dry run says that it sent no command.
+- A refused mission step no longer writes the full command to the DEBUG log. The INFO log keeps the command's first word, and the step result still carries the command for its caller.
 
 ## [2.0.1] — 2026-09-04
 
