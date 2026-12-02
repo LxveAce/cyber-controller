@@ -56,6 +56,7 @@ def test_choose_and_clear_firmware_without_board_write(workspace):
     assert body["port_state"] == PortState.UNKNOWN.value
     assert "not proved" in body["message"]
     assert dm.get_device("TEST_PORT").firmware == "ghost-esp"
+    assert dm.get_device("TEST_PORT").firmware_forced is True
 
     cleared = post(client, "")
     assert cleared.status_code == 200
