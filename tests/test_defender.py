@@ -6,6 +6,7 @@ shell out (and are interactive on Windows), so they're covered by the owner's re
 from __future__ import annotations
 
 from src.core import defender
+from src.core import tool_process
 
 
 def test_exclusion_command_names_the_path():
@@ -32,3 +33,30 @@ def test_status_queries_never_crash():
     # Off Windows -> None; on Windows -> True/False. Either way, never raises.
     assert defender.pua_protection_on() in (True, False, None)
     assert defender.realtime_on() in (True, False, None)
+
+
+def test_status_probe_requires_a_completed_owned_tree(monkeypatch):
+    calls = []
+
+    def capture(argv, *, whole):
+        calls.append((argv, whole))
+        return tool_process.CaptureResult(0, "1\n", "", False)
+
+    monkeypatch.setattr(tool_process, "capture", capture)
+    assert defender._ps("status", timeout=7) == (1, "")
+    assert calls == [(["powershell", "-NoProfile", "-NonInteractive", "-Command", "status"], 7)]
+
+
+def test_executable_probe_accepts_nonzero_but_not_a_cut(monkeypatch):
+    answers = iter((tool_process.CaptureResult(2, "help", "", True),
+                    tool_process.CaptureResult(tool_process.OUTPUT_HELD, "help", "", True)))
+    calls = []
+
+    def capture(argv, *, whole):
+        calls.append((argv, whole))
+        return next(answers)
+
+    monkeypatch.setattr(tool_process, "capture", capture)
+    assert defender.exe_runs("stand-in", timeout=9)
+    assert not defender.exe_runs("stand-in", timeout=9)
+    assert calls == [(["stand-in", "--help"], 9)] * 2

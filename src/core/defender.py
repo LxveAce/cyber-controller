@@ -16,6 +16,8 @@ from __future__ import annotations
 import os
 import subprocess
 
+from src.core import tool_process
+
 
 def is_windows() -> bool:
     return os.name == "nt"
@@ -24,10 +26,12 @@ def is_windows() -> bool:
 def _ps(command: str, timeout: float = 20.0) -> tuple[int, str]:
     """Run a NON-elevated PowerShell command; return (returncode, stdout). Never raises."""
     try:
-        r = subprocess.run(
+        r = tool_process.capture(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
-            capture_output=True, text=True, timeout=timeout)
-        return r.returncode, (r.stdout or "").strip()
+            whole=timeout)
+        if isinstance(r.code, tool_process.Cut) or not r.seen_gone:
+            return 1, ""
+        return r.code, r.stdout.strip()
     except Exception:  # noqa: BLE001 — a status probe must never crash the app
         return 1, ""
 
@@ -99,7 +103,7 @@ def exe_runs(exe_path: str, timeout: float = 10.0) -> bool:
     """True if *exe_path* actually executes (best-effort). Used to confirm the bundled tool survived +
     launches after the exclusion — a Defender block raises OSError, so this returns False honestly."""
     try:
-        subprocess.run([exe_path, "--help"], capture_output=True, timeout=timeout)
-        return True
-    except (OSError, subprocess.SubprocessError):
+        result = tool_process.capture([exe_path, "--help"], whole=timeout)
+        return not isinstance(result.code, tool_process.Cut) and result.seen_gone
+    except OSError:
         return False
