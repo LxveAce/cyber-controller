@@ -12,7 +12,6 @@ Safety invariants enforced BEFORE any write:
 """
 
 import ctypes
-from contextlib import ExitStack
 import gzip
 import hashlib
 import json
@@ -23,7 +22,9 @@ import re
 import subprocess
 import tempfile
 import urllib.parse
+import uuid
 import zipfile
+from contextlib import ExitStack
 from typing import Callable, Dict, List, Optional, Tuple
 
 import requests
@@ -348,6 +349,20 @@ def _medium_id(disk_id, volumes) -> str:
     return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
 
 
+def _normalize_disk_id(value) -> str:
+    if isinstance(value, int):
+        return f"{value:08x}" if value else ""
+    return str(value or "").strip("{} ").removeprefix("0x").lower()
+
+
+def _disk_id_from_header(header: bytes) -> str:
+    if len(header) >= 584 and header[512:520] == b"EFI PART":
+        return str(uuid.UUID(bytes_le=header[568:584]))
+    if len(header) >= 512 and header[510:512] == b"\x55\xaa":
+        return _normalize_disk_id(int.from_bytes(header[440:444], "little"))
+    return ""
+
+
 def _detect_sd_windows(on_line: Line) -> List[Dict]:
     """List removable disk drives on Windows via WMI/PowerShell."""
     cards: List[Dict] = []
@@ -436,6 +451,7 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
                 "removable": removable,
                 "identity": str(d.get("UniqueId") or d.get("SerialNumber") or "").strip(),
                 "medium_id": _medium_id(disk_id, volume_ids),
+                "disk_id": _normalize_disk_id(disk_id),
                 "volume_paths": [str(path).rstrip("\\") for path in volume_paths if path],
                 "system": bool(d.get("IsSystem")),
                 "boot": bool(d.get("IsBoot")),
@@ -494,6 +510,7 @@ def _detect_sd_linux(on_line: Line) -> List[Dict]:
                 "medium_id": _medium_id(dev.get("ptuuid"),
                                         [value for part in descendants
                                          for value in (part.get("partuuid"), part.get("uuid"))]),
+                "disk_id": _normalize_disk_id(dev.get("ptuuid")),
                 "system": "/" in mountpoints,
                 "boot": any(m in ("/", "/boot", "/boot/efi") for m in mountpoints),
                 "fixed": not removable,
@@ -562,6 +579,7 @@ def _detect_sd_macos(on_line: Line) -> List[Dict]:
                 "medium_id": _medium_id(info.get("MediaUUID"),
                                         [part.get("PartitionUUID") or part.get("VolumeUUID")
                                          for part in [*partitions, *apfs_volumes]]),
+                "disk_id": _normalize_disk_id(info.get("DiskUUID")),
                 "system": "/" in mounts,
                 "boot": any(m in ("/", "/boot", "/boot/efi") for m in mounts),
                 "fixed": not bool(removable),
@@ -612,7 +630,7 @@ def _validate_write_target(device: str, cards: List[Dict], on_line: Line,
             if expected_target:
                 if not c.get("identity"):
                     raise ValueError("drive identity is unavailable")
-                for field in ("identity", "medium_id", "size", "bus", "system", "boot", "fixed",
+                for field in ("identity", "medium_id", "disk_id", "size", "bus", "system", "boot", "fixed",
                               "labels", "labels_known"):
                     if c.get(field) != expected_target.get(field):
                         raise ValueError(f"drive {field} changed since selection")
@@ -626,9 +644,36 @@ def _validate_write_target(device: str, cards: List[Dict], on_line: Line,
     raise ValueError(f"device {device!r} not found in detected removable drives — re-scan first")
 
 
+def _write_direct(img_path: str, device: str, on_line: Line, *,
+                  expected_disk_id: str,
+                  on_progress: Optional[Callable[[float], None]] = None,
+                  on_open: Optional[Callable[[], None]] = None) -> int:
+    image_size = os.path.getsize(img_path)
+    with open(device, "r+b", buffering=0) as drive:
+        observed = _disk_id_from_header(drive.read(1024))
+        if observed != expected_disk_id:
+            raise ValueError("medium signature changed after the final drive scan")
+        drive.seek(0)
+        if on_open:
+            on_open()
+        written = 0
+        with open(img_path, "rb") as image:
+            for chunk in iter(lambda: image.read(4 * _CHUNK), b""):
+                if drive.write(chunk) != len(chunk):
+                    raise OSError("short raw write; drive is incomplete")
+                written += len(chunk)
+                if on_progress and image_size:
+                    on_progress(min(written / image_size, 1.0))
+        drive.flush()
+        os.fsync(drive.fileno())
+    on_line(f"[sd] wrote {written} bytes to {device}")
+    return 0
+
+
 def _write_dd(img_path: str, device: str, on_line: Line,
               on_progress: Optional[Callable[[float], None]] = None,
-              on_open: Optional[Callable[[], None]] = None) -> int:
+              on_open: Optional[Callable[[], None]] = None,
+              expected_disk_id: Optional[str] = None) -> int:
     """Write img to device using dd (Linux/macOS). Returns exit code."""
     img_size = os.path.getsize(img_path)
     # unmount any mounted partitions first
@@ -652,6 +697,10 @@ def _write_dd(img_path: str, device: str, on_line: Line,
                     subprocess.run(["umount", mp], capture_output=True, timeout=10)
         except Exception:
             pass
+
+    if expected_disk_id is not None:
+        return _write_direct(img_path, raw_dev, on_line, expected_disk_id=expected_disk_id,
+                             on_progress=on_progress, on_open=on_open)
 
     on_line(f"[sd] writing {os.path.basename(img_path)} ({img_size} bytes) to {raw_dev}...")
     # dd with status=progress for user feedback; we also track ourselves via file position
@@ -721,9 +770,25 @@ def _configure_kernel32(k) -> None:
     k.CloseHandle.argtypes = [HANDLE]
 
 
+def _windows_disk_id(handle, kernel32) -> str:
+    from ctypes import wintypes
+
+    seek = kernel32.SetFilePointerEx
+    seek.argtypes = [wintypes.HANDLE, ctypes.c_longlong, ctypes.c_void_p, wintypes.DWORD]
+    seek.restype = wintypes.BOOL
+    header = ctypes.create_string_buffer(1024)
+    read = ctypes.c_ulong(0)
+    if not kernel32.ReadFile(handle, header, 1024, ctypes.byref(read), None) or read.value != 1024:
+        raise OSError("could not read the medium signature through its write handle")
+    if not seek(handle, 0, None, 0):
+        raise OSError("could not reset the write handle after checking the medium")
+    return _disk_id_from_header(header.raw)
+
+
 def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
                                       on_progress: Optional[Callable[[float], None]] = None,
-                                      on_open: Optional[Callable[[], None]] = None) -> int:
+                                      on_open: Optional[Callable[[], None]] = None,
+                                      expected_disk_id: Optional[str] = None) -> int:
     """Write img to PhysicalDriveN on Windows using ctypes CreateFile + WriteFile."""
     img_size = os.path.getsize(img_path)
     on_line(f"[sd] writing {os.path.basename(img_path)} ({img_size} bytes) to {device}...")
@@ -754,6 +819,8 @@ def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
         return 1
 
     try:
+        if expected_disk_id is not None and _windows_disk_id(handle, kernel32) != expected_disk_id:
+            raise ValueError("medium signature changed after the final drive scan")
         if on_open:
             on_open()
         written_total = 0
@@ -800,7 +867,8 @@ def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
 def _write_windows(img_path: str, device: str, on_line: Line,
                    on_progress: Optional[Callable[[float], None]] = None,
                    on_open: Optional[Callable[[], None]] = None,
-                   volume_paths: Optional[List[str]] = None) -> int:
+                   volume_paths: Optional[List[str]] = None,
+                   expected_disk_id: Optional[str] = None) -> int:
     kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
     _configure_kernel32(kernel32)
     invalid = ctypes.c_void_p(-1).value
@@ -818,7 +886,8 @@ def _write_windows(img_path: str, device: str, on_line: Line,
                     on_line(f"[error] could not lock and dismount volume {path}")
                     return 1
         return _write_windows_after_volume_locks(img_path, device, on_line, on_progress,
-                                                 on_open=on_open)
+                                                 on_open=on_open,
+                                                 expected_disk_id=expected_disk_id)
 
 
 def write_image(img_path: str, device: str, on_line: Line,
@@ -857,12 +926,19 @@ def write_image(img_path: str, device: str, on_line: Line,
             kwargs["on_open"] = on_open
         if card.get("volume_paths"):
             kwargs["volume_paths"] = card["volume_paths"]
+        if expected_target is not None:
+            kwargs["expected_disk_id"] = card.get("disk_id", "")
         if kwargs:
             return _write_windows(img_path, device, on_line, on_progress, **kwargs)
         return _write_windows(img_path, device, on_line, on_progress)
     elif system in ("Linux", "Darwin"):
+        kwargs = {}
         if on_open is not None:
-            return _write_dd(img_path, device, on_line, on_progress, on_open=on_open)
+            kwargs["on_open"] = on_open
+        if expected_target is not None:
+            kwargs["expected_disk_id"] = card.get("disk_id", "")
+        if kwargs:
+            return _write_dd(img_path, device, on_line, on_progress, **kwargs)
         return _write_dd(img_path, device, on_line, on_progress)
     else:
         on_line(f"[error] unsupported platform for SD write: {system}")

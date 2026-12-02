@@ -18,7 +18,7 @@ from typing import Callable
 from src.core import os_catalog
 from src.core.backends import sd_backend as sd
 
-_DISK_FIELDS = ("identity", "medium_id", "device", "name", "size", "bus", "system", "boot",
+_DISK_FIELDS = ("identity", "medium_id", "disk_id", "device", "name", "size", "bus", "system", "boot",
                 "fixed", "labels", "labels_known")
 _BUSES = {"USB", "SD", "MMC"}
 _READY_SECONDS = 900
@@ -287,12 +287,11 @@ class OSWorkService:
             if digest.hexdigest() != prepared.digest or \
                     os.path.getsize(prepared.image_path) != prepared.size:
                 raise ValueError("image changed after preparation")
-        except Exception:
+        except Exception as exc:
             with self._lock:
-                if self._closing:
-                    self._finish(job, "failure", "app closed before writing; nothing was written")
-                elif job.phase == "checking":
-                    job.phase = "ready"
+                if job.phase == "checking":
+                    self._finish(job, "failure",
+                                 f"confirmation refused: {exc}; nothing was written")
             raise
         with self._lock:
             if self._closing:
