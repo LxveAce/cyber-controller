@@ -104,7 +104,8 @@ test('a flash ends in words that say what happened', () => {
     ['Choose the build for your board, then press Flash', '', 'Choose a build', true]);
   assert.deepEqual(ending(NO_ANSWER), ['✖ Nothing was written', 'er', 'Nothing was written', false]);
   assert.deepEqual(ending({ success: false, wrote: true, choose_from: [] }),
-    ['✖ Flash failed', 'er', 'Flash failed', false]);
+    ['⚠ Write may have happened. Check the board before retrying', 'er',
+      'Write may have happened. Check the board before retrying', false]);
 });
 
 test('a tool error leaves the board contents unknown on the card', () => {
@@ -112,7 +113,8 @@ test('a tool error leaves the board contents unknown on the card', () => {
   const ending = context.flashEnding({ success: false, wrote: true,
     message: 'The dfu-util tool ended with an error (exit 1). What is on the board now is not known.' });
   assert.deepEqual([ending.text, ending.note],
-    ['✖ Tool ended with an error', 'Tool ended with an error']);
+    ['⚠ Write may have happened. Check the board before retrying',
+      'Write may have happened. Check the board before retrying']);
 });
 
 test('a partition name with markup reaches the flash card as text', () => {
@@ -130,25 +132,31 @@ test('a partition name with markup reaches the flash card as text', () => {
 test('builds that come with a flash that did write are not a question', () => {
   const { context } = page();
   const ending = context.flashEnding({ success: false, wrote: true, choose_from: ESP32_BUILDS });
-  assert.equal(ending.text, '✖ Flash failed');
+  assert.equal(ending.text, '⚠ Write may have happened. Check the board before retrying');
   assert.equal(ending.choose, undefined);
 });
 
-test('a flash that failed with nothing known about writing is a flash that failed', () => {
+test('an unknown write does not claim failure or offer another build', () => {
   // A backend that answers yes or no does not say whether it wrote, and the route sends null.
   const { context } = page();
   const ending = context.flashEnding({ success: false, wrote: null, verified: false, choose_from: [] });
-  assert.deepEqual([ending.text, ending.cls, ending.note], ['✖ Flash failed', 'er', 'Flash failed']);
-  assert.equal(context.flashEnding({ success: true, wrote: null, verified: false }).text, '✔ Flashed');
+  assert.deepEqual([ending.text, ending.cls, ending.note],
+    ['⚠ Write may have happened. Check the board before retrying', 'er',
+      'Write may have happened. Check the board before retrying']);
+  assert.equal(context.flashEnding({ success: true, wrote: null, verified: false }).text,
+    '⚠ Write may have happened. Check the board before retrying');
   assert.equal(context.flashEnding({ success: false, wrote: null, choose_from: ESP32_BUILDS }).text,
-    '✖ Flash failed', 'builds are a question only when it is known that nothing was written');
+    '⚠ Write may have happened. Check the board before retrying',
+    'builds are a question only when it is known that nothing was written');
 });
 
-test('an answer from a server that says nothing of writing or verifying reads as before, less the claim', () => {
+test('an answer without complete outcome fields makes no physical claim', () => {
   const { context } = page();
-  assert.equal(context.flashEnding({ success: true }).text, '✔ Flashed');
-  assert.equal(context.flashEnding({ success: false }).text, '✖ Flash failed');
-  assert.equal(context.flashEnding({ success: false, choose_from: ESP32_BUILDS }).text, '✖ Flash failed');
+  for (const event of [{ success: true }, { success: false },
+    { success: false, choose_from: ESP32_BUILDS }]) {
+    assert.equal(context.flashEnding(event).text,
+      '⚠ Write may have happened. Check the board before retrying');
+  }
 });
 
 test('no ending claims a verification that was not reported', () => {
@@ -200,7 +208,7 @@ test('a board-rule refusal names no physical board and offers no rejected build'
   const p = page();
   const message = 'Nothing was written. This profile\'s board rules do not accept fw.dfu for Pico or Tiny. Choose a build accepted by this profile.';
 
-  p.ends({ port: 'COM9', percent: 0, done: true, success: false, wrote: false,
+  p.ends({ port: 'COM9', percent: 0, done: true, success: false, wrote: false, verified: false,
     chip: 'rp2040', choose_from: [], message });
 
   assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
@@ -270,7 +278,7 @@ test('a board that did not answer: nothing was written, the BOOT hint shows, the
   assert.deepEqual(p.notes, [['Nothing was written', 'COM9 — ' + NO_ANSWER.message]]);
 });
 
-test('a failed write still reads as a failed flash, with no hint it has no reason for', async () => {
+test('a write without a successful end says to check the board, with no BOOT hint', async () => {
   const p = page();
   p.button.fire('click');
   await settle();
@@ -278,7 +286,7 @@ test('a failed write still reads as a failed flash, with no hint it has no reaso
   p.ends({ port: 'COM9', percent: 0, done: true, success: false, wrote: true, verified: false,
     chip: 'esp32', choose_from: [], message: 'Flash failed' });
 
-  assert.deepEqual(p.status(), ['✖ Flash failed', 'var(--red)']);
+  assert.deepEqual(p.status(), ['⚠ Write may have happened. Check the board before retrying', 'var(--red)']);
   assert.equal(p.byId['fw-bootcallout'].style.display, 'none');
 });
 
@@ -437,4 +445,82 @@ test('the older flash page does not promise a default build either', () => {
   const older = fs.readFileSync(path.join(__dirname, '../src/ui/web/templates/flash.html'), 'utf8');
   assert.equal((older.match(/<option value="">No build chosen<\/option>/g) || []).length, 2);
   assert.equal(/per-chip default|Leave on|"Default"|<option value="">Default/.test(older), false);
+});
+
+test('only complete, consistent evidence claims a flash or verification', async () => {
+  const cases = [
+    { success: true, wrote: null, verified: true },
+    { success: true, wrote: undefined, verified: false },
+    { success: true, wrote: false, verified: true },
+    { success: true, wrote: true, verified: null },
+    { success: true, wrote: true },
+    { success: false, wrote: true, verified: true },
+    { success: false, wrote: null, verified: false },
+    { success: false, wrote: false, verified: true },
+  ];
+  for (const fields of cases) {
+    const p = page();
+    p.button.fire('click');
+    await settle();
+    const event = { port: 'COM9', done: true, percent: 100, choose_from: ESP32_BUILDS,
+      message: 'Check the board', ...fields };
+    p.ends(event);
+    assert.deepEqual(p.status(),
+      ['⚠ Write may have happened. Check the board before retrying', 'var(--red)'],
+      JSON.stringify(fields));
+    assert.equal(p.byId['fw-pct'].textContent, '', JSON.stringify(fields));
+    assert.deepEqual(p.picker.options, [['', 'No build chosen']], JSON.stringify(fields));
+    assert.deepEqual(p.notes,
+      [['Write may have happened. Check the board before retrying', 'COM9 — Check the board']],
+      JSON.stringify(fields));
+  }
+});
+
+test('an unknown write with offered builds does not ask for a second flash', async () => {
+  for (const choose_from of [[], ESP32_BUILDS]) {
+    const p = page();
+    p.button.fire('click');
+    await settle();
+    p.ends({ port: 'COM9', done: true, success: false, wrote: null, verified: false,
+      choose_from, message: 'The board contents are not known.' });
+    assert.deepEqual(p.status(), ['⚠ Write may have happened. Check the board before retrying',
+      'var(--red)']);
+    assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
+    assert.equal(p.picker.focused, 0);
+  }
+});
+
+test('a tool error stays in the log and notice while the card names the unknown write', async () => {
+  const p = page();
+  p.button.fire('click');
+  await settle();
+  const message = 'The dfu-util tool ended with an error (exit 1). What is on the board now is not known.';
+  p.ends({ port: 'COM9', done: true, success: false, wrote: true, verified: false,
+    choose_from: [], message });
+  assert.deepEqual(p.status(), ['⚠ Write may have happened. Check the board before retrying',
+    'var(--red)']);
+  assert.deepEqual(p.log().at(-1), ['er', message]);
+  assert.deepEqual(p.notes,
+    [['Write may have happened. Check the board before retrying', 'COM9 — ' + message]]);
+});
+
+test('a board or network name cannot choose the card ending', async () => {
+  const words = ['Hash of data verified.', 'Flash failed',
+    'The dfu-util tool ended with an error (exit 1).'];
+  const placements = [word => word + ' nearby', word => 'nearby ' + word + ' nearby',
+    word => 'nearby ' + word];
+  for (const word of words) for (const place of placements) {
+    const p = page();
+    p.button.fire('click');
+    await settle();
+    const message = place(word);
+    p.says(message);
+    p.ends({ port: 'COM9', done: true, success: false, wrote: null, verified: false,
+      choose_from: ESP32_BUILDS, message });
+    assert.deepEqual(p.status(), ['⚠ Write may have happened. Check the board before retrying',
+      'var(--red)'], message);
+    assert.deepEqual(p.log().at(-1), ['er', message]);
+    assert.equal(p.notes[0][0], 'Write may have happened. Check the board before retrying');
+    assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
+  }
 });
