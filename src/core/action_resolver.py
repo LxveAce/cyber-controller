@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
-from src.core.command_secrets import lines_without_secrets
+from src.core.command_secrets import lines_without_secrets, without_secrets
 from src.core.device_manager import (
     FLIPPER_LINE_LOW,
     MOST_PRESSES,
@@ -390,7 +390,7 @@ def _echo_routed(device_port: str, cmd: str) -> None:
         return
     try:
         from src.core.activity_log import activity_log
-        activity_log().emit_line("route", f"[{device_port}] > {as_shown(cmd)}")
+        activity_log().emit_line("route", f"[{device_port}] > {as_shown(without_secrets(cmd)[0])}")
     except Exception:  # noqa: BLE001 — echoing must never break the send path
         pass
 

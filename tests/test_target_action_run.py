@@ -358,6 +358,33 @@ def test_a_run_echoes_each_line_it_wrote_to_the_activity_log(bench, echoed):
     assert echoed == [("route", "[COM3] > info -a 3"), ("route", "[COM3] > select -a 3")]
 
 
+def test_a_routed_password_reaches_the_writer_but_not_the_activity_bus(bench, echoed):
+    board = bench.plug()
+    command = "join -a 3 -p hunter2 and more"
+    action = TargetAction("Join", command, "Join a network", ActionCategory.UTILITY)
+
+    assert execute_action(action, "COM3", bench.dm, origin=Origin.PERSON)
+
+    assert board.wire == [command]
+    assert echoed == [("route", "[COM3] > join -a 3 -p [removed]")]
+
+
+def test_a_qt_activity_receiver_gets_the_clean_routed_echo(bench):
+    from src.core.activity_log import activity_log
+
+    board = bench.plug()
+    seen: list[tuple[str, str, str]] = []
+    bus = activity_log()
+    bus.line.connect(lambda source, level, text: seen.append((source, level, text)))
+    command = "unlock hunter2"
+
+    assert execute_action(TargetAction("Unlock", command, "Unlock", ActionCategory.UTILITY),
+                          "COM3", bench.dm, origin=Origin.PERSON)
+
+    assert board.wire == [command]
+    assert seen == [("route", "info", "[COM3] > unlock [removed]")]
+
+
 def test_whoever_listens_to_the_port_hears_each_line_a_run_wrote(bench):
     board = bench.plug()
     board.fails(4, not_written("sniffpmkid"))
