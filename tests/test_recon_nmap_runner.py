@@ -1,10 +1,13 @@
 import os
 import subprocess
+import sys
 import threading
 from types import SimpleNamespace
 
 import pytest
+import psutil
 
+from src.core import tool_process
 from src.core.recon.nmap_command import parse_command
 
 OPEN = b'<nmaprun scanner="nmap" version="7.95"><taskprogress task="Scan" percent="50"/>'
@@ -420,6 +423,49 @@ def test_tree_admission_failure_refuses_scan(tmp_path):
         start_tree=refused,
     )
     assert scan.state == "failed" and "could not be started" in scan.message
+
+
+def test_cancel_before_scan_start_constructs_no_tree(tmp_path):
+    from src.core.recon.nmap_runner import NmapInfo, run_scan
+
+    started = []
+    scan = run_scan(parse_command(""), NmapInfo("fake", "1"), tmp_path,
+                    on_output=lambda line: None, on_host=lambda host: None,
+                    on_progress=lambda value: None, should_cancel=lambda: True,
+                    start_tree=lambda *args, **kwargs: started.append(args))
+    assert scan.state == "cancelled" and started == []
+
+
+def test_cancel_ends_inert_parent_and_child(tmp_path):
+    from src.core.recon.nmap_runner import NmapInfo, run_scan
+
+    (tmp_path / "nmap.xml").write_bytes(OPEN + HOST + FINISH)
+    child = []
+    cancel = threading.Event()
+    script = ("import subprocess, sys, time\n"
+              "child = subprocess.Popen([sys.executable, '-c', "
+              "'import time; time.sleep(600)'])\n"
+              "print(child.pid, flush=True)\n"
+              "time.sleep(600)\n")
+
+    def start(argv, env, *, split):
+        return tool_process._Tree([sys.executable, "-c", script], env, split=split)
+
+    def read(line):
+        child.append(int(line.strip()))
+        cancel.set()
+
+    scan = run_scan(parse_command(""), NmapInfo("fake", "1"), tmp_path,
+                    on_output=read, on_host=lambda host: None,
+                    on_progress=lambda value: None, should_cancel=cancel.is_set,
+                    start_tree=start)
+    assert scan.state == "cancelled" and len(child) == 1
+    try:
+        process = psutil.Process(child[0])
+        process.wait(timeout=10)
+        assert not process.is_running() or process.status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        pass
 
 
 def test_pipe_text_decodes_split_utf8_newlines_and_final_fragment(tmp_path, monkeypatch):
