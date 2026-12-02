@@ -648,7 +648,8 @@ def test_a_failed_rollback_keeps_the_old_file_past_incoming_cleanup(monkeypatch)
     recovery = recovery_of(path)
     assert recovery.read_bytes() == BODY
     assert Path(path + ".meta").read_bytes() == record
-    assert "fw.bin" in str(error) and path not in str(error)
+    assert "fw.bin" in str(error) and "older copy" in str(error)
+    assert path not in str(error)
     downloads._remove_what_an_interrupted_download_left(downloads.folder(),
                                                          recovery.stat().st_mtime + 3700)
     assert recovery.read_bytes() == BODY
@@ -682,6 +683,20 @@ def test_an_unrestored_copy_refuses_another_fetch_and_a_kept_list(monkeypatch):
     assert github.asked == []
     assert recovery_of(path).read_bytes() == BODY
     assert Path(path + ".meta").read_bytes() == record
+
+
+def test_a_recovery_copy_that_differs_from_its_record_is_never_installed(monkeypatch):
+    path, record, refused, _error = a_failed_rollback(monkeypatch)
+    recovery = recovery_of(path)
+    recovery.write_bytes(b"CHANGED")
+    refused[0] = False
+
+    with pytest.raises(Refused, match="does not match its record"):
+        downloads.record_of(path)
+
+    assert recovery.read_bytes() == b"CHANGED"
+    assert Path(path + ".meta").read_bytes() == record
+    assert Path(path).read_bytes() == NEWER
 
 
 def test_an_existing_download_named_recovery_is_not_taken_as_a_saved_copy(monkeypatch):
