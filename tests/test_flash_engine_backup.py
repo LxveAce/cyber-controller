@@ -70,6 +70,33 @@ def test_restore_checks_the_private_copy_after_the_backup_changes(tmp_path, monk
     assert (outcome.ok, handed) == (True, [b"original"])
 
 
+@pytest.mark.parametrize("end", [1, -1, RuntimeError("tool stopped")])
+def test_failed_plain_backup_keeps_the_chosen_file_and_removes_its_stage(
+        monkeypatch, tmp_path, end):
+    out = tmp_path / "bk.bin"
+    out.write_bytes(b"previous image")
+    meta = tmp_path / "bk.bin.meta"
+    meta.write_text("previous metadata", encoding="utf-8")
+    said = []
+
+    def fake_run_stream(argv, on_line):
+        Path(argv[-1]).write_bytes(b"part")
+        if isinstance(end, Exception):
+            raise end
+        return end
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+    engine = FlashEngine()
+
+    assert engine.backup("TEST-PORT", out, lambda percent, message: said.append(message),
+                         chip="esp32", size="0x8") is False
+    assert out.read_bytes() == b"previous image"
+    assert meta.read_text(encoding="utf-8") == "previous metadata"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["bk.bin", "bk.bin.meta"]
+    assert said[-1] != "Backup complete"
+    assert engine.status == FlashStatus.ERROR
+
+
 def test_engine_backup_reads_full_detected_size(monkeypatch, tmp_path):
     monkeypatch.setattr(flash_core, "read_board",
                         lambda port, on_line: flash_core.Board("esp32s3", 8))
@@ -80,6 +107,8 @@ def test_engine_backup_reads_full_detected_size(monkeypatch, tmp_path):
         assert "flash_id" not in argv, "the size came with the chip: the board is not asked twice"
         if "read_flash" in argv:
             captured["argv"] = list(argv)
+            with open(argv[-1], "wb") as f:
+                f.truncate(int(argv[-2], 0))
         return 0
 
     monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
@@ -99,6 +128,8 @@ def test_engine_backup_falls_back_to_4mb_when_undetected(monkeypatch, tmp_path):
     def fake_run_stream(argv, on_line):
         if "read_flash" in argv:
             captured["argv"] = list(argv)
+            with open(argv[-1], "wb") as f:
+                f.truncate(int(argv[-2], 0))
         return 0  # the board gave its chip and no size
 
     monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
@@ -113,7 +144,12 @@ def test_engine_backup_warns_loudly_when_size_undetected(monkeypatch, tmp_path):
     clean "Backup complete" — a silent 4 MB read of a larger board is the data-loss this path guards."""
     monkeypatch.setattr(flash_core, "read_board",
                         lambda port, on_line: flash_core.Board("esp32", None))
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 0)  # no size was read
+    def fake_run_stream(argv, on_line):
+        with open(argv[-1], "wb") as f:
+            f.truncate(int(argv[-2], 0))
+        return 0
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
 
     statuses: list[str] = []
     ok = FlashEngine().backup("COM5", tmp_path / "bk.bin",
@@ -134,6 +170,8 @@ def test_engine_backup_honors_explicit_size(monkeypatch, tmp_path):
             raise AssertionError("must not detect when size is explicit")
         if "read_flash" in argv:
             captured["argv"] = list(argv)
+            with open(argv[-1], "wb") as f:
+                f.truncate(int(argv[-2], 0))
         return 0
 
     monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
@@ -154,7 +192,7 @@ def test_engine_backup_writes_a_self_documenting_meta_sidecar(monkeypatch, tmp_p
             on_line("Detected flash size: 8MB")
         if "read_flash" in argv:
             with open(argv[-1], "wb") as f:   # a real file so the sha256 can be computed
-                f.write(b"\xff" * 2048)
+                f.truncate(int(argv[-2], 0))
         return 0
 
     monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
@@ -179,7 +217,7 @@ def test_engine_backup_meta_flags_an_undetected_size(monkeypatch, tmp_path):
     def fake_run_stream(argv, on_line):
         if "read_flash" in argv:
             with open(argv[-1], "wb") as f:
-                f.write(b"\x00" * 512)
+                f.truncate(int(argv[-2], 0))
         return 0  # the board gave no size -> the size is a guess
 
     monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
@@ -211,6 +249,9 @@ def _asked(monkeypatch, board):
         ran.append(list(argv))
         if "flash_id" in argv:
             on_line("Detected flash size: 16MB")
+        if "read_flash" in argv:
+            with open(argv[-1], "wb") as f:
+                f.truncate(int(argv[-2], 0))
         return 0
 
     monkeypatch.setattr(flash_core, "read_board", read_board)
@@ -283,9 +324,12 @@ def test_a_backup_takes_the_size_of_the_flash_from_the_reading_of_the_board(monk
 
     assert FlashEngine().backup(PORT, tmp_path / "bk.bin", baud=115200)
 
-    assert ran == [flash_core.esptool_argv("--chip", "esp32s3", "--port", PORT, "--baud", "115200",
-                                           "read_flash", "0x0", "0x4000000",
-                                           str(tmp_path / "bk.bin"))]
+    assert ran[0][:-1] == flash_core.esptool_argv(
+        "--chip", "esp32s3", "--port", PORT, "--baud", "115200",
+        "read_flash", "0x0", "0x4000000")
+    assert Path(ran[0][-1]).parent == tmp_path
+    assert Path(ran[0][-1]) != tmp_path / "bk.bin"
+    assert (tmp_path / "bk.bin").stat().st_size == 0x4000000
 
 
 def test_an_erase_goes_to_the_chip_the_board_said_it_is(monkeypatch):
@@ -309,4 +353,7 @@ def test_a_chip_that_is_given_is_taken_as_given(monkeypatch, tmp_path):
         flash_core.esptool_argv("--chip", "esp32c6", "--port", PORT, "erase_flash"),
         flash_core.esptool_argv("--chip", "esp32c6", "--port", PORT, "flash_id"),
         flash_core.esptool_argv("--chip", "esp32c6", "--port", PORT, "--baud", "115200",
-                                "read_flash", "0x0", "0x1000000", str(tmp_path / "bk.bin"))]
+                                "read_flash", "0x0", "0x1000000", ran[-1][-1])]
+    assert Path(ran[-1][-1]).parent == tmp_path
+    assert Path(ran[-1][-1]) != tmp_path / "bk.bin"
+    assert (tmp_path / "bk.bin").stat().st_size == 0x1000000
