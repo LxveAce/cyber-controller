@@ -211,6 +211,7 @@ class _OpWorker(QThread):
         try:
             ok = bool(self._fn(lambda pct, msg: self.progress.emit(pct, msg)))
         except Exception:  # noqa: BLE001 — a failed op reports False, never crashes the UI
+            log.exception("Flash operation failed")
             ok = False
         self.done.emit(ok)
 
