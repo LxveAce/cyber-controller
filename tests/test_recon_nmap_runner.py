@@ -71,6 +71,7 @@ class FakeTree:
     def __init__(self, process):
         self.process = process
         self.output = process.stdout.fileno()
+        os.set_blocking(self.output, False)
         self.ended = False
 
     def gone(self):
@@ -402,27 +403,23 @@ def test_cancelled_scan_with_unseen_child_cannot_report_clean_end(tmp_path):
                     on_output=lambda line: None, on_host=hosts.append,
                     on_progress=lambda value: None, should_cancel=lambda: bool(hosts),
                     start_tree=lambda *args, **kwargs: tree)
-    assert scan.state == "failed" and "not seen" in scan.message
+    assert scan.state == "failed" and "could not see the tool end" in scan.message
     assert tree.ended and len(scan.hosts) == 1
 
 
-def test_nonblocking_setup_failure_stops_child_and_closes_pipe(tmp_path, monkeypatch):
+def test_tree_admission_failure_refuses_scan(tmp_path):
     from src.core.recon import nmap_runner
 
-    process = FakeProcess(tmp_path / "nmap.xml", hang=True)
+    def refused(*args, **kwargs):
+        raise OSError("tree could not be held")
 
-    def unsupported(fd, blocking):
-        raise OSError("nonblocking unavailable")
-
-    monkeypatch.setattr(nmap_runner.os, "set_blocking", unsupported)
     scan = nmap_runner.run_scan(
         parse_command(""), nmap_runner.NmapInfo("fake", "1"), tmp_path,
         on_output=lambda line: None, on_host=lambda host: None,
-        on_progress=lambda progress: None, should_cancel=lambda: process.polls > 1,
-        start_tree=lambda *args, **kwargs: FakeTree(process),
+        on_progress=lambda progress: None, should_cancel=lambda: False,
+        start_tree=refused,
     )
-    assert scan.state == "failed" and "nonblocking" in scan.message
-    assert process.terminated and process.stdout.closed
+    assert scan.state == "failed" and "could not be started" in scan.message
 
 
 def test_pipe_text_decodes_split_utf8_newlines_and_final_fragment(tmp_path, monkeypatch):
