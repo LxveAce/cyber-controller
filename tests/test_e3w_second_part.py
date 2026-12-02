@@ -5,6 +5,10 @@ import logging
 import pytest
 
 from src.core import diagnostics, redaction
+from src.core.device_manager import DeviceManager, Origin, PortGated, SendRefused, Stop
+from src.models.device import Device
+from tests.ports import identified
+from tests.test_meshtastic_fidelity import InertConnection
 
 
 def _parts() -> list[str]:
@@ -95,3 +99,66 @@ def test_report_says_how_many_possible_key_lines_each_known_section_lost(monkeyp
     assert has_log is True
     safe = _no_run(report.text, _parts()[:1])
     assert safe is True
+
+
+UNCERTAIN = ("A line from INERT_A could not be read safely. The app cannot tell whether "
+             "this board is at its Dead Man's Switch prompt. Nothing was sent. Disconnect "
+             "and connect again to start fresh.")
+LINK_CHANGED = ("INERT_A has not shown a new Dead Man's Switch prompt since the link changed. "
+                "Nothing was sent. Wait for the board's next output.")
+
+
+def _gated_manager():
+    dm = DeviceManager()
+    conn = InertConnection("INERT_A")
+    conn.write = lambda line: conn.writes.append(line)
+    identified(dm, conn.port, conn)
+    dm.attach_connection(Device(conn.port, firmware="marauder"), conn, owner="review")
+    watch = dm._wires[conn.port].watch
+    watch.port = conn.port
+    return dm, conn, watch
+
+
+def test_uncertain_mask_refuses_every_send_with_the_same_true_words():
+    dm, conn, watch = _gated_manager()
+    watch.mask_failed()
+
+    with pytest.raises(PortGated) as command:
+        dm.send_text(conn.port, "help", origin=Origin.PERSON)
+    with pytest.raises(PortGated) as stopped:
+        dm.send_text(conn.port, "stop", origin=Origin.BROADCAST, stop=Stop())
+    with pytest.raises(SendRefused) as unlock:
+        dm.unlock_gate(conn.port, "review-only-password", timeout=0, settle=0)
+
+    same_words = [str(error.value) for error in (command, stopped, unlock)] == [UNCERTAIN] * 3
+    assert same_words is True
+    assert conn.writes == []
+
+
+def test_link_change_needs_a_new_prompt_before_any_unlock():
+    dm, conn, watch = _gated_manager()
+    watch.mask_failed()
+    watch.link_changed()
+
+    with pytest.raises(SendRefused) as unlock:
+        dm.unlock_gate(conn.port, "review-only-password", timeout=0, settle=0)
+    with pytest.raises(PortGated) as command:
+        dm.send_text(conn.port, "help", origin=Origin.PERSON)
+    refused = str(unlock.value) == str(command.value) == LINK_CHANGED
+    assert refused is True
+    assert conn.writes == []
+
+    watch.feed("suicide-gate: enter 'unlock <password>'")
+    dm.unlock_gate(conn.port, "review-only-password", timeout=0, settle=0)
+    assert len(conn.writes) == 1
+
+
+def test_ordinary_output_after_link_change_lifts_the_gate():
+    dm, conn, watch = _gated_manager()
+    watch.mask_failed()
+    watch.link_changed()
+
+    watch.feed("ordinary output")
+
+    assert watch.gated is False
+    assert dm.port_state(conn.port).value == "identified"

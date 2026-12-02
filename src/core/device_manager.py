@@ -181,6 +181,13 @@ class SendRefused(Exception):
 
 #: Why nothing was sent to a board whose Dead Man's Switch gate is in doubt (``GateWatch.doubt``).
 GATE_IN_DOUBT = IN_DOUBT + " " + TAKEN_AWAY
+GATE_MASK_UNCERTAIN = (
+    "A line from {port} could not be read safely. The app cannot tell whether this board is "
+    "at its Dead Man's Switch prompt. Nothing was sent. Disconnect and connect again to "
+    "start fresh.")
+GATE_LINK_CHANGED = (
+    "{port} has not shown a new Dead Man's Switch prompt since the link changed. Nothing "
+    "was sent. Wait for the board's next output.")
 
 
 class PortGated(SendRefused):
@@ -189,8 +196,13 @@ class PortGated(SendRefused):
     is the gate's doubt, which they say then."""
 
     def __init__(self, port: str, *, erase_asked: bool = False,
-                 doubt: tuple[str, ...] = (), relay: bool = False) -> None:
-        if relay:
+                 doubt: tuple[str, ...] = (), relay: bool = False, uncertain: bool = False,
+                 awaiting_prompt: bool = False) -> None:
+        if uncertain:
+            words = GATE_MASK_UNCERTAIN.format(port=port)
+        elif awaiting_prompt:
+            words = GATE_LINK_CHANGED.format(port=port)
+        elif relay:
             words = (RELAY_ERASE if erase_asked else RELAY_GATE).format(port=port)
             words += " This command was not sent."
         elif erase_asked:
@@ -1084,6 +1096,10 @@ class DeviceManager:
         if wire is None or not wire.watch.gated:
             raise _not_showing_refusal(
                 port, relay=wire.watch.relay if wire is not None else self._relay_on_port(port))
+        if wire.watch.mask_uncertain:
+            raise SendRefused(GATE_MASK_UNCERTAIN.format(port=wire.watch.port))
+        if wire.watch.awaiting_link_prompt:
+            raise SendRefused(GATE_LINK_CHANGED.format(port=wire.watch.port))
         epoch = wire.epoch
 
         def answer(text: str) -> None:
@@ -1106,12 +1122,20 @@ class DeviceManager:
                 if wire.watch.erase_asked:
                     # The question was read while this waited for the port.
                     raise _erase_refusal(port, relay=wire.watch.relay)
+                if wire.watch.mask_uncertain:
+                    raise SendRefused(GATE_MASK_UNCERTAIN.format(port=wire.watch.port))
+                if wire.watch.awaiting_link_prompt:
+                    raise SendRefused(GATE_LINK_CHANGED.format(port=wire.watch.port))
                 wire.conn.write(text)
 
         try:
             return wire.watch.unlock(password, answer, timeout, settle)
         except GateNotShowing:
             # It waited its turn behind an unlock that worked. The board has booted.
+            if wire.watch.mask_uncertain:
+                raise SendRefused(GATE_MASK_UNCERTAIN.format(port=wire.watch.port)) from None
+            if wire.watch.awaiting_link_prompt:
+                raise SendRefused(GATE_LINK_CHANGED.format(port=wire.watch.port)) from None
             raise _not_showing_refusal(port, relay=wire.watch.relay) from None
         except EraseAsked:
             raise _erase_refusal(port, relay=wire.watch.relay) from None
@@ -1137,7 +1161,8 @@ class DeviceManager:
                 stop.held = doubt
             # Named by the port whose gate it is: a node link's is its gateway's.
             raise PortGated(wire.watch.port, erase_asked=wire.watch.erase_asked, doubt=doubt,
-                            relay=wire.watch.relay)
+                            relay=wire.watch.relay, uncertain=wire.watch.mask_uncertain,
+                            awaiting_prompt=wire.watch.awaiting_link_prompt)
         if (wire is not None and wire.watch.lifted_untyped
                 and origin not in (Origin.PERSON, Origin.BROADCAST) and stop is None):
             if origin is not Origin.STEP:
