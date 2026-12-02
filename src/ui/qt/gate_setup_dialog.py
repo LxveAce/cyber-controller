@@ -368,10 +368,10 @@ class GateSetupDialog(QDialog):
                     return
                 gate_only = True
             except gate_admin.Refused as refused:
-                QMessageBox.warning(self, "Recovery code not removed", str(refused))
+                warn(self, "Recovery code not removed", str(refused))
                 return
             except gate_admin.Unfinished as unfinished:
-                QMessageBox.warning(self, "Recovery code removal unfinished", str(unfinished))
+                warn(self, "Recovery code removal unfinished", str(unfinished))
                 return
         self._refresh()
 
