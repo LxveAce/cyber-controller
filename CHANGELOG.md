@@ -570,7 +570,7 @@ Nothing was removed.
 - A Realtek flash says the bundle was verified only after ImageTool prints its bundle checksum line and final `done.` line. If those lines are missing, the app cannot tell what is on the board.
 - A restore writes the same private copy of the backup that it checked against the recorded SHA-256, even if the stored backup changes while the board is read.
 - When a started flashing tool ends with an error, the workspace says so and says that what is on the board is not known. A tool the app cancelled keeps its previous outcome and words.
-- On Windows, settings opened at the same time by the app's processes no longer leave an unreadable file marked unwritable after it has been kept aside. Later edits can be saved.
+- A temporary refusal to move an unreadable settings file no longer leaves later changes held only until the app closes. Once the file can be moved or read, the next save writes those changes and keeps settings already saved in a readable file.
 
 ### Added
 - **Flipper Zero: qFlipper is now provisioned and driven by CC.** The Device dashboard has a Flipper card
