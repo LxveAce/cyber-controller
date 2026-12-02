@@ -197,11 +197,32 @@ class GateSetupDialog(QDialog):
     # ── actions ──────────────────────────────────────────────────────
 
     def _apply_policy(self) -> None:
-        try:
-            gate_admin.set_policy(self._policy.currentText())
-            QMessageBox.information(self, "Access gate", f"Policy set to '{self._policy.currentText()}'.")
-        except ValueError as exc:
-            QMessageBox.warning(self, "Access gate", str(exc))
+        policy, state = self._policy.currentText(), access_gate.gate_state()
+        # With a password and a key the vault's slots follow the policy: the vault is opened,
+        # and the password is asked for when a slot needs it.
+        typed = authority = None
+        if state["has_password"] and state["has_key"] and state["vault"] == "ok":
+            if "password" in gate_admin.secrets_for_policy(policy):
+                typed = self._ask_password()
+            authority = access_gate.open_vault_for_change(
+                (lambda: typed) if typed is not None else self._ask_password)
+        without_code = False
+        while True:
+            try:
+                gate_admin.set_policy(policy, authority, password=typed,
+                                      without_code=without_code)
+                QMessageBox.information(self, "Access gate", f"Policy set to '{policy}'.")
+            except gate_admin.NeedsAnswer as price:
+                if QMessageBox.warning(
+                        self, "Access gate", f"{price}\n\nGo on without a recovery code? "
+                        "To make one first, press Cancel and use the recovery code button.",
+                        QMessageBox.Yes | QMessageBox.Cancel,
+                        QMessageBox.Cancel) == QMessageBox.Yes:
+                    without_code = True
+                    continue
+            except (ValueError, gate_admin.Refused, gate_admin.Unfinished) as exc:
+                QMessageBox.warning(self, "Access gate", str(exc))
+            break
         self._refresh()
 
     def _apply_wipe(self) -> None:
@@ -261,9 +282,15 @@ class GateSetupDialog(QDialog):
                 "the file holds the key. Continue?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
+        # A vault that needs the password and the key together pairs the new key with the
+        # password, so it is asked here.
+        typed = (self._ask_password() if vault.JOINT in access_gate.gate_state()["vault_factors"]
+                 else None)
         try:
             kid = gate_admin.enroll_key(
-                drive, access_gate.open_vault_for_change(self._ask_password))
+                drive, access_gate.open_vault_for_change(
+                    (lambda: typed) if typed is not None else self._ask_password),
+                password=typed)
         except gate_admin.Refused as refused:
             QMessageBox.warning(self, "Access gate", f"Physical key NOT created. {refused}")
             return
@@ -320,7 +347,14 @@ class GateSetupDialog(QDialog):
                 "key then has no way back. Remove it?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
-        gate_admin.remove_recovery_code(access_gate.open_vault_for_change())
+        authority = access_gate.open_vault_for_change()
+        try:
+            gate_admin.remove_recovery_code(authority)
+        except gate_admin.NeedsAnswer as price:
+            if QMessageBox.warning(self, "Remove the recovery code", str(price),
+                                   QMessageBox.Yes | QMessageBox.Cancel,
+                                   QMessageBox.Cancel) == QMessageBox.Yes:
+                gate_admin.remove_recovery_code(authority, without_code=True)
         self._refresh()
 
     def _ask_password(self):

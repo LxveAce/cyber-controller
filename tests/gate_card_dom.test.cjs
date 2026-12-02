@@ -630,3 +630,63 @@ test('the page gives the card its place and no longer says the gate is set up el
   assert.match(script, /if \(!document\.getElementById\("view-settings"\)\) return;/);
   for (const name of ['gate-forms', 'gate-row', 'gate-code-text', 'gate-warning', 'gate-said']) assert.ok(css.includes('.' + name), name);
 });
+
+// -- the price of both ------------------------------------------------------------------------------
+
+const PRICE = 'With both the encrypted vault opens only with the admin password and the key together. ' +
+  'Make a recovery code first, or answer yes to go on without one. Nothing was changed.';
+const waitingBoth = withBoth({ vault_factors: ['key', 'password'], vault_both: 'waiting', both_needs_answer: true });
+const priced = { status: 409, body: { error: 'needs_answer', message: PRICE } };
+
+test('what both means is said under the policy', async () => {
+  const p = await page({ state: withBoth() });
+  assert.ok(p.texts().includes(gate.BOTH_MEANS));
+});
+
+test('both with no recovery code says the price first, and goes on only on yes', async () => {
+  const p = await page({ state: waitingBoth, answers: { '/api/gate/policy': sent =>
+    sent.without_code === 'yes' ? ok(withBoth({ vault_factors: ['both'], vault_both: 'done' })) : priced } });
+  p.type('gate-current', 'p0');
+  await p.press('Apply');
+  assert.deepEqual(p.posts()[0].body, { policy: 'both', current: 'p0' });
+  assert.ok(p.texts().includes(PRICE));
+  assert.equal(p.field('gate-current').value, '', 'what was typed is not kept for the answer');
+  assert.ok(p.shown('Make a recovery code first') && p.shown('Keep things as they are'));
+  p.type('gate-current', 'p0');
+  await p.press('Yes, go on without a recovery code');
+  assert.deepEqual(p.posts()[1].body, { policy: 'both', current: 'p0', without_code: 'yes' });
+  assert.ok(!p.shown('Yes, go on without a recovery code') && !p.texts().includes(PRICE));
+  assert.equal(p.said(), 'The policy is changed.');
+  assert.match(p.words(), /The password and the key together open the encrypted vault\./);
+});
+
+test('the price can be answered by making a recovery code first', async () => {
+  const p = await page({ state: waitingBoth, answers: { '/api/gate/policy': priced,
+    '/api/gate/recovery-code': { status: 200, body: { ok: true, code: CODE,
+      state: { ...waitingBoth, has_recovery: true, recovery_unconfirmed: true } } } } });
+  await p.press('Apply');
+  await p.press('Make a recovery code first');
+  assert.deepEqual(p.posts().map(call => call.url), ['/api/gate/policy', '/api/gate/recovery-code']);
+  assert.ok(p.texts().includes(CODE) && !p.texts().includes(PRICE));
+});
+
+test('the price can be backed out of, and nothing more is sent', async () => {
+  const p = await page({ state: waitingBoth, answers: { '/api/gate/policy': priced } });
+  await p.press('Apply');
+  await p.press('Keep things as they are');
+  assert.equal(p.posts().length, 1);
+  assert.ok(!p.texts().includes(PRICE) && !p.shown('Yes, go on without a recovery code'));
+});
+
+test('removing the code of a joint vault says the price first, and goes on only on yes', async () => {
+  const joint = withBoth({ vault_factors: ['both', 'recovery'], vault_both: 'done', has_recovery: true });
+  const p = await page({ state: joint, answers: { '/api/gate/recovery-code/remove': sent =>
+    sent.without_code === 'yes' ? ok({ ...joint, has_recovery: false, vault_factors: ['both'] }) :
+      { status: 409, body: { error: 'needs_answer', message: PRICE } } } });
+  await p.press('Remove the recovery code');
+  assert.ok(p.texts().includes(PRICE) && !p.shown('Make a recovery code first'));
+  await p.press('Yes, go on without a recovery code');
+  assert.deepEqual(p.posts().map(call => [call.url, call.body]), [
+    ['/api/gate/recovery-code/remove', {}], ['/api/gate/recovery-code/remove', { without_code: 'yes' }]]);
+  assert.equal(p.said(), 'The gate accepts no recovery code any more.');
+});

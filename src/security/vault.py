@@ -250,6 +250,13 @@ def header_state() -> str:
     return _read_hdr()[0]
 
 
+def generation() -> Optional[str]:
+    """What tells this vault from another one made in the same place: its check, which no
+    change of its slots alters. None when there is no header that can be read."""
+    hdr = _load_hdr()
+    return hdr["check"]["ct"] if hdr else None
+
+
 def _save_hdr(hdr: dict) -> None:
     p = _hdr_path()
     secure_dir(p.parent)

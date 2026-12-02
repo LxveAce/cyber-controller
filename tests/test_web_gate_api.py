@@ -515,3 +515,106 @@ def test_a_drive_that_is_not_listed_takes_no_key(home, rig):
     assert refused.status_code == 400 and refused.get_json()["error"] == "invalid"
     assert "drives that are listed now" in refused.get_json()["message"]
     assert list(elsewhere.iterdir()) == [] and not pk.is_configured()
+
+
+# -- the policy both: the price is told, and the answer is carried -----------------------------
+
+def a_waiting_vault(home):
+    """A password and a key under both, and a vault that still has a slot for each."""
+    opened = home.with_password("p0")
+    gate_admin.enroll_key(home.stick, opened, drives=home.drives)
+    access_gate.revoke_current_vault()
+    granted, opened = home.unlock("p0")
+    assert granted and vault_both_is("waiting")
+    unlocked(home, opened)
+    return opened
+
+
+def vault_both_is(said):
+    return access_gate.gate_state()["vault_both"] == said
+
+
+def test_both_without_a_code_is_answered_with_the_price_and_changes_nothing(home, rig):
+    a_waiting_vault(home)
+    before = home.everything()
+
+    asked = rig.post("/api/gate/policy", {"policy": "both", "current": "p0"})
+
+    assert asked.status_code == 409 and asked.get_json() == {
+        "error": "needs_answer", "message": gate_admin.BOTH_WITHOUT_CODE}
+    assert home.everything() == before
+
+
+def test_both_is_made_when_the_answer_is_yes(home, rig):
+    a_waiting_vault(home)
+
+    done = rig.post("/api/gate/policy", {"policy": "both", "current": "p0", "without_code": "yes"})
+
+    assert done.status_code == 200
+    state = done.get_json()["state"]
+    assert state["vault_both"] == "done" and state["both_needs_answer"] is False
+    assert vault.factors() == ["both"]
+    assert holds_the_note({"password": b"p0", "key": pk.present_key_secret(home.drives)})
+    assert not holds_the_note({"password": b"p0"})
+
+
+@pytest.mark.parametrize("answer", ["no", "YES", "", "true"])
+def test_only_the_word_yes_is_an_answer(home, rig, answer):
+    a_waiting_vault(home)
+
+    asked = rig.post("/api/gate/policy", {"policy": "both", "current": "p0",
+                                          "without_code": answer})
+
+    assert asked.status_code == 409 and asked.get_json()["error"] == "needs_answer"
+
+
+def test_the_state_the_card_reads_says_the_vault_waits(home, rig):
+    a_waiting_vault(home)
+
+    state = rig.state()
+
+    assert state["vault_both"] == "waiting" and state["both_needs_answer"] is True
+
+
+def test_a_new_key_for_a_joint_vault_is_paired_with_the_password_that_was_typed(home, rig):
+    a_waiting_vault(home)
+    rig.post("/api/gate/policy", {"policy": "both", "current": "p0", "without_code": "yes"})
+
+    made = rig.post("/api/gate/key", {"drive": "<the stick>", "current": "p0"})
+
+    assert made.status_code == 200
+    assert holds_the_note({"password": b"p0", "key": pk.present_key_secret(home.drives)})
+    assert vault.factors() == ["both"]
+
+
+def test_a_session_opened_by_the_code_sets_a_password_that_alone_opens_the_vault(home, rig):
+    opened = a_waiting_vault(home)
+    code = gate_admin.make_recovery_code(opened)
+    gate_admin.confirm_recovery_code(code, opened)
+    rig.post("/api/gate/policy", {"policy": "both", "current": "p0"})
+    assert sorted(vault.factors()) == ["both", "recovery"]
+    (home.stick / pk.KEY_FILENAME).unlink()
+    access_gate.revoke_current_vault()
+    unlocked(home, home.unlock(code)[1])
+
+    refused = rig.post("/api/gate/password", {"new": "p-new", "current": code})
+    assert refused.status_code == 409 and "key" in refused.get_json()["message"]
+    done = rig.post("/api/gate/password", {"new": "p-new", "current": code, "alone": "yes"})
+
+    assert done.status_code == 200 and pk.get_policy() == "password"
+    assert holds_the_note({"password": b"p-new"})
+
+
+def test_removing_the_code_of_a_joint_vault_is_answered_with_the_price_first(home, rig):
+    opened = a_waiting_vault(home)
+    code = gate_admin.make_recovery_code(opened)
+    gate_admin.confirm_recovery_code(code, opened)
+    rig.post("/api/gate/policy", {"policy": "both", "current": "p0"})
+
+    asked = rig.post("/api/gate/recovery-code/remove", {"current": "p0"})
+    assert asked.status_code == 409 and asked.get_json() == {
+        "error": "needs_answer", "message": gate_admin.LAST_WAY_OUT}
+    assert pk.has_recovery()
+    done = rig.post("/api/gate/recovery-code/remove", {"current": "p0", "without_code": "yes"})
+
+    assert done.status_code == 200 and not pk.has_recovery()

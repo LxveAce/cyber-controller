@@ -81,6 +81,25 @@ is appreciated.
   A wrong code is a failed unlock. A code with a typing slip, caught by its check characters, counts
   toward the lockout and not toward the duress wipe. A new code works beside the one before it until it
   is confirmed or used, and then the earlier one stops working.
+- **The policy `both` holds in the vault too.** With a password and a key under `both`, the vault
+  has one keyslot wrapped by the two together, and none for either alone: a copy of the vault's
+  files and the key file does not open without the password, and the password does not open it
+  without the key file. A recovery code, if one is set, is the one other way in. The price: with no
+  recovery code, losing either the password or the key loses everything in the vault for good, and
+  no reset or other factor gets it back. So the app says that before it makes a vault need both,
+  offers to make a recovery code first, and goes on only once a code is confirmed or the owner
+  answers yes; it asks the same before the code of such a vault is removed.
+  A vault made before this version has a keyslot for each factor. It is changed over at an unlock
+  with both factors once a confirmed recovery code opens it, or when the owner chooses `both` again
+  and answers. Until then it still opens with either factor alone, and the status says so. The new
+  header is written beside the old one, read back and opened before it replaces the old one in one
+  step, so a failure or an end at any point leaves a vault that opens. A copy of the vault's files
+  made before the change-over still opens with one factor, and nothing this app writes can make
+  that copy secret again. Whoever suspects such a copy was taken should treat the node keys and the
+  container key as known and replace them. A change of policy writes the new policy's keyslots
+  first, then the gate, then removes the old keyslots: an end in between can leave an extra keyslot,
+  which still opens a copy of the files, until the next unlock with both factors removes it. An
+  older version of the app does not know the joint keyslot and cannot open such a vault.
 - **Removing the gate keeps the vault.** `--clear-gate` takes the password, the key, the recovery code
   and the duress threshold away, and the app starts without asking. The vault is not deleted. It gets a
   keyslot whose secret is written into the gate's settings file, and the app opens it with that. From

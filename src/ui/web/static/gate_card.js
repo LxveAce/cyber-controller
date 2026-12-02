@@ -44,8 +44,12 @@
     "and is stored nowhere. Typed where the password is asked for, it opens the app in place of " +
     "the password and the key.";
   const POLICIES = [
-    ["both", "the password and the key"], ["either", "the password or the key"],
+    ["both", "the password and the key together"], ["either", "the password or the key"],
     ["password", "the password alone"], ["key", "the key alone"]];
+  const BOTH_MEANS = "With both, the admin password and the key together open the app and the encrypted " +
+    "vault. A recovery code, if one is set, is the one other way in.";
+  const COPY_NOTE = "A copy of its files made before then opens that way too, and nothing can make that " +
+    "copy secret again.";
   const WIPE_CAVEAT = "A wipe cannot be undone. With the keys gone nobody can read what they " +
     "protected, you included. Only a wrong password, a wrong recovery code or another gate's key " +
     "counts toward it. A stick that is not in does not. On a solid-state drive, laboratory tools " +
@@ -80,6 +84,32 @@
     if (state.has_password) have.push(password);
     if (state.has_key) have.push(key);
     return have.join(state.policy === "either" ? " or " : " and ");
+  }
+
+  /* Which factor alone still opens the vault: "the password alone or the key alone". */
+  function opensAlone(state) {
+    const factors = Array.isArray(state.vault_factors) ? state.vault_factors : [];
+    return ["password", "key"].filter(name => factors.includes(name)).map(name => "the " + name + " alone").join(" or ");
+  }
+
+  /* Whether the vault needs the password and the key together yet, for a gate that asks for both. */
+  function bothNotes(state) {
+    const factors = Array.isArray(state.vault_factors) ? state.vault_factors : [];
+    if (state.vault_both === "done") {
+      return ["The password and the key together open the encrypted vault." + (factors.includes("recovery") ?
+        " The recovery code is the one other way in." :
+        " There is no recovery code: if either one is lost, everything in the vault is lost for good.")];
+    }
+    if (state.vault_both === "failed") {
+      return ["The last change-over of the encrypted vault to need both did not finish. It still opens with " +
+        opensAlone(state) + ", and it is tried again at the next unlock with the password and the key.", COPY_NOTE];
+    }
+    if (state.vault_both !== "waiting") return [];
+    return ["The encrypted vault still opens with " + opensAlone(state) + ", until it is changed over to need both.",
+      COPY_NOTE, state.both_needs_answer === true ?
+        "Apply the password and the key together to change it over: after a recovery code is confirmed, or with " +
+          "your yes to going on without one." :
+        "It is changed over at the next unlock with the password and the key."];
   }
 
   function summary(state) {
@@ -117,6 +147,7 @@
           "A recovery code is set, and a new one waits to be confirmed. Both work until then." :
           "A recovery code was made and waits to be confirmed. It works already.");
     }
+    notes.push(...bothNotes(state));
     if (state.locked) {
       const seconds = Number.isInteger(state.remaining_secs) && state.remaining_secs > 0 ? state.remaining_secs : null;
       notes.push("Locked" + (seconds ? " for " + seconds + " more seconds" : "") + " after failed attempts.");
@@ -198,6 +229,7 @@
     let shownCode = null;       // a recovery code, from the answer that made it until its box is closed
     let duress = null;          // the wipe as the app describes it, or null when that could not be read
     let removing = false;       // the warning before the gate is removed is open
+    let asking = null;          // a change the app told the price of: {path, body, done, offerCode, message}
 
     const words = el("div", "kv gate-summary");
     words.setAttribute("role", "status");
@@ -246,6 +278,20 @@
     const applyPolicy = button("Apply");
     const policyBox = el("div", "gate-part");
     policyBox.appendChild(row(policyLabel, policy, applyPolicy));
+    policyBox.appendChild(el("div", "footnote", BOTH_MEANS));
+
+    // A change that would leave the vault with no way in but the password and the key together
+    // is told first, in the app's words, and goes on only on yes. What was typed is not kept for it.
+    const answerText = el("div", "kv");
+    const goOn = button("Yes, go on without a recovery code", "btn sm warn");
+    const codeFirst = button("Make a recovery code first", "btn sm acc");
+    const keepAsIs = button("Keep things as they are");
+    const answerBox = el("div", "gate-warning");
+    answerBox.setAttribute("role", "group");
+    answerBox.setAttribute("aria-label", "Before the change goes on");
+    answerBox.appendChild(answerText);
+    answerBox.appendChild(el("div", "footnote", "A password asked for above is typed again to go on."));
+    answerBox.appendChild(row(goOn, codeFirst, keepAsIs));
 
     const makeCode = button("Make a recovery code");
     const dropCode = button("Drop the code that waits");
@@ -320,7 +366,7 @@
     const said = el("div", "footnote gate-said");
     said.setAttribute("role", "status");
 
-    [currentBox, passwordBox, keyBox, policyBox, codeBox, shown, duressBox, removeBox].forEach(part => forms.appendChild(part));
+    [currentBox, passwordBox, keyBox, policyBox, answerBox, codeBox, shown, duressBox, removeBox].forEach(part => forms.appendChild(part));
     root.textContent = "";
     [words, elsewhereNote, forms, said].forEach(part => root.appendChild(part));
 
@@ -359,8 +405,11 @@
       }
       warning.hidden = !removing;
       removeGate.hidden = removing;
+      answerBox.hidden = asking === null;
+      answerText.textContent = asking ? asking.message : "";
+      codeFirst.hidden = !(asking && asking.offerCode);
       [setPassword, makeKey, lookAgain, applyPolicy, makeCode, dropCode, removeCode, confirmCode,
-        reallyRemove, removeGate, setDuress].forEach(control => { control.disabled = busy; });
+        reallyRemove, removeGate, setDuress, goOn, codeFirst].forEach(control => { control.disabled = busy; });
     }
 
     async function ask(path, body) {
@@ -434,6 +483,7 @@
     function change(path, body, done) {
       if (busy) return Promise.resolve();
       busy = true;
+      asking = null;
       say("");
       render();
       return ask(path, body).then(answer => {
@@ -445,6 +495,10 @@
         } else if (answer.status === 200 && !answer.data) {
           say("The change may have been made. The app's answer could not be read. Checking the access gate again.");
           return refresh();
+        } else if (answer.data && answer.data.error === "needs_answer" && typeof answer.data.message === "string") {
+          const kept = { ...body };
+          delete kept.current;
+          asking = { path, body: kept, done, offerCode: path === "/api/gate/policy", message: answer.data.message };
         } else say(refused(answer));
         render();
       });
@@ -468,14 +522,20 @@
     applyPolicy.addEventListener("click", () => {
       change("/api/gate/policy", { policy: policy.value, ...typedCurrent() }, () => "The policy is changed.");
     });
-    makeCode.addEventListener("click", () => {
-      change("/api/gate/recovery-code", typedCurrent(), data => {
+    function makeRecoveryCode() {
+      return change("/api/gate/recovery-code", typedCurrent(), data => {
         shownCode = typeof data.code === "string" ? data.code : null;
         ending.input.value = "";
         copyNote.textContent = "";
         return shownCode ? "" : "The app made a code and did not send it. Make another.";
       });
+    }
+    makeCode.addEventListener("click", makeRecoveryCode);
+    goOn.addEventListener("click", () => {
+      if (asking) change(asking.path, { ...asking.body, ...typedCurrent(), without_code: "yes" }, asking.done);
     });
+    codeFirst.addEventListener("click", () => { asking = null; makeRecoveryCode(); });
+    keepAsIs.addEventListener("click", () => { asking = null; render(); });
     copy.addEventListener("click", () => {
       Promise.resolve().then(() => deps.copy(shownCode)).then(
         () => { copyNote.textContent = "Copied. Clear the clipboard once it is written down."; },
@@ -537,6 +597,6 @@
     return { refresh };
   }
 
-  return { UNREADABLE, CORRUPT, ELSEWHERE, REMOVE_WARNING, CODE_ADVICE, WIPE_CAVEAT, summary, offers, endsAs,
+  return { UNREADABLE, CORRUPT, ELSEWHERE, REMOVE_WARNING, CODE_ADVICE, WIPE_CAVEAT, BOTH_MEANS, summary, offers, endsAs,
     readDuress, duressRefusal, mount };
 });

@@ -113,3 +113,37 @@ test('a state this page cannot read is said to be unreadable, never "no gate" an
     assert.equal(card.summary(bad), card.UNREADABLE, JSON.stringify(bad));
   }
 });
+
+test('a vault that needs both says what opens it, and what the code is', () => {
+  const joint = set({ has_key: true, key_id: 'CCK-1', vault_factors: ['both', 'recovery'], vault_both: 'done',
+    has_recovery: true, recovery_confirmed: true });
+  assert.match(card.summary(joint),
+    / The password and the key together open the encrypted vault\. The recovery code is the one other way in\./);
+  assert.match(card.summary({ ...joint, has_recovery: false, recovery_confirmed: false, vault_factors: ['both'] }),
+    / The password and the key together open the encrypted vault\. There is no recovery code: if either one is lost, everything in the vault is lost for good\./);
+});
+
+test('a vault that waits says that one factor still opens it, and a copy too', () => {
+  const waiting = set({ has_key: true, key_id: 'CCK-1', vault_factors: ['key', 'password'], vault_both: 'waiting' });
+  const said = card.summary({ ...waiting, both_needs_answer: true });
+  assert.match(said, / The encrypted vault still opens with the password alone or the key alone, until it is changed over to need both\. A copy of its files made before then opens that way too, and nothing can make that copy secret again\./);
+  assert.match(said, / Apply the password and the key together to change it over: after a recovery code is confirmed, or with your yes to going on without one\./);
+  assert.doesNotMatch(said, /together open/);
+  assert.match(card.summary({ ...waiting, both_needs_answer: false }),
+    / It is changed over at the next unlock with the password and the key\./);
+  assert.match(card.summary({ ...waiting, vault_factors: ['password'], both_needs_answer: true }),
+    / still opens with the password alone, until/);
+});
+
+test('a change-over that failed is never called done', () => {
+  const said = card.summary(set({ has_key: true, key_id: 'CCK-1', vault_factors: ['key', 'password'],
+    vault_both: 'failed', both_needs_answer: false }));
+  assert.match(said, / The last change-over of the encrypted vault to need both did not finish\. It still opens with the password alone or the key alone, and it is tried again at the next unlock with the password and the key\./);
+  assert.match(said, /nothing can make that copy secret again\./);
+  assert.doesNotMatch(said, /together open/);
+});
+
+test('what both means is said where the policy is chosen', () => {
+  assert.equal(card.BOTH_MEANS, 'With both, the admin password and the key together open the app and the ' +
+    'encrypted vault. A recovery code, if one is set, is the one other way in.');
+});

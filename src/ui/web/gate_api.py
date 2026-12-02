@@ -126,8 +126,16 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
     def change(make: Callable[[], Any]) -> Any:
         try:
             return make()
+        except gate_admin.NeedsAnswer as price:
+            raise _Refused(409, "needs_answer", str(price)) from None
         except gate_admin.Refused as refused:
             raise _Refused(409, "refused", str(refused)) from None
+        except gate_admin.Unfinished as unfinished:
+            raise _Refused(409, "unfinished", str(unfinished)) from None
+
+    def yes(data: dict, field: str) -> bool:
+        """The user's answer to a price the app told them. Only the word yes is one."""
+        return data.get(field) == "yes"
 
     @app.route("/api/gate/drives")
     @requires_auth
@@ -145,12 +153,13 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
     @refusals
     def gate_password():
         here()
-        data = sent("new", "current")
+        data = sent("new", "current", "alone")
         new = data.get("new")
         if not new:
             raise _Refused(400, "invalid", "Type the new admin password.")
         current = proved(data)
-        change(lambda: gate_admin.change_password(new, vault_for(current)))
+        change(lambda: gate_admin.change_password(new, vault_for(current),
+                                                  alone=yes(data, "alone")))
         access_gate.adopt_vault(new)
         return done()
 
@@ -166,7 +175,8 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
             raise _Refused(400, "invalid", "Pick one of the drives that are listed now.")
         current = proved(data)
         try:
-            key_id = change(lambda: gate_admin.enroll_key(drive, vault_for(current)))
+            key_id = change(lambda: gate_admin.enroll_key(drive, vault_for(current),
+                                                          password=current))
         except OSError as failed:
             raise _Refused(500, "not_written", f"The key could not be written to {drive} "
                            f"({failed}). Nothing was changed.") from None
@@ -179,10 +189,12 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
     @refusals
     def gate_policy():
         here()
-        data = sent("policy", "current")
-        proved(data)
+        data = sent("policy", "current", "without_code")
+        current = proved(data)
         try:
-            gate_admin.set_policy(data.get("policy"))
+            change(lambda: gate_admin.set_policy(
+                data.get("policy"), vault_for(current), password=current,
+                without_code=yes(data, "without_code")))
         except ValueError as unusable:
             raise _Refused(400, "invalid", str(unusable)) from None
         return done()
@@ -253,8 +265,10 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
     @refusals
     def gate_recovery_code_remove():
         here()
-        current = proved(sent("current"))
-        change(lambda: gate_admin.remove_recovery_code(vault_for(current)))
+        data = sent("current", "without_code")
+        current = proved(data)
+        change(lambda: gate_admin.remove_recovery_code(
+            vault_for(current), without_code=yes(data, "without_code")))
         return done()
 
     @app.route("/api/gate/remove", methods=["POST"])
