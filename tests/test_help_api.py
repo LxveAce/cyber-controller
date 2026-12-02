@@ -29,7 +29,7 @@ def _app_and_client(authenticated=True):
 
 
 @pytest.mark.parametrize("kind,source", [
-    ("guide", "USER_GUIDE.md"), ("howto", "HOWTO.md"), ("terms", None),
+    ("guide", "WORKSPACE_GUIDE.md"), ("howto", "HOWTO.md"), ("terms", None),
 ])
 def test_help_reads_the_canonical_text(kind, source):
     _, client = _app_and_client()
@@ -63,7 +63,7 @@ def test_terms_uses_the_live_canonical_function(monkeypatch):
 def test_bundled_markup_is_returned_as_text(tmp_path, monkeypatch):
     docs = tmp_path / "docs"
     docs.mkdir()
-    (docs / "USER_GUIDE.md").write_text("<script>alert(1)</script>", encoding="utf-8")
+    (docs / "WORKSPACE_GUIDE.md").write_text("<script>alert(1)</script>", encoding="utf-8")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
     _, client = _app_and_client()
@@ -75,7 +75,7 @@ def test_bundled_markup_is_returned_as_text(tmp_path, monkeypatch):
 def test_frozen_layout_reads_only_its_bundled_documents(tmp_path, monkeypatch):
     docs = tmp_path / "docs"
     docs.mkdir()
-    (docs / "USER_GUIDE.md").write_text("frozen guide", encoding="utf-8")
+    (docs / "WORKSPACE_GUIDE.md").write_text("frozen guide", encoding="utf-8")
     (docs / "HOWTO.md").write_text("frozen how-to", encoding="utf-8")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
@@ -86,12 +86,17 @@ def test_frozen_layout_reads_only_its_bundled_documents(tmp_path, monkeypatch):
     answer = client.get("/api/help/howto")
     assert answer.status_code == 503
     assert "unavailable" in answer.get_data(as_text=True).lower()
+    (docs / "WORKSPACE_GUIDE.md").unlink()
+    missing = client.get("/api/help/guide")
+    assert missing.status_code == 503
+    assert "unavailable" in missing.get_data(as_text=True).lower()
 
 
 def test_help_read_changes_no_document_or_local_files(tmp_path, monkeypatch):
     monkeypatch.setenv("CC_DATA_DIR", str(tmp_path))
     before = {path: path.read_bytes() for path in
-              (ROOT / "docs/HOWTO.md", ROOT / "docs/USER_GUIDE.md")}
+              (ROOT / "docs/HOWTO.md", ROOT / "docs/USER_GUIDE.md",
+               ROOT / "docs/WORKSPACE_GUIDE.md")}
     _, client = _app_and_client()
     local_before = set(tmp_path.rglob("*"))
     for kind in ("guide", "howto", "terms"):
