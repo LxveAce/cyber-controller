@@ -43,18 +43,19 @@ def test_run_stream_uses_the_owned_runner(monkeypatch):
     monkeypatch.setattr(rtl.tool_process, "run", run)
     log = []
     argv = [sys.executable, "-c", "pass"]
-    assert rtl._run_stream(argv, log.append, timeout=7) == 0
+    assert rtl._run_stream(argv, log.append, timeout=7).code == 0
     assert seen[0][0] == argv and seen[0][1]["whole"] == 7
     assert "progress" in log
 
 
 @pytest.mark.parametrize("answer, expected", [
     (7, 7), (rtl.tool_process.NOT_STARTED, 127),
-    (rtl.tool_process.CANCELLED, -2), (rtl.tool_process.TIMED_OUT, -1),
+    (rtl.tool_process.CANCELLED, rtl.tool_process.CANCELLED),
+    (rtl.tool_process.TIMED_OUT, rtl.tool_process.TIMED_OUT),
 ])
 def test_run_stream_keeps_failure_outcomes(monkeypatch, answer, expected):
     monkeypatch.setattr(rtl.tool_process, "run", lambda *args, **kwargs: answer)
-    assert rtl._run_stream([sys.executable, "-c", "pass"], lambda _line: None, 7) == expected
+    assert rtl._run_stream([sys.executable, "-c", "pass"], lambda _line: None, 7).code == expected
 
 
 def test_run_stream_does_not_accept_a_tree_not_seen_gone(monkeypatch):
@@ -64,7 +65,8 @@ def test_run_stream_does_not_accept_a_tree_not_seen_gone(monkeypatch):
 
     monkeypatch.setattr(rtl.tool_process, "run", run)
     log = _Collector()
-    assert rtl._run_stream([sys.executable, "-c", "pass"], log, 7) == -1
+    result = rtl._run_stream([sys.executable, "-c", "pass"], log, 7)
+    assert result.code == 0 and not result.seen_gone
     assert rtl.tool_process.NOT_SEEN_GONE in log.text
 
 
@@ -266,7 +268,8 @@ def test_run_stream_timeout_kills_stalled_child(monkeypatch):
         return rtl.tool_process.TIMED_OUT
 
     monkeypatch.setattr(rtl.tool_process, "run", run)
-    assert rtl._run_stream(["python", "rtltool.py", "rf"], _Collector(), timeout=1) == -1
+    assert rtl._run_stream(["python", "rtltool.py", "rf"], _Collector(),
+                           timeout=1).code is rtl.tool_process.TIMED_OUT
     assert seen[0]["whole"] == 1
 
 
@@ -279,7 +282,8 @@ def test_run_stream_timeout_message_and_no_port_leak(monkeypatch):
     monkeypatch.setattr(rtl.tool_process, "run", run)
 
     log = _Collector()
-    assert rtl._run_stream(["python", "rtltool.py", "wf"], log, timeout=1) == -1
+    assert rtl._run_stream(["python", "rtltool.py", "wf"], log,
+                           timeout=1).code is rtl.tool_process.TIMED_OUT
     assert "timed out" in log.text.lower()
 
 
@@ -657,7 +661,7 @@ def test_flash_ambd_success_argv_and_detection(tmp_path, monkeypatch):
     bundle = _make_bundle(tmp_path)
     out = _Collector()
     rc = rtl.flash_ambd("COM8", bundle, on_line=out)
-    assert rc == 0
+    assert rc.code == 0
     argv = fp.last_argv
     assert argv[0] == tool and argv[1] == bundle and argv[2] == "COM8"
     assert "--auto=1" in argv
@@ -676,7 +680,7 @@ def test_flash_ambd_does_not_verify_a_tree_not_seen_gone(tmp_path, monkeypatch):
     monkeypatch.setattr(rtl.tool_process, "run", run)
     log = _Collector()
     rc = rtl.flash_ambd("PORT-OF-A-TEST", _make_bundle(tmp_path), on_line=log)
-    assert rc == -1
+    assert rc.code == 0 and not rc.seen_gone
     assert "flash complete" not in log.text.lower()
 
 
@@ -688,7 +692,7 @@ def test_flash_ambd_failure_detected_from_output(tmp_path, monkeypatch):
                         out_lines=["enter download flash mode.", "** sync timeout.", "failed."],
                         returncode=0)
     rc = rtl.flash_ambd("COM8", _make_bundle(tmp_path), on_line=_Collector())
-    assert rc != 0
+    assert rc.code != 0
 
 
 def test_flash_ambd_auto_false_argv(tmp_path, monkeypatch):
@@ -710,7 +714,7 @@ def test_flash_ambd_success_with_sync_chatter_is_not_a_failure(tmp_path, monkeyp
     ], returncode=0)
     out = _Collector()
     rc = rtl.flash_ambd("COM8", _make_bundle(tmp_path), on_line=out)
-    assert rc == 0
+    assert rc.code == 0
     assert not any("no ROM-loader sync" in l for l in out.lines)  # not annotated as a no-sync failure
 
 
@@ -737,7 +741,7 @@ def test_flash_ambd_done_plus_real_failure_is_still_failure(tmp_path, monkeypatc
                         lambda explicit=None: "/fake/upload_image_tool_linux")
     _install_fake_popen(monkeypatch, out_lines=["km0 done.", "sync timed out"], returncode=0)
     rc = rtl.flash_ambd("COM8", _make_bundle(tmp_path), on_line=_Collector())
-    assert rc != 0
+    assert rc.code != 0
 
 
 def test_a_bundle_name_cannot_stand_in_for_imagetools_completion(monkeypatch):
@@ -746,10 +750,11 @@ def test_a_bundle_name_cannot_stand_in_for_imagetools_completion(monkeypatch):
 
     def tool(argv, on_line, _timeout):
         on_line("$ " + " ".join(argv))
-        return 0
+        return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle-done.", on_line=lambda _line: None) != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle-done.",
+                          on_line=lambda _line: None).code != 0
 
 
 def test_a_partial_imagetool_step_is_not_bundle_completion(monkeypatch):
@@ -758,10 +763,10 @@ def test_a_partial_imagetool_step_is_not_bundle_completion(monkeypatch):
 
     def tool(_argv, on_line, _timeout):
         on_line("km0 done.")
-        return 0
+        return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None) != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
 
 
 def test_imagetool_done_without_bundle_checksum_does_not_complete(monkeypatch):
@@ -770,10 +775,10 @@ def test_imagetool_done_without_bundle_checksum_does_not_complete(monkeypatch):
 
     def tool(_argv, on_line, _timeout):
         on_line("done.")
-        return 0
+        return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None) != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
 
 
 def test_imagetool_echo_cannot_supply_the_bundle_checksum(monkeypatch):
@@ -783,10 +788,10 @@ def test_imagetool_echo_cannot_supply_the_bundle_checksum(monkeypatch):
     def tool(_argv, on_line, _timeout):
         on_line(rtl.CommandEcho("verifying km0 km4 and app blocks....ok."))
         on_line(rtl.CommandEcho("done."))
-        return 0
+        return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None) != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
 
 
 def test_imagetool_checksum_with_only_a_partial_done_does_not_complete(monkeypatch):
@@ -796,10 +801,10 @@ def test_imagetool_checksum_with_only_a_partial_done_does_not_complete(monkeypat
     def tool(_argv, on_line, _timeout):
         on_line("verifying km0 km4 and app blocks....ok.")
         on_line("km0 done.")
-        return 0
+        return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None) != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
 
 
 def test_flash_ambd_bad_explicit_tool_path_is_precise_not_generic(tmp_path):
