@@ -910,14 +910,12 @@ def test_a_partition_listed_before_the_app_is_held_against_the_end_of_the_app_as
     assert isinstance(firmware_file.app_place(listed), firmware_file.NoPlace)
 
 
-def test_only_a_partition_that_begins_in_the_last_sector_of_the_app_is_cut_into_by_its_end():
-    """One that begins deeper in the app's partition is a table that overlaps, which ESP-IDF's
-    tool does not make, and which this answer does not say anything of."""
+def test_a_partition_wholly_inside_the_app_erase_interval_gives_no_place():
     listed = table(VectorPartition("factory", 0, 0, 0x10000, 0x10800),
                    VectorPartition("storage", 1, 0x81, 0x1F000, 0x1000))
 
-    assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.AppPlace(
-        "factory", 0x10000, 0x10800, None)
+    assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.NoPlace(
+        "the partition storage of its table overlaps the erase of the partition factory")
 
 
 def cut_into(name: str, begins: int) -> firmware_file.NoPlace:
