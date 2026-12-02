@@ -108,6 +108,23 @@ test("the theme loads, saves, and returns on reset", async () => {
   assert.equal(f.el("set-theme").value, "dark");
 });
 
+test("the theme control locks with the rest of the form", async () => {
+  const f = setup(block);
+  assert.equal(f.el("set-theme").disabled, true);
+  f.calls[0].res(VALID); await flush();
+  assert.equal(f.el("set-theme").disabled, false);
+  f.el("set-save").fire("click"); await flush();
+  assert.equal(f.el("set-theme").disabled, true);
+  f.post().res(VALID); await flush();
+  assert.equal(f.el("set-theme").disabled, false);
+});
+
+test("editing Theme clears the saved confirmation", async () => {
+  const f = await savedOk(block);
+  f.el("set-theme").fire("change");
+  assert.equal(f.status(), "");
+});
+
 test("a held save says it only lasts for this run", async () => {
   const f = await loaded(block);
   f.el("set-save").fire("click"); await flush();
