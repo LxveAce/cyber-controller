@@ -209,6 +209,7 @@ class GateWatch:
         self._air = air
         self.relay = relay
         self._line_relay = relay
+        self._record_node = relay
         self._relay_now = relay_now
         self._air_failed = False
         self._changed = threading.Condition()
@@ -250,21 +251,23 @@ class GateWatch:
         elif _NODE_FRAME.match(line) is not None:
             with self._changed:
                 self._line_relay = self.relay = True
-        if self.relay:
+        rx_frame = _NODE_RX_FRAME.match(line) is not None
+        if self.relay or rx_frame:
             from src.protocols.lxvenode import LxveNodeProtocol
             records = LxveNodeProtocol().frames(line, payloads=True)
         else:
             records = [line]
-        rx_frame = self.relay and _NODE_RX_FRAME.match(line) is not None
         for record in records:
             if rx_frame:
-                if (self._rx_tail and gate_line(record) is None
-                        and not _GATE_OWN.match(record)):
-                    record = self._rx_tail + record
+                part = record
+                if (self._rx_tail and gate_line(part) is None
+                        and not _GATE_OWN.match(part)
+                        and gate_line(self._rx_tail + part) is not None):
+                    record = self._rx_tail + part
                 self._rx_tail = ""
-                if (not record.endswith(("\r", "\n")) and len(record) <= 256
+                if (not part.endswith(("\r", "\n")) and len(part) <= 256
                         and gate_line(record) is None):
-                    self._rx_tail = record
+                    self._rx_tail = part
             kind = gate_line(record)
             shuts = kind in _GATE_SPEAKS
             # Asked before the watch's lock is taken: what the air rule holds now, never a wait.
@@ -361,11 +364,18 @@ class GateWatch:
     def use_record(self, node: bool | None) -> None:
         """A named firmware decides the port rule. With no name, a line may have named a node."""
         with self._changed:
+            self._record_node = node is True
             if node is not None:
                 self._line_relay = node
                 if not node:
                     self._rx_tail = ""
             self.relay = self._line_relay
+
+    def clear_gate(self) -> None:
+        """A person's Disconnect clears the guard even if another owner keeps the link open."""
+        with self._changed:
+            self._lift("", untyped=False)
+            self._changed.notify_all()
 
     def remember_relay_gate(self) -> RelayGateMemory | None:
         with self._changed:
@@ -427,7 +437,8 @@ class GateWatch:
                 if self.erase_asked:
                     raise EraseAsked
                 self._answer, self._echo, self._unlock_sent = None, _Echo(password), True
-                line = f"unlock {password}" if self.relay else unlock_line(password, self._said)
+                line = (f"unlock {password}" if self._record_node
+                        else unlock_line(password, self._said))
             sent = False
             try:
                 send(line)

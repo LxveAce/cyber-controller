@@ -270,5 +270,20 @@ test('a node answer followed by an erase question warns that the password could 
 
   assert.match(p.element('gate-status').textContent, /password could erase/);
   assert.match(p.element('gate-status').textContent, /board itself/);
+  assert.match(p.element('gate-status').textContent, /same port/);
+  assert.match(p.element('gate-status').textContent, /restart/);
   assert.equal(p.element('gate-entry').hidden, true);
+});
+
+test('a node uncertain answer limits the returned guard to this app and port', async () => {
+  const gate = { ...waiting, relay: true, why: 'The port printed a gate line.' };
+  const p = page({ gates: [gate], unlock: [{ ok: true, status: 200,
+    data: { status: 'not-sure', unlocked: false, gate } }] });
+  await p.context.refreshSafetyState();
+
+  p.submit('hunter2');
+  await settle();
+
+  assert.match(p.element('gate-status').textContent, /same port/);
+  assert.match(p.element('gate-status').textContent, /restart/);
 });

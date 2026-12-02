@@ -38,6 +38,10 @@ def printed(port, *lines):
     assert port.wait_read_out(), "the reader did not finish the printed lines"
 
 
+def rx(text, seq=1):
+    return f"LXNODE/1 rx seq={seq} src=target payload={text.encode().hex()}"
+
+
 def name_writes(port, line, place):
     rows = ["  user='alice' pass='hunter2'\n", "  user='bob' pass='hunter2'\n"]
     rows.insert(("first", "middle", "last").index(place),
@@ -340,6 +344,19 @@ def test_a_new_connection_has_a_new_guard(monkeypatch, relay):
     assert dm.gate("COM9") is None
 
 
+def test_the_persons_disconnect_clears_a_guard_with_another_owner(relay):
+    port, dm, _hub, _bus, _pool = relay
+    dm.open_connection("COM9", owner="wardrive_multi")
+    dm.open_connection("COM9", owner="web")
+    printed(port, PROMPT)
+    assert dm.gate("COM9") is not None
+
+    dm.close_connection("COM9", owner="web", clear_gate=True)
+    dm.open_connection("COM9", owner="web")
+
+    assert dm.gate("COM9") is None
+
+
 @pytest.mark.parametrize("forged", [PROMPT, "suicide-gate: wrong. attempts left: 1"])
 def test_a_printed_line_cannot_end_a_node_erase_question(relay, forged):
     port, dm, _hub, _bus, _pool = relay
@@ -369,6 +386,62 @@ def test_an_rx_prompt_before_the_port_is_named_a_node_raises_a_guard(monkeypatch
     finally:
         dm.close_connection("COM9")
         hub.close()
+
+
+def test_an_rx_prompt_raises_a_guard_even_when_record_names_marauder(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9", firmware="marauder"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, rx(PROMPT))
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is False
+        printed(port, "ordinary output")
+        assert dm.gate("COM9") is None
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_known_limit_a_person_naming_a_node_marauder_allows_a_forged_lift(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, "LXNODE/1 node role=base fw=0.1.0", rx(PROMPT))
+        assert dm.gate("COM9") is not None
+        dm.set_firmware("COM9", "marauder", forced=True)
+        printed(port, "BOOTGATE: unlocked")
+        assert dm.gate("COM9") is None
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_known_limit_identify_naming_a_node_marauder_allows_a_forged_lift(monkeypatch):
+    class NearNode(Recorder):
+        def answer(self, payload):
+            if payload.strip() == b"help":
+                self.print("LXNODE/1 txack seq=1 state=delivered\n"
+                           "ESP32 Marauder v1.4.0\nscanall\nsniffpmkid\n")
+
+    port = NearNode()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, "LXNODE/1 node role=base fw=0.1.0")
+        dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+        assert dm.get_device("COM9").firmware == "marauder"
+        printed(port, rx(PROMPT))
+        assert dm.gate("COM9") is not None
+        printed(port, "BOOTGATE: unlocked")
+        assert dm.gate("COM9") is None
+    finally:
+        dm.close_connection("COM9")
 
 
 def test_a_node_frame_latches_the_guard_before_identify(monkeypatch):
@@ -440,6 +513,23 @@ def test_a_node_unlock_always_uses_the_unlock_word(relay, forged):
         ("write", b"unlock sm_hunter2\n")]
 
 
+def test_an_unnamed_plain_alias_keeps_its_bare_unlock_after_a_node_looking_line(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, "BOOTGATE: enter password", "LXNODE/1 node x",
+                "LXNODE/1 link tier=lora")
+        assert dm.gate("COM9") is not None
+        dm.add_device(Device(port="COM9"))
+        dm.unlock_gate("COM9", "sm_hunter2", timeout=0.1, settle=0.0)
+        assert port.written() == b"sm_hunter2\n"
+    finally:
+        dm.close_connection("COM9")
+
+
 def test_a_long_attempt_count_does_not_hide_the_next_rx_part(relay):
     port, dm, _hub, _bus, _pool = relay
     payload = ("suicide-gate: wrong. attempts left: " + "9" * 5000 + "\n"
@@ -458,6 +548,20 @@ def test_a_prompt_split_across_two_rx_frames_raises_a_guard(relay):
             "ter 'unlock <password>' to continue".encode().hex())
 
     assert dm.gate("COM9") is not None
+
+
+def test_a_split_prompt_after_an_ordinary_rx_part_still_raises_a_guard(relay):
+    port, dm, _hub, _bus, _pool = relay
+    printed(port, rx("ordinary line"), rx("suicide-g", 2),
+            rx("ate: enter 'unlock <password>'", 3))
+    assert dm.gate("COM9") is not None
+
+
+def test_known_limit_an_unrelated_rx_part_between_prompt_parts_hides_it(relay):
+    port, dm, _hub, _bus, _pool = relay
+    printed(port, rx("suicide-g"), rx("unrelated output", 2),
+            rx("ate: enter 'unlock <password>'", 3))
+    assert dm.gate("COM9") is None
 
 
 def test_an_unfinished_rx_part_cannot_hide_the_next_prompt(relay):
@@ -503,6 +607,47 @@ def test_a_node_guard_and_erase_question_return_with_the_same_board(monkeypatch)
     finally:
         dm.close_connection("COM9")
         hub.close()
+
+
+def test_known_limit_guard_memory_does_not_follow_a_node_to_another_port_name(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9", firmware="lxvenode", serial_number="SN1"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, PROMPT)
+        assert dm.gate("COM9") is not None
+        dm.remove_device("COM9", gone=True)
+
+        replacement = Recorder()
+        monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
+        dm.add_device(Device(port="COM7", firmware="lxvenode", serial_number="SN1"))
+        dm.open_connection("COM7")
+        assert dm.gate("COM7") is None
+    finally:
+        dm.close_connection("COM7")
+
+
+def test_known_limit_guard_memory_does_not_survive_an_app_restart(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9", firmware="lxvenode", serial_number="SN1"))
+    dm.open_connection("COM9")
+    printed(port, PROMPT)
+    assert dm.gate("COM9") is not None
+    dm.shutdown()
+
+    replacement = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
+    restarted = DeviceManager(identify_on_connect=lambda: False)
+    try:
+        restarted.add_device(Device(port="COM9", firmware="lxvenode", serial_number="SN1"))
+        restarted.open_connection("COM9")
+        assert restarted.gate("COM9") is None
+    finally:
+        restarted.shutdown()
 
 
 @pytest.mark.parametrize("firmware, relay, held", [
@@ -674,6 +819,19 @@ def test_node_unlock_words_name_the_old_gate_limit(page):
 
     assert "older gate" in why
     assert "unlock it at the board" in why
+
+
+def test_node_guard_words_limit_memory_to_this_app_run_and_port(page):
+    port, dm, hub, client = page
+    printed(port, PROMPT)
+
+    why = client.get("/api/safety-state").get_json()["gates"][0]["why"]
+    stop = hub.broadcast.plan(BroadcastVerb.STOP_ALL).skipped[0][2]
+    for words in (why, stop):
+        assert "same port" in words
+        assert "app runs" in words
+        assert "restart" in words
+    assert dm.gate("COM9") is not None
 
 
 def test_broadcast_says_a_node_port_printed_a_gate_line(page):
