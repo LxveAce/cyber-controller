@@ -553,6 +553,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - If the first reader of a board line cannot mask it, that line is withheld from the terminal, other readers and events. The log says a line was withheld without showing any of it, and the gate stays closed until the link changes.
 - A diagnostics report keeps masking private-key data after an END found in device text, even after many unrelated lines. Short data tails are hidden too; a short benign word in the same log dress can also be hidden.
 - Decoded Meshtastic debug text uses passwords retained for its live connection before it reaches `mesh.log`. If that view fails or the connection changed, the text is withheld and a fixed log notice says so.
+- A report also hides private-key data on lines with other words after an END, and follows a second key printed in another log style.
+- A report says how many lines it withheld as possible private-key data in your description and in the selected log. A forged key name can still cause ordinary lines to be hidden there.
+- If a board line cannot be masked, the terminal says that one line from the port was withheld. It shows none of the line or the failure.
+- When a line cannot be read safely, command and unlock refusals say the gate is uncertain. After a link change, an unlock waits for a new prompt on that link.
 
 ## [2.0.1] — 2026-09-04
 
