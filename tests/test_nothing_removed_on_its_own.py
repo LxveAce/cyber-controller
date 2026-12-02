@@ -551,6 +551,13 @@ REMOVALS = {
         "_atomic_write": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
                                  "A file of the vault, a whole new copy moved over it. Its temp "
                                  "file goes when the write failed."),
+        "_drop_candidate": Removal(NEVER_FINISHED, {"unlink": 1},
+                                   "A header for the joint slot written beside the vault's "
+                                   "header and never put in its place, left by a change-over "
+                                   "that failed or ended. The header in use is not touched."),
+        "_replace_header": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+                                   "The vault's header, a whole new copy written beside it, read "
+                                   "back and opened, moved over it."),
     },
     "src/security/web_auth.py": {
         "_write_record": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
