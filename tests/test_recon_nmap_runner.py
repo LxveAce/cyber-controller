@@ -151,6 +151,7 @@ def test_missing_xml_and_success_is_failed(tmp_path):
 
 @pytest.mark.parametrize("source", ["configured", "path", "programfiles"])
 def test_find_nmap_checks_version_once(tmp_path, monkeypatch, source):
+    from src.core import tool_process
     from src.core.recon import nmap_runner
 
     executable = tmp_path / "Nmap" / "nmap.exe"
@@ -160,9 +161,10 @@ def test_find_nmap_checks_version_once(tmp_path, monkeypatch, source):
 
     def fake_version(argv, **kwargs):
         calls.append((argv, kwargs))
-        return SimpleNamespace(returncode=0, stdout="Nmap version 7.95 ( https://nmap.org )\n")
+        return SimpleNamespace(code=0, stdout="Nmap version 7.95 ( https://nmap.org )\n",
+                               stderr="", seen_gone=True)
 
-    monkeypatch.setattr(nmap_runner.subprocess, "run", fake_version)
+    monkeypatch.setattr(tool_process, "capture", fake_version)
     result = nmap_runner.find_nmap(
         str(executable) if source == "configured" else None,
         which=lambda name: str(executable) if source == "path" else None,
@@ -170,11 +172,12 @@ def test_find_nmap_checks_version_once(tmp_path, monkeypatch, source):
     )
     assert result == nmap_runner.NmapInfo(str(executable), "7.95")
     assert len(calls) == 1 and calls[0][0] == [str(executable), "--version"]
-    assert 0 < calls[0][1]["timeout"] <= 5
+    assert calls[0][1]["whole"] == 3
 
 
 @pytest.mark.parametrize("failure", ["missing", "timeout", "bad-output"])
 def test_find_nmap_unavailable_returns_none(tmp_path, monkeypatch, failure):
+    from src.core import tool_process
     from src.core.recon import nmap_runner
 
     executable = tmp_path / "nmap.exe"
@@ -185,10 +188,26 @@ def test_find_nmap_unavailable_returns_none(tmp_path, monkeypatch, failure):
         if failure == "missing":
             pytest.fail("A missing binary must not be executed")
         if failure == "timeout":
-            raise subprocess.TimeoutExpired("fake", 2)
-        return SimpleNamespace(returncode=0, stdout="unrelated program")
+            return SimpleNamespace(code=tool_process.TIMED_OUT, stdout="",
+                                   stderr="", seen_gone=True)
+        return SimpleNamespace(code=0, stdout="unrelated program", stderr="", seen_gone=True)
 
-    monkeypatch.setattr(nmap_runner.subprocess, "run", fake_version)
+    monkeypatch.setattr(tool_process, "capture", fake_version)
+    assert nmap_runner.find_nmap(str(executable), which=lambda name: None, environ={}) is None
+
+
+@pytest.mark.parametrize("code,gone", [(0, False), (1, True), (-5, True)])
+def test_find_nmap_refuses_unfinished_tree_even_with_version(tmp_path, monkeypatch, code, gone):
+    from src.core import tool_process
+    from src.core.recon import nmap_runner
+
+    executable = tmp_path / "nmap.exe"
+    executable.touch()
+    monkeypatch.setattr(
+        tool_process, "capture",
+        lambda *args, **kwargs: SimpleNamespace(
+            code=code, stdout="Nmap version 7.95\n", stderr="", seen_gone=gone),
+    )
     assert nmap_runner.find_nmap(str(executable), which=lambda name: None, environ={}) is None
 
 
