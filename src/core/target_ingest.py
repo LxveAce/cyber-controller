@@ -655,7 +655,8 @@ class TargetIngestor:
                     return None
                 mac = f"idx:{port}:{idx}"
             t = Target(
-                mac=mac, target_type=TargetType.AP, ssid=str(d.get("ssid", "")),
+                mac=mac, target_type=TargetType.AP,
+                ssid="" if d.get("name_incomplete") else str(d.get("ssid", "")),
                 rssi=int(d.get("rssi", 0) or 0), channel=int(d.get("channel", 0) or 0),
                 # Missing encryption data must stay unknown across all firmware spellings.
                 encryption=str(d.get("encryption") or d.get("enc") or d.get("auth") or ""),
@@ -666,6 +667,8 @@ class TargetIngestor:
                 # parser supplies none.
                 t.extra["index"] = idx
                 t.extra.update((fact, d[fact]) for fact in ROW_FACTS if fact in d)
+            if d.get("name_incomplete"):
+                t.extra["name_incomplete"] = True
             if et == "rogue_ap":
                 t.extra["rogue"] = True  # HaleHound Guardian flagged this as a rogue/evil-twin
             return t
