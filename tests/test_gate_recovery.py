@@ -20,6 +20,7 @@ from tests.support.gate_home import (
     NOTE,
     Died,
     GateHome,
+    assert_secret_absent,
     dies_at_write,
     holds_the_note,
     opens_the_vault,
@@ -73,7 +74,8 @@ def test_a_code_is_made_for_a_gate_works_at_once_and_is_kept_nowhere(home):
 
     assert CODE.fullmatch(code) and works(code)
     stored = b"".join(home.everything().values())
-    assert code.encode() not in stored and code.replace("-", "").encode() not in stored
+    assert_secret_absent(code.encode(), stored, "gate and vault files")
+    assert_secret_absent(code.replace("-", "").encode(), stored, "gate and vault files")
     state = access_gate.gate_state()
     assert state["has_recovery"] and state["recovery_unconfirmed"]
     assert state["change_pending"] is False, "a code that waits is not a change cut short"
@@ -722,7 +724,8 @@ def test_the_state_says_whether_there_is_a_code_and_never_the_code(home):
     assert state["has_recovery"] is True and state["recovery_unconfirmed"] is False
     assert "recovery" in state["vault_factors"]
     told = json.dumps(state) + access_gate.state_line()
-    assert code not in told and code.replace("-", "") not in told
+    assert_secret_absent(code, told, "gate status")
+    assert_secret_absent(code.replace("-", ""), told, "gate status")
     assert "recovery code: set" in access_gate.state_line()
 
 

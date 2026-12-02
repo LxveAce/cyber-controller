@@ -18,7 +18,7 @@ import pytest
 
 from src.security import access_gate, gate_admin, recovery_code, vault
 from src.security import physical_key as pk
-from tests.support.gate_home import Died, GateHome
+from tests.support.gate_home import Died, GateHome, assert_secret_absent, assert_vault_proof_hides
 
 P = b"the password"
 K = bytes(range(32))
@@ -1145,9 +1145,9 @@ def test_the_state_says_whether_the_vault_needs_both_and_holds_no_secret(home, r
     said = json.dumps(state)
     assert "p0" not in said
     if home.key() is not None:
-        assert home.key().hex() not in said
+        assert_secret_absent(home.key().hex(), said, "gate state")
     if isinstance(made, tuple) and isinstance(made[0], str):
-        assert made[0] not in said
+        assert_secret_absent(made[0], said, "gate state")
 
 
 def test_the_state_says_when_the_last_change_over_failed(home, monkeypatch):
@@ -1437,7 +1437,7 @@ def test_the_proof_holds_nothing_of_the_code(home):
     said = home.header.read_text("utf-8")
 
     secret = recovery_code.secret(code)
-    assert code not in said and code.replace("-", "") not in said and secret.hex() not in said
+    assert_vault_proof_hides(code, secret, said)
     assert set(json.loads(said)) == {"version", "salt", "slots", "check", "recovery_proof"}
 
 

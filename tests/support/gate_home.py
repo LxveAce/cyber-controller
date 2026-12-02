@@ -55,12 +55,15 @@ def dies_at_write(number: int, monkeypatch):
         yield made
 
 
-@dataclass
+@dataclass(repr=False)
 class GateHome:
     root: Path
     state: Path
     stick: Path
     logged_at_setup: int = 0
+
+    def __repr__(self) -> str:
+        return "GateHome(<isolated>)"
 
     @classmethod
     def make(cls, tmp_path: Path, monkeypatch) -> "GateHome":
@@ -136,6 +139,18 @@ class GateHome:
         files = [*self.state.iterdir(), *self.stick.iterdir()]
         return {path.name: path.read_bytes() for path in files
                 if path.is_file() and path.suffix != ".lock"}
+
+
+def assert_secret_absent(secret: str | bytes, text: str | bytes, where: str) -> None:
+    position = text.find(secret)
+    absent = position < 0
+    assert absent, f"{where} contains a secret of length {len(secret)} at position {position}"
+
+
+def assert_vault_proof_hides(code: str, secret: bytes, header: str) -> None:
+    assert_secret_absent(code, header, "vault header")
+    assert_secret_absent(code.replace("-", ""), header, "vault header")
+    assert_secret_absent(secret.hex(), header, "vault header")
 
 
 def holds_the_note(secrets: dict) -> bool:

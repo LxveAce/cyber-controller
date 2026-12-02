@@ -11,7 +11,7 @@ import pytest
 
 from src.security import access_gate, audit_trail, gate_admin, vault
 from src.security import physical_key as pk
-from tests.support.gate_home import Died, GateHome, dies_at_write
+from tests.support.gate_home import Died, GateHome, assert_secret_absent, dies_at_write
 
 WRONG = "not the password"
 
@@ -455,7 +455,8 @@ def test_the_log_holds_no_password_no_code_no_key_and_nothing_the_gate_file_hold
 
     written = (home.root / "audit-trail.jsonl").read_text("utf-8")
 
-    assert len(held) > 6 and home.key().hex() in held, "the files were not read"
+    files_were_read = len(held) > 6 and home.key().hex() in held
+    assert files_were_read, "the files were not read"
     for secret in (*held, code, code.replace("-", ""), "the-admin-password", WRONG,
                    "another wrong answer"):
-        assert secret not in written
+        assert_secret_absent(secret, written, "activity log")

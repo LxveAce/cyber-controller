@@ -14,7 +14,7 @@ from src.core.flash_engine import FlashEngine
 from src.security import access_gate, gate_admin, recovery_code, vault
 from src.security import physical_key as pk
 from src.ui.web import app as webapp
-from tests.support.gate_home import NOTE, GateHome, holds_the_note
+from tests.support.gate_home import NOTE, GateHome, assert_secret_absent, holds_the_note
 
 HDR = {"X-CSRF-Token": "tok"}
 CHANGES = {
@@ -282,13 +282,15 @@ def test_a_recovery_code_is_made_shown_once_and_confirmed(home, rig):
     code = made.get_json()["code"]
     assert recovery_code.secret(code) is not None
     assert made.get_json()["state"]["recovery_unconfirmed"] is True
-    assert code not in json.dumps(rig.state()) and code not in json.dumps(home.recorded())
+    assert_secret_absent(code, json.dumps(rig.state()), "web gate state")
+    assert_secret_absent(code, json.dumps(home.recorded()), "activity records")
 
     confirmed = rig.post("/api/gate/recovery-code/confirm", {"code": code})
 
     assert confirmed.status_code == 200
     assert confirmed.get_json()["state"]["recovery_unconfirmed"] is False
-    assert pk.recovery_match(code) == ("recovery", recovery_code.secret(code))
+    match_is_confirmed = pk.recovery_match(code) == ("recovery", recovery_code.secret(code))
+    assert match_is_confirmed, "the shown code was not confirmed"
     assert rig.audited() == ["access_gate_recovery_code_made",
                              "access_gate_recovery_code_confirmed"]
 
