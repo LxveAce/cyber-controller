@@ -174,3 +174,13 @@ def test_printing_child_reaches_whole_run_limit(monkeypatch):
     assert len(pids) == 2
     for pid in pids:
         assert_ended(pid)
+
+
+def test_unseen_tree_is_kept_in_capture_result(monkeypatch):
+    monkeypatch.setattr(tool_process._Tree, "gone", lambda _tree: False)
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0)
+
+    result = tool_process.capture([sys.executable, "-c", "print('done')"], whole=8)
+
+    assert result.code == 0
+    assert not result.seen_gone
