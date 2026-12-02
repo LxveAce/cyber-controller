@@ -60,6 +60,20 @@ def test_failed_fence_keeps_window_held_with_error():
     assert "stop failed" in answer.error
 
 
+def test_failed_fence_is_retried_before_a_later_close_is_allowed():
+    calls = []
+
+    def begin():
+        calls.append(True)
+        if len(calls) == 1:
+            raise RuntimeError("fence did not stand")
+
+    hold = DesktopCloseHold(lambda: (), begin)
+    assert not hold.request().may_close
+    assert hold.request().may_close
+    assert calls == [True, True]
+
+
 def test_tracked_board_work_changes_from_unknown_to_erase():
     tracker, engine = WorkTracker(), FlashEngine()
     release = tracker.reserve("erase on board A", must_finish=True)
