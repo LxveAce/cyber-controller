@@ -822,16 +822,36 @@ def _answer(prompt: str) -> str:
 
 def remove_recovery_code_cli() -> int:
     authority = get_current_vault()
-    try:
-        removed = gate_admin.remove_recovery_code(authority)
-    except gate_admin.NeedsAnswer as asked:
-        print(str(asked))
-        if _answer("  Type YES to remove it all the same, or anything else to stop: ") != "YES":
-            print("The recovery code is NOT removed. Nothing was changed.", file=sys.stderr)
+    without_code = gate_only = False
+    while True:
+        try:
+            removed = gate_admin.remove_recovery_code(
+                authority, without_code=without_code, gate_only=gate_only)
+            break
+        except gate_admin.NeedsAnswer as asked:
+            print(str(asked))
+            if _answer("  Type YES to remove it all the same, or anything else to stop: ") != "YES":
+                print("The recovery code is NOT removed. Nothing was changed.", file=sys.stderr)
+                return 2
+            without_code = True
+        except gate_admin.NeedsOpenVault as closed:
+            print(str(closed))
+            if _answer("  Type YES to remove it from the gate anyway, or anything else to "
+                       "stop: ") != "YES":
+                print("The recovery code is NOT removed. Nothing was changed.", file=sys.stderr)
+                return 2
+            gate_only = True
+        except gate_admin.Refused as refused:
+            print(f"The recovery code is NOT removed. {refused}", file=sys.stderr)
             return 2
-        removed = gate_admin.remove_recovery_code(authority, without_code=True)
+        except gate_admin.Unfinished as unfinished:
+            print(str(unfinished), file=sys.stderr)
+            return 2
     if removed:
         print("The access gate accepts no recovery code any more.")
+        if gate_only and vault.exists():
+            print("The code may still open the vault's file as it stands until the vault is "
+                  "next opened and settled.")
     else:
         print("The access gate has no recovery code. Nothing was changed.")
     return 0
