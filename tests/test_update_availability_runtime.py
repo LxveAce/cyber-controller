@@ -387,7 +387,9 @@ def test_a_rate_limit_answer_is_kept_for_the_cooldown(environment):
 def test_the_version_route_carries_the_last_finished_check(environment):
     env = environment
     client = authenticated(env.app)
-    assert client.get("/api/version").get_json() == {"version": __version__, "update": None}
+    initial = client.get("/api/version").get_json()
+    assert initial["version"] == __version__ and initial["update"] is None
+    assert "installation" in initial
 
     env.fetch.rows = [release("v9.9.9")]
     env.checker.start()
