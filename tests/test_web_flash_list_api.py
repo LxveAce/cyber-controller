@@ -687,6 +687,20 @@ def test_no_other_reason_is_passed_by_any_word(monkeypatch, unlimited, tools):
         made.close()
 
 
+def test_a_refused_firmware_keeps_its_reason_on_an_unknown_port(monkeypatch, unlimited):
+    made = _Rig(monkeypatch, _all_tools)
+    try:
+        row = next(row for row in flash_badges.rows(_all_tools)
+                   if row.reason and row.why != "not shown" and row.port != "none")
+        answer = _post(made, port="COM-NOT-REGISTERED", profile_id=row.name)
+
+        assert answer.status_code == 409
+        assert answer.get_json() == {"error": row.reason, "why": row.why, "key": row.key}
+        assert made.nothing_left()
+    finally:
+        made.close()
+
+
 def test_the_word_on_a_firmware_the_list_offers_changes_nothing(rig):
     answer = _post(rig, port=PORT, profile_id="Bruce", unproven=True)
     rig.close()
