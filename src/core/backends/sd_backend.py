@@ -364,9 +364,10 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
         "$volumeIds += @($part.Guid, $volume.UniqueId); "
         "if ($volume.FileSystemLabel) { $labels += $volume.FileSystemLabel } "
         "else { $labels += '(unlabeled)' } } } "
-        "catch { $labelsKnown = $false }; "
+        "catch { $labelsKnown = $disk.PartitionStyle -eq 'RAW' }; "
         "[pscustomobject]@{ Number=$disk.Number; FriendlyName=$disk.FriendlyName; "
-        "Size=$disk.Size; BusType=$disk.BusType; IsSystem=$disk.IsSystem; "
+        "Size=$disk.Size; BusType=$disk.BusType; PartitionStyle=$disk.PartitionStyle; "
+        "IsSystem=$disk.IsSystem; "
         "IsBoot=$disk.IsBoot; IsOffline=$disk.IsOffline; "
         "MediaType=$win.MediaType; Capabilities=@($win.Capabilities); "
         "UniqueId=$disk.UniqueId; SerialNumber=$disk.SerialNumber; "
@@ -432,7 +433,8 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
                 "boot": bool(d.get("IsBoot")),
                 "fixed": fixed,
                 "labels": [str(label) for label in labels],
-                "labels_known": d.get("LabelsKnown") is True,
+                "labels_known": (d.get("LabelsKnown") is True or
+                                 (d.get("PartitionStyle") == "RAW" and not labels)),
             })
     except Exception as e:
         on_line(f"[sd] Windows disk detection error: {e}")

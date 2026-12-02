@@ -216,6 +216,20 @@ def test_windows_unknown_removability_is_not_called_fixed(monkeypatch):
     assert card["fixed"] is None
 
 
+def test_windows_raw_disk_has_known_empty_volume_list(monkeypatch):
+    row = {"Number": 3, "FriendlyName": "Blank stick", "Size": 4096,
+           "BusType": "USB", "IsSystem": False, "IsBoot": False,
+           "PartitionStyle": "RAW", "MediaType": "Removable Media",
+           "Capabilities": [7], "UniqueId": "reader", "VolumeLabels": [],
+           "LabelsKnown": False}
+    monkeypatch.setattr(sd.subprocess, "run", lambda *_a, **_k: SimpleNamespace(
+        returncode=0, stdout=json.dumps(row), stderr=""))
+
+    card, = _DETECT_WINDOWS(lambda _line: None)
+    assert card["labels"] == []
+    assert card["labels_known"] is True
+
+
 def test_linux_external_disk_carries_nested_volume_and_boot_facts(monkeypatch):
     row = {"blockdevices": [{"name": "fake", "type": "disk", "size": 4096,
                               "rm": False, "tran": "usb", "model": "External SSD",
