@@ -205,7 +205,7 @@ def test_the_app_alone_goes_into_the_first_slot_of_the_boards_table_in_one_write
     assert table_read[6] == "0xc00"
     assert write == write_of("esp32c5", "0xe000", write[-3], "0x10000", write[-1])
     assert b.written == {"0xe000": b"\xff" * 0x2000, "0x10000": build(C5, V8_BYTES)}
-    assert f"[file] {RELEASE}v8.bin is an app, and goes into the partition app0 at 0x10000" in (
+    assert f"[file] {RELEASE}v8.bin is an app, and goes into the partition \"app0\" at 0x10000" in (
         b.lines)
     assert not Path(write[-3]).exists(), "the emptied data is not left lying"
 
@@ -221,7 +221,7 @@ def test_the_app_alone_into_a_table_with_one_app_is_the_app_alone(bench):
 
 
 @pytest.mark.parametrize("table, why", [
-    (MIN_SPIFFS, f"{RELEASE}v8.bin holds {V8_BYTES} bytes, and the partition app0 of the board "
+    (MIN_SPIFFS, f"{RELEASE}v8.bin holds {V8_BYTES} bytes, and the partition \"app0\" of the board "
                  "holds 1966080."),
     (BLANK, f"An app alone would not start on the board on {PORT}: there is no partition table "
             "on it."),
@@ -297,7 +297,7 @@ def test_the_ble_collector_goes_by_the_boards_table(bench):
 @pytest.mark.parametrize("table, why", [
     (binary_partition_table(4 * MIB, entries=(
         VectorPartition("factory", 0, 0, 0x10000, 0x800),)),
-     "M5Core2-BLECollector.bin holds 4096 bytes, and the partition factory of the board holds "
+     "M5Core2-BLECollector.bin holds 4096 bytes, and the partition \"factory\" of the board holds "
      "2048."),
     (BLANK, f"An app alone would not start on the board on {PORT}: there is no partition table "
             "on it."),
@@ -322,9 +322,9 @@ def test_the_ble_collector_that_cannot_go_onto_a_board_sends_the_person_to_its_i
 CUT_INTO = binary_partition_table(4 * MIB, entries=(
     VectorPartition("factory", 0, 0, 0x10000, 0x10800),
     VectorPartition("storage", 1, 0x81, 0x20800, 0x1000)))
-CUT_INTO_WHY = ("the partition storage of its table is said to begin at 0x20800, inside the "
-                "last sector of the partition factory, and a write into factory would erase "
-                "the start of storage")
+CUT_INTO_WHY = ("the partition \"storage\" of its table is said to begin at 0x20800, inside the "
+                "last sector of the partition \"factory\", and a write into \"factory\" would erase "
+                "the start of \"storage\"")
 
 
 @pytest.mark.parametrize("profile, board, builds, variant, then, try_mode", [
@@ -355,7 +355,7 @@ def test_the_app_alone_is_not_written_when_an_earlier_partition_overlaps_it(benc
     outcome = b.flash(flash_mode="app", variant="v8")
 
     assert outcome.ok is False and outcome.wrote is False
-    assert "partition storage of its table overlaps the erase" in outcome.message
+    assert "partition \"storage\" of its table overlaps the erase" in outcome.message
     assert b.writes == []
 
 
@@ -402,7 +402,7 @@ def test_a_name_through_the_reader_cannot_authorize_an_overlapping_app_place(
     assert len(shown) >= 2
     assert ingest.prints_from_air(PORT) == before
     assert outcome.ok is False and outcome.wrote is False
-    assert "partition storage of its table overlaps the erase" in outcome.message
+    assert "partition \"storage\" of its table overlaps the erase" in outcome.message
     assert b.writes == []
 
 
@@ -584,7 +584,7 @@ def test_the_app_alone_goes_where_the_table_puts_it_and_the_data_for_the_slot(be
 
     assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32c5", mode="app")
     assert b.written == {"0xf000": b"\xff" * 0x2000, "0x20000": build(C5, V8_BYTES)}
-    assert f"[file] {RELEASE}v8.bin is an app, and goes into the partition ota_0 at 0x20000" in (
+    assert f"[file] {RELEASE}v8.bin is an app, and goes into the partition \"ota_0\" at 0x20000" in (
         b.lines)
 
 
