@@ -64,6 +64,7 @@ DEFAULTS: dict[str, Any] = {
     # chosen by each tab's set_ui_mode().
     "interface": {
         "mode": "pro",
+        "theme": "dark",
         # Auto uses QTouchDevice and remains unverified on touch hardware. The manual override
         # forces touch sizing and stacking.
         "touch_mode": "auto",
