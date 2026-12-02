@@ -6,7 +6,6 @@ All notable changes to Cyber Controller are documented here. This project adhere
 ## [Unreleased]
 
 ### Added
-- Local OS workspace routes can prepare Tails, Kali Live, Arch, and Parrot images, show their source and check state, and write one after an erase question names the selected disk and its volumes. Work status reports the write and read-back. The Software OS page does not offer these controls yet.
 - A firmware file of your own can be handed to the app, through `/api/firmware-files`. The app says what the file is: a whole image or an app, and for which chip. The files are kept in `firmware-files` in the app's own folder, for your account only, and can be listed and deleted. A file can have 64 MB at most.
 - A file of your own can be flashed, through `/api/flash-file`. The board is read first, and a file built for another chip is not written. A whole image goes to the start of the flash. An app goes into the partition the board's own table gives for one, and a board that was last updated over the air starts it afterwards. A file that is not known for what it is can be written as it is, at a place you name, after the app has asked. The pages of the workspace do not offer any of this yet.
 - A whole image of your own that is written at a place you name, from 0x0, is held against the board's flash as it is without a place, and the size in its bootloader's header counts, because such a write leaves the header as it is. At any other place a file is written as bytes.
@@ -99,8 +98,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Firmware rows now say which outside tool their selected backend needs, where the app found it, what it could read of its version, whether its command is known to work, and what to do next. `GET /api/firmware-requirements` can check a selected profile and build on request. It starts a bounded version check only with `check_versions=1`; an ordinary firmware list starts none.
 - `GET /api/recon/requirements` gives the Nmap path and version Recon found and says that its built-in scanner needs no outside tool. The active Orbic install says it needs no adb, while the retained legacy install still does.
 
+- Local OS workspace routes can prepare Tails, Kali Live, Arch, and Parrot images, show their source and check state, and write one after an erase question names the selected disk and its volumes. Work status reports the write and read-back. The Software OS page does not offer these controls yet.
+
 ### Changed
-- The interactive `--flash-os` erase question names the drive model, capacity, volume labels, and whether the disk reports as fixed. The existing OS drive list also marks fixed disks.
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
 - The unlock prompt of a gate with only a password, or only a key, asks for that one thing. It used to say "Enter the admin password AND insert the physical key" either way.
 - After a duress wipe the app stays shut and says why. Before, the wipe removed the access gate along with the keys, and the next start let in whoever had been guessing.
@@ -203,6 +203,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - During STOP ALL, a Flipper Zero's result shows the first line its port printed that matches a command end or a prompt taking a press, if one arrives while the app listens. The result says the app cannot tell whether the Flipper stopped, because a device in a Sub-GHz chat can send the same line. With no such line within two seconds, it says none was seen. A position from a Flipper port is marked sure only after that connection answered the app's Flipper probe and nothing the app sent there is known to print externally chosen text.
 - The Windows installer check verifies the setup file's receipt and identity before installing. A missing or changed setup file, a wrong identity, or a window it could not verify fails the check and blocks release upload.
 - A beta or alpha build now offers later published prereleases of its own numeric version and later final releases. A final build is offered only final releases.
+
+- The interactive `--flash-os` erase question names the drive model, capacity, volume labels, and whether the disk reports as fixed. The existing OS drive list also marks fixed disks.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
