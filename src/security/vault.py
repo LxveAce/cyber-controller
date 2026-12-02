@@ -5,6 +5,8 @@ Design (LUKS-style keyslots, defense-in-depth behind the launch gate):
   * A random 32-byte Data Encryption Key (DEK) encrypts the vault data file (AES-256-GCM).
   * The DEK is *key-wrapped* under each configured factor: KEK = scrypt(factor_secret, salt);
     slot = AES-256-GCM(KEK).encrypt(DEK). Unlocking ANY configured factor unwraps the DEK.
+  * Under the gate policy ``both`` the password and the key have no slot each. They share one,
+    ``both``, wrapped by the two together (:func:`joint_secret`), so neither opens it alone.
   * Neither the factor secrets nor the DEK are ever written to disk in the clear. Without a factor
     the DEK is unrecoverable, so `vault.enc` stays opaque ciphertext (the access requirement).
   * Adding a new factor (keyslot) requires an EXISTING factor to first unwrap the DEK — so you can
@@ -47,6 +49,11 @@ _MAXMEM = 128 * 1024 * 1024
 
 #: What a factor's second slot is called while its secret is being changed. See Vault.stage.
 STAGED = "-next"
+
+#: The slot that the password and the key open together, for a gate whose policy is ``both``.
+JOINT = "both"
+_JOINT_TAG = b"cyber-controller vault: the password and the key together, v1\x00"
+_KEY_BYTES = 32
 
 # What a header may hold. A slot's name is a factor's, and a version that knows more factors
 # than this one may have written one this version never asks for, so a name is admitted by its
@@ -112,6 +119,30 @@ def _atomic_write(path: Path, data: bytes) -> None:
 def _wrap(dek: bytes, kek: bytes) -> dict:
     nonce = os.urandom(12)
     return {"nonce": nonce.hex(), "ct": AESGCM(kek).encrypt(nonce, dek, None).hex()}
+
+
+def joint_secret(password: bytes, key: bytes) -> bytes:
+    """What the joint slot is wrapped by. The length of the password is written before it, so no
+    other pair, and neither factor alone, makes the same bytes.
+
+    Raises:
+        ValueError: the password is empty, or the key is not a key's 32 bytes.
+    """
+    if type(password) is not bytes or not password:
+        raise ValueError("the joint slot needs a password")
+    if type(key) is not bytes or len(key) != _KEY_BYTES:
+        raise ValueError(f"the joint slot needs a key of {_KEY_BYTES} bytes")
+    return _JOINT_TAG + len(password).to_bytes(4, "big") + password + key
+
+
+def _offered(available: dict):
+    """``(slot name, secret)`` for each secret in *available*, and for the joint slot when the
+    password and the key are both there."""
+    try:
+        yield JOINT, joint_secret(available["password"], available["key"])
+    except (KeyError, ValueError):
+        pass
+    yield from available.items()
 
 
 def _unwrap(slot: dict, kek: bytes) -> Optional[bytes]:
@@ -218,7 +249,7 @@ def _dek_from(hdr: dict, available: dict) -> Optional[bytes]:
     salt_hex = hdr.get("salt")
     if not salt_hex:
         return None
-    for name, secret in available.items():
+    for name, secret in _offered(available):
         found = _slot_opened_by(hdr, name, secret)
         if found is not None:
             return found[1]
