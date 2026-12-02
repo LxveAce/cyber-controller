@@ -237,6 +237,15 @@ def test_windows_job_runs_each_check_on_what_it_just_built():
     assert "--expect-version $ver" in installed and "$LASTEXITCODE" in installed
 
 
+def test_windows_installer_receipt_is_written_then_checked_before_upload():
+    built = _windows("Build installer")
+    checked = _windows("Install, start, upgrade and uninstall the installer")
+    assert "build_installer.py" in built and "--iscc" in built
+    assert "check_installer.py" in checked
+    assert "Select-Object -First 1" not in checked
+    assert "cyber-controller-v$ver-windows-x64-setup.exe" in checked
+
+
 def test_windows_job_pins_the_installer_compiler_and_checks_it_before_running_it():
     env = JOBS["build-windows"]["env"]
     assert env["INNO_URL"].startswith("https://github.com/jrsoftware/issrc/releases/download/")
