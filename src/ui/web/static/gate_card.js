@@ -46,6 +46,7 @@
   const POLICIES = [
     ["both", "the password and the key together"], ["either", "the password or the key"],
     ["password", "the password alone"], ["key", "the key alone"]];
+  const ALONE_WORDS = "Or make the new password the one thing the app asks for: the policy becomes 'password', and the encrypted vault then opens with that password alone, or with the recovery code. The key no longer opens it.";
   const BOTH_MEANS = "With both, the admin password and the key together open the app and the encrypted " +
     "vault. A recovery code, if one is set, is the one other way in.";
   const COPY_NOTE = "A copy of its files made before then opens that way too, and nothing can make that " +
@@ -170,7 +171,7 @@
   /* What the card offers for a state. Nothing for a state it cannot read, for settings that are
      corrupt, and for a vault with no gate in front of it: those are for --recover-gate. */
   function offers(state) {
-    const none = { any: false, current: null, password: null, key: null, policy: false,
+    const none = { any: false, current: null, password: null, key: null, alone: false, policy: false,
       code: null, dropCode: false, removeCode: false, removeGate: false, duress: false };
     if (!state || typeof state !== "object") return none;
     const set = state.state === "configured" && !!asked(state);
@@ -187,6 +188,8 @@
           "Put the key in its drive before a change.") : "" },
       password: state.has_password === true ? "Change the password" : "Set a password",
       key: state.has_key === true ? "Make a new key" : "Make a key",
+      // After an unlock by the code, with the key lost: a password that alone opens the app.
+      alone: state.unlocked_with_recovery === true && state.has_password === true && state.has_key === true,
       policy: state.has_password === true && state.has_key === true,
       code: state.has_recovery === true ? "Make a new recovery code" : "Make a recovery code",
       dropCode: state.recovery_unconfirmed === true,
@@ -256,6 +259,10 @@
     const setPassword = button("Set a password", "btn sm acc");
     const passwordBox = el("div", "gate-part");
     passwordBox.appendChild(row(newPassword.label, newPassword.input, again.label, again.input, setPassword));
+    const setAlone = button("Set it as the only thing asked");
+    const aloneNote = el("div", "footnote", ALONE_WORDS);
+    passwordBox.appendChild(row(setAlone));
+    passwordBox.appendChild(aloneNote);
 
     const driveLabel = el("label", "dim", "Drive for the key");
     driveLabel.htmlFor = "gate-drive";
@@ -390,6 +397,7 @@
         currentNote.textContent = offered.current.note;
       }
       setPassword.textContent = offered.password || "";
+      setAlone.hidden = aloneNote.hidden = !offered.alone;
       makeKey.textContent = offered.key || "";
       policyBox.hidden = !offered.policy;
       if (offered.policy && typeof state.policy === "string") policy.value = state.policy;
@@ -414,7 +422,7 @@
       answerBox.hidden = asking === null;
       answerText.textContent = asking ? asking.message : "";
       codeFirst.hidden = !(asking && asking.offerCode);
-      [setPassword, makeKey, lookAgain, applyPolicy, makeCode, dropCode, removeCode, confirmCode,
+      [setPassword, setAlone, makeKey, lookAgain, applyPolicy, makeCode, dropCode, removeCode, confirmCode,
         reallyRemove, removeGate, setDuress, goOn, codeFirst].forEach(control => { control.disabled = busy; });
     }
 
@@ -518,6 +526,12 @@
       change("/api/gate/password", { new: newPassword.input.value, ...typedCurrent() },
         () => "The admin password is set. The next start asks for it.");
     });
+    setAlone.addEventListener("click", () => {
+      if (!newPassword.input.value) { say("Type the new admin password."); return; }
+      if (newPassword.input.value !== again.input.value) { say("The two new passwords are not the same."); return; }
+      change("/api/gate/password", { new: newPassword.input.value, ...typedCurrent(), alone: "yes" },
+        () => "The admin password is set, and it is the only thing a start asks for.");
+    });
     lookAgain.addEventListener("click", () => { loadDrives(); });
     makeKey.addEventListener("click", () => {
       if (!drive.value) { say("Put the drive for the key in, then press Look again."); return; }
@@ -603,6 +617,6 @@
     return { refresh };
   }
 
-  return { UNREADABLE, CORRUPT, ELSEWHERE, REMOVE_WARNING, CODE_ADVICE, WIPE_CAVEAT, BOTH_MEANS, summary, offers, endsAs,
+  return { UNREADABLE, CORRUPT, ELSEWHERE, REMOVE_WARNING, CODE_ADVICE, WIPE_CAVEAT, BOTH_MEANS, ALONE_WORDS, summary, offers, endsAs,
     readDuress, duressRefusal, mount };
 });

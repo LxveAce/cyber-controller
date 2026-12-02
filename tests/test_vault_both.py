@@ -1746,3 +1746,14 @@ def test_the_status_says_a_kept_slot_still_opens_the_vault(home, capsys):
     assert ("  vault      : " + ONE_FACTOR_WORDS + " Choose 'password' again (--gate-policy "
             "password) to take that away: after a recovery code is proven, or with your yes to "
             "going on without one\n") in capsys.readouterr().out
+
+
+def test_the_card_and_the_command_line_give_the_same_warning_for_a_password_alone():
+    from pathlib import Path
+    card = (Path(__file__).parents[1] / "src/ui/web/static/gate_card.js").read_text("utf-8")
+
+    assert access_gate.ALONE_WORDS == (
+        "Or make the new password the one thing the app asks for: the policy becomes "
+        "'password', and the encrypted vault then opens with that password alone, or with the "
+        "recovery code. The key no longer opens it.")
+    assert f'"{access_gate.ALONE_WORDS}"' in card

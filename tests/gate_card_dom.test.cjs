@@ -699,3 +699,38 @@ test('the answer to the price does not send again what was typed before it', asy
   await p.press('Yes, go on without a recovery code');
   assert.deepEqual(p.posts()[1].body, { policy: 'both', without_code: 'yes' });
 });
+
+// -- after an unlock by the recovery code ---------------------------------------------------------
+
+const byCode = withBoth({ vault_factors: ['both', 'recovery'], vault_both: 'done', has_recovery: true,
+  unlocked_with_recovery: true });
+
+test('a session opened by the code is offered a password that alone opens the app, with its warning', async () => {
+  const p = await page({ state: byCode, answers: { '/api/gate/password': ok(withPassword({ policy: 'password',
+    has_key: true, vault_factors: ['password', 'recovery'] })) } });
+  assert.ok(p.texts().includes(gate.ALONE_WORDS));
+  p.type('gate-new-password', 'p-new');
+  p.type('gate-new-password-again', 'p-new');
+  p.type('gate-current', CODE);
+  await p.press('Set it as the only thing asked');
+  assert.deepEqual(p.posts().map(call => [call.url, call.body]), [
+    ['/api/gate/password', { new: 'p-new', current: CODE, alone: 'yes' }]]);
+  assert.equal(p.said(), 'The admin password is set, and it is the only thing a start asks for.');
+});
+
+test('two new passwords that differ set nothing as the only thing asked', async () => {
+  const p = await page({ state: byCode });
+  p.type('gate-new-password', 'p-new');
+  p.type('gate-new-password-again', 'p-other');
+  await p.press('Set it as the only thing asked');
+  assert.deepEqual(p.posts(), []);
+  assert.equal(p.said(), 'The two new passwords are not the same.');
+});
+
+test('the password alone is offered only to a session opened by the code of a gate with both', async () => {
+  assert.ok(!(await page({ state: withBoth() })).shown('Set it as the only thing asked'));
+  assert.ok(!(await page({ state: withPassword({ unlocked_with_recovery: true, has_recovery: true }) }))
+    .shown('Set it as the only thing asked'));
+  const p = await page({ state: withBoth() });
+  assert.ok(!p.texts().includes(gate.ALONE_WORDS));
+});
