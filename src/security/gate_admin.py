@@ -579,9 +579,19 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
         raise NeedsAnswer(price(policy))
     if missing or dropped:
         _needs_the_vault_open(authority)
-    made = {name: _secret(name, password, drives) for name in sorted(missing)}
+    # Before anything is dropped, every slot the new policy relies on is opened with its
+    # factor and the stored data read with it, also a slot that already has the right name.
+    relied = wanted if dropped else missing
+    made = {name: _secret(name, password, drives) for name in sorted(relied)}
     for name, secret in made.items():
-        _staged_and_opened(authority, name, secret, beside_joint=vault.JOINT in have)
+        if name in missing:
+            _staged_and_opened(authority, name, secret, beside_joint=vault.JOINT in have)
+        elif not _opens(authority, name, secret):
+            raise Refused(
+                f"{_TYPED[name]} does not open the encrypted vault's slot for the {name}. The "
+                f"policy '{policy}' would take away the way in that "
+                f"{' and '.join(_GIVES[gone] for gone in sorted(dropped))} gives, and the "
+                f"{name} would then not open the vault. Nothing was changed.")
     _write_policy(policy)
     if authority is not None:
         try:
@@ -606,8 +616,11 @@ def secrets_for_policy(policy: str) -> set[str]:
     if policy not in pk.POLICIES or not vault.exists() \
             or not (cfg.get("password") and cfg.get("key")):
         return set()
-    written = _to_write(_factor_slots({**cfg, "policy": policy}), set(vault.factors()))
-    return {"password", "key"} if vault.JOINT in written else written
+    wanted, have = _factor_slots({**cfg, "policy": policy}), set(vault.factors())
+    written = _to_write(wanted, have)
+    if vault.JOINT in written:
+        return {"password", "key"}
+    return wanted if (have & {"password", "key", vault.JOINT}) - wanted else written
 
 
 _UNFINISHED = ("The gate now asks for what the policy '{policy}' says. The encrypted vault is not "
@@ -640,6 +653,24 @@ def _secret(name: str, password: Optional[str], drives: Optional[list[Path]]) ->
     return pk.password_bytes(password)
 
 
+#: Who a factor's secret came from, and the way into the vault each slot gives.
+_TYPED = {"password": "The admin password that was typed", "key": "The key that is in"}
+_GIVES = {"password": "the password", "key": "the key",
+          vault.JOINT: "the password and the key together"}
+
+
+def _opens(authority: "vault.Vault", name: str, secret: bytes) -> bool:
+    """True when *secret* opens the slot *name* itself, and the stored data reads with what
+    it yields."""
+    if authority.slot_opened_by(name, secret) != name:
+        return False
+    try:
+        authority.load()
+    except ValueError:
+        return False
+    return True
+
+
 def _staged_and_opened(authority: "vault.Vault", name: str, secret: bytes, *,
                        beside_joint: bool) -> None:
     """Write the slot *name* for *secret*, and read it back opening the vault, before the gate
@@ -648,7 +679,7 @@ def _staged_and_opened(authority: "vault.Vault", name: str, secret: bytes, *,
         authority.beside_joint(name, secret)
     else:
         authority.ensure(name, secret)
-    if authority.slot_opened_by(name, secret) != name:
+    if not _opens(authority, name, secret):
         with contextlib.suppress(Exception):
             authority.drop(name)
         raise Refused("The new slot of the encrypted vault did not open it, so the policy is "
