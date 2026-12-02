@@ -190,6 +190,16 @@ def test_a_selected_port_that_is_armed_keeps_the_send_route():
     assert sends.sent == [("COM3", "START")]
 
 
+def test_unknown_firmware_uses_the_worst_catalog_for_metadata_only_danger():
+    mission = _mission(MissionStep("COM3", "START"))
+    sends = RecordingSender()
+    run = run_mission(mission, send=sends, sleep=lambda _s: None)
+
+    assert [result.status for result in run.results] == [StepStatus.REFUSED_UNSAFE]
+    assert "firmware not known" in run.refused[0].detail
+    assert sends.sent == []
+
+
 def test_firmware_danger_never_lowers_the_old_command_only_reading():
     from src.core.mission_runner import _danger_for
 
