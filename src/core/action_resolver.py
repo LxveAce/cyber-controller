@@ -428,6 +428,8 @@ ANSWERED = ("The app asked {port} which network number {index} is, and it answer
             "so the app is not sure of it.")
 OTHER_WRITE = ("Something else was written to {port} while the app waited for {check}. "
                "The app sent nothing of the action. Run the action again.")
+HELD_AFTER_CHECK = ("Another action holds {port} after the app wrote the question {check}. "
+                    "The app sent only that question. Run the action again.")
 
 
 def answered(heard: Sequence[tuple[str, dict]], index: int) -> str:
@@ -733,7 +735,7 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
     before the check. Any other line written during the wait gives up the action.
 
     Raises:
-        PortRunning: Another run holds *port*. Nothing was written.
+        PortRunning: Another run held *port* before the question. Nothing was written.
     """
     index = target.extra["index"]
     network = (target.extra["ap_mac"] if target.target_type is TargetType.CLIENT
@@ -790,7 +792,7 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
         except PortRunning:
             if other_wrote:
                 return run("not_sure", OTHER_WRITE.format(port=port, check=offered.check))
-            raise
+            return run("not_sure", HELD_AFTER_CHECK.format(port=port, check=offered.check))
     finally:
         dm.remove_command_writing_callback(on_writing)
         if hear is not None:

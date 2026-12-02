@@ -94,6 +94,11 @@ def other_write(port: str = "COM3") -> str:
             "The app sent nothing of the action. Run the action again.")
 
 
+def held_after_check(port: str = "COM3") -> str:
+    return (f"Another action holds {port} after the app wrote the question {CHECK}. "
+            "The app sent only that question. Run the action again.")
+
+
 class Printing(Board):
     """A board that prints *printed* for the question instead of its answer."""
 
@@ -268,6 +273,37 @@ def test_another_action_between_the_check_and_action_gives_the_first_up(bench, m
     assert board.wire == [CHECK, *PMKID]
     assert run.outcome == "not_sure"
     assert run.reason == other_write()
+
+
+def test_another_action_holds_the_port_without_writing_after_the_question(bench, monkeypatch):
+    board = bench.plug()
+    binding = bench.dm.bind("COM3")
+    held = threading.Event()
+    release = threading.Event()
+
+    def other_action():
+        with bench.dm.hold("COM3", binding):
+            held.set()
+            release.wait(2)
+
+    worker = threading.Thread(target=other_action)
+
+    def during_wait(_seconds):
+        worker.start()
+        assert held.wait(2)
+
+    monkeypatch.setattr(action_resolver, "time", types.SimpleNamespace(sleep=during_wait))
+
+    try:
+        run = bench.run(settings=NO_CONFIRM)
+    finally:
+        release.set()
+        worker.join(2)
+
+    assert not worker.is_alive()
+    assert board.wire == [CHECK]
+    assert (run.outcome, run.written, run.check_seen) == ("not_sure", 0, True)
+    assert run.reason == held_after_check()
 
 
 def test_no_write_between_the_check_and_action_sends_as_before(bench, monkeypatch):
