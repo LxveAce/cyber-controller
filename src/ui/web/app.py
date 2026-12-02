@@ -3724,6 +3724,15 @@ def create_app(
     callbacks.register(lambda cb: event_bus.subscribe("route.refused", cb),
                        lambda cb: event_bus.unsubscribe("route.refused", cb), _on_route_refused)
 
+    def _on_route_outcome(_topic: str, payload: dict) -> None:
+        socketio.emit("serial_output", {
+            "port": payload["port"], "line": f"[{payload['words']}]"})
+
+    for topic in ("route.fired", "route.uncertain"):
+        callbacks.register(lambda cb, topic=topic: event_bus.subscribe(topic, cb),
+                           lambda cb, topic=topic: event_bus.unsubscribe(topic, cb),
+                           _on_route_outcome)
+
     @app.route("/api/rules")
     @requires_auth
     def api_rules():
@@ -3752,7 +3761,9 @@ def create_app(
             return jsonify(_confirm_body(
                 danger, command,
                 "This rule fires a dangerous command on its own. Confirm authorized use to add "
-                "it. It stays disabled until you arm it.")), 403
+                "it. It stays disabled until you arm it. It fires at every matching target a "
+                "connected board reports, and a device nearby can make a board report a target "
+                "that is not there, with an address or a name it chose.")), 403
         tt_raw = str(data.get("target_type", "") or "")
         try:
             target_type = TargetType(tt_raw) if tt_raw else None
@@ -3805,7 +3816,10 @@ def create_app(
         if _needs_confirm(danger) and not _confirmed(data):
             return jsonify(_confirm_body(
                 danger, rule.command_template,
-                "Arming a rule that fires a dangerous command needs authorized-use consent.")), 403
+                "Arming a rule that fires a dangerous command needs authorized-use consent. "
+                "It fires at every matching target a connected board reports, and a device nearby "
+                "can make a board report a target that is not there, with an address or a name it "
+                "chose.")), 403
         auto_router.remove_rule(name)
         rule.enabled = enabled
         rule.confirmed = bool(danger)

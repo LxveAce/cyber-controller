@@ -1160,6 +1160,69 @@ def _see_ap(rig, ssid="lab-ap", mac="AA:BB:CC:DD:EE:FF"):
     rig.pool.add(Target(target_type=TargetType.AP, mac=mac, ssid=ssid, channel=6, rssi=-50))
 
 
+def _rule_lines(client):
+    return [event["args"][0] for event in client.get_received()
+            if event["name"] == "serial_output"]
+
+
+def test_a_rule_fire_is_shown_on_the_destination_board_terminal(rig, monkeypatch):
+    hub, conn, _emitted = _rules(rig, monkeypatch)
+    socket = rig.sio.test_client(rig.app, flask_test_client=rig.client, auth={"csrf": "tok"})
+    assert socket.is_connected()
+    assert _add_rule(rig, "channel -s {channel}").status_code == 201
+
+    _see_ap(rig)
+
+    assert conn.wire == ["channel -s 6\n"]
+    assert _rule_lines(socket) == [{
+        "port": "COM7",
+        "line": "[Rule 'r' sent its command to COM7 for the ap AA:BB:CC:DD:EE:FF that "
+                "a board reported. A board that prints the names other devices send can be "
+                "made to print such a row by a device nearby, so that target may not be there.]"}]
+    socket.disconnect()
+    hub.close()
+
+
+def test_an_uncertain_rule_write_is_shown_as_may_have_reached_the_board(rig, monkeypatch):
+    hub, conn, _emitted = _rules(rig, monkeypatch)
+    socket = rig.sio.test_client(rig.app, flask_test_client=rig.client, auth={"csrf": "tok"})
+    assert socket.is_connected()
+    assert _add_rule(rig, "channel -s {channel}").status_code == 201
+    write = conn.write
+
+    def raised_after_write(text):
+        write(text)
+        raise OSError("raised after handover")
+
+    monkeypatch.setattr(conn, "write", raised_after_write)
+    _see_ap(rig)
+
+    assert conn.wire == ["channel -s 6\n"]
+    lines = _rule_lines(socket)
+    assert len(lines) == 1 and lines[0]["port"] == "COM7"
+    assert "may have reached the board" in lines[0]["line"]
+    assert "did not fire" not in lines[0]["line"]
+    socket.disconnect()
+    hub.close()
+
+
+def test_dangerous_rule_consent_says_a_board_can_report_a_target_that_is_not_there(
+        rig, monkeypatch):
+    hub, _conn, _emitted = _rules(rig, monkeypatch)
+    warning = ("It fires at every matching target a connected board reports, and a device nearby "
+               "can make a board report a target that is not there, with an address or a name it "
+               "chose.")
+    added = _add_rule(rig, "attack -t deauth")
+    assert added.status_code == 403
+    assert warning in added.get_json()["error"]
+    assert _add_rule(rig, "attack -t deauth", consent=True).status_code == 201
+
+    armed = rig.post("/api/rules/toggle", {"name": "r", "enabled": True})
+    assert armed.status_code == 403
+    assert warning in armed.get_json()["error"]
+    hub.close()
+
+
 def test_an_enabled_rule_that_fires_a_dangerous_command_reports_armed(rig, monkeypatch):
     hub, conn, emitted = _rules(rig, monkeypatch)
     assert _state(rig)["armed"] is False
