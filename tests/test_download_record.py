@@ -617,7 +617,7 @@ def test_a_newer_file_takes_its_place_with_its_newer_record(monkeypatch):
     assert downloads.record_of(path).sha256 == sha256(NEWER)
 
 
-def a_failed_rollback(monkeypatch):
+def a_failed_rollback(monkeypatch, step="record"):
     path, record = a_file_kept_before(monkeypatch)
     flash_core._downloaded_paths.clear()
     replace = os.replace
@@ -625,7 +625,7 @@ def a_failed_rollback(monkeypatch):
     refused = [True]
 
     def refuses(source, target):
-        if target == path + ".meta" and not record_failed:
+        if target == (path + ".meta" if step == "record" else path) and not record_failed:
             record_failed.append(True)
             raise PermissionError(errno.EACCES, "Access is denied", source, None, target)
         if target == path and record_failed and refused[0]:
@@ -646,9 +646,10 @@ def test_a_failed_rollback_keeps_the_old_file_past_incoming_cleanup(monkeypatch)
     path, record, _refused, error = a_failed_rollback(monkeypatch)
 
     recovery = recovery_of(path)
+    assert recovery.exists()
     assert recovery.read_bytes() == BODY
     assert Path(path + ".meta").read_bytes() == record
-    assert "fw.bin" in str(error) and "older copy" in str(error)
+    assert "fw.bin" in str(error) and "older copy is saved for recovery" in str(error)
     assert path not in str(error)
     downloads._remove_what_an_interrupted_download_left(downloads.folder(),
                                                          recovery.stat().st_mtime + 3700)
@@ -683,6 +684,42 @@ def test_an_unrestored_copy_refuses_another_fetch_and_a_kept_list(monkeypatch):
     assert github.asked == []
     assert recovery_of(path).read_bytes() == BODY
     assert Path(path + ".meta").read_bytes() == record
+
+
+def test_a_missing_named_file_refuses_fetch_until_its_old_copy_is_restored(monkeypatch):
+    path, record, refused, _error = a_failed_rollback(monkeypatch, step="file")
+    assert not Path(path).exists()
+    github = serve(monkeypatch, {FILE: NEWER})
+
+    with pytest.raises(Refused, match="older copy"):
+        of_build(build(digest="sha256:" + sha256(NEWER)))
+    assert github.asked == []
+    assert recovery_of(path).read_bytes() == BODY
+    assert Path(path + ".meta").read_bytes() == record
+
+    refused[0] = False
+    assert downloads.record_of(path).sha256 == sha256(BODY)
+    assert Path(path).read_bytes() == BODY
+
+
+def test_a_completed_replacement_clears_a_copy_left_by_a_failed_removal(monkeypatch):
+    path, _record = a_file_kept_before(monkeypatch)
+    flash_core._downloaded_paths.clear()
+    remove = os.remove
+
+    def cannot_remove_recovery(gone):
+        if Path(gone).parent.name == ".recovery":
+            raise PermissionError(errno.EACCES, "Access is denied", gone)
+        remove(gone)
+
+    monkeypatch.setattr(downloads.os, "remove", cannot_remove_recovery)
+    of_build(build(digest="sha256:" + sha256(NEWER)))
+    assert recovery_of(path).read_bytes() == BODY
+    monkeypatch.setattr(downloads.os, "remove", remove)
+
+    assert downloads.record_of(path).sha256 == sha256(NEWER)
+    assert Path(path).read_bytes() == NEWER
+    assert not recovery_of(path).exists()
 
 
 def test_a_recovery_copy_that_differs_from_its_record_is_never_installed(monkeypatch):
