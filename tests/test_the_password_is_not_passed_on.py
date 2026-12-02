@@ -19,7 +19,7 @@ from flask import session
 
 from src.core import serial_handler
 from src.core.cross_comm import EventBus, TargetPool
-from src.core.deadman_auth import UNLOCKED, GateWatch
+from src.core.deadman_auth import REFUSED, UNLOCKED, GateWatch
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.macro_recorder import ReplyReader
@@ -154,6 +154,71 @@ def test_a_password_the_board_prints_back_reaches_no_reader_and_its_echo_lifts_n
     assert readers.replies.read(60) == f"#unlock [removed]\n{row}"   # a limit only to fail
 
 
+def test_echo_after_ordinary_output_is_still_redacted(marauder, monkeypatch):
+    port, dm, readers = marauder
+    monkeypatch.setattr(
+        port, "answer",
+        lambda _payload: port.print(OFFICE.decode() + f"#unlock {PASSWORD}\r\n"),
+    )
+
+    answer = dm.unlock_gate("COM7", PASSWORD, timeout=60, settle=0)
+    assert port.wait_read_out()
+
+    assert answer == UNLOCKED
+    assert readers.page() == [OFFICE.decode().rstrip("\r\n"), "#unlock [removed]"]
+
+
+def test_trimmed_echo_of_password_with_trailing_space_stays_private(marauder):
+    port, dm, readers = marauder
+
+    unlock(port, dm, PASSWORD + " ", OFFICE)
+
+    assert (PASSWORD not in readers.page()[0], readers.noted[0][1]) == (True, True)
+
+
+def test_gate_notice_does_not_return_password_from_safety_state(marauder, monkeypatch):
+    port, dm, readers = marauder
+    monkeypatch.setattr(
+        port, "answer",
+        lambda _payload: port.print(
+            f"#unlock {PASSWORD}\r\nsuicide-gate: wrong. {PASSWORD}\r\n"),
+    )
+
+    answer = dm.unlock_gate("COM7", PASSWORD, timeout=60, settle=0)
+    assert port.wait_read_out()
+    assert answer == REFUSED
+    assert all(PASSWORD not in line for line in readers.page())
+
+    client = readers.app.test_client()
+    with client.session_transaction() as cookie:
+        cookie["authenticated"] = True
+        cookie["cred_gen"] = readers.app.extensions["cc_web_credentials"].generation
+    response = client.get("/api/safety-state")
+    assert response.status_code == 200
+    assert PASSWORD not in response.get_data(as_text=True)
+
+
+def test_password_split_by_reader_line_cap_stays_out_of_delivered_text():
+    watch = GateWatch("COM7")
+    watch.feed("suicide-gate: enter")
+    conn = SerialConnection("COM7")
+    delivered: list[str] = []
+    conn.on_line(watch.feed)
+    conn.on_line(delivered.append)
+    prefix = b"suicide-gate: "
+    first = prefix + b"x" * (serial_handler._MAX_LINE_CHARS - len(prefix) - 2) + b"mad"
+    conn._serial = _Reads(conn, [first, b"e-up-pw\r\n"])
+    conn._set_state(ConnectionState.CONNECTED)
+
+    def send(_line: str) -> None:
+        conn._reader_loop()
+        conn._emit_line("ordinary output")
+
+    assert watch.unlock(PASSWORD, send, timeout=60) == UNLOCKED
+    assert len(delivered) == 3
+    assert PASSWORD not in "".join(delivered)
+
+
 def test_a_scan_row_read_while_the_unlock_waits_has_the_password_s_text_replaced_too(marauder):
     # A short password is found inside a network's name. That row neither lifts the gate nor
     # reaches a reader whole: its network is listed under the name with the text replaced.
@@ -226,8 +291,8 @@ def _answered(watch: GateWatch, password: str, *lines: str) -> list[str]:
 
 @pytest.mark.parametrize("password, line, passed_on", [
     ("pw", "#unlock pw", "#unlock [removed]"),
-    ("pw", "pwpw x pw", "[removed][removed] x [removed]"),
-    ("oo", "ooo", "[removed]o"),
+    ("pass", "passpass x pass", "[removed][removed] x [removed]"),
+    ("oo", "ooo", "ooo"),
     ("pw", "#unlock PW", "#unlock PW"),
 ], ids=["once", "each time", "overlapping", "another case"])
 def test_the_watch_replaces_the_password_wherever_it_stands_while_the_unlock_waits(
@@ -257,6 +322,36 @@ def test_the_line_that_answers_the_unlock_has_the_password_taken_out_too():
     assert (said, got, watch.gated) == (UNLOCKED, ["SM_AUTH_OK [removed]"], False)
 
 
+def test_a_one_letter_password_does_not_remove_the_board_s_own_words():
+    watch = GateWatch("COM7")
+    watch.feed("suicide-gate: enter")
+    conn = SerialConnection("COM7")
+    delivered: list[str] = []
+    conn.on_line(watch.feed)
+    conn.on_line(delivered.append)
+
+    def send(_line: str) -> None:
+        conn._emit_line("#unlock a")
+        assert watch.gated
+        conn._emit_line("arm state: armed")
+
+    assert watch.unlock("a", send, timeout=0) == UNLOCKED
+    assert delivered == ["#unlock [removed]", "arm state: armed"]
+
+
+def test_the_trimmed_echo_after_an_early_answer_does_not_show_the_password():
+    watch = GateWatch("COM7")
+    watch.feed("suicide-gate: enter")
+    got: list[str] = []
+
+    def send(_line: str) -> None:
+        got.append(watch.feed("ordinary output"))
+        got.append(watch.feed(f"#unlock {PASSWORD}"))
+
+    assert watch.unlock(PASSWORD + " ", send, timeout=60) == UNLOCKED
+    assert got == ["ordinary output", "#unlock [removed]"]
+
+
 # -- the reader hands on what a reader returns ------------------------------------------------
 
 def _read(*callbacks) -> None:
@@ -269,13 +364,21 @@ def _read(*callbacks) -> None:
     conn._reader_loop()
 
 
-def test_a_string_a_reader_returns_is_what_the_readers_after_it_get():
+def test_a_string_from_a_later_reader_does_not_change_the_line():
     before: list[str] = []
     after: list[str] = []
 
     _read(before.append, str.upper, after.append)
 
-    assert (before, after) == (["#help", "> -50 Ch: 6"], ["#HELP", "> -50 CH: 6"])
+    assert (before, after) == (["#help", "> -50 Ch: 6"], ["#help", "> -50 Ch: 6"])
+
+
+def test_only_the_first_reader_can_change_the_line():
+    after: list[str] = []
+
+    _read(str.upper, after.append)
+
+    assert after == ["#HELP", "> -50 CH: 6"]
 
 
 @pytest.mark.parametrize("returns", [None, 1, b"#other", ["#other"]],
