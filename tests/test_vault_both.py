@@ -1328,3 +1328,29 @@ def test_the_prompt_names_the_code_as_the_other_way_in(home):
 
     assert Unlock().asks.policy == ("Enter the admin password AND insert the physical key, or "
                                     "type the recovery code.")
+
+
+# -- what the mutations of the change-over showed was not held -----------------------------------
+
+def test_a_change_of_policy_whose_replace_failed_after_it_was_made_is_not_called_unfinished(
+        home, monkeypatch):
+    code, opened = an_either_gate(home)
+
+    with fault_in_the_change_over(
+            monkeypatch, lambda patch: patch.setattr(
+                vault.os, "replace", after_the_real(os.replace, OSError))):
+        gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+
+    assert pk.get_policy() == "both" and gate_admin.vault_both() == "done"
+    opens_as("both", home, code)
+
+
+def test_a_joint_slot_beside_the_slots_of_one_factor_is_not_called_done(home, monkeypatch):
+    _code, opened = an_either_gate(home)
+
+    with dies_at_write_of_either_file(3, monkeypatch), pytest.raises(Died):
+        gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+
+    assert pk.get_policy() == "both" and slots() == {"both", "password", "key", "recovery"}
+    assert gate_admin.vault_both() == "waiting"
+    assert access_gate.gate_state()["both_needs_answer"] is False
