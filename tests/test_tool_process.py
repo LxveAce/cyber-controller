@@ -272,7 +272,8 @@ def test_a_child_that_holds_the_output_open_does_not_hold_the_run(bounded):
     code = bounded(lambda: flash_core._run_stream(
         starts_a_child(holding_the_output=True), bounded.lines.append))
 
-    assert code == 0 and bounded.lines[-1] == "[exit 0]"
+    assert code is tool_process.OUTPUT_HELD
+    assert "kept its output open" in bounded.lines[-1]
     tool_pid, child = started(bounded.lines)
     assert still_running([child]) == [False], "what the tool left holding its output is ended"
 
@@ -285,9 +286,8 @@ def test_what_a_tool_left_holding_its_output_is_said_when_it_was_not_seen_to_end
     code = bounded(lambda: flash_core._run_stream(
         starts_a_child(holding_the_output=True), bounded.lines.append))
 
-    assert code == 0
-    assert bounded.lines[-2:] == [
-        "[note] The app could not see the tool end, and it may still hold the port.", "[exit 0]"]
+    assert code is tool_process.OUTPUT_HELD
+    assert tool_process.NOT_SEEN_GONE in bounded.lines[-1]
 
 
 def test_a_program_that_is_no_program_was_not_started(tmp_path):
@@ -539,8 +539,8 @@ def test_a_tree_the_job_could_not_be_asked_about_is_not_taken_for_gone(bounded, 
 
     code = bounded(lambda: flash_core._run_stream(starts_a_child(), bounded.lines.append))
 
-    assert code == 0
-    assert bounded.lines[-2:] == [f"[note] {tool_process.NOT_SEEN_GONE}", "[exit 0]"]
+    assert code is tool_process.OUTPUT_HELD
+    assert tool_process.NOT_SEEN_GONE in bounded.lines[-1]
     tool_pid, child = started(bounded.lines)
     bounded(lambda: psutil.Process(child).wait() if running(child) else None)
 
@@ -653,7 +653,7 @@ def passed_on(monkeypatch, *reads):
 
     monkeypatch.setattr(tool_process, "time", clock)
     monkeypatch.setattr(tool_process, "_bytes_from", bytes_from)
-    tool_now = SimpleNamespace(output=None, gone=lambda: True, end=lambda: True,
+    tool_now = SimpleNamespace(output=None, gone=lambda: not left, end=lambda: True,
                                process=SimpleNamespace(poll=lambda: None if left else 0))
     lines: list = []
     cut, _gone = tool_process._pass_on(tool_now, lines.append, tool_process.TOOL_SILENCE)
