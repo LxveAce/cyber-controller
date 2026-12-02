@@ -89,7 +89,7 @@ def test_engine_marks_qflipper_flash_as_a_write(monkeypatch, tmp_path):
         tmp_path / "firmware.dfu"))
     monkeypatch.setattr(qflipper_tool, "say_what_the_cli_leaves_out", lambda *a: None)
 
-    def run(argv, on_line):
+    def run(argv, on_line, **_kwargs):
         asks.append(engine.cancel("PORT-OF-A-TEST"))
         engine.cancel_all()
         asks.append(tool_process.stop_asked())
