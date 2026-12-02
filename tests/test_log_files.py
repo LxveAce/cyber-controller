@@ -428,6 +428,7 @@ def test_a_line_that_cannot_be_put_together_raises_nothing_into_the_caller(folde
 # -- every line that reached no file is counted ----------------------------------------------------
 
 CERTAIN_NOT_WRITTEN = "1 line was not written to a file."
+CERTAIN_NOT_WRITTEN_COUNT = "{} lines were not written to a file."
 MAY_NOT_WRITTEN = "{} lines may not have been written to a file."
 
 
@@ -483,7 +484,7 @@ def test_lines_written_while_the_folder_is_gone_are_counted(folder, handler_in, 
     folder.mkdir()
     write(handler, 4, 4)
 
-    assert lines_of(folder / "cc.log") == [MAY_NOT_WRITTEN.format(2), line(4)]
+    assert lines_of(folder / "cc.log") == [CERTAIN_NOT_WRITTEN_COUNT.format(2), line(4)]
 
 
 def test_a_last_line_the_disk_refused_is_counted_and_written_with_the_next(folder, handler_in,
