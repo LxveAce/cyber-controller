@@ -15,7 +15,6 @@ from src.core.flash_engine import FlashEngine
 from src.models.device import Device
 from src.ui.web.app import create_app
 
-
 RATES = (19200, 38400, 57600)
 TOKEN = {"X-CSRF-Token": "tok"}
 

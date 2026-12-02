@@ -14,15 +14,14 @@ from src.config import settings as app_settings
 from src.core.cross_comm import AutoRouter, EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
+from src.core.macro_recorder import MacroRecorder
 from src.models.target import Target, TargetType
 from src.ui.web.app import create_app
-from tests.support.sim_gate import Gate
+from tests import test_flash_right_or_nothing as flash_core_standins
 from tests import test_web_flash_list_api as flash_standins
 from tests import test_web_send_gate as board_standins
-from tests import test_flash_right_or_nothing as flash_core_standins
+from tests.support.sim_gate import Gate
 from tests.test_macro_catalog import macro
-from src.core.macro_recorder import MacroRecorder
-
 
 GUIDE = Path(__file__).resolve().parents[1] / "docs/WORKSPACE_GUIDE.md"
 
