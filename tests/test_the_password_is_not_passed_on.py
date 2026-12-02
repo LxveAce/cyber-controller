@@ -5,6 +5,8 @@ are stripped from echoes. SerialConnection processes the test lines with fictiti
 """
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 pytest.importorskip("flask")
@@ -529,12 +531,23 @@ def test_a_later_reader_failure_cannot_restore_the_unmasked_line():
     assert after == ["[removed]", "> -50 Ch: 6"]
 
 
-def test_a_gate_air_rule_failure_logs_no_exception_text(caplog):
+def test_a_gate_air_rule_failure_logs_no_exception_text(monkeypatch):
+    logged: list[str] = []
+
+    class Logger:
+        def warning(self, message, *args):
+            logged.append(message % args if args else message)
+
+        def exception(self, message, *args):
+            self.warning(message, *args)
+            logged.append(str(sys.exc_info()[1]))
+
+    monkeypatch.setattr("src.core.deadman_auth.log", Logger())
+
     def fails(_port):
         raise RuntimeError("air lookup failed: " + PASSWORD)
 
     watch = GateWatch("COM7", air=fails)
-    with caplog.at_level("DEBUG"):
-        watch.feed("BOOTGATE enter password")
+    watch.feed("BOOTGATE enter password")
 
-    assert not any(PASSWORD in line for line in [caplog.text])
+    assert not any(PASSWORD in line for line in logged)
