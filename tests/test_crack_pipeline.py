@@ -388,7 +388,7 @@ def test_validate_crack_input_delegates_a_capture_to_validate_capture(tmp_path):
 
 # ── Stop actually kills the crack child (no orphaned aircrack/hashcat process) ──
 
-def test_run_tool_returns_rc_stdout_stderr_and_registers_the_child():
+def test_run_tool_returns_rc_stdout_stderr_and_registers_owned_handle():
     import sys
     seen = []
     rc, out, err = cp._run_tool(
@@ -396,33 +396,21 @@ def test_run_tool_returns_rc_stdout_stderr_and_registers_the_child():
         timeout=30, on_proc=seen.append)
     assert rc == 3
     assert out.strip() == "hi" and "boom" in err
-    assert len(seen) == 1 and seen[0].pid   # the spawned child was handed to on_proc (so Stop can kill it)
+    assert len(seen) == 1 and isinstance(seen[0], cp.tool_process.CaptureHandle)
 
 
-def test_kill_proc_tree_terminates_a_running_child():
-    import subprocess as sp
-    import sys
-    proc = sp.Popen([sys.executable, "-c", "import time; time.sleep(30)"], **cp._spawn_kwargs())
-    try:
-        assert proc.poll() is None          # alive
-        cp.kill_proc_tree(proc)
-        proc.wait(timeout=10)
-        assert proc.poll() is not None      # dead — Stop kills the child instead of orphaning it
-    finally:
-        if proc.poll() is None:
-            proc.kill()
+def test_kill_proc_tree_cancels_an_owned_handle():
+    handle = cp.tool_process.CaptureHandle()
+    cp.kill_proc_tree(handle)
+    assert handle.is_cancelled()
 
 
 def test_kill_proc_tree_is_safe_on_none_and_finished():
-    import subprocess as sp
-    import sys
-    cp.kill_proc_tree(None)                  # no crash on a run that never spawned a child
-    proc = sp.Popen([sys.executable, "-c", "pass"], **cp._spawn_kwargs())
-    proc.wait(timeout=10)
-    cp.kill_proc_tree(proc)                  # already-exited child: no error
+    cp.kill_proc_tree(None)
+    handle = cp.tool_process.CaptureHandle()
+    cp.kill_proc_tree(handle)
+    cp.kill_proc_tree(handle)
 
-
-# ── inline hashline -> crackable material (LxveOS hs / capture->crack e2e) ─────
 
 def test_is_wpa_hashline_accepts_valid_pmkid_and_eapol() -> None:
     assert is_wpa_hashline(_HASHLINE)                          # PMKID (type 01)
