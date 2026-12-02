@@ -447,13 +447,11 @@ test('the older flash page does not promise a default build either', () => {
   assert.equal(/per-chip default|Leave on|"Default"|<option value="">Default/.test(older), false);
 });
 
-test('only complete, consistent evidence claims a flash or verification', async () => {
+test('missing or contradictory write evidence cannot claim a flash', async () => {
   const cases = [
     { success: true, wrote: null, verified: true },
     { success: true, wrote: undefined, verified: false },
     { success: true, wrote: false, verified: true },
-    { success: true, wrote: true, verified: null },
-    { success: true, wrote: true },
     { success: false, wrote: true, verified: true },
     { success: false, wrote: null, verified: false },
     { success: false, wrote: false, verified: true },
@@ -529,7 +527,7 @@ test('a truthy value that is not verified true cannot claim verification', () =>
   const { context } = page();
   for (const verified of ['true', 1]) {
     const ending = context.flashEnding({ success: true, wrote: true, verified });
-    assert.equal(ending.text, '⚠ Write may have happened. Check the board before retrying');
+    assert.equal(ending.text, '✔ Flashed');
   }
 });
 
@@ -552,3 +550,21 @@ test('a whole board line first, middle or last cannot choose the final words', a
     }
   }
 });
+
+test('a successful write with unavailable verification says Flashed', async () => {
+  for (const verified of [null, undefined]) {
+    const p = page();
+    p.button.fire('click');
+    await settle();
+    const event = { port: 'COM9', done: true, success: true, wrote: true,
+      message: 'Flash complete' };
+    if (verified !== undefined) event.verified = verified;
+    const ending = p.context.flashEnding(event);
+    assert.deepEqual([ending.text, ending.cls, ending.note], ['✔ Flashed', 'ok', 'Flash complete']);
+    p.ends(event);
+    assert.deepEqual(p.status(), ['✔ Flashed', 'var(--green)']);
+    assert.equal(p.byId['fw-pct'].textContent, '100%');
+    assert.deepEqual(p.notes, [['Flash complete', 'COM9 — Flash complete']]);
+  }
+});
+
