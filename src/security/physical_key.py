@@ -1186,6 +1186,12 @@ def clear_recovery() -> bool:
     return _locked_config_update(forget) is not False
 
 
+def is_confirmed_recovery(secret: bytes) -> bool:
+    """True when *secret* is the recovery code the gate accepts as confirmed."""
+    ver = load_config().get("recovery")
+    return ver is not None and _check_verifier(secret, ver)
+
+
 def has_recovery() -> bool:
     """True when the gate accepts a recovery code, confirmed or not."""
     cfg = load_config()
