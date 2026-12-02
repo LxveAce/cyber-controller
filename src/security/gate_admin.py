@@ -569,10 +569,28 @@ def remove_recovery_code(authority: Optional["vault.Vault"] = None, *,
                 raise StorageUnavailable("gate vault generation changed")
             authority.load()
         except Exception as failed:
-            raise Refused("The encrypted vault could not be read with this open handle. Open "
-                          "the vault again, then remove the recovery code. Nothing was "
-                          "changed.") from failed
-    had = pk.clear_recovery()
+            raise Refused("The encrypted vault could not be read with this open handle. If "
+                          "its protected data cannot be read, opening it again will not "
+                          "repair it. The app keeps no repair copy. Use your own matching "
+                          "backup of the vault header and data if you have one. Nothing "
+                          "was changed.") from failed
+    try:
+        had = pk.clear_recovery()
+    except StorageUnavailable as failed:
+        try:
+            state, current = pk._read_config()
+        except Exception:
+            state = "corrupt"
+            current = {}
+        if state != "ok":
+            raise Unfinished(
+                "The recovery-code removal outcome is not known. The gate may still take "
+                "the code, and the vault's file may still open with it. Open the vault with "
+                "a password or key and look at the gate's state again.") from failed
+        if "recovery" in current or "recovery_next" in current:
+            raise Refused("The gate still accepts the recovery code. Nothing was changed. "
+                          "Try again after the store can be written.") from failed
+        had = has_code
     if authority is not None:
         try:
             authority.drop("recovery")
@@ -712,7 +730,22 @@ _UNFINISHED = ("The gate now asks for what the policy '{policy}' says. The encry
 
 
 def _write_policy(policy: str) -> None:
-    pk.set_policy(policy)
+    try:
+        pk.set_policy(policy)
+    except StorageUnavailable as failed:
+        try:
+            state, current = pk._read_config()
+        except Exception:
+            state, current = "corrupt", {}
+        if state != "ok":
+            raise Unfinished("The policy change outcome is not known. The gate may have the "
+                             "new policy, and the vault may still open as before. Open the "
+                             "vault with a password or key and look at the gate's state "
+                             "again.") from failed
+        if current.get("policy") != policy:
+            raise Refused("The gate still has its prior policy. A vault slot may have been "
+                          "staged for the change. Try again after the store can be written.") \
+                from failed
     audit_trail.note("access_gate_policy_set", {"policy": policy})
 
 
