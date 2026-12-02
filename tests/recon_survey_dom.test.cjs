@@ -326,8 +326,8 @@ test("a survey that heard nothing, was full, or cannot be read says so", async (
   assert.equal(byId(r.root, "recon-panel").textContent, "This survey heard nothing.");
   assert.ok(says(r, "Done. 0 sightings."));
 
-  const full = "The survey is full. It keeps 5,000 sightings, and 12 rows that would have been " +
-    "new ones were not kept.";
+  const full = "The survey is full. It keeps 5,000 sightings, and 12 oldest sightings were " +
+    "dropped for newer ones.";
   r = await kept(survey([AP], { id: OLD, state: "done",
     warnings: ["The board did not say that it stopped.", full] }, { sightings_not_kept: 12 }));
   assert.ok(says(r, "The board did not say that it stopped.") && says(r, full));
