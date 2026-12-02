@@ -452,8 +452,8 @@
   /* What to say of a survey that was full before it ended. */
   function notKeptLine(count) {
     return "This survey is full. " + count + (count === 1
-      ? " row of something it had not heard before was not kept."
-      : " rows of things it had not heard before were not kept.");
+      ? " older sighting was dropped for a newer one."
+      : " older sightings were dropped for newer ones.");
   }
 
   /* The tabs a scan has, in order. A survey has no hosts, and a scan of hosts no sightings. */

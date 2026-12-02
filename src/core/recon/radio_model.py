@@ -9,14 +9,14 @@ Nothing here is filled in. A field the board did not print is None or empty, nev
 from __future__ import annotations
 
 import re
+from collections import OrderedDict
 from dataclasses import asdict, dataclass, fields
 
 #: The kinds of sighting. ``ble_report`` is a label the board printed for a Bluetooth
 #: advertisement: a name or an address in one field, with nothing to say which. It is counted
 #: and never taken for a device.
 KINDS = ("ap", "station", "probe", "ble_device", "ble_report")
-#: A survey keeps this many sightings. The ones after it are counted and not kept: nothing is
-#: dropped to make room.
+#: A survey keeps this many sightings, replacing the oldest as new ones arrive.
 MAX_SIGHTINGS = 5000
 _MAX_NAME = 256          # the longest label the parser hands on
 _RSSI = (-128, 127)      # what a radio reports, in dBm
@@ -124,26 +124,43 @@ class SurveyLog:
 
     def __init__(self, limit: int = MAX_SIGHTINGS) -> None:
         self._kept: dict[tuple[str, str, str], Sighting] = {}
+        self._recent: OrderedDict[tuple[str, str, str], None] = OrderedDict()
         self._limit = limit
-        #: Rows that would have been new sightings after the survey was full.
-        self.not_kept = 0
+        self._dropped = 0
+
+    @property
+    def dropped(self) -> int:
+        return self._dropped
+
+    @property
+    def not_kept(self) -> int:
+        """Rows no longer held, as the saved survey format names this count."""
+        return self._dropped
+
+    def status(self) -> dict[str, int]:
+        return {"dropped": self._dropped}
 
     def take(self, event_type: str, data: object, when: str) -> Sighting | None:
-        """Add what one parsed line says. Returns the record it made or added to. None for a
-        line that is no sighting, and for a new one that the full survey could not keep."""
+        """Add what one parsed line says. A known sighting becomes the newest; a new one
+        replaces the one seen longest ago when the list is full."""
         new = from_event(event_type, data, when)
         if new is None:
             return None
         known = self._kept.get(new.key)
         if known is None and len(self._kept) >= self._limit:
-            self.not_kept += 1
-            return None
+            self._dropped += 1
+            if not self._limit:
+                return None
+            oldest, _ = self._recent.popitem(last=False)
+            self._kept.pop(oldest)
         self._kept[new.key] = new if known is None else merged(known, new)
+        self._recent[new.key] = None
+        self._recent.move_to_end(new.key)
         return self._kept[new.key]
 
     @property
     def sightings(self) -> list[Sighting]:
-        """In the order each was first seen."""
+        """In the order each was first seen among those still held."""
         return list(self._kept.values())
 
 

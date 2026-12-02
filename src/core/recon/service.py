@@ -417,10 +417,10 @@ class ReconService:
             final.finished_at = self._now().isoformat()
             if final.elapsed_s is None:
                 final.elapsed_s = max(0.0, self._clock() - live.began)
-            if live.survey is not None and live.survey.not_kept:
+            if live.survey is not None and live.survey.status()["dropped"]:
                 final.warnings.append(
                     f"The survey is full. It keeps {MAX_SIGHTINGS:,} sightings, and "
-                    f"{live.survey.not_kept:,} rows that would have been new ones were not kept.")
+                    f"{live.survey.dropped:,} oldest sightings were dropped for newer ones.")
             live.output.close()
             try:
                 for attempt in range(FINAL_SAVE_TRIES):
