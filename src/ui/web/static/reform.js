@@ -2290,8 +2290,11 @@
           return;
         }
         hydrate(confirmed);
-        setStatus(r.run_only ? "Changes hold until the app closes. Settings were not written." : "saved ✓",
-          r.run_only);
+        if (r.run_only) {
+          setStatus(r.problem || "Your settings hold until the app closes.", true);
+          return;
+        }
+        setStatus("saved ✓");
         savedShown = true;
       }).catch(function (err) {
         // The server explains a rejected folder. Any other failure has no detail to show.
@@ -2317,8 +2320,11 @@
           return;
         }
         hydrate(confirmed);
-        setStatus(r.run_only ? "Changes hold until the app closes. Settings were not written." :
-          "reset to defaults ✓", r.run_only);
+        if (r.run_only) {
+          setStatus(r.problem || "Your settings hold until the app closes.", true);
+          return;
+        }
+        setStatus("reset to defaults ✓");
         savedShown = true;
       }).catch(function () { setStatus("reset failed", true); })
         .then(function () { settingsWriting = false; updateSettingControls(); });
