@@ -170,6 +170,9 @@ REMOVALS = {
                               "The count of what came in a second that is more than a minute "
                               "past, in the figure that ends a download that has slowed to "
                               "almost nothing."),
+        "_remove_empty_recovery_dir": Removal(
+            NOT_DATA, {"rmdir": 1}, "The empty internal folder left after a verified "
+            "restoration or replacement."),
         "_reconcile": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
                               "A recovery copy goes only when the installed file matches its "
                               "record, or replaces unverified bytes after matching the older "
