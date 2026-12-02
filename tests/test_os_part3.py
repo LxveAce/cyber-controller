@@ -283,7 +283,8 @@ def test_nonroot_linux_offers_no_os_erase_question(tmp_path, monkeypatch, capsys
         resolved = os_catalog.Resolved(entry.id, "v1", "https://example.invalid/k.iso",
                                        "iso", "image_sig")
         return os_catalog.PreparedImage(entry, resolved, str(image),
-                                        hashlib.sha256(image.read_bytes()).hexdigest(), 11, "sha256")
+                                        hashlib.sha256(image.read_bytes()).hexdigest(),
+                                        11, "sha256")
 
     monkeypatch.setattr(os_catalog, "prepare_os_image", prepare)
     assert os_catalog.run_os_flash_cli("kali", target="fake-drive", image=str(image)) == 1

@@ -387,7 +387,8 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
     ps_cmd = (
         "$winDisks = @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue); "
         "Get-Disk | Where-Object { $_.BusType -ne 'NVMe' -and $_.BusType -ne 'SATA' -and $_.BusType -ne 'RAID' } "
-        "| ForEach-Object { $disk = $_; $win = @($winDisks | Where-Object { $_.Index -eq $disk.Number })[0]; "
+        "| ForEach-Object { $disk = $_; $win = @($winDisks | Where-Object { "
+        "$_.Index -eq $disk.Number })[0]; "
         "$labels = @(); $labelsKnown = $true; "
         "try { $parts = @(Get-Partition -DiskNumber $disk.Number -ErrorAction Stop); "
         "$volumeIds = @(); $volumePaths = @(); foreach ($part in $parts) { "
@@ -645,8 +646,8 @@ def _validate_write_target(device: str, cards: List[Dict], on_line: Line,
             if expected_target:
                 if not c.get("identity"):
                     raise ValueError("drive identity is unavailable")
-                for field in ("identity", "medium_id", "disk_id", "size", "bus", "system", "boot", "fixed",
-                              "labels", "labels_known"):
+                for field in ("identity", "medium_id", "disk_id", "size", "bus",
+                              "system", "boot", "fixed", "labels", "labels_known"):
                     if c.get(field) != expected_target.get(field):
                         raise ValueError(f"drive {field} changed since selection")
                 if c.get("system") or c.get("boot"):

@@ -813,7 +813,9 @@ def test_desktop_os_write_reaches_one_final_event_with_fake_disk(monkeypatch):
         work_id = response.get_json()["work_id"]
         work = app.extensions["cc_os_work"]
         work.wait(work_id)
-        preview = c.get("/api/os/work/status", query_string={"work_id": work_id}).get_json()["preview"]
+        preview = c.get(
+            "/api/os/work/status", query_string={"work_id": work_id}
+        ).get_json()["preview"]
         assert c.post("/api/os/work/confirm", json={
             "work_id": work_id, "confirmation": None,
             "erase_question": preview["erase_question"]},

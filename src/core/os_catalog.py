@@ -607,7 +607,8 @@ def write_prepared_image(prepared: PreparedImage, device: str, on_line: Line,
     with open(prepared.image_path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             digest.update(chunk)
-    if digest.hexdigest() != prepared.digest or os.path.getsize(prepared.image_path) != prepared.size:
+    if (digest.hexdigest() != prepared.digest
+            or os.path.getsize(prepared.image_path) != prepared.size):
         raise ValueError("image changed after verification; prepare it again")
     kwargs = {"confirmed": True}
     if expected_target is not None:
@@ -622,7 +623,8 @@ def write_prepared_image(prepared: PreparedImage, device: str, on_line: Line,
         on_phase("read-back")
     on_line("[os] verifying write (read-back)...")
     if sd.verify_write(prepared.image_path, device, on_line, on_progress):
-        on_line(f"[os] done — {prepared.entry.name} USB is ready. Boot the target machine from this USB.")
+        on_line(f"[os] done — {prepared.entry.name} USB is ready. "
+                "Boot the target machine from this USB.")
         return 0
     on_line("[os] read-back verification FAILED — the USB may be bad; re-flash.")
     return 1

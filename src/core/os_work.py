@@ -18,8 +18,8 @@ from typing import Callable
 from src.core import os_catalog
 from src.core.backends import sd_backend as sd
 
-_DISK_FIELDS = ("identity", "medium_id", "disk_id", "device", "name", "size", "bus", "system", "boot",
-                "fixed", "labels", "labels_known")
+_DISK_FIELDS = ("identity", "medium_id", "disk_id", "device", "name",
+                "size", "bus", "system", "boot", "fixed", "labels", "labels_known")
 _BUSES = {"USB", "SD", "MMC"}
 _READY_SECONDS = 900
 log = logging.getLogger(__name__)
@@ -341,7 +341,8 @@ class OSWorkService:
                 expected_target=job.disk,
                 on_phase=lambda phase: self._stage(job, phase), on_open=on_open)
             if rc:
-                message = ("write or read-back failed; drive is incomplete and must be written again"
+                message = ("write or read-back failed; drive is incomplete and "
+                           "must be written again"
                            if opened else "write refused before raw open; nothing was written")
                 self._finish(job, "failure", message, incomplete=opened)
             else:
