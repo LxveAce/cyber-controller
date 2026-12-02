@@ -759,3 +759,45 @@ test('an unreadable success answer leaves the clear outcome unknown until a serv
   assert.match(p.said(), /The activity log is full/);
   assert.ok(p.calls.some(call => call.method === 'GET' && call.url === '/api/activity-log'));
 });
+
+test('each list gap field warns without relying on words inside a record', async () => {
+  for (const [field, expected] of [
+    [{ full: true }, /activity log is full/],
+    [{ not_written: { records: 1 } }, /1 record was not written/],
+    [{ not_written: { records: null } }, /Some activity was not written/],
+    [{ unread: 2 }, /2 records could not be read/],
+  ]) {
+    const p = await page({ shown: { ...KEPT, ...field } });
+    assert.match(p.said(), expected);
+  }
+  const p = await page({ shown: { ...KEPT, records: [record('flash', { profile: 'activity log is full' })] } });
+  assert.equal(p.said(), '');
+});
+
+test('the server gap message is shown as text in the existing card area', async () => {
+  const message = '<img src=x onerror=alert(1)>';
+  const p = await page({ shown: { ...KEPT, message } });
+  assert.equal(p.said(), message);
+  const said = all(p.root, node => node.className.includes('activity-said'))[0];
+  assert.equal(said.own, message);
+  assert.equal(said.children.length, 0);
+});
+
+test('a clean clear answer leaves an old warning until a clean list read', async () => {
+  const p = await page({ shown: { ...KEPT, full: true, message: 'The activity log is full.' },
+    answers: { '/api/activity-log/clear': CLEARED(4) } });
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.match(p.said(), /The activity log is full/);
+  p.world.log = { ...KEPT, full: false, message: null };
+  await p.press('Refresh');
+  assert.equal(p.said(), '');
+});
+
+test('a clear with no readable record status says the record result is unknown', async () => {
+  const p = await page({ answers: { '/api/activity-log/clear': { status: 200,
+    body: { ...CLEARED(1).body, recorded: null } } } });
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.match(p.said(), /cannot tell whether the clear was recorded/);
+});
