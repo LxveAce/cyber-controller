@@ -300,6 +300,34 @@ def test_raw_handle_disk_signature_refuses_a_swapped_medium(tmp_path, monkeypatc
     assert opened == []
 
 
+def test_raw_handle_writes_only_after_its_medium_signature_matches(tmp_path, monkeypatch):
+    import builtins
+
+    image = tmp_path / "arch.iso"
+    image.write_bytes(b"image bytes")
+    header = bytearray(1024)
+    header[440:444] = bytes.fromhex("78563412")
+    header[510:512] = b"\x55\xaa"
+
+    class FakeDisk(io.BytesIO):
+        def close(self):
+            pass
+
+        def fileno(self):
+            return 1
+
+    disk = FakeDisk(header + b"\x00" * 1024)
+    actual_open = builtins.open
+    monkeypatch.setattr(builtins, "open", lambda path, *a, **k:
+                        disk if path == "fake-disk" else actual_open(path, *a, **k))
+    monkeypatch.setattr(sd.os, "fsync", lambda _fd: None)
+    opened = []
+    assert sd._write_direct(str(image), "fake-disk", lambda _line: None,
+                            expected_disk_id="12345678", on_open=lambda: opened.append(True)) == 0
+    assert opened == [True]
+    assert disk.getvalue().startswith(b"image bytes")
+
+
 def test_macos_external_disk_carries_volume_labels(monkeypatch):
     listing = {"WholeDisks": ["disk9"], "AllDisksAndPartitions": [
         {"DeviceIdentifier": "disk9", "Partitions": [
