@@ -42,6 +42,20 @@ Whoever can read that file can open the vault: the data is protected by the file
 nothing else. Any later write of a factor takes the secret out of the gate file in that same
 write, and the vault drops the ``open`` slot.
 
+Under the policy ``both``, with a password and a key, the vault has no slot for either alone but
+one for the pair, ``both`` (see vault.joint_secret). A new password or key is a new pair, made
+the way above: the second slot is ``both-next``, wrapped by the new password and the key that is
+in, or by the password typed and the new key. A vault made before that slot existed is changed
+over at an unlock with the pair, in one replace of its header (vault.Vault.join), once a
+confirmed recovery code opens it or the user said yes to going on without one.
+
+A change of policy::
+
+    1. vault   the slots the new policy needs, written and opened    (the old slots stay)
+    2. gate    the policy                                            <- the change takes effect
+    3. vault   the old slots go: the joint slot is left alone in one replace, or the slots the
+               policy does not name are dropped
+
 Every reader accepts both forms: the gate takes a key or a code that matches either verifier, and
 the vault is opened by trying a factor's slot and its second slot. :func:`settle` runs at every
 unlock and finishes a change whose new secret was presented, or removes what an abandoned one
@@ -462,7 +476,7 @@ def remove_recovery_code(authority: Optional["vault.Vault"] = None, *,
         NeedsAnswer: the vault needs the password and the key together and the code is its one
             other way in, and *without_code* does not say yes to losing that.
     """
-    if (pk.has_recovery() and vault.JOINT in vault.factors() and not without_code):
+    if pk.has_recovery() and vault.JOINT in vault.factors() and not without_code:
         raise NeedsAnswer(LAST_WAY_OUT)
     had = pk.clear_recovery()
     if had:
@@ -627,8 +641,10 @@ def settle(password: Optional[str] = None,
     """After the gate has let someone in: finish or undo a change that was cut short, open the
     vault with what was presented, and return it. None when the vault cannot be opened.
 
-    Every presented factor that the gate's verifier accepts ends with a slot of its own in the
-    vault. A gate with no vault gets one. A password the gate does not accept is ignored: under
+    Every presented factor that the gate's verifier accepts ends with the slot its policy gives
+    it in the vault: its own, or under ``both`` the joint slot of the pair, which an old vault is
+    changed over to here (:func:`_change_over`). A gate with no vault gets one. A password the
+    gate does not accept is ignored: under
     the ``either`` policy a key lets someone in whatever was typed. What was typed may be a
     recovery code instead, and a new code that is used is confirmed by that. A gate that was
     removed presents the secret it kept for the vault.
@@ -669,15 +685,16 @@ def settle(password: Optional[str] = None,
             opened = handle.slot_opened_by(name, secret)
             if opened == name + vault.STAGED:
                 handle.promote(name)
-            elif opened is None:
-                # A joint slot is made only by the change-over below, which asks first. A
-                # policy other than both that finds one is a change away from it, cut short.
-                if name != vault.JOINT and vault.JOINT in vault.factors():
-                    handle.beside_joint(name, secret)
-                elif name != vault.JOINT:
-                    handle.ensure(name, secret)
-            elif name != "recovery":
-                handle.discard(name)
+            elif opened is not None:
+                if name != "recovery":
+                    handle.discard(name)
+            elif name in ("password", "key") and vault.JOINT in vault.factors():
+                # A policy other than both that finds the joint slot: a change away from both
+                # that was cut short.
+                handle.beside_joint(name, secret)
+            elif name != vault.JOINT:
+                # A joint slot is made only by the change-over below, which asks first.
+                handle.ensure(name, secret)
         if joint is not None:
             _change_over(handle, joint)
         _follow_the_gate(handle)
