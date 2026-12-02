@@ -13,8 +13,8 @@ import sys
 import psutil
 import pytest
 
+from src.core import flash_core, tool_process
 from src.core import os_catalog as oc
-from src.core import tool_process
 
 
 def _silent(_):  # on_line sink
@@ -280,7 +280,9 @@ def test_gpg_good_status_needs_zero_exit_and_whole_tree(monkeypatch, verify, arg
 
     assert verify(*args, _PARROT_FPR, lines.append) is not True
     if isinstance(code, tool_process.Cut) or not gone:
-        assert any("could not be started" in line or "tool" in line for line in lines)
+        end = flash_core.tool_ended(code, "gpg", seen_gone=gone, whole=120,
+                                    on_port=False, writes_board=False)
+        assert any(end.message in line for line in lines)
 
 
 @pytest.mark.parametrize("verify,args,tail", [
