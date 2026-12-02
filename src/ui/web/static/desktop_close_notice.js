@@ -32,7 +32,7 @@
       return;
     }
     words.textContent = answer.work.map(function (work) {
-      return work.kind + " on " + work.target + ": " + work.phase + ". " + work.consequence;
+      return work.kind + " " + (work.relation || "on") + " " + work.target + ": " + work.phase + ". " + work.consequence;
     }).join("\n") || (answer.error ? "Close did not finish." : "Work has ended. Closing the app.");
     status.textContent = answer.error
       ? "Close did not finish: " + answer.error + ". The app is still open."

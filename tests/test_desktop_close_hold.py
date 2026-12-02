@@ -76,7 +76,8 @@ def test_failed_fence_is_retried_before_a_later_close_is_allowed():
 
 def test_tracked_board_work_changes_from_unknown_to_erase():
     tracker, engine = WorkTracker(), FlashEngine()
-    release = tracker.reserve("erase on board A", must_finish=True)
+    release = tracker.reserve("erase on board A", must_finish=True,
+                              kind="erase", target="board A")
     try:
         before_rows = tracked_board_work(tracker, engine)
         assert len(before_rows) == 1
@@ -90,6 +91,19 @@ def test_tracked_board_work_changes_from_unknown_to_erase():
             writing, = tracked_board_work(tracker, engine)
             assert writing.phase == "writing" and not writing.stoppable
             assert "erase" in writing.consequence
+    finally:
+        release()
+
+
+def test_tracked_work_does_not_parse_its_display_label():
+    tracker, engine = WorkTracker(), FlashEngine()
+    release = tracker.reserve("flash with Sample on a desk", must_finish=True,
+                              kind="flash", target="Sample on a desk", relation="with")
+    try:
+        row, = tracked_board_work(tracker, engine)
+        assert (row.kind, row.target, row.phase) == (
+            "flash", "Sample on a desk", "unknown")
+        assert row.relation == "with"
     finally:
         release()
 
