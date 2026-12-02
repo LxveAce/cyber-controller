@@ -48,6 +48,18 @@ def test_adb_quiet_uses_the_owned_runner(monkeypatch):
     assert seen[0]["whole"] == 30
 
 
+def test_adb_does_not_accept_a_tree_not_seen_gone(monkeypatch):
+    def run(argv, on_line, **options):
+        on_line(adb.tool_process.RunnerNotice(f"[note] {adb.tool_process.NOT_SEEN_GONE}"))
+        return 0
+
+    monkeypatch.setattr(adb.tool_process, "run", run)
+    lines = []
+    code, output = adb._run_adb([sys.executable, "-c", "pass"], lines.append)
+    assert code == -1 and output == ""
+    assert adb.tool_process.NOT_SEEN_GONE in lines[-1]
+
+
 # ── _host_allowed (narrower than sd_backend — github only, no kali) ────────
 @pytest.mark.parametrize("host,ok", [
     ("github.com", True),

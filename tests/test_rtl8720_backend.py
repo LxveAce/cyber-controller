@@ -664,6 +664,22 @@ def test_flash_ambd_success_argv_and_detection(tmp_path, monkeypatch):
     assert any("verified" in l.lower() for l in out.lines)
 
 
+def test_flash_ambd_does_not_verify_a_tree_not_seen_gone(tmp_path, monkeypatch):
+    monkeypatch.setattr(rtl, "find_ambd_tool", lambda explicit=None: "/fake/upload_image_tool_linux")
+
+    def run(argv, on_line, **options):
+        on_line("verifying km0 km4 and app blocks....ok.")
+        on_line("done.")
+        on_line(rtl.tool_process.RunnerNotice(f"[note] {rtl.tool_process.NOT_SEEN_GONE}"))
+        return 0
+
+    monkeypatch.setattr(rtl.tool_process, "run", run)
+    log = _Collector()
+    rc = rtl.flash_ambd("PORT-OF-A-TEST", _make_bundle(tmp_path), on_line=log)
+    assert rc == -1
+    assert "flash complete" not in log.text.lower()
+
+
 def test_flash_ambd_failure_detected_from_output(tmp_path, monkeypatch):
     # The ImageTool exits 0 even on failure — success/failure is judged from output.
     monkeypatch.setattr(rtl, "find_ambd_tool",

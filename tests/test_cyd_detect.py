@@ -48,6 +48,33 @@ def test_flash_probe_refuses_a_tree_not_seen_gone(monkeypatch):
         cyd_detect._flash_probe("PORT-OF-A-TEST")
 
 
+def test_flash_probe_succeeds_only_for_a_gone_tree(monkeypatch):
+    seen = []
+
+    def run(argv, on_line, **options):
+        seen.append(options)
+        on_line("Hash of data verified.")
+        return 0
+
+    monkeypatch.setattr(cyd_detect.tool_process, "run", run)
+    monkeypatch.setattr(cyd_detect, "esptool_argv", lambda *args: ["inert-tool"])
+    assert cyd_detect._flash_probe("PORT-OF-A-TEST") is None
+    assert seen[0]["whole"] == 120
+
+
+def test_flash_probe_keeps_only_the_last_400_error_characters(monkeypatch):
+    def run(argv, on_line, **options):
+        on_line("x" * 500 + " last failure")
+        return 7
+
+    monkeypatch.setattr(cyd_detect.tool_process, "run", run)
+    monkeypatch.setattr(cyd_detect, "esptool_argv", lambda *args: ["inert-tool"])
+    with pytest.raises(RuntimeError) as error:
+        cyd_detect._flash_probe("PORT-OF-A-TEST")
+    assert str(error.value).endswith(" last failure")
+    assert len(str(error.value).split(": ", 1)[1]) == 400
+
+
 def _block(cyd, conf, ctrl, touch, variant, alive, ldr, r04="0x00000000", cap="0x00"):
     return (
         "\n=====CYD_PROBE=====\n"
