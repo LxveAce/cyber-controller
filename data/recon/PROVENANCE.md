@@ -1,9 +1,9 @@
 # Device catalog provenance
 
-The initial device catalog is a first-party file with deliberately zero entries. It includes no third-party records or device capability claims. The exact file has SHA-256 `25754e69a3f0e8fca65aeef8c56d23cfa333c5108f0dd9bc79badaed855c6f3b`.
+`device_catalog.json` is a first-party file for passive device reference data. Its `entries` array is empty. It names no devices and makes no claims about what any device can do.
 
-A successful read of this approved file returns an empty catalog. Missing, rejected, and unapproved files have distinct unavailable states. The loader checks the exact file digest before returning any rows.
+The file has SHA-256 `25754e69a3f0e8fca65aeef8c56d23cfa333c5108f0dd9bc79badaed855c6f3b`. Check it against `device_catalog.json` beside this note.
 
-For a populated asset, each row requires a stable source record ID, the SHA-256 of that record, and the applicable license identifier. Approval requires a review of the exact source records and redistribution rights before the loader can accept the new asset digest. Catalog entries describe passive reference data and confer no action permission.
+`device_catalog.schema.json` describes the format. A future entry must include a source record ID, that record's SHA-256 digest, and a licence identifier. The schema also requires an entry ID, a label, and a device family.
 
-The app resolves `data/recon/device_catalog.json` through `src.core.resources.resource_path`. The source and frozen distribution bindings for that exact location remain pending assembly review.
+Cyber Controller does not read this catalog yet.
