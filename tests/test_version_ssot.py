@@ -63,7 +63,8 @@ def test_a_release_tag_is_v_and_the_version():
 def test_full_version_order_and_tag_boundary():
     versions = ["2.1.0-alpha.1", "2.1.0-alpha.2", "2.1.0-beta.1",
                 "2.1.0-beta.2", "2.1.0-rc.1", "2.1.0"]
-    assert [parse_version(v) for v in versions] == sorted(parse_version(v) for v in versions)
+    keys = [parse_version(v) for v in versions]
+    assert all(before < after for before, after in zip(keys, keys[1:]))
     assert parse_release_tag("v2.1.0-beta.2") == parse_version("2.1.0-beta.2")
     with pytest.raises(ValueError):
         parse_version("v2.1.0-beta.2")
