@@ -222,6 +222,47 @@ def test_a_port_known_as_a_node_keeps_its_guard_if_renamed_while_opening(monkeyp
         hub.close()
 
 
+def test_replacing_a_live_record_with_a_node_keeps_an_earlier_guard(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    bus = EventBus()
+    hub = CrossCommHub(dm, bus, TargetPool(bus))
+    dm.add_device(Device(port="COM9", firmware="marauder"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, PROMPT)
+        assert dm.gate("COM9") is not None
+
+        dm.add_device(Device(port="COM9", firmware="lxvenode"))
+        assert dm.gate("COM9").relay is True
+        printed(port, "BOOTGATE: unlocked")
+
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+        hub.close()
+
+
+def test_a_plain_port_still_lifts_its_guard_on_ordinary_output(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    bus = EventBus()
+    hub = CrossCommHub(dm, bus, TargetPool(bus))
+    dm.add_device(Device(port="COM9", firmware="marauder"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, PROMPT, "ordinary output")
+
+        assert dm.gate("COM9") is None
+        assert dm._wires["COM9"].watch.relay is False
+    finally:
+        dm.close_connection("COM9")
+        hub.close()
+
+
 def test_stop_all_holds_the_node_and_still_reaches_another_board(page, monkeypatch):
     port, dm, hub, _client = page
     other = Recorder()
