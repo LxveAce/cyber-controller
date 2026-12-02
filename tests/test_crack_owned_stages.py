@@ -93,12 +93,13 @@ def test_aircrack_error_output_cannot_become_a_key_or_exhaustion(tmp_path, monke
     assert "exit 255" in result.detail
 
 
-def test_version_probe_uses_owned_capture_with_eight_second_limit(monkeypatch):
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_version_probe_uses_owned_capture_with_eight_second_limit(monkeypatch, exit_code):
     calls = []
 
     def capture(argv, **kwargs):
         calls.append((argv, kwargs))
-        return tool_process.CaptureResult(0, "version 1\n", "diagnostic\n", True)
+        return tool_process.CaptureResult(exit_code, "version 1\n", "diagnostic\n", True)
 
     monkeypatch.setattr(tool_process, "capture", capture)
     assert cp._probe_version(sys.executable, ("--version",)) == "version 1"
