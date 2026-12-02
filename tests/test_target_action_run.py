@@ -385,6 +385,32 @@ def test_a_qt_activity_receiver_gets_the_clean_routed_echo(bench):
     assert seen == [("route", "info", "[COM3] > unlock [removed]")]
 
 
+def test_a_nonsecret_route_keeps_its_echo_and_strips_a_name_line_end(bench, echoed,
+                                                                      monkeypatch):
+    board = bench.plug()
+    bench.with_table(monkeypatch, TargetAction(
+        "Show", "status {ssid}", "Show a name", ActionCategory.UTILITY))
+    target = dataclasses.replace(bench.found(), ssid="Lab\n[COM3] > unlock hunter2")
+    command = "status Lab[COM3] > unlock hunter2"
+
+    run = bench.run("Show", (command,), target=target)
+
+    assert run.outcome == "sent" and board.wire == [command]
+    assert echoed == [("route", f"[COM3] > {command}")]
+
+
+def test_a_secret_looking_network_name_stays_serial_data(bench, echoed):
+    board = bench.plug()
+    names = ("unlock hunter2", "Lab unlock hunter2 radio", "Lab unlock hunter2")
+    for number, name in enumerate(names, 1):
+        board.prints("unlock hunter2")
+        board.prints(f"AP: {name} BSSID: AA:BB:CC:DD:EE:{number:02X} Ch: 6 RSSI: -42")
+    board.prints("unlock hunter2")
+
+    assert [target.ssid for target in bench.pool.all()] == list(names)
+    assert echoed == []
+
+
 def test_whoever_listens_to_the_port_hears_each_line_a_run_wrote(bench):
     board = bench.plug()
     board.fails(4, not_written("sniffpmkid"))
