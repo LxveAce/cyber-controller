@@ -170,6 +170,30 @@ def test_what_is_set_while_the_settings_cannot_be_opened_holds_for_the_run(clien
     untouched(refused)
 
 
+def test_theme_held_with_another_edit_is_written_after_the_file_recovers(
+        client, refused, monkeypatch):
+    held = client.post("/api/settings", json={
+        "interface": {"theme": "dark"}, "serial": {"default_baud": 230400},
+    }, headers=TOKEN)
+
+    assert held.status_code == 200
+    assert held.get_json()["run_only"] is True
+    assert held.get_json()["settings"]["interface"]["theme"] == "dark"
+    untouched(refused)
+
+    monkeypatch.delattr(S, "open")
+    recovered = client.post("/api/settings", json={"updates": {"enabled": False}},
+                            headers=TOKEN)
+
+    assert recovered.status_code == 200
+    assert "run_only" not in recovered.get_json()
+    on_disk = json.loads(refused.read_text(encoding="utf-8"))
+    assert on_disk["interface"]["theme"] == "dark"
+    assert on_disk["serial"]["default_baud"] == 230400
+    assert on_disk["updates"]["enabled"] is False
+    assert on_disk["uploads"]["wigle_token"] == "secret"
+
+
 def test_a_reset_while_the_settings_cannot_be_opened_holds_for_the_run(client, refused):
     client.post("/api/settings", json={"serial": {"default_baud": 230400}}, headers=TOKEN)
 

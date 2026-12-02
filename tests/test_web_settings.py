@@ -175,11 +175,12 @@ def test_settings_reset_restores_defaults(_isolate):
 
 def test_depth_defaults_to_pro_and_is_saved_through_settings(_isolate):
     c = _client()
-    assert c.get("/api/settings").get_json()["settings"]["interface"] == {"mode": "pro"}
+    assert c.get("/api/settings").get_json()["settings"]["interface"] == {
+        "mode": "pro", "theme": "dark"}
     r = c.post("/api/settings", json={"interface": {"mode": "simple"}},
                headers={"X-CSRF-Token": "tok"})
     assert r.status_code == 200
-    assert r.get_json()["settings"]["interface"] == {"mode": "simple"}
+    assert r.get_json()["settings"]["interface"] == {"mode": "simple", "theme": "dark"}
     assert json.loads(_isolate.read_text(encoding="utf-8"))["interface"]["mode"] == "simple"
     assert _client().get("/api/settings").get_json()["settings"]["interface"]["mode"] == "simple"
 
@@ -189,6 +190,47 @@ def test_depth_rejects_an_unknown_mode(_isolate):
                        headers={"X-CSRF-Token": "tok"})
     assert r.status_code == 400 and "interface.mode" in r.get_json()["errors"]
     assert not _isolate.exists()
+
+
+def test_dark_theme_is_saved_and_returned_by_a_fresh_app(_isolate):
+    c = _client()
+    assert c.get("/api/settings").get_json()["settings"]["interface"]["theme"] == "dark"
+    assert not _isolate.exists()
+
+    saved = c.post("/api/settings", json={"interface": {"theme": "dark"}},
+                   headers={"X-CSRF-Token": "tok"})
+
+    assert saved.status_code == 200
+    assert saved.get_json()["settings"]["interface"]["theme"] == "dark"
+    assert json.loads(_isolate.read_text(encoding="utf-8"))["interface"]["theme"] == "dark"
+    assert _client().get("/api/settings").get_json()["settings"]["interface"]["theme"] == "dark"
+
+
+@pytest.mark.parametrize("theme", ["light", "Dark", "", None, 1, True, [], {}])
+def test_theme_rejects_every_other_value_without_saving(_isolate, theme):
+    app_settings.save_settings({"interface": {"mode": "simple"},
+                                "serial": {"default_baud": 9600}})
+    before = _isolate.read_bytes()
+    response = _client().post("/api/settings", json={
+        "interface": {"mode": "pro", "theme": theme},
+        "serial": {"default_baud": 230400},
+    }, headers={"X-CSRF-Token": "tok"})
+
+    assert response.status_code == 400
+    assert response.get_json()["errors"] == ["interface.theme"]
+    assert response.get_json()["error"] == "Only Dark is available as a theme."
+    assert _isolate.read_bytes() == before
+    assert _client().get("/api/settings").get_json()["settings"]["interface"] == {
+        "mode": "simple", "theme": "dark"}
+
+
+def test_older_settings_file_reads_dark_without_rewriting(_isolate):
+    old = b'{"interface":{"mode":"simple"},"serial":{"default_baud":9600}}'
+    _isolate.write_bytes(old)
+
+    assert _client().get("/api/settings").get_json()["settings"]["interface"] == {
+        "mode": "simple", "theme": "dark"}
+    assert _isolate.read_bytes() == old
 
 
 def test_workspace_opens_in_the_stored_depth():
