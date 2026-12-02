@@ -123,12 +123,12 @@ class FlashOutcome:
 
 
 #: What a record's ``stopped`` holds for work whose tool the app ended for its silence.
-STOPPED_SILENT = "silent"
+STOPPED_SILENT = flash_core.TOOL_STOPPED_SILENT
 #: What a record's ``stopped`` holds for work that a person cancelled.
-STOPPED_CANCELLED = "cancelled"
-STOPPED_TIMED_OUT = "timed out"
-STOPPED_OUTPUT_HELD = "output held"
-STOPPED_NOT_GONE = "not gone"
+STOPPED_CANCELLED = flash_core.TOOL_STOPPED_CANCELLED
+STOPPED_TIMED_OUT = flash_core.TOOL_STOPPED_TIMED_OUT
+STOPPED_OUTPUT_HELD = flash_core.TOOL_STOPPED_OUTPUT_HELD
+STOPPED_NOT_GONE = flash_core.TOOL_STOPPED_NOT_GONE
 #: What ``FlashEngine.cancel`` answers: the work was asked to stop; no work that the cancel
 #: names holds the port; the work writes, and the cancel did not say that a stop in the middle
 #: of the write is meant; nothing the app has can stop the work.
@@ -780,20 +780,9 @@ def _named_as_a_raw_binary(name: str) -> str:
 
 
 def _not_started(program: str, doing: str = "flash") -> str:
+    if doing == "flash":
+        return flash_core.tool_not_started(program)
     return f"{_NOT_DONE[doing]} The program {program} could not be started."
-
-
-def _tool_silent(program: str) -> str:
-    """The words for a tool other than esptool that the app ended for its silence."""
-    return (f"{tool_process.silent_said(os.path.basename(program), tool_process.TOOL_SILENCE)} "
-            "What it had written to the board is not known.")
-
-
-def _tool_cancelled(program: str) -> str:
-    """The words for a tool other than esptool that the app ended because its flash was
-    cancelled, once it had the board."""
-    return (f"Cancelled while {os.path.basename(program)} was writing. What it had written to "
-            "the board is not known.")
 
 
 #: Each kind of file (``firmware_file``), as a sentence names it.
@@ -1836,45 +1825,12 @@ class FlashEngine:
 
         Both runners preserve the runner's typed answer, distinct from a process exit code.
         A Realtek run also says whether the tree was seen gone and what whole limit it used."""
-        if code is tool_process.NOT_STARTED:
-            return cls._refused(progress, _not_started(program))
-        name = os.path.basename(program)
-        duration = f" after {tool_process._how_long(whole)}" if whole is not None else ""
-        endings = {
-            tool_process.SILENT: (_tool_silent(program), STOPPED_SILENT),
-            tool_process.CANCELLED: (_tool_cancelled(program), STOPPED_CANCELLED),
-            tool_process.TIMED_OUT: (
-                f"The app ended the {name} tool{duration} because it "
-                f"{tool_process.END_WORDS[tool_process.TIMED_OUT]}. "
-                "What is on the board now is not known.", STOPPED_TIMED_OUT),
-            tool_process.OUTPUT_HELD: (
-                f"The {name} tool {tool_process.END_WORDS[tool_process.OUTPUT_HELD]}, so the "
-                "app ended it. What is on the board now is not known.", STOPPED_OUTPUT_HELD),
-        }
-        if isinstance(code, tool_process.Cut) and code in endings:
-            message, stopped = endings[code]
-            if not seen_gone:
-                message += " " + tool_process.NOT_SEEN_GONE
-                stopped = STOPPED_NOT_GONE
-            if progress:
-                progress(0, message)
-            return FlashOutcome(False, message=message, wrote=None, stopped=stopped)
-        if code == 0 and not seen_gone:
-            message = (f"The {name} tool finished, but something it started may still hold the "
-                       f"port. {tool_process.NOT_SEEN_GONE} What is on the board now is not known.")
-            if progress:
-                progress(0, message)
-            return FlashOutcome(False, message=message, wrote=None, stopped=STOPPED_NOT_GONE)
-        detail = f" (exit {code})" if code > 0 else ""
-        message = ("" if code == 0 else f"The {os.path.basename(program)} tool ended with an error"
-                   f"{detail}. "
-                   "What is on the board now is not known.")
-        if not seen_gone:
-            message += " " + tool_process.NOT_SEEN_GONE
+        ended = flash_core.tool_ended(code, program, seen_gone=seen_gone, whole=whole,
+                                      on_port=tool_process._on_the_port())
         if progress:
-            progress(100 if code == 0 else 0, "Flash complete" if code == 0 else message)
-        return FlashOutcome(code == 0 and seen_gone, message=message, wrote=True,
-                            stopped=STOPPED_NOT_GONE if not seen_gone else "")
+            progress(100 if ended.ok else 0, "Flash complete" if ended.ok else ended.message)
+        return FlashOutcome(ended.ok, message=ended.message, wrote=ended.wrote,
+                            stopped=ended.stopped)
 
     def _tool_writes(self, program: str, argv: list, on_line: Callable[[str], None],
                      progress: ProgressCallback | None) -> FlashOutcome:

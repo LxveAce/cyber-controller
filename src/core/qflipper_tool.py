@@ -49,7 +49,7 @@ import zipfile
 from dataclasses import dataclass
 from typing import Callable, NamedTuple, Optional
 
-from . import tool_process
+from . import flash_core, tool_process
 
 Line = Callable[[str], None]
 
@@ -512,10 +512,8 @@ def flash_bundle(path: str, on_line: Line, *, allow_provision: bool = False,
                 # A scanner can hold a file open just after the tool read it.
                 log.warning("the folder %s of a flash could not be removed, and is left",
                             cleanup, exc_info=True)
-    code, seen_gone = result if isinstance(result, _OwnedRun) else (result, True)
-    from .flash_engine import FlashEngine
-
-    outcome = FlashEngine._tool_ended(code, cli, None, seen_gone=seen_gone)
+    code, seen_gone = (result, True) if isinstance(result, int) else result
+    outcome = flash_core.tool_ended(code, cli, seen_gone=seen_gone)
     if not outcome.ok:
         on_line(f"[error] {outcome.message}")
     return code if code != 0 else (0 if outcome.ok else 1)

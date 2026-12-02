@@ -642,7 +642,84 @@ def _runs_esptool(argv) -> bool:
     return list(argv[1:3]) == ["-m", "esptool"] or list(argv[1:2]) == ["--_run-esptool"]
 
 
-def _run_stream(argv: List[str], on_line: Line) -> int:
+class StreamResult(NamedTuple):
+    code: int
+    seen_gone: bool
+
+
+class ToolEnd(NamedTuple):
+    ok: bool
+    message: str
+    wrote: bool | None
+    stopped: str
+
+
+TOOL_STOPPED_SILENT = "silent"
+TOOL_STOPPED_CANCELLED = "cancelled"
+TOOL_STOPPED_TIMED_OUT = "timed out"
+TOOL_STOPPED_OUTPUT_HELD = "output held"
+TOOL_STOPPED_NOT_GONE = "not gone"
+
+
+def tool_not_started(program: str) -> str:
+    return f"Nothing was written. The program {program} could not be started."
+
+
+def tool_ended(code: int, program: str, *, seen_gone: bool = True,
+               whole: float | None = None, on_port: bool = True) -> ToolEnd:
+    """Decide a flash tool's outcome from its runner answer and observed tree state."""
+    if code is tool_process.NOT_STARTED:
+        return ToolEnd(False, tool_not_started(program), False, "")
+    name = os.path.basename(program)
+    not_seen = tool_process.NOT_SEEN_GONE if on_port else tool_process.NOT_SEEN_END
+    duration = f" after {tool_process._how_long(whole)}" if whole is not None else ""
+    endings = {
+        tool_process.SILENT: (
+            f"{tool_process.silent_said(name, tool_process.TOOL_SILENCE)} "
+            "What it had written to the board is not known.", TOOL_STOPPED_SILENT),
+        tool_process.CANCELLED: (
+            f"Cancelled while {name} was writing. What it had written to the board is not known.",
+            TOOL_STOPPED_CANCELLED),
+        tool_process.TIMED_OUT: (
+            f"The app ended the {name} tool{duration} because it "
+            f"{tool_process.END_WORDS[tool_process.TIMED_OUT]}. "
+            "What is on the board now is not known.", TOOL_STOPPED_TIMED_OUT),
+        tool_process.OUTPUT_HELD: (
+            f"The {name} tool {tool_process.END_WORDS[tool_process.OUTPUT_HELD]}, so the "
+            "app ended it. What is on the board now is not known.", TOOL_STOPPED_OUTPUT_HELD),
+    }
+    if isinstance(code, tool_process.Cut) and code in endings:
+        message, stopped = endings[code]
+        if not seen_gone:
+            message += " " + not_seen
+            if on_port:
+                stopped = TOOL_STOPPED_NOT_GONE
+        return ToolEnd(False, message, None, stopped)
+    if code == 0 and not seen_gone:
+        message = (f"The {name} tool finished, but something it started may still hold the "
+                   f"port. {not_seen} What is on the board now is not known.") if on_port else (
+                   f"The {name} tool finished. {not_seen} "
+                   "What is on the board now is not known.")
+        return ToolEnd(False, message, None, TOOL_STOPPED_NOT_GONE)
+    detail = f" (exit {code})" if code > 0 else ""
+    message = ("" if code == 0 else f"The {name} tool ended with an error{detail}. "
+               "What is on the board now is not known.")
+    if not seen_gone:
+        message += " " + not_seen
+    return ToolEnd(code == 0 and seen_gone, message, True,
+                   TOOL_STOPPED_NOT_GONE if not seen_gone else "")
+
+
+def stream_result(value: int | StreamResult, lines=()) -> StreamResult:
+    """Keep the runner's tree observation beside a caller's process code."""
+    if isinstance(value, StreamResult):
+        return value
+    unseen = any(isinstance(line, tool_process.RunnerNotice) and line.endswith(
+        (tool_process.NOT_SEEN_GONE, tool_process.NOT_SEEN_END)) for line in lines)
+    return StreamResult(value, not unseen)
+
+
+def _run_stream(argv: List[str], on_line: Line, *, result: bool = False) -> int | StreamResult:
     """Run a tool, pass each line it prints on without the codes of a terminal, and give its
     exit code.
 
