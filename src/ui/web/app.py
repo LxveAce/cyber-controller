@@ -4030,7 +4030,10 @@ def create_app(
         # The listener is closed, but an active request can still be writing firmware.
         # Give those requests the full flash timeout before disconnecting their clients
         # or removing observers.
-        os_work.wait()
+        try:
+            os_work.wait_for_close(server_lifecycle.FLASH_WAIT_SECONDS)
+        except TimeoutError as exc:
+            log.error("OS write close wait ended: %s", exc)
         callbacks.close(timeout=server_lifecycle.FLASH_WAIT_SECONDS)
         # Engine.IO disconnect() waits for queue.join(). A polling client may leave a close
         # sentinel queued, so desktop teardown must not depend on another client request.

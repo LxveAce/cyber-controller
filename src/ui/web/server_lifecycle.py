@@ -217,6 +217,10 @@ class OwnedWebServer:
         return self._thread is not None and self._thread.is_alive()
 
     @property
+    def app(self):
+        return self._server.app
+
+    @property
     def failure(self) -> BaseException | None:
         """The error that ended the serving thread on its own, or None while it has not failed."""
         return self._failure
