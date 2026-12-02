@@ -330,6 +330,7 @@ with storage_fence():
     print("held", flush=True)
     sys.stdin.readline()
 """
+FIRST_LINE_TIMEOUT = 60.0
 
 
 def _holder_process():
@@ -338,8 +339,29 @@ def _holder_process():
     child = subprocess.Popen(
         [sys.executable, "-c", _HOLDER], cwd=Path(__file__).resolve().parent.parent,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    assert child.stdout.readline().strip() == "held"
-    return child
+    lines = []
+    reader = threading.Thread(target=lambda: lines.append(child.stdout.readline()), daemon=True)
+    reader.start()
+    try:
+        reader.join(FIRST_LINE_TIMEOUT)
+        assert not reader.is_alive(), "the lock holder did not print its first line"
+        assert lines and lines[0].strip() == "held", "the lock holder did not print held"
+        return child
+    except BaseException:
+        if child.poll() is None:
+            child.kill()
+        child.wait(10)
+        reader.join(10)
+        child.stdout.close()
+        child.stdin.close()
+        raise
+
+
+def test_a_silent_lock_holder_fails_before_its_first_line(monkeypatch):
+    monkeypatch.setattr("tests.test_storage_lock._HOLDER", "import sys; sys.stdin.readline()")
+    monkeypatch.setattr("tests.test_storage_lock.FIRST_LINE_TIMEOUT", 0.1, raising=False)
+    with pytest.raises(AssertionError, match="did not print"):
+        _holder_process()
 
 
 def test_a_second_process_holding_the_lock_makes_this_one_busy():
