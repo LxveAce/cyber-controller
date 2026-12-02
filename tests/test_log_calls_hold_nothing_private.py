@@ -1,11 +1,11 @@
-"""No log call at INFO or above hands the log a name that holds something private: a network's
+"""No log call at DEBUG or above hands the log a name that holds something private: a network's
 name, a password, a key, a token, a command or a line sent to or read from a board, a payload, a
 place, a device's address, a URL, a path, a host or a user. What is written at INFO goes into the
 log file and the recent-log buffer that a report is made from.
 
 Every file under src is read, but the Qt and Tk windows, which nothing starts. A call is a log
-call when it calls info, warning, warn, error, exception or critical on a logger; log on a logger
-with a level that is not DEBUG; or a helper of the app's own that hands a level it was given on
+call when it calls debug, info, warning, warn, error, exception or critical on a logger; log on a logger
+with any level; or a helper of the app's own that hands a level it was given on
 to a logger's log. Every argument of such a call is read, the format among them, and every
 keyword's value. A name, an attribute and a key read with ["..."] or .get("...") are looked at.
 
@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LEFT_OUT = ("src/ui/qt/", "src/ui/tk/")
-LEVELS = {"info", "warning", "warn", "error", "exception", "critical"}
+LEVELS = {"debug", "info", "warning", "warn", "error", "exception", "critical"}
 PRIVATE = {"ssid", "essid", "password", "passwd", "psk", "pwd", "token", "secret", "key",
            "command", "cmd", "pre_cmd", "command_template", "line", "payload", "raw", "lat",
            "lon", "latitude", "longitude", "bbox", "hashline", "mac", "bssid", "target_key",
@@ -60,6 +60,11 @@ ALLOWED = [
      'refusal)',
      "Names the target a rule did not fire for: for a Wi-Fi target its MAC, which a report "
      "takes out (diagnostics.redact). A person who set the rule needs to see which one."),
+    ('src/core/cross_comm.py',
+     'log.debug("AutoRouter: rule %r matched target %s -> %s", rule.name, target_key, '
+     'without_secrets(cmd)[0])',
+     "The target key names the match for a person debugging a rule. It can hold a device "
+     "identifier; the command beside it is cut at its first known secret."),
     ('src/core/macro_recorder.py',
      'log.info("Macro deleted: %s", path)',
      OWN_FILE),
@@ -90,6 +95,10 @@ ALLOWED = [
     ('src/security/audit_trail.py',
      'log.warning("The last record of %s could not be read", path)',
      OWN_FILE),
+    ('src/security/audit_trail.py',
+     'log.debug("The count of records not written is in %s", path)',
+     "The path is the configured activity-log file with .unwritten appended. It names the "
+     "count that could not be read, and may include the home folder in DEBUG."),
     ('src/security/encrypted_storage.py',
      'log.info("Secure storage loaded: %s", path)',
      OWN_FILE),
@@ -137,9 +146,13 @@ ALLOWED = [
      'log.warning("Binding to %s WITHOUT TLS — credentials/serial output are in '
      'cleartext.", host)',
      OWN_SERVER),
+    ('src/ui/web/app.py',
+     'log.debug("WebSocket client authenticated as %s", session.get("user"))',
+     "The value is the verified account name, or cc-desktop after local bootstrap. "
+     "It is not the password or session token."),
 ]
 #: Functions that hand on less than they are given: what goes into them is not read.
-WRITES_LESS = {"first_word"}
+WRITES_LESS = {"first_word", "without_secrets"}
 
 
 def _named(node: ast.AST) -> str:
@@ -197,13 +210,13 @@ def _wrappers(trees) -> set[str]:
 
 
 def _handed_over(call: ast.Call, wrappers: set[str]) -> list[ast.AST]:
-    """What a log call at INFO or above hands the log: every argument, the format among them,
+    """What a log call at DEBUG or above hands the log: every argument, the format among them,
     and every keyword's value. Any other call hands over nothing."""
     values = [*call.args, *(keyword.value for keyword in call.keywords)]
     if _on_a_logger(call, LEVELS):
         return values
     if _on_a_logger(call, {"log"}) or _named(call) in wrappers:
-        return values[1:] if call.args and _named(call.args[0]) != "DEBUG" else []
+        return values[1:] if call.args else []
     return []
 
 
@@ -300,6 +313,7 @@ def test_a_name_after_the_format_and_a_value_in_an_f_string_are_found(tmp_path):
         'log.warning(f"{cmd}")',
         'log.error("to %s: %s", port, target.ssid)',
         'log.critical("%s", cmd.strip())',
+        'log.debug("%s", cmd)',
     ]
 
 
@@ -329,6 +343,21 @@ def test_a_call_of_log_with_its_level_and_of_a_helper_that_forwards_one_is_found
         'self._safe_log(logging.WARNING, "%s", cmd)',
         '_safe_log(logging.ERROR, "%s", ssid)',
         'log.warn("%s", ssid)',
+        'log.log(logging.DEBUG, "%s", ssid)',
+        'self._safe_log(logging.DEBUG, "%s", cmd)',
+    ]
+
+
+def test_debug_calls_check_commands_and_accept_the_command_secret_cleaner(tmp_path):
+    assert _found(tmp_path, (
+        '    log.debug("%s", cmd)\n'
+        '    log.log(logging.DEBUG, "%s", line)\n'
+        '    self._safe_log(logging.DEBUG, "%s", command)\n'
+        '    log.debug("%s", without_secrets(command)[0])\n'
+    )) == [
+        'log.debug("%s", cmd)',
+        'log.log(logging.DEBUG, "%s", line)',
+        'self._safe_log(logging.DEBUG, "%s", command)',
     ]
 
 
@@ -369,7 +398,7 @@ def test_a_message_the_same_function_built_from_a_private_name_is_found(tmp_path
         '    opened = f"opened {port}"\n'
         '    log.info(opened)\n'
         '    log.debug(joined)\n'
-    )) == ['log.info(joined)']
+    )) == ['log.info(joined)', 'log.debug(joined)']
 
 
 def test_the_qt_and_tk_windows_are_not_read(tmp_path):
