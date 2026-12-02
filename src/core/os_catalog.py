@@ -698,6 +698,21 @@ def list_catalog_cli() -> int:
     return 0
 
 
+def build_erase_question(disk: Dict, image_name: str, version: str = "",
+                         digest: str = "") -> str:
+    kind = ("fixed external disk" if disk.get("fixed") is True else
+            "removable drive" if disk.get("fixed") is False else
+            "drive whose removability is not known")
+    labels = ", ".join(disk.get("labels", [])) or "no named volumes"
+    image = " ".join(part for part in (image_name, version) if part)
+    check = f" ({digest})" if digest else ""
+    return (f"ERASE EVERYTHING on the {kind} {disk['name']} "
+            f"({disk['size']} bytes, {disk['device']}; volumes: {labels}) "
+            f"and write {image}{check}? This app cannot tell two blank media of the same size "
+            "apart, or two media made from the same image apart. "
+            "Do not change the card or stick after answering this question.")
+
+
 def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optional[str] = None,
                      sig: Optional[str] = None, assume_yes: bool = False, offline: bool = False) -> int:
     """Interactive CLI for ``cyber-controller --flash-os <id>``. Destructive — erases the target USB."""
@@ -753,13 +768,8 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
             print("Drive or volume labels could not be read; aborted.", file=sys.stderr)
             return 1
         card = fresh[0]
-        kind = ("fixed external disk" if card.get("fixed") is True else
-                "removable drive" if card.get("fixed") is False else
-                "drive whose removability is not known")
-        labels = ", ".join(card.get("labels", [])) or "no named volumes"
-        print(f"\n*** ERASE EVERYTHING on the {kind} {card['name']} "
-              f"({card['size']} bytes, {dev}; volumes: {labels}) and write "
-              f"{entry.name} {prepared.resolved.version}. ***")
+        print(f"\n*** {build_erase_question(card, entry.name, prepared.resolved.version,
+                                           prepared.digest)} ***")
         if input(f"  Type the device to confirm ({dev}): ").strip() != dev:
             print("Confirmation mismatch — aborted.", file=sys.stderr)
             return 2

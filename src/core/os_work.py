@@ -202,17 +202,8 @@ class OSWorkService:
                     raise ValueError("application is closing")
                 job.prepared = prepared
                 job.confirmation = secrets.token_urlsafe(24)
-                labels = ", ".join(job.disk["labels"]) or "no named volumes"
-                kind = ("fixed external disk" if job.disk["fixed"] is True else
-                        "removable drive" if job.disk["fixed"] is False else
-                        "drive whose removability is not known")
-                job.question = (f"ERASE the entire {kind} {job.disk['name']} "
-                                f"({job.disk['size']} bytes, {job.disk['device']}; "
-                                f"volumes: {labels}) with {entry.name} "
-                                f"{prepared.resolved.version} ({prepared.digest})?")
-                if not job.disk.get("medium_id"):
-                    job.question += (" This app cannot tell two blank media of the same size apart."
-                                     " Do not change the card or stick after confirming.")
+                job.question = os_catalog.build_erase_question(
+                    job.disk, entry.name, prepared.resolved.version, prepared.digest)
                 if job.previous_unfinished:
                     job.question += (" A write to this drive was not seen to end."
                                      " The drive must be written again.")
