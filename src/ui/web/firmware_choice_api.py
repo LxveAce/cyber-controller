@@ -3,14 +3,14 @@ from __future__ import annotations
 
 from typing import Callable
 
-from flask import jsonify
+from flask import jsonify, session
 
 from src.core.device_manager import DeviceManager, PortState, can_choose_firmware
 from src.protocols import resolve_protocol_name
 
 
 def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
-             body: Callable[[], dict]) -> None:
+             body: Callable[[], dict], audit: Callable[..., None]) -> None:
     @app.route("/api/device/firmware", methods=["POST"])
     @requires_auth
     @requires_csrf
@@ -33,10 +33,12 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
         if state is PortState.GATED:
             return jsonify({"error": f"Unlock the board on {port} or disconnect it before "
                                      "changing its firmware choice."}), 409
+        transition: dict[str, str] = {}
         if name:
-            accepted = dm.set_firmware(port, name, forced=True, require_live=True)
+            accepted = dm.set_firmware(port, name, forced=True, require_live=True,
+                                       transition=transition)
         else:
-            restored = dm.clear_firmware_choice(port)
+            restored = dm.clear_firmware_choice(port, transition=transition)
             accepted = restored is not None
             if accepted:
                 name = restored
@@ -63,6 +65,9 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
                 message = (f"Firmware choice cleared for {port}. STOP ALL will skip this board "
                            "until Identify names it. The board may still be transmitting. "
                            "The app has not proved what this board runs.")
+        audit("device_firmware_chosen" if requested.strip() else "device_firmware_cleared",
+              user=session.get("user"), port=port, from_firmware=transition["from"],
+              to_firmware=transition["to"])
         return jsonify({"port": port, "firmware": name,
                         "firmware_forced": bool(requested.strip()),
                         "port_state": state.value if state else None, "message": message})

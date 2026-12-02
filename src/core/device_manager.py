@@ -621,7 +621,8 @@ class DeviceManager:
             return [d for d in self._devices.values() if d.connected]
 
     def set_firmware(self, port: str, firmware: str, *, forced: bool = False,
-                     require_live: bool = False) -> bool:
+                     require_live: bool = False,
+                     transition: dict[str, str] | None = None) -> bool:
         """The single authoritative way to set a device's firmware. Updates ``Device.firmware`` + the
         ``firmware_forced`` flag and fires :meth:`on_device_changed`. ``forced=True`` marks a manual
         user choice (Broadcast/Devices) that re-autodetect must not clobber. Returns True if a device
@@ -643,6 +644,8 @@ class DeviceManager:
                 wire = self._wire_for(port)
                 if forced and wire is not None and wire.watch.gated:
                     return False
+                if transition is not None:
+                    transition.update({"from": dev.firmware, "to": firmware})
                 changed = self._choose_firmware(port, dev, firmware, forced)
             if changed:
                 self._set_line(port)
@@ -650,7 +653,8 @@ class DeviceManager:
             self._fire_changed(dev)
         return True
 
-    def clear_firmware_choice(self, port: str) -> str | None:
+    def clear_firmware_choice(self, port: str, *,
+                              transition: dict[str, str] | None = None) -> str | None:
         """Give this connection its pre-choice name back, or refuse when no choice is in force."""
         with self.firmware_choice(port):
             with self._lock:
@@ -664,6 +668,8 @@ class DeviceManager:
                 epoch = wire.epoch if wire is not None else 0
                 restored = (before[3] if (before is not None and before[0] is dev
                                           and before[1] is conn and before[2] == epoch) else "")
+                if transition is not None:
+                    transition.update({"from": dev.firmware, "to": restored})
                 changed = self._choose_firmware(port, dev, restored, False)
             if changed:
                 self._set_line(port)
