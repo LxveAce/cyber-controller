@@ -32,6 +32,8 @@ NO_FLASHABLE_IMAGE: frozenset[str] = frozenset({"kali_arm", "raspyjack"})
 
 NO_QFLIPPER = ("Needs qFlipper, which is not installed. Get it from the Flipper Zero card on the "
                "Dashboard.")
+NO_QFLIPPER_OTHER = ("Needs qFlipper-cli, which was not found on this computer. Install qFlipper "
+                     "for this system and put qFlipper-cli on PATH, then try again.")
 NO_QFLIPPER_CLI = ("Needs qFlipper-cli, which was not found on this computer. The qFlipper app "
                    "with a window is here, and it can install the package by hand.")
 YOUR_FILE = ("Needs a firmware file from this computer. It is flashed as a file of your own, not "
@@ -155,7 +157,9 @@ def _not_shown(record: Backend) -> str:
 def _not_found(backend: str, record: Backend) -> str:
     if backend != "qflipper":
         return f"Needs {record.tool}, which was not found on this computer."
-    return NO_QFLIPPER_CLI if qflipper_tool.find_qflipper().gui else NO_QFLIPPER
+    if qflipper_tool.find_qflipper().gui:
+        return NO_QFLIPPER_CLI
+    return NO_QFLIPPER if qflipper_tool.can_provision() else NO_QFLIPPER_OTHER
 
 
 # Groups of the list, in the order a page shows them. A profile goes to the first group whose

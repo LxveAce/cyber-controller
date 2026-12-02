@@ -1298,7 +1298,7 @@ def create_app(
             "cli": tools.cli,
             "gui": tools.gui,
             "source": tools.source,
-            "can_provision": os.name == "nt",
+            "can_provision": qflipper_tool.can_provision(),
             "tools_dir": qflipper_tool.default_qflipper_dir(),
             "control_ops": [
                 {"op": op, **meta} for op, meta in qflipper_tool.CONTROL_OPS.items()

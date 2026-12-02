@@ -279,14 +279,18 @@ def test_a_flipper_firmware_is_refused_where_qflipper_cannot_be_fetched(monkeypa
         flippers = [row for row in made.client.get("/api/firmware-list").get_json()["rows"]
                     if row["backend"] == "qflipper"]
         answers = [_post(made, port=PORT, profile_id=row["name"], **word) for row in flippers]
+        can_fetch = made.client.get("/api/qflipper").get_json()["can_provision"]
     finally:
         made.close()
 
     assert len(flippers) == 3
+    guidance = ("Needs qFlipper-cli, which was not found on this computer. Install qFlipper "
+                "for this system and put qFlipper-cli on PATH, then try again.")
+    assert can_fetch is False
     assert all((row["reason"], row["why"], row["tool_found"]) == (
-        flash_badges.NO_QFLIPPER, "no tool", False) for row in flippers)
+        guidance, "no tool", False) for row in flippers)
     assert [(answer.status_code, answer.get_json()) for answer in answers] == [
-        (409, {"error": flash_badges.NO_QFLIPPER, "why": "no tool", "key": ""})] * 3
+        (409, {"error": guidance, "why": "no tool", "key": ""})] * 3
     assert made.nothing_left()
 
 
