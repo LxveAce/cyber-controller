@@ -420,7 +420,7 @@ class Esptool:
         self.runs, self.ran, self.said, self.answers = list(runs), [], [], []
         self.engine = FlashEngine()
 
-        def run_stream(argv, on_line):
+        def run_stream(argv, on_line, **_kwargs):
             if tool_process.stop_asked():
                 return tool_process.not_started_cancelled(on_line, "esptool")
             self.ran.append(list(argv))
@@ -539,7 +539,7 @@ def test_a_package_that_a_cancel_kept_from_being_made_is_said_cancelled(monkeypa
     engine = FlashEngine()
     (tmp_path / "fw.hex").write_bytes(INTEL_HEX)
 
-    def run_stream(argv, on_line):
+    def run_stream(argv, on_line, **_kwargs):
         assert "generate" in argv or "genpkg" in argv, "nrfutil was handed the board"
         assert engine.cancel(PORT, WORK) == "asked"
         return tool_process.ended_cancelled(on_line, "nrfutil")
@@ -664,7 +664,8 @@ def test_a_tool_that_is_not_esptool_is_not_started_once_its_flash_is_cancelled(
     monkeypatch.setattr(flash_engine.shutil, "which", lambda program: f"C:/tools/{program}.exe")
     monkeypatch.setattr(flash_engine.qflipper_tool, "find_qflipper", lambda: SimpleNamespace(
         cli="C:/tools/qFlipper-cli.exe", gui=None))
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: handed.append(argv))
+    monkeypatch.setattr(flash_core, "_run_stream",
+                        lambda argv, on_line, **_kwargs: handed.append(argv))
     monkeypatch.setattr(flash_engine.shutil, "copyfile", lambda *paths: handed.append(paths))
     profile = FirmwareProfile(backend=backend, local_path=str(tmp_path / name),
                               raw={"uf2_target": str(drive)})
@@ -774,7 +775,8 @@ def test_a_flash_with_another_tool_fetches_nothing_once_it_is_cancelled(monkeypa
     monkeypatch.setattr(flash_core, "download_variant_image",
                         lambda build, cache, on_line: release.download(
                             build["url"], cache, build["name"], on_line))
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: pytest.fail("ran"))
+    monkeypatch.setattr(flash_core, "_run_stream",
+                        lambda argv, on_line, **_kwargs: pytest.fail("ran"))
 
     outcome = engine.flash_outcome(PORT, FirmwareProfile(backend="dfu", core_id="pico"),
                                    work_id=WORK)
@@ -865,7 +867,7 @@ def test_a_backup_that_was_cancelled_leaves_nothing_in_the_store(monkeypatch):
     esptool = Esptool(monkeypatch, (READ, 0), (["Reading at 0x00010000... (25 %)"], WHILE_IT_RUNS))
     run = flash_core._run_stream
 
-    def leaves_a_part(argv, on_line):
+    def leaves_a_part(argv, on_line, **_kwargs):
         if "read_flash" in argv:
             Path(argv[-1]).write_bytes(b"\x5a" * 100)
             Path(argv[-1] + ".meta").write_text("chip=esp32\n", encoding="utf-8")
@@ -1385,8 +1387,16 @@ def test_only_a_tool_run_on_the_port_leaves_something_on_it(monkeypatch, tmp_pat
     outcome = within(lambda: engine.flash_outcome(
         PORT, profile, lambda percent, message: said.append(message), work_id=WORK))
 
-    assert started == [["dfu", "genpkg"], ["dfu", "serial"]]
-    assert outcome == FlashOutcome(True, wrote=True)
+    if left_by == "the package":
+        assert started == [["dfu", "genpkg"]]
+        assert outcome == FlashOutcome(
+            False, message="Nothing was written. nrfutil could not make a package of fw.hex.",
+            wrote=False)
+    else:
+        assert started == [["dfu", "genpkg"], ["dfu", "serial"]]
+        assert not outcome.ok and outcome.wrote is None and outcome.stopped == "not gone"
+        assert "tool finished" in outcome.message
+        assert tool_process.NOT_SEEN_GONE in outcome.message
     assert ended == [f"# {leaves}"], "what was not seen gone was ended"
     if left_by == "the package":
         assert f"[note] {tool_process.NOT_SEEN_END}" in said
@@ -1423,7 +1433,7 @@ def test_another_tool_that_was_cancelled_wrote_what_nobody_knows(monkeypatch, tm
     with the same number. The runner says that it ended the tool, as it does."""
     (tmp_path / "fw.dfu").write_bytes(dfuse_file())
 
-    def run_stream(argv, on_line):
+    def run_stream(argv, on_line, **_kwargs):
         if code is tool_process.CANCELLED:
             return tool_process.ended_cancelled(on_line, "dfu-util.exe")
         return code
@@ -1592,7 +1602,7 @@ def test_a_download_a_cancelled_flash_used_can_be_deleted_however_its_tool_ended
         for process in tools_of_these_tests():
             process.kill()
 
-    assert outcome.stopped == "cancelled"
+    assert outcome.stopped == ("cancelled" if seen_gone else "not gone")
     assert free_while_it_ran == [True]
     assert flash_core.delete_download(RAW_NAME) is True
     assert not Path(downloads.folder(), RAW_NAME).exists()

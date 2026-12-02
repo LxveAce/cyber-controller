@@ -91,7 +91,7 @@ class Esptool:
         self.runs, self.ran, self.said = list(runs), [], []
         self.engine = FlashEngine()
 
-        def run_stream(argv, on_line):
+        def run_stream(argv, on_line, **_kwargs):
             self.ran.append(list(argv))
             lines, end = self.runs.pop(0)
             for line in lines:

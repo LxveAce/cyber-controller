@@ -198,7 +198,7 @@ def hackrf(monkeypatch):
     started: list[tuple[str, bytes]] = []
     tool = {"when_started": lambda: None, "started": started}
 
-    def run(argv, on_line):
+    def run(argv, on_line, **_kwargs):
         tool["when_started"]()
         started.append((argv[-1], Path(argv[-1]).read_bytes()))
         return 0
@@ -362,7 +362,7 @@ def the_boards_table(monkeypatch):
     table esptool cannot read."""
     table = {"read_into": [], "code": 0}
 
-    def run(argv, on_line):
+    def run(argv, on_line, **_kwargs):
         assert "read_flash" in argv, "only the board's table is read here"
         table["read_into"].append(argv[-1])
         if table["code"] == 0:
@@ -431,7 +431,7 @@ def test_every_way_a_flash_of_a_build_ends_removes_its_folder(
 WHOLE_IMAGE = merged_image_bytes(chip="esp32", flash_size_bytes=4 * MIB)[0]
 
 
-def a_tool_that_raised(argv, on_line):
+def a_tool_that_raised(argv, on_line, **_kwargs):
     raise OSError(errno.EIO, "The request could not be performed because of an I/O device error")
 
 
@@ -439,7 +439,7 @@ def a_tool_that_raised(argv, on_line):
 OWN_ENDS = {
     "refused: a file in Intel HEX": (
         "mine.hex", b":080000000102030405060708D4\r\n:00000001FF\r\n", None, False),
-    "a write that failed": ("mine.bin", WHOLE_IMAGE, lambda argv, on_line: 2, True),
+    "a write that failed": ("mine.bin", WHOLE_IMAGE, lambda argv, on_line, **_kwargs: 2, True),
     "a write that raised": ("mine.bin", WHOLE_IMAGE, a_tool_that_raised, None),
 }
 
@@ -452,7 +452,7 @@ def test_every_way_a_flash_of_a_file_of_ones_own_ends_removes_its_folder(monkeyp
     shutil.rmtree(firmware_files.folder())
     firmware_files.take(name, len(content), io.BytesIO(content).read)
     started = []
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: (
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: (
         started.append(argv), esptool(argv, on_line))[1])
 
     outcome = FlashEngine().flash_file_outcome("PORT-OF-A-TEST", name)
@@ -499,7 +499,7 @@ def test_a_folder_that_cannot_be_removed_is_left_and_the_answer_stays(
     flash, outcome = CALLERS[caller]
     firmwares, profile = flash(monkeypatch)
     if "backend" in profile:
-        monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 0)
+        monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: 0)
     left = []
 
     def held(path, *args, **options):
@@ -546,7 +546,7 @@ def test_a_copy_has_the_name_of_the_kept_file_for_a_tool_that_goes_by_its_ending
     monkeypatch.setattr(flash_engine.shutil, "which", lambda program: "/usr/bin/" + program)
     started = []
     monkeypatch.setattr(flash_core, "_run_stream",
-                        lambda argv, on_line: started.append(list(argv)) or 0)
+                        lambda argv, on_line, **_kwargs: started.append(list(argv)) or 0)
 
     assert firmwares.flash("first", backend="cc2538_bsl").ok
     handed = Path(started[0][-1])
@@ -622,7 +622,7 @@ def test_each_other_tool_works_from_the_flashs_own_copy_in_its_folder(
                 path.write_bytes(SPOILT)
         return given
 
-    def run(argv, on_line):
+    def run(argv, on_line, **_kwargs):
         if "genpkg" in argv:
             Path(argv[-1]).write_bytes(b"A PACKAGE NRFUTIL MADE")
         files.update({word: Path(word).read_bytes() for word in argv if os.path.isfile(word)})
@@ -745,7 +745,7 @@ def test_a_file_that_cannot_be_copied_is_refused_with_the_systems_reason(
     flash, chip = COPIED[copied]
     firmwares, profile, name = flash(monkeypatch)
     started = []
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: started.append(argv))
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: started.append(argv))
     reason = met_once_it_is_kept(monkeypatch, name, FAULTS[fault])
 
     outcome = firmwares.flash("first", **profile)
@@ -768,7 +768,7 @@ def test_a_file_of_ones_own_that_cannot_be_copied_is_refused_with_the_systems_re
                                                       io.BytesIO(APP_FOR_AN_ESP32).read))
     reason = FAULTS[fault](monkeypatch, path)
     started = []
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: started.append(argv))
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: started.append(argv))
 
     outcome = FlashEngine().flash_file_outcome("PORT-OF-A-TEST", "mine.bin")
 
@@ -809,7 +809,7 @@ def test_a_folder_that_cannot_be_made_is_refused_with_the_systems_reason(
     """A full disk, or a temp folder this account may not write to."""
     said, flashing = EACH_FLASH[flash](monkeypatch)
     started = []
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: started.append(argv))
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: started.append(argv))
     monkeypatch.setattr(flash_core, "read_board", lambda port, on_line: pytest.fail("read"))
 
     def no_room(suffix=None, prefix=None, dir=None):
@@ -831,7 +831,7 @@ def test_a_folder_that_cannot_be_made_is_refused_with_the_systems_reason(
 def test_every_flash_makes_its_folder_under_a_name_of_the_list(monkeypatch, temp, flash):
     """A flash that begins a day later removes only folders of those names."""
     _said, flashing = EACH_FLASH[flash](monkeypatch)
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 0)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: 0)
     real, made = tempfile.mkdtemp, []
 
     def making(suffix=None, prefix=None, dir=None):
@@ -1345,7 +1345,7 @@ def a_flash_of_a_file_of_ones_own(monkeypatch) -> FlashOutcome:
     shutil.rmtree(firmware_files.folder())
     whole = merged_image_bytes(chip="esp32", flash_size_bytes=4 * MIB)[0]
     firmware_files.take("mine.bin", len(whole), io.BytesIO(whole).read)
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 0)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: 0)
     return FlashEngine().flash_file_outcome("PORT-OF-A-TEST", "mine.bin")
 
 
@@ -1423,7 +1423,7 @@ def a_dead_mans_switch_bundle(monkeypatch, tmp_path) -> tuple:
              "sha256": hashlib.sha256(APP).hexdigest()}]}), encoding="utf-8")
     started = []
     monkeypatch.setattr(flash_core, "_run_stream",
-                        lambda argv, on_line: started.append(list(argv)) or 0)
+                        lambda argv, on_line, **_kwargs: started.append(list(argv)) or 0)
     return (lambda: flash_core.flash_suicide("PORT-OF-A-TEST", "esp32", str(bundle),
                                              lambda line: None),
             lambda: started[0][-1], flash_core.__name__)
@@ -1444,7 +1444,7 @@ def a_flipper_package(monkeypatch, tmp_path) -> tuple:
     started = []
     return (lambda: qflipper_tool.flash_bundle(
                 str(package), lambda line: None,
-                runner=lambda argv, on_line: started.append(list(argv)) or 0),
+                runner=lambda argv, on_line, **_kwargs: started.append(list(argv)) or 0),
             lambda: started[0][4], qflipper_tool.__name__)
 
 

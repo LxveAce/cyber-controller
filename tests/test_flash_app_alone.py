@@ -113,7 +113,7 @@ class Bench:
                              else b"\x01\x00\x00\x00" + b"\xff" * 0x1FFC)
             return str(path)
 
-        def run_stream(argv, on_line):
+        def run_stream(argv, on_line, **_kwargs):
             words = list(argv[3:])
             self.ran.append(words)
             chip = words[words.index("--chip") + 1]
