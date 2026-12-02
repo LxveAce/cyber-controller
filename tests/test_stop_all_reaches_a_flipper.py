@@ -141,8 +141,9 @@ def sent_words(port):
         "chat the Flipper sends its leave message before it stops.")
 
 
-def chosen_words(words):
-    return (words + " The firmware was chosen by you and is unverified. "
+def chosen_words(words, *, unverified=False):
+    proof = " and is unverified" if unverified else ""
+    return (words + f" The firmware was chosen by you{proof}. "
             "The app cannot tell whether the board stopped transmitting.")
 
 
@@ -349,7 +350,8 @@ def test_a_flipper_whose_write_is_refused_is_written_nothing_and_told_why(bench)
 
     assert [(r.status, r.detail, r.written) for r in results] == [
         ("failed", chosen_words("COM4 is waiting at its Dead Man's Switch prompt. "
-                                "Nothing was sent. Unlock the board first."), 0)]
+                                "Nothing was sent. Unlock the board first.",
+                                unverified=True), 0)]
     assert board.wire == []
 
 
@@ -388,7 +390,7 @@ def test_stop_all_refused_to_a_flipper_is_said_not_to_have_gone(ws, refuse):  # 
     [result] = [result for result in said["results"] if result["port"] == "COM8"]
     assert result == {"port": "COM8", "firmware": "flipper", "lines": [SHOWN],
                       "status": "failed", "written": 0, "of": 1,
-                      "detail": chosen_words(refusal)}
+                      "detail": chosen_words(refusal, unverified=refuse is gated_after_the_plan)}
     assert "Ctrl+C went" not in json.dumps(said)
     assert [record["port"] for record in records(ws)] == ["COM7"]
     assert (marauder.wire, flipper_board.wire) == (["stopscan\n"], [])
