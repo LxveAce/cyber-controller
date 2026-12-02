@@ -175,8 +175,8 @@ def _run_icacls(path: Path, grant_spec: str) -> bool:
         finally:
             kernel32.LocalFree(descriptor)
     except OSError as exc:
-        log.warning("win_acl: replacing explicit ACL for %s failed: %s "
-                    "(may be readable by other local accounts)", path, exc)
+        log.warning("win_acl: replacing explicit ACL failed: %s "
+                    "(may be readable by other local accounts)", exc)
         return False
     return True
 
