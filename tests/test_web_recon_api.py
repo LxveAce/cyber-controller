@@ -20,13 +20,15 @@ from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
 from src.core.recon.model import Hostname, Scan, scan_from_json  # noqa: E402
 from src.core.recon.nmap_command import SCRIPT_NAMES_NOTE  # noqa: E402
-from src.core.recon.radio_net import SERVICES  # noqa: E402
 from src.core.recon.radio_model import SurveyLog  # noqa: E402
+from src.core.recon.radio_net import SERVICES  # noqa: E402
 from src.core.recon.scan_store import ScanStore  # noqa: E402
 from src.core.recon.service import ReconService  # noqa: E402
 from src.ui.web import app as webapp  # noqa: E402
-from src.ui.web import recon_api  # noqa: E402
-from src.ui.web import server_lifecycle  # noqa: E402
+from src.ui.web import (  # noqa: E402
+    recon_api,
+    server_lifecycle,
+)
 from tests.recon_fakes import (  # noqa: E402
     BOARD,
     NMAP,

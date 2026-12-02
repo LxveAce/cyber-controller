@@ -452,8 +452,8 @@
   /* A full survey keeps new sightings at the expense of older ones. */
   function notKeptLine(count) {
     return "This survey is full. " + count + (count === 1
-      ? " row of something it had not heard before was not kept."
-      : " rows of things it had not heard before were not kept.");
+      ? " older sighting was dropped for a newer one."
+      : " older sightings were dropped for newer ones.");
   }
 
   /* Surveys lack host data. Other scans can also carry sightings. */
