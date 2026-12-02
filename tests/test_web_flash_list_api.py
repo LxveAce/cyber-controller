@@ -484,6 +484,16 @@ def test_another_spelling_of_a_refused_firmware_is_no_profile(monkeypatch, unlim
 
 # -- the order of the checks --------------------------------------------------------------------
 
+def test_a_refused_firmware_without_a_port_keeps_the_lists_reason(rig):
+    row = next(row for row in flash_badges.rows(_all_tools) if row.name == "HaleHound")
+
+    answer = _post(rig, profile_id=row.name)
+
+    assert answer.status_code == 409
+    assert answer.get_json() == _refused(row)
+    assert rig.nothing_left()
+
+
 @pytest.mark.parametrize("port", [None, "", "COM-NOWHERE"], ids=["no port", "empty", "unknown"])
 def test_a_row_that_cannot_be_flashed_never_answers_about_a_port(rig, port):
     row = next(row for row in flash_badges.rows(_all_tools) if row.name == "RayHunter")
