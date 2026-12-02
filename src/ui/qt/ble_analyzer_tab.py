@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import List, Optional
+from typing import Optional
 
-from src.core.ble_analyzer import BleAnalyzerModel, BleDevice
+from src.core.ble_analyzer import BleAnalyzerModel, graph_devices
 from src.core.broadcast import BroadcastVerb
 from src.core.device_manager import Origin
 
@@ -67,7 +67,6 @@ class BleScanController:
 _RSSI_TOP = -30       # graph top edge dBm (very strong)
 _RSSI_BOTTOM = -100   # graph bottom edge dBm (noise floor)
 _WINDOW_S = 60.0      # graph time span: the last minute, newest at the right edge
-_GRAPH_MAX_LINES = 6  # only the strongest N devices get a plotted line (keeps the graph readable)
 
 
 def rssi_to_y(rssi: float, top_px: float, height_px: float,
@@ -96,21 +95,6 @@ _PALETTE = ("#58a6ff", "#3fb950", "#d29922", "#f85149", "#bc8cff", "#39c5cf", "#
 
 def device_color(index: int) -> str:
     return _PALETTE[index % len(_PALETTE)]
-
-
-def graph_devices(model: BleAnalyzerModel, now: float, window_s: float = _WINDOW_S,
-                  limit: int = _GRAPH_MAX_LINES) -> "List[BleDevice]":
-    """The devices that get a plotted line: the strongest fresh ones with a sample in the window.
-    Pure so the view and its test agree on what's drawn."""
-    out = []
-    for dev in model.devices(sort="rssi"):
-        if dev.rssi is None:
-            continue
-        if any(t >= now - window_s for t, _ in dev.samples):
-            out.append(dev)
-        if len(out) >= limit:
-            break
-    return out
 
 
 def _rssi_color(rssi: "Optional[float]") -> str:

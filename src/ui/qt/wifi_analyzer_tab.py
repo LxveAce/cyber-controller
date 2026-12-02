@@ -16,38 +16,12 @@ widget is import-guarded and offscreen-renderable via render_native() for a wind
 from __future__ import annotations
 
 import time
-from typing import List, Optional, Tuple
+from typing import Optional
 
 from src.core.oui import lookup_vendor
-from src.core.wifi_analyzer import WifiAnalyzerModel, security_grade
+from src.core.wifi_analyzer import WifiAnalyzerModel, channel_bars, security_grade
 
 # ── pure pixel mapping (Qt-free, unit-testable) ──
-# The channel view always shows 2.4 GHz channels 1-14 as a stable, recognizable axis;
-# any higher (5 GHz)
-# channel a firmware actually reports is appended so it isn't lost.
-_BASE_CHANNELS: Tuple[int, ...] = tuple(range(1, 15))
-
-
-def channel_bars(model: WifiAnalyzerModel, now: float, ttl: float = 30.0,
-                 fresh_only: bool = True) -> "List[Tuple[int, int, Optional[int]]]":
-    """The channel-view bars: an ordered list of (channel, ap_count, strongest_rssi).
-    Pure so the view
-    and its test agree on what's drawn. Channels 1-14 form the baseline;
-    any extra channel that carries
-    an AP is appended in ascending order."""
-    occ = model.channel_occupancy(now, ttl, fresh_only)
-    channels = list(_BASE_CHANNELS)
-    for ch in sorted(occ):
-        if ch not in channels:
-            channels.append(ch)
-    out: "List[Tuple[int, int, Optional[int]]]" = []
-    for ch in channels:
-        count = occ.get(ch, 0)
-        strongest = model.strongest_on_channel(ch, now, ttl, fresh_only) if count else None
-        out.append((ch, count, strongest))
-    return out
-
-
 def _rssi_color(rssi: "Optional[float]") -> str:
     """Color-grade an RSSI: green strong → orange medium → red weak; muted if none."""
     if rssi is None:

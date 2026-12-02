@@ -314,3 +314,17 @@ class BleAnalyzerModel:
 
     def clear(self) -> None:
         self._devices.clear()
+
+
+def graph_devices(model: BleAnalyzerModel, now: float, window_s: float = 60.0,
+                  limit: int = 6) -> "List[BleDevice]":
+    """The strongest devices with a sample in the plotted time window."""
+    out = []
+    for dev in model.devices(sort="rssi"):
+        if dev.rssi is None:
+            continue
+        if any(t >= now - window_s for t, _ in dev.samples):
+            out.append(dev)
+        if len(out) >= limit:
+            break
+    return out

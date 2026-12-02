@@ -522,3 +522,19 @@ class WifiAnalyzerModel:
         self._aps.clear()
         self._client_macs.clear()
         self._essid_captures.clear()
+
+
+def channel_bars(model: WifiAnalyzerModel, now: float, ttl: float = 30.0,
+                 fresh_only: bool = True) -> "List[tuple[int, int, Optional[int]]]":
+    """Channel 1-14 baseline followed by observed extra channels in ascending order."""
+    occupancy = model.channel_occupancy(now, ttl, fresh_only)
+    channels = list(range(1, 15))
+    for channel in sorted(occupancy):
+        if channel not in channels:
+            channels.append(channel)
+    return [
+        (channel, occupancy.get(channel, 0),
+         model.strongest_on_channel(channel, now, ttl, fresh_only)
+         if occupancy.get(channel, 0) else None)
+        for channel in channels
+    ]
