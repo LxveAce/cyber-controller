@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import plistlib
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +14,8 @@ from src.core import os_catalog as catalog
 from src.core.backends import sd_backend as sd
 
 _DETECT_WINDOWS = sd._detect_sd_windows
+_DETECT_LINUX = sd._detect_sd_linux
+_DETECT_MACOS = sd._detect_sd_macos
 
 
 @pytest.mark.parametrize("image_id", ["tails", "kali", "arch", "parrot"])
@@ -44,7 +48,8 @@ def test_unchecked_preparation_never_starts_a_write(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, "download", lambda *_a, **_k: str(image))
     monkeypatch.setattr(catalog.sd, "write_image", lambda *_a, **_k: pytest.fail("raw write"))
 
-    assert catalog.prepare_os_image(entry, str(tmp_path), lambda _line: None).verification == "unverified"
+    prepared = catalog.prepare_os_image(entry, str(tmp_path), lambda _line: None)
+    assert prepared.verification == "unverified"
 
 
 def test_cli_uses_the_preparation_flow(tmp_path, monkeypatch):
@@ -67,10 +72,32 @@ def test_cli_uses_the_preparation_flow(tmp_path, monkeypatch):
     assert calls[0][1]["local_image"] == str(image)
 
 
+def test_cli_erase_question_names_fixed_disk_and_volumes(tmp_path, monkeypatch, capsys):
+    image = tmp_path / "arch.iso"
+    image.write_bytes(b"image bytes")
+    entry = catalog.get_image("arch")
+    resolved = catalog.Resolved("arch", "v", "https://example.invalid/arch.iso", "iso",
+                                "image_sig")
+    prepared = catalog.PreparedImage(entry, resolved, str(image), "digest", 11, "unverified")
+    card = {"device": "fake-disk", "name": "External SSD", "size": 4096, "bus": "USB",
+            "removable": True, "identity": "unique", "fixed": True,
+            "labels": ["DATA", "BACKUP"], "labels_known": True}
+    monkeypatch.setattr(catalog, "prepare_os_image", lambda *_a, **_k: prepared)
+    monkeypatch.setattr(catalog.sd, "detect_sd_cards", lambda _line: [card])
+    monkeypatch.setattr(catalog, "write_prepared_image", lambda *_a, **_k: 0)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "fake-disk")
+
+    assert catalog.run_os_flash_cli("arch", target="fake-disk", image=str(image)) == 0
+    question = capsys.readouterr().out
+    assert all(word in question for word in ("ERASE", "External SSD", "4096", "DATA",
+                                            "BACKUP", "fixed"))
+
+
 def test_windows_selection_carries_identity_and_volume_labels(monkeypatch):
     row = {"Number": 9, "FriendlyName": "External SSD", "Size": 8_000_000,
            "BusType": "USB", "IsSystem": False, "IsBoot": False,
-           "IsRemovable": False, "UniqueId": "disk-serial", "VolumeLabels": ["DATA", "BACKUP"]}
+           "IsRemovable": False, "UniqueId": "disk-serial", "VolumeLabels": ["DATA", "BACKUP"],
+           "LabelsKnown": True}
     monkeypatch.setattr(sd.subprocess, "run", lambda *_a, **_k: SimpleNamespace(
         returncode=0, stdout=json.dumps(row), stderr=""))
 
@@ -82,7 +109,50 @@ def test_windows_selection_carries_identity_and_volume_labels(monkeypatch):
     assert card["identity"] == "disk-serial"
     assert card["fixed"] is True
     assert card["labels"] == ["DATA", "BACKUP"]
+    assert card["labels_known"] is True
     assert card["system"] is False and card["boot"] is False
+
+
+def test_windows_single_volume_label_is_not_split_into_letters(monkeypatch):
+    row = {"Number": 9, "FriendlyName": "External", "Size": 4096, "BusType": "USB",
+           "IsSystem": False, "IsBoot": False, "IsRemovable": True, "UniqueId": "unique",
+           "VolumeLabels": "DATA", "LabelsKnown": True}
+    monkeypatch.setattr(sd.subprocess, "run", lambda *_a, **_k: SimpleNamespace(
+        returncode=0, stdout=json.dumps(row), stderr=""))
+    card, = _DETECT_WINDOWS(lambda _line: None)
+    assert card["labels"] == ["DATA"]
+
+
+def test_linux_external_disk_carries_nested_volume_and_boot_facts(monkeypatch):
+    row = {"blockdevices": [{"name": "fake", "type": "disk", "size": 4096,
+                              "rm": False, "tran": "usb", "model": "External SSD",
+                              "serial": "serial", "mountpoints": [None], "children": [
+                                  {"type": "part", "label": "DATA", "fstype": "vfat",
+                                   "mountpoints": ["/mnt/data"]},
+                                  {"type": "part", "label": None, "fstype": "ext4",
+                                   "mountpoints": ["/"]}]}]}
+    monkeypatch.setattr(sd.subprocess, "run", lambda *_a, **_k: SimpleNamespace(
+        returncode=0, stdout=json.dumps(row), stderr=""))
+    card, = _DETECT_LINUX(lambda _line: None)
+    assert card["identity"] == "serial"
+    assert card["fixed"] is True
+    assert card["labels"] == ["DATA", "(unlabeled)"]
+    assert card["boot"] is True and card["system"] is True
+
+
+def test_macos_external_disk_carries_volume_labels(monkeypatch):
+    listing = {"WholeDisks": ["disk9"], "AllDisksAndPartitions": [
+        {"DeviceIdentifier": "disk9", "Partitions": [
+            {"VolumeName": "DATA", "MountPoint": "/Volumes/DATA"}]}]}
+    info = {"TotalSize": 4096, "Removable": False, "Internal": False,
+            "MediaName": "External SSD", "BusProtocol": "USB", "SerialNumber": "serial"}
+    replies = iter([listing, info])
+    monkeypatch.setattr(sd.subprocess, "run", lambda *_a, **_k: SimpleNamespace(
+        returncode=0, stdout=plistlib.dumps(next(replies)).decode(), stderr=""))
+    card, = _DETECT_MACOS(lambda _line: None)
+    assert card["identity"] == "serial"
+    assert card["fixed"] is True and card["labels_known"] is True
+    assert card["labels"] == ["DATA"]
 
 
 def test_writer_refuses_a_reused_disk_path_before_raw_open(tmp_path, monkeypatch):
@@ -90,7 +160,7 @@ def test_writer_refuses_a_reused_disk_path_before_raw_open(tmp_path, monkeypatch
     image.write_bytes(b"image bytes")
     selected = {"device": "fake-disk", "name": "External", "size": 100, "bus": "USB",
                 "removable": True, "identity": "original", "system": False, "boot": False,
-                "fixed": True, "labels": ["DATA"]}
+                "fixed": True, "labels": ["DATA"], "labels_known": True}
     swapped = dict(selected, identity="replacement")
     monkeypatch.setattr(sd, "detect_sd_cards", lambda _line: [swapped])
     monkeypatch.setattr(sd.platform, "system", lambda: "Windows")
@@ -99,3 +169,42 @@ def test_writer_refuses_a_reused_disk_path_before_raw_open(tmp_path, monkeypatch
     with pytest.raises(ValueError, match="identity"):
         sd.write_image(str(image), "fake-disk", lambda _line: None, confirmed=True,
                        expected_target=selected)
+
+
+@pytest.mark.parametrize("length", [None, "16"])
+def test_workspace_refuses_an_incomplete_download(tmp_path, monkeypatch, length):
+    class Response:
+        is_redirect = False
+        is_permanent_redirect = False
+        headers = {} if length is None else {"content-length": length}
+
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, chunk_size):
+            yield b"short"
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(catalog.requests, "get", lambda *_a, **_k: Response())
+    with pytest.raises(ValueError, match="length|incomplete"):
+        catalog.download("https://cdimage.kali.org/image.iso", str(tmp_path),
+                         lambda _line: None, require_length=True)
+
+
+def test_device_named_image_never_reaches_network_or_filesystem(tmp_path, monkeypatch):
+    import builtins
+
+    real_open = builtins.open
+
+    def guarded_open(path, *args, **kwargs):
+        if os.path.basename(str(path)).upper().startswith("NUL"):
+            pytest.fail("device name reached filesystem")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", guarded_open)
+    monkeypatch.setattr(catalog.requests, "get", lambda *_a, **_k: pytest.fail("network"))
+    with pytest.raises(ValueError, match="device name"):
+        catalog.download("https://cdimage.kali.org/NUL.iso", str(tmp_path),
+                         lambda _line: None, require_length=True)

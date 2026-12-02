@@ -35,6 +35,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
+from src.core import kept_files
 from src.core import tails as _tails
 from src.core.backends import sd_backend as sd
 from src.core.resources import resource_path
@@ -430,11 +431,14 @@ verify_sha256 = _tails.verify_sha256
 
 # ── download (allowlisted, redirect-following) ───────────────────────
 
-def download(url: str, dest_dir: str, on_line: Line, on_progress: Progress = None) -> str:
+def download(url: str, dest_dir: str, on_line: Line, on_progress: Progress = None, *,
+             require_length: bool = False) -> str:
     """Download an OS image/sig/checksums file from an allowlisted host (redirects re-validated)."""
     _require_os_url(url)
-    os.makedirs(dest_dir, exist_ok=True)
     name = sd._safe_filename(url.rsplit("/", 1)[-1].split("?")[0]) or "download.bin"
+    if kept_files.is_device_name(name):
+        raise ValueError("refusing image download with a device name")
+    os.makedirs(dest_dir, exist_ok=True)
     dest = os.path.join(dest_dir, name)
     current = url
     for _ in range(8):
@@ -448,6 +452,8 @@ def download(url: str, dest_dir: str, on_line: Line, on_progress: Progress = Non
                 continue
             resp.raise_for_status()
             total = int(resp.headers.get("content-length", 0) or 0)
+            if require_length and total <= 0:
+                raise ValueError("image download has no known content length")
             written = 0
             with open(dest, "wb") as fh:
                 for chunk in resp.iter_content(chunk_size=1 << 20):
@@ -588,7 +594,8 @@ def flash_os_image(entry: OSImage, resolved: Resolved, image_path: str, device: 
 
 def write_prepared_image(prepared: PreparedImage, device: str, on_line: Line,
                          on_progress: Progress = None, *,
-                         expected_target: Optional[Dict] = None) -> int:
+                         expected_target: Optional[Dict] = None,
+                         on_phase: Optional[Callable[[str], None]] = None) -> int:
     """Write bytes that still match the checked image, then read them back."""
     digest = hashlib.sha256()
     with open(prepared.image_path, "rb") as fh:
@@ -603,6 +610,8 @@ def write_prepared_image(prepared: PreparedImage, device: str, on_line: Line,
     if rc != 0:
         on_line(f"[os] write FAILED (exit {rc})")
         return rc
+    if on_phase:
+        on_phase("read-back")
     on_line("[os] verifying write (read-back)...")
     if sd.verify_write(prepared.image_path, device, on_line, on_progress):
         on_line(f"[os] done — {prepared.entry.name} USB is ready. Boot the target machine from this USB.")
@@ -615,13 +624,20 @@ def write_prepared_image(prepared: PreparedImage, device: str, on_line: Line,
 
 def prepare_os_image(entry: OSImage, dest_dir: str, on_line: Line, *,
                      local_image: Optional[str] = None, sig_path: Optional[str] = None,
-                     online: bool = True) -> PreparedImage:
+                     online: bool = True,
+                     on_phase: Optional[Callable[[str], None]] = None,
+                     require_complete: bool = False) -> PreparedImage:
     """Resolve, fetch if needed, and check an image without opening a target disk."""
+    if on_phase:
+        on_phase("resolve")
     resolved = resolve(entry, on_line, online=online)
     image_path = local_image
     checksums_path = checksums_sig_path = None
     if not image_path:
-        image_path = download(resolved.image_url, dest_dir, on_line)
+        if on_phase:
+            on_phase("fetch")
+        image_path = download(resolved.image_url, dest_dir, on_line,
+                              require_length=require_complete)
         if resolved.verify_model == "image_sig" and resolved.sig_url and not sig_path:
             try:
                 sig_path = download(resolved.sig_url, dest_dir, on_line)
@@ -640,6 +656,8 @@ def prepare_os_image(entry: OSImage, dest_dir: str, on_line: Line, *,
                     checksums_sig_path = download(resolved.checksums_sig_url, dest_dir, on_line)
                 except (requests.RequestException, ValueError, OSError) as exc:
                     on_line(f"[os] could not fetch SHA256SUMS signature ({exc}).")
+    if on_phase:
+        on_phase("check")
     verification = check_os_image(entry, resolved, image_path, on_line, sig_path=sig_path,
                                   checksums_path=checksums_path,
                                   checksums_sig_path=checksums_sig_path)
@@ -698,7 +716,8 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
         print("\n  Removable drives:")
         for i, c in enumerate(cards, 1):
             gb = (c.get("size") or 0) / (1 << 30)
-            print(f"    {i}) {c['device']}  {c.get('name','')}  {gb:.1f} GB")
+            kind = " (fixed external disk)" if c.get("fixed") else ""
+            print(f"    {i}) {c['device']}  {c.get('name','')}{kind}  {gb:.1f} GB")
         raw = input("  Pick a drive number (or device path): ").strip()
         if raw.isdigit() and 1 <= int(raw) <= len(cards):
             dev = cards[int(raw) - 1]["device"]
@@ -709,7 +728,15 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
             return 2
 
     if not assume_yes:
-        print(f"\n*** This will ERASE EVERYTHING on {dev} and write "
+        fresh = [card for card in sd.detect_sd_cards(on) if card["device"] == dev]
+        if len(fresh) != 1 or fresh[0].get("labels_known") is not True:
+            print("Drive or volume labels could not be read; aborted.", file=sys.stderr)
+            return 1
+        card = fresh[0]
+        kind = "fixed external disk" if card.get("fixed") else "removable drive"
+        labels = ", ".join(card.get("labels", [])) or "no named volumes"
+        print(f"\n*** ERASE EVERYTHING on the {kind} {card['name']} "
+              f"({card['size']} bytes, {dev}; volumes: {labels}) and write "
               f"{entry.name} {prepared.resolved.version}. ***")
         if input(f"  Type the device to confirm ({dev}): ").strip() != dev:
             print("Confirmation mismatch — aborted.", file=sys.stderr)

@@ -347,12 +347,18 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
     # reads "Fixed"), so removability must key off the real MSFT_Disk signals: BusType + IsSystem/IsBoot.
     ps_cmd = (
         "Get-Disk | Where-Object { $_.BusType -ne 'NVMe' -and $_.BusType -ne 'SATA' -and $_.BusType -ne 'RAID' } "
-        "| Select-Object Number, FriendlyName, Size, BusType, IsSystem, IsBoot, IsOffline, "
-        "IsRemovable, UniqueId, SerialNumber, "
-        "@{Name='VolumeLabels';Expression={@(Get-Partition -DiskNumber $_.Number "
-        "-ErrorAction SilentlyContinue "
-        "| Get-Volume -ErrorAction SilentlyContinue | ForEach-Object { "
-        "if ($_.FileSystemLabel) { $_.FileSystemLabel } else { '(unlabeled)' } })}} "
+        "| ForEach-Object { $disk = $_; $labels = @(); $labelsKnown = $true; "
+        "try { $parts = @(Get-Partition -DiskNumber $disk.Number -ErrorAction Stop); "
+        "foreach ($part in $parts) { "
+        "$volume = $part | Get-Volume -ErrorAction Stop; "
+        "if ($volume.FileSystemLabel) { $labels += $volume.FileSystemLabel } "
+        "else { $labels += '(unlabeled)' } } } "
+        "catch { $labelsKnown = $false }; "
+        "[pscustomobject]@{ Number=$disk.Number; FriendlyName=$disk.FriendlyName; "
+        "Size=$disk.Size; BusType=$disk.BusType; IsSystem=$disk.IsSystem; "
+        "IsBoot=$disk.IsBoot; IsOffline=$disk.IsOffline; IsRemovable=$disk.IsRemovable; "
+        "UniqueId=$disk.UniqueId; SerialNumber=$disk.SerialNumber; "
+        "VolumeLabels=$labels; LabelsKnown=$labelsKnown } } "
         "| ConvertTo-Json -Compress -Depth 4"
     )
     try:
@@ -389,6 +395,9 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
                 continue
             if size and size >= _MAX_SD_BYTES:
                 continue
+            labels = d.get("VolumeLabels") or []
+            if isinstance(labels, str):
+                labels = [labels]
             cards.append({
                 "device": f"\\\\.\\PhysicalDrive{num}",
                 "name": name,
@@ -399,7 +408,8 @@ def _detect_sd_windows(on_line: Line) -> List[Dict]:
                 "system": bool(d.get("IsSystem")),
                 "boot": bool(d.get("IsBoot")),
                 "fixed": not bool(d.get("IsRemovable")),
-                "labels": [str(label) for label in (d.get("VolumeLabels") or [])],
+                "labels": [str(label) for label in labels],
+                "labels_known": d.get("LabelsKnown") is True,
             })
     except Exception as e:
         on_line(f"[sd] Windows disk detection error: {e}")
@@ -411,7 +421,8 @@ def _detect_sd_linux(on_line: Line) -> List[Dict]:
     cards: List[Dict] = []
     try:
         r = subprocess.run(
-            ["lsblk", "-J", "-b", "-o", "NAME,SIZE,RM,TYPE,TRAN,MODEL,SERIAL,WWN,MOUNTPOINTS"],
+            ["lsblk", "-J", "-b", "-o",
+             "NAME,SIZE,RM,TYPE,TRAN,MODEL,SERIAL,WWN,MOUNTPOINTS,LABEL,FSTYPE"],
             capture_output=True, text=True, timeout=10,
         )
         if r.returncode != 0:
@@ -435,6 +446,11 @@ def _detect_sd_linux(on_line: Line) -> List[Dict]:
             if size >= _MAX_SD_BYTES:
                 continue
             name = dev.get("model") or dev.get("name", "")
+            descendants = list(dev.get("children") or [])
+            for child in descendants:
+                descendants.extend(child.get("children") or [])
+            mountpoints = [mount for part in [dev, *descendants]
+                           for mount in (part.get("mountpoints") or [])]
             cards.append({
                 "device": f"/dev/{dev['name']}",
                 "name": name.strip(),
@@ -442,12 +458,12 @@ def _detect_sd_linux(on_line: Line) -> List[Dict]:
                 "bus": tran,
                 "removable": True,
                 "identity": str(dev.get("wwn") or dev.get("serial") or "").strip(),
-                "system": any(m in ("/", "/boot", "/boot/efi") for m in
-                              (dev.get("mountpoints") or [])),
-                "boot": any(m in ("/", "/boot", "/boot/efi") for child in
-                            (dev.get("children") or []) for m in (child.get("mountpoints") or [])),
+                "system": "/" in mountpoints,
+                "boot": any(m in ("/", "/boot", "/boot/efi") for m in mountpoints),
                 "fixed": not removable,
-                "labels": [],
+                "labels": [str(part.get("label") or "(unlabeled)") for part in descendants
+                           if part.get("fstype")],
+                "labels_known": True,
             })
     except Exception as e:
         on_line(f"[sd] Linux disk detection error: {e}")
@@ -469,6 +485,8 @@ def _detect_sd_macos(on_line: Line) -> List[Dict]:
         import plistlib
         plist = plistlib.loads(r.stdout.encode("utf-8"))
         whole_disks = plist.get("WholeDisks", [])
+        details = {part.get("DeviceIdentifier"): part
+                   for part in plist.get("AllDisksAndPartitions", [])}
         for disk_id in whole_disks:
             dev = f"/dev/{disk_id}"
             # get size via diskutil info
@@ -482,6 +500,8 @@ def _detect_sd_macos(on_line: Line) -> List[Dict]:
             size = info.get("TotalSize", info.get("Size", 0))
             removable = info.get("Removable", info.get("RemovableMedia", False))
             name = info.get("MediaName", disk_id)
+            partitions = details.get(disk_id, {}).get("Partitions", [])
+            mounts = [part.get("MountPoint") for part in partitions]
             if size >= _MAX_SD_BYTES:
                 continue
             # only offer removable or external media
@@ -494,10 +514,12 @@ def _detect_sd_macos(on_line: Line) -> List[Dict]:
                 "bus": info.get("BusProtocol", ""),
                 "removable": True,
                 "identity": str(info.get("SerialNumber") or info.get("MediaUUID") or "").strip(),
-                "system": bool(info.get("Internal", True)),
-                "boot": bool(info.get("Bootable", False)),
+                "system": "/" in mounts,
+                "boot": any(m in ("/", "/boot", "/boot/efi") for m in mounts),
                 "fixed": not bool(removable),
-                "labels": [],
+                "labels": [str(part.get("VolumeName") or "(unlabeled)")
+                           for part in partitions if part.get("VolumeName") or part.get("MountPoint")],
+                "labels_known": disk_id in details,
             })
     except Exception as e:
         on_line(f"[sd] macOS disk detection error: {e}")
@@ -539,7 +561,8 @@ def _validate_write_target(device: str, cards: List[Dict], on_line: Line,
             if expected_target:
                 if not c.get("identity"):
                     raise ValueError("drive identity is unavailable")
-                for field in ("identity", "size", "bus", "system", "boot", "fixed", "labels"):
+                for field in ("identity", "size", "bus", "system", "boot", "fixed",
+                              "labels", "labels_known"):
                     if c.get(field) != expected_target.get(field):
                         raise ValueError(f"drive {field} changed since selection")
                 if c.get("system") or c.get("boot"):
