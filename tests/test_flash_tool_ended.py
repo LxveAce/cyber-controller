@@ -42,6 +42,14 @@ def test_a_started_tool_error_leaves_the_board_contents_unknown():
     assert "Flash failed" not in words
     assert "error" in words[-1].lower()
     assert "not known" in words[-1].lower()
+
+
+def test_a_runner_timeout_is_not_described_as_a_process_exit_code():
+    outcome = FlashEngine._tool_ended(-1, "upload_image_tool", None)
+    assert "tool ended with an error" in outcome.message
+    assert "exit -1" not in outcome.message
+
+
 SILENT = "esptool printed nothing for 5 minutes, so the app ended it."
 RESET = "Press the board's reset button before you use it again."
 WRITE_BEGUN = ("The write had begun, so the board may not start until it is flashed again, and "

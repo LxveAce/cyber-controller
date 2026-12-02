@@ -1752,8 +1752,9 @@ class FlashEngine:
             if progress:
                 progress(0, message)
             return FlashOutcome(False, message=message, wrote=None, stopped=stopped)
-        message = ("" if code == 0 else f"The {os.path.basename(program)} tool ended with an error "
-                   f"(exit {code}). "
+        detail = f" (exit {code})" if code > 0 else ""
+        message = ("" if code == 0 else f"The {os.path.basename(program)} tool ended with an error"
+                   f"{detail}. "
                    "What is on the board now is not known.")
         if progress:
             progress(100 if code == 0 else 0, "Flash complete" if code == 0 else message)
