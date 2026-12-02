@@ -31,7 +31,7 @@ def test_restore_writes_the_bytes_whose_sha_was_checked(tmp_path, monkeypatch):
         path.write_bytes(b"changed!")
         return flash_core.Board("esp32", 1)
 
-    def tool(argv, _on_line):
+    def tool(argv, _on_line, **_kwargs):
         handed.append(Path(argv[-1]).read_bytes())
         copies.append(Path(argv[-1]))
         return 0
@@ -68,7 +68,7 @@ def test_restore_checks_the_private_copy_after_the_backup_changes(tmp_path, monk
         flash_core, "read_board", lambda _port, _on_line: flash_core.Board("esp32", 1)
     )
     handed = []
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, _on_line: (
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, _on_line, **_kwargs: (
         handed.append(Path(argv[-1]).read_bytes()) or 0))
     outcome = FlashEngine().restore_outcome("PORT-OF-A-TEST", "backup.bin")
     assert (outcome.ok, handed) == (True, [b"original"])
@@ -441,7 +441,7 @@ def test_engine_backup_reads_full_detected_size(monkeypatch, tmp_path):
 
     captured = {}
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         assert "flash_id" not in argv, "the size came with the chip: the board is not asked twice"
         if "read_flash" in argv:
             captured["argv"] = list(argv)
@@ -463,7 +463,7 @@ def test_engine_backup_falls_back_to_4mb_when_undetected(monkeypatch, tmp_path):
 
     captured = {}
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         if "read_flash" in argv:
             captured["argv"] = list(argv)
             with open(argv[-1], "wb") as f:
@@ -481,7 +481,7 @@ def test_engine_backup_warns_loudly_when_size_undetected(monkeypatch, tmp_path):
     """Warn about possible truncation whenever size detection fails."""
     monkeypatch.setattr(flash_core, "read_board",
                         lambda port, on_line: flash_core.Board("esp32", None))
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         with open(argv[-1], "wb") as f:
             f.truncate(int(argv[-2], 0))
         return 0
@@ -501,7 +501,7 @@ def test_engine_backup_honors_explicit_size(monkeypatch, tmp_path):
                         lambda port, on_line: flash_core.Board("esp32", None))
     captured = {}
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         if "flash_id" in argv:
             raise AssertionError("must not detect when size is explicit")
         if "read_flash" in argv:
@@ -522,7 +522,7 @@ def test_engine_backup_writes_a_self_documenting_meta_sidecar(monkeypatch, tmp_p
     monkeypatch.setattr(flash_core, "read_board",
                         lambda port, on_line: flash_core.Board("esp32s3", 8))
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         if "flash_id" in argv:
             on_line("Detected flash size: 8MB")
         if "read_flash" in argv:
@@ -548,7 +548,7 @@ def test_engine_backup_meta_flags_an_undetected_size(monkeypatch, tmp_path):
     monkeypatch.setattr(flash_core, "read_board",
                         lambda port, on_line: flash_core.Board("esp32", None))
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         if "read_flash" in argv:
             with open(argv[-1], "wb") as f:
                 f.truncate(int(argv[-2], 0))
@@ -577,7 +577,7 @@ def _asked(monkeypatch, board):
             pytest.fail("the board was asked although the chip was given")
         return board
 
-    def run_stream(argv, on_line):
+    def run_stream(argv, on_line, **_kwargs):
         ran.append(list(argv))
         if "flash_id" in argv:
             on_line("Detected flash size: 16MB")
