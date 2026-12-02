@@ -207,6 +207,8 @@ def test_publish_pair_restores_each_file_after_a_failed_rename(
     with pytest.raises(OSError) as failed:
         flash_engine._publish_backup_pair(str(stage), str(out))
     assert "rename refused" in str(failed.value)
+    assert ".stage exists" in str(failed.value)
+    assert f"bk.bin {'exists' if prior else 'is missing'}" in str(failed.value)
     assert stage.read_bytes() == b"new image"
     assert staged_meta.read_bytes() == b"new metadata"
     assert out.exists() is prior
