@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import zipfile
 from pathlib import Path
 
@@ -11,6 +12,13 @@ from src.core import resources
 
 ROOT = Path(__file__).resolve().parent.parent
 TABLE_NOTES = ("src/config/ble_company_ids.SOURCE.md", "src/config/oui_table.SOURCE.md")
+
+
+def test_recon_catalog_note_has_the_catalog_digest():
+    catalog = ROOT / "data" / "recon" / "device_catalog.json"
+    note = (catalog.parent / "PROVENANCE.md").read_text(encoding="utf-8")
+    digest = hashlib.sha256(catalog.read_bytes()).hexdigest()
+    assert f"SHA-256 `{digest}`" in note
 
 
 def test_each_lookup_table_has_a_note_that_every_way_of_shipping_takes():
