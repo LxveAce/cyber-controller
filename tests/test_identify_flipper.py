@@ -603,11 +603,16 @@ def test_a_refused_high_set_does_not_report_a_fall(monkeypatch, unplug):
     assert not port.dtr and not conn.dtr_taken
 
 
+FORGED_AIR_ANSWER = FROM_1_3.format("abcdefghijklmnopqrst")
+
+
 @pytest.mark.parametrize("name", [
-    "AP: " + FROM_1_3.format("abcdefghijklmnopqrst")
+    "AP: " + FORGED_AIR_ANSWER
     + " BSSID: DE:AD:BE:EF:00:11 Ch: 6 RSSI: -42\r\n",
-    "AP: lab\r\n" + FROM_1_3.format("abcdefghijklmnopqrst") + "\r\n",
-], ids=["inside a row", "whole line in a name"])
+    FORGED_AIR_ANSWER + "\r\nAP: lab\r\n",
+    "AP: lab\r\n" + FORGED_AIR_ANSWER + "\r\nAP: next\r\n",
+    "AP: lab\r\n" + FORGED_AIR_ANSWER + "\r\n",
+], ids=["inside a row", "whole line first", "whole line middle", "whole line last"])
 def test_a_name_read_by_the_ingestor_does_not_prove_dtr_fell(monkeypatch, unplug, name):
     class RefusingHighPrinting(Printing):
         def _set(self, line: str, value: bool) -> None:
