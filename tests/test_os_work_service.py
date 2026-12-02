@@ -150,6 +150,7 @@ def test_refusal_before_raw_open_says_nothing_was_written(service, monkeypatch):
     assert status["phase"] == "failure"
     assert status["may_be_incomplete"] is False
     assert "nothing was written" in status["message"]
+    assert "drive is incomplete" not in status["message"]
 
 
 def test_failed_write_after_raw_open_says_drive_must_be_written_again(service, monkeypatch):
