@@ -1526,3 +1526,49 @@ def test_an_old_gate_s_question_is_answered_by_choosing_its_policy_again(home):
                           without_code=True)
 
     assert vault.factors() == ["password"]
+
+
+# -- a change of policy opens every slot it will rely on before it drops anything ---------------
+
+def the_slot_wraps_another_key(home, name: str, secret: bytes) -> None:
+    header = json.loads(home.header.read_text("utf-8"))
+    header["slots"][name] = vault._wrap(
+        bytes(32), vault._scrypt(secret, bytes.fromhex(header["salt"])))
+    home.header.write_text(json.dumps(header), encoding="utf-8")
+
+
+@pytest.mark.parametrize("answer", ["yes", "a proven code"])
+def test_a_policy_does_not_take_an_existing_slot_that_its_factor_cannot_open(home, answer):
+    a_gate_with_both(home, code=answer == "a proven code")
+    the_slot_wraps_another_key(home, "key", home.key())
+    assert reads_what_was_stored({"password": b"p0"})
+    assert not reads_what_was_stored({"key": home.key()})
+    opened = vault.open_vault({"password": b"p0"})
+    before = home.everything()
+
+    with pytest.raises(gate_admin.Refused) as refused:
+        gate_admin.set_policy("key", opened, password="p0", drives=home.drives,
+                              without_code=answer == "yes")
+
+    assert str(refused.value) == (
+        "The key that is in does not open the encrypted vault's slot for the key. The policy "
+        "'key' would take away the way in that the password gives, and the key would then not "
+        "open the vault. Nothing was changed.")
+    assert home.everything() == before
+    assert reads_what_was_stored({"password": b"p0"})
+
+
+def test_a_policy_reads_the_stored_data_back_before_it_drops_anything(home, monkeypatch):
+    a_gate_with_both(home, code=False)
+    opened = vault.open_vault({"password": b"p0"})
+    before = home.everything()
+
+    def unreadable(self):
+        raise ValueError("vault data corrupt or tampered")
+
+    monkeypatch.setattr(vault.Vault, "load", unreadable)
+    with pytest.raises(gate_admin.Refused, match="Nothing was changed"):
+        gate_admin.set_policy("password", opened, password="p0", drives=home.drives,
+                              without_code=True)
+
+    assert home.everything() == before
