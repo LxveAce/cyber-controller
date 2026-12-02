@@ -207,6 +207,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Under the policy `password` or `key`, the other factor's way into the encrypted vault is no longer taken away at an unlock or by a change of policy without a word. It stays, and the status says so, until you answer the same question as for `both`.
 - The unlock prompt says when the encrypted vault still opens with one factor alone, and once you are in it asks what to do: make or prove a recovery code, go on with your yes, or leave it for now.
 - Settings, Access Gate offers, after an unlock by the recovery code, a new password that alone opens the app, as `--set-admin-password` does.
+- Removing a recovery code now needs the encrypted vault open and readable. If it is shut, the app says to open it and try again. You can explicitly remove the code from the gate alone; it then warns that the code may still open the vault's file until the vault is next opened and settled.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -535,6 +536,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `--recover-gate` rebuilds the gate of a vault that needs both from the password and the key together, or from the recovery code. One of them alone rebuilds nothing, and it says why.
 - A change of policy that removes a way into the encrypted vault first opens the vault with every way in the new policy relies on. A keyslot its factor cannot open stops the change, and nothing is changed.
 - A refusal of a new key and the log name the key's folder by its name, not by its whole path.
+- If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 
 ## [2.0.1] — 2026-09-04
 
