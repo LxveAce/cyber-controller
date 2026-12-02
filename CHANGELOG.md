@@ -199,6 +199,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The Windows installer check verifies the setup file's receipt and identity before installing. A missing or changed setup file, a wrong identity, or a window it could not verify fails the check and blocks release upload.
 
 ### Fixed
+- Generator rejection messages remove terminal escapes and control characters before clipping the detail.
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
 - While a board is backed up, its backup is not in the list of backups and cannot be deleted until it is whole, and a backup that fails removes only its own file. On Windows a firmware file that arrived while the list of files was being read is no longer lost. An app that is stopped while it takes a firmware file or a backup no longer leaves an empty file in the list for good. The name of such a file is held by a marker beside it, ending in `.taken`, which the app removes when it is done, or a day later.
 - The list of backups no longer fails when a backup is deleted while the list is made.
