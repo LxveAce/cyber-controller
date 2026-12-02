@@ -33,11 +33,13 @@ def test_analyzers_receive_full_events_once_and_detach():
     stream.emit("handshake_captured", {"bssid": "00:00:00:00:00:01"})
     stream.emit("pmkid_captured", {"bssid": "00:00:00:00:00:01"})
     stream.emit("rogue_ap", {"bssid": "00:00:00:00:00:02", "ssid": "Twin", "rssi": -40})
+    assert first.ble.get("aa:bb:cc:dd:ee:ff") is not None
     assert first.ble.get("aa:bb:cc:dd:ee:ff").tracker is True
     assert first.ble.get("aa:bb:cc:dd:ee:ff").company == "76"
     assert first.wifi.get("00:00:00:00:00:01").client_count() == 1
     assert first.wifi.get("00:00:00:00:00:01").handshake is True
     assert first.wifi.get("00:00:00:00:00:01").pmkid is True
+    assert first.wifi.get("00:00:00:00:00:02") is not None
     assert first.wifi.get("00:00:00:00:00:02").rogue is True
     first_scope.close()
     assert stream.observers == []

@@ -95,6 +95,7 @@ def test_route_matches_models_for_fresh_stale_and_hostile_names(runtime):
     state = app.extensions["cc_analyzers"]
     body = client.get("/api/analyzers").get_json()
     assert body["ble"]["summary"] == state.ble.summary(now=now[0])
+    assert len(body["ble"]["rows"]) == 1
     assert body["ble"]["rows"][0]["name"] == ble_name
     assert body["ble"]["series"]["aa:bb:cc:dd:ee:ff"] == [[100.0, -45]]
     assert body["wifi"]["summary"] == state.wifi.summary(now=now[0])
