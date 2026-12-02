@@ -144,6 +144,16 @@ test("saved shows the confirmation", async () => {
   assert.equal(f.status(), "saved ✓");
 });
 
+test("a run-only save says it is not on disk", async () => {
+  const f = await loaded(block);
+  f.el("set-save").fire("click"); await flush();
+  f.post().res({ ...VALID, run_only: true,
+    problem: "Your settings could not be opened. What you set now holds until the app closes." });
+  await flush();
+  assert.match(f.status(), /until the app closes/);
+  assert.doesNotMatch(f.status(), /saved/);
+});
+
 test("toggling a settings switch after a save clears the stale 'saved ✓' confirmation", async () => {
   const f = await savedOk(block);
   assert.equal(f.status(), "saved ✓");
