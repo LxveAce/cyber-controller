@@ -12,11 +12,37 @@ so no optional dep is required; the ``importorskip`` is belt-and-suspenders.
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 cross_comm = pytest.importorskip("src.core.cross_comm")
 
 _MAX = cross_comm._MAX_VALUE_LEN
+
+
+def test_routed_command_password_is_absent_from_debug_log(caplog) -> None:
+    bus = cross_comm.EventBus()
+    sent = []
+    router = cross_comm.AutoRouter(bus, lambda port, cmd: sent.append((port, cmd)))
+    router.add_rule(cross_comm.RoutingRule(
+        name="join", target_type=cross_comm.TargetType.AP, ssid_pattern="",
+        min_rssi=-100, device_port="COM7", command_template="join -a 3 -p hunter2 and more",
+        cooldown=0.0, enabled=True))
+
+    with caplog.at_level(logging.DEBUG, logger=cross_comm.__name__):
+        bus.publish("target.added", {
+            "target_type": "ap", "mac": "AA:BB:CC:DD:EE:FF", "ssid": "Lab",
+            "rssi": -42, "channel": 6,
+        })
+
+    router.close()
+    assert sent == [("COM7", "join -a 3 -p hunter2 and more")]
+    assert [record.getMessage() for record in caplog.records
+            if record.name == cross_comm.__name__ and record.levelno == logging.DEBUG] == [
+        "AutoRouter: rule 'join' matched target ap:AA:BB:CC:DD:EE:FF -> "
+        "join -a 3 -p [removed]",
+    ]
 
 
 def test_pool_add_refreshes_stale_index_on_mac_keyed_rescan() -> None:

@@ -11,6 +11,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
+from src.core.command_secrets import without_secrets
 from src.models.target import Target, TargetType, normalize_target_key
 
 log = logging.getLogger(__name__)
@@ -486,7 +487,8 @@ class AutoRouter:
             # INFO reaches the log file and the recent-log buffer. The target key is a MAC for a
             # Wi-Fi target, and the rendered command carries the SSID, so both are at DEBUG only.
             log.info("AutoRouter: rule %r matched a target", rule.name)
-            log.debug("AutoRouter: rule %r matched target %s -> %s", rule.name, target_key, cmd)
+            log.debug("AutoRouter: rule %r matched target %s -> %s", rule.name, target_key,
+                      without_secrets(cmd)[0])
             try:
                 unsent = self._send(rule.device_port, cmd)
             except Exception:
