@@ -5,6 +5,9 @@ const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), vm = require("node:vm"), path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
+const page = fs.readFileSync(path.join(__dirname, "../src/ui/web/templates/reform.html"), "utf8");
+const serialOptions = page.match(/id="set-serial-baud"[^>]*>(.*?)<\/select>/s)[1]
+  .match(/<option>\d+<\/option>/g).map(function (option) { return option.slice(8, -9); });
 
 function between(startText, endText) {
   const start = source.indexOf(startText), end = source.indexOf(endText, start);
@@ -58,7 +61,7 @@ function makeSelect(options) {
 function setup() {
   const calls = [], depths = [];
   const els = {
-    "set-serial-baud": makeSelect(["9600", "115200", "230400", "460800", "921600"].map(function (t) { return { text: t }; })),
+    "set-serial-baud": makeSelect(serialOptions.map(function (t) { return { text: t }; })),
     "set-flash-baud": makeSelect([{ value: "auto", text: "Auto (firmware default)" }].concat(
       ["921600", "460800", "230400", "115200"].map(function (t) { return { text: t }; }))),
   };
@@ -109,7 +112,7 @@ test("a stored baud the page does not list loads an enabled form and shows as a 
     assert.equal(f.el(id).disabled, false, id + " must stay usable");
   }
   const serial = f.el("set-serial-baud"), flash = f.el("set-flash-baud");
-  assert.equal(serial.options.length, 6);
+  assert.equal(serial.options.length, 9);
   assert.equal(selected(serial).value, "250000");
   assert.equal(selected(serial).textContent, "250000 (custom)");
   assert.equal(selected(flash).value, "74880");
@@ -129,7 +132,7 @@ test("saving with the custom value untouched sends it back unchanged", async () 
 test("the custom value can be changed, and it leaves the list once the change is saved", async () => {
   const f = await loaded(settings(250000, null));
   const serial = f.el("set-serial-baud");
-  serial.selectedIndex = 1;                                  // 115200
+  serial.selectedIndex = 4;
   f.el("set-save").fire("click");
   await flush();
   assert.equal(f.posts()[0].body.serial.default_baud, 115200);
@@ -137,13 +140,13 @@ test("the custom value can be changed, and it leaves the list once the change is
   await flush();
   assert.equal(f.status(), "saved ✓");
   assert.deepEqual(serial.options.map(function (o) { return o.value || o.text; }),
-    ["9600", "115200", "230400", "460800", "921600"]);
+    ["9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600"]);
   assert.equal(selected(serial).text, "115200");
 });
 
 test("listed values and Auto select their own option without adding one", async () => {
   const f = await loaded(settings(921600, null));
-  assert.equal(f.el("set-serial-baud").options.length, 5);
+  assert.equal(f.el("set-serial-baud").options.length, 8);
   assert.equal(selected(f.el("set-serial-baud")).text, "921600");
   assert.equal(f.el("set-flash-baud").options.length, 5);
   assert.equal(selected(f.el("set-flash-baud")).value, "auto");
@@ -151,6 +154,18 @@ test("listed values and Auto select their own option without adding one", async 
   await flush();
   assert.equal(f.posts()[0].body.flash.flash_baud, null);
 });
+
+for (const rate of [19200, 38400, 57600]) {
+  test("serial rate " + rate + " loads and saves as a listed choice", async () => {
+    const f = await loaded(settings(rate, null));
+    const serial = f.el("set-serial-baud");
+    assert.equal(serial.options.length, 8);
+    assert.equal(selected(serial).text, String(rate));
+    f.el("set-save").fire("click");
+    await flush();
+    assert.equal(f.posts()[0].body.serial.default_baud, rate);
+  });
+}
 
 test("a rejected save shows the reason the server gave", async () => {
   const f = await loaded(settings(115200, null));
