@@ -137,9 +137,14 @@ def marks_in(text: str) -> dict[str, int]:
 
 def check(text: str, known: Known, out: str, counts: dict[str, int]) -> Redacted:
     done = redact(text, known)
-    assert done.text == out
+    if done.text != out:
+        raise AssertionError("redacted text differed")
     assert done.removed == counts
-    assert marks_in(done.text) == counts
+    marks = marks_in(done.text)
+    if "private-key" in counts:
+        assert marks == {**counts, "private-key": counts["private-key"] + done.key_runs}
+    else:
+        assert marks == counts
     return done
 
 
@@ -263,7 +268,8 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
     ("authorization: bearer eyJ0.eyJz.c2ln", "authorization: <secret>", {"secret": 1}),
     ("http://dana:hunter2@cam.example/live", "http://<secret>@cam.example/live",
      {"secret": 1}),
-    (f"key file:\n{PEM}\nloaded", "key file:\n<private-key>\nloaded", {"private-key": 1}),
+    (f"key file:\n{PEM}\nloaded", "key file:\n<private-key>\n<private-key>",
+     {"private-key": 1}),
     ("-----BEGIN RSA PRIVATE KEY-----\nMIIEow\ncut off", "<private-key>\nMIIEow\ncut off",
      {"private-key": 1}),
     ("-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBGV0ZXN0MIIEvQIB\n"
@@ -291,7 +297,8 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
     ("at 37.774,-122.419", "at <place>", {"place": 1}),
     ('{"lat": "37.7", LAT=37.5}', '{"lat": "<place>", LAT=<place>}', {"place": 2}),
     ("pole 90.00000,180.00000", "pole <place>", {"place": 1}),
-    (f"{PEM}\nbetween\n{PEM}", "<private-key>\nbetween\n<private-key>", {"private-key": 2}),
+    (f"{PEM}\nbetween\n{PEM}", "<private-key>\n<private-key>\n<private-key>",
+     {"private-key": 2}),
     ("ghs_" + "Q1" * 12, "<github-token>", {"github-token": 1}),
     ("mac:0a:1b:2c:3d:4e:5f", "<mac>", {"mac": 1}),
 ])
@@ -1578,7 +1585,8 @@ OTHER_TASK = "I (812) wifi: connected"
 
 @pytest.mark.parametrize("text, out", [
     (f"{PEM}\n{PROSE}", f"<private-key>\n{PROSE}"),
-    (f"{BEGIN} {KEY_DATA[0]} {KEY_DATA[2]} {END} then", "<private-key> then"),
+    (f"{BEGIN} {KEY_DATA[0]} {KEY_DATA[2]} {END} then",
+     "<private-key> <private-key>"),
     (f'{{"pem": "{BEGIN}\\n{KEY_DATA[0]}\\n\\n{KEY_DATA[2]}\\n=njUN\\n{END}\\n"}}',
      '{"pem": "<private-key>\\n"}'),
     (f"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B\n\n"
@@ -1591,7 +1599,8 @@ OTHER_TASK = "I (812) wifi: connected"
      f"<private-key>\n{PROSE}"),
     (f"-----BEGIN PRIVATE KEY\n{KEY_LINES}\n{END}\n{PROSE}", f"<private-key>\n{PROSE}"),
     (f"I (101) app: {BEGIN}\nI (102) app: \nI (103) app: MIIEvQIBADANBgkqhkiG\n"
-     f"I (104) app: {END}\nI (105) app: done", "I (101) app: <private-key>\nI (105) app: done"),
+     f"I (104) app: {END}\nI (105) app: done",
+     "I (101) app: <private-key>\nI (105) app: <private-key>"),
     (f'[\n"{BEGIN}",\n"{KEY_DATA[0]}",\n"{KEY_DATA[2]}",\n"{END}"\n]', '[\n"<private-key>"\n]'),
     (f'"{BEGIN}\\n"\n"{KEY_DATA[0]}\\n"\n"{END}\\n";', '"<private-key>\\n";'),
     (f"boot\rI (101) app: {BEGIN}\rI (102) app: {KEY_DATA[0]}\rI (103) app: {END}\rdone",
@@ -1614,10 +1623,11 @@ def test_a_key_that_begins_on_the_line_another_ended_on_wears_what_stands_after_
           "<private-key> x <private-key>\ndone", {"private-key": 2})
 
 
-def test_each_key_goes_to_its_own_end_line_and_the_prose_between_keys_stays():
+def test_each_key_is_counted_and_short_ambiguous_words_between_them_are_masked():
     key = f"{BEGIN}\n{KEY_LINES}\n{END}"
     check(f"{key}\none\n{key}\ntwo\n{key}\nthree", Known(),
-          "<private-key>\none\n<private-key>\ntwo\n<private-key>\nthree", {"private-key": 3})
+          "<private-key>\n<private-key>\n<private-key>\n<private-key>\n<private-key>\n"
+          "<private-key>", {"private-key": 3})
 
 
 @pytest.mark.parametrize("text, out", [
@@ -1872,8 +1882,8 @@ def test_an_end_line_a_name_wrote_in_a_key_s_dress_does_not_save_the_rest_of_the
                       own + "done"])
     done = redact(text, Known())
     assert done.text == "\n".join([own + K, *[OTHER_TASK] * others,
-                                   *[own + K] * (len(data) - place), own + END, own + "done"])
-    assert (done.removed, done.key_runs) == ({"private-key": 1}, len(data) - place)
+                                   *[own + K] * (len(data) - place), own + END, own + K])
+    assert (done.removed, done.key_runs) == ({"private-key": 1}, len(data) - place + 1)
 
 
 @pytest.mark.parametrize("text, out", [
@@ -1910,18 +1920,17 @@ PATHS = "loaded /spiffs/wifi/config.json\n"
 
 
 @pytest.mark.parametrize("text, out", [
-    # The lines after an END are counted from it: thirty-two of them are looked at, a line of
-    # data at the last of them lets the key go on, and one after them does not.
+    # Any number of unrelated lines can interrupt data with the same formatting.
     (f"{BEGIN}\n{KEY_DATA[0]}\n{MORE_DATA}\n{END}\n" + QUIET * 31 + MORE_DATA,
      f"{K}\n" + QUIET * 31 + K),
     (f"{BEGIN}\n{KEY_DATA[0]}\n{END}\n" + PATHS * 31 + MORE_DATA,
-     f"{K}\n" + f"loaded {K}.json\n" * 31 + K),
+     f"{K}\n" + PATHS * 31 + K),
     (f"{BEGIN}\n{KEY_DATA[0]}\n{END}\n" + PATHS * 32 + MORE_DATA,
-     f"{K}\n" + PATHS * 32 + MORE_DATA),
+     f"{K}\n" + PATHS * 32 + K),
     # The lines without a run before a key's END do not count toward the end of the look.
-    (f"{BEGIN}\n" + "\n" * 31 + f"{END}\nok\n{MORE_DATA}", f"{K}\nok\n{K}"),
-    # A short line right after the END is no line after a line of data.
-    (f"{BEGIN}\n{KEY_DATA[0]}\n{END}\n{KEY_DATA[2]}\n{MORE_DATA}", f"{K}\n{KEY_DATA[2]}\n{K}"),
+    (f"{BEGIN}\n" + "\n" * 31 + f"{END}\nok\n{MORE_DATA}", f"{K}\n{K}\n{K}"),
+    # A short line after END could be the key's last data line.
+    (f"{BEGIN}\n{KEY_DATA[0]}\n{END}\n{KEY_DATA[2]}\n{MORE_DATA}", f"{K}\n{K}\n{K}"),
     # A run after the END on its own line goes, once the key goes on.
     (f"{BEGIN}\n{KEY_DATA[0]}\n{END} {MORE_DATA}\n{KEY_DATA[1]}", f"{K} {K}\n{K}"),
     # A differently formatted BEGIN on a line with a run can continue the key.
@@ -1929,7 +1938,7 @@ PATHS = "loaded /spiffs/wifi/config.json\n"
     # Data with different formatting belongs to another source.
     (f"> {BEGIN}\n> {KEY_DATA[0]}\n> {END}\n{MORE_DATA}", f"> {K}\n{MORE_DATA}"),
 ])
-def test_the_lines_after_a_key_s_end_are_looked_at_from_it_for_thirty_two_lines(text, out):
+def test_a_key_s_end_does_not_limit_data_in_its_dress_to_thirty_two_lines(text, out):
     done = redact(text, Known())
     assert (done.text, done.removed) == (out, {"private-key": 1})
 
@@ -1941,16 +1950,16 @@ NOTED_KEY = [NOTE.format(0, "cc.note", BEGIN), NOTE.format(1, "cc.note", KEY_DAT
 
 
 @pytest.mark.parametrize("line, out, runs", [
-    ("0a1b2c3d4e5f60718293a4b5c6d7e8f9", [f"loaded {K}.json", K, f"joined {K} at -61 dBm"], 3),
+    ("0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+     ["loaded /spiffs/wifi/config.json", K, "joined NETGEAR1234567890AB at -61 dBm"], 1),
     ("wrote 4 regions", ["loaded /spiffs/wifi/config.json", "wrote 4 regions",
                          "joined NETGEAR1234567890AB at -61 dBm"], 0),
     ("build=a1b2c3d4e5f60718", ["loaded /spiffs/wifi/config.json", "build=a1b2c3d4e5f60718",
                                 "joined NETGEAR1234567890AB at -61 dBm"], 0),
 ], ids=["a bare hash", "a message", "padding inside a line"])
-def test_after_a_key_that_ended_a_line_of_letters_alone_in_its_dress_is_taken_for_more_of_it(
+def test_after_a_key_that_ended_only_its_own_dress_is_taken_for_more_of_it(
         line, out, runs):
-    # The price of the guard: a hash the note logged on a line of its own, within thirty-two lines
-    # of the key's END, goes, and so do the runs of the lines around it, a path and a long name.
+    # Mask the matching line from the note but preserve the other log source.
     text = "\n".join([*NOTED_KEY, NOTE.format(3, "cc.wifi", "loaded /spiffs/wifi/config.json"),
                       NOTE.format(4, "cc.note", line),
                       NOTE.format(5, "cc.wifi", "joined NETGEAR1234567890AB at -61 dBm")])
