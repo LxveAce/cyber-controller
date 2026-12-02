@@ -527,3 +527,14 @@ def test_a_later_reader_failure_cannot_restore_the_unmasked_line():
     _read(lambda line: line.replace("#help", "[removed]"), fails, after.append)
 
     assert after == ["[removed]", "> -50 Ch: 6"]
+
+
+def test_a_gate_air_rule_failure_logs_no_exception_text(caplog):
+    def fails(_port):
+        raise RuntimeError("air lookup failed: " + PASSWORD)
+
+    watch = GateWatch("COM7", air=fails)
+    with caplog.at_level("DEBUG"):
+        watch.feed("BOOTGATE enter password")
+
+    assert not any(PASSWORD in line for line in [caplog.text])
