@@ -15,6 +15,7 @@ import pytest
 from src.core import device_manager as dm_module
 from src.core import handshake, serial_handler
 from src.core.action_resolver import send_held
+from src.core.cross_comm import EventBus, TargetPool
 from src.core.deadman_auth import GateWatch
 from src.core.device_manager import (
     CTRL_C,
@@ -27,6 +28,7 @@ from src.core.device_manager import (
     SendRefused,
 )
 from src.core.handshake import probe_device
+from src.core.target_ingest import TargetIngestor
 from src.models.device import BoardType, Device, Protocol
 from src.protocols import flipper
 from src.protocols.flipper import answers, new_word
@@ -596,6 +598,45 @@ def test_a_refused_high_set_does_not_report_a_fall(monkeypatch, unplug):
     assert not result.identified and result.note == SILENT
     assert dm.port_state("COM7") is PortState.UNKNOWN
     assert not port.dtr and not conn.dtr_taken
+
+
+@pytest.mark.parametrize("name", [
+    "AP: " + FROM_1_3.format("abcdefghijklmnopqrst")
+    + " BSSID: DE:AD:BE:EF:00:11 Ch: 6 RSSI: -42\r\n",
+    "AP: lab\r\n" + FROM_1_3.format("abcdefghijklmnopqrst") + "\r\n",
+], ids=["inside a row", "whole line in a name"])
+def test_a_name_read_by_the_ingestor_does_not_prove_dtr_fell(monkeypatch, unplug, name):
+    class RefusingHighPrinting(Printing):
+        def _set(self, line: str, value: bool) -> None:
+            if self.is_open and line == "dtr" and value:
+                raise OSError("the port refused high DTR")
+            super()._set(line, value)
+
+    class Parser:
+        protocol_name = "marauder"
+
+        def __init__(self):
+            self.lines = []
+
+        def parse_line(self, line):
+            self.lines.append(line)
+            return None
+
+    port = RefusingHighPrinting(name)
+    dm, conn = plug(monkeypatch, port)
+    unplug(dm)
+    parser = Parser()
+    ingestor = TargetIngestor(TargetPool(EventBus()))
+    ingestor.attach(conn, parser)
+    conn.set_dtr(True)
+
+    try:
+        result = dm.identify("COM7", origin=Origin.PERSON, timeout=0.2, settle=0)
+        assert lines_of(name) <= set(parser.lines)
+        assert not result.identified and result.note == SILENT
+        assert dm.port_state("COM7") is PortState.UNKNOWN and not conn.dtr_taken
+    finally:
+        ingestor.close()
 
 
 def test_a_refused_low_set_does_not_report_a_fall(monkeypatch, unplug):
