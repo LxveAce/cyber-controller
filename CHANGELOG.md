@@ -584,6 +584,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Generator readiness, esptool availability and Defender status and help checks now end their child processes with the probe. A timed out probe or a tree the app did not see end cannot report readiness or availability. Defender's executable check still accepts a completed nonzero help exit as proof that the program started.
 - A detached or clearsigned GPG check trusts a good signature from the pinned key only when GPG exits zero and its whole tree is seen to end. A cut run or a child holding output open without a bad signature status is reported as unverified; the existing SHA-256 fallback remains where the image's verification rules allow it.
 - A GPG check that printed a bad signature, revoked key or expired key or signature refuses the image even if GPG was later cut off or its tree was not seen to end. The app also says how it ended the tool. An inconclusive check with no signature status remains unverified.
+- A Marauder action that uses a network number now stops if a scan row was incomplete before or during the board's answer, even when the answer names the chosen address. The app sends only `info -a <number>` and asks you to stop the scan and scan again.
+- A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 
 ## [2.0.1] — 2026-09-04
 
