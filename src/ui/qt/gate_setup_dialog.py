@@ -31,6 +31,7 @@ from PyQt5.QtWidgets import (
 
 from src.security import access_gate, duress_wipe, gate_admin, vault
 from src.security import physical_key as pk
+from src.ui.qt.plain_text import warn
 
 log = logging.getLogger(__name__)
 
@@ -211,10 +212,10 @@ class GateSetupDialog(QDialog):
             try:
                 gate_admin.set_policy(policy, authority, password=typed,
                                       without_code=without_code)
-                QMessageBox.information(self, "Access gate", f"Policy set to '{policy}'.")
+                QMessageBox.information(
+                    self, "Access gate", f"Policy set to '{self._policy.currentText()}'.")
             except gate_admin.NeedsAnswer as price:
-                if QMessageBox.warning(
-                        self, "Access gate", f"{price}\n\nGo on without a recovery code? "
+                if warn(self, "Access gate", f"{price}\n\nGo on without a recovery code? "
                         "To make one first, press Cancel and use the recovery code button.",
                         QMessageBox.Yes | QMessageBox.Cancel,
                         QMessageBox.Cancel) == QMessageBox.Yes:
@@ -351,9 +352,8 @@ class GateSetupDialog(QDialog):
         try:
             gate_admin.remove_recovery_code(authority)
         except gate_admin.NeedsAnswer as price:
-            if QMessageBox.warning(self, "Remove the recovery code", str(price),
-                                   QMessageBox.Yes | QMessageBox.Cancel,
-                                   QMessageBox.Cancel) == QMessageBox.Yes:
+            if warn(self, "Remove the recovery code", str(price),
+                    QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) == QMessageBox.Yes:
                 gate_admin.remove_recovery_code(authority, without_code=True)
         self._refresh()
 
