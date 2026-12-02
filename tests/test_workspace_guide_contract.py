@@ -328,6 +328,36 @@ class Evidence:
         _route(self.app, "/api/rules", "GET")
         _route(self.app, "/api/rules", "POST")
         _route(self.app, "/api/rules/toggle", "POST")
+        bus = EventBus()
+        pool = TargetPool(bus)
+        router = AutoRouter(bus, lambda _port, _command: None)
+        app, _socket = create_app(DeviceManager(), FlashEngine(), bus, pool, auto_router=router)
+        client = app.test_client()
+        with client.session_transaction() as session:
+            session["authenticated"] = True
+            session["cred_gen"] = app.extensions["cc_web_credentials"].generation
+            session["csrf"] = "tok"
+        headers = {"X-CSRF-Token": "tok"}
+        try:
+            added = client.post("/api/rules", json={"name": "guide-rule",
+                                  "device_port": "FAKE-ROUTER-PORT", "command_template": "help"},
+                                headers=headers)
+            assert added.status_code == 201 and added.get_json()["enabled"] is True
+            assert [rule["name"] for rule in client.get("/api/rules").get_json()] == ["guide-rule"]
+            disabled = client.post("/api/rules/toggle",
+                                   json={"name": "guide-rule", "enabled": False}, headers=headers)
+            assert disabled.status_code == 200 and disabled.get_json()["enabled"] is False
+            enabled = client.post("/api/rules/toggle",
+                                  json={"name": "guide-rule", "enabled": True}, headers=headers)
+            assert enabled.status_code == 200 and enabled.get_json()["enabled"] is True
+        finally:
+            app.extensions["cc_begin_close"]()
+            app.extensions["cc_finish_close"]()
+            router.close()
+        result = subprocess.run(
+            ["node", "--test", str(GUIDE.parents[1] / "tests/workspace_rules_dom.test.cjs")],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        assert result.returncode == 0, result.stdout + result.stderr
 
     def check_rule_event(self):
         sent = []
