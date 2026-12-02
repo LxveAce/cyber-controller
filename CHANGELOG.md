@@ -208,6 +208,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The unlock prompt says when the encrypted vault still opens with one factor alone, and once you are in it asks what to do: make or prove a recovery code, go on with your yes, or leave it for now.
 - Settings, Access Gate offers, after an unlock by the recovery code, a new password that alone opens the app, as `--set-admin-password` does.
 - Removing a recovery code now needs the encrypted vault open and readable. If it is shut, the app says to open it and try again. You can explicitly remove the code from the gate alone; it then warns that the code may still open the vault's file until the vault is next opened and settled.
+- At unlock, the encrypted vault is called open only after its protected data can be read. If it cannot, the app says it has no repair copy and points to a matching backup of the vault header and data kept by the owner. Recovery-code removal gives the same advice and still offers the separate gate-only choice.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -537,6 +538,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A change of policy that removes a way into the encrypted vault first opens the vault with every way in the new policy relies on. A keyslot its factor cannot open stops the change, and nothing is changed.
 - A refusal of a new key and the log name the key's folder by its name, not by its whole path.
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
+- If a gate settings save raises after replacing the file, recovery-code removal and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
 
 ## [2.0.1] — 2026-09-04
 
