@@ -1008,7 +1008,7 @@ def test_the_realtek_tool_is_handed_a_folder_of_the_flashs_own_copies(monkeypatc
     def tool(port, bundle_dir, **options):
         handed.append((bundle_dir, {name: Path(bundle_dir, name).read_bytes()
                                     for name in os.listdir(bundle_dir)}))
-        return 0
+        return rtl8720_backend.RunResult(0, True, 300)
 
     monkeypatch.setattr(flash_core, "download_to", then_replaced)
     monkeypatch.setattr(rtl8720_backend, "find_ambd_tool", lambda *_a: "/opt/ImageTool")
