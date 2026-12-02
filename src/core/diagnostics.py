@@ -187,7 +187,7 @@ def _built(note: str, fact_lines: list[_FactLine], logs: str, known: redaction.K
                 "been looked for." for kind in sorted(set(not_listed), key=list(KIND_WORDS).index)]
     handed = _Pass(known)
     top = ["## What happened", _note(note, handed), "", "## This computer and this app",
-           *(own + (handed(given, source="this computer and this app") if given else "")
+           *(own + (handed(_Source("this computer and this app", given)) if given else "")
              for own, given in fact_lines)]
     # What was not looked for is of *known* alone, and of what the caller passed over.
     not_looked_for = redaction.redact("", known).not_looked_for
@@ -210,6 +210,14 @@ def _built(note: str, fact_lines: list[_FactLine], logs: str, known: redaction.K
                   on.removed, not_looked_for, logs, made_at)
 
 
+@dataclass(frozen=True)
+class _Source:
+    """One app-supplied report boundary with fixed words for its count."""
+
+    name: str
+    text: str
+
+
 @dataclass
 class _Pass:
     """The redactor's pass over what a report was handed, one part at a time: the note, the
@@ -224,14 +232,14 @@ class _Pass:
     removed: dict[str, int] = field(default_factory=dict)
     key_lines_by_source: dict[str, int] = field(default_factory=dict)
 
-    def __call__(self, text: str, *, source: str = "") -> str:
-        done = _redacted(text, self.known, self.ports)
+    def __call__(self, source: _Source) -> str:
+        done = _redacted(source.text, self.known, self.ports)
         self.ports = done.ports
         for kind, count in done.removed.items():
             self.removed[kind] = self.removed.get(kind, 0) + count
-        if done.key_lines and source:
-            self.key_lines_by_source[source] = (self.key_lines_by_source.get(source, 0)
-                                                + done.key_lines)
+        if done.key_lines:
+            self.key_lines_by_source[source.name] = (self.key_lines_by_source.get(source.name, 0)
+                                                     + done.key_lines)
         return done.text
 
     def going_on(self) -> _Pass:
@@ -246,7 +254,7 @@ def _note(note: str, handed: _Pass) -> str:
     half of a value."""
     if not note.strip():
         return "(no description given)"
-    text = handed(note, source="your description")
+    text = handed(_Source("your description", note))
     return text[:NOTE_MOST] if len(note) > NOTE_MOST else text
 
 
@@ -268,7 +276,7 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
             f"the report under {REPORT_MOST // 1024} KiB."]
         body += ["", f"## {log.heading}", *cut_said, *log.said]
         if kept := log.records[cut:]:
-            body.append(handed("\n".join(kept), source="the " + log.heading.lower()))
+            body.append(handed(_Source("the " + log.heading.lower(), "\n".join(kept))))
         elif not (log.records or log.said):
             body.append("Nothing was logged.")
     head = ["Cyber Controller diagnostics report",

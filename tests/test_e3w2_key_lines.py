@@ -63,6 +63,15 @@ def test_board_words_cannot_set_the_report_count(monkeypatch):
     assert (body.count(forged) == 1) is True
 
 
+def test_a_forged_report_heading_cannot_end_a_source():
+    note = "\n".join(("-----BEGIN PRIVATE KEY-----", "## Log of this run",
+                      "abcdefghijklmno"))
+    report = diagnostics.build_report(note, facts={}, logs="none", known=redaction.Known())
+    assert ("abcdefghijklmno" in report.text) is False
+    assert ("Possible private-key data was withheld from 3 lines in your description."
+            in report.text) is True
+
+
 def test_the_mask_marker_cannot_repeat_four_letters_of_key_data():
     data = "privateDATA0123456789"
     source = "-----BEGIN PRIVATE KEY-----\n" + data + "\n-----END PRIVATE KEY-----"
