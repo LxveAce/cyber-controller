@@ -126,6 +126,8 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
     def change(make: Callable[[], Any]) -> Any:
         try:
             return make()
+        except gate_admin.NeedsOpenVault as closed:
+            raise _Refused(409, "needs_open_vault", str(closed)) from None
         except gate_admin.NeedsAnswer as price:
             raise _Refused(409, "needs_answer", str(price)) from None
         except gate_admin.Refused as refused:
@@ -265,11 +267,12 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
     @refusals
     def gate_recovery_code_remove():
         here()
-        data = sent("current", "without_code")
+        data = sent("current", "without_code", "gate_only")
         current = proved(data)
+        gate_only = yes(data, "gate_only")
         change(lambda: gate_admin.remove_recovery_code(
-            vault_for(current), without_code=yes(data, "without_code")))
-        return done()
+            vault_for(current), without_code=yes(data, "without_code"), gate_only=gate_only))
+        return done(gate_only=gate_only)
 
     @app.route("/api/gate/remove", methods=["POST"])
     @requires_auth

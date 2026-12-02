@@ -186,6 +186,10 @@ class NeedsAnswer(Refused):
     the price (:func:`price`)."""
 
 
+class NeedsOpenVault(Refused):
+    """The code is still in the current vault, and removing it there needs an open handle."""
+
+
 class Unfinished(Exception):
     """The gate took the change and the vault is not yet in line with it. The message is for
     the user and says what is still true."""
@@ -539,24 +543,49 @@ def drop_unconfirmed_recovery_code(authority: Optional["vault.Vault"]) -> bool:
 
 @_alone
 def remove_recovery_code(authority: Optional["vault.Vault"] = None, *,
-                         without_code: bool = False) -> bool:
-    """The gate accepts no recovery code any more, confirmed or not. False when it had none.
+                         without_code: bool = False, gate_only: bool = False) -> bool:
+    """Remove the code from the gate and the current vault. False when the gate had none.
 
     Raises:
         NeedsAnswer: the vault needs the password and the key together and the code is its one
             other way in, and *without_code* does not say yes to losing that.
+        NeedsOpenVault: the vault exists but is not open. *gate_only* is the explicit choice to
+            clear just the gate, leaving the current vault's recovery slot until a later unlock.
     """
-    if pk.has_recovery() and vault.JOINT in vault.factors() and not without_code:
+    has_code = pk.has_recovery()
+    if not has_code and authority is None:
+        return False
+    if has_code and vault.JOINT in vault.factors() and not without_code:
         raise NeedsAnswer(LAST_WAY_OUT)
+    if authority is None and vault.exists() and not gate_only:
+        raise NeedsOpenVault(
+            "The encrypted vault is not open, so the recovery code was not removed. Open the "
+            "vault with a password or key, then remove the code. You can choose to remove it "
+            "from the gate anyway, but it may still open the vault's file as it stands until "
+            "the vault is next opened and settled. Nothing was changed.")
+    if authority is not None and vault.exists():
+        try:
+            if not authority.is_current():
+                raise StorageUnavailable("gate vault generation changed")
+            authority.load()
+        except Exception as failed:
+            raise Refused("The encrypted vault could not be read with this open handle. Open "
+                          "the vault again, then remove the recovery code. Nothing was "
+                          "changed.") from failed
     had = pk.clear_recovery()
-    if had:
-        audit_trail.note("access_gate_recovery_code_removed")
     if authority is not None:
         try:
             authority.drop("recovery")
-        except Exception:  # noqa: BLE001 (no code passes the gate now: settle finishes this)
-            log.warning("The recovery code is removed. The vault will be tidied at the next "
-                        "unlock.", exc_info=True)
+            if "recovery" in vault.factors() or "recovery" in vault.staged():
+                raise StorageUnavailable("gate vault recovery slot still present")
+        except Exception as failed:
+            raise Unfinished(
+                "The gate no longer accepts the recovery code, but its slot may still open the "
+                "vault's file as it stands. The removal did not finish. Open the vault with a "
+                "password or key to settle it, then check again.") from failed
+    if had:
+        audit_trail.note("access_gate_recovery_code_removed",
+                         {"vault_slot_kept": True} if authority is None and vault.exists() else {})
     return had
 
 

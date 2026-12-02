@@ -691,6 +691,23 @@ test('removing the code of a joint vault says the price first, and goes on only 
   assert.equal(p.said(), 'The gate accepts no recovery code any more.');
 });
 
+test('a closed vault offers a separate gate-only choice with its remaining risk', async () => {
+  const state = withPassword({ has_recovery: true, vault_factors: ['password', 'recovery'] });
+  const message = "The encrypted vault is not open. Open the vault, then remove the code. " +
+    "Removing it from the gate anyway may leave the vault's file open to it.";
+  const p = await page({ state, answers: { '/api/gate/recovery-code/remove': sent =>
+    sent.gate_only === 'yes' ? { status: 200, body: { ok: true, gate_only: true, state: {
+      ...state, has_recovery: false } } } :
+      { status: 409, body: { error: 'needs_open_vault', message } } } });
+  await p.press('Remove the recovery code');
+  assert.ok(p.texts().includes(message));
+  assert.ok(p.shown('Remove it from the gate anyway'));
+  assert.ok(p.shown('Keep things as they are'));
+  await p.press('Remove it from the gate anyway');
+  assert.deepEqual(p.posts().map(call => call.body), [{}, { gate_only: 'yes' }]);
+  assert.match(p.said(), /may still open the vault's file/);
+});
+
 test('the answer to the price does not send again what was typed before it', async () => {
   const p = await page({ state: waitingBoth, answers: { '/api/gate/policy': sent =>
     sent.without_code === 'yes' ? ok(withBoth({ vault_factors: ['both'], vault_both: 'done' })) : priced } });

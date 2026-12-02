@@ -421,6 +421,8 @@
       removeGate.hidden = removing;
       answerBox.hidden = asking === null;
       answerText.textContent = asking ? asking.message : "";
+      goOn.textContent = asking && asking.gateOnly ? "Remove it from the gate anyway" :
+        "Yes, go on without a recovery code";
       codeFirst.hidden = !(asking && asking.offerCode);
       [setPassword, setAlone, makeKey, lookAgain, applyPolicy, makeCode, dropCode, removeCode, confirmCode,
         reallyRemove, removeGate, setDuress, goOn, codeFirst].forEach(control => { control.disabled = busy; });
@@ -509,10 +511,12 @@
         } else if (answer.status === 200 && !answer.data) {
           say("The change may have been made. The app's answer could not be read. Checking the access gate again.");
           return refresh();
-        } else if (answer.data && answer.data.error === "needs_answer" && typeof answer.data.message === "string") {
+        } else if (answer.data && ["needs_answer", "needs_open_vault"].includes(answer.data.error) &&
+                   typeof answer.data.message === "string") {
           const kept = { ...body };
           delete kept.current;
-          asking = { path, body: kept, done, offerCode: path === "/api/gate/policy", message: answer.data.message };
+          asking = { path, body: kept, done, offerCode: path === "/api/gate/policy",
+            gateOnly: answer.data.error === "needs_open_vault", message: answer.data.message };
         } else say(refused(answer));
         render();
       });
@@ -552,7 +556,8 @@
     }
     makeCode.addEventListener("click", makeRecoveryCode);
     goOn.addEventListener("click", () => {
-      if (asking) change(asking.path, { ...asking.body, ...typedCurrent(), without_code: "yes" }, asking.done);
+      if (asking) change(asking.path, { ...asking.body, ...typedCurrent(),
+        [asking.gateOnly ? "gate_only" : "without_code"]: "yes" }, asking.done);
     });
     codeFirst.addEventListener("click", () => { asking = null; makeRecoveryCode(); });
     keepAsIs.addEventListener("click", () => { asking = null; render(); });
@@ -583,9 +588,10 @@
       });
     });
     removeCode.addEventListener("click", () => {
-      change("/api/gate/recovery-code/remove", typedCurrent(), () => {
+      change("/api/gate/recovery-code/remove", typedCurrent(), data => {
         shownCode = null;
-        return "The gate accepts no recovery code any more.";
+        return "The gate accepts no recovery code any more." + (data.gate_only === true ?
+          " The code may still open the vault's file as it stands until the vault is next opened and settled." : "");
       });
     });
     setDuress.addEventListener("click", () => {

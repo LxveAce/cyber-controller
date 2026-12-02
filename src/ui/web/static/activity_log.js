@@ -103,7 +103,9 @@
     access_gate_recovery_code_confirmed: d => (d.by === "use" ?
       "The new recovery code was used at the gate, and is the gate's code now." : "The recovery code was confirmed."),
     access_gate_recovery_code_dropped: () => "A recovery code that was waiting to be confirmed was dropped.",
-    access_gate_recovery_code_removed: () => "The recovery code was removed.",
+    access_gate_recovery_code_removed: d => d.vault_slot_kept === true ?
+      "The gate's recovery code was removed. It may still open the vault's file until the vault is next opened and settled." :
+      "The recovery code was removed.",
     access_gate_removed: d => "The access gate was removed." +
       (d.vault_kept === true ? " The encrypted vault is kept, and the app opens it by itself." : ""),
     access_gate_recovered: d => (d.by === "gate off" ?
