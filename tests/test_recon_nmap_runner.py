@@ -67,6 +67,30 @@ class FakeProcess:
         return self.returncode
 
 
+class FakeTree:
+    def __init__(self, process):
+        self.process = process
+        self.output = process.stdout.fileno()
+        self.ended = False
+
+    def gone(self):
+        return self.process.poll() is not None
+
+    def end(self):
+        self.ended = True
+        if not self.gone():
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=3)
+        return self.gone()
+
+    def close(self):
+        self.process.stdout.close()
+
+
 def run_fake(tmp_path, *, code=0, cancel=False, stubborn=False, callback_error=False):
     from src.core.recon.nmap_runner import NmapInfo, run_scan
 
@@ -75,9 +99,9 @@ def run_fake(tmp_path, *, code=0, cancel=False, stubborn=False, callback_error=F
     output, hosts, progress, calls = [], [], [], []
     process = FakeProcess(folder / "nmap.xml", code=code, hang=cancel, stubborn=stubborn)
 
-    def spawn(argv, **kwargs):
-        calls.append((argv, kwargs))
-        return process
+    def spawn(argv, env, *, split):
+        calls.append((argv, env, split))
+        return FakeTree(process)
 
     def host_ready(host):
         if callback_error:
@@ -89,7 +113,8 @@ def run_fake(tmp_path, *, code=0, cancel=False, stubborn=False, callback_error=F
     scan = run_scan(
         parse_command('-sV "host.example.net"'), NmapInfo("fake nmap.exe", "7.95"), folder,
         on_output=output.append, on_host=host_ready, on_progress=progress.append,
-        should_cancel=lambda: cancel and bool(hosts), popen=spawn, clock=lambda: next(ticks),
+        should_cancel=lambda: cancel and bool(hosts), start_tree=spawn,
+        clock=lambda: next(ticks),
     )
     return scan, process, output, hosts, progress, calls
 
@@ -101,11 +126,9 @@ def test_streaming_process_contract(tmp_path):
     assert [item.percent for item in progress] == [50]
     assert scan.state == "done" and scan.engine == "nmap" and scan.scanner == "nmap 7.95"
     assert scan.id == "20261111-010203-abcd" and "host.example.net" in scan.command
-    argv, kwargs = calls[0]
+    argv, env, split = calls[0]
     assert isinstance(argv, list) and argv[0] == "fake nmap.exe"
-    assert kwargs["shell"] is False and kwargs["stdin"] == subprocess.DEVNULL
-    assert kwargs["stdout"] == subprocess.PIPE and kwargs["stderr"] == subprocess.STDOUT
-    assert kwargs["text"] is True
+    assert env is None and split is False
     assert sorted(path.name for path in process.xml_path.parent.iterdir()) == ["nmap.xml"]
 
 
@@ -134,7 +157,7 @@ def test_callback_exception_stops_child(tmp_path):
         run_scan(parse_command(""), NmapInfo("fake", "1"), tmp_path,
                  on_output=bad_output, on_host=lambda host: None,
                  on_progress=lambda progress: None, should_cancel=lambda: False,
-                 popen=lambda *args, **kwargs: process)
+                 start_tree=lambda *args, **kwargs: FakeTree(process))
     assert process.terminated
 
 
@@ -145,7 +168,7 @@ def test_missing_xml_and_success_is_failed(tmp_path):
     scan = run_scan(parse_command(""), NmapInfo("fake", "1"), tmp_path,
                     on_output=lambda line: None, on_host=lambda host: None,
                     on_progress=lambda progress: None, should_cancel=lambda: False,
-                    popen=lambda *args, **kwargs: process)
+                    start_tree=lambda *args, **kwargs: FakeTree(process))
     assert scan.state == "failed" and "XML" in scan.message
 
 
@@ -241,7 +264,7 @@ def test_cancel_precedes_backlog_drain_and_keeps_final_results(tmp_path, source)
                     on_output=output.append, on_host=hosts.append,
                     on_progress=lambda progress: None,
                     should_cancel=lambda: bool(output if source == "output" else hosts),
-                    popen=lambda *args, **kwargs: process)
+                    start_tree=lambda *args, **kwargs: FakeTree(process))
     assert 0 < process.drained_at_stop < 1000
     assert scan.state == "cancelled"
     assert output == expected_lines
@@ -281,7 +304,8 @@ def test_exited_process_does_not_wait_for_inherited_stdout_writer(tmp_path, alre
                 on_output=output.append, on_host=lambda host: None,
                 on_progress=lambda progress: None,
                 should_cancel=lambda: not already_exited and bool(output),
-                popen=lambda *args, **kwargs: process, clock=lambda: next(ticks) / 4,
+                start_tree=lambda *args, **kwargs: FakeTree(process),
+                clock=lambda: next(ticks) / 4,
             ))
         except BaseException as error:
             errors.append(error)
@@ -293,14 +317,93 @@ def test_exited_process_does_not_wait_for_inherited_stdout_writer(tmp_path, alre
     try:
         assert done.wait(0.5), "Scan waited for an inherited stdout writer to close"
         assert not errors
-        assert scans[0].state == ("done" if already_exited else "cancelled")
+        assert scans[0].state == ("failed" if already_exited else "cancelled")
         assert len(scans[0].hosts) == 1
         assert output == ["available line\n", "fragment"]
-        assert any("output" in warning and "closed" in warning for warning in scans[0].warnings)
+        if already_exited:
+            assert "output" in scans[0].message.lower()
         assert stdout.closed
     finally:
         os.close(inherited_writer)
         worker.join(2)
+
+
+def test_parent_exit_waits_for_xml_writing_child(tmp_path):
+    from src.core.recon.nmap_runner import NmapInfo, run_scan
+
+    xml_path = tmp_path / "nmap.xml"
+    xml_path.write_bytes(OPEN)
+    process = SimpleNamespace(stdout=pipe_output(""), poll=lambda: 0, returncode=0)
+
+    class XmlChild(FakeTree):
+        def __init__(self):
+            super().__init__(process)
+            self.wrote = False
+
+        def gone(self):
+            if not self.wrote:
+                with xml_path.open("ab") as stream:
+                    stream.write(HOST + FINISH)
+                self.wrote = True
+                return False
+            return True
+
+    tree = XmlChild()
+    hosts = []
+    scan = run_scan(parse_command(""), NmapInfo("fake", "1"), tmp_path,
+                    on_output=lambda line: None, on_host=hosts.append,
+                    on_progress=lambda value: None, should_cancel=lambda: False,
+                    start_tree=lambda *args, **kwargs: tree)
+    assert scan.state == "done" and len(hosts) == len(scan.hosts) == 1
+    assert tree.wrote and not tree.ended
+
+
+def test_cancel_after_parent_exit_ends_child_and_keeps_xml_host(tmp_path):
+    from src.core.recon.nmap_runner import NmapInfo, run_scan
+
+    (tmp_path / "nmap.xml").write_bytes(OPEN + HOST + FINISH)
+    process = SimpleNamespace(stdout=pipe_output(""), poll=lambda: 0, returncode=0)
+
+    class HeldChild(FakeTree):
+        def gone(self):
+            return self.ended
+
+        def end(self):
+            self.ended = True
+            return True
+
+    tree = HeldChild(process)
+    hosts = []
+    scan = run_scan(parse_command(""), NmapInfo("fake", "1"), tmp_path,
+                    on_output=lambda line: None, on_host=hosts.append,
+                    on_progress=lambda value: None, should_cancel=lambda: bool(hosts),
+                    start_tree=lambda *args, **kwargs: tree)
+    assert scan.state == "cancelled" and len(scan.hosts) == 1
+    assert tree.ended
+
+
+def test_cancelled_scan_with_unseen_child_cannot_report_clean_end(tmp_path):
+    from src.core.recon.nmap_runner import NmapInfo, run_scan
+
+    (tmp_path / "nmap.xml").write_bytes(OPEN + HOST + FINISH)
+    process = SimpleNamespace(stdout=pipe_output(""), poll=lambda: 0, returncode=0)
+
+    class UnseenChild(FakeTree):
+        def gone(self):
+            return False
+
+        def end(self):
+            self.ended = True
+            return False
+
+    tree = UnseenChild(process)
+    hosts = []
+    scan = run_scan(parse_command(""), NmapInfo("fake", "1"), tmp_path,
+                    on_output=lambda line: None, on_host=hosts.append,
+                    on_progress=lambda value: None, should_cancel=lambda: bool(hosts),
+                    start_tree=lambda *args, **kwargs: tree)
+    assert scan.state == "failed" and "not seen" in scan.message
+    assert tree.ended and len(scan.hosts) == 1
 
 
 def test_nonblocking_setup_failure_stops_child_and_closes_pipe(tmp_path, monkeypatch):
@@ -316,7 +419,7 @@ def test_nonblocking_setup_failure_stops_child_and_closes_pipe(tmp_path, monkeyp
         parse_command(""), nmap_runner.NmapInfo("fake", "1"), tmp_path,
         on_output=lambda line: None, on_host=lambda host: None,
         on_progress=lambda progress: None, should_cancel=lambda: process.polls > 1,
-        popen=lambda *args, **kwargs: process,
+        start_tree=lambda *args, **kwargs: FakeTree(process),
     )
     assert scan.state == "failed" and "nonblocking" in scan.message
     assert process.terminated and process.stdout.closed
@@ -334,7 +437,7 @@ def test_pipe_text_decodes_split_utf8_newlines_and_final_fragment(tmp_path, monk
         parse_command(""), nmap_runner.NmapInfo("fake", "1"), tmp_path,
         on_output=output.append, on_host=lambda host: None,
         on_progress=lambda progress: None, should_cancel=lambda: False,
-        popen=lambda *args, **kwargs: process,
+        start_tree=lambda *args, **kwargs: FakeTree(process),
     )
     assert scan.state == "done" and not scan.warnings
     assert output == ["é\n", "second\n", "third\n", "last"]
