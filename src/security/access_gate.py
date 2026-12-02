@@ -330,6 +330,10 @@ def enforce(ui: str | None) -> bool:
         print("The access gate is passed, but the encrypted vault could not be opened with "
               "what was presented. Encrypted macros and node keys stay locked in this session.",
               file=sys.stderr)
+    if gate_admin.vault_both() in ("waiting", "failed"):
+        print(f"The encrypted vault still opens with {_alone_words(vault.factors())}. Choose "
+              "'both' again (cyber-controller --gate-policy both, or Settings) to make it need "
+              "the two together.", file=sys.stderr)
     audit_trail.note("access_gate_unlocked", {
         "by": _opened_by(pw),
         **({"vault_locked": True} if _CURRENT_VAULT is None and vault.exists() else {})})
@@ -393,8 +397,12 @@ def gate_state() -> dict:
 
     It holds no secret and no verifier. ``state`` is ``unconfigured``, ``configured`` or
     ``corrupt``. ``vault`` is ``absent``, ``ok`` or ``corrupt``, and vault data without a
-    header that can be read is ``corrupt``.
+    header that can be read is ``corrupt``. ``vault_both`` is ``gate_admin.vault_both()``: for a
+    gate that asks for its password and key together, whether the vault needs the two together
+    yet. ``both_needs_answer`` says that its change-over waits for a confirmed recovery code or
+    the user's yes.
     """
+    both = gate_admin.vault_both()
     state, cfg = pk.config_state(), pk.load_config()
     locked = (pk.lockout_status() if state == "configured"
               else {"locked": False, "remaining_secs": 0})
@@ -423,6 +431,9 @@ def gate_state() -> dict:
                            or ("recovery" in staged) != code_waits),
         "vault": "corrupt" if header == "absent" and vault.exists() else header,
         "vault_factors": vault.factors(),
+        "vault_both": both,
+        "both_needs_answer": both in ("waiting", "failed") and not gate_admin.way_out()
+                             and vault.JOINT not in vault.factors(),
         "locked": bool(locked["locked"]),
         "remaining_secs": int(locked["remaining_secs"]),
         "duress_threshold": pk.wipe_threshold(cfg),
@@ -438,6 +449,44 @@ def _recovery_words(state: dict) -> str:
             else "made, and waits to be confirmed")
 
 
+def _slot_words(factors: list) -> str:
+    return ", ".join("the password and the key together" if name == vault.JOINT else name
+                     for name in factors)
+
+
+def _alone_words(factors: list) -> str:
+    """Which factor alone still opens the vault, as in "the password alone or the key alone"."""
+    return " or ".join(f"the {name} alone" for name in ("password", "key") if name in factors)
+
+
+def _both_lines(state: dict) -> list[str]:
+    """What the status says of a gate that asks for its password and key together: whether the
+    vault needs the two together yet. Nothing for any other gate."""
+    both, factors = state["vault_both"], state["vault_factors"]
+    if both is None:
+        return []
+    if both == "done":
+        return ["  both       : the password and the key together open the encrypted vault, "
+                + ("and so does the recovery code" if "recovery" in factors else
+                   "and nothing else does: if either one is lost, everything in it is lost "
+                   "for good")]
+    if both == "failed":
+        said = [f"  both       : NOT YET. The last change-over did not finish. The encrypted "
+                f"vault still opens with {_alone_words(factors)}",
+                "               it is tried again at the next unlock with the password and the "
+                "key"]
+    else:
+        said = [f"  both       : NOT YET. The encrypted vault still opens with "
+                f"{_alone_words(factors)}, until it is changed over to need both",
+                "               choose 'both' again (--gate-policy both) to change it over: after "
+                "a recovery code is confirmed, or with your yes to going on without one"
+                if state["both_needs_answer"] else
+                "               it is changed over at the next unlock with the password and the "
+                "key"]
+    return said + ["               a copy of its files made before then opens that way too, and "
+                   "nothing can make that copy secret again"]
+
+
 def state_line() -> str:
     """The gate's state on one line, for a label."""
     state = gate_state()
@@ -446,10 +495,13 @@ def state_line() -> str:
     if state["state"] == "wiped":
         return "WIPED after failed unlocks: the app will not start. See --reset-after-wipe"
     held = {"absent": "none", "corrupt": "present but unreadable",
-            "ok": "provisioned: " + ", ".join(state["vault_factors"])}
+            "ok": "provisioned: " + _slot_words(state["vault_factors"])}
     if state["vault_kept_open"]:
         held["ok"] = "kept, and opened by the app itself (file permissions only)"
     wipe = state["duress_threshold"]
+    both = {"done": ["vault needs both: yes"], "waiting": ["vault needs both: not yet, one "
+            "factor still opens it"], "failed": ["vault needs both: not yet, one factor still "
+                                                 "opens it"]}.get(state["vault_both"], [])
     return "   ·   ".join([
         "configured" if state["state"] == "configured" else "not set up",
         f"policy: {state['policy']}",
@@ -457,6 +509,7 @@ def state_line() -> str:
         f"key: {'set (' + state['key_id'] + ')' if state['has_key'] else 'not set'}",
         f"recovery code: {_recovery_words(state)}",
         f"encrypted vault: {held[state['vault']]}",
+        *both,
         f"duress wipe: {'after ' + str(wipe) + ' fails' if wipe else 'off'}",
     ])
 
@@ -466,7 +519,7 @@ def status_cli() -> int:
     gate = {"configured": "configured", "unconfigured": "not set up",
             "corrupt": "CORRUPT (fail-closed): the app will not start. See --recover-gate"}
     held = {"absent": "none", "corrupt": "present but unreadable",
-            "ok": "provisioned (" + ", ".join(state["vault_factors"]) + ")"}
+            "ok": "provisioned (" + _slot_words(state["vault_factors"]) + ")"}
     if state["vault_kept_open"]:
         held["ok"] = ("kept, and opened by the app itself. Nothing but the file permissions "
                       "protects it. Set a password or make a key to protect it again")
@@ -494,6 +547,8 @@ def status_cli() -> int:
         print("  change     : one was cut short. It is finished or dropped at the next unlock")
     if state["locked"]:
         print(f"  locked     : for {state['remaining_secs']} more seconds, after failed attempts")
+    for line in _both_lines(state):
+        print(line)
     print(f"  encrypted vault: {held[state['vault']]}")
     return 0
 
@@ -629,13 +684,19 @@ def recover_cli() -> int:
 
 def recovery_code_cli() -> int:
     print("=== Make a Cyber Controller recovery code ===")
+    made = _new_recovery_code(open_vault_for_change(_ask_current_password))
+    return 2 if made is None else 0
+
+
+def _new_recovery_code(authority: Optional["vault.Vault"]) -> Optional[bool]:
+    """Make a code, show it once and ask for its ending back. True when it was confirmed, False
+    when it was made and not confirmed, None when none was made."""
     earlier = "recovery" in pk.load_config()
-    authority = open_vault_for_change(_ask_current_password)
     try:
         code = gate_admin.make_recovery_code(authority)
     except gate_admin.Refused as refused:
         print(f"No recovery code was made. {refused}", file=sys.stderr)
-        return 2
+        return None
     print(f"\n    {code}\n")
     print("Write it down and keep it away from this computer. It is shown this once and is "
           "stored nowhere.")
@@ -653,14 +714,30 @@ def recovery_code_cli() -> int:
         print(f"Not confirmed. {refused} The code above works all the same"
               + (", and so does the one from before," if earlier else "")
               + " until it is confirmed, used at the gate, or replaced by running this again.")
-        return 0
+        return False
     print("Confirmed. This is the gate's recovery code now"
           + (", and the one from before no longer works." if earlier else "."))
-    return 0
+    return True
+
+
+def _answer(prompt: str) -> str:
+    try:
+        return input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        return ""
 
 
 def remove_recovery_code_cli() -> int:
-    if gate_admin.remove_recovery_code(get_current_vault()):
+    authority = get_current_vault()
+    try:
+        removed = gate_admin.remove_recovery_code(authority)
+    except gate_admin.NeedsAnswer as asked:
+        print(str(asked))
+        if _answer("  Type YES to remove it all the same, or anything else to stop: ") != "YES":
+            print("The recovery code is NOT removed. Nothing was changed.", file=sys.stderr)
+            return 2
+        removed = gate_admin.remove_recovery_code(authority, without_code=True)
+    if removed:
         print("The access gate accepts no recovery code any more.")
     else:
         print("The access gate has no recovery code. Nothing was changed.")
@@ -699,17 +776,42 @@ def _ask_current_password() -> Optional[str]:
     return getpass.getpass("  Current admin password (to open the encrypted vault): ") or None
 
 
+def _asked_once(ask):
+    """*ask*, asked at most once: a later call gives the first answer again."""
+    answers: list = []
+
+    def asked():
+        if not answers:
+            answers.append(ask())
+        return answers[0]
+    return asked
+
+
+def _joint(authority: Optional["vault.Vault"]) -> bool:
+    return authority is not None and vault.JOINT in vault.factors()
+
+
 def set_password_cli() -> int:
     print("=== Set Cyber Controller admin password ===")
     # Everything is asked for before anything is written.
     authority = open_vault_for_change(_ask_current_password)
+    alone = False
+    if _joint(authority) and pk.present_key_secret() is None:
+        print("The encrypted vault opens only with the admin password and the key together, and "
+              "the key is not in. Put the key in and run this again. Or make the new password "
+              "the one thing the app asks for: the policy becomes 'password', and the vault "
+              "opens with that password alone.")
+        alone = _answer("  Type ALONE to do that, or anything else to stop: ") == "ALONE"
+        if not alone:
+            print("Admin password NOT changed. Nothing was changed.", file=sys.stderr)
+            return 2
     pw = getpass.getpass("  New admin password: ")
     pw2 = getpass.getpass("  Confirm: ")
     if not pw or pw != pw2:
         print("Passwords empty or do not match — aborted.", file=sys.stderr)
         return 2
     try:
-        gate_admin.change_password(pw, authority)
+        gate_admin.change_password(pw, authority, alone=alone)
     except gate_admin.Refused as refused:
         print(f"Admin password NOT changed. {refused}", file=sys.stderr)
         return 2
@@ -719,12 +821,35 @@ def set_password_cli() -> int:
 
 
 def set_policy_cli(policy: str) -> int:
-    try:
-        gate_admin.set_policy(policy)
-    except ValueError as exc:
-        print(f"Cannot set policy: {exc}", file=sys.stderr)
-        return 2
+    asked = _asked_once(_ask_current_password)
+    authority = open_vault_for_change(asked)
+    password = asked() if "password" in gate_admin.secrets_for_policy(policy) else None
+    without_code = False
+    while True:
+        try:
+            gate_admin.set_policy(policy, authority, password=password,
+                                  without_code=without_code)
+            break
+        except gate_admin.NeedsAnswer as price:
+            print(str(price))
+            answer = _answer("  Type YES to go on without a recovery code, CODE to make one "
+                             "first, or anything else to stop: ")
+            if answer == "YES":
+                without_code = True
+            elif answer != "CODE" or not _new_recovery_code(authority):
+                print("The policy is NOT changed. Nothing was changed.", file=sys.stderr)
+                return 2
+        except gate_admin.Refused as refused:
+            print(f"The policy is NOT changed. {refused}", file=sys.stderr)
+            return 2
+        except gate_admin.Unfinished as unfinished:
+            print(str(unfinished), file=sys.stderr)
+            return 1
+        except ValueError as exc:
+            print(f"Cannot set policy: {exc}", file=sys.stderr)
+            return 2
     print(f"Access-gate policy set to: {policy}")
+    _print_policy_hint()
     return 0
 
 
@@ -772,9 +897,11 @@ def create_key_cli(key_drive: str | None = None) -> int:
             return 2
     # The vault is opened before anything is written: a new key has to be given a slot in it,
     # and a key that replaces the only factor would otherwise leave nothing that opens it.
-    authority = open_vault_for_change(_ask_current_password)
+    asked = _asked_once(_ask_current_password)
+    authority = open_vault_for_change(asked)
     try:
-        kid = gate_admin.enroll_key(target, authority)
+        kid = gate_admin.enroll_key(target, authority,
+                                    password=asked() if _joint(authority) else None)
     except gate_admin.Refused as refused:
         print(f"Physical key NOT created. {refused}", file=sys.stderr)
         return 2
@@ -790,6 +917,12 @@ def create_key_cli(key_drive: str | None = None) -> int:
     return 0
 
 
+#: What the policy both means, wherever it is chosen.
+BOTH_MEANS = ("'both': the admin password and the key together open the app and the encrypted "
+              "vault. A recovery code, if one is set, is the one other way in.")
+
+
 def _print_policy_hint() -> None:
-    print(f"\nCurrent policy: {pk.get_policy()}  (default 'both' = admin password AND physical key).")
+    print(f"\nCurrent policy: {pk.get_policy()}")
+    print(BOTH_MEANS)
     print("Change with:  cyber-controller --gate-policy {both|either|password|key}")

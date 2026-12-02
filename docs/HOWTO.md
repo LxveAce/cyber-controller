@@ -130,6 +130,19 @@ for, it opens the app when the password is forgotten or the key is lost. `--remo
 it away again. If the gate's settings file is damaged, `--recover-gate` rebuilds it from the password,
 the key or the recovery code.
 
+With both a password and a key, the policy `both` means the two together open the app and the
+encrypted vault, and a recovery code, if you made one, is the one other way in. Without a recovery
+code, losing either the password or the key loses everything in the vault for good. So the app tells
+you that before it makes the vault need both, and offers to make a code first; it goes on without
+one only when you answer yes. A vault from an earlier version still opens with either factor alone
+until it is changed over: at the next unlock with the password and the key once a recovery code is
+confirmed, or when you choose `both` again (`--gate-policy both`, or Apply in Settings) and answer.
+`--gate-status` and the Settings card say which it is. A copy of the vault's files made before then
+still opens with one factor. A new password then needs the key in its drive, and a new key needs the
+current password. If the password is forgotten and the key is lost, unlock with the recovery code and
+run `--set-admin-password`: it offers to make the new password the one thing the app asks for. For a
+damaged settings file, `--recover-gate` needs the password and the key together, or the code.
+
 `--clear-gate` removes the gate and keeps what the vault holds. The app then starts without asking, and
 the vault's data is protected only by the file permissions of your account until you set a password or
 make a key again.
