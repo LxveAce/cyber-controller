@@ -1158,6 +1158,13 @@ def create_app(
         network."""
         return map_cache_api.tile_response(provider, z, x, y)
 
+    @app.route("/api/analyzers")
+    @requires_auth
+    def api_analyzers():
+        response = jsonify(analyzers.snapshot())
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.route("/api/ble-history")
     @requires_auth
     def api_ble_history():
