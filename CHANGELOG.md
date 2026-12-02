@@ -580,6 +580,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A refusal of a new key and the log name the key's folder by its name, not by its whole path.
 - Nmap version checks and scans run in an owned process tree. Cancel and app close ask the scan and its children to end. A scan whose child keeps an output pipe open or whose tree was not seen gone is not reported as completed; the hosts and progress already read from its XML file are kept.
 - Settings and RuView now warn when a change is in use but was not written to disk, and show the file problem. Settings also shows the problem on load, before the first edit.
+- Generator readiness, esptool availability and Defender status and help checks now end their child processes with the probe. A timed out probe or a tree the app did not see end cannot report readiness or availability. Defender's executable check still accepts a completed nonzero help exit as proof that the program started.
+- A detached or clearsigned GPG check trusts a good signature from the pinned key only when GPG exits zero and its whole tree is seen to end. A cut run or a child holding output open is reported as unverified; the existing SHA-256 fallback remains where the image's verification rules allow it.
 
 ## [2.0.1] — 2026-09-04
 
