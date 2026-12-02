@@ -355,7 +355,12 @@ def _normalize_disk_id(value) -> str:
     return str(value or "").strip("{} ").removeprefix("0x").lower()
 
 
-def _disk_id_from_header(header: bytes) -> str:
+def _disk_id_from_header(header: bytes, expected_disk_id: Optional[str] = None) -> str:
+    if expected_disk_id and len(expected_disk_id) == 8 and all(
+            char in "0123456789abcdef" for char in expected_disk_id.lower()):
+        if len(header) >= 512 and header[510:512] == b"\x55\xaa":
+            return _normalize_disk_id(int.from_bytes(header[440:444], "little"))
+        return ""
     if len(header) >= 584 and header[512:520] == b"EFI PART":
         return str(uuid.UUID(bytes_le=header[568:584]))
     if len(header) >= 512 and header[510:512] == b"\x55\xaa":
@@ -650,9 +655,10 @@ def _write_direct(img_path: str, device: str, on_line: Line, *,
                   on_open: Optional[Callable[[], None]] = None) -> int:
     image_size = os.path.getsize(img_path)
     with open(device, "r+b", buffering=0) as fh:
-        observed = _disk_id_from_header(fh.read(1024))
+        observed = _disk_id_from_header(fh.read(1024), expected_disk_id)
         if observed != expected_disk_id:
-            raise ValueError("medium signature changed after the final drive scan")
+            raise ValueError("app read a different identity for this drive than the one "
+                             "confirmed; the medium signature did not match; nothing was written")
         fh.seek(0)
         if on_open:
             on_open()
@@ -770,7 +776,7 @@ def _configure_kernel32(k) -> None:
     k.CloseHandle.argtypes = [HANDLE]
 
 
-def _windows_disk_id(handle, kernel32) -> str:
+def _windows_disk_id(handle, kernel32, expected_disk_id: Optional[str] = None) -> str:
     from ctypes import wintypes
 
     seek = kernel32.SetFilePointerEx
@@ -782,7 +788,7 @@ def _windows_disk_id(handle, kernel32) -> str:
         raise OSError("could not read the medium signature through its write handle")
     if not seek(handle, 0, None, 0):
         raise OSError("could not reset the write handle after checking the medium")
-    return _disk_id_from_header(header.raw)
+    return _disk_id_from_header(header.raw, expected_disk_id)
 
 
 def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
@@ -819,8 +825,10 @@ def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
         return 1
 
     try:
-        if expected_disk_id is not None and _windows_disk_id(handle, kernel32) != expected_disk_id:
-            raise ValueError("medium signature changed after the final drive scan")
+        if expected_disk_id is not None and _windows_disk_id(
+                handle, kernel32, expected_disk_id) != expected_disk_id:
+            raise ValueError("app read a different identity for this drive than the one "
+                             "confirmed; the medium signature did not match; nothing was written")
         if on_open:
             on_open()
         written_total = 0
