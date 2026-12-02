@@ -263,6 +263,18 @@ def _recovery_lock(path: str) -> threading.RLock:
         return _RECOVERY_LOCKS[key]
 
 
+def _recovery_path(path: str) -> str:
+    parent = os.path.dirname(path)
+    recovery_dir = os.path.join(parent, _RECOVERY)
+    if os.path.lexists(recovery_dir):
+        if (not os.path.isdir(recovery_dir)
+                or os.path.realpath(recovery_dir) != os.path.join(os.path.realpath(parent),
+                                                                   _RECOVERY)):
+            raise Refused(f"{os.path.basename(path)} cannot use its recovery folder. This "
+                          "download cannot be used yet.")
+    return os.path.join(recovery_dir, os.path.basename(path))
+
+
 def _read_record(path: str) -> Optional[Record]:
     try:
         with open(path + _RECORD, encoding="utf-8") as f:
@@ -284,8 +296,13 @@ def _matches_record(path: str, record: Record) -> bool:
         return False
 
 
+def _remove_empty_recovery_dir(aside: str) -> None:
+    with contextlib.suppress(OSError):
+        os.rmdir(os.path.dirname(aside))
+
+
 def _reconcile(path: str) -> None:
-    aside = path + _RECOVERY
+    aside = _recovery_path(path)
     if not os.path.exists(aside):
         return
     name = os.path.basename(path)
@@ -296,6 +313,7 @@ def _reconcile(path: str) -> None:
     if _matches_record(path, record):
         with contextlib.suppress(OSError):
             os.remove(aside)
+        _remove_empty_recovery_dir(aside)
         return
     if not _matches_record(aside, record):
         raise Refused(f"{name} has an older copy saved for recovery, but it does not match "
@@ -305,6 +323,7 @@ def _reconcile(path: str) -> None:
     except OSError as exc:
         raise Refused(f"{name} has an older copy saved for recovery. The system will not "
                       "restore it yet, so this download cannot be used.") from exc
+    _remove_empty_recovery_dir(aside)
 
 
 def record_of(path: str) -> Optional[Record]:
@@ -367,7 +386,7 @@ def kept_as(name) -> Optional[Record]:
     that name. A download is a file directly in the store's folder that has a record beside it:
     a record, what is still arriving and a folder of a bundle are none."""
     path = _STORE.path_of(name)
-    if path is None or _ARRIVING.fullmatch(str(name)) or str(name).endswith(_RECOVERY):
+    if path is None or _ARRIVING.fullmatch(str(name)):
         return None
     return record_of(path)
 
@@ -482,7 +501,7 @@ def _taken_for_another(name: str, recorded: bool) -> bool:
     where records are kept, a name that ends as a record does would lie where the record of
     another download lies, and that record over it."""
     return (name.rstrip(". ") != name or _ARRIVING.fullmatch(name) is not None
-            or name.endswith(_RECOVERY)
+            or name == _RECOVERY
             or recorded and name.lower().endswith(_RECORD))
 
 
@@ -644,8 +663,7 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
 
 
 def _arriving_in(folder_: str) -> str:
-    """A name in *folder_* for a file that is not in its place yet: one that arrives, or one
-    that is moved aside while another takes its place."""
+    """A name in *folder_* for a file that is not in its place yet."""
     return os.path.join(folder_, secrets.token_hex(8) + ".part")
 
 
@@ -657,9 +675,16 @@ def _put_in_place(arriving: str, path: str, recorded: bool) -> None:
     with _recovery_lock(path):
         _reconcile(path)
         had = os.path.isfile(path)
-        aside = path + _RECOVERY
+        aside = _recovery_path(path)
         if had:
-            os.replace(path, aside)
+            recovery_dir = os.path.dirname(aside)
+            os.makedirs(recovery_dir, exist_ok=True)
+            kept_files.secure_dir(recovery_dir)
+            try:
+                os.replace(path, aside)
+            except BaseException:
+                _remove_empty_recovery_dir(aside)
+                raise
         try:
             os.replace(arriving, path)
             if recorded:
@@ -672,6 +697,7 @@ def _put_in_place(arriving: str, path: str, recorded: bool) -> None:
                     raise Refused(f"{os.path.basename(path)} could not be replaced. The older "
                                   "copy is saved for recovery. This download cannot be used "
                                   "yet.") from exc
+                _remove_empty_recovery_dir(aside)
             else:
                 with contextlib.suppress(OSError):
                     os.remove(path)
@@ -679,3 +705,4 @@ def _put_in_place(arriving: str, path: str, recorded: bool) -> None:
         if had:
             with contextlib.suppress(OSError):
                 os.remove(aside)
+            _remove_empty_recovery_dir(aside)
