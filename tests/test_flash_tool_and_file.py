@@ -1899,6 +1899,29 @@ def test_every_one_file_backend_keeps_the_four_board_rule_shapes(
         assert selected is build
 
 
+def test_picker_offers_only_builds_accepted_by_the_profile(rig):
+    rig.build("fw.dfu", dfuse_file())
+    rig.build("tiny.dfu", dfuse_file())
+    profile = FirmwareProfile(backend="dfu", core_id="fw", chip="rp2040", boards=[
+        {"name": "Pico", "chip": "rp2040", "backend": "uf2"},
+        {"name": "Tiny", "chip": "rp2040", "dfu_package": "tiny.dfu"}])
+
+    listed = FlashEngine().builds_of(profile)
+
+    assert [build["name"] for build in listed.builds] == ["tiny.dfu"]
+    assert listed.problem == "" and listed.fetched
+
+    profile.boards[1]["dfu_package"] = "another.dfu"
+    none = FlashEngine().builds_of(profile)
+    assert none.builds == [] and none.fetched
+    assert none.problem == ("This profile's board rules do not accept any build in this release. "
+                            "Nothing is offered for flashing.")
+
+    profile.boards = []
+    assert [build["name"] for build in FlashEngine().builds_of(profile).builds] == [
+        "fw.dfu", "tiny.dfu"]
+
+
 def test_a_name_that_fits_several_builds_of_the_profiles_chip_names_the_chip(rig):
     builds = three_builds(rig)
 

@@ -49,7 +49,7 @@ const NO_ANSWER = { port: 'COM9', percent: 0, done: true, success: false, wrote:
   message: 'Nothing was written. The board did not answer, so its chip is not known. Hold BOOT '
     + 'while you press Flash, and check the cable and the port.' };
 
-function page(answer = {}) {
+function page(answer = {}, listed = { variants: EVERY_BUILD }) {
   const byId = {};
   for (const id of ['fw-ports', 'fw-port-msg', 'fw-log', 'fw-bar', 'fw-status', 'fw-pct', 'fw-bootcallout']) {
     byId[id] = new El();
@@ -71,7 +71,7 @@ function page(answer = {}) {
         '.fw-variant[data-profile="Bruce"]': other }[selector] || null),
     },
     window: { confirm: () => true },
-    getJSON: url => { gets.push(url); return Promise.resolve({ variants: EVERY_BUILD }); },
+    getJSON: url => { gets.push(url); return Promise.resolve(listed); },
     postJSON: (url, body) => { posts.push({ url, body }); return Promise.resolve(answer); },
     appendLine: (el, kind, text) => { el.appendChild(new El({ className: kind, textContent: text })); },
     ensureSocket: () => {},
@@ -172,6 +172,16 @@ test('the picker is filled with every build once, when it is first opened', asyn
   assert.deepEqual(p.gets, ['/api/variants?profile=Marauder']);
   assert.deepEqual(p.picker.options.map(option => option[0]),
     ['', 'fw_old_hardware.bin', 'fw_cyd_2432S028.bin', 'fw_multiboardS3.bin']);
+});
+
+test('the picker says why the profile has no compatible release build', async () => {
+  const reason = 'This profile\'s board rules do not accept any build in this release. Nothing is offered for flashing.';
+  const p = page({}, { variants: [], fetched: true, problem: reason });
+
+  p.picker.fire('focus');
+  await settle();
+
+  assert.deepEqual(p.picker.options, [['', reason]]);
 });
 
 // -- a flash that has to ask --------------------------------------------------------------------

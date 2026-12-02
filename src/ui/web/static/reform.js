@@ -1720,6 +1720,9 @@
         if (sel.dataset.loaded) return;
         sel.dataset.loaded = "1";
         getJSON("/api/variants?profile=" + encodeURIComponent(sel.dataset.profile)).then(function (data) {
+          if (!(data.variants || []).length && data.problem && sel.children[0]) {
+            sel.children[0].textContent = data.problem;
+          }
           (data.variants || []).forEach(function (v) {
             var o = document.createElement("option");
             o.value = v.name;

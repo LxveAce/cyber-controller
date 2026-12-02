@@ -16,9 +16,10 @@ import pytest
 
 pytest.importorskip("flask")
 
+from src.core import flash_core
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
-from src.core.flash_engine import BuildList, FlashEngine
+from src.core.flash_engine import BuildList, FirmwareProfile, FlashEngine
 from src.ui.web import app as web_app
 from src.ui.web.app import create_app
 
@@ -67,6 +68,32 @@ def test_variants_lists_engine_resolved_builds(monkeypatch):
     assert variants[0] == {"name": "Bruce-m5stack-core4mb.bin", "label": "M5Stack Core (4MB)",
                            "chip": "esp32", "kept": ""}
     assert "url" not in variants[1]
+
+
+def test_route_says_when_the_profiles_boards_accept_no_release_build(monkeypatch, tmp_path):
+    build = {"name": "fw.dfu", "label": "DFU", "chip": "rp2040", "url": "unused"}
+
+    class Release:
+        def latest_release(self):
+            return "v1", [build]
+
+        def variants_for_chip(self, assets, chip):
+            return [asset for asset in assets if asset["chip"] == chip]
+
+    profile = FirmwareProfile(backend="dfu", core_id="synthetic", chip="rp2040", boards=[
+        {"name": "Pico", "chip": "rp2040", "backend": "uf2"}])
+    monkeypatch.setattr(flash_core, "PROFILES", {"synthetic": object()})
+    monkeypatch.setattr(flash_core, "get_profile", lambda _id: Release())
+    monkeypatch.setattr(web_app, "_load_profiles",
+                        lambda: {"Synthetic": tmp_path / "synthetic.json"})
+    engine = FlashEngine()
+    monkeypatch.setattr(engine, "load_profile", lambda _path: profile)
+
+    answer = _client(engine).get("/api/variants?profile=Synthetic").get_json()
+
+    assert answer["variants"] == [] and answer["fetched"] is True
+    assert answer["problem"] == ("This profile's board rules do not accept any build in this "
+                                 "release. Nothing is offered for flashing.")
 
 
 def test_variants_missing_profile_is_400():

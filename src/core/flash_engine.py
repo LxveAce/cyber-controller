@@ -2220,6 +2220,15 @@ class FlashEngine:
                         out.append(v)
             except Exception as exc:  # noqa: BLE001
                 log.debug("list_variants(%s,%s) failed: %s", core_id, c, exc)
+        selectable = []
+        for build in out:
+            takes, others = _boards_of(build, profile)
+            if takes or not others:
+                selectable.append(build)
+        compatibility_problem = (
+            "This profile's board rules do not accept any build in this release. Nothing is "
+            "offered for flashing." if out and not selectable else "")
+        out = selectable
         # Only esptool's path writes a kept copy where GitHub cannot be asked, so a build that a
         # flash takes to another tool has none, whatever is kept of it.
         kept = flash_core.downloads.kept()
@@ -2228,10 +2237,12 @@ class FlashEngine:
                 else ""} for build in out]
         given, not_asked = asked.answer, asked.not_asked
         if not_asked is None:
-            return BuildList(out, asked="" if given is None else releases.iso(given.given))
+            return BuildList(out, compatibility_problem,
+                             asked="" if given is None else releases.iso(given.given))
         return BuildList(
             out, f"{not_asked.reason(firmware)} This is the list GitHub gave "
-                 f"{releases.given_at(given.given)}.",
+                 f"{releases.given_at(given.given)}."
+                 f"{' ' + compatibility_problem if compatibility_problem else ''}",
             releases.iso(given.given), not_asked.why, not_asked.wait_until)
 
     def detect_chip(self, port: str, on_line: Optional[Callable[[str], None]] = None) -> Optional[str]:
