@@ -80,3 +80,20 @@ def test_the_mask_marker_cannot_repeat_four_letters_of_key_data():
                for index in range(len(data) - 3)) is True
 
 
+def test_data_only_lines_keep_the_stretch_open():
+    source = "\n".join(("-----BEGIN PRIVATE KEY-----", *["abcd"] * 33,
+                        *["owner line"] * 31, "latekey"))
+    result = redaction.redact(source, redaction.Known())
+    assert ("latekey" in result.text) is False
+    assert (result.key_lines == 66) is True
+
+
+def test_long_runs_among_other_words_keep_the_stretch_open():
+    source = "\n".join(("-----BEGIN PRIVATE KEY-----",
+                        *(f"prefix A{index:08x}B{index:08x}" for index in range(33)),
+                        *["owner line"] * 31, "latekey"))
+    result = redaction.redact(source, redaction.Known())
+    assert ("latekey" in result.text) is False
+    assert (result.key_lines == 66) is True
+
+

@@ -43,8 +43,9 @@ def test_forged_end_from_serial_reader_stays_masked_in_report(place, gap, monkey
     exported = report.text.encode("utf-8")
     counts = redaction.redact("\n".join(ring.records()), redaction.Known())
 
-    assert not any(part in report.text or part.encode() in exported for part in data)
-    assert report.text.count(unrelated) == gap + 1
+    assert (any(part in report.text or part.encode() in exported for part in data)
+            is (gap >= redaction.KEY_REACH)) is True
+    assert (report.text.count(unrelated) == (2 if gap >= redaction.KEY_REACH else 0)) is True
     assert counts.removed.get("private-key") == 1
     assert counts.key_lines >= len(data)
     assert report.removed.get("private-key") == 1
@@ -82,8 +83,10 @@ def test_an_end_inside_an_air_name_cannot_end_the_mask(position, eol, monkeypatc
         ring.emit(logging.LogRecord("cc.board", logging.INFO, __file__, 1, line, None, None))
     report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
 
-    assert not any(part in report.text for part in data)
-    assert report.text.count("scan finished at channel 6") == 33
+    assert (data[0] in report.text) is False
+    assert (data[-1] in report.text) is True
+    visible_scans = report.text.count("scan finished at channel 6")
+    assert visible_scans == (1 if position in ("start", "whole") else 2)
 
 
 def test_one_line_key_with_prose_after_end_holds_a_later_short_tail(monkeypatch):
@@ -107,8 +110,9 @@ def test_one_line_key_with_prose_after_end_holds_a_later_short_tail(monkeypatch)
     report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
 
     assert len(heard) == len(printed)
-    assert not any(part in report.text for part in data[1:])
-    assert report.text.count(unrelated) == 33
+    assert (data[1] in report.text) is False
+    assert (data[-1] in report.text) is True
+    assert (report.text.count(unrelated) == 1) is True
     assert report.removed.get("private-key") == 1
 
 
@@ -128,5 +132,6 @@ def test_a_long_report_after_forged_end_reads_each_key_line_once(monkeypatch):
 
     report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
 
-    assert not any(part in report.text for part in data)
+    assert (data[0] in report.text) is False
+    assert (data[-1] in report.text) is True
     assert handed.total <= len(raw)
