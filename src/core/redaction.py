@@ -508,6 +508,7 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
     data, short = 0, 0
     headers = bool(begin["armored"]) or begin["head"].startswith("---- ")
     read, quiet, before = line_end, 0, None
+    foreign_dresses: set[tuple[str, str]] = set()
     # The mark of the key its END line closed while later lines are looked at.
     while (after_end or quiet < KEY_REACH) and (line := _KEY_LINE.match(text, read)):
         first, read, start = read == line_end, line.end(), line.start("line")
@@ -536,10 +537,15 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
             tail_inside = _inside(shape, tail_dress)
             data_after_end = tail_inside is not None and bool(_DATA_LINE.fullmatch(tail_inside))
         same_dress = inside is not None or tail_inside is not None
-        tail = _LAST_RUN.search(body) if after_end and same_dress else None
+        tail = _LAST_RUN.search(body) if after_end and (same_dress or foreign_dresses) else None
         mixed_tail = bool(not data_after_end and tail and 4 <= len(tail["run"]) < 16
                           and _DATA_LINE.fullmatch(tail["run"])
                           and (":" in (tail_inside or "") or tail["run"].endswith("=")))
+        foreign_tail = bool(tail and not data_after_end and len(tail["run"]) < 16
+                            and foreign_dresses
+                            and (_shape(body[:tail.start("run")]),
+                                 _shape(body[tail.end("run"):])) in foreign_dresses
+                            and _DATA_LINE.fullmatch(tail["run"]))
         continuation = data_after_end or (after_end and same_dress and (bool(long) or mixed_tail))
         if closed and (opens or continuation):
             marks, closed = [*closed, *marks], None
@@ -553,10 +559,17 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
             plain = headers and not data and bool(_HEADER_NAME.match(inside))
         elif plain:
             plain = inside == ""
+        if after_end and opens:
+            prefix = _shape(body[:opens.start()])
+            foreign_dresses.add((prefix, ""))
+            foreign_dresses.add((prefix, _shape(body[opens.end("head"):])))
+            foreign_end = _KEY_END.search(body, opens.end("head"))
+            marks.append((start + opens.start(), start + (foreign_end.end() if foreign_end
+                          else opens.end("head")), "<private-key>", "private-key"))
         if not after_end or opens or broad_after_end or same_dress:
             marks += [(start + run.start(), start + run.end(), "<private-key>", None)
                       for run in long]
-        if (data_after_end or mixed_tail) and tail:
+        if (data_after_end or mixed_tail or foreign_tail) and tail:
             marks.append((start + tail.start("run"), start + tail.end("run"),
                           "<private-key>", None))
         if not after_end:

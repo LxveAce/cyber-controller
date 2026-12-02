@@ -53,3 +53,19 @@ def test_plain_prose_and_other_dress_stay_visible_after_end():
 
     assert "firmware ready" in result.text
     assert "D (2) other: scan finished" in result.text
+
+
+def test_second_key_in_other_dress_keeps_its_short_tail():
+    parts = _parts()
+    next_key = "S2V5TnVtYmVyVHdvRGF0YQ=="
+    first, second = "I (7) app: ", "D (2) other: "
+    begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
+    lines = [first + begin, first + parts[0], first + end,
+             first + parts[1], second + begin, second + next_key,
+             second + parts[2], second + end, first + parts[2]]
+
+    result = redaction.redact("\n".join(lines), redaction.Known())
+
+    safe = _no_run(result.text, [*parts, next_key])
+    assert safe is True
+    assert result.removed.get("private-key") == 2
