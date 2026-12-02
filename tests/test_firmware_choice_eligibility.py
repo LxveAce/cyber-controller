@@ -68,6 +68,22 @@ def test_route_refuses_a_stream_or_node_without_a_board_write(monkeypatch, tmp_p
     assert (board.wire, board.raw) == ([], False)
 
 
+def test_line_firmware_without_a_stop_line_gets_the_right_refusal(monkeypatch, tmp_path):
+    bench = Bench(monkeypatch)
+    board = bench.plug(PORT, "marauder", board=LineBoard(PORT), known=True)
+    client = client_for(bench.dm, monkeypatch, tmp_path)
+
+    response = client.post("/api/device/firmware",
+                           json={"port": PORT, "firmware": "bluestress"},
+                           headers={"X-CSRF-Token": "tok"})
+
+    assert response.status_code == 400
+    assert "no STOP ALL line" in response.get_json()["error"]
+    assert "Identify" in response.get_json()["error"]
+    assert bench.dm.get_device(PORT).firmware == "marauder"
+    assert board.wire == []
+
+
 def test_route_refuses_to_choose_a_node_links_own_firmware(monkeypatch, tmp_path):
     host, host_gateway, _node, _node_gateway = _pair()
     dm = DeviceManager()
