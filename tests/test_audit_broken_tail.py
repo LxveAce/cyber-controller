@@ -20,7 +20,7 @@ def path(tmp_path, monkeypatch):
 
 
 def lines(path: Path) -> list[dict]:
-    return [json.loads(line) for line in path.read_bytes().splitlines()]
+    return [json.loads(line) for line in kept(path).splitlines()]
 
 
 def kept(path: Path) -> bytes:
