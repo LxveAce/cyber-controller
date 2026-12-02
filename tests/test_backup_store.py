@@ -71,6 +71,14 @@ def test_the_command_line_lists_the_store_when_it_is_given_no_folder(capsys):
     assert f"1 backup(s) in {backup.folder()}" in said and "chip=esp32s3" in said
 
 
+def test_a_folder_ending_in_bin_is_not_a_backup():
+    a_backup("mine.bin")
+    Path(backup.folder(), "folder.bin").mkdir()
+
+    assert [row["file"] for row in backup.list_backups()] == ["mine.bin"]
+    assert [row["name"] for row in backup.known()] == ["mine.bin"]
+
+
 # -- a name for a new backup ----------------------------------------------------------------------
 
 def test_a_new_backup_is_named_for_its_chip_and_the_time():
