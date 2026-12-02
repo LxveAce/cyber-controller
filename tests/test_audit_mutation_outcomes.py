@@ -16,7 +16,7 @@ def test_clear_reports_when_its_record_could_not_be_written(tmp_path, monkeypatc
 
     monkeypatch.setattr(trail, "_write", refused)
     outcome = trail.clear()
-    assert outcome == {"removed": 1, "recorded": "not_written"}
+    assert (outcome.removed, outcome.recorded) == (1, "not_written")
     assert trail.tail() == []
 
 
@@ -31,8 +31,8 @@ def test_oldest_delete_reports_when_its_record_could_not_be_written(tmp_path, mo
 
     monkeypatch.setattr(trail, "_write", refused)
     outcome = trail.delete_oldest(oldest["name"], oldest["first"])
-    assert outcome["recorded"] == "not_written"
-    assert outcome["records"] == 1
+    assert outcome.recorded == "not_written"
+    assert outcome.removed == 1
 
 
 @pytest.mark.parametrize("action", ["clear", "delete"])
