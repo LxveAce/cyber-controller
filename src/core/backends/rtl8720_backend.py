@@ -70,7 +70,7 @@ import sys
 import time
 from typing import Callable, List, NamedTuple, Optional
 
-from src.core import tool_process
+from src.core import flash_core, tool_process
 from src.core.tool_process import CommandEcho
 
 Line = Callable[[str], None]
@@ -407,10 +407,15 @@ def read_flash(port: str, out: str, size: str = DEFAULT_SIZE,
         "rf", FLASH_BASE_OFFSET, size, out,
     )
     tee = _Tee(on_line)
-    rc = _run_stream(argv, tee, timeout).code
+    run = _run_stream(argv, tee, timeout)
+    outcome = flash_core.tool_ended(run.code, resolved, seen_gone=run.seen_gone,
+                                    whole=timeout, on_port=False)
+    rc = run.code if run.code != 0 else (0 if outcome.ok else 1)
     if rc != 0 and _looks_like_no_sync(tee.text):
         on_line("[rtl8720] no ROM-loader response — the board is probably NOT in "
                 "download mode. " + download_mode_help())
+    if not outcome.ok:
+        on_line(f"[error] {outcome.message}")
     return rc
 
 
@@ -453,7 +458,10 @@ def write_flash(port: str, image: str, offset: str = FLASH_BASE_OFFSET,
         "wf", offset, image,
     )
     tee = _Tee(on_line)
-    rc = _run_stream(argv, tee, timeout).code
+    run = _run_stream(argv, tee, timeout)
+    outcome = flash_core.tool_ended(run.code, resolved, seen_gone=run.seen_gone,
+                                    whole=timeout)
+    rc = run.code if run.code != 0 else (0 if outcome.ok else 1)
     if rc != 0 and _looks_like_no_sync(tee.text):
         on_line("[rtl8720] no ROM-loader response — the board is probably NOT in "
                 "download mode. " + download_mode_help())
@@ -465,6 +473,8 @@ def write_flash(port: str, image: str, offset: str = FLASH_BASE_OFFSET,
         on_line("[rtl8720] WARNING: the SPI 'unprotect' step may have been skipped "
                 "(known RTL8720 gotcha). Verify with a re-dump; if the old contents "
                 "remain, retry with an rtltool build that unprotects this flash vendor.")
+    if not outcome.ok:
+        on_line(f"[error] {outcome.message}")
     return rc
 
 

@@ -673,20 +673,23 @@ def tool_ended(code: int, program: str, *, seen_gone: bool = True,
     name = os.path.basename(program)
     not_seen = tool_process.NOT_SEEN_GONE if on_port else tool_process.NOT_SEEN_END
     duration = f" after {tool_process._how_long(whole)}" if whole is not None else ""
+    board_unknown = " What is on the board now is not known." if on_port else ""
     endings = {
         tool_process.SILENT: (
-            f"{tool_process.silent_said(name, tool_process.TOOL_SILENCE)} "
-            "What it had written to the board is not known.", TOOL_STOPPED_SILENT),
+            tool_process.silent_said(name, tool_process.TOOL_SILENCE) + (
+                " What it had written to the board is not known." if on_port else ""),
+            TOOL_STOPPED_SILENT),
         tool_process.CANCELLED: (
-            f"Cancelled while {name} was writing. What it had written to the board is not known.",
+            (f"Cancelled while {name} was writing. What it had written to the board is not "
+             "known." if on_port else f"Cancelled while {name} was running."),
             TOOL_STOPPED_CANCELLED),
         tool_process.TIMED_OUT: (
             f"The app ended the {name} tool{duration} because it "
-            f"{tool_process.END_WORDS[tool_process.TIMED_OUT]}. "
-            "What is on the board now is not known.", TOOL_STOPPED_TIMED_OUT),
+            f"{tool_process.END_WORDS[tool_process.TIMED_OUT]}." + board_unknown,
+            TOOL_STOPPED_TIMED_OUT),
         tool_process.OUTPUT_HELD: (
             f"The {name} tool {tool_process.END_WORDS[tool_process.OUTPUT_HELD]}, so the "
-            "app ended it. What is on the board now is not known.", TOOL_STOPPED_OUTPUT_HELD),
+            "app ended it." + board_unknown, TOOL_STOPPED_OUTPUT_HELD),
     }
     if isinstance(code, tool_process.Cut) and code in endings:
         message, stopped = endings[code]
@@ -694,19 +697,18 @@ def tool_ended(code: int, program: str, *, seen_gone: bool = True,
             message += " " + not_seen
             if on_port:
                 stopped = TOOL_STOPPED_NOT_GONE
-        return ToolEnd(False, message, None, stopped)
+        return ToolEnd(False, message, None if on_port else False, stopped)
     if code == 0 and not seen_gone:
         message = (f"The {name} tool finished, but something it started may still hold the "
                    f"port. {not_seen} What is on the board now is not known.") if on_port else (
-                   f"The {name} tool finished. {not_seen} "
-                   "What is on the board now is not known.")
-        return ToolEnd(False, message, None, TOOL_STOPPED_NOT_GONE)
+                   f"The {name} tool finished. {not_seen}")
+        return ToolEnd(False, message, None if on_port else False, TOOL_STOPPED_NOT_GONE)
     detail = f" (exit {code})" if code > 0 else ""
-    message = ("" if code == 0 else f"The {name} tool ended with an error{detail}. "
-               "What is on the board now is not known.")
+    message = ("" if code == 0 else f"The {name} tool ended with an error{detail}." +
+               board_unknown)
     if not seen_gone:
         message += " " + not_seen
-    return ToolEnd(code == 0 and seen_gone, message, True,
+    return ToolEnd(code == 0 and seen_gone, message, on_port,
                    TOOL_STOPPED_NOT_GONE if not seen_gone else "")
 
 
