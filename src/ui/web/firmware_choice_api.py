@@ -26,7 +26,8 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
             return jsonify({"error": "firmware must name a registered firmware, not generic or raw"}), 400
         if dm.port_state(port) is None:
             return jsonify({"error": f"No active connection on {port}"}), 400
-        dm.set_firmware(port, name, forced=bool(name))
+        if not dm.set_firmware(port, name, forced=bool(name), require_live=True):
+            return jsonify({"error": f"No active connection on {port}"}), 400
         state = dm.port_state(port)
         if name:
             message = (f"You chose {name} for {port}. The app will read its next lines and choose "
