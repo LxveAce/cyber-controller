@@ -417,6 +417,39 @@ def kept() -> List[Tuple[str, Record]]:
             if (record := kept_as(name)) is not None]
 
 
+def kept_and_waiting() -> Tuple[List[Tuple[str, Record]], dict[str, str]]:
+    """Kept downloads that can be listed and why each stranded name cannot be used yet.
+
+    A missing named file is checked in the internal recovery folder first, so a verified older
+    copy can be restored before the ordinary kept-file scan. A refusal of one name does not
+    hide the others.
+    """
+    root = folder()
+    recovery_dir = os.path.join(root, _RECOVERY)
+    waiting: dict[str, str] = {}
+    if (os.path.isdir(recovery_dir)
+            and os.path.realpath(recovery_dir) == os.path.join(os.path.realpath(root), _RECOVERY)):
+        for name in os.listdir(recovery_dir):
+            if ":" in name or kept_files.is_device_name(name):
+                continue
+            path = os.path.join(root, name)
+            if not os.path.isfile(path):
+                try:
+                    record_of(path)
+                except Refused as why:
+                    waiting[name] = str(why)
+    rows = []
+    for name in os.listdir(root):
+        try:
+            record = kept_as(name)
+        except Refused as why:
+            waiting[name] = str(why)
+        else:
+            if record is not None:
+                rows.append((name, record))
+    return rows, waiting
+
+
 def delete(name) -> bool:
     """Remove the download kept as *name* and its record. False when the store keeps no
     download of that name. Raises ``kept_files.NotDeleted`` when the system does not let the

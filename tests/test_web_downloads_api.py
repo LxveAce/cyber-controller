@@ -200,6 +200,85 @@ def test_a_missing_named_file_is_restored_or_reported_in_the_list(monkeypatch, r
         assert recovery.read_bytes() == old and not path.exists()
 
 
+def test_the_core_list_does_not_ask_for_a_device_name_in_recovery(monkeypatch):
+    old = b"THE OLDER BUILD"
+    path = Path(downloads.folder(), "fw.bin")
+    downloads._write_record(str(path), downloads.Record(
+        address_of("fw.bin"), hashlib.sha256(old).hexdigest(), len(old), "20261120_140300"))
+    recovery = path.parent / ".recovery"
+    recovery.mkdir()
+    (recovery / path.name).write_bytes(old)
+    listed = os.listdir
+
+    def with_device_name(folder):
+        names = listed(folder)
+        return ["CON", *names] if Path(folder) == recovery else names
+
+    record_of = downloads.record_of
+
+    def no_device_record(asked):
+        assert Path(asked).name != "CON"
+        return record_of(asked)
+
+    monkeypatch.setattr(downloads.os, "listdir", with_device_name)
+    monkeypatch.setattr(downloads, "record_of", no_device_record)
+    rows, waiting = downloads.kept_and_waiting()
+
+    assert [name for name, _record in rows] == ["fw.bin"]
+    assert waiting == {}
+    assert path.read_bytes() == old
+
+
+def test_the_core_list_does_not_walk_a_recovery_folder_outside_the_store(monkeypatch):
+    root = Path(downloads.folder())
+    recovery = root / ".recovery"
+    recovery.mkdir()
+    (recovery / "outside.bin").write_bytes(b"not a kept download")
+    realpath = os.path.realpath
+    listed = os.listdir
+    walked = []
+
+    def somewhere_else(path):
+        return str(root / "elsewhere") if Path(path) == recovery else realpath(path)
+
+    def note_list(folder):
+        walked.append(Path(folder))
+        return listed(folder)
+
+    monkeypatch.setattr(downloads.os.path, "realpath", somewhere_else)
+    monkeypatch.setattr(downloads.os, "listdir", note_list)
+    rows, waiting = downloads.kept_and_waiting()
+
+    assert rows == [] and waiting == {}
+    assert recovery not in walked
+
+
+def test_the_core_list_keeps_other_downloads_after_a_refusal_in_the_middle(monkeypatch):
+    kept("first.bin")
+    old = b"THE OLDER BUILD"
+    path = kept("middle.bin", body=b"UNVERIFIED NEW BYTES")
+    downloads._write_record(str(path), downloads.Record(
+        address_of("middle.bin"), hashlib.sha256(old).hexdigest(), len(old), "20261120_140300"))
+    recovery = path.parent / ".recovery" / path.name
+    recovery.parent.mkdir()
+    recovery.write_bytes(old)
+    kept("last.bin")
+    replace = os.replace
+
+    def cannot_restore(source, target):
+        if str(source) == str(recovery) and str(target) == str(path):
+            raise PermissionError(errno.EACCES, "Access is denied", source, None, target)
+        replace(source, target)
+
+    monkeypatch.setattr(downloads.os, "replace", cannot_restore)
+    rows, waiting = downloads.kept_and_waiting()
+
+    assert {name for name, _record in rows} == {"first.bin", "last.bin"}
+    assert list(waiting) == ["middle.bin"]
+    assert "older copy" in waiting["middle.bin"] and "restore" in waiting["middle.bin"]
+    assert recovery.read_bytes() == old
+
+
 def test_a_kept_download_is_deleted_with_its_record_and_in_the_log():
     kept("fw.bin")
     kept("other.bin")

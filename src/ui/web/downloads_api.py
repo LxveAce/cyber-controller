@@ -7,7 +7,6 @@ taken. Each route is held to a signed-in session, and the delete to the request 
 """
 from __future__ import annotations
 
-import os
 from typing import Callable
 
 from flask import jsonify, session
@@ -31,39 +30,14 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None]) -
     @requires_auth
     def api_downloads():
         """The kept downloads, the newest first."""
-        warnings = []
-        root = downloads.folder()
-        recovery_dir = os.path.join(root, ".recovery")
-        if (os.path.isdir(recovery_dir)
-                and os.path.realpath(recovery_dir) == os.path.join(os.path.realpath(root),
-                                                                    ".recovery")):
-            for name in os.listdir(recovery_dir):
-                if ":" in name or kept_files.is_device_name(name):
-                    continue
-                path = os.path.join(root, name)
-                if not os.path.isfile(path):
-                    try:
-                        downloads.record_of(path)
-                    except downloads.Refused as why:
-                        warnings.append(str(why))
-        try:
-            rows = [_row(name, record) for name, record in downloads.kept()]
-        except downloads.Refused:
-            rows = []
-            for name in os.listdir(root):
-                try:
-                    record = downloads.kept_as(name)
-                except downloads.Refused as why:
-                    warnings.append(str(why))
-                else:
-                    if record is not None:
-                        rows.append(_row(name, record))
+        listed, waiting = downloads.kept_and_waiting()
+        rows = [_row(name, record) for name, record in listed]
         answer = {"downloads": sorted(rows, key=lambda row: (row["when"], row["name"]),
                                       reverse=True)}
-        if warnings:
+        if waiting:
             answer["storage_warning"] = " ".join(
                 f"{why} Check this computer's storage, then refresh this list. Keep the saved "
-                "copy and record if the problem remains." for why in warnings)
+                "copy and record if the problem remains." for why in waiting.values())
         return jsonify(answer)
 
     @app.route("/api/downloads/<name>", methods=["DELETE"])
