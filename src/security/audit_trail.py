@@ -187,8 +187,8 @@ def _read(line: bytes) -> AuditEntry | Unread:
 
     Raises:
         ValueError: the line is no record of any version: it is not JSON, or it does not carry
-            both hashes as text. It is kept, the chain is broken at it, and the record after it
-            begins the chain anew (:meth:`AuditTrail._head`).
+            both hashes as nonempty text. A whole final line is kept, and the next append starts
+            a named segment in a new file. The full chain check still reports the broken line.
     """
     row = _json(line)
     if (type(row) is not dict or type(row.get("prev_hash")) is not str
@@ -762,7 +762,8 @@ class AuditTrail:
     def _room(self, *, restart: bool = False) -> bool:
         """Whether the log takes another record. At the limit each file up to the lowest empty
         place moves one place along, the file becomes ``.1``, and the new file's first record
-        continues the chain. When every place is taken nothing is moved: the log is full. A run
+        continues the chain. A restart moves a damaged current file even below the size limit
+        and names the break in the new file. When every place is taken nothing is moved. A run
         that ended between two moves left an empty place among taken ones, and the moves below
         it are made here. When the system will not let a file be moved, because another program
         holds it, or the new file's first record cannot be written, what was moved is moved
@@ -804,7 +805,7 @@ class AuditTrail:
 
     @property
     def full(self) -> bool:
-        """Whether the next record would be counted and not written."""
+        """Whether the size limit leaves no older file place for the next record."""
         with self._lock:
             path = self._persist_path
             if path is None:
