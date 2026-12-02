@@ -544,6 +544,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - With debug logging on, routed actions, AutoRouter rules, recorded macros, and refused missions now show `[removed]` from the first known password onward in command details. The full command still goes to the board or into a recorded macro step where it did before.
 - The firmware card says a write may have happened and asks you to check the board before retrying when the final flash result cannot prove what was written. It says "Flashed and verified" only when success, writing and verification are all confirmed. Its desktop notice gives the same warning.
 - A successful flash whose final event confirms writing but has no verification result now says "Flashed" on the card, not that the write may have happened. It does not claim verification.
+- The Settings activity card keeps a warning for a full log, records not written or records it cannot read. The warning stays through view changes and failed reads until a successful read reports no gap. A chain check with unread or unchecked records says that the readable links check out but the whole trail could not be confirmed.
+- After Clear, the activity card says whether the clear record was written, not written or unconfirmed. When the clear answer cannot be read, it says the result is unknown until Refresh.
 
 ## [2.0.1] — 2026-09-04
 
