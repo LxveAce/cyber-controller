@@ -670,9 +670,6 @@ def test_a_step_is_taken_only_from_a_session_that_signed_in(ws, waits):
 
 # -- the code is the person's -----------------------------------------------------------------
 
-#: The code as an answer, a record or a log would hold it: its four digits as a word of their
-#: own, not inside a longer number such as a reading of a clock.
-CODE_AS_SAID = re.compile(rf"(?<![0-9A-Za-z])(?<![0-9]\.){CODE}(?![0-9A-Za-z]|\.[0-9])")
 #: A reading of the monotonic clock with the code's digits in it, as on a machine that has been
 #: up for eleven hours and 47 minutes. The device keeps such readings of when its board spoke.
 UP_ELEVEN_HOURS = 42421.5
@@ -697,10 +694,28 @@ def test_no_answer_record_log_or_state_of_the_app_holds_the_code(ws, waits, capl
     assert all(answer.status_code == 200 for answer in answers)
     assert str(UP_ELEVEN_HOURS) in repr(vars(ws.dm.get_device("COM7"))), "the clock was read"
     for answer in answers:
-        assert not CODE_AS_SAID.search(answer.get_data(as_text=True))
-    assert not CODE_AS_SAID.search(repr(ws.audit.records))
-    assert not CODE_AS_SAID.search(caplog.text)
-    assert not CODE_AS_SAID.search(repr(vars(ws.dm.get_device("COM7"))))
+        assert CODE not in answer.get_data(as_text=True)
+    assert CODE not in repr(ws.audit.records)
+    assert CODE not in caplog.text
+    device_state = {name: value for name, value in vars(ws.dm.get_device("COM7")).items()
+                    if name not in {"arm_state_at", "arm_state_since", "attack_sent_at", "link_ts"}}
+    assert CODE not in repr(device_state)
+
+
+def test_secrecy_check_rejects_a_log_echo_with_the_code_joined_to_arm(
+        ws, waits, caplog, monkeypatch):
+    real_step = step
+
+    def logged_step(workspace, name, port="COM7", **fields):
+        answer = real_step(workspace, name, port=port, **fields)
+        if name == "confirm":
+            logging.getLogger(__name__).warning("arm%s", CODE)
+        return answer
+
+    monkeypatch.setattr("tests.test_web_arm.step", logged_step)
+    with pytest.raises(AssertionError):
+        test_no_answer_record_log_or_state_of_the_app_holds_the_code(
+            ws, waits, caplog, monkeypatch)
 
 
 def test_the_app_never_sends_a_code_it_read(ws, waits):
