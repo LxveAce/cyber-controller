@@ -49,6 +49,10 @@ def test_a_write_uncertain_under_doubt_says_so_in_result_and_audit(ws, line):
     marked = (marker in result.get_json()["error"],
               marker in m.records(ws)[-1].get("note", ""))
     assert marked == (True, True)
+    words = ("may have sent network number 1" if line == "select -a 1"
+             else "sent network number 1")
+    assert words in result.get_json()["error"]
+    assert words in m.records(ws)[-1]["note"]
 
 
 def test_a_partial_action_under_doubt_says_so_in_result_and_audit(ws):
