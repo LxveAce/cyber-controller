@@ -5,6 +5,11 @@ shell out (and are interactive on Windows), so they're covered by the owner's re
 """
 from __future__ import annotations
 
+import sys
+
+import psutil
+import pytest
+
 from src.core import defender
 from src.core import tool_process
 
@@ -47,6 +52,18 @@ def test_status_probe_requires_a_completed_owned_tree(monkeypatch):
     assert calls == [(["powershell", "-NoProfile", "-NonInteractive", "-Command", "status"], 7)]
 
 
+@pytest.mark.parametrize("code, output, expected", [
+    (0, " 1\n", (0, "1")),
+    (2, "error\n", (2, "error")),
+    (tool_process.NOT_STARTED, "", (1, "")),
+    (tool_process.TIMED_OUT, "1\n", (1, "")),
+])
+def test_status_probe_keeps_completed_output_only(monkeypatch, code, output, expected):
+    monkeypatch.setattr(tool_process, "capture", lambda *_a, **_k:
+                        tool_process.CaptureResult(code, output, "", True))
+    assert defender._ps("status") == expected
+
+
 def test_executable_probe_accepts_nonzero_but_not_a_cut(monkeypatch):
     answers = iter((tool_process.CaptureResult(2, "help", "", True),
                     tool_process.CaptureResult(tool_process.OUTPUT_HELD, "help", "", True)))
@@ -60,3 +77,35 @@ def test_executable_probe_accepts_nonzero_but_not_a_cut(monkeypatch):
     assert defender.exe_runs("stand-in", timeout=9)
     assert not defender.exe_runs("stand-in", timeout=9)
     assert calls == [(["stand-in", "--help"], 9)] * 2
+
+
+def test_status_probe_ends_a_child_that_holds_its_output(monkeypatch):
+    actual_capture = tool_process.capture
+    child_pid = []
+    child_script = "import threading; threading.Event().wait()"
+    script = ("import subprocess, sys\n"
+              f"child = subprocess.Popen([sys.executable, '-c', {child_script!r}], "
+              "stdout=sys.stdout, stderr=sys.stderr)\n"
+              "print('1', flush=True)\n"
+              "print('child', child.pid, flush=True)\n")
+
+    def capture(argv, *, whole):
+        assert argv == ["powershell", "-NoProfile", "-NonInteractive", "-Command", "status"]
+        assert whole == 20
+
+        def saw_line(line, is_error):
+            if not is_error and line.startswith("child "):
+                child_pid.append(int(line.split()[1]))
+                monkeypatch.setattr(tool_process, "LEFT_OPEN", 0)
+
+        return actual_capture([sys.executable, "-c", script], whole=whole, on_line=saw_line)
+
+    monkeypatch.setattr(tool_process, "capture", capture)
+    assert defender._ps("status") == (1, "")
+    assert child_pid
+    try:
+        child = psutil.Process(child_pid[0])
+        child.wait(timeout=10)
+        assert not child.is_running() or child.status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        pass

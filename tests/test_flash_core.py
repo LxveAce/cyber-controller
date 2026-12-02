@@ -13,7 +13,9 @@ heavy optional deps; the ``importorskip`` is belt-and-suspenders.
 from __future__ import annotations
 
 import subprocess
+import sys
 
+import psutil
 import pytest
 
 flash_core = pytest.importorskip("src.core.flash_core")
@@ -41,6 +43,38 @@ def test_esptool_availability_requires_a_completed_owned_tree(monkeypatch, code,
 
     assert flash_core.esptool_available() is available
     assert calls == [(flash_core.esptool_argv("version"), 20)]
+
+
+def test_esptool_availability_ends_a_child_holding_version_output(monkeypatch):
+    actual_capture = tool_process.capture
+    child_pid = []
+    child_script = "import threading; threading.Event().wait()"
+    script = ("import subprocess, sys\n"
+              f"child = subprocess.Popen([sys.executable, '-c', {child_script!r}], "
+              "stdout=sys.stdout, stderr=sys.stderr)\n"
+              "print('esptool version 5', flush=True)\n"
+              "print('child', child.pid, flush=True)\n")
+
+    def capture(argv, *, whole):
+        assert argv == flash_core.esptool_argv("version")
+        assert whole == 20
+
+        def saw_line(line, is_error):
+            if not is_error and line.startswith("child "):
+                child_pid.append(int(line.split()[1]))
+                monkeypatch.setattr(tool_process, "LEFT_OPEN", 0)
+
+        return actual_capture([sys.executable, "-c", script], whole=whole, on_line=saw_line)
+
+    monkeypatch.setattr(tool_process, "capture", capture)
+    assert not flash_core.esptool_available()
+    assert child_pid
+    try:
+        child = psutil.Process(child_pid[0])
+        child.wait(timeout=10)
+        assert not child.is_running() or child.status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        pass
 
 
 def test_an_argument_cannot_claim_esptool_wrote_and_verified_a_region() -> None:

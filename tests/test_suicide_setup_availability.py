@@ -1,9 +1,11 @@
 """Fail-closed packaging behavior for the optional Dead Man's Switch runtime."""
 
 import getpass
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import psutil
 import pytest
 
 from src.core import suicide_setup
@@ -315,6 +317,43 @@ def test_runtime_rejects_zero_exit_with_unseen_child(monkeypatch, tmp_path):
 
     assert not available
     assert "could not see the tool end" in reason
+
+
+def test_runtime_rejects_help_from_child_holding_output(monkeypatch, tmp_path):
+    module = SimpleNamespace(__name__="synthetic_cli_nvs")
+    _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))
+    actual_capture = tool_process.capture
+    child_pid = []
+    child_script = "import threading; threading.Event().wait()"
+    script = ("import subprocess, sys\n"
+              f"child = subprocess.Popen([sys.executable, '-c', {child_script!r}], "
+              "stdout=sys.stdout, stderr=sys.stderr)\n"
+              "print('usage: generate', flush=True)\n"
+              "print('child', child.pid, flush=True)\n")
+
+    def capture(argv, *, whole):
+        assert argv == [sys.executable, "-m", "synthetic_cli_nvs", "generate", "--help"]
+        assert whole == 5
+
+        def saw_line(line, is_error):
+            if not is_error and line.startswith("child "):
+                child_pid.append(int(line.split()[1]))
+                monkeypatch.setattr(tool_process, "LEFT_OPEN", 0)
+
+        return actual_capture([sys.executable, "-c", script], whole=whole, on_line=saw_line)
+
+    monkeypatch.setattr(tool_process, "capture", capture)
+    available, reason = suicide_setup.dms_runtime_status()
+
+    assert not available
+    assert "output open" in reason
+    assert child_pid
+    try:
+        child = psutil.Process(child_pid[0])
+        child.wait(timeout=10)
+        assert not child.is_running() or child.status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        pass
 
 
 def test_runtime_rejects_incompatible_build_bundle_before_prompt(monkeypatch, tmp_path):
