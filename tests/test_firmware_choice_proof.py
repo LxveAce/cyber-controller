@@ -83,3 +83,34 @@ def test_choice_drops_real_nodelink_proof_over_stand_in_gateways():
     assert host.authenticated_at is None
     assert dm.port_state(device.port) is PortState.UNKNOWN
     assert host_gateway.sent == []
+
+
+class AnsweringLink(AuthenticatedLink):
+    def __init__(self):
+        super().__init__()
+        self.callbacks = []
+
+    def on_line(self, cb):
+        self.callbacks.append(cb)
+
+    def remove_line_callback(self, cb):
+        self.callbacks.remove(cb)
+
+    def write(self, text):
+        for line in MARAUDER_HELP:
+            for cb in list(self.callbacks):
+                cb(line)
+
+
+def test_identify_keeps_its_own_answered_link_proof():
+    dm = DeviceManager()
+    device = Device(port="node:9", firmware="ghost-esp")
+    dm.add_device(device)
+    link = AnsweringLink()
+    dm.attach_connection(device, link)
+
+    result = dm.identify(device.port, origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert result.identified and result.firmware == "marauder"
+    assert device.firmware == "marauder"
+    assert dm.port_state(device.port) is PortState.IDENTIFIED

@@ -685,7 +685,8 @@ class DeviceManager:
         with lock:
             yield
 
-    def _choose_firmware(self, port: str, dev: Device, firmware: str, forced: bool) -> bool:
+    def _choose_firmware(self, port: str, dev: Device, firmware: str, forced: bool, *,
+                         proved_by_identify: bool = False) -> bool:
         """Set *dev*'s firmware and whether a person chose it, and say whether either changed.
         A probe in flight on *port* is then out of date. Call with the lock held, and then
         :meth:`_set_line` when it changed."""
@@ -695,7 +696,7 @@ class DeviceManager:
         own_wire = wire if wire is not None and wire.conn is conn else None
         link_proven = conn is not None and own_wire is None and isinstance(
             getattr(conn, "authenticated_at", None), float)
-        drop_proof = (changed or forced) and (
+        drop_proof = (changed or forced) and not proved_by_identify and (
             (own_wire is not None and (own_wire.proven_at is not None
                                        or own_wire.answered_on is not None)) or link_proven)
         if changed or drop_proof:
@@ -716,6 +717,8 @@ class DeviceManager:
                     forget()
                 else:
                     conn.authenticated_at = None
+        elif proved_by_identify and changed and own_wire is not None:
+            own_wire.answered_on = None
         dev.firmware = firmware
         dev.firmware_forced = forced
         from src.protocols import resolve_protocol_name
@@ -1564,14 +1567,16 @@ class DeviceManager:
                         setattr(dev, name, getattr(candidate, name))
                     if result.identified:
                         moved = self._choose_firmware(
-                            port, dev, candidate.firmware, dev.firmware_forced)
+                            port, dev, candidate.firmware, dev.firmware_forced,
+                            proved_by_identify=True)
                         if wire is not None and wire.conn is conn and wire.watch.gatings == gatings:
                             wire.proven_at = gatings
                             proven = True
                             if ask_flipper:
                                 wire.answered_on = wire.epoch
-                            self._firmware_generation[port] = (
-                                self._firmware_generation.get(port, 0) + 1)
+                            if not moved:
+                                self._firmware_generation[port] = (
+                                    self._firmware_generation.get(port, 0) + 1)
                 if moved or (ask_flipper and own.asker is token):
                     self._set_line(port)
         finally:
