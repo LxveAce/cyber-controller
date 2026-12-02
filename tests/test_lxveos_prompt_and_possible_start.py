@@ -8,8 +8,8 @@ from src.core import arm_gate
 from src.core.serial_handler import ConnectionState, SerialConnection
 from src.core.target_ingest import TargetIngestor
 from src.models.device import Device
-from src.protocols.lxveos import LxveOSProtocol
 from src.protocols.lxvenode import LxveNodeProtocol
+from src.protocols.lxveos import LxveOSProtocol
 from tests.test_bytes_are_heard import _Reads
 from tests.test_lxveos_a_name_through_the_reader import (
     PORT,
