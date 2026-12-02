@@ -247,6 +247,21 @@ def test_the_new_segment_checks_on_its_own_without_hiding_the_bad_line(path):
     assert AuditTrail(current_only).verify_integrity() == (True, -1)
 
 
+def test_an_empty_current_file_names_a_broken_older_tail(path):
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+    damaged = path.read_bytes() + b'{"action":"broken"}\n'
+    older = path.with_name("audit-trail.1.jsonl")
+    older.write_bytes(damaged)
+    path.write_bytes(b"")
+
+    trail.record("next")
+
+    assert kept(older) == damaged
+    assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "next"]
+    assert trail.verify_integrity() == (False, 1)
+
+
 @pytest.mark.parametrize("ending", [b"\n", b"\r\n", b"\r"])
 def test_a_network_name_through_the_reader_cannot_link_the_audit_tail(path, monkeypatch,
                                                                         ending):
