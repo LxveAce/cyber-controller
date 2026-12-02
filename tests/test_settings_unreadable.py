@@ -232,43 +232,86 @@ def test_readers_do_not_hold_the_unreadable_file_open_during_its_move(
     assert path.is_file()
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows named mutex")
-def test_settings_lock_is_shared_with_another_process(path):
+def test_a_missing_rename_source_is_another_callers_success(path, monkeypatch):
+    path.write_bytes(GARBAGE)
+    real_rename = S.os.rename
+
+    def another_caller_moved_it(source, target):
+        real_rename(source, target)
+        raise FileNotFoundError(2, "No such file", str(source))
+
+    monkeypatch.setattr(S.os, "rename", another_caller_moved_it)
+
+    assert S.load_settings() == S._defaults_copy()
+    assert path not in S._NOT_TO_WRITE
+    (kept,) = kept_beside(path)
+    assert kept.read_bytes() == GARBAGE
+    S.save_settings({"serial": {"default_baud": 230400}})
+    assert S.load_settings()["serial"]["default_baud"] == 230400
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows holds open files against rename")
+def test_a_file_released_by_an_outside_reader_writes_held_changes_on_the_next_save(path):
+    path.write_bytes(GARBAGE)
+    with open(path, "rb"):
+        S.patch_settings({"serial": {"default_baud": 230400}})
+        assert path in S._NOT_TO_WRITE and not S.last_change_written()
+        assert path.read_bytes() == GARBAGE
+
+    recovered = S.load_settings()
+    assert recovered["serial"]["default_baud"] == 230400
+    assert path not in S._NOT_TO_WRITE and not S.last_change_written()
+    S.patch_settings({"flash": {"flash_baud": 460800}})
+
+    assert path not in S._NOT_TO_WRITE and S.last_change_written()
+    assert S.load_settings()["serial"]["default_baud"] == 230400
+    assert S.load_settings()["flash"]["flash_baud"] == 460800
+    (kept,) = kept_beside(path)
+    assert kept.read_bytes() == GARBAGE
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows holds open files against rename")
+def test_two_processes_leave_one_kept_file_and_clear_a_stale_refusal(path):
+    path.write_bytes(GARBAGE)
     script = """
-import ctypes
-import hashlib
-import os
 import sys
-from ctypes import wintypes
-
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-kernel32.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
-kernel32.CreateMutexW.restype = wintypes.HANDLE
-kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
-kernel32.WaitForSingleObject.restype = wintypes.DWORD
-kernel32.ReleaseMutex.argtypes = (wintypes.HANDLE,)
-kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
-name = "Local\\\\CyberControllerSettings-" + hashlib.sha256(
-    os.fsencode(os.path.normcase(os.path.abspath(sys.argv[1])))).hexdigest()
-handle = kernel32.CreateMutexW(None, False, name)
-assert handle
-result = kernel32.WaitForSingleObject(handle, 0)
-print(result)
-if result == 0:
-    kernel32.ReleaseMutex(handle)
-kernel32.CloseHandle(handle)
+from pathlib import Path
+from src.config import settings as S
+path = Path(sys.argv[1])
+S.SETTINGS_DIR = path.parent
+S.SETTINGS_PATH = path
+with open(path, "rb"):
+    print("file open", flush=True)
+    sys.stdin.readline()
+assert S.load_settings() == S._defaults_copy()
+print("defaults", flush=True)
 """
+    child = subprocess.Popen(
+        [sys.executable, "-c", script, str(path)], stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        assert child.stdout.readline().strip() == "file open"
+        assert S.load_settings() == S._defaults_copy()
+        assert path in S._NOT_TO_WRITE
+        S.patch_settings({"serial": {"default_baud": 230400}})
+        child.stdin.write("release\n")
+        child.stdin.close()
+        child.stdin = None
+        out, err = child.communicate(timeout=HAND_OVER_LIMIT)
+        assert child.returncode == 0 and out.strip() == "defaults", err
+    finally:
+        if child.poll() is None:
+            child.kill()
+        child.communicate()
 
-    def observe():
-        result = subprocess.run(
-            [sys.executable, "-c", script, str(path)], capture_output=True, text=True,
-            timeout=HAND_OVER_LIMIT, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
-        return int(result.stdout.strip())
-
-    assert observe() == 0
-    with S._settings_lock():
-        assert observe() == 258
-    assert observe() == 0
+    (kept,) = kept_beside(path)
+    assert kept.read_bytes() == GARBAGE and not path.exists()
+    S.save_settings(S.load_settings())
+    assert path not in S._NOT_TO_WRITE
+    assert S.last_change_written()
+    assert S.load_settings()["serial"]["default_baud"] == 230400
+    assert kept.read_bytes() == GARBAGE
 
 
 class WriteLockWatched:
@@ -423,18 +466,25 @@ def test_what_a_caller_changes_in_the_settings_it_got_is_not_what_is_held(path, 
     assert S.load_settings()["serial"]["default_baud"] == 9600
 
 
-def test_the_file_stays_unwritten_for_the_rest_of_the_run_even_when_it_opens_again(
+def test_a_file_that_opens_again_keeps_its_saved_values_and_writes_the_held_edits(
         path, monkeypatch):
     path.write_bytes(SAVED)
     with monkeypatch.context() as stand_in:
         refuse_to_open(stand_in, path)
         S.patch_settings({"serial": {"default_baud": 230400}})
 
+    recovered = S.load_settings()
+    assert recovered["serial"]["default_baud"] == 230400
+    assert recovered["uploads"]["wigle_token"] == "secret"
+    assert path not in S._NOT_TO_WRITE and not S.last_change_written()
     S.patch_settings({"flash": {"flash_baud": 460800}})
 
     assert S.load_settings()["serial"]["default_baud"] == 230400
     assert S.load_settings()["flash"]["flash_baud"] == 460800
-    untouched(path, SAVED)
+    assert S.load_settings()["uploads"]["wigle_token"] == "secret"
+    assert json.loads(path.read_text("utf-8"))["serial"]["default_baud"] == 230400
+    assert json.loads(path.read_text("utf-8"))["flash"]["flash_baud"] == 460800
+    assert path not in S._NOT_TO_WRITE and S.last_change_written()
 
 
 def test_a_refusal_to_open_is_no_unreadable_file_and_sets_nothing_aside(path, monkeypatch):
