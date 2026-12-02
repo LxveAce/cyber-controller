@@ -3207,27 +3207,62 @@ class FlashEngine:
                         if actual != expected:
                             failure = f"Backup failed: read {actual} bytes; expected {expected}."
                         else:
-                            os.replace(stage, output_path)
-                            self._write_backup_meta(output_path, chip=chip, port=port,
-                                                    flash_size=size, size_detected=size_detected,
-                                                    on_line=on_line)
+                            self._write_backup_meta(stage, chip=chip, port=port,
+                                                    flash_size=size, size_detected=size_detected)
+                            saved = None
+                            try:
+                                if os.path.exists(output_path):
+                                    saved_fd, saved = tempfile.mkstemp(
+                                        prefix=f".{Path(output_path).name}.", suffix=".previous",
+                                        dir=str(Path(output_path).parent),
+                                    )
+                                    os.close(saved_fd)
+                                    shutil.copyfile(output_path, saved)
+                                os.replace(stage, output_path)
+                                try:
+                                    os.replace(stage + ".meta", output_path + ".meta")
+                                except Exception:
+                                    if saved:
+                                        try:
+                                            os.replace(saved, output_path)
+                                            saved = None
+                                        except OSError:
+                                            try:
+                                                shutil.copyfile(saved, output_path)
+                                            except OSError:
+                                                left.append(
+                                                    f"Previous backup copy remains at {saved}")
+                                                saved = None
+                                                raise
+                                    else:
+                                        os.remove(output_path)
+                                    raise
+                            finally:
+                                if saved:
+                                    try:
+                                        os.remove(saved)
+                                    except OSError:
+                                        left.append(f"Previous backup copy remains at {saved}")
                             ok = True
                 except Exception as exc:
                     failure = f"Backup failed: {exc}"
                 finally:
-                    try:
-                        os.remove(stage)
-                    except FileNotFoundError:
-                        pass
-                    except OSError:
-                        left.append(stage)
+                    for unfinished in (stage, stage + ".meta"):
+                        try:
+                            os.remove(unfinished)
+                        except FileNotFoundError:
+                            pass
+                        except OSError:
+                            left.append(f"Incomplete file remains at {unfinished}")
                 if left:
-                    failure += f". Incomplete file remains at {left[0]}"
+                    failure += ". " + ". ".join(left)
                 cut = _cut_short(said, "backup")
                 if progress_callback:
                     if cut and not ok:
                         progress_callback(0, cut[0] + (
-                            f" Incomplete file remains at {left[0]}" if left else ""))
+                            " " + ". ".join(left) if left else ""))
+                    elif ok and left:
+                        progress_callback(100, "Backup complete. " + ". ".join(left))
                     elif ok and not size_detected:
                         progress_callback(100, "Backup complete — ⚠ flash size not detected (assumed 4 MB, "
                                                "may be truncated on a larger board)")
@@ -3306,17 +3341,13 @@ class FlashEngine:
 
     @staticmethod
     def _write_backup_meta(backup_path: str, *, chip: str, port: str, flash_size: str,
-                           size_detected: bool, on_line: Callable[[str], None]) -> None:
+                           size_detected: bool) -> None:
         """Write a sidecar ``<backup>.meta`` describing the dump — chip, port, flash size, whether that
         size was DETECTED (vs a 4 MB guess), a SHA-256, and a timestamp — in the same ``key=value`` format
         :mod:`src.core.backup` reads, so a listing/restore flow can identify and safely reuse the image
-        (and warn when ``size_detected=False`` means it may be truncated). Best-effort: a sidecar failure
-        never fails the backup — the ``.bin`` is the artifact that matters."""
-        try:
-            flash_backups.write_meta(backup_path, chip=chip, port=port, flash_size=flash_size,
-                                     size_detected=size_detected)
-        except Exception as exc:  # noqa: BLE001 — the backup already succeeded; a sidecar must not undo it
-            on_line(f"[backup] note: could not write metadata sidecar ({exc})")
+        (and warn when ``size_detected=False`` means it may be truncated)."""
+        flash_backups.write_meta(backup_path, chip=chip, port=port, flash_size=flash_size,
+                                 size_detected=size_detected)
 
     def erase(
         self,

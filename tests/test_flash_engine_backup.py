@@ -141,6 +141,92 @@ def test_plain_backup_publishes_only_the_requested_length(monkeypatch, tmp_path,
         ["bk.bin", "bk.bin.meta"] if length == 8 else [])
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_metadata_failure_publishes_neither_artifact(monkeypatch, tmp_path, existing):
+    out = tmp_path / "bk.bin"
+    meta = tmp_path / "bk.bin.meta"
+    if existing:
+        out.write_bytes(b"old image")
+        meta.write_text("old metadata", encoding="utf-8")
+
+    def fake_run_stream(argv, on_line):
+        Path(argv[-1]).write_bytes(b"12345678")
+        return 0
+
+    def fail_meta(path, **kwargs):
+        Path(path + ".meta").write_text("partial", encoding="utf-8")
+        raise OSError("metadata refused")
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+    monkeypatch.setattr(backup, "write_meta", fail_meta)
+    said = []
+
+    assert FlashEngine().backup("TEST-PORT", out,
+                                lambda percent, message: said.append(message),
+                                chip="esp32", size="0x8") is False
+    assert out.exists() is existing
+    assert meta.exists() is existing
+    if existing:
+        assert out.read_bytes() == b"old image"
+        assert meta.read_text(encoding="utf-8") == "old metadata"
+    assert sorted(p.name for p in tmp_path.iterdir()) == (
+        ["bk.bin", "bk.bin.meta"] if existing else [])
+    assert "metadata refused" in said[-1]
+
+
+@pytest.mark.parametrize("fail_at", [1, 2])
+def test_failed_publication_preserves_the_previous_pair(monkeypatch, tmp_path, fail_at):
+    out = tmp_path / "bk.bin"
+    meta = tmp_path / "bk.bin.meta"
+    out.write_bytes(b"old image")
+    meta.write_text("old metadata", encoding="utf-8")
+
+    def fake_run_stream(argv, on_line):
+        Path(argv[-1]).write_bytes(b"12345678")
+        return 0
+
+    replace = flash_engine.os.replace
+    calls = 0
+
+    def fail_one_replace(src, dst):
+        nonlocal calls
+        calls += 1
+        if calls == fail_at:
+            raise OSError("rename refused")
+        return replace(src, dst)
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+    monkeypatch.setattr(flash_engine.os, "replace", fail_one_replace)
+    said = []
+
+    assert FlashEngine().backup("TEST-PORT", out,
+                                lambda percent, message: said.append(message),
+                                chip="esp32", size="0x8") is False
+    assert out.read_bytes() == b"old image"
+    assert meta.read_text(encoding="utf-8") == "old metadata"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["bk.bin", "bk.bin.meta"]
+    assert "rename refused" in said[-1]
+
+
+def test_complete_plain_backup_replaces_the_previous_pair(monkeypatch, tmp_path):
+    out = tmp_path / "bk.bin"
+    meta = tmp_path / "bk.bin.meta"
+    out.write_bytes(b"old image")
+    meta.write_text("old metadata", encoding="utf-8")
+
+    def fake_run_stream(argv, on_line):
+        Path(argv[-1]).write_bytes(b"12345678")
+        return 0
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+
+    assert FlashEngine().backup("TEST-PORT", out, chip="esp32", size="0x8")
+    assert out.read_bytes() == b"12345678"
+    assert "sha256=" in meta.read_text(encoding="utf-8")
+    assert backup.verify_backup_integrity(str(out))["status"] == "ok"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["bk.bin", "bk.bin.meta"]
+
+
 def test_engine_backup_reads_full_detected_size(monkeypatch, tmp_path):
     monkeypatch.setattr(flash_core, "read_board",
                         lambda port, on_line: flash_core.Board("esp32s3", 8))
