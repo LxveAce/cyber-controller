@@ -65,6 +65,7 @@ class _TerminalLine:
     incarnation: int
     port: str
     text: str
+    byte_size: int
 
 
 @dataclass(frozen=True)
@@ -78,12 +79,12 @@ class _TerminalSource:
 class RingLogHandler(logging.Handler):
     """Recent log records and a bounded, source-tagged tail of terminal lines."""
 
-    def __init__(self, capacity: int = 500, *, terminal_chars: int = 128 * 1024) -> None:
+    def __init__(self, capacity: int = 500, *, terminal_bytes: int = 128 * 1024) -> None:
         super().__init__()
         self.setFormatter(LogLineFormatter(_LOG_FORMAT))
         self._buf: deque[str] = deque(maxlen=capacity)
         self._terminal: deque[_TerminalLine] = deque()
-        self._terminal_chars = terminal_chars
+        self._terminal_bytes = terminal_bytes
         self._terminal_size = 0
         self._terminal_truncated = False
 
@@ -98,13 +99,21 @@ class RingLogHandler(logging.Handler):
 
     def terminal_line(self, owner: object, incarnation: int, port: str, line: str) -> None:
         """Keep a reader line with its app-owned identity, never inferred from its text."""
+        size = len(line.encode("utf-8", "replace"))
         with self.lock:
-            while self._terminal and (self._terminal_size + len(line) > self._terminal_chars
-                                      or len(self._terminal) >= 500):
-                self._terminal_size -= len(self._terminal.popleft().text)
+            if size > self._terminal_bytes:
+                # The reader normally caps a line. A larger adapter result could have a
+                # BEGIN anywhere in it, so omit it and guard every later retained source.
+                self._terminal.clear()
+                self._terminal_size = 0
                 self._terminal_truncated = True
-            self._terminal.append(_TerminalLine(owner, incarnation, port, line))
-            self._terminal_size += len(line)
+                return
+            while self._terminal and (self._terminal_size + size > self._terminal_bytes
+                                      or len(self._terminal) >= 500):
+                self._terminal_size -= self._terminal.popleft().byte_size
+                self._terminal_truncated = True
+            self._terminal.append(_TerminalLine(owner, incarnation, port, line, size))
+            self._terminal_size += size
 
     def terminal_sources(self) -> tuple[_TerminalSource, ...]:
         with self.lock:

@@ -69,7 +69,7 @@ def test_reader_link_incarnation_ends_a_key_source(monkeypatch):
 
 
 def test_ring_tail_that_loses_a_begin_starts_with_a_trusted_guard(monkeypatch):
-    ring = diagnostics.RingLogHandler(terminal_chars=50)
+    ring = diagnostics.RingLogHandler(terminal_bytes=50)
     monkeypatch.setattr(diagnostics, "_RING", ring)
     owner = object()
     first = "Q3VyaW91c0tleUJ5dGVz"
@@ -86,3 +86,32 @@ def test_ring_tail_that_loses_a_begin_starts_with_a_trusted_guard(monkeypatch):
     assert last_hidden
     assert ("Possible private-key data was withheld from 2 lines in terminal source 1."
             in report.text)
+
+
+def test_multibyte_terminal_tail_obeys_the_report_byte_limit(monkeypatch):
+    ring = diagnostics.RingLogHandler()
+    monkeypatch.setattr(diagnostics, "_RING", ring)
+    owner = object()
+    line = "\U0001f4a1" * 65536
+    ring.terminal_line(owner, 1, "INERT", line)
+    ring.terminal_line(owner, 1, "INERT", line)
+
+    report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
+    assert report.size <= diagnostics.REPORT_MOST
+
+
+def test_oversized_reader_line_guards_later_key_data(monkeypatch):
+    ring = diagnostics.RingLogHandler(terminal_bytes=50)
+    monkeypatch.setattr(diagnostics, "_RING", ring)
+    owner = object()
+    ring.terminal_line(owner, 1, "INERT", "x" * 100 + "-----BEGIN PRIVATE KEY-----")
+    oversized_omitted = not ring.terminal_sources()
+    assert oversized_omitted
+    data = "Q3VyaW91c0tleUJ5dGVz"
+    ring.terminal_line(owner, 1, "INERT", data)
+
+    report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
+    hidden = data not in report.text
+    assert hidden
+    assert ring.terminal_sources()[0].truncated
+    assert report.size <= diagnostics.REPORT_MOST
