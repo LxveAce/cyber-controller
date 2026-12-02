@@ -1993,6 +1993,11 @@ class FlashEngine:
         if empty:
             on_line(f"[error] {empty} is empty or cannot be read")
             return self._refused(progress, _nothing_to_write(empty), chip=chip)
+        if image is not None and image.invalid_table:
+            message = ("Nothing was written. The image's partition table has an invalid primary "
+                       "bootloader or partition-table record.")
+            on_line("[error] invalid primary record in the image's partition table")
+            return self._refused(progress, message, chip=chip)
         needs_mb = flash_core.flash_needed_mb(image)
         if needs_mb and flash_mb and needs_mb > flash_mb:
             on_line(f"[error] the image needs {needs_mb}MB of flash, the board has {flash_mb}MB")

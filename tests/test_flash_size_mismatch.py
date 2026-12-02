@@ -222,6 +222,34 @@ def test_a_merged_image_is_read_for_its_header_and_its_table(chip, at, set_in_th
         16, set_in_the_write, 0x400000)
 
 
+@pytest.mark.parametrize("kind, offset, size", [
+    (2, 0x0, 0), (2, 0x1000, 0x8000), (3, 0x7000, 0x1000),
+    (3, 0x8000, 0), (3, 0x8000, 0x1001),
+])
+def test_a_bad_special_record_is_distinct_from_no_partition_table(kind, offset, size):
+    image = bytearray(_with_table(_bootloader(0x2, 0), (0x10000, 0x3F0000)))
+    image[0x8000:0x8020] = (b"\xaa\x50" + bytes((kind, 0)) + struct.pack("<II", offset, size)
+                             + b"special".ljust(16, b"\x00") + bytes(4))
+    image[0x8020:0x8040] = _table((0x10000, 0x3F0000))[0x8000:0x8020]
+
+    read = flash_core.read_merged_image(bytes(image), "esp32s3")
+    assert read.invalid_table is True
+    assert read.partitions_end is None
+
+
+def test_a_bad_special_record_stops_before_the_write_even_without_a_board_size():
+    image = bytearray(_with_table(_bootloader(0x2, 0), (0x10000, 0x3F0000)))
+    image[0x8000:0x8020] = (b"\xaa\x50\x03\x00" + struct.pack("<II", 0x8000, 0x1001)
+                             + b"table".ljust(16, b"\x00") + bytes(4))
+    seen = []
+    outcome = FlashEngine()._flash_with_size_warning(
+        flash_core.read_merged_image(bytes(image), "esp32s3"), seen.append, None,
+        lambda capture: pytest.fail("write started"))
+
+    assert outcome.ok is False and outcome.wrote is False
+    assert "partition table" in outcome.message
+
+
 def test_nothing_in_an_esp8266_image_is_held_against_a_board():
     """Its header lies elsewhere and its size codes are others: 4 is 4MB there, and 16MB in the
     table of the ESP32. esptool sets the size in it during the write."""

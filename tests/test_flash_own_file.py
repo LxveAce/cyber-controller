@@ -229,6 +229,20 @@ def test_a_whole_image_whose_table_lists_its_bootloader_is_written_and_held_as_o
     assert too_small.ran == []
 
 
+def test_a_whole_file_with_an_oversized_special_record_starts_no_write(bench):
+    image = bytearray(whole("esp32s3", 4 * MIB))
+    table = binary_partition_table(4 * MIB, entries=(
+        VectorPartition("partition_table", 3, 0, 0x8000, 0x1001), *PARTITIONS_4MB))
+    image[0x8000:0x8000 + len(table)] = table
+    kept(bytes(image))
+    b = bench(board=("esp32s3", 4))
+
+    outcome = b.flash()
+
+    assert outcome.ok is False and outcome.wrote is False
+    assert not any("write_flash" in words for words in b.ran)
+
+
 def test_a_whole_image_for_a_classic_esp32_is_held_to_the_size_its_bootloader_declares(bench):
     """esptool does not set that size in a bootloader that lies 0x1000 into the file."""
     image = bytearray(whole("esp32", 4 * MIB))

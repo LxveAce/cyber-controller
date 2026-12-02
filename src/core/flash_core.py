@@ -229,8 +229,13 @@ _LISTED_BEFORE_THE_PARTITIONS = (b"\x02\x00", b"\x03\x00")
 MERGED_IMAGE_HEAD = _PARTITION_TABLE_AT + _PARTITION_TABLE_BYTES
 
 
-def partitions_end(image: bytes) -> Optional[int]:
-    """Where the last partition of a merged image ends, in bytes from the start of the flash.
+class _PartitionBounds(NamedTuple):
+    end: Optional[int]
+    invalid_table: bool = False
+
+
+def _partition_bounds(image: bytes) -> _PartitionBounds:
+    """Where a merged image's partitions end, and whether a special record is invalid.
 
     A merged image carries its partition table 0x8000 in: records of 32 bytes that begin with
     AA 50, with the partition's offset and its size as two little-endian numbers at bytes 4
@@ -238,8 +243,7 @@ def partitions_end(image: bytes) -> Optional[int]:
     table at that place, or when what is there cannot be one: a partition of no size, or one
     that begins inside the table's own sector.
 
-    A record for the bootloader or for the table itself that begins before the partitions is
-    part of a table and is no partition after it, so it says nothing of where the partitions
+    A bounded primary bootloader or table record before the partitions says nothing of their
     end. One that begins later is a partition like any other.
     """
     end = None
@@ -250,11 +254,20 @@ def partitions_end(image: bytes) -> Optional[int]:
             break
         offset, size = struct.unpack_from("<II", record, 4)
         if offset < _PARTITIONS_FROM and record[2:4] in _LISTED_BEFORE_THE_PARTITIONS:
+            if (size == 0 or (record[2] == 2 and offset + size > _PARTITION_TABLE_AT)
+                    or (record[2] == 3 and (offset != _PARTITION_TABLE_AT
+                                                or offset + size > _PARTITIONS_FROM))):
+                return _PartitionBounds(None, True)
             continue
         if offset < _PARTITIONS_FROM or size == 0:
-            return None
+            return _PartitionBounds(None)
         end = max(end or 0, offset + size)
-    return end
+    return _PartitionBounds(end)
+
+
+def partitions_end(image: bytes) -> Optional[int]:
+    """Where the last partition of a merged image ends, or None without a usable bound."""
+    return _partition_bounds(image).end
 
 
 class MergedImage(NamedTuple):
@@ -280,14 +293,17 @@ class MergedImage(NamedTuple):
     header_is_set_in_the_write: bool
     #: Where the last partition ends, in bytes, or None when no table was found.
     partitions_end: Optional[int]
+    #: A primary bootloader or table record before the partitions violates its own bounds.
+    invalid_table: bool = False
 
 
 def read_merged_image(head: bytes, chip: str) -> MergedImage:
     """Read the first ``MERGED_IMAGE_HEAD`` bytes of a merged image made for *chip*."""
     if chip == "esp8266":
         return MergedImage(None, True, None)
+    bounds = _partition_bounds(head)
     return MergedImage(declared_flash_size_mb(head, chip), _bootloader_offset(chip) == "0x0",
-                       partitions_end(head))
+                       bounds.end, bounds.invalid_table)
 
 
 def flash_needed_mb(image: Optional[MergedImage], *, header_kept: bool = False) -> Optional[int]:
