@@ -40,7 +40,7 @@ def find_nmap(configured: str | None = None, *, which=shutil.which, environ=os.e
 
 
 def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should_cancel,
-             start_tree=tool_process._Tree, clock=time.monotonic) -> Scan:
+             start_tree=tool_process.OwnedTree, clock=time.monotonic) -> Scan:
     xml_path = Path(scan_dir) / "nmap.xml"
     argv = build_argv(command, nmap.path, str(xml_path))
     started = clock()

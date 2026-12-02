@@ -243,8 +243,16 @@ def _resume_process(process: subprocess.Popen) -> None:
         raise OSError(status, "The tool could not be resumed in its job")
 
 
-class _Tree:
-    """A tool and every process it starts, held so that they can be ended together."""
+class OwnedTree:
+    """An admitted tool tree for callers that read another source beside its output.
+
+    ``process`` is the parent, and ``output`` is its nonblocking stdout file descriptor.
+    With ``split=True``, ``error`` is a separate nonblocking stderr descriptor; otherwise
+    stderr joins stdout and ``error`` is None. ``gone()`` checks the whole tree, while
+    ``process.poll()`` checks only the parent. ``end()`` asks the whole tree to stop and
+    returns whether it was seen gone within the runner's bounded wait. Call ``close()``
+    after the read or stop to release the job and pipes.
+    """
 
     def __init__(self, argv, env, *, split: bool = False) -> None:
         flags = 0x4 if os.name == "nt" else 0  # CREATE_SUSPENDED
@@ -315,6 +323,9 @@ class _Tree:
         self.process.stdout.close()
         if self.process.stderr is not None:
             self.process.stderr.close()
+
+
+_Tree = OwnedTree
 
 
 def _bytes_from(output: int) -> Optional[bytes]:
