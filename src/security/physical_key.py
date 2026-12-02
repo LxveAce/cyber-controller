@@ -505,7 +505,10 @@ def _files_under(top: Path):
     try:
         if _is_link(os.lstat(top)):
             return
+    except FileNotFoundError:
+        return
     except OSError:
+        yield top
         return
     pending = [Path(top)]
     while pending:
@@ -514,11 +517,13 @@ def _files_under(top: Path):
             with os.scandir(folder) as entries:
                 found = list(entries)
         except OSError:
+            yield folder
             continue
         for entry in found:
             try:
                 info = entry.stat(follow_symlinks=False)
             except OSError:
+                yield Path(entry.path)
                 continue
             if _is_link(info):
                 continue
