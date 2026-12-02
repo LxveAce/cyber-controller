@@ -165,6 +165,41 @@ def test_a_waiting_older_copy_is_named_without_hiding_other_downloads(monkeypatc
     assert recovery.read_bytes() == old
 
 
+@pytest.mark.parametrize("restored", [False, True])
+def test_a_missing_named_file_is_restored_or_reported_in_the_list(monkeypatch, restored):
+    old = b"THE OLDER BUILD"
+    path = Path(downloads.folder(), "fw.bin")
+    downloads._write_record(str(path), downloads.Record(
+        address_of("fw.bin"), hashlib.sha256(old).hexdigest(), len(old), "20261120_140300"))
+    recovery = path.parent / ".recovery" / path.name
+    recovery.parent.mkdir()
+    recovery.write_bytes(old)
+    kept("other.bin")
+    if not restored:
+        replace = os.replace
+
+        def cannot_restore(source, target):
+            if str(source) == str(recovery) and str(target) == str(path):
+                raise PermissionError(errno.EACCES, "Access is denied", source, None, target)
+            replace(source, target)
+
+        monkeypatch.setattr(downloads.os, "replace", cannot_restore)
+
+    answer = Rig().client.get(KEPT)
+
+    assert answer.status_code == 200
+    body = answer.get_json()
+    if restored:
+        assert [row["name"] for row in body["downloads"]] == ["other.bin", "fw.bin"]
+        assert "storage_warning" not in body
+        assert path.read_bytes() == old and not recovery.exists()
+    else:
+        assert [row["name"] for row in body["downloads"]] == ["other.bin"]
+        assert "fw.bin" in body["storage_warning"]
+        assert "Check this computer's storage" in body["storage_warning"]
+        assert recovery.read_bytes() == old and not path.exists()
+
+
 def test_a_kept_download_is_deleted_with_its_record_and_in_the_log():
     kept("fw.bin")
     kept("other.bin")
