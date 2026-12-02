@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import re
+import subprocess
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -11,6 +13,26 @@ from src.core.backends import adb_backend, rtl8720_backend
 
 def _absolute(path: str | None) -> str:
     return str(Path(path).resolve()) if path else ""
+
+
+def _version(path: str, backend: str) -> tuple[str, str]:
+    if backend not in ("qflipper", "nrf_dfu"):
+        return "unknown", "No safe version command is known for this tool."
+    try:
+        result = subprocess.run(
+            [path, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+            timeout=3, shell=False,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    except subprocess.TimeoutExpired:
+        return "unknown", "The version check timed out."
+    except OSError:
+        return "unknown", "The version check could not start the program."
+    if result.returncode:
+        return "unknown", "The version command did not finish successfully."
+    match = re.search(r"\b(?:qflipper(?:-cli)?|adafruit-nrfutil|nrfutil)\s+"
+                      r"(?:version\s+)?v?(\d+(?:\.\d+){1,3})\b", result.stdout, re.I)
+    return (match.group(1), "") if match else ("unknown", "The tool gave no readable version.")
 
 
 def _selected(backend: str, raw: Mapping[str, Any]) -> tuple[str, str, str, str]:
@@ -48,8 +70,9 @@ def _selected(backend: str, raw: Mapping[str, Any]) -> tuple[str, str, str, str]
     return path, source if path else "", "", bad
 
 
-def for_profile(raw: Mapping[str, Any], build: str = "") -> dict[str, Any]:
-    """The requirement of the backend the flash actually selects, without a process probe."""
+def for_profile(raw: Mapping[str, Any], build: str = "",
+                *, check_versions: bool = False) -> dict[str, Any]:
+    """The requirement of the backend the flash selects. Probe only when explicitly asked."""
     backend, _chip = flash_backends.backend_of(raw, build)
     if raw.get("id") == "rayhunter" and backend == "adb":
         return {"backend": backend, "requirements": [],
@@ -75,10 +98,14 @@ def for_profile(raw: Mapping[str, Any], build: str = "") -> dict[str, Any]:
         f"Obtain {record.tool} from its project, put it on PATH, then retry inspection.")
     if bad:
         next_step = f"The configured path {bad} was not found. Correct it, then retry inspection."
+    version, version_reason = (_version(path, backend) if check_versions and path else
+                               ("unknown", "Run a version check to inspect this program." if path else
+                                "The program was not found."))
     requirement = {
         "id": backend, "purpose": f"Flash this build with {record.label}", "backend": backend,
         "state": state, "path": _absolute(path), "source": source,
-        "version": "unknown", "compatibility": "unknown", "next_step": next_step,
+        "version": version, "version_reason": version_reason,
+        "compatibility": "unknown", "next_step": next_step,
         "configured_path_missing": bad, "gui_path": _absolute(gui),
         "windows_dll_present": (os.path.isfile(os.path.join(os.path.dirname(path), "cygwin1.dll"))
                                 if backend == "rtl8720" and os.name == "nt" and path else None),
