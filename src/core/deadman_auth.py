@@ -126,8 +126,9 @@ class _Echo:
                              sorted(forms, key=len, reverse=True))
         self._short = len(trimmed) <= 3
         commands = {command, command.strip()}
-        self._commands = {(len(form), self._of(form))
-                          for item in commands for form in (item, "#" + item)}
+        self._commands = {(len(item), self._of(item)) for item in commands}
+        self._marked_commands = {
+            (len(item) + 1, self._of("#" + item)) for item in commands}
 
     def _of(self, text: str) -> bytes:
         return hashlib.blake2b(
@@ -146,10 +147,12 @@ class _Echo:
 
     def is_echo(self, line: str) -> bool:
         text = line.strip()
-        starts = {0, text.rfind("#"), text.rfind("unlock ")}
+        if (len(text), self._of(text)) in self._commands:
+            return True
         return any(
-            (len(text) - start, self._of(text[start:])) in self._commands
-            for start in starts if start >= 0
+            len(text) >= size and hmac.compare_digest(
+                self._of(text[-size:]), fingerprint)
+            for size, fingerprint in self._marked_commands
         )
 
     def blocks_lift(self, line: str) -> bool:

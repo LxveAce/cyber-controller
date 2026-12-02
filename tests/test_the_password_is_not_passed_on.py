@@ -437,6 +437,20 @@ def test_an_older_unlock_echo_does_not_answer_a_newer_unlock():
     assert delivered == ["#unlock [removed]", "ordinary output"]
 
 
+def test_a_bare_password_echo_with_hash_inside_it_stays_private():
+    watch = GateWatch("COM7")
+    watch.feed("BOOTGATE enter password")
+    delivered: list[str] = []
+
+    def send(_line: str) -> None:
+        delivered.append(watch.feed("scan bytes#x#y"))
+        assert watch.gated
+        delivered.append(watch.feed("ordinary output"))
+
+    assert watch.unlock("x#y", send, timeout=0) == UNLOCKED
+    assert delivered == ["scan bytes#[removed]", "ordinary output"]
+
+
 # -- the reader hands on what a reader returns ------------------------------------------------
 
 def _read(*callbacks) -> None:
