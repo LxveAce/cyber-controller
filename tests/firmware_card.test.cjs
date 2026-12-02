@@ -107,6 +107,14 @@ test('a flash ends in words that say what happened', () => {
     ['✖ Flash failed', 'er', 'Flash failed', false]);
 });
 
+test('a tool error leaves the board contents unknown on the card', () => {
+  const { context } = page();
+  const ending = context.flashEnding({ success: false, wrote: true,
+    message: 'The dfu-util tool ended with an error (exit 1). What is on the board now is not known.' });
+  assert.deepEqual([ending.text, ending.note],
+    ['✖ Tool ended with an error', 'Tool ended with an error']);
+});
+
 test('builds that come with a flash that did write are not a question', () => {
   const { context } = page();
   const ending = context.flashEnding({ success: false, wrote: true, choose_from: ESP32_BUILDS });
