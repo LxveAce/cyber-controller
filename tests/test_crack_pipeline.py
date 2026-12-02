@@ -308,7 +308,8 @@ def test_run_hashcat_reports_tool_error_not_false_negative(tmp_path, monkeypatch
     hf.write_text("WPA*01*x\n", encoding="utf-8")
     tools = {cp.HASHCAT: ToolStatus(cp.HASHCAT, path="/x/hashcat")}
     stderr = "clHostMemAlloc(): CL_OUT_OF_HOST_MEMORY\nNo devices found/left"
-    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None: (255, "", stderr))
+    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None:
+                        cp.tool_process.CaptureResult(255, "", stderr, True))
     monkeypatch.setattr(cp, "_read_show_results", lambda *a, **k: [])   # potfile empty
     res = cp.run_hashcat(str(hf), str(wl), lambda *_a: None, tools=tools)
     assert not res.cracked
@@ -323,7 +324,8 @@ def test_run_hashcat_exhausted_stays_an_honest_negative(tmp_path, monkeypatch) -
     hf = tmp_path / "h.hc22000"
     hf.write_text("x\n", encoding="utf-8")
     tools = {cp.HASHCAT: ToolStatus(cp.HASHCAT, path="/x/hashcat")}
-    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None: (1, "Status.......: Exhausted", ""))
+    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None:
+                        cp.tool_process.CaptureResult(1, "Status.......: Exhausted", "", True))
     monkeypatch.setattr(cp, "_read_show_results", lambda *a, **k: [])
     res = cp.run_hashcat(str(hf), str(wl), lambda *_a: None, tools=tools)
     assert not res.cracked and "not in wordlist" in res.detail
@@ -391,11 +393,11 @@ def test_validate_crack_input_delegates_a_capture_to_validate_capture(tmp_path):
 def test_run_tool_returns_rc_stdout_stderr_and_registers_owned_handle():
     import sys
     seen = []
-    rc, out, err = cp._run_tool(
+    result = cp._run_tool(
         [sys.executable, "-c", "import sys; print('hi'); sys.stderr.write('boom'); sys.exit(3)"],
         timeout=30, on_proc=seen.append)
-    assert rc == 3
-    assert out.strip() == "hi" and "boom" in err
+    assert result.code == 3 and result.seen_gone
+    assert result.stdout.strip() == "hi" and "boom" in result.stderr
     assert len(seen) == 1 and isinstance(seen[0], cp.tool_process.CaptureHandle)
 
 

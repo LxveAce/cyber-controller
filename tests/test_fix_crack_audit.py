@@ -63,7 +63,8 @@ def test_run_hashcat_real_exhaustion_still_reads_as_not_in_wordlist(monkeypatch,
     wl = tmp_path / "w.txt"
     wl.write_text("password\n", encoding="utf-8")
     tools = {cp.HASHCAT: cp.ToolStatus(cp.HASHCAT, path="hashcat")}
-    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None: (1, "Status: Exhausted", ""))
+    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None:
+                        cp.tool_process.CaptureResult(1, "Status: Exhausted", "", True))
     monkeypatch.setattr(cp, "_read_show_results", lambda *a, **k: [])
     res = cp.run_hashcat(str(hash_file), str(wl), lambda _s: None, tools=tools)
     assert res.cracked is False and "dictionary exhausted" in res.detail
@@ -113,7 +114,8 @@ def test_convert_capture_empty_output_is_honest_zero(monkeypatch, tmp_path):
     out = tmp_path / "out.hc22000"
     out.write_text("", encoding="utf-8")  # UI pre-creates the temp file -> present but empty
     tools = {cp.CONVERTER: cp.ToolStatus(cp.CONVERTER, path="hcxpcapngtool")}
-    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None: (0, "", ""))
+    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None:
+                        cp.tool_process.CaptureResult(0, "", "", True))
     lines: list[str] = []
     n = cp.convert_capture(str(cap), str(out), lines.append, tools=tools)
     assert n == 0
@@ -125,7 +127,8 @@ def test_convert_capture_nonempty_but_zero_hashes_is_honest_zero(monkeypatch, tm
     out = tmp_path / "out.hc22000"
     out.write_text("garbage line with no WPA star prefix\n", encoding="utf-8")  # present, non-empty, 0 hashes
     tools = {cp.CONVERTER: cp.ToolStatus(cp.CONVERTER, path="hcxpcapngtool")}
-    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None: (0, "", ""))
+    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None:
+                        cp.tool_process.CaptureResult(0, "", "", True))
     lines: list[str] = []
     n = cp.convert_capture(str(cap), str(out), lines.append, tools=tools)
     assert n == 0
@@ -137,7 +140,8 @@ def test_convert_capture_counts_real_hashes(monkeypatch, tmp_path):
     out = tmp_path / "out.hc22000"
     out.write_text("WPA*01*deadbeef*aabbccddeeff*112233445566*7373696400*00*00\n", encoding="utf-8")
     tools = {cp.CONVERTER: cp.ToolStatus(cp.CONVERTER, path="hcxpcapngtool")}
-    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None: (0, "", ""))
+    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None:
+                        cp.tool_process.CaptureResult(0, "", "", True))
     n = cp.convert_capture(str(cap), str(out), lambda _s: None, tools=tools)
     assert n == 1
 
@@ -170,7 +174,7 @@ def test_convert_capture_passes_child_to_on_proc(monkeypatch, tmp_path):
 
     def _capture_on_proc(argv, timeout, on_proc=None):
         seen["on_proc"] = on_proc
-        return (0, "", "")
+        return cp.tool_process.CaptureResult(0, "", "", True)
 
     monkeypatch.setattr(cp, "_run_tool", _capture_on_proc)
     sentinel = lambda _proc: None

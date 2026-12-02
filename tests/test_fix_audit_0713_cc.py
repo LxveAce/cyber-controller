@@ -89,7 +89,8 @@ def test_run_aircrack_no_handshake_is_not_reported_as_exhausted(monkeypatch, tmp
     # aircrack bailed: it never printed a "keys tested" line and exited non-zero with an error.
     monkeypatch.setattr(
         cp, "_run_tool",
-        lambda a, t, on_proc=None: (1, "No networks found, exiting.\n", "no valid handshakes"))
+        lambda a, t, on_proc=None: cp.tool_process.CaptureResult(
+            1, "No networks found, exiting.\n", "no valid handshakes", True))
     res = cp.run_aircrack(cap, wl, lambda _s: None, tools=_aircrack_tools())
     assert res.cracked is False
     assert "dictionary exhausted" not in res.detail  # the false claim must NOT appear
@@ -100,7 +101,8 @@ def test_run_aircrack_real_exhaustion_still_reads_as_not_in_wordlist(monkeypatch
     cap, wl = _capture_and_wordlist(tmp_path)
     # aircrack actually ran the wordlist (a "keys tested" progress line) and found nothing.
     out = "      [00:00:02] 2/2 keys tested (12.34 k/s)\n\n            KEY NOT FOUND\n"
-    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None: (1, out, ""))
+    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None:
+                        cp.tool_process.CaptureResult(1, out, "", True))
     res = cp.run_aircrack(cap, wl, lambda _s: None, tools=_aircrack_tools())
     assert res.cracked is False
     assert "dictionary exhausted" in res.detail
@@ -109,7 +111,8 @@ def test_run_aircrack_real_exhaustion_still_reads_as_not_in_wordlist(monkeypatch
 def test_run_aircrack_key_found_still_wins(monkeypatch, tmp_path):
     cap, wl = _capture_and_wordlist(tmp_path)
     out = "      [00:00:01] 1/2 keys tested\n\nKEY FOUND! [ letmein ]\n"
-    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None: (0, out, ""))
+    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None:
+                        cp.tool_process.CaptureResult(0, out, "", True))
     res = cp.run_aircrack(cap, wl, lambda _s: None, tools=_aircrack_tools())
     assert res.cracked is True and res.password == "letmein"
 
@@ -128,7 +131,8 @@ def test_run_hashcat_exit0_empty_readback_is_not_exhausted(monkeypatch, tmp_path
     hf, wl = _hash_and_wordlist(tmp_path)
     tools = {cp.HASHCAT: cp.ToolStatus(cp.HASHCAT, path="hashcat")}
     # hashcat exited 0 (a crack), but --show returned nothing (potfile race / read failure).
-    monkeypatch.setattr(cp, "_run_tool", lambda a, t, on_proc=None: (0, "Cracked", ""))
+    monkeypatch.setattr(cp, "_run_tool", lambda a, t, on_proc=None:
+                        cp.tool_process.CaptureResult(0, "Cracked", "", True))
     monkeypatch.setattr(cp, "_read_show_results", lambda *a, **k: [])
     res = cp.run_hashcat(hf, wl, lambda _s: None, tools=tools)
     assert res.cracked is False
@@ -139,7 +143,8 @@ def test_run_hashcat_exit0_empty_readback_is_not_exhausted(monkeypatch, tmp_path
 def test_run_hashcat_exit0_with_readback_reports_the_key(monkeypatch, tmp_path):
     hf, wl = _hash_and_wordlist(tmp_path)
     tools = {cp.HASHCAT: cp.ToolStatus(cp.HASHCAT, path="hashcat")}
-    monkeypatch.setattr(cp, "_run_tool", lambda a, t, on_proc=None: (0, "Cracked", ""))
+    monkeypatch.setattr(cp, "_run_tool", lambda a, t, on_proc=None:
+                        cp.tool_process.CaptureResult(0, "Cracked", "", True))
     monkeypatch.setattr(
         cp, "_read_show_results",
         lambda *a, **k: [{"ssid": "Net", "bssid": "aa:bb:cc:dd:ee:ff", "password": "s3cret"}])

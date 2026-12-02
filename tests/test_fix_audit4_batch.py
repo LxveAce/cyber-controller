@@ -40,7 +40,8 @@ def test_convert_capture_raises_on_converter_failure(monkeypatch, tmp_path):
     out = tmp_path / "out.hc22000"
     monkeypatch.setattr(
         cp, "_run_tool",
-        lambda argv, timeout, on_proc=None: (1, "", "fatal: could not read pcapng magic"))
+        lambda argv, timeout, on_proc=None: cp.tool_process.CaptureResult(
+            1, "", "fatal: could not read pcapng magic", True))
     lines: list[str] = []
     with pytest.raises(RuntimeError) as ei:
         cp.convert_capture(str(cap), str(out), lines.append, tools=tools)
@@ -58,7 +59,8 @@ def test_convert_capture_zero_exit_empty_output_stays_honest_negative(monkeypatc
     cap.write_bytes(b"\x0a\x0d\x0d\x0a")
     out = tmp_path / "out.hc22000"
     out.write_text("", encoding="utf-8")          # UI pre-creates an empty temp path
-    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None: (0, "", ""))
+    monkeypatch.setattr(cp, "_run_tool", lambda argv, timeout, on_proc=None:
+                        cp.tool_process.CaptureResult(0, "", "", True))
     lines: list[str] = []
     n = cp.convert_capture(str(cap), str(out), lines.append, tools=tools)
     assert n == 0

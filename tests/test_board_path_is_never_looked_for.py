@@ -490,7 +490,8 @@ def test_aircrack_is_refused_for_a_capture_that_has_only_its_line_before_anythin
         crack_pipeline.AIRCRACK: crack_pipeline.ToolStatus(crack_pipeline.AIRCRACK,
                                                            path="aircrack-ng-stand-in")})
     monkeypatch.setattr(crack_pipeline, "_run_tool", lambda argv, *_args, **_kwargs: (
-        tool_runs.append(argv) or (0, "1/1 keys tested", "")))
+        tool_runs.append(argv) or crack_pipeline.tool_process.CaptureResult(
+            0, "1/1 keys tested", "", True)))
     started: list = []
     socketio.start_background_task = lambda work, *args: started.append((work, args))
 
