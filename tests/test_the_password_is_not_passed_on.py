@@ -539,6 +539,9 @@ def test_a_gate_air_rule_failure_logs_no_exception_text(monkeypatch):
         def warning(self, message, *args):
             logged.append(message % args if args else message)
 
+        def error(self, message, *args):
+            logged.append(message % args if args else message)
+
         def exception(self, message, *args):
             self.warning(message, *args)
             logged.append(str(sys.exc_info()[1]))
@@ -552,3 +555,4 @@ def test_a_gate_air_rule_failure_logs_no_exception_text(monkeypatch):
     watch.feed("BOOTGATE enter password")
 
     assert not any(PASSWORD in line for line in logged)
+    assert logged == ["the air rule failed for COM7: its gate is taken as one the app is sure of"]
