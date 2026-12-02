@@ -578,6 +578,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A change of policy that removes a way into the encrypted vault first opens the vault with every way in the new policy relies on. A keyslot its factor cannot open stops the change, and nothing is changed.
 - A refusal of a new key and the log name the key's folder by its name, not by its whole path.
 - Nmap version checks and scans run in an owned process tree. Cancel and app close ask the scan and its children to end. A scan whose child keeps an output pipe open or whose tree was not seen gone is not reported as completed; the hosts and progress already read from its XML file are kept.
+- Settings and RuView now warn when a change is in use but was not written to disk, and show the file problem. Settings also shows the problem on load, before the first edit.
 
 ## [2.0.1] — 2026-09-04
 
