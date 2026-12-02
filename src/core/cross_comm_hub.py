@@ -184,7 +184,8 @@ class CrossCommHub:
         # Unified Action Broadcast — one verb -> every connected device's native command; results
         # converge via the same ingestor/pool. Imported locally to match the window's original layering.
         from src.core.broadcast import BroadcastEngine
-        self.broadcast = BroadcastEngine(self.dm, self.bus, busy=self._busy)
+        self.broadcast = BroadcastEngine(self.dm, self.bus, busy=self._busy,
+                                         prints_from_air=self.ingestor.prints_from_air)
 
         # Action resolver maps targets to firmware-specific actions per node. Optional: degrade gracefully
         # to None (actions disabled) exactly as the window did, rather than failing app start.

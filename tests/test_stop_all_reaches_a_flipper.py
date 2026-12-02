@@ -52,7 +52,7 @@ def test_a_flipper_s_stop_is_three_presses_of_ctrl_c_and_nothing_else():
 def test_stop_all_writes_three_presses_to_a_flipper_in_one_write_and_asks_nothing(
         bench):  # noqa: F811
     boards = plugged(bench, ("COM3", "marauder"), ("COM4", "flipper"))
-    eng = BroadcastEngine(bench.dm, _Bus())
+    eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
 
     plan = eng.plan(BroadcastVerb.STOP_ALL)
     results = eng.dispatch(plan, confirmed=False, origin=PERSON)
@@ -99,7 +99,7 @@ def test_the_list_of_intents_shows_the_key_and_signs_the_presses_themselves(ws):
 def test_what_a_person_is_asked_about_shows_the_key(bench):  # noqa: F811
     plugged(bench, ("COM3", "marauder"), ("COM4", "flipper"))
 
-    plan = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.STOP_ALL)
+    plan = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0).plan(BroadcastVerb.STOP_ALL)
 
     assert plan.to_send == f"STOP ALL\nCOM3 (marauder): stopscan\nCOM4 (flipper): {SHOWN}"
 
@@ -142,8 +142,9 @@ def test_presses_that_may_have_gone_are_recorded_as_the_key(ws):  # noqa: F811
 
 def sent_words(port):
     return (
-        f"Ctrl+C went to {port} three times. Whether the Flipper stopped is not known: the app "
-        "does not read its answer. Ctrl+C ends a command running at its command line, such as "
+        f"Ctrl+C went to {port} three times. Whether the Flipper stopped is not known. Within 0 "
+        "seconds its port printed none of the lines a Flipper prints when a command ends or its "
+        "prompt takes a press. Ctrl+C ends a command running at its command line, such as "
         "subghz rx, rfid emulate or ir rx. It does not close an app open on the Flipper, and it "
         "does not leave the nfc shell. To leave an app, press Back on the Flipper. In a Sub-GHz "
         "chat the Flipper sends its leave message before it stops.")
@@ -159,6 +160,7 @@ def says_it_stopped(result: dict) -> bool:
 def marked_a_flipper(ws, port="COM8"):  # noqa: F811
     """The person said the board on *port* is a Flipper Zero, so its DTR line is high."""
     ws.dm.set_firmware(port, "flipper", forced=True)
+    ws.hub.broadcast._answer_seconds = 0
     assert ws.conns[port].dtr is True
 
 
@@ -200,7 +202,7 @@ def a_flipper(bench, port="COM4", *, marked=True) -> FlipperBoard:  # noqa: F811
 
 def test_a_flipper_s_own_stop_all_is_the_same_presses_and_words(bench):  # noqa: F811
     board = a_flipper(bench)
-    eng = BroadcastEngine(bench.dm, _Bus())
+    eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
 
     plan = eng.plan_for_port("COM4", BroadcastVerb.STOP_ALL)
     results = eng.dispatch(plan, origin=PERSON)
@@ -227,7 +229,7 @@ def test_stop_all_named_for_a_flipper_alone_goes_to_it_alone(ws):  # noqa: F811
 def test_a_flipper_whose_firmware_is_not_known_is_still_left_out(bench):  # noqa: F811
     board = bench.plug("COM4", "", board=FlipperBoard("COM4"))
     bench.dm.get_device("COM4").board_type = BoardType.FLIPPER_ZERO
-    eng = BroadcastEngine(bench.dm, _Bus())
+    eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
 
     plan = eng.plan(BroadcastVerb.STOP_ALL)
     results = eng.dispatch(plan, origin=PERSON)
@@ -242,7 +244,7 @@ def test_stop_all_waits_for_a_run_that_holds_a_flipper_and_presses_after_it(
     board = a_flipper(bench)
     # The limit is handed in, and it is never reached here: the stop waits for the run.
     monkeypatch.setattr(broadcast, "WAIT_SECONDS", 3600.0)
-    eng = BroadcastEngine(bench.dm, _Bus())
+    eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
     stops: list = []
 
     def stop_all() -> None:
@@ -303,7 +305,7 @@ def test_a_flipper_whose_line_is_low_is_pressed_and_told_its_line_was_low(
     # A Flipper that fell silent is unknown again with its line low. A person's STOP ALL is
     # admitted to an unknown port, as a person's line is, and goes with the line as it is.
     board = bench.plug("COM4", "flipper", board=LineWatched("COM4"), known=False)
-    eng = BroadcastEngine(bench.dm, _Bus())
+    eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
 
     results = eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
 
@@ -316,7 +318,7 @@ def test_a_flipper_whose_line_is_low_is_pressed_and_told_its_line_was_low(
 def test_a_flipper_whose_line_is_high_is_pressed_and_its_line_is_left_high(bench):  # noqa: F811
     board = bench.plug("COM4", "flipper", board=LineWatched("COM4"))
     bench.dm.set_firmware("COM4", "flipper", forced=True)
-    eng = BroadcastEngine(bench.dm, _Bus())
+    eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
 
     results = eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
 
@@ -326,7 +328,7 @@ def test_a_flipper_whose_line_is_high_is_pressed_and_its_line_is_left_high(bench
 
 def test_a_flipper_whose_write_is_refused_is_written_nothing_and_told_why(bench):  # noqa: F811
     board = a_flipper(bench)
-    eng = BroadcastEngine(bench.dm, _Bus())
+    eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
     plan = eng.plan(BroadcastVerb.STOP_ALL)
     board.prints(PROMPT)
 
@@ -409,7 +411,7 @@ def test_a_line_that_falls_as_the_presses_go_is_not_said_to_be_low(bench):  # no
     # was low of presses that may have gone while it was high.
     board = a_flipper(bench)
     board.on_write = lambda: bench.dm.set_firmware("COM4", "flipper", forced=False)
-    eng = BroadcastEngine(bench.dm, _Bus())
+    eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
 
     results = eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
 
@@ -420,7 +422,7 @@ def test_a_line_that_falls_as_the_presses_go_is_not_said_to_be_low(bench):  # no
 def test_a_line_that_rises_as_the_presses_go_is_not_said_to_be_low(bench):  # noqa: F811
     board = bench.plug("COM4", "flipper", board=FlipperBoard("COM4"), known=False)
     board.on_write = lambda: bench.dm.set_firmware("COM4", "flipper", forced=True)
-    eng = BroadcastEngine(bench.dm, _Bus())
+    eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
 
     results = eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
 
@@ -432,7 +434,7 @@ def test_any_intent_to_a_flipper_whose_line_is_low_says_so(bench):  # noqa: F811
     low = bench.plug("COM4", "flipper", board=FlipperBoard("COM4"), known=False)
     high = a_flipper(bench, "COM5")
     marauder = bench.plug("COM6", "marauder")
-    eng = BroadcastEngine(bench.dm, _Bus())
+    eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
 
     results = eng.dispatch(eng.plan(BroadcastVerb.SUBGHZ_SCAN), origin=PERSON)
 
@@ -471,7 +473,7 @@ def test_no_text_for_a_low_line_says_the_flipper_did_not_hear(bench):  # noqa: F
     # and runs it without answering. So no text says it did not hear, and none says to send
     # again without saying that it may already have run.
     bench.plug("COM4", "flipper", board=FlipperBoard("COM4"), known=False)
-    eng = BroadcastEngine(bench.dm, _Bus())
+    eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
 
     texts = [result.detail for verb in (BroadcastVerb.SUBGHZ_SCAN, BroadcastVerb.STOP_ALL)
              for result in eng.dispatch(eng.plan(verb), origin=PERSON)]

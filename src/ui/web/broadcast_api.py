@@ -153,7 +153,8 @@ def _sent(plan: BroadcastPlan, results: list[BroadcastResult]) -> dict:
         "results": [{"port": result.port, "firmware": result.firmware,
                      "lines": list(map(as_shown, board.lines)),
                      "status": result.status, "written": result.written, "of": result.of,
-                     "detail": result.detail}
+                     "detail": result.detail,
+                     **({"said": result.said} if result.said is not None else {})}
                     for board, result in zip(plan.concrete, results)],
         "skipped_boards": plan.to_dict()["skipped"],
     }

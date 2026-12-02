@@ -33,6 +33,7 @@ from collections import Counter
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from enum import Enum
+from threading import Event, Lock
 from typing import Any
 
 from src.core.device_manager import ConnectionBinding, Origin, Stop, as_shown, stop_held
@@ -170,6 +171,7 @@ class BroadcastResult:
     detail: str = ""
     written: int = 0
     of: int = 0
+    said: str | None = None
 
 
 #: Why a board waiting at its Dead Man's Switch prompt is left out of a plan.
@@ -187,6 +189,7 @@ TYPE_THE_STOP = (" To stop that board, type {lines} in {port}'s terminal. The ap
 #: How long a broadcast waits for every board's lines before it gives its account, in all.
 #: STOP ALL first waits as long again for a port that another action holds.
 WAIT_SECONDS = 10.0
+ANSWER_SECONDS = 2.0
 
 #: A board's status in a broadcast, by what became of its lines (``action_resolver.send_held``).
 _STATUS = {"sent": "sent", "refused": "failed", "partly": "failed", "unknown": "unknown",
@@ -237,12 +240,16 @@ class BroadcastEngine:
 
     def __init__(self, device_manager: Any, event_bus: Any,
                  action_registry: dict[BroadcastVerb, BroadcastAction] | None = None, *,
-                 busy: Callable[[str], bool] | None = None) -> None:
+                 busy: Callable[[str], bool] | None = None,
+                 prints_from_air: Callable[[str], tuple[str, ...] | None] | None = None,
+                 answer_seconds: float = ANSWER_SECONDS) -> None:
         self._dm = device_manager
         self._bus = event_bus
         self._actions = action_registry or BROADCAST_ACTIONS
         #: Whether a flash holds a port.
         self._busy = busy
+        self._prints_from_air = prints_from_air
+        self._answer_seconds = answer_seconds
         self._lock = threading.Lock()
         #: The last connection each port was planned on, and its number (see :meth:`_bound`).
         self._numbered: dict[str, tuple[ConnectionBinding, int]] = {}
@@ -418,6 +425,7 @@ class BroadcastEngine:
         def _send(at: int, cc: ConcreteCommand) -> None:
             nonlocal finalized
             sending = False
+            said = None
             try:
                 if cc.binding is None:
                     status, written, detail = "failed", 0, "no live connection"
@@ -427,18 +435,62 @@ class BroadcastEngine:
                 else:
                     sending = True
                     stopping = Stop()
-                    outcome, written, detail = send_held(self._dm, cc.port, cc.binding, cc.lines,
-                                                         origin, wait=wait,
-                                                         stopping=stopping if stop else None)
+                    module = get_protocol_module(cc.firmware)
+                    conn = cc.binding.conn
+                    listen = (stop and callable(getattr(module, "stop_answer", None))
+                              and cc.binding.wire is not None
+                              and cc.binding.wire.conn is conn
+                              and callable(getattr(conn, "on_line", None))
+                              and callable(getattr(conn, "remove_line_callback", None)))
+                    answer = []
+                    heard = Event()
+                    answer_lock = Lock()
+                    active = True
+
+                    def on_line(line: str) -> None:
+                        nonlocal active
+                        meaning = module.stop_answer(line)
+                        if meaning is None:
+                            return
+                        with answer_lock:
+                            if not active or answer:
+                                return
+                            answer.append((module.without_colour(line), meaning))
+                            heard.set()
+                        conn.remove_line_callback(on_line)
+
+                    if listen:
+                        conn.on_line(on_line)
+                    try:
+                        outcome, written, detail = send_held(
+                            self._dm, cc.port, cc.binding, cc.lines, origin, wait=wait,
+                            stopping=stopping if stop else None)
+                        if listen and outcome == "sent" and not detail:
+                            heard.wait(self._answer_seconds)
+                    finally:
+                        if listen:
+                            with answer_lock:
+                                active = False
+                            conn.remove_line_callback(on_line)
                     status = _STATUS[outcome]
                     if stopping.held and not written:
                         status, detail = "held", stop_held(cc.port, stopping.held)
                     elif outcome == "sent" and stop:
-                        # What the firmware can tell of its own stop, or nothing. A sent run
-                        # has words only when the board's command line was not open.
-                        detail = getattr(get_protocol_module(cc.firmware),
-                                         "STOP_ALL_LINE_LOW" if detail else "STOP_ALL_SENT",
-                                         "").format(port=cc.port)
+                        if listen and not detail:
+                            if answer:
+                                said, meaning = answer[0]
+                                air = (module.NOTHING_SENT_THAT_PRINTS_FROM_THE_AIR
+                                       if self._prints_from_air is not None
+                                       and self._prints_from_air(cc.port) == () else
+                                       module.NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR)
+                                detail = module.STOP_ALL_PRINTED.format(
+                                    port=cc.port, meaning=meaning, air=air)
+                            else:
+                                detail = module.STOP_ALL_PRINTED_NOTHING.format(
+                                    port=cc.port, n=self._answer_seconds)
+                        else:
+                            detail = getattr(module, "STOP_ALL_LINE_LOW" if detail else
+                                             "STOP_ALL_SENT", "").format(port=cc.port)
                     elif outcome == "busy" and stop:
                         status, detail = "failed", (
                             f"STOP ALL did not go to {cc.port}: another action held it for the "
@@ -455,18 +507,21 @@ class BroadcastEngine:
                     status, written, detail = "failed", 0, (
                         f"The app failed before sending to {cc.port}: {reason}. Nothing was sent.")
             res = BroadcastResult(cc.port, cc.firmware, cc.command, status, detail, written,
-                                  len(cc.lines))
+                                  len(cc.lines), said)
             # The event goes out under the lock the account is given under, so that none comes
             # after the summary that counts it.
             with lock:
                 if finalized:
                     return  # broadcast already summarized (slow write) -> drop the late result + event
                 results[at] = res
-                self._publish("action.executed", {
+                event = {
                     "port": cc.port, "firmware": cc.firmware,
                     "command": as_shown(lines_without_secrets(cc.lines)[0][-1]),
                     "status": res.status, "detail": res.detail, "source": "broadcast",
-                })
+                }
+                if res.said is not None:
+                    event["said"] = res.said
+                self._publish("action.executed", event)
 
         threads = [threading.Thread(target=_send, args=(at, cc), daemon=True)
                    for at, cc in enumerate(plan.concrete)]
