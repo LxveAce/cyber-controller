@@ -254,6 +254,7 @@ def test_provision_installer_requires_a_checksum(tmp_path, monkeypatch):
 def test_provision_installer_failure_keeps_existing(tmp_path, monkeypatch):
     """A failed extraction must preserve an existing installer (D04b) — the old code wiped the dir first."""
     import os as _os
+
     import pytest
     d = str(tmp_path / "rh")
     _os.makedirs(_os.path.join(d, "v1"))
@@ -287,11 +288,11 @@ def test_rayhunter_api_rejects_malformed_admin_ip(monkeypatch, tmp_path):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    from src.ui.web.app import create_app
     from src.core.cross_comm import EventBus, TargetPool
     from src.core.device_manager import DeviceManager
     from src.core.flash_engine import FlashEngine
     from src.security.web_auth import new_csrf_token
+    from src.ui.web.app import create_app
 
     app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
     client = app.test_client()

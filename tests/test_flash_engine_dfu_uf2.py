@@ -47,7 +47,7 @@ def _file(tmp_path, name, data) -> str:
 
 def test_dfu_builds_argv_without_id_and_succeeds(monkeypatch, tmp_path):
     from src.core import flash_core, flash_engine
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     rec = {}
     monkeypatch.setattr(flash_engine.shutil, "which", lambda name: "/usr/bin/dfu-util")
@@ -68,7 +68,7 @@ def test_dfu_builds_argv_without_id_and_succeeds(monkeypatch, tmp_path):
 
 def test_dfu_builds_argv_with_id_and_alt(monkeypatch, tmp_path):
     from src.core import flash_core, flash_engine
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     rec = {}
     monkeypatch.setattr(flash_engine.shutil, "which", lambda name: "/usr/bin/dfu-util")
@@ -90,7 +90,7 @@ def test_dfu_builds_argv_with_id_and_alt(monkeypatch, tmp_path):
 
 def test_dfu_returns_false_on_nonzero_rc(monkeypatch, tmp_path):
     from src.core import flash_core, flash_engine
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     monkeypatch.setattr(flash_engine.shutil, "which", lambda name: "/usr/bin/dfu-util")
     _wire_download(monkeypatch, flash_core, _file(tmp_path, "app.dfu", dfuse_file()))
@@ -102,7 +102,7 @@ def test_dfu_returns_false_on_nonzero_rc(monkeypatch, tmp_path):
 
 def test_dfu_returns_false_when_dfu_util_missing(monkeypatch):
     from src.core import flash_core, flash_engine
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     called = {"run": False}
     monkeypatch.setattr(flash_engine.shutil, "which", lambda name: None)
@@ -122,7 +122,7 @@ def test_dfu_returns_false_when_dfu_util_missing(monkeypatch):
 
 def test_dfu_returns_false_when_release_fetch_fails(monkeypatch):
     from src.core import flash_core, flash_engine
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     class _BoomCore:
         def latest_release(self):
@@ -142,7 +142,7 @@ def test_dfu_returns_false_when_release_fetch_fails(monkeypatch):
 
 def test_uf2_copies_to_detected_volume(tmp_path, monkeypatch):
     from src.core import flash_core
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     cache = tmp_path / "cache"
     cache.mkdir()
@@ -166,7 +166,7 @@ def test_uf2_copies_to_detected_volume(tmp_path, monkeypatch):
 
 def test_uf2_uses_explicit_uf2_target_from_raw(tmp_path, monkeypatch):
     from src.core import flash_core
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     cache = tmp_path / "cache"
     cache.mkdir()
@@ -192,7 +192,7 @@ def test_uf2_uses_explicit_uf2_target_from_raw(tmp_path, monkeypatch):
 
 def test_uf2_returns_false_when_no_volume_found(tmp_path, monkeypatch):
     from src.core import flash_core
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     empty = tmp_path / "not-a-uf2-drive"
     empty.mkdir()  # exists but has no INFO_UF2.TXT
@@ -209,7 +209,7 @@ def test_uf2_returns_false_when_no_volume_found(tmp_path, monkeypatch):
 
 def test_uf2_returns_false_when_nothing_to_flash(monkeypatch):
     from src.core import flash_core
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     # core_id not resolvable and no local file -> _tool_and_file refuses before any scan.
     monkeypatch.setattr(flash_core, "PROFILES", {})
@@ -226,7 +226,7 @@ def test_uf2_returns_false_when_nothing_to_flash(monkeypatch):
 
 def test_uf2_returns_false_when_release_fetch_fails(monkeypatch):
     from src.core import flash_core
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     class _BoomCore:
         def latest_release(self):
@@ -245,7 +245,7 @@ def test_uf2_returns_false_when_release_fetch_fails(monkeypatch):
 
 def test_nrf_dfu_adafruit_argv_and_succeeds(monkeypatch, tmp_path):
     from src.core import flash_core, flash_engine
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     rec = {}
     # Auto-detect: adafruit-nrfutil present, legacy nrfutil absent.
@@ -269,7 +269,7 @@ def test_nrf_dfu_adafruit_argv_and_succeeds(monkeypatch, tmp_path):
 
 def test_nrf_dfu_flow_control_and_baud_from_raw(monkeypatch, tmp_path):
     from src.core import flash_core, flash_engine
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     rec = {}
     monkeypatch.setattr(flash_engine.shutil, "which", lambda name: "/usr/bin/" + name)
@@ -292,7 +292,7 @@ def test_nrf_dfu_flow_control_and_baud_from_raw(monkeypatch, tmp_path):
 
 def test_nrf_dfu_legacy_nrfutil_uses_usb_serial(monkeypatch, tmp_path):
     from src.core import flash_core, flash_engine
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     rec = {}
     monkeypatch.setattr(flash_engine.shutil, "which", lambda name: "/usr/bin/" + name)
@@ -314,7 +314,7 @@ def test_nrf_dfu_legacy_nrfutil_uses_usb_serial(monkeypatch, tmp_path):
 
 def test_nrf_dfu_returns_false_when_tool_missing(monkeypatch):
     from src.core import flash_core, flash_engine
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     called = {"run": False}
     monkeypatch.setattr(flash_engine.shutil, "which", lambda name: None)
@@ -330,7 +330,7 @@ def test_nrf_dfu_returns_false_when_tool_missing(monkeypatch):
 
 def test_nrf_dfu_returns_false_on_nonzero_rc(monkeypatch, tmp_path):
     from src.core import flash_core, flash_engine
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     monkeypatch.setattr(flash_engine.shutil, "which", lambda name: "/usr/bin/" + name)
     _wire_download(monkeypatch, flash_core, str(nrf_package(tmp_path / "app.zip")))
@@ -342,7 +342,7 @@ def test_nrf_dfu_returns_false_on_nonzero_rc(monkeypatch, tmp_path):
 
 def test_nrf_dfu_returns_false_when_release_fetch_fails(monkeypatch):
     from src.core import flash_core, flash_engine
-    from src.core.flash_engine import FlashEngine, FirmwareProfile
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     class _BoomCore:
         def latest_release(self):
