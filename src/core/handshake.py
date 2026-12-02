@@ -601,8 +601,19 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     not_sure = note = ""
     if expect is None:
         firmware, banner = firmware_proof(answers, device, sent)
-        not_sure, note = _doubt(_claims(_said(answers, sent)), firmware,
-                                had=device.firmware or "", port=device.port)
+        named = _claims(_said(answers, sent))
+        not_sure, note = _doubt(named, firmware, had=device.firmware or "", port=device.port)
+        if getattr(device, "firmware_forced", False) and not firmware:
+            others = {name: count for name, count in named.items() if name != device.firmware}
+            if others:
+                from src.protocols import PROTOCOL_DISPLAY_NAMES
+
+                other = max(others, key=others.__getitem__)
+                chosen = PROTOCOL_DISPLAY_NAMES.get(device.firmware, device.firmware)
+                shown = PROTOCOL_DISPLAY_NAMES.get(other, other)
+                note = (f"The answer named {shown}, but you chose {chosen}. Your choice is "
+                        "unverified and remains in use. A name the board prints from the air "
+                        "could have supplied that answer.")
     else:
         banner = ""
         firmware = expected if any(until(ln) for ln in answers) else ""
