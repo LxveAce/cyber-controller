@@ -22,6 +22,7 @@ in :mod:`src.core.backends.sd_backend` (``confirmed=True`` required; whole drive
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -115,6 +116,16 @@ class Resolved:
     sha256: Optional[str] = None
     gpg_fingerprint: Optional[str] = None
     source: str = "online"     # "online" or "pinned"
+
+
+@dataclass
+class PreparedImage:
+    entry: OSImage
+    resolved: Resolved
+    image_path: str
+    digest: str
+    size: int
+    verification: str
 
 
 def load_catalog(path: Optional[str] = None) -> List[OSImage]:
@@ -459,21 +470,17 @@ def download(url: str, dest_dir: str, on_line: Line, on_progress: Progress = Non
 
 # ── flash pipeline ───────────────────────────────────────────────────
 
-def flash_os_image(entry: OSImage, resolved: Resolved, image_path: str, device: str, on_line: Line,
+def check_os_image(entry: OSImage, resolved: Resolved, image_path: str, on_line: Line,
                    on_progress: Progress = None, sig_path: Optional[str] = None,
-                   checksums_path: Optional[str] = None, checksums_sig_path: Optional[str] = None,
-                   confirmed: bool = False) -> int:
-    """Verify (per the entry's model) then write a local OS image to a removable *device*.
-
-    Returns 0 on success. The write goes through ``sd_backend.write_image`` (removable-only,
-    ``confirmed=True`` required — the whole drive is erased)."""
-    if not confirmed:
-        raise ValueError("flash requires confirmed=True — the entire target USB will be erased")
+                   checksums_path: Optional[str] = None,
+                   checksums_sig_path: Optional[str] = None) -> str:
+    """Check image bytes against the available signed source or SHA-256 anchor."""
     if not os.path.isfile(image_path):
         raise FileNotFoundError(f"OS image not found: {image_path}")
 
     fpr = resolved.gpg_fingerprint or entry.gpg_fingerprint
     verified = False
+    signed = False
 
     if resolved.verify_model == "checksums_sig":
         # Kali: the .gpg signs the SHA256SUMS file; the image hash must appear in that file.
@@ -497,6 +504,7 @@ def flash_os_image(entry: OSImage, resolved: Resolved, image_path: str, device: 
                 raise ValueError("SHA256SUMS signature verified but lists no hash for this image "
                                  "— refusing to write.")
             expected = signed_expected
+            signed = True
         else:
             expected = resolved.sha256 or signed_expected
         if expected:
@@ -513,6 +521,7 @@ def flash_os_image(entry: OSImage, resolved: Resolved, image_path: str, device: 
             result = verify_gpg_detached(image_path, sig_path, fpr, on_line)
             if result is True:
                 verified = True
+                signed = True
             elif result is False:
                 raise ValueError("GPG signature is NOT valid for the expected key — refusing to write.")
         # Parrot-style: the SHA-256 came out of a CLEARSIGNED hashes file. That hash is worthless against a
@@ -534,6 +543,7 @@ def flash_os_image(entry: OSImage, resolved: Resolved, image_path: str, device: 
                 if not verify_sha256(image_path, signed_sha, on_line, on_progress):
                     raise ValueError("SHA-256 does not match the PGP-signed hashes — refusing to write.")
                 verified = True
+                signed = True
         if not verified and resolved.sha256:
             if not verify_sha256(image_path, resolved.sha256, on_line, on_progress):
                 raise ValueError("SHA-256 does not match — refusing to write an unverified image.")
@@ -555,19 +565,91 @@ def flash_os_image(entry: OSImage, resolved: Resolved, image_path: str, device: 
         on_line(f"[os] WARNING: {entry.name} image is UNVERIFIED (no valid signature/checksum). "
                 "Strongly verify against the official source before writing.")
 
-    rc = sd.write_image(image_path, device, on_line, on_progress, confirmed=True)
+    return "signature" if signed else "sha256" if verified else "unverified"
+
+
+def flash_os_image(entry: OSImage, resolved: Resolved, image_path: str, device: str, on_line: Line,
+                   on_progress: Progress = None, sig_path: Optional[str] = None,
+                   checksums_path: Optional[str] = None, checksums_sig_path: Optional[str] = None,
+                   confirmed: bool = False) -> int:
+    """Check and write a local OS image through the existing CLI and Qt path."""
+    if not confirmed:
+        raise ValueError("flash requires confirmed=True — the entire target USB will be erased")
+    verification = check_os_image(entry, resolved, image_path, on_line, on_progress, sig_path,
+                                  checksums_path, checksums_sig_path)
+    digest = hashlib.sha256()
+    with open(image_path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    prepared = PreparedImage(entry, resolved, image_path, digest.hexdigest(),
+                             os.path.getsize(image_path), verification)
+    return write_prepared_image(prepared, device, on_line, on_progress)
+
+
+def write_prepared_image(prepared: PreparedImage, device: str, on_line: Line,
+                         on_progress: Progress = None, *,
+                         expected_identity: Optional[str] = None) -> int:
+    """Write bytes that still match the checked image, then read them back."""
+    digest = hashlib.sha256()
+    with open(prepared.image_path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != prepared.digest or os.path.getsize(prepared.image_path) != prepared.size:
+        raise ValueError("image changed after verification; prepare it again")
+    kwargs = {"confirmed": True}
+    if expected_identity is not None:
+        kwargs["expected_identity"] = expected_identity
+    rc = sd.write_image(prepared.image_path, device, on_line, on_progress, **kwargs)
     if rc != 0:
         on_line(f"[os] write FAILED (exit {rc})")
         return rc
     on_line("[os] verifying write (read-back)...")
-    if sd.verify_write(image_path, device, on_line, on_progress):
-        on_line(f"[os] done — {entry.name} USB is ready. Boot the target machine from this USB.")
+    if sd.verify_write(prepared.image_path, device, on_line, on_progress):
+        on_line(f"[os] done — {prepared.entry.name} USB is ready. Boot the target machine from this USB.")
         return 0
     on_line("[os] read-back verification FAILED — the USB may be bad; re-flash.")
     return 1
 
 
 # ── CLI surfaces ─────────────────────────────────────────────────────
+
+def prepare_os_image(entry: OSImage, dest_dir: str, on_line: Line, *,
+                     local_image: Optional[str] = None, sig_path: Optional[str] = None,
+                     online: bool = True) -> PreparedImage:
+    """Resolve, fetch if needed, and check an image without opening a target disk."""
+    resolved = resolve(entry, on_line, online=online)
+    image_path = local_image
+    checksums_path = checksums_sig_path = None
+    if not image_path:
+        image_path = download(resolved.image_url, dest_dir, on_line)
+        if resolved.verify_model == "image_sig" and resolved.sig_url and not sig_path:
+            try:
+                sig_path = download(resolved.sig_url, dest_dir, on_line)
+            except (requests.RequestException, ValueError, OSError) as exc:
+                on_line(f"[os] could not fetch signature ({exc}); will fall back to SHA-256.")
+        if resolved.verify_model == "image_sig" and resolved.checksums_url:
+            try:
+                checksums_path = download(resolved.checksums_url, dest_dir, on_line)
+            except (requests.RequestException, ValueError, OSError) as exc:
+                on_line(f"[os] could not fetch the signed hashes file ({exc}).")
+        if resolved.verify_model == "checksums_sig":
+            if resolved.checksums_url:
+                checksums_path = download(resolved.checksums_url, dest_dir, on_line)
+            if resolved.checksums_sig_url:
+                try:
+                    checksums_sig_path = download(resolved.checksums_sig_url, dest_dir, on_line)
+                except (requests.RequestException, ValueError, OSError) as exc:
+                    on_line(f"[os] could not fetch SHA256SUMS signature ({exc}).")
+    verification = check_os_image(entry, resolved, image_path, on_line, sig_path=sig_path,
+                                  checksums_path=checksums_path,
+                                  checksums_sig_path=checksums_sig_path)
+    digest = hashlib.sha256()
+    with open(image_path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return PreparedImage(entry, resolved, image_path, digest.hexdigest(),
+                         os.path.getsize(image_path), verification)
+
 
 def list_catalog_cli() -> int:
     print("=== Cyber Controller — Software OS catalog (flash to USB) ===")
@@ -598,39 +680,14 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
     print(f"=== Cyber Controller — flash {entry.name} to USB ===")
     print("Writes a verified bootable OS image to a removable USB. The ENTIRE target USB is erased.\n")
 
-    resolved = resolve(entry, on, online=not offline)
-    img = image
-    sig_path = sig
-    checksums_path = checksums_sig_path = None
     cache = os.path.join(tempfile.gettempdir(), f"cc_os_{entry.id}")
-
-    if not img:
-        try:
-            img = download(resolved.image_url, cache, on)
-            if resolved.verify_model == "image_sig" and resolved.sig_url and not sig_path:
-                try:
-                    sig_path = download(resolved.sig_url, cache, on)
-                except (requests.RequestException, ValueError, OSError) as exc:
-                    on(f"[os] could not fetch signature ({exc}); will fall back to SHA-256.")
-            # Parrot-style image_sig entries anchor integrity on a CLEARSIGNED hashes file (no detached
-            # per-ISO .sig). Fetch it so flash_os_image can verify the clearsign before trusting its SHA.
-            if resolved.verify_model == "image_sig" and resolved.checksums_url and not checksums_path:
-                try:
-                    checksums_path = download(resolved.checksums_url, cache, on)
-                except (requests.RequestException, ValueError, OSError) as exc:
-                    on(f"[os] could not fetch the signed hashes file ({exc}).")
-            if resolved.verify_model == "checksums_sig":
-                if resolved.checksums_url:
-                    checksums_path = download(resolved.checksums_url, cache, on)
-                if resolved.checksums_sig_url:
-                    try:
-                        checksums_sig_path = download(resolved.checksums_sig_url, cache, on)
-                    except (requests.RequestException, ValueError, OSError) as exc:
-                        on(f"[os] could not fetch SHA256SUMS signature ({exc}).")
-        except (requests.RequestException, ValueError, OSError) as exc:
-            print(f"Download failed: {exc}\nDownload {entry.name} manually from {entry.homepage} "
-                  f"(verify it!) and pass --os-image <path>.", file=sys.stderr)
-            return 1
+    try:
+        prepared = prepare_os_image(entry, cache, on, local_image=image, sig_path=sig,
+                                    online=not offline)
+    except (requests.RequestException, ValueError, FileNotFoundError, OSError) as exc:
+        print(f"Image preparation failed: {exc}\nDownload {entry.name} manually from "
+              f"{entry.homepage} (verify it!) and pass --os-image <path>.", file=sys.stderr)
+        return 1
 
     cards = sd.detect_sd_cards(on)
     if not cards:
@@ -652,15 +709,14 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
             return 2
 
     if not assume_yes:
-        print(f"\n*** This will ERASE EVERYTHING on {dev} and write {entry.name} {resolved.version}. ***")
+        print(f"\n*** This will ERASE EVERYTHING on {dev} and write "
+              f"{entry.name} {prepared.resolved.version}. ***")
         if input(f"  Type the device to confirm ({dev}): ").strip() != dev:
             print("Confirmation mismatch — aborted.", file=sys.stderr)
             return 2
 
     try:
-        return flash_os_image(entry, resolved, img, dev, on, sig_path=sig_path,
-                              checksums_path=checksums_path, checksums_sig_path=checksums_sig_path,
-                              confirmed=True)
+        return write_prepared_image(prepared, dev, on)
     except (ValueError, FileNotFoundError, OSError) as exc:
         print(f"Flash aborted: {exc}", file=sys.stderr)
         return 1
