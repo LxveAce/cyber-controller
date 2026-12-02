@@ -401,7 +401,7 @@ def test_every_field_of_a_device_is_known_for_whether_a_report_is_handed_it(rig)
     ("telemetry", {"target_said": "target-name-of-the-test", "nested": [False, 17]},
      "target-name-of-the-test"),
     ("last_alert", {"vendor": "vendor-name-of-the-test"}, "vendor-name-of-the-test"),
-    ("last_snapshot", {"nearby": {"name": "snapshot-name-of-the-test"}},
+    ("last_snapshot", {"nearby": {"name": ["snapshot-name-of-the-test"]}},
      "snapshot-name-of-the-test"),
     ("link", {"peer": "peer-name-of-the-test"}, "peer-name-of-the-test"),
 ])
