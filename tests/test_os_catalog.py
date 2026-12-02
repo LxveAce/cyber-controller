@@ -335,7 +335,8 @@ def test_verify_gpg_detached_no_fingerprint_defers_not_trusts(monkeypatch):
 def test_verify_gpg_detached_missing_pubkey_defers_to_sha(monkeypatch):
     # A fresh keyring can lack the signing key. NO_PUBKEY without VALIDSIG leaves the signature
     # unknown, so SHA-256 still applies.
-    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n", code=1)
+    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n"
+                     "[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n", code=1)
     assert oc.verify_gpg_detached("img", "sig", _PARROT_FPR, _silent) is None
 
 
@@ -352,7 +353,8 @@ def test_verify_gpg_detached_accepts_completed_status_on_stderr(monkeypatch):
 
 
 def test_verify_clearsigned_missing_pubkey_defers_to_sha(monkeypatch):
-    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n", code=1)
+    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n"
+                     "[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n", code=1)
     assert oc.verify_gpg_clearsigned("hashes.txt", _PARROT_FPR, _silent) is None
 
 
@@ -455,7 +457,7 @@ def test_download_closes_response_on_offallowlist_redirect(tmp_path, monkeypatch
     monkeypatch.setattr(oc.requests, "get", lambda *a, **k: resp)
     with pytest.raises(ValueError):
         oc.download("https://cdimage.kali.org/x.iso", str(tmp_path), _silent)
-    assert resp.closed is True  # socket released before the allowlist ValueError propagated
+    assert resp.closed is True
 
 
 def test_download_closes_response_on_http_error(tmp_path, monkeypatch):
@@ -497,7 +499,7 @@ def test_http_get_text_refuses_offallowlist_redirect(monkeypatch):
     monkeypatch.setattr(oc.requests, "get", lambda *a, **k: resp)
     with pytest.raises(ValueError):
         oc._http_get_text("https://cdimage.kali.org/current/SHA256SUMS")
-    assert resp.closed is True  # socket released before the allowlist ValueError propagated
+    assert resp.closed is True
 
 
 def test_http_get_json_refuses_offallowlist_redirect(monkeypatch):
