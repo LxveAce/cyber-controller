@@ -2465,6 +2465,18 @@ def test_a_literal_line_end_stops_a_signed_query_before_the_next_field(text, out
     check(text, Known(), out, {"secret": 1})
 
 
+@pytest.mark.parametrize("text, out, count", [
+    (f"{ASSET}?sp=r\\n&sig=second", f"{ASSET}?sp=r\\n<secret>", 1),
+    (f"{ASSET}?sig=first\\n&jwt=second", f"{ASSET}<secret>\\n<secret>", 2),
+    (f"{ASSET}?sp=r\\n&plain=ok", f"{ASSET}?sp=r\\n&plain=ok", 0),
+    (f"{ASSET}?sp=r\n&sig=second", f"{ASSET}<secret>", 1),
+    (f"{ASSET}?sp=r\r\n&sig=second", f"{ASSET}<secret>", 1),
+    (f"{ASSET}?sp=r\r&sig=second", f"{ASSET}<secret>", 1),
+])
+def test_literal_and_actual_line_ends_keep_their_query_boundaries(text, out, count):
+    check(text, Known(), out, {"secret": count} if count else {})
+
+
 @pytest.mark.parametrize("text, out", [
     (f"{ASSET}?sp=r&sv=2018-11-09&sig=AbC%2Bd%3D&jwt=eyJ0.eyJz.c2ln&rscd=attachment",
      f"{ASSET}<secret>"),

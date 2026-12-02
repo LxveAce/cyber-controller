@@ -590,9 +590,9 @@ _CRACKED = re.compile(r"(?<!\w)(?:RECOVERED|KEY FOUND)(?!\w)[^\r\n:\[]{0,100}[:\
 #: or the end of the line. It needs no scheme before it: urllib3 names only the path and the
 #: query in "Max retries
 #: exceeded with url: /...?...". A link written URL-encoded, as another link's parameter, starts
-#: its query at ``%3F``, and one encoded again at ``%253F`` and on. Nothing after the start can
-#: fail, so a text is read once.
-_QUERY = re.compile(r"(?:\?|%(?:25)*3[Ff])(?:[^\\\s\"'>]|\\(?!n))*")
+#: its query at ``%3F``, and one encoded again at ``%253F`` and on. A field after a literal
+#: ``\n`` can begin a separate query span. Nothing after the start can fail, so a text is read once.
+_QUERY = re.compile(r"(?:\?|%(?:25)*3[Ff]|(?<=\\n)&)(?:[^\\\s\"'>]|\\(?!n))*")
 #: The rest of a query that goes on after a line end, with the ampersand of its next field.
 _QUERY_GOES_ON = re.compile(r"(?:\r\n|\r|\n)&[^\s\"'>]*")
 #: The fields of a query that sign a link: ``sig`` and ``jwt``, as a GitHub release download is
