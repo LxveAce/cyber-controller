@@ -78,7 +78,8 @@ class OSWorkService:
 
     def _note_path(self, disk: dict) -> Path:
         digest = hashlib.sha256()
-        digest.update((disk["device"] + "\0" + disk["identity"]).encode())
+        medium = disk.get("medium_id") or disk.get("disk_id") or "blank"
+        digest.update(f"{medium}\0{disk['size']}".encode())
         key = digest.hexdigest()
         root = self._note_root
         if root is None:
@@ -205,8 +206,17 @@ class OSWorkService:
                 job.question = os_catalog.build_erase_question(
                     job.disk, entry.name, prepared.resolved.version, prepared.digest)
                 if job.previous_unfinished:
+                    try:
+                        recorded = json.loads(self._note_path(job.disk).read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        recorded = {}
+                    model = recorded.get("model") or job.disk["name"]
+                    size = recorded.get("size") or job.disk["size"]
+                    labels = ", ".join(recorded.get("labels") or job.disk["labels"])
                     job.question += (" A write to this drive was not seen to end."
-                                     " The drive must be written again.")
+                                     f" The recorded medium was {model} ({size} bytes; "
+                                     f"volumes: {labels or 'no named volumes'})."
+                                     " The medium must be written again.")
                 job.phase = "ready"
                 job.ready_at = self._clock()
                 self._event(job)
@@ -318,6 +328,7 @@ class OSWorkService:
             note_path.parent.mkdir(parents=True, exist_ok=True)
             note_path.write_text(json.dumps({"model": job.disk["name"],
                                              "size": job.disk["size"],
+                                             "labels": job.disk["labels"],
                                              "time": time.time()}), encoding="utf-8")
             rc = os_catalog.write_prepared_image(
                 job.prepared, job.disk["device"], lambda _line: None,
