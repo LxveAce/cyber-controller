@@ -520,7 +520,8 @@ class DeviceManager:
             held = self._held_relay_gates.get(device.port)
             if held is not None:
                 previous, memory = held
-                if previous is device or _same_board(previous, device):
+                if (previous is device or _same_board(previous, device)
+                        or not previous.serial_number or not device.serial_number):
                     self._held_relay_gates[device.port] = device, memory
                 else:
                     self._held_relay_gates.pop(device.port, None)
