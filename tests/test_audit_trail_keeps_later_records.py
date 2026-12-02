@@ -789,30 +789,33 @@ def test_a_line_nested_too_deep_in_the_middle_is_kept_and_breaks_the_chain(path)
     assert trail.described_files()[0]["to"] == trail.entries[-1].timestamp
 
 
-def test_after_a_line_nested_too_deep_the_next_record_is_written_and_begins_anew(path):
+def test_after_a_line_nested_too_deep_the_next_record_has_a_named_restart(path):
     whole = records(path)
     trail = AuditTrail(path)
     append(path, DEEP)      # once the log is open: nothing mends it
 
     trail.record("app_start")
 
-    data = path.read_bytes()
-    assert data.startswith(whole + DEEP)
-    assert data.count(b"\n") == 5, "the record was neither written nor counted"
-    written = json.loads(data.splitlines()[-1])
-    assert (written["action"], written["prev_hash"]) == ("app_start", GENESIS)
+    assert older(path, 1).read_bytes() == whole + DEEP
+    marker, written = [json.loads(line) for line in path.read_bytes().splitlines()]
+    assert (marker["action"], marker["prev_hash"]) == ("log_chain_restarted", GENESIS)
+    assert (written["action"], written["prev_hash"]) == ("app_start", marker["entry_hash"])
+    assert trail.verify_integrity() == (False, 3)
     assert trail.not_written() is None
 
 
 @pytest.mark.parametrize("ends", [b"\n", b""], ids=["with a line end", "without one"])
-def test_a_last_line_nested_too_deep_goes_at_a_start_as_one_that_is_not_json(path, ends):
+def test_a_last_line_nested_too_deep_is_kept_at_a_start(path, ends):
     whole = records(path)
     append(path, DEEP.rstrip(b"\n") + ends)
 
     trail = AuditTrail(path)
 
     assert trail.path == path, "the log went on in memory only"
-    assert path.read_bytes() == whole
+    assert path.read_bytes() == whole + DEEP
+    trail.record("app_start")
+    assert older(path, 1).read_bytes() == whole + DEEP
+    assert trail.verify_integrity() == (False, 3)
 
 
 # -- a record of the log's own is appended as every record is ------------------------------------
