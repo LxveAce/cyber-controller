@@ -284,6 +284,7 @@ def save_settings(settings: dict[str, Any]) -> None:
     memory until the app closes.
     """
     with _WRITE_LOCK:
+        load_settings()
         if SETTINGS_PATH in _NOT_TO_WRITE:
             _SET_THIS_RUN[SETTINGS_PATH] = copy.deepcopy(settings)
             return

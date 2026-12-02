@@ -56,6 +56,17 @@ def test_what_was_set_aside_is_still_there_byte_for_byte_after_a_save(path):
     assert S.load_settings()["serial"]["default_baud"] == 9600
 
 
+def test_a_first_direct_save_keeps_an_unreadable_file_before_replacing_it(path):
+    path.write_bytes(GARBAGE)
+
+    S.save_settings({"serial": {"default_baud": 9600}})
+
+    (kept,) = kept_beside(path)
+    assert kept.read_bytes() == GARBAGE
+    assert S.load_settings()["serial"]["default_baud"] == 9600
+    assert S.last_change_written()
+
+
 def test_the_file_is_kept_under_the_time_it_was_set_aside_and_to_the_account(path, monkeypatch):
     path.write_bytes(GARBAGE)
     monkeypatch.setattr(S.time, "strftime", lambda fmt, *_t: "20261123_101500")
@@ -293,6 +304,18 @@ def test_a_file_the_system_refuses_to_open_is_not_written_over(path, monkeypatch
     S.patch_settings({}, reset=True)
 
     untouched(path, SAVED)
+
+
+def test_a_first_direct_save_holds_the_edit_when_the_file_cannot_be_opened(path, monkeypatch):
+    path.write_bytes(SAVED)
+    refuse_to_open(monkeypatch, path)
+
+    S.save_settings({"serial": {"default_baud": 230400}})
+
+    untouched(path, SAVED)
+    assert S.load_settings()["serial"]["default_baud"] == 230400
+    assert S.problem() == HELD
+    assert not S.last_change_written()
 
 
 def test_what_is_set_while_the_file_is_refused_holds_until_the_app_closes(path, monkeypatch):
