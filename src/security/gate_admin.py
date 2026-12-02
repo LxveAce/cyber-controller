@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import json
 import logging
 import os
 import secrets
@@ -108,12 +109,29 @@ def _factor_slots(cfg: dict) -> set[str]:
     return {"both": {vault.JOINT}, "either": {"password", "key"}}.get(policy, {policy})
 
 
+def _gate_code() -> Optional[bytes]:
+    """What names the recovery code the gate accepts as confirmed: its verifier, as stored.
+    None when it has none."""
+    ver = pk.load_config().get("recovery")
+    return None if ver is None else json.dumps(ver, sort_keys=True).encode("utf-8")
+
+
 def way_out(authority: Optional["vault.Vault"]) -> bool:
-    """True when a confirmed recovery code opens the gate and was seen to open this vault: the
-    one way in that is left when the password or the key is lost. *authority* is the open vault,
-    which that is checked with. A slot's name proves nothing (vault.Vault.prove_recovery)."""
-    return ("recovery" in pk.load_config() and authority is not None
-            and authority.recovery_proven())
+    """True when the code the gate accepts as confirmed is the one whose slot was seen to open
+    this vault: the one way in that is left when the password or the key is lost. *authority*
+    is the open vault, which that is checked with. A slot's name proves nothing, and neither
+    does a proof made for a code the gate no longer takes (vault.Vault.prove_recovery)."""
+    code = _gate_code()
+    return code is not None and authority is not None and authority.recovery_proven(code)
+
+
+def prove_code(authority: "vault.Vault", secret: bytes) -> bool:
+    """Record that *secret* opens the recovery slot, for the code the gate accepts now. Only
+    when that is the same code: a code that waits to be confirmed proves nothing yet. True
+    when it was recorded."""
+    code = _gate_code()
+    return (code is not None and pk.is_confirmed_recovery(secret)
+            and authority.prove_recovery(secret, code))
 
 
 def opens_beyond_policy() -> list[str]:
@@ -501,7 +519,7 @@ def confirm_recovery_code(code, authority: Optional["vault.Vault"] = None) -> No
     if authority is not None:
         try:
             authority.promote("recovery")
-            authority.prove_recovery(match[1])
+            prove_code(authority, match[1])
         except Exception:  # noqa: BLE001 (the code is confirmed: settle finishes this)
             log.warning("The recovery code is confirmed. The vault will be tidied at the next "
                         "unlock.", exc_info=True)
@@ -783,7 +801,7 @@ def settle(password: Optional[str] = None,
                 # A joint slot is made only by the change-over below, which asks first.
                 handle.ensure(name, secret)
         if code is not None:
-            handle.prove_recovery(code[1])
+            prove_code(handle, code[1])
         if joint is not None:
             _change_over(handle, joint)
         # Every unlock prompt names a slot that is kept beside the policy, and asks once the

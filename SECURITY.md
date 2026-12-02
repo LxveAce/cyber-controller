@@ -90,9 +90,11 @@ is appreciated.
   offers to make a recovery code first, and goes on only once a code has been seen to open the
   vault or the owner answers yes; it asks the same before the code of such a vault is removed. A
   code counts only when it opened this vault's key: when it is confirmed or used with the vault
-  open, the header gets a check of its keyslot's bytes made with the vault's key, which a later
-  unlock verifies without the code. A keyslot edited or swapped since does not match. Nothing of
-  the code itself is kept.
+  open, the header gets a check made with the vault's key of its keyslot's bytes and of the
+  gate's verifier of that code, which a later unlock verifies without the code. A keyslot edited
+  or swapped since, or a gate that takes another code, does not match. Nothing of the code itself
+  is kept. A rollback of the gate's settings file and the header together to an older pair cannot
+  be told from the present by anything stored in those two files.
   A vault made before this version has a keyslot for each factor. It is changed over at an unlock
   with both factors once a recovery code has been seen to open it, or when the owner answers yes,
   at the unlock or by choosing `both` again. Until then it still opens with either factor alone,

@@ -379,7 +379,7 @@ def _ask_about_what_still_opens(gui: bool, typed: Optional[str]) -> None:
     elif answer == "CODE":
         if _new_recovery_code(_CURRENT_VAULT):
             _finish_the_policy(policy, typed)
-    elif code is not None and _CURRENT_VAULT.prove_recovery(code[1]):
+    elif code is not None and gate_admin.prove_code(_CURRENT_VAULT, code[1]):
         _finish_the_policy(policy, typed)
     elif code is not None:
         print("That recovery code does not open this vault, so it proves nothing. Left as it "

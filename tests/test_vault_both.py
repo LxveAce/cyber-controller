@@ -1833,3 +1833,66 @@ def test_a_code_whose_slot_wraps_another_key_proves_nothing_when_it_is_typed(hom
     assert opened.prove_recovery(recovery_code.secret(code)) is False
 
     assert opened.recovery_proven() is False and home.header.read_bytes() == before
+
+
+# -- the proof belongs to the code the gate accepts now --------------------------------------------
+
+def test_an_old_proof_is_not_a_way_out_after_the_gate_accepts_a_new_code(home):
+    old = a_gate_with_both(home)
+    opened = vault.open_vault({"password": b"p0"})
+    assert opened is not None and gate_admin.way_out(opened)
+    new = gate_admin.make_recovery_code(opened)
+    gate_admin.confirm_recovery_code(new, None)
+    assert pk.recovery_match(old) is None
+    assert pk.recovery_match(new) is not None
+
+    assert not gate_admin.way_out(opened)
+
+
+def test_a_replaced_code_with_no_working_slot_cannot_remove_the_old_ways_in(home):
+    old = a_gate_with_both(home)
+    opened = vault.open_vault({"password": b"p0"})
+    assert opened is not None
+    new = gate_admin.make_recovery_code(opened)
+    gate_admin.confirm_recovery_code(new, None)
+    opened.discard("recovery")
+    assert pk.recovery_match(old) is None
+    assert pk.recovery_match(new) is not None
+    assert not reads_what_was_stored({"recovery": recovery_code.secret(new)})
+
+    home.unlock("p0")
+
+    assert gate_admin.vault_both() == "waiting"
+    assert reads_what_was_stored({"key": home.key()})
+
+
+def test_an_older_slot_and_its_proof_beside_a_newer_gate_are_no_way_out(home):
+    a_gate_with_both(home)
+    before = json.loads(home.header.read_text("utf-8"))
+    opened = vault.open_vault({"password": b"p0"})
+    new = gate_admin.make_recovery_code(opened)
+    gate_admin.confirm_recovery_code(new, opened)
+    assert gate_admin.way_out(opened)
+    current = json.loads(home.header.read_text("utf-8"))
+    current["slots"]["recovery"] = before["slots"]["recovery"]
+    current["recovery_proof"] = before["recovery_proof"]
+    home.header.write_text(json.dumps(current), encoding="utf-8")
+
+    assert not gate_admin.way_out(opened)
+
+
+def test_the_proof_survives_json_key_order_and_the_checked_header_replace(home):
+    a_gate_with_both(home)
+    opened = vault.open_vault({"password": b"p0"})
+    assert gate_admin.way_out(opened)
+    header = json.loads(home.header.read_text("utf-8"))
+    proof = header["recovery_proof"]
+    slot = header["slots"]["recovery"]
+    header["slots"]["recovery"] = {"nonce": slot["nonce"], "ct": slot["ct"]}
+    home.header.write_text(json.dumps(header, sort_keys=True), encoding="utf-8")
+    assert gate_admin.way_out(opened)
+
+    home.unlock("p0")
+
+    assert gate_admin.vault_both() == "done"
+    assert json.loads(home.header.read_text("utf-8"))["recovery_proof"] == proof
