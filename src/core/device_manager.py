@@ -187,7 +187,8 @@ GATE_MASK_UNCERTAIN = (
     "start fresh.")
 GATE_LINK_CHANGED = (
     "{port} has not shown a new Dead Man's Switch prompt since the link changed. Nothing "
-    "was sent. Wait for the board's next output.")
+    "was sent. Wait for the board's next output. Disconnect and connect again if it stays "
+    "silent.")
 
 
 class PortGated(SendRefused):

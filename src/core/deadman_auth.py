@@ -470,7 +470,8 @@ class GateWatch:
             self.prompt = self._said = ""
             self._unlock_sent = False
             if self.gated:
-                self.notice = "The link changed. Waiting for a new gate prompt or ordinary output."
+                self.notice = ("The link changed. Waiting for a new gate prompt or ordinary "
+                               "output. Disconnect and connect again if the board stays silent.")
 
     def use_record(self, node: bool | None) -> None:
         """A named firmware decides the port rule. With no name, a line may have named a node."""
