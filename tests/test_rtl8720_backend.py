@@ -1,46 +1,34 @@
-"""Tests for ``src.core.backends.rtl8720_backend`` — the BW16 / RTL8720DN flash backend.
-
-All tests are pure: the module under test imports only the standard library, so no
-hardware, pyserial, esptool, or a real ``rtltool.py`` is required. Every subprocess
-invocation is mocked (``subprocess.Popen`` is replaced with a fake), and tool discovery is
-monkeypatched so no real file system layout is needed.
-
-Covered:
-    * tool discovery: explicit path, bundled dir, PATH, and "not found";
-    * ``rtltool_available`` reflects discovery;
-    * the ``rf`` (read/dump) argv: correct offset (0x0), size, baud, and out path;
-    * the ``wf`` (write) argv: correct offset, image, baud;
-    * ``.py`` tools are invoked via the current interpreter; exe tools directly;
-    * ``--flash-loader`` is added only when a stub path is supplied/found;
-    * missing tool raises :class:`RtlToolNotFound` with install guidance;
-    * a missing image raises ``FileNotFoundError`` BEFORE the tool is invoked;
-    * streamed lines reach the ``on_line`` callback;
-    * download-mode help is emitted, and a no-sync failure is annotated;
-    * the "unprotect" gotcha is surfaced;
-    * ``flash`` performs the DUMP (read) BEFORE the WRITE;
-    * ``flash`` ABORTS (no write) when the pre-write backup fails or is empty;
-    * ``flash`` with ``skip_backup=True`` does NOT dump first;
-    * baud / size defaults match the documented hardware facts.
+"""The BW16 tests stub tool discovery and execution. No hardware or real flash utility is involved.
+Unless backup is explicitly skipped, a failed or empty dump must prevent the write.
 """
 
 from __future__ import annotations
 
 import os
-import subprocess
-import threading
+import sys
 
 import pytest
 
 rtl = pytest.importorskip("src.core.backends.rtl8720_backend")
 
 
+def test_run_stream_uses_the_owned_runner(monkeypatch):
+    seen = []
+
+    def run(argv, on_line, **options):
+        seen.append((argv, options))
+        on_line("progress")
+        return 0
+
+    monkeypatch.setattr(rtl.tool_process, "run", run)
+    log = []
+    argv = [sys.executable, "-c", "pass"]
+    assert rtl._run_stream(argv, log.append, timeout=7) == 0
+    assert seen[0][0] == argv and seen[0][1]["whole"] == 7
+    assert "progress" in log
+
+
 class _FakePopen:
-    """Stand-in for subprocess.Popen that yields canned output lines and an exit code.
-
-    Records the argv it was constructed with on the class so tests can assert the
-    command line built by the backend.
-    """
-
     last_argv: list | None = None
     instances: list = []
 
@@ -48,30 +36,22 @@ class _FakePopen:
     out_lines: list = []
     returncode_value: int = 0
 
-    def __init__(self, argv, stdout=None, stderr=None, stdin=None, text=None, bufsize=None):
-        type(self).last_argv = list(argv)
-        type(self).instances.append(list(argv))
-        self._lines = list(type(self).out_lines)
-        self.returncode = type(self).returncode_value
-        # emulate a line-iterable text-mode stdout
-        self.stdout = iter([ln + "\n" for ln in self._lines])
-
-    def wait(self, timeout=None):
-        return self.returncode
-
-    def kill(self):  # pragma: no cover - only hit on the exception/timeout paths
-        pass
-
-
 def _install_fake_popen(monkeypatch, out_lines=None, returncode=0):
-    """Patch the backend's subprocess.Popen with a configured _FakePopen subclass."""
     klass = type("_FP", (_FakePopen,), {
         "last_argv": None,
         "instances": [],
         "out_lines": list(out_lines or []),
         "returncode_value": returncode,
     })
-    monkeypatch.setattr(rtl.subprocess, "Popen", klass)
+    def run(argv, on_line, **options):
+        klass.last_argv = list(argv)
+        klass.instances.append(list(argv))
+        on_line(rtl.CommandEcho(options["echo"]))
+        for line in klass.out_lines:
+            on_line(line)
+        return klass.returncode_value
+
+    monkeypatch.setattr(rtl.tool_process, "run", run)
     return klass
 
 
@@ -92,60 +72,6 @@ def _force_tool(monkeypatch, path="/fake/rtltool.py"):
     monkeypatch.setattr(rtl, "find_flash_loader",
                         lambda tool_path=None, explicit=None: None)
     return path
-
-
-class _HangingPopen:
-    """Stand-in for a child that opened the serial port and then STALLED.
-
-    Models the BW16-not-in-download-mode hang: rtltool/ImageTool holds the COM port
-    open, blocks waiting for a ROM-loader handshake that never comes, and neither
-    emits another stdout line nor exits until it is killed.
-
-      * ``stdout`` is a blocking iterator whose ``__next__`` parks until ``kill()`` is
-        called, then reports EOF — so an inline ``for line in proc.stdout`` never returns.
-      * ``wait(timeout=...)`` raises :class:`subprocess.TimeoutExpired` while the child is
-        still "running" (not yet killed), exactly like a real stalled process; a blocking
-        ``wait()`` (no timeout) would park forever.
-
-    With the buggy inline read, ``proc.wait(timeout=...)`` is never reached, so the timeout
-    can never fire and ``kill()`` is never called. Only the side-thread drain lets the
-    wall-clock timeout raise while the child is stalled.
-    """
-
-    def __init__(self, argv, stdout=None, stderr=None, stdin=None, text=None, bufsize=None):
-        self.argv = list(argv)
-        self.returncode = None
-        self._killed = threading.Event()
-        self.kill_called = False
-        parent = self
-
-        class _BlockingStdout:
-            def __iter__(self):
-                return self
-
-            def __next__(self):
-                parent._killed.wait()  # park until the child is killed
-                raise StopIteration    # then report EOF
-
-            def close(self):
-                pass
-
-        self.stdout = _BlockingStdout()
-
-    def wait(self, timeout=None):
-        if self._killed.is_set():
-            self.returncode = -9
-            return self.returncode
-        if timeout is not None:
-            # Still running and asked to wait a bounded time -> just like a stalled child.
-            raise subprocess.TimeoutExpired(self.argv, timeout)
-        self._killed.wait()
-        self.returncode = -9
-        return self.returncode
-
-    def kill(self):
-        self.kill_called = True
-        self._killed.set()
 
 
 def test_default_baud_is_1_5_mbaud():
@@ -262,62 +188,29 @@ def test_read_flash_missing_tool_raises(monkeypatch, tmp_path):
 # timeout from ever reaching the process.
 
 def test_run_stream_timeout_kills_stalled_child(monkeypatch):
-    proc_ref = {}
+    seen = []
 
-    def _factory(argv, **kw):
-        p = _HangingPopen(argv, **kw)
-        proc_ref["proc"] = p
-        return p
+    def run(argv, on_line, **options):
+        seen.append(options)
+        on_line(rtl.tool_process.RunnerNotice("[ended] rtltool ran for 1 second, so the app ended it."))
+        return rtl.tool_process.TIMED_OUT
 
-    monkeypatch.setattr(rtl.subprocess, "Popen", _factory)
-
-    result = {}
-
-    def _call():
-        result["rc"] = rtl._run_stream(["python", "rtltool.py", "rf"], _Collector(), timeout=1)
-
-    # Run in a watchdog thread so the OLD inline-read code (which hangs forever) surfaces as a
-    # failed assertion instead of wedging the whole suite; the FIXED code returns promptly.
-    worker = threading.Thread(target=_call, daemon=True)
-    worker.start()
-    worker.join(timeout=15)
-
-    assert not worker.is_alive(), (
-        "_run_stream hung on a stalled child: the streaming timeout was not enforced "
-        "(inline `for line in proc.stdout` never reaches proc.wait(timeout=...))"
-    )
-    assert result["rc"] == -1, "a timed-out flash must return the timeout code (-1)"
-    assert proc_ref["proc"].kill_called, (
-        "the stalled child must be killed+reaped so it stops holding the serial port"
-    )
+    monkeypatch.setattr(rtl.tool_process, "run", run)
+    assert rtl._run_stream(["python", "rtltool.py", "rf"], _Collector(), timeout=1) == -1
+    assert seen[0]["whole"] == 1
 
 
 def test_run_stream_timeout_message_and_no_port_leak(monkeypatch):
     """On the streaming timeout the user sees the timeout notice and the child is reaped."""
-    proc_ref = {}
+    def run(argv, on_line, **options):
+        on_line(rtl.tool_process.RunnerNotice("[ended] rtltool ran for 1 second, so the app ended it."))
+        return rtl.tool_process.TIMED_OUT
 
-    def _factory(argv, **kw):
-        p = _HangingPopen(argv, **kw)
-        proc_ref["proc"] = p
-        return p
-
-    monkeypatch.setattr(rtl.subprocess, "Popen", _factory)
+    monkeypatch.setattr(rtl.tool_process, "run", run)
 
     log = _Collector()
-    result = {}
-
-    def _call():
-        result["rc"] = rtl._run_stream(["python", "rtltool.py", "wf"], log, timeout=1)
-
-    worker = threading.Thread(target=_call, daemon=True)
-    worker.start()
-    worker.join(timeout=15)
-
-    assert not worker.is_alive()
-    assert result["rc"] == -1
+    assert rtl._run_stream(["python", "rtltool.py", "wf"], log, timeout=1) == -1
     assert "timed out" in log.text.lower()
-    # killed => reaped: returncode is set (not None), proving the child was collected.
-    assert proc_ref["proc"].returncode is not None
 
 
 def test_read_flash_emits_download_mode_help(monkeypatch, tmp_path):
@@ -403,7 +296,7 @@ def test_write_flash_missing_image_raises_before_tool(monkeypatch):
     def _boom(*a, **k):
         raise AssertionError("Popen must not be called when the image is missing")
 
-    monkeypatch.setattr(rtl.subprocess, "Popen", _boom)
+    monkeypatch.setattr(rtl.tool_process, "run", _boom)
     with pytest.raises(FileNotFoundError):
         rtl.write_flash("COM1", "/no/such/image.bin", on_line=_Collector(),
                         tool="/fake/rtltool.py")
