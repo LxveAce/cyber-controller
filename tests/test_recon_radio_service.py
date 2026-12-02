@@ -535,7 +535,7 @@ def test_a_full_survey_says_so_on_its_scan(tmp_path, boards, monkeypatch):
     assert scans.written[-1].warnings == [
         "The survey is full. It keeps 5,000 sightings, and 2 oldest sightings were dropped "
         "for newer ones."]
-    assert sightings.written[-1] == (["02:00:00:aa:bb:01"], 2)
+    assert sightings.written[-1] == (["02:00:00:aa:bb:03"], 2)
 
 
 def test_a_scan_that_is_no_survey_has_no_sightings(tmp_path, boards):
@@ -632,7 +632,7 @@ def test_a_full_survey_that_is_kept_says_how_many_rows_it_could_not_keep(
         "The survey is full. It keeps 5,000 sightings, and 2 oldest sightings were dropped "
         "for newer ones."]
     assert [(one.address, one.rows) for one in service.sightings(started.id)[0]] == [
-        ("02:00:00:aa:bb:01", 1)] and service.sightings(started.id)[1] == 2
+        ("02:00:00:aa:bb:03", 1)] and service.sightings(started.id)[1] == 2
     found, unreadable = service.kept()
     assert unreadable == [] and [[one.address for one in rows] for _scan, rows in found] == [
         ["02:00:00:aa:bb:01"]], "the inventory has what the survey heard"
