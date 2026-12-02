@@ -581,7 +581,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Nmap version checks and scans run in an owned process tree. Cancel and app close ask the scan and its children to end. A scan whose child keeps an output pipe open or whose tree was not seen gone is not reported as completed; the hosts and progress already read from its XML file are kept.
 - Settings and RuView now warn when a change is in use but was not written to disk, and show the file problem. Settings also shows the problem on load, before the first edit.
 - Generator readiness, esptool availability and Defender status and help checks now end their child processes with the probe. A timed out probe or a tree the app did not see end cannot report readiness or availability. Defender's executable check still accepts a completed nonzero help exit as proof that the program started.
-- A detached or clearsigned GPG check trusts a good signature from the pinned key only when GPG exits zero and its whole tree is seen to end. A cut run or a child holding output open is reported as unverified; the existing SHA-256 fallback remains where the image's verification rules allow it.
+- A detached or clearsigned GPG check trusts a good signature from the pinned key only when GPG exits zero and its whole tree is seen to end. A cut run or a child holding output open without a bad signature status is reported as unverified; the existing SHA-256 fallback remains where the image's verification rules allow it.
+- A GPG check that printed a bad signature, revoked key or expired key or signature refuses the image even if GPG was later cut off or its tree was not seen to end. The app also says how it ended the tool. An inconclusive check with no signature status remains unverified.
 
 ## [2.0.1] — 2026-09-04
 
