@@ -773,6 +773,11 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
         print(f"Drive selection refused: {exc}", file=sys.stderr)
         return 1
 
+    permission_reason = sd.raw_write_permission_reason()
+    if permission_reason:
+        print(permission_reason, file=sys.stderr)
+        return 1
+
     if not assume_yes:
         print(f"\n*** {build_erase_question(card, entry.name, prepared.resolved.version,
                                            prepared.digest)} ***")

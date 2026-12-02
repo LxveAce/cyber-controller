@@ -263,3 +263,41 @@ def test_hybrid_mbr_gpt_uses_the_confirmed_identity_and_names_a_mismatch(tmp_pat
                                 on_open=lambda: opened.append(True)) == 0
     assert opened == [True]
     assert fake_drive.read_bytes().startswith(b"NEW-IMAGE")
+
+
+def test_nonroot_linux_offers_no_os_erase_question(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sd.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(sd.os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(sd, "detect_sd_cards", lambda _line: [card()])
+    monkeypatch.setattr("builtins.input", lambda _prompt: pytest.fail("erase question offered"))
+
+    work = OSWorkService(lambda _event: None, scratch_root=tmp_path)
+    choice, = work.choices("owner")
+    assert choice["selection"] is None
+    assert "administrator rights" in choice["unavailable_reason"]
+
+    image = tmp_path / "tails.img"
+    image.write_bytes(b"image bytes")
+
+    def prepare(entry, *_args, **_kwargs):
+        resolved = os_catalog.Resolved(entry.id, "v1", "https://example.invalid/k.iso",
+                                       "iso", "image_sig")
+        return os_catalog.PreparedImage(entry, resolved, str(image),
+                                        hashlib.sha256(image.read_bytes()).hexdigest(), 11, "sha256")
+
+    monkeypatch.setattr(os_catalog, "prepare_os_image", prepare)
+    assert os_catalog.run_os_flash_cli("kali", target="fake-drive", image=str(image)) == 1
+    assert tails.run_flash_cli(target="fake-drive", image=str(image)) == 1
+    output = capsys.readouterr()
+    assert "administrator rights" in output.err
+    assert "ERASE EVERYTHING" not in output.out
+
+
+def test_bound_linux_writer_refuses_nonroot_before_disk_scan(tmp_path, monkeypatch):
+    image = tmp_path / "kali.iso"
+    image.write_bytes(b"image bytes")
+    monkeypatch.setattr(sd.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(sd.os, "geteuid", lambda: 1000, raising=False)
+    with pytest.raises(PermissionError, match="administrator rights"):
+        sd.write_image(str(image), "fake-drive", lambda _line: None,
+                       confirmed=True, expected_target=card())

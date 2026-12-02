@@ -355,6 +355,16 @@ def _normalize_disk_id(value) -> str:
     return str(value or "").strip("{} ").removeprefix("0x").lower()
 
 
+def raw_write_permission_reason() -> Optional[str]:
+    if platform.system() not in ("Linux", "Darwin"):
+        return None
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is None or geteuid() != 0:
+        return ("Writing an OS image needs this app to run with administrator rights "
+                "on this system.")
+    return None
+
+
 def _disk_id_from_header(header: bytes, expected_disk_id: Optional[str] = None) -> str:
     if expected_disk_id and len(expected_disk_id) == 8 and all(
             char in "0123456789abcdef" for char in expected_disk_id.lower()):
@@ -911,6 +921,10 @@ def write_image(img_path: str, device: str, on_line: Line,
         raise ValueError("write_image requires confirmed=True — data on the target will be destroyed")
     if not os.path.isfile(img_path):
         raise FileNotFoundError(f"image not found: {img_path}")
+    if expected_target is not None:
+        reason = raw_write_permission_reason()
+        if reason:
+            raise PermissionError(reason)
 
     # re-detect and validate the target is still a removable drive
     cards = detect_sd_cards(on_line)

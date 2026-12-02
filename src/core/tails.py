@@ -356,6 +356,11 @@ def run_flash_cli(target=None, image=None, sha256=None, sig=None, assume_yes=Fal
         print(f"Drive selection refused: {exc}", file=sys.stderr)
         return 1
 
+    permission_reason = sd.raw_write_permission_reason()
+    if permission_reason:
+        print(permission_reason, file=sys.stderr)
+        return 1
+
     if not assume_yes:
         print(f"\n*** {os_catalog.build_erase_question(card, 'Tails')} ***")
         if input(f"  Type the device to confirm ({dev}): ").strip() != dev:
