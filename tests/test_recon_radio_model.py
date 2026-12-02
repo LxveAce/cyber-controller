@@ -196,7 +196,7 @@ def test_a_full_survey_keeps_the_newest_and_counts_what_went():
     again = log.take("ap_found", {"bssid": "02:00:00:aa:bb:03", "ssid": "three",
                                   "rssi": -30}, T2)
 
-    assert log.dropped == 2 and [seen.name for seen in log.sightings] == ["four", "three"]
+    assert log.dropped == 2 and [seen.name for seen in log.sightings] == ["three", "four"]
     assert again.rows == 2 and again.rssi == -30, "a known sighting stopped being added to"
 
 

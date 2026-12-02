@@ -213,11 +213,11 @@ test("a signal is given with the best one only where the two differ", () => {
     "a signal of zero is a signal");
 });
 
-test("a full survey says how many rows it could not keep", () => {
+test("a full survey says how many older sightings it dropped", () => {
   assert.equal(recon.notKeptLine(1),
-    "This survey is full. 1 row of something it had not heard before was not kept.");
+    "This survey is full. 1 older sighting was dropped for a newer one.");
   assert.equal(recon.notKeptLine(12),
-    "This survey is full. 12 rows of things it had not heard before were not kept.");
+    "This survey is full. 12 older sightings were dropped for newer ones.");
 });
 
 test("each kind of sighting is counted in its own words", () => {

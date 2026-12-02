@@ -250,7 +250,7 @@ REMOVALS = {
                                "The delete of a backup, a firmware file, a download, a log "
                                "file or a wordlist, each by its route."),
         "_remove_old_markers": Removal(NEVER_FINISHED, {"os.remove": 1},
-                                       "Markers of names more than a day old."),
+                                       "Markers more than a day old whose holder has ended."),
         "Kept.take_name": Removal(NEVER_FINISHED, {"os.remove": 1},
                                   "Its own marker, for a name another file has."),
         "Kept.let_go": Removal(NEVER_FINISHED, {"os.remove": 1}, "The marker of a held name."),
@@ -313,6 +313,11 @@ REMOVALS = {
     "src/core/rayhunter_monitor.py": {
         "parse_analysis_report": Removal(NOT_DATA, {"a slice kept": 1},
                                          "A report read in memory, past its limit, said as cut."),
+    },
+    "src/core/recon/radio_model.py": {
+        "SurveyLog.take": Removal(A_LIVE_LIST, {"popitem(last=False)": 1},
+                                  "The sighting seen longest ago leaves the bounded survey "
+                                  "when a new one arrives.", "_dropped"),
     },
     "src/core/recon/nmap_command.py": {
         "parse_command": Removal(NOT_DATA, {"pop(0)": 1}, "The word nmap at a command's start."),
@@ -734,7 +739,7 @@ def test_a_live_list_counts_what_went_and_gives_the_count():
                if not gives_the_count((ROOT / file).read_text(encoding="utf-8"), count)]
 
     assert not without, f"a live list with no count of what went, given as 'dropped': {without}"
-    assert len(lists) == 3, "the targets, the BLE reports and the Meshtastic messages"
+    assert len(lists) == 4, "targets, BLE reports, Meshtastic messages and survey sightings"
 
 
 # -- the reading, tried ---------------------------------------------------------------------------

@@ -967,9 +967,9 @@ def test_an_answer_says_how_many_rows_a_full_survey_could_not_keep(rig):
 
     done = stopped(rig, scan["id"])
 
-    assert [seen["name"] for seen in done["sightings"]] == ["First"]
+    assert [seen["name"] for seen in done["sightings"]] == ["Third"]
     assert done["sightings_not_kept"] == 2
-    assert "2 rows that would have been new ones were not kept" in done["scan"]["warnings"][0]
+    assert "2 oldest sightings were dropped for newer ones" in done["scan"]["warnings"][0]
 
 
 @pytest.mark.parametrize("change, field", [

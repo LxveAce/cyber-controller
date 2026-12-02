@@ -533,8 +533,8 @@ def test_a_full_survey_says_so_on_its_scan(tmp_path, boards, monkeypatch):
     wait_until(lambda: started.id not in service._live)
 
     assert scans.written[-1].warnings == [
-        "The survey is full. It keeps 5,000 sightings, and 2 rows that would have been new ones "
-        "were not kept."]
+        "The survey is full. It keeps 5,000 sightings, and 2 oldest sightings were dropped "
+        "for newer ones."]
     assert sightings.written[-1] == (["02:00:00:aa:bb:01"], 2)
 
 
@@ -629,8 +629,8 @@ def test_a_full_survey_that_is_kept_says_how_many_rows_it_could_not_keep(
 
     scan = service.get(started.id)[0]
     assert scan.saved is False and scan.warnings == [
-        "The survey is full. It keeps 5,000 sightings, and 2 rows that would have been new ones "
-        "were not kept."]
+        "The survey is full. It keeps 5,000 sightings, and 2 oldest sightings were dropped "
+        "for newer ones."]
     assert [(one.address, one.rows) for one in service.sightings(started.id)[0]] == [
         ("02:00:00:aa:bb:01", 1)] and service.sightings(started.id)[1] == 2
     found, unreadable = service.kept()
@@ -640,7 +640,7 @@ def test_a_full_survey_that_is_kept_says_how_many_rows_it_could_not_keep(
 
     sightings.refuse = scans.refuse = ()
     assert service.save_again(started.id).saved is True
-    assert sightings.written[-1] == (["02:00:00:aa:bb:01"], 2), "the file says what was not kept"
+    assert sightings.written[-1] == (["02:00:00:aa:bb:03"], 2), "the file keeps the newest"
     again = ReconService(ScanStore(tmp_path / "scans"), boards=boards)
     assert again.sightings(started.id)[1] == 2
 
