@@ -543,6 +543,23 @@ def test_a_node_unlock_always_uses_the_unlock_word(relay, forged):
         ("write", b"unlock sm_hunter2\n")]
 
 
+def test_a_node_hex_echo_of_unlock_is_not_the_boards_answer(relay, monkeypatch):
+    port, dm, _hub, _bus, _pool = relay
+    printed(port, PROMPT)
+    original_write = port.write
+
+    def echoed(payload):
+        written = original_write(payload)
+        port.print(rx(payload.decode().strip()) + "\n")
+        return written
+
+    monkeypatch.setattr(port, "write", echoed)
+    assert dm.unlock_gate("COM9", "hunter2", timeout=0.1, settle=0.0) is None
+    assert port.wait_read_out()
+    assert dm.gate("COM9") is not None
+    assert dm._wires["COM9"].watch._answer is None
+
+
 def test_an_unnamed_plain_alias_keeps_its_bare_unlock_after_a_node_looking_line(monkeypatch):
     port = Recorder()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
