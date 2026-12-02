@@ -13,9 +13,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from src.security import gate_admin
 from src.security import physical_key as pk
 
 MAX_TRIES = 5
+
+#: What the prompt adds when the vault still opens with a factor the policy does not ask for
+#: alone. The questions come once the owner is in (access_gate.enforce).
+_CHOICES = ("Once you are in you are asked about it: make or prove a recovery code, answer yes "
+            "to go on without one, or leave it for now.")
 
 _POLICY = {
     "both": "Enter the admin password AND insert the physical key.",
@@ -68,6 +74,9 @@ class Unlock:
         if policy == "both" and recovery:
             # The pair opens the vault, and the code is the one other way in.
             sentence = sentence[:-1] + ", or type the recovery code."
+        still = gate_admin.what_still_opens()
+        if still:
+            sentence = f"{sentence} {still} {_CHOICES}"
         self.asks = Asks(policy=sentence, password=password, key=key, recovery=recovery)
         self._tries = 0
 

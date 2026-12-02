@@ -1572,3 +1572,166 @@ def test_a_policy_reads_the_stored_data_back_before_it_drops_anything(home, monk
                               without_code=True)
 
     assert home.everything() == before
+
+
+# -- the unlock itself names a vault that still opens with one factor, and asks -----------------
+
+WAITING_WORDS = ("The encrypted vault still opens with the password alone or the key alone, "
+                 "until it is changed over to need both.")
+ONE_FACTOR_WORDS = ("The encrypted vault still opens with the key alone too, though a start asks "
+                    "only for the password.")
+CHOICES_WORDS = ("Once you are in you are asked about it: make or prove a recovery code, "
+                 "answer yes to go on without one, or leave it for now.")
+
+
+def test_a_waiting_vault_is_named_at_the_unlock_prompt(home):
+    from src.security import gate_prompt
+    a_gate_with_both(home, code=False)
+
+    said = gate_prompt.Unlock().asks.policy
+
+    assert said == ("Enter the admin password AND insert the physical key. " + WAITING_WORDS
+                    + " " + CHOICES_WORDS)
+
+
+def test_a_slot_kept_beside_a_one_factor_policy_is_named_at_the_unlock_prompt(home):
+    from src.security import gate_prompt
+    an_old_password_policy_gate(home)
+
+    assert gate_prompt.Unlock().asks.policy == ("Enter the admin password. " + ONE_FACTOR_WORDS
+                                                + " " + CHOICES_WORDS)
+
+
+def test_a_vault_with_nothing_beyond_its_policy_is_asked_as_before(home):
+    from src.security import gate_prompt
+    a_joint_gate(home)
+
+    assert gate_prompt.Unlock().asks.policy == ("Enter the admin password AND insert the "
+                                                "physical key, or type the recovery code.")
+
+
+def at_the_console(monkeypatch, typed_password, *answers):
+    asked = []
+    waiting = iter(answers)
+
+    def answer(prompt=""):
+        asked.append(prompt)
+        return next(waiting)
+    monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": typed_password)
+    monkeypatch.setattr("builtins.input", answer)
+    monkeypatch.setattr(access_gate, "_has_console", lambda: True)
+    access_gate.revoke_current_vault()
+    return asked
+
+
+QUESTION = ("  Type YES to go on without a recovery code, CODE to make one now, the recovery "
+            "code you have to prove it, or press Enter to leave it for now: ")
+
+
+def test_the_console_unlock_asks_and_leaves_it_on_enter_and_asks_again(home, monkeypatch,
+                                                                         capsys):
+    a_gate_with_both(home, code=False)
+    before = home.header.read_bytes()
+
+    for _start in range(2):
+        asked = at_the_console(monkeypatch, "p0", "")
+        assert access_gate.enforce("console") is True
+        assert asked == [QUESTION]
+        said = capsys.readouterr()
+        assert WAITING_WORDS in said.err and gate_admin.price("both") in said.err
+        assert "Left as it is. You are asked again at the next unlock." in said.err
+
+    assert home.header.read_bytes() == before
+
+
+def test_the_console_unlock_goes_on_with_yes(home, monkeypatch, capsys):
+    a_gate_with_both(home, code=False)
+    at_the_console(monkeypatch, "p0", "YES")
+
+    assert access_gate.enforce("console") is True
+
+    assert gate_admin.vault_both() == "done" and slots() == {"both"}
+    assert access_gate.get_current_vault().get("node_keys") == STORED["node_keys"]
+    capsys.readouterr()
+
+
+def test_the_console_unlock_takes_the_code_typed_as_proof(home, monkeypatch, capsys):
+    a_gate_with_both(home, code=False)
+    opened = vault.open_vault({"password": b"p0"})
+    code = gate_admin.make_recovery_code(opened)
+    gate_admin.confirm_recovery_code(code, None)
+    at_the_console(monkeypatch, "p0", code)
+
+    assert access_gate.enforce("console") is True
+
+    assert gate_admin.vault_both() == "done" and slots() == {"both", "recovery"}
+    assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
+    capsys.readouterr()
+
+
+def test_the_console_unlock_makes_a_code_first(home, monkeypatch, capsys):
+    a_gate_with_both(home, code=False)
+    shown = []
+
+    def typed(_prompt=""):
+        if not shown:
+            shown.append("asked")
+            return "CODE"
+        found = re.search(r"\b(?:[0-9A-Z]{4}-){6}[0-9A-Z]{4}\b", capsys.readouterr().out)
+        shown.append(found.group(0))
+        return shown[1][-4:]
+    at_the_console(monkeypatch, "p0")
+    monkeypatch.setattr("builtins.input", typed)
+
+    assert access_gate.enforce("console") is True
+
+    assert gate_admin.vault_both() == "done" and slots() == {"both", "recovery"}
+    assert reads_what_was_stored({"recovery": recovery_code.secret(shown[1])})
+
+
+def test_the_console_unlock_takes_away_a_kept_slot_on_yes(home, monkeypatch, capsys):
+    an_old_password_policy_gate(home)
+    at_the_console(monkeypatch, "p0", "YES")
+
+    assert access_gate.enforce("console") is True
+
+    assert vault.factors() == ["password"] and not reads_what_was_stored({"key": home.key()})
+    assert ONE_FACTOR_WORDS in capsys.readouterr().err
+
+
+def at_the_window(monkeypatch, answer):
+    import sys
+    import types
+    asked = []
+
+    def ask_after_unlock(words):
+        asked.append(words)
+        return answer
+    monkeypatch.setitem(sys.modules, "src.ui.dialogs", types.SimpleNamespace(
+        unlock_gui=lambda: (True, "p0"), ask_after_unlock=ask_after_unlock))
+    monkeypatch.setattr(access_gate, "_uses_gui_unlock", lambda ui: True)
+    access_gate.revoke_current_vault()
+    return asked
+
+
+@pytest.mark.parametrize("answer, done", [(True, True), (False, False)])
+def test_a_windowed_unlock_asks_in_a_window(home, monkeypatch, answer, done):
+    a_gate_with_both(home, code=False)
+    asked = at_the_window(monkeypatch, answer)
+
+    assert access_gate.enforce("desktop") is True
+
+    assert asked == [WAITING_WORDS + "\n\n" + gate_admin.price("both")
+                     + "\n\nTo make a recovery code first, choose Not now and make one in "
+                     "Settings, Access Gate: once it is confirmed, the next unlock finishes "
+                     "this."]
+    assert (gate_admin.vault_both() == "done") is done
+
+
+def test_an_unlock_with_a_proven_code_takes_away_a_kept_slot(home):
+    code = an_old_password_policy_gate(home, code=True)
+
+    granted, opened = home.unlock("p0")
+
+    assert granted and opened is not None and vault.factors() == ["password", "recovery"]
+    assert reads_what_was_stored({"recovery": recovery_code.secret(code)})

@@ -33,6 +33,16 @@ def select_ui() -> str:
     return select_qt()
 
 
+def ask_after_unlock(words: str) -> bool:
+    """Ask, once the gate is passed, whether to go on as *words* say without a recovery code.
+    True for yes; Not now and closing are no."""
+    if sys.platform == "win32":
+        from src.ui.native.gate_dialog import ask_native
+        return ask_native(words)
+    from src.ui.qt.access_gate_dialog import ask_after_unlock as ask_qt
+    return ask_qt(words)
+
+
 def unlock_gui() -> tuple[bool, str | None]:
     """Show the access gate's unlock prompt. Returns whether the gate opened, and the password
     or recovery code that opened it, which opens the vault too."""
