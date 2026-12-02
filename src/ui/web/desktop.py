@@ -76,9 +76,9 @@ def launch_desktop(
             log.error("Web server did not come up on 127.0.0.1:%d in time", server.port)
             return 1
         app = getattr(server, "app", None)
-        os_work = app.extensions.get("cc_os_work") if app is not None else None
-        if os_work is not None:
-            return _run_desktop_window(webview, server.port, token, os_work=os_work)
+        close_hold = app.extensions.get("cc_close_hold") if app is not None else None
+        if close_hold is not None:
+            return _run_desktop_window(webview, server.port, token, close_hold=close_hold)
         return _run_desktop_window(webview, server.port, token)
     finally:
         from src.ui.web.server_lifecycle import close_preserving_primary
@@ -110,7 +110,7 @@ def _preferred_backend(*, platform: str | None = None, frozen: bool | None = Non
     return _FROZEN_LINUX_BACKEND
 
 
-def _run_desktop_window(webview, port: int, token: str, *, os_work=None) -> int:
+def _run_desktop_window(webview, port: int, token: str, *, close_hold=None) -> int:
     """Open the window and block until it is closed.
 
     A backend that cannot start raises, and a renderer that cannot run the workspace returns
@@ -152,21 +152,9 @@ def _run_desktop_window(webview, port: int, token: str, *, os_work=None) -> int:
         height=max(height, min_height),
         min_size=(min_width, min_height),
     )
-    if os_work is not None and window is not None:
-        def while_writing():
-            active = os_work.prepare_desktop_close()
-            if not active:
-                return True
-            named = ", ".join(active)
-            log.warning("Desktop close held while OS image is writing to %s", named)
-            window.create_confirmation_dialog(
-                "OS image write in progress",
-                f"Writing an OS image to {named}. Keep this window open until the write and "
-                "read-back end. Ending the app now would leave the drive incomplete; "
-                "it must be written again.")
-            return False
-
-        window.events.closing += while_writing
+    if close_hold is not None and window is not None:
+        window.events.closing += lambda: close_hold.request().may_close
+        close_hold.on_safe(window.destroy)
     if backend:
         webview.start(gui=backend)  # blocks until the window is closed
     else:
