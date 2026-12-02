@@ -594,6 +594,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
+- Identify says a Flipper Zero's DTR line fell only when the port accepted high and then low. If the port refused low, the note says the app asked for low while the port's last accepted setting is high. The Identify panel shows this note beside its button.
 
 ## [2.0.1] — 2026-09-04
 
