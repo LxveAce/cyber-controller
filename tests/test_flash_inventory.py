@@ -75,6 +75,13 @@ def test_a_hanging_version_program_and_its_child_are_ended(monkeypatch, tmp_path
     program = str(tmp_path / "nrfutil")
     monkeypatch.setattr(flash_backends.shutil, "which", lambda name: program
                         if name == "nrfutil" else None)
+    original_timer = flash_inventory.threading.Timer
+
+    def bounded_timer(seconds, callback):
+        assert seconds == 3
+        return original_timer(seconds, callback)
+
+    monkeypatch.setattr(flash_inventory.threading, "Timer", bounded_timer)
     original_tree = tool_process._Tree
     trees = []
     ended = []
