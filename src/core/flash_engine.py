@@ -3185,27 +3185,48 @@ class FlashEngine:
                         size = hex(board.flash_mb * 1024 * 1024)
                     else:
                         size, size_detected = self._assumed_4mb(on_line)
+                output_path = str(output_path)
+                stage_fd, stage = tempfile.mkstemp(
+                    prefix=f".{Path(output_path).name}.", suffix=".part",
+                    dir=str(Path(output_path).parent),
+                )
+                os.close(stage_fd)
                 argv = flash_core.esptool_argv(
                     "--chip", chip, "--port", port, "--baud", str(baud),
-                    "read_flash", "0x0", size, str(output_path),
+                    "read_flash", "0x0", size, stage,
                 )
-                rc = flash_core._run_stream(argv, capture)
-                ok = rc == 0
-                if ok:
-                    # Drop a self-documenting sidecar next to the .bin so the image isn't an opaque blob:
-                    # it records the chip, the flash size (and whether that was DETECTED or a 4 MB guess),
-                    # and a SHA-256 — enough for a listing/restore flow to identify and safely reuse it.
-                    self._write_backup_meta(str(output_path), chip=chip, port=port,
-                                            flash_size=size, size_detected=size_detected, on_line=on_line)
+                ok = False
+                failure = "Backup failed"
+                left = []
+                try:
+                    rc = flash_core._run_stream(argv, capture)
+                    if rc == 0:
+                        os.replace(stage, output_path)
+                        self._write_backup_meta(output_path, chip=chip, port=port,
+                                                flash_size=size, size_detected=size_detected,
+                                                on_line=on_line)
+                        ok = True
+                except Exception as exc:
+                    failure = f"Backup failed: {exc}"
+                finally:
+                    try:
+                        os.remove(stage)
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        left.append(stage)
+                if left:
+                    failure += f". Incomplete file remains at {left[0]}"
                 cut = _cut_short(said, "backup")
                 if progress_callback:
-                    if cut:
-                        progress_callback(0, cut[0])
+                    if cut and not ok:
+                        progress_callback(0, cut[0] + (
+                            f" Incomplete file remains at {left[0]}" if left else ""))
                     elif ok and not size_detected:
                         progress_callback(100, "Backup complete — ⚠ flash size not detected (assumed 4 MB, "
                                                "may be truncated on a larger board)")
                     else:
-                        progress_callback(100 if ok else 0, "Backup complete" if ok else "Backup failed")
+                        progress_callback(100 if ok else 0, "Backup complete" if ok else failure)
                 with self._lock:
                     self._status = FlashStatus.DONE if ok else FlashStatus.ERROR
                 return ok

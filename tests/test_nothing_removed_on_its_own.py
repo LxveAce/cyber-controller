@@ -212,6 +212,9 @@ REMOVALS = {
                                  "The staging folder of one flash."),
     },
     "src/core/flash_engine.py": {
+        "FlashEngine.backup": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
+                                      "A private incomplete read goes; a completed read replaces "
+                                      "the chosen file after the person asks for a backup."),
         "_remove_what_flashes_left": Removal(NEVER_FINISHED, {"rmtree": 1},
                                              "Scratch folders of the app's names that earlier "
                                              "flashes left, more than a day old."),

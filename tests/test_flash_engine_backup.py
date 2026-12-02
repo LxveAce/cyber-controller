@@ -97,6 +97,32 @@ def test_failed_plain_backup_keeps_the_chosen_file_and_removes_its_stage(
     assert engine.status == FlashStatus.ERROR
 
 
+def test_failed_stage_that_cannot_be_removed_is_named(monkeypatch, tmp_path):
+    out = tmp_path / "bk.bin"
+    stage = None
+
+    def fake_run_stream(argv, on_line):
+        nonlocal stage
+        stage = Path(argv[-1])
+        stage.write_bytes(b"part")
+        return 1
+
+    def refuse_remove(path):
+        raise PermissionError("still in use")
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+    monkeypatch.setattr(flash_engine.os, "remove", refuse_remove)
+    said = []
+
+    assert FlashEngine().backup("TEST-PORT", out,
+                                lambda percent, message: said.append(message),
+                                chip="esp32", size="0x8") is False
+    assert stage is not None and stage.is_file()
+    assert str(stage) in said[-1]
+    assert "incomplete" in said[-1].lower()
+    assert not out.exists()
+
+
 def test_engine_backup_reads_full_detected_size(monkeypatch, tmp_path):
     monkeypatch.setattr(flash_core, "read_board",
                         lambda port, on_line: flash_core.Board("esp32s3", 8))
