@@ -360,6 +360,10 @@ def recovered_key_text(password: str, password_hex: str = "") -> str:
 #: substring match would allow a forged result. Preserve embedded brackets and spaces at either
 #: end of the value.
 _AIRCRACK_KEY_RE = re.compile(r"^[ \t]*KEY FOUND!\s*\[ (?P<key>.*) \][ \t]*$", re.MULTILINE)
+_AIRCRACK_PROGRESS_RE = re.compile(
+    r"[ \t]*(?:\[\d{2}:\d{2}:\d{2}\][ \t]+)?\d+/\d+[ \t]+keys tested"
+    r"(?:[ \t]+\([^\r\n]*\))?[ \t]*")
+_AIRCRACK_TABLE_RE = re.compile(r"[ \t]*#[ \t]+BSSID[ \t]+ESSID\b")
 
 
 def parse_aircrack_output(text: str) -> Optional[str]:
@@ -368,6 +372,18 @@ def parse_aircrack_output(text: str) -> Optional[str]:
     an internal ``]`` or an edge space in the passphrase is preserved)."""
     m = _AIRCRACK_KEY_RE.search(text or "")
     return m.group("key") if m else None
+
+
+def _aircrack_exhausted(stdout: str) -> bool:
+    """Read progress after network selection, outside names printed in its table."""
+    lines = stdout.splitlines()
+    chosen = [i for i, line in enumerate(lines)
+              if line.strip() == "Choosing first network as target."]
+    if chosen:
+        lines = lines[chosen[-1] + 1:]
+    elif any(_AIRCRACK_TABLE_RE.fullmatch(line) for line in lines):
+        return False
+    return any(_AIRCRACK_PROGRESS_RE.fullmatch(line) for line in lines)
 
 
 def _is_mac_hex(s: str) -> bool:
@@ -716,7 +732,7 @@ def run_aircrack(capture: str, wordlist: str, on_line: Line,
 
     # An early exit can mean no entries were tested. Only report exhaustion when the output
     # shows progress.
-    if rc in (0, 1) and "keys tested" in out.lower():
+    if rc in (0, 1) and _aircrack_exhausted(out):
         return CrackResult(cracked=False, detail="key not in wordlist (dictionary exhausted)")
     if rc not in (0, 1):
         detail = f"aircrack-ng failed (exit {rc}); its result is not known"
