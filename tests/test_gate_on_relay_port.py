@@ -535,6 +535,36 @@ def test_a_returned_guard_follows_the_current_firmware_record(monkeypatch, firmw
         dm.close_connection("COM9")
 
 
+def test_a_named_plain_record_lifts_a_returned_guard_during_open(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    identity = {"port": "COM9", "vid": "1234", "pid": "5678",
+                "serial_number": "same-node"}
+    dm.add_device(Device(**identity))
+    try:
+        dm.open_connection("COM9")
+        printed(port, "LXNODE/1 node role=base fw=0.1.0", PROMPT)
+        assert dm.gate("COM9") is not None
+        dm.remove_device("COM9", gone=True)
+
+        replacement = Recorder()
+        monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
+
+        class PrintedDuringOpen(dm_module.SerialConnection):
+            def connect(self):
+                super().connect()
+                printed(replacement, "ordinary output")
+
+        monkeypatch.setattr(dm_module, "SerialConnection", PrintedDuringOpen)
+        dm.add_device(Device(**identity, firmware="marauder"))
+        dm.open_connection("COM9")
+
+        assert dm.gate("COM9") is None
+    finally:
+        dm.close_connection("COM9")
+
+
 @pytest.mark.parametrize("node_frame", [False, True])
 def test_stop_all_does_not_reach_a_port_with_no_firmware_named(monkeypatch, node_frame):
     port = Recorder()
