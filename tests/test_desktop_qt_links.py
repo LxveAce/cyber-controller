@@ -9,6 +9,8 @@ Qt's page class, and the addresses are Qt's own ``QUrl``.
 from __future__ import annotations
 
 import logging
+import sys
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -121,6 +123,43 @@ def test_a_web_address_on_another_host_opens_in_the_system_browser(shell, addres
     with caplog.at_level(logging.WARNING, logger=desktop_qt.log.name):
         assert page.acceptNavigationRequest(QUrl(address), LINK, True) is False
     assert opened == [address] and page.asked == [] and caplog.records == []
+
+
+def test_desktop_launch_wires_external_links_to_the_system_browser(monkeypatch):
+    from PyQt5.QtGui import QDesktopServices
+
+    from src.ui.web import app as web_app
+    from src.ui.web import server_lifecycle
+
+    class BeforeWindow(Exception):
+        pass
+
+    web_engine = ModuleType("PyQt5.QtWebEngineWidgets")
+    for name in ("QWebEnginePage", "QWebEngineScript", "QWebEngineSettings", "QWebEngineView"):
+        setattr(web_engine, name, object)
+    monkeypatch.setitem(sys.modules, web_engine.__name__, web_engine)
+
+    def opener(_url):
+        pass
+
+    passed = []
+
+    def capture(_page_class, open_url):
+        passed.append(open_url)
+        raise BeforeWindow
+
+    server = SimpleNamespace(port=0, start=lambda: None, wait_ready=lambda: True)
+    monkeypatch.setattr(desktop_qt.DesktopBootstrap, "for_shell",
+                        lambda: SimpleNamespace(rotate=lambda: "token"))
+    monkeypatch.setattr(web_app, "create_desktop_server", lambda *a, **k: server)
+    monkeypatch.setattr(server_lifecycle, "close_preserving_primary", lambda *a: None)
+    monkeypatch.setattr(QDesktopServices, "openUrl", staticmethod(opener))
+    monkeypatch.setattr(desktop_qt, "shell_page_class", capture)
+
+    with pytest.raises(BeforeWindow):
+        desktop_qt.launch_desktop_qt(None, None, None, None)
+
+    assert passed == [opener]
 
 
 @pytest.mark.parametrize("address", [
