@@ -91,9 +91,78 @@ def test_a_test_installer_cannot_target_the_real_install(tmp_path, monkeypatch):
                          "--dir", str(target), "--app-id", test_id]) == 1
 
 
+def test_test_identity_can_use_a_distinct_folder_beside_a_real_install(tmp_path, monkeypatch):
+    test_id = "{11111111-2222-3333-4444-555555555555}"
+    real = tmp_path / "real-install"
+    monkeypatch.setattr(checker, "installed_entry", lambda app_id: (
+        {"DisplayName": "Cyber Controller", "InstallLocation": str(real)}
+        if app_id == checker.APP_ID else None))
+
+    assert checker.refusal(tmp_path / "test-install", test_id) is None
+
+
+def test_version_argument_only_asserts_receipt_identity(tmp_path, monkeypatch):
+    setup = tmp_path / "setup.exe"
+    receipt(setup)
+    monkeypatch.setattr(checker, "run_to_the_end", lambda *a, **k: pytest.fail("setup ran"))
+
+    assert checker.main([str(setup), "--expect-version", "2.0.0",
+                         "--dir", str(tmp_path / "absent")]) == 1
+
+
+def test_test_identity_needs_its_own_name_and_folder(tmp_path, monkeypatch):
+    setup = tmp_path / "setup.exe"
+    receipt(setup, app_id="{11111111-2222-3333-4444-555555555555}")
+    monkeypatch.setattr(checker, "run_to_the_end", lambda *a, **k: pytest.fail("setup ran"))
+
+    assert checker.main([str(setup), "--expect-version", "2.1.0-beta.1",
+                         "--dir", str(tmp_path / "absent")]) == 1
+
+
+def test_test_identity_is_used_for_installed_entry_and_uninstall(tmp_path, monkeypatch):
+    test_id = "{11111111-2222-3333-4444-555555555555}"
+    identity = checker.installer_receipt.Identity(test_id, "Cyber Controller Test",
+                                                   "CyberControllerTest", "2.1.0-beta.1")
+    directory = tmp_path / "installed"
+    setup = tmp_path / "setup.exe"
+    entry = None
+    asked = []
+
+    def installed(app_id):
+        assert app_id == test_id
+        asked.append(app_id)
+        return entry
+
+    def run(command, seconds, visible):
+        nonlocal entry
+        if command[0] == str(setup):
+            directory.mkdir()
+            for name in (checker.EXE, "unins000.exe"):
+                (directory / name).write_bytes(b"stand-in")
+            (directory / "_internal").mkdir()
+            entry = {"DisplayVersion": identity.version, "InstallLocation": str(directory),
+                     "Inno Setup: Icon Group": None}
+        else:
+            assert command[0] == str(directory / "unins000.exe")
+            import shutil
+            shutil.rmtree(directory)
+            entry = None
+        return {"command": command, "exit_code": 0, "ended_by_itself": True}
+
+    monkeypatch.setattr(checker, "installed_entry", installed)
+    monkeypatch.setattr(checker, "run_to_the_end", run)
+    monkeypatch.setattr(checker, "_data_folder", lambda: (False, 0))
+    check = checker.Check(setup, directory, identity, logs=tmp_path)
+
+    assert check.install("install") is True
+    assert check.uninstall((False, 0)) is True
+    assert asked == [test_id, test_id, test_id]
+
+
 @pytest.mark.parametrize("found,outcome", [
     ({"ok": True, "cannot_tell": None, "problems": [], "windows": ["main"]}, "passed"),
     ({"ok": False, "cannot_tell": None, "problems": ["no window"], "windows": []}, "failed"),
+    ({"ok": False, "cannot_tell": None, "problems": [], "windows": []}, "failed"),
     ({"ok": False, "cannot_tell": "no WebView2 runtime", "problems": [], "windows": []},
      "inconclusive"),
 ])
