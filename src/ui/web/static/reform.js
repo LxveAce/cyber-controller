@@ -23,6 +23,18 @@
     return;
   }
 
+  function settingsWriteFeedback(reply, savedText) {
+    var status = document.getElementById("set-status");
+    if (!status) return;
+    var problem = reply && typeof reply.problem === "string" ? reply.problem : "";
+    var runOnly = !!(reply && reply.run_only);
+    status.textContent = runOnly ?
+      "In use now, but not written to disk. This change will be lost when the app closes. " + problem :
+      savedText + (problem ? (/[.!?]$/.test(savedText) ? " " : ". ") + problem : "");
+    status.style.color = runOnly ? "var(--red)" : "var(--dim)";
+    status.setAttribute("data-run-only", String(runOnly));
+  }
+
   // ── first-run notice ──────────────────────────────────────────────
   // The authorized-use notice is due once per profile and must be accepted before the workspace
   // is used. The server renders it open, with its text, so there is no request here that could
@@ -55,7 +67,10 @@
     accept.addEventListener("click", function () {
       accept.disabled = true;
       status.textContent = "";
-      postJSON("/api/first-run", {}).then(close).catch(function () {
+      postJSON("/api/first-run", {}).then(function (r) {
+        settingsWriteFeedback(r, "Acceptance saved.");
+        close();
+      }).catch(function () {
         status.textContent = "Could not save your acceptance. Check that the app is still running, then press Accept again.";
       }).then(function () { accept.disabled = false; });
     });
@@ -310,7 +325,9 @@
     var b = e.target.closest("button");
     if (!b || b.dataset.depth === storedDepth) return;
     storedDepth = b.dataset.depth;
-    postJSON("/api/settings", { interface: { mode: storedDepth } }).catch(function () {
+    postJSON("/api/settings", { interface: { mode: storedDepth } }).then(function (r) {
+      settingsWriteFeedback(r, "saved ✓");
+    }).catch(function () {
       /* the view still switched; the next change saves again */
     });
   });
@@ -2170,10 +2187,16 @@
       if (!statusEl) return;
       statusEl.textContent = t || "";
       statusEl.style.color = err ? "var(--red)" : "var(--dim)";
+      statusEl.setAttribute("data-run-only", "false");
     }
     // A "saved ✓" / "reset to defaults ✓" confirmation is only truthful until the form changes again. Clear it
     // on the first edit so the status never shows a saved-state that no longer matches the visible form.
-    function markEdited() { if (savedShown) { savedShown = false; setStatus(""); } }
+    function markEdited() {
+      if (savedShown && statusEl.getAttribute("data-run-only") !== "true") {
+        savedShown = false;
+        setStatus("");
+      }
+    }
     ["set-serial-baud", "set-flash-baud", "set-theme", "set-vault-dir", "set-wigle-token"].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) { el.addEventListener("change", markEdited); el.addEventListener("input", markEdited); }
@@ -2237,7 +2260,7 @@
         if (!confirmed) throw new Error("settings unavailable");
         hydrate(confirmed);
         settingsReady = true;
-        setStatus("");
+        setStatus(r.problem ? "Settings problem. " + r.problem : "", !!r.problem);
       }).catch(function () {
         settingsReady = false;
         setStatus("could not load settings — retry before saving", true);
@@ -2290,12 +2313,8 @@
           return;
         }
         hydrate(confirmed);
-        if (r.run_only) {
-          setStatus(r.problem || "Your settings hold until the app closes.", true);
-          return;
-        }
-        setStatus("saved ✓");
-        savedShown = true;
+        settingsWriteFeedback(r, "saved ✓");
+        savedShown = !r.run_only;
       }).catch(function (err) {
         // The server explains a rejected folder. Any other failure has no detail to show.
         setStatus(typeof err === "string" ? err :
@@ -2320,12 +2339,8 @@
           return;
         }
         hydrate(confirmed);
-        if (r.run_only) {
-          setStatus(r.problem || "Your settings hold until the app closes.", true);
-          return;
-        }
-        setStatus("reset to defaults ✓");
-        savedShown = true;
+        settingsWriteFeedback(r, r.problem ? "saved ✓. Reset to defaults" : "reset to defaults ✓");
+        savedShown = !r.run_only;
       }).catch(function () { setStatus("reset failed", true); })
         .then(function () { settingsWriting = false; updateSettingControls(); });
     });

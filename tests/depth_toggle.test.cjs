@@ -5,6 +5,8 @@ const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), vm = require("node:vm"), path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
+const feedback = source.slice(source.indexOf("  function settingsWriteFeedback("),
+  source.indexOf("  (function firstRunNotice()"));
 const start = source.indexOf('document.querySelectorAll("#depth button").forEach');
 const endMarker = "});   // Ctrl+M";
 const end = source.indexOf(endMarker, start);
@@ -32,7 +34,7 @@ function setup(storedMode) {
     depth: { addEventListener(type, fn) { if (type === "click") depthHandlers.push(fn); } },
     app: { classList: { contains: c => appClasses.has(c), toggle(c, v) { if (v) appClasses.add(c); else appClasses.delete(c); } } },
     "first-run": firstRun,
-    "set-status": { textContent: "", innerHTML: "untouched", style: {} },
+    "set-status": { textContent: "", innerHTML: "untouched", style: {}, setAttribute() {} },
   };
   const document = {
     getElementById(id) { return els[id]; },
@@ -49,6 +51,7 @@ function setup(storedMode) {
     // The body is built inside the vm realm; copy it so deepEqual compares plain host objects.
     postJSON(url, body) { posts.push({ url, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({ ok: true }); },
   });
+  vm.runInContext(feedback, ctx);
   vm.runInContext(block, ctx);
   function key(name, mods) {
     const event = Object.assign({ key: name, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,

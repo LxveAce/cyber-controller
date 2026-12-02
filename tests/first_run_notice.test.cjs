@@ -7,6 +7,8 @@ const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), vm = require("node:vm"), path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
+const feedback = source.slice(source.indexOf("  function settingsWriteFeedback("),
+  source.indexOf("  (function firstRunNotice()"));
 const start = source.indexOf("(function firstRunNotice() {");
 const endMarker = "})();   // firstRunNotice";
 const end = source.indexOf(endMarker, start);
@@ -52,6 +54,7 @@ function setup(due) {
     document,
     postJSON(url, body) { return new Promise(function (res, rej) { calls.push({ url, body, type: "post", res, rej }); }); },
   });
+  vm.runInContext(feedback, ctx);
   vm.runInContext(block, ctx);
   function key(name, shiftKey) {
     const event = { key: name, shiftKey: !!shiftKey, prevented: false, preventDefault() { this.prevented = true; } };

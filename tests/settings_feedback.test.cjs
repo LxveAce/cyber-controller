@@ -8,6 +8,8 @@ const fs = require("node:fs"), vm = require("node:vm"), path = require("node:pat
 
 const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
 const markup = fs.readFileSync(path.join(__dirname, "../src/ui/web/templates/reform.html"), "utf8");
+const feedback = source.slice(source.indexOf("  function settingsWriteFeedback("),
+  source.indexOf("  (function firstRunNotice()"));
 // The contiguous general-settings block: the chip (switch) wiring through the end of the Reset handler.
 const start = source.indexOf("// Every chip is a keyboard-operable switch");
 const endAnchor = source.indexOf('setStatus("reset failed"', start);
@@ -39,6 +41,7 @@ function setup(src) {
     setSelect(el, val) { if (el) el.value = String(val); },
     setDepth() {},
   });
+  vm.runInContext(feedback, ctx);
   vm.runInContext(src, ctx);
   return {
     els, calls,
@@ -205,6 +208,15 @@ test("reset held for this run reports the loss instead of a saved reset", async 
     "In use now, but not written to disk. This change will be lost when the app closes. " + problem);
   assert.equal(f.el("set-status").style.color, "var(--red)");
   assert.equal(f.el("set-status").innerHTML, "untouched");
+});
+
+test("a reset saved with a problem says saved and shows the problem", async () => {
+  const f = await loaded(block);
+  const problem = "An older file was kept as <b>settings.old</b>.";
+  f.el("set-reset").fire("click");
+  f.post().res({ ...VALID, problem });
+  await flush();
+  assert.equal(f.status(), "saved ✓. Reset to defaults. " + problem);
 });
 
 test("load shows a settings problem before any edit", async () => {
