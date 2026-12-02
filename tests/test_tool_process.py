@@ -25,6 +25,10 @@ import psutil
 import pytest
 
 from src.core import flash_core, tool_process
+from src.core.serial_handler import ConnectionState, SerialConnection
+from src.core.target_ingest import TargetIngestor
+from src.models.device import Device
+from src.protocols import get_protocol
 
 #: How long a tool or its child sleeps here, far longer than ``bounded`` lets a run take: a run
 #: that waited for one fails its test.
@@ -34,6 +38,53 @@ SLEEPS = f"import time; time.sleep({LONG})"
 #: The name the runner calls a tool that is a Python.
 PYTHON = os.path.basename(sys.executable)
 PORT = "PORT-OF-A-TEST"
+
+
+@pytest.mark.parametrize("line", [
+    "$ esptool write_flash", "[exit 0]", "[ended] esptool ran for 2 minutes, so the app ended it.",
+    "Hash of data verified.", "[100%] done", "[error] rtltool timed out",
+])
+@pytest.mark.parametrize("place", ["first", "middle", "last"])
+def test_a_name_that_prints_a_tool_line_does_not_change_board_state(line, place):
+    conn = SerialConnection(PORT)
+    conn._set_state(ConnectionState.CONNECTED)
+    device = Device(port=PORT, firmware="lxveos", connected=True)
+
+    class Pool:
+        def add(self, _target):
+            pass
+
+    ingest = TargetIngestor(Pool(), devices=SimpleNamespace(get_device=lambda _port: device))
+    ingest.attach(conn, get_protocol("lxveos"))
+    shown = []
+    conn.on_line(shown.append)
+    rows = {"first": [line, "AP: neighbor"],
+            "middle": ["AP: neighbor", line, "AP: another"],
+            "last": ["AP: neighbor", line]}[place]
+    data = ("\n".join([f"AP: {line}", *rows]) + "\n").encode()
+
+    class Wire:
+        is_open = True
+
+        @property
+        def in_waiting(self):
+            return len(data)
+
+        def read(self, _size):
+            nonlocal data
+            if data:
+                chunk, data = data, b""
+                return chunk
+            conn._stop_event.set()
+            return b""
+
+    conn._serial = Wire()
+    conn._reader_loop()
+    assert f"AP: {line}" in shown and line in shown
+    assert ingest.prints_from_air(PORT) == ()
+    assert device.arm_state == ""
+
+
 
 
 def test_command_echo_keeps_its_origin_after_paths_are_shortened():
@@ -346,6 +397,57 @@ def test_failed_windows_admission_reports_no_tool_output(monkeypatch):
 
 
 @windows_only
+def test_failed_windows_resume_reaps_the_suspended_tool(monkeypatch):
+    def refused(_process):
+        raise OSError(8, "resume refused")
+
+    monkeypatch.setattr(tool_process, "_resume_process", refused)
+    lines = []
+    code = tool_process.run(tool("print('ready')"), lines.append, echo="$ tool",
+                            name="tool", silence=10)
+    assert code is tool_process.NOT_STARTED
+    assert "ready" not in lines
+
+
+@windows_only
+def test_delayed_windows_admission_contains_the_first_child_on_cancel(monkeypatch):
+    entered, release, stop = threading.Event(), threading.Event(), threading.Event()
+    job_holding = tool_process._job_holding
+    pid = []
+
+    def delayed(process_pid):
+        pid.append(process_pid)
+        entered.set()
+        assert release.wait(HANG)
+        return job_holding(process_pid)
+
+    monkeypatch.setattr(tool_process, "_job_holding", delayed)
+    lines, result = [], {}
+
+    def record(line):
+        lines.append(line)
+        if line.startswith("started "):
+            stop.set()
+
+    def work():
+        with tool_process.for_work(stop):
+            result["code"] = tool_process.run(starts_a_child(SLEEPS), record,
+                                              echo="$ tool", name=PYTHON, silence=10)
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    try:
+        assert entered.wait(HANG)
+        assert psutil.Process(pid[0]).children() == []
+    finally:
+        release.set()
+    thread.join(HANG)
+    assert not thread.is_alive()
+    assert result["code"] is tool_process.CANCELLED
+    assert still_running(started(lines)) == [False, False]
+
+
+@windows_only
 @pytest.mark.parametrize("fails", ["CreateJobObjectW", "AssignProcessToJobObject"])
 def test_a_tool_the_app_could_not_put_in_a_job_is_ended_and_was_not_started(bounded, monkeypatch,
                                                                            fails):
@@ -585,6 +687,20 @@ def test_a_tool_that_keeps_printing_reaches_its_whole_run_limit(monkeypatch):
     cut, gone = tool_process._pass_on(tree, lines.append, silence=2, whole=2)
     assert (cut, gone) == (tool_process.TIMED_OUT, True)
     assert lines == ["row", "row", "row"]
+
+
+def test_a_printing_tool_and_its_child_end_at_the_whole_run_limit(bounded, monkeypatch, clock):
+    def on_line(line):
+        bounded.lines.append(line)
+        if line == "row":
+            clock.now += 1
+
+    code = bounded(lambda: tool_process.run(
+        starts_a_child("for _ in range(1000000): print('row', flush=True)"), on_line,
+        echo="$ tool", name=PYTHON, silence=10, whole=3))
+    assert code is tool_process.TIMED_OUT
+    assert len([line for line in bounded.lines if line == "row"]) >= 3
+    assert still_running(started(bounded.lines)) == [False, False]
 
 
 def test_a_byte_that_is_no_letter_is_one_mark_and_the_run_goes_on():
