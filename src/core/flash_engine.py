@@ -3196,6 +3196,7 @@ class FlashEngine:
                     "read_flash", "0x0", size, stage,
                 )
                 ok = False
+                rc = None
                 failure = "Backup failed"
                 left = []
                 try:
@@ -3256,7 +3257,7 @@ class FlashEngine:
                             left.append(f"Incomplete file remains at {unfinished}")
                 if left:
                     failure += ". " + ". ".join(left)
-                cut = _cut_short(said, "backup")
+                cut = _cut_short(said, "backup") if isinstance(rc, tool_process.Cut) else None
                 if progress_callback:
                     if cut and not ok:
                         progress_callback(0, cut[0] + (

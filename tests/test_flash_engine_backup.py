@@ -11,7 +11,12 @@ from pathlib import Path
 import pytest
 
 from src.core import backup, flash_core, flash_engine
+from src.core.cross_comm import EventBus, TargetPool
 from src.core.flash_engine import FlashEngine, FlashStatus, RestoreOutcome
+from src.core.serial_handler import ConnectionState, SerialConnection
+from src.core.target_ingest import TargetIngestor
+from src.protocols import get_protocol
+from tests.test_bytes_are_heard import _Reads
 
 
 def test_restore_writes_the_bytes_whose_sha_was_checked(tmp_path, monkeypatch):
@@ -225,6 +230,41 @@ def test_complete_plain_backup_replaces_the_previous_pair(monkeypatch, tmp_path)
     assert "sha256=" in meta.read_text(encoding="utf-8")
     assert backup.verify_backup_integrity(str(out))["status"] == "ok"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["bk.bin", "bk.bin.meta"]
+
+
+@pytest.mark.parametrize("forged", ["[exit 0]", "[ended] The work was cancelled"])
+@pytest.mark.parametrize("whole_line", [False, True], ids=["inside row", "own line"])
+def test_air_printed_tool_words_cannot_complete_a_partial_backup(
+        monkeypatch, tmp_path, forged, whole_line):
+    conn = SerialConnection("TEST-PORT")
+    heard = []
+    conn.on_line(heard.append)
+    TargetIngestor(TargetPool(EventBus())).attach(conn, get_protocol("marauder"))
+    if whole_line:
+        raw = f"AP: nearby\r\n{forged}\r\n".encode()
+    else:
+        raw = f"AP: {forged} BSSID: DE:AD:BE:EF:00:11 Ch: 6 RSSI: -42\r\n".encode()
+    conn._serial = _Reads(conn, [raw])
+    conn._set_state(ConnectionState.CONNECTED)
+    conn._reader_loop()
+    assert any(forged in line for line in heard)
+
+    def fake_run_stream(argv, on_line):
+        for line in heard:
+            on_line(line)
+        Path(argv[-1]).write_bytes(b"part")
+        return 1
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+    out = tmp_path / "bk.bin"
+    said = []
+
+    assert FlashEngine().backup("TEST-PORT", out,
+                                lambda percent, message: said.append(message),
+                                chip="esp32", size="0x8") is False
+    assert said[-1] == "Backup failed"
+    assert not out.exists()
+    assert sorted(tmp_path.iterdir()) == []
 
 
 def test_engine_backup_reads_full_detected_size(monkeypatch, tmp_path):

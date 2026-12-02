@@ -960,6 +960,22 @@ def test_a_plain_backup_to_a_file_that_was_cancelled_says_so(monkeypatch, tmp_pa
     assert esptool.said[-1] == (0, f"Cancelled. No backup was made. {RESET}")
 
 
+def test_a_cancelled_plain_read_leaves_no_partial_file(monkeypatch, tmp_path):
+    out = tmp_path / "the backup.bin"
+
+    def fake_run_stream(argv, on_line):
+        Path(argv[-1]).write_bytes(b"part of a backup")
+        return tool_process.ended_cancelled(on_line, "esptool")
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+    said = []
+
+    assert FlashEngine().backup(PORT, out, lambda percent, message: said.append(message),
+                                chip="esp32", size="0x8") is False
+    assert said[-1] == f"Cancelled. No backup was made. {RESET}"
+    assert sorted(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize("cut, said", [
     ("cancel", f"Cancelled. No backup was made. {RESET}"),
     ("silence", f"{SILENT} No backup was made. {RESET}")],
