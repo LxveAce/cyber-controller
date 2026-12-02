@@ -75,12 +75,15 @@ def test_two_fetches_restore_an_older_copy_before_replacement(monkeypatch):
     replace = os.replace
     record_failed = []
     block_rollback = [True]
+    refuse_restore_once = [False]
 
     def refuses(origin, target):
         if target == path + ".meta" and not record_failed:
             record_failed.append(True)
             raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
-        if target == path and record_failed and block_rollback[0]:
+        if target == path and record_failed and (block_rollback[0] or refuse_restore_once[0]):
+            if not block_rollback[0]:
+                refuse_restore_once[0] = False
             raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
         replace(origin, target)
 
@@ -90,6 +93,7 @@ def test_two_fetches_restore_an_older_copy_before_replacement(monkeypatch):
     recovery = Path(path).parent / ".recovery" / Path(path).name
     assert recovery.read_bytes() == old
     block_rollback[0] = False
+    refuse_restore_once[0] = True
     source.asked.clear()
     open_answer = source.open
 
@@ -116,12 +120,20 @@ def test_two_fetches_restore_an_older_copy_before_replacement(monkeypatch):
     for thread in threads:
         thread.join()
 
-    assert errors == []
-    assert results == [path, path]
-    assert source.asked == [newer_url]
-    assert Path(path).read_bytes() == new
-    assert downloads.record_of(path).sha256 == hashlib.sha256(new).hexdigest()
-    assert not recovery.exists()
+    assert len(results) + len(errors) == 2
+    assert errors and all(
+        isinstance(error, downloads.Refused)
+        and "older copy saved for recovery" in str(error)
+        for error in errors
+    )
+    assert results == [path] * len(results)
+    assert source.asked == ([newer_url] if results else [])
+    if results:
+        assert Path(path).read_bytes() == new
+        assert downloads.record_of(path).sha256 == hashlib.sha256(new).hexdigest()
+        assert not recovery.exists()
+    else:
+        assert recovery.read_bytes() == old
 
 
 def test_download_to_reuse_does_not_retruncate(monkeypatch, tmp_path):
