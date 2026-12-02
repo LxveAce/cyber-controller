@@ -1029,3 +1029,92 @@ def test_the_app_ended_before_each_step_of_that_change_leaves_a_way_in(
         assert granted and reopened.get("node_keys") == STORED["node_keys"]
         assert slots() == {"both", "recovery"} and vault.staged() == []
     assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
+
+
+# -- decision 6: a damaged gate is rebuilt only by what opens the joint vault ---------------------
+
+def typing(monkeypatch, *typed) -> None:
+    answers = iter(typed)
+    monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": next(answers))
+
+
+def the_gate_file_is(home, how: str) -> None:
+    access_gate.revoke_current_vault()
+    if how == "damaged":
+        home.gate_file.write_text("{ this is not a gate file", encoding="utf-8")
+        assert pk.config_state() == "corrupt"
+    else:
+        home.gate_file.unlink()
+        assert pk.config_state() == "absent"
+
+
+@pytest.mark.parametrize("how", ["damaged", "absent"])
+def test_a_lost_gate_file_is_rebuilt_from_the_password_and_the_key_together(
+        home, monkeypatch, capsys, how):
+    _code, _opened = a_joint_gate(home)
+    kid = pk.load_config()["key"]["key_id"]
+    the_gate_file_is(home, how)
+    typing(monkeypatch, "p0")
+
+    assert access_gate.recover_cli() == 0
+
+    cfg = pk.load_config()
+    assert cfg["key"]["key_id"] == kid and pk.verify_admin_password("p0")
+    assert pk.get_policy() == "both"
+    granted, opened = home.unlock("p0")
+    assert granted and opened.get("node_keys") == STORED["node_keys"]
+    assert slots() == {"both"}, "the code was not presented, so it is not kept"
+    assert not reads_what_was_stored({"key": home.key()})
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("how", ["damaged", "absent"])
+@pytest.mark.parametrize("left", ["the password alone", "the key alone",
+                                  "the key and a wrong password"])
+def test_one_factor_of_a_joint_vault_rebuilds_nothing_and_says_why(
+        home, monkeypatch, capsys, how, left):
+    _code, _opened = a_joint_gate(home)
+    the_gate_file_is(home, how)
+    if left == "the password alone":
+        (home.stick / pk.KEY_FILENAME).unlink()
+    typing(monkeypatch, {"the password alone": "p0", "the key alone": "",
+                         "the key and a wrong password": "p9"}[left])
+    before = home.everything()
+
+    assert access_gate.recover_cli() == 2
+
+    said = capsys.readouterr().err
+    assert "only with the admin password and the key together" in said
+    assert "Nothing was changed" in said
+    assert home.everything() == before
+
+
+@pytest.mark.parametrize("how", ["damaged", "absent"])
+def test_the_code_alone_rebuilds_a_lost_gate_with_a_new_password(
+        home, monkeypatch, capsys, how):
+    code, _opened = a_joint_gate(home)
+    (home.stick / pk.KEY_FILENAME).unlink()
+    the_gate_file_is(home, how)
+    typing(monkeypatch, code, "p-new", "p-new")
+
+    assert access_gate.recover_cli() == 0
+
+    cfg = pk.load_config()
+    assert pk.verify_admin_password("p-new") and cfg.get("key") is None
+    granted, opened = home.unlock("p-new")
+    assert granted and opened.get("node_keys") == STORED["node_keys"]
+    assert slots() == {"password", "recovery"}
+    assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
+    capsys.readouterr()
+
+
+def test_a_change_opens_a_joint_vault_only_with_the_password_and_the_key_together(home):
+    a_joint_gate(home)
+    access_gate.revoke_current_vault()
+
+    assert access_gate.open_vault_for_change(None) is None
+    assert access_gate.open_vault_for_change(lambda: "p9") is None
+    opened = access_gate.open_vault_for_change(lambda: "p0")
+    assert opened is not None and opened.get("node_keys") == STORED["node_keys"]
+    (home.stick / pk.KEY_FILENAME).rename(home.root / "pocket")
+    assert access_gate.open_vault_for_change(lambda: "p0") is None

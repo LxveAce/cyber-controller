@@ -404,3 +404,20 @@ def test_the_status_of_a_key_on_a_removable_drive_names_the_drive_and_no_more(
 
     out = capsys.readouterr().out
     assert f"  key present now: True, on {stick}\n" in out and "built in" not in out
+
+
+def test_recovery_takes_a_joint_vault_s_key_from_a_fixed_drive_under_another_letter(
+        home, machine, monkeypatch, capsys):
+    ssd = machine.drive("E", FIXED, 11)
+    joint_gate_on(ssd)
+    kid = pk.load_config()["key"]["key_id"]
+    access_gate.revoke_current_vault()
+    home.gate_file.write_text("{ this is not a gate file", encoding="utf-8")
+    machine.comes_back_as(ssd, "F")
+    typing(monkeypatch, "p0")
+
+    assert access_gate.recover_cli() == 0
+
+    assert pk.load_config()["key"]["key_id"] == kid and pk.get_policy() == "both"
+    assert unlock_with("p0").get("note") == NOTE
+    capsys.readouterr()
