@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from webview_double import fake_webview
 
 from src.core import os_catalog, tails
 from src.core.backends import sd_backend as sd
 from src.core.os_work import OSWorkService
+from src.ui.web import desktop
 
 
 @pytest.fixture(autouse=True)
@@ -117,3 +121,74 @@ def test_tails_cli_uses_the_shared_erase_question(tmp_path, monkeypatch, capsys)
     question = capsys.readouterr().out
     assert "made from the same image" in question
     assert "Do not change the card or stick" in question
+
+
+def test_close_during_confirmation_check_spends_it_before_write(tmp_path, monkeypatch):
+    monkeypatch.setattr(sd, "detect_sd_cards", lambda _line: [card()])
+
+    def prepare(entry, folder, _line, **_kwargs):
+        image = Path(folder) / "kali.iso"
+        image.write_bytes(b"image bytes")
+        resolved = os_catalog.Resolved(entry.id, "v1", "https://example.invalid/k.iso",
+                                       "iso", "image_sig")
+        return os_catalog.PreparedImage(entry, resolved, str(image),
+                                        hashlib.sha256(b"image bytes").hexdigest(), 11, "sha256")
+
+    monkeypatch.setattr(os_catalog, "prepare_os_image", prepare)
+    writes = []
+    monkeypatch.setattr(os_catalog, "write_prepared_image",
+                        lambda *_a, **_k: writes.append(True) or 0)
+    work = OSWorkService(lambda _event: None, scratch_root=tmp_path)
+    selection, = work.choices("owner")
+    work_id = work.start("kali", selection["selection"], "owner")
+    work.wait(work_id)
+    preview = work.status(work_id, "owner")["preview"]
+    entered, release = threading.Event(), threading.Event()
+
+    def checking(_selected):
+        entered.set()
+        assert release.wait(5)
+        return card()
+
+    monkeypatch.setattr(work, "_fresh_disk", checking)
+    errors = []
+    thread = threading.Thread(target=lambda: _confirm(work, work_id, preview, errors))
+    thread.start()
+    assert entered.wait(5)
+    try:
+        work.begin_close()
+        status = work.status(work_id, "owner")
+        assert status["phase"] == "failure" and status["terminal"] is True
+        assert "nothing was written" in status["message"]
+        assert work._jobs[work_id].confirmation == ""
+    finally:
+        release.set()
+        thread.join(5)
+    assert not thread.is_alive()
+    assert errors and isinstance(errors[0], ValueError)
+    assert writes == []
+
+
+def _confirm(work, work_id, preview, errors):
+    try:
+        work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], False)
+    except Exception as exc:
+        errors.append(exc)
+
+
+def test_window_close_marks_pending_os_check_closed_before_return():
+    view = fake_webview()
+    order = []
+
+    class Closing:
+        def __iadd__(self, handler):
+            self.handler = handler
+            return self
+
+    closing = Closing()
+    view.create_window = lambda *_a, **_k: SimpleNamespace(
+        events=SimpleNamespace(closing=closing))
+    work = SimpleNamespace(active_writes=lambda: [], begin_close=lambda: order.append("closed"))
+    assert desktop._run_desktop_window(view, 45678, "token", os_work=work) == 0
+    assert closing.handler() is True
+    assert order == ["closed"]
