@@ -21,6 +21,15 @@ class Died(BaseException):
     """The process ended here."""
 
 
+class ReachedTheMachine(BaseException):
+    """A gate test asked the system which drives it has. Not an Exception, so that no
+    ``except Exception`` in the app on the way can swallow it."""
+
+
+def _the_machine(*_args, **_kwargs):
+    raise ReachedTheMachine("a gate test reached the system's own drive discovery")
+
+
 @contextlib.contextmanager
 def dies_at_write(number: int, monkeypatch):
     """Inside the block the process dies just before its *number*-th write of the gate file or
@@ -69,7 +78,12 @@ class GateHome:
         # written, and in what order.
         monkeypatch.setattr(win_acl, "_run_icacls", lambda path, grant_spec: True)
         monkeypatch.setattr(pk, "_LOCKOUT_AFTER", 10 ** 6)
+        # Every place a key is looked for is the test's own folder. The system's lists of
+        # drives are never asked: a test that reaches them fails.
         monkeypatch.setattr(pk, "list_removable_drives", lambda: [stick])
+        monkeypatch.setattr(pk, "list_fixed_key_drives", lambda: [])
+        monkeypatch.setattr(pk, "_windows_drives", _the_machine)
+        monkeypatch.setattr(pk, "_mounted_media", _the_machine)
         access_gate.revoke_current_vault()
         return cls(tmp_path, state, stick)
 
