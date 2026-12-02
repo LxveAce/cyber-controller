@@ -61,18 +61,45 @@ def test_plain_prose_and_other_dress_stay_visible_after_end():
     assert "D (2) other: scan finished" in result.text
 
 
+def test_short_padded_token_in_another_dress_stays_visible():
+    prefix = "I (7) app: "
+    second = "D (2) other: "
+    unrelated = "X (3) sensor: Q3JvPQ=="
+    lines = [prefix + "-----BEGIN PRIVATE KEY-----", prefix + _parts()[0],
+             prefix + "-----END PRIVATE KEY-----", prefix + _parts()[1],
+             second + "-----BEGIN PRIVATE KEY-----", second + _parts()[0], unrelated]
+
+    result = redaction.redact("\n".join(lines), redaction.Known())
+
+    visible = unrelated in result.text
+    assert visible is True
+
+
+def test_unpadded_short_key_tail_after_end_is_withheld():
+    prefix = "I (7) app: "
+    tail = "VGVzdA"
+    lines = [prefix + "-----BEGIN PRIVATE KEY-----", prefix + _parts()[0],
+             prefix + "-----END PRIVATE KEY-----", prefix + tail]
+
+    result = redaction.redact("\n".join(lines), redaction.Known())
+
+    safe = _no_run(result.text, [_parts()[0], tail])
+    assert safe is True
+
+
 def test_second_key_in_other_dress_keeps_its_short_tail():
     parts = _parts()
     next_key = "S2V5TnVtYmVyVHdvRGF0YQ=="
+    foreign_tail = "Wjk3PQ"
     first, second = "I (7) app: ", "D (2) other: "
     begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
     lines = [first + begin, first + parts[0], first + end,
              first + parts[1], second + begin, second + next_key,
-             second + parts[2], second + end, first + parts[2]]
+             second + foreign_tail, second + end, first + parts[2]]
 
     result = redaction.redact("\n".join(lines), redaction.Known())
 
-    safe = _no_run(result.text, [*parts, next_key])
+    safe = _no_run(result.text, [*parts, next_key, foreign_tail])
     assert safe is True
     assert result.removed.get("private-key") == 2
 

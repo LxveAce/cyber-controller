@@ -547,7 +547,8 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
             data_after_end = tail_inside is not None and bool(_DATA_LINE.fullmatch(tail_inside))
         same_dress = inside is not None or tail_inside is not None
         tail = _LAST_RUN.search(body) if after_end and (same_dress or foreign_dresses) else None
-        mixed_tail = bool(not data_after_end and tail and 4 <= len(tail["run"]) < 16
+        mixed_tail = bool(same_dress and not data_after_end and tail
+                          and 4 <= len(tail["run"]) < 16
                           and _DATA_LINE.fullmatch(tail["run"])
                           and (":" in (tail_inside or "") or tail["run"].endswith("=")))
         foreign_tail = bool(tail and not data_after_end and len(tail["run"]) < 16
