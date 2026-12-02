@@ -528,6 +528,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - When replacing a kept download fails and the system also refuses to put the older file back, the older bytes and their record remain for recovery. The app refuses that name until it can restore the verified older file; cleanup does not remove the saved copy.
 - `GET /api/downloads` still lists other kept files when one older copy cannot be restored. Its `storage_warning` field names the waiting file, says why it cannot be used, and tells you to check storage access and refresh the list. The workspace page does not show this warning yet.
 - A flash using only files kept on this computer restores a verified older copy before deciding its name is missing. It does not fetch a replacement or use bytes that fail the kept record.
+- A diagnostics report takes out matching text from a device's handshake banner, telemetry, latest alert, airspace snapshot and relay link, including text that a nearby device made the board print. Device-held values are looked for after capture secrets and target names. The report counts names that do not fit its limit; it does not claim that a forged line was the board's own.
 
 ## [2.0.1] — 2026-09-04
 
