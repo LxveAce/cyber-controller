@@ -142,17 +142,22 @@ def classify(current: str = __version__, stored: str | object = "__auto__") -> s
     """Classify the relation between the running build and stored state."""
     if stored == "__auto__":
         stored = installed_version()
+    if stored is not None:
+        try:
+            recorded = parse_version(stored)  # type: ignore[arg-type]
+        except ValueError:
+            return "unknown"
     if not has_existing_state():
         return "fresh"
     if stored is None:
         return "legacy"
     try:
-        c, s = parse_version(current), parse_version(stored)  # type: ignore[arg-type]
+        running = parse_version(current)
     except ValueError:
         return "unknown"
-    if c == s:
+    if running == recorded:
         return "same"
-    return "upgrade" if c > s else "downgrade"
+    return "upgrade" if running > recorded else "downgrade"
 
 
 def backup_config_dir() -> Path | None:
@@ -181,8 +186,10 @@ def backup_config_dir() -> Path | None:
 
 def run_migrations(from_v: str | None, to_v: str = __version__) -> list[str]:
     applied: list[str] = []
+    prior = parse_version(from_v) if from_v else (0, 0, 0, 0, 0)
+    current = parse_version(to_v)
     for ver, fn in _MIGRATIONS:
-        if (parse_version(from_v) if from_v else (0, 0, 0, 0, 0)) < parse_version(ver) <= parse_version(to_v):
+        if prior < parse_version(ver) <= current:
             try:
                 fn()  # type: ignore[operator]
                 applied.append(ver)
@@ -199,7 +206,7 @@ def reconcile(current: str = __version__) -> str:
     """
     global _last_reconciliation
     prior = installed_version()
-    status = classify(current)
+    status = classify(current, prior)
     if status in ("upgrade", "legacy"):
         run_migrations(prior, current)
         log.info("Cyber Controller config carried forward to v%s (was %s)", current, prior or "pre-1.4")

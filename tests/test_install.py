@@ -108,6 +108,16 @@ def test_invalid_marker_is_unknown_and_kept_byte_for_byte(cfg, monkeypatch):
     assert migrated == []
 
 
+def test_invalid_marker_alone_is_not_treated_as_fresh(cfg):
+    cfg.mkdir(parents=True)
+    marker = cfg / ".installed_version"
+    marker.write_bytes(b"not a version\r\n")
+    assert install.has_existing_state() is False
+    assert install.classify(current="2.1.0-beta.1") == "unknown"
+    assert install.reconcile(current="2.1.0-beta.1") == "unknown"
+    assert marker.read_bytes() == b"not a version\r\n"
+
+
 def test_beta_downgrade_keeps_marker_and_exposes_snapshot(cfg, monkeypatch):
     _seed_state(cfg, "2.1.0-beta.2")
     migrated = []
