@@ -58,7 +58,7 @@ def test_reader_link_incarnation_ends_a_key_source(monkeypatch):
     monkeypatch.setattr(diagnostics, "_RING", ring)
     conn = SerialConnection("INERT")
     _read(conn, ["-----BEGIN PRIVATE KEY-----", "Q3VyaW91c0tleUJ5dGVz"])
-    conn._emit_line("VGluaWVzdE90aGVyU291cmNl", incarnation=1)
+    conn._emit_reader_line("VGluaWVzdE90aGVyU291cmNl", 1)
 
     report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
     later_visible = "VGluaWVzdE90aGVyU291cmNl" in report.text

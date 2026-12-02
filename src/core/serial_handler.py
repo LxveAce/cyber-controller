@@ -379,6 +379,7 @@ class SerialConnection:
         # further TX until connect() establishes a fresh serial incarnation.
         self._write_quarantined = False
         self._serial_incarnation = 0
+        self._reader_report_incarnation = threading.local()
         # One payload-free identity token spans adapter entry through receipt/state settlement.
         # It remains published if a control-flow exception unwinds ``_io_lock``, so a queued
         # writer cannot enter the same incarnation during the outer recovery gap.
@@ -2352,8 +2353,8 @@ class SerialConnection:
                     buf = parts.pop()
                     for line in parts:
                         if line:
-                            self._emit_line(_CappedLine(line) if capped_tail else line,
-                                            incarnation=incarnation)
+                            self._emit_reader_line(_CappedLine(line) if capped_tail else line,
+                                                   incarnation)
                             if not self._reader_incarnation_is_current(
                                 serial_handle,
                                 incarnation,
@@ -2363,7 +2364,7 @@ class SerialConnection:
                 # Cap the un-terminated tail: a device streaming without any CR/LF would grow `buf`
                 # forever. Once it exceeds the cap, flush it as a line and reset so memory is bounded.
                 if len(buf) > _MAX_LINE_CHARS:
-                    self._emit_line(_CappedLine(buf), incarnation=incarnation)
+                    self._emit_reader_line(_CappedLine(buf), incarnation)
                     if not self._reader_incarnation_is_current(
                         serial_handle,
                         incarnation,
@@ -3309,7 +3310,19 @@ class SerialConnection:
                 and self._write_quarantined
             )
 
-    def _emit_line(self, line: str, *, incarnation: int | None = None) -> None:
+    def _emit_reader_line(self, line: str, incarnation: int) -> None:
+        """Keep the reader's pinned link identity without changing line callbacks."""
+        previous = getattr(self._reader_report_incarnation, "value", None)
+        self._reader_report_incarnation.value = incarnation
+        try:
+            self._emit_line(line)
+        finally:
+            if previous is None:
+                del self._reader_report_incarnation.value
+            else:
+                self._reader_report_incarnation.value = previous
+
+    def _emit_line(self, line: str) -> None:
         for index, cb in enumerate(list(self._line_callbacks)):
             try:
                 passed_on = cb(line)
@@ -3334,7 +3347,8 @@ class SerialConnection:
 
             if ring := diagnostics.get_ring_handler():
                 ring.terminal_line(self._report_source,
-                                   self._serial_incarnation if incarnation is None else incarnation,
+                                   getattr(self._reader_report_incarnation, "value",
+                                           self._serial_incarnation),
                                    self.port, line)
         except Exception:
             pass  # Report capture cannot interrupt the serial reader.
