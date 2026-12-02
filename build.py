@@ -266,10 +266,13 @@ def _assemble_command(onedir: bool, *, available=_module_available,
     if assets_dir.is_dir():
         cmd.extend(["--add-data", f"{assets_dir}{sep}assets"])
 
-    # In-app How-To guide (rendered by the How-To tab via resource_path).
+    # In-app Help documents resolved through resource_path.
     howto = _ROOT / "docs" / "HOWTO.md"
     if howto.is_file():
         cmd.extend(["--add-data", f"{howto}{sep}docs"])
+    guide = _ROOT / "docs" / "USER_GUIDE.md"
+    if guide.is_file():
+        cmd.extend(["--add-data", f"{guide}{sep}docs"])
 
     # PyInstaller skips the JSON files that MacroRecorder.seed_default_macros() copies on first
     # run.
