@@ -469,3 +469,109 @@ def test_a_vault_written_by_2_0_1_is_changed_over_with_everything_it_held(tmp_pa
     monkeypatch.setattr(access_gate, "_CURRENT_VAULT", reopened)
     assert ss.load("macros", "recon_sweep")["name"] == "Recon Sweep"
     assert not list(Path(data).glob("*.candidate"))
+
+
+# -- decision 3: the header that was committed stays as it is -------------------------------------
+
+def a_joint_gate(home):
+    """A gate with a password, a key and a confirmed code, whose vault was changed over. Returns
+    the code and the open vault."""
+    code = a_gate_with_both(home)
+    granted, opened = home.unlock("p0")
+    assert granted and gate_admin.vault_both() == "done"
+    return code, opened
+
+
+def slots() -> set[str]:
+    return set(vault._load_hdr()["slots"])
+
+
+def no_header_is_written(monkeypatch) -> None:
+    def written(*_args, **_kwargs):
+        raise AssertionError("the header was written")
+    monkeypatch.setattr(vault, "_save_hdr", written)
+    monkeypatch.setattr(vault, "_replace_header", written)
+
+
+def test_a_second_start_with_both_writes_no_header(home, monkeypatch):
+    a_joint_gate(home)
+    before = home.header.read_bytes()
+    no_header_is_written(monkeypatch)
+
+    access_gate.revoke_current_vault()
+    granted, opened = home.unlock("p0")
+    assert granted and opened is not None and opened.get("node_keys") == STORED["node_keys"]
+    assert gate_admin.settle("p0", home.drives) is not None
+
+    assert home.header.read_bytes() == before
+
+
+def test_a_start_with_the_code_and_the_key_in_writes_no_header(home, monkeypatch):
+    code, _opened = a_joint_gate(home)
+    before = home.header.read_bytes()
+    no_header_is_written(monkeypatch)
+
+    granted, opened = home.unlock(code)
+
+    assert granted and opened is not None
+    assert home.header.read_bytes() == before
+
+
+def test_the_code_is_made_confirmed_and_dropped_beside_the_joint_slot_alone(home):
+    _code, opened = a_joint_gate(home)
+
+    new = gate_admin.make_recovery_code(opened)
+    assert slots() == {"both", "recovery", "recovery-next"}
+    gate_admin.confirm_recovery_code(new, opened)
+    assert slots() == {"both", "recovery"}
+    gate_admin.make_recovery_code(opened)
+    assert gate_admin.drop_unconfirmed_recovery_code(opened) is True
+    assert slots() == {"both", "recovery"}
+    access_gate.revoke_current_vault()
+    granted, reopened = home.unlock("p0")
+
+    assert granted and reopened is not None and slots() == {"both", "recovery"}
+    assert reads_what_was_stored({"password": b"p0", "key": home.key()})
+    assert not reads_what_was_stored({"password": b"p0"})
+    assert not reads_what_was_stored({"key": home.key()})
+
+
+WRITERS = {
+    "set_factor for the password": lambda opened, key: vault.set_factor(
+        "password", b"p0", unlock_with={"password": b"p0", "key": key}),
+    "set_factor for the key": lambda opened, key: vault.set_factor(
+        "key", key, unlock_with={"password": b"p0", "key": key}),
+    "stage for the password": lambda opened, key: opened.stage("password", b"p9"),
+    "stage for the key": lambda opened, key: opened.stage("key", bytes(32)),
+    "ensure for the password": lambda opened, key: opened.ensure("password", b"p0"),
+    "ensure for the key": lambda opened, key: opened.ensure("key", key),
+}
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+def test_no_writer_puts_a_one_factor_slot_beside_the_joint_slot(home, writer):
+    _code, opened = a_joint_gate(home)
+    before = home.header.read_bytes()
+
+    with pytest.raises(ValueError, match="both"):
+        WRITERS[writer](opened, home.key())
+
+    assert home.header.read_bytes() == before
+
+
+def test_following_the_gate_leaves_the_joint_header_byte_for_byte(home):
+    _code, opened = a_joint_gate(home)
+    before = home.header.read_bytes()
+
+    gate_admin._follow_the_gate(opened)
+
+    assert home.header.read_bytes() == before
+
+
+def test_a_slot_beside_the_joint_one_is_written_only_by_the_change_of_policy(home):
+    _code, opened = a_joint_gate(home)
+
+    assert opened.beside_joint("password", b"p0") is True
+
+    assert slots() == {"both", "recovery", "password"}
+    assert reads_what_was_stored({"password": b"p0"})

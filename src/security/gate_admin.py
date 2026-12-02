@@ -461,19 +461,36 @@ def settle(password: Optional[str] = None,
             return None
         if code is not None and code[0] == "recovery_next" and pk.promote_recovery():
             audit_trail.note("access_gate_recovery_code_confirmed", {"by": "use"})
-        for name, secret in presented.items():
+        cfg = pk.load_config()
+        kept, offered, joint = _slots_now(cfg), dict(presented), None
+        if _factor_slots(cfg) == {vault.JOINT} and {"password", "key"} <= set(presented):
+            joint = offered[vault.JOINT] = vault.joint_secret(presented["password"],
+                                                              presented["key"])
+        for name, secret in offered.items():
+            if name in ("password", "key", vault.JOINT) and name not in kept:
+                continue
             opened = handle.slot_opened_by(name, secret)
             if opened == name + vault.STAGED:
                 handle.promote(name)
             elif opened is None:
-                handle.ensure(name, secret)
+                # A joint slot is made only by the change-over below, which asks first.
+                if name != vault.JOINT:
+                    handle.ensure(name, secret)
             elif name != "recovery":
                 handle.discard(name)
-        if _factor_slots(pk.load_config()) == {vault.JOINT} \
-                and {"password", "key"} <= set(presented):
-            _change_over(handle, vault.joint_secret(presented["password"], presented["key"]))
+        if joint is not None:
+            _change_over(handle, joint)
         _follow_the_gate(handle)
         return handle
+
+
+def _slots_now(cfg: dict) -> set[str]:
+    """The slots of the password and the key that the vault keeps now: the policy's, or one
+    for each, as before, while the vault waits to be changed over to the joint slot."""
+    wanted = _factor_slots(cfg)
+    if wanted == {vault.JOINT} and vault.JOINT not in vault.factors():
+        return {"password", "key"}
+    return wanted
 
 
 def _change_over(handle: "vault.Vault", joint: bytes) -> None:
