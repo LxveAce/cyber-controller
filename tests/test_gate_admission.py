@@ -275,7 +275,6 @@ def test_a_key_file_that_is_not_a_key_gives_no_secret(home, text):
 
 
 def test_the_same_key_in_a_file_of_ordinary_size_is_read(home):
-    # So the large one above is refused for its size and for nothing else.
     path = home / pk.KEY_FILENAME
     path.write_text('{"secret": "' + "ab" * 32 + '"' + " " * 500 + "}", encoding="utf-8")
 
@@ -354,7 +353,6 @@ def test_a_header_that_cannot_be_read_strictly_is_corrupt(home, written):
 
 
 def test_the_same_header_in_a_file_of_ordinary_size_is_read(home):
-    # So the large one above is refused for its size and for nothing else.
     (home / "vault.hdr.json").write_bytes(padded_header(500))
 
     assert vault.header_state() == "ok"
@@ -421,7 +419,8 @@ def test_the_state_of_a_gate_that_is_not_there(home):
         "unlocked_with_recovery": False, "vault_kept_open": False, "change_pending": False,
         "vault": "absent", "vault_factors": [], "locked": False, "remaining_secs": 0,
         "wiped_after": None, "wiped_at": None, "left_after_wipe": 0,
-        "duress_threshold": 0, "vault_both": None, "both_needs_answer": False}
+        "duress_threshold": 0, "vault_both": None, "both_needs_answer": False,
+        "vault_opens_alone": []}
 
 
 def test_the_state_of_a_configured_gate_names_what_is_set_and_holds_no_secret(home):
