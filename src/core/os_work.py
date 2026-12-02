@@ -342,7 +342,9 @@ class OSWorkService:
                 self._finish(job, "success", "image written and read back")
         except Exception as exc:
             message = (f"write stopped: {exc}; drive is incomplete and must be written again"
-                       if opened else f"write refused: {exc}; nothing was written")
+                       if opened else f"write refused: {exc}")
+            if not opened and "nothing was written" not in message:
+                message += "; nothing was written"
             self._finish(job, "failure", message, incomplete=opened)
         finally:
             if opened or not job.previous_unfinished:
