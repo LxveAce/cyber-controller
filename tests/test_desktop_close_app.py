@@ -1,0 +1,68 @@
+"""The desktop runtime wires its close hold to the live web work tracker."""
+
+from test_web_close_path import desktop as desktop_fixture  # noqa: F401
+from test_web_close_path import isolated_auth  # noqa: F401
+
+from src.core.os_work import _Job
+
+
+def test_desktop_close_route_holds_board_work_then_fences_on_choice(request):
+    live = request.getfixturevalue("desktop_fixture")()
+    hold = live.app.extensions["cc_close_hold"]
+    tracker = live.app.extensions["cc_runtime_work"]
+    release = tracker.reserve("erase on board A", must_finish=True)
+    try:
+        answer = hold.request()
+        assert not answer.may_close
+        assert [(work.kind, work.target) for work in answer.work] == [
+            ("erase", "board A")]
+        assert live.post("/api/backup", {}).status_code != 503
+        response = live.post("/api/desktop-close/when-safe", {})
+        assert response.status_code == 200
+        assert not response.get_json()["may_close"]
+        assert live.post("/api/backup", {}).status_code == 503
+    finally:
+        release()
+    assert hold.status().may_close
+
+
+def test_desktop_close_route_reports_work_after_the_fence(request):
+    live = request.getfixturevalue("desktop_fixture")()
+    hold = live.app.extensions["cc_close_hold"]
+    release = live.app.extensions["cc_runtime_work"].reserve(
+        "flash on board B", must_finish=True)
+    try:
+        assert not hold.request().may_close
+        assert live.post("/api/desktop-close/when-safe", {}).status_code == 200
+        status = live.post("/api/desktop-close/status", {})
+        assert status.status_code == 200
+        assert status.get_json()["work"][0]["target"] == "board B"
+    finally:
+        release()
+
+
+def test_one_live_answer_names_board_erase_and_os_write(request):
+    live = request.getfixturevalue("desktop_fixture")()
+    tracker = live.app.extensions["cc_runtime_work"]
+    os_work = live.app.extensions["cc_os_work"]
+
+    class Scratch:
+        def cleanup(self):
+            pass
+
+    job = _Job("work", "owner", {"name": "External SSD", "size": 4096,
+                                  "identity": "disk"}, "unused", Scratch())
+    job.phase = "writing"
+    os_work._jobs[job.work_id] = job
+    release = tracker.reserve("erase on board A", must_finish=True)
+    try:
+        with live.engine._port_guard("board A", "erase"):
+            assert live.engine._writing()
+            answer = live.app.extensions["cc_close_hold"].request()
+            assert not answer.may_close
+            assert {(work.kind, work.target, work.phase) for work in answer.work} == {
+                ("erase", "board A", "writing"),
+                ("OS image", "External SSD", "writing")}
+    finally:
+        release()
+        del os_work._jobs[job.work_id]
