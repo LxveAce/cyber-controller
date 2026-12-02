@@ -39,7 +39,6 @@ import os
 import re
 import shutil
 import struct
-import subprocess
 import sys
 import tempfile
 import threading
@@ -484,7 +483,8 @@ def esptool_argv(*args: str) -> List[str]:
 
 def esptool_available() -> bool:
     try:
-        return subprocess.run(esptool_argv("version"), capture_output=True, timeout=20).returncode == 0
+        result = tool_process.capture(esptool_argv("version"), whole=20)
+        return result.code == 0 and result.seen_gone
     except Exception:
         return False
 
