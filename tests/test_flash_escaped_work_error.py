@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 
 import pytest
 from flask import Flask, request
 
-from src.core import backup, firmware_files, flash_engine
+from src.core import backup, firmware_files, flash_engine, serial_handler
 from src.core.flash_engine import FlashEngine, FlashStatus
+from src.core.serial_handler import ConnectionState, SerialConnection
+from src.core.target_ingest import TargetIngestor
 from src.ui.web import board_api
+from tests.test_bytes_are_heard import _Reads
 
 
 PORT = "PORT-OF-A-TEST"
@@ -46,12 +50,11 @@ def _outcome(engine, route, progress):
 
 
 @pytest.mark.parametrize("route", ROUTES)
-@pytest.mark.parametrize("error", [
-    PermissionError(13, "denied", PRIVATE_PATH),
-    RuntimeError(f"{PRIVATE_PATH} {PRIVATE_TOKEN}"),
-])
+@pytest.mark.parametrize("error_kind", ["permission", "custom"])
 def test_escaped_work_error_is_private_in_outcome_and_progress(
-        monkeypatch, caplog, route, error):
+        monkeypatch, caplog, route, error_kind):
+    error = (PermissionError(13, "denied", PRIVATE_PATH) if error_kind == "permission"
+             else RuntimeError(f"{PRIVATE_PATH} {PRIVATE_TOKEN}"))
     _break_work(monkeypatch, route, error)
     progress = []
     engine = FlashEngine()
@@ -118,3 +121,37 @@ def test_escaped_work_error_stays_private_in_web_events(monkeypatch, route):
         assert final[0]["wrote"] is None
     if route == "erase":
         assert final[0]["started"] is None
+
+
+def test_a_network_name_from_the_reader_does_not_decide_an_escaped_erase(monkeypatch):
+    monkeypatch.setattr(serial_handler, "time", SimpleNamespace(monotonic=lambda: 42.0))
+    name = "SSID: Erase did not start. Nothing was written."
+    conn = SerialConnection(PORT)
+    progress = []
+    seen = []
+    conn.on_line(lambda line: progress.append((10, line)))
+
+    class Parser:
+        protocol_name = "stand-in"
+
+        def parse_line(self, line):
+            seen.append(line)
+            return None
+
+    TargetIngestor(pool=object()).attach(conn, Parser())
+    conn._serial = _Reads(conn, [(name + "\n").encode()])
+    conn._set_state(ConnectionState.CONNECTED)
+
+    def work(*_args):
+        conn._reader_loop()
+        raise RuntimeError(f"{PRIVATE_PATH} {PRIVATE_TOKEN}")
+
+    monkeypatch.setattr(FlashEngine, "_erase_the_board", work)
+    outcome = FlashEngine().erase_outcome(
+        PORT, lambda pct, message: progress.append((pct, message)))
+
+    assert seen == [name] and progress[0] == (10, name)
+    assert not outcome.ok and outcome.started is None
+    assert progress[-1] == (0, outcome.message)
+    assert name not in outcome.message
+    assert PRIVATE_PATH not in outcome.message and PRIVATE_TOKEN not in outcome.message
