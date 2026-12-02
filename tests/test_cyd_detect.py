@@ -13,6 +13,41 @@ cyd_detect = pytest.importorskip("src.core.cyd_detect")
 from src.core.cyd_detect import PROBE_BIN, parse_report  # noqa: E402
 
 
+@pytest.mark.parametrize("answer, word", [
+    (7, "exit 7"),
+    (127, "could not start"),
+    (-3, "timed out"),
+    (-2, "cancelled"),
+])
+def test_flash_probe_uses_owned_runner_and_reports_failure(monkeypatch, answer, word):
+    seen = []
+
+    def run(argv, on_line, **options):
+        seen.append(options)
+        on_line(f"failure in {PROBE_BIN}")
+        return answer
+
+    monkeypatch.setattr(cyd_detect.tool_process, "run", run)
+    monkeypatch.setattr(cyd_detect, "esptool_argv", lambda *args: ["inert-tool"])
+    with pytest.raises(RuntimeError) as error:
+        cyd_detect._flash_probe("PORT-OF-A-TEST", timeout=17)
+    assert word in str(error.value).lower()
+    assert str(PROBE_BIN) not in str(error.value)
+    assert seen[0]["whole"] == 17
+
+
+def test_flash_probe_refuses_a_tree_not_seen_gone(monkeypatch):
+    def run(argv, on_line, **options):
+        on_line(cyd_detect.tool_process.RunnerNotice(
+            f"[note] {cyd_detect.tool_process.NOT_SEEN_GONE}"))
+        return 0
+
+    monkeypatch.setattr(cyd_detect.tool_process, "run", run)
+    monkeypatch.setattr(cyd_detect, "esptool_argv", lambda *args: ["inert-tool"])
+    with pytest.raises(RuntimeError, match="may still hold the port"):
+        cyd_detect._flash_probe("PORT-OF-A-TEST")
+
+
 def _block(cyd, conf, ctrl, touch, variant, alive, ldr, r04="0x00000000", cap="0x00"):
     return (
         "\n=====CYD_PROBE=====\n"

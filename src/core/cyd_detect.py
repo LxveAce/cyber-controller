@@ -15,10 +15,10 @@ mid-range value (a floating GPIO34 reads at the rail). So a display-less ESP32 r
 from __future__ import annotations
 
 import re
-import subprocess
 import time
 from dataclasses import dataclass
 
+from src.core import tool_process
 from src.core.flash_core import esptool_argv
 from src.core.resources import resource_path
 
@@ -126,18 +126,41 @@ def parse_report(raw: str) -> CydResult:
 
 
 def _flash_probe(port: str, baud: int = 460800, timeout: float = 120.0) -> None:
-    """Flash the bundled merged probe image at offset 0x0. Raises RuntimeError on failure."""
+    """Flash the bundled probe image at 0x0. This writes a board and may change its firmware."""
     if not PROBE_BIN.is_file():
-        raise RuntimeError(f"probe firmware missing: {PROBE_BIN}")
+        raise RuntimeError(f"probe firmware missing: {PROBE_BIN.name}")
     argv = esptool_argv(
         "--chip", "esp32", "--port", port, "--baud", str(baud),
         "--before", "default_reset", "--after", "hard_reset",
         "write_flash", "0x0", str(PROBE_BIN),
     )
-    proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
-    if proc.returncode != 0:
-        tail = (proc.stderr or proc.stdout or "").strip()[-400:]
-        raise RuntimeError(f"probe flash failed (exit {proc.returncode}): {tail}")
+    lines = []
+    held = False
+
+    def capture(line: str) -> None:
+        nonlocal held
+        if isinstance(line, tool_process.RunnerNotice):
+            held |= line == f"[note] {tool_process.NOT_SEEN_GONE}"
+        elif not isinstance(line, tool_process.CommandEcho):
+            lines.append(line)
+
+    code = tool_process.run(argv, capture, echo="$ " + " ".join(map(str, argv)),
+                            name="esptool", silence=tool_process.ESPTOOL_SILENCE,
+                            whole=timeout)
+    if code == 0 and not held:
+        return
+    tail = "\n".join(lines).strip().replace(str(PROBE_BIN), PROBE_BIN.name)[-400:]
+    if code == tool_process.NOT_STARTED:
+        reason = "probe flash tool could not start"
+    elif code == tool_process.TIMED_OUT:
+        reason = "probe flash timed out; what reached the board is not known"
+    elif code == tool_process.CANCELLED:
+        reason = "probe flash was cancelled; what reached the board is not known"
+    elif held:
+        reason = tool_process.NOT_SEEN_GONE
+    else:
+        reason = f"probe flash failed (exit {code}); what reached the board is not known"
+    raise RuntimeError(f"{reason}: {tail}" if tail else reason)
 
 
 def _read_report(port: str, secs: float = 6.0) -> str:
