@@ -754,7 +754,8 @@ def test_stop_all_leaves_a_board_at_its_prompt_out_and_stops_the_others(ws):
     assert answer.status_code == 200
     assert answer.get_json()["skipped_boards"] == [{
         "port": "COM8", "firmware": "marauder",
-        "reason": "waiting at its Dead Man's Switch prompt"}]
+        "reason": "waiting at its Dead Man's Switch prompt. STOP ALL sent this board nothing. "
+                  "The board may still be transmitting."}]
     assert (com7.wire, com8.wire) == (["stopscan\n"], [])
 
 
