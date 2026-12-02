@@ -379,6 +379,13 @@ class OSWorkService:
             return [f"{job.disk['name']} ({job.disk['size']} bytes)"
                     for job in self._jobs.values() if job.phase in ("writing", "read-back")]
 
+    def prepare_desktop_close(self) -> list[str]:
+        with self._lock:
+            writing = self.active_writes()
+            if not writing:
+                self.begin_close()
+            return writing
+
     def wait_for_close(self, timeout: float) -> None:
         deadline = time.monotonic() + timeout
         with self._lock:
