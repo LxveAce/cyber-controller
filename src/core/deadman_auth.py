@@ -415,6 +415,8 @@ class GateWatch:
             self.erase_asked = kind == ERASE_ASKED or (self.relay and self.erase_asked)
         if kind == PROMPT:
             self.prompt = passed_on.strip()
+            if self._await_link_prompt:
+                self.notice = ""
             self._await_link_prompt = False
             if not self._unlock_sent:
                 self._changed.notify_all()

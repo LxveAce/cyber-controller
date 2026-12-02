@@ -176,6 +176,7 @@ def test_link_change_needs_a_new_prompt_before_any_unlock():
     assert conn.writes == []
 
     watch.feed("suicide-gate: enter 'unlock <password>'")
+    assert watch.notice == ""
     dm.unlock_gate(conn.port, "review-only-password", timeout=0, settle=0)
     assert len(conn.writes) == 1
 
