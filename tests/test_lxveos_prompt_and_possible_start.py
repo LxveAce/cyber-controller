@@ -9,6 +9,7 @@ from src.core.serial_handler import ConnectionState, SerialConnection
 from src.core.target_ingest import TargetIngestor
 from src.models.device import Device
 from src.protocols.lxveos import LxveOSProtocol
+from src.protocols.lxvenode import LxveNodeProtocol
 from tests.test_bytes_are_heard import _Reads
 from tests.test_lxveos_a_name_through_the_reader import (
     PORT,
@@ -18,6 +19,13 @@ from tests.test_lxveos_a_name_through_the_reader import (
     through_the_reader,
 )
 from tests.test_lxveos_read_as_printed import _Devices, _Kept
+from tests.test_lxveos_seen_running import (
+    KARMA_UP,
+    KEYBOARD_STOPPED,
+    KEYBOARD_UP,
+    PORTAL_STOPPED,
+    PORTAL_UP,
+)
 
 
 @pytest.mark.parametrize("prompt", [PROMPT, PROMPT_COLOURED])
@@ -60,3 +68,63 @@ def test_a_prompt_alone_preserves_an_armed_record_and_writes_nothing(monkeypatch
     conn._reader_loop()
     assert (dev.arm_state, dev.seen_running) == ("armed", ("the BLE keyboard",))
     assert arm_gate.lamp([dev], now=100.0) == before
+
+
+LINES_FROM_A_NAME = (
+    ("plain prompt", PROMPT, "status", None),
+    ("coloured prompt", PROMPT_COLOURED, "status", None),
+    ("portal start", PORTAL_UP.format("HomeNet"), "attack_seen", "the evil portal"),
+    ("karma start", KARMA_UP.format("HomeNet"), "attack_seen", "the karma access point"),
+    ("keyboard start", KEYBOARD_UP, "attack_seen", "the BLE keyboard"),
+    ("portal stop", PORTAL_STOPPED.format(0), "attack_seen", None),
+    ("keyboard stop", KEYBOARD_STOPPED, "attack_seen", None),
+    ("arm state", "arm state: safe", "arm_state", None),
+    ("structured status", "LXVEOS/1 status arm=safe", "device_info", None),
+)
+
+
+def _read_named_line(monkeypatch, printed: bytes, relay: str):
+    dev = Device(port=PORT, firmware="lxvenode" if relay else "lxveos", connected=True,
+                 relayed_firmware="lxveos" if relay else "", arm_state="armed",
+                 arm_state_at=50.0, arm_state_since=50.0)
+    protocol = LxveNodeProtocol() if relay else LxveOSProtocol()
+    if relay:
+        protocol.set_target_protocol("lxveos")
+    if relay == "framed":
+        printed = b"LXNODE/1 rx payload=" + printed.hex().encode() + b"\r\n"
+    events = []
+    conn = SerialConnection(PORT)
+    ingestor = TargetIngestor(_Kept(), _Kept(), _Devices(dev))
+    ingestor.add_event_observer(lambda event, _port: events.append(event))
+    ingestor.attach(conn, protocol)
+    conn._serial = _Reads(conn, [printed])
+    conn._set_state(ConnectionState.CONNECTED)
+    conn._reader_loop()
+    return dev, events
+
+
+@pytest.mark.parametrize("relay", ["", "bare", "framed"])
+@pytest.mark.parametrize("name,line,event_type,started", LINES_FROM_A_NAME)
+def test_a_line_inside_a_network_name_changes_no_gate_decision(
+        monkeypatch, relay, name, line, event_type, started):
+    row = ("  " + line + " -40dB 6 wpa2 aa:bb:cc:dd:ee:ff\r\n").encode()
+    dev, events = _read_named_line(monkeypatch, row, relay)
+    assert not any(event.event_type == event_type for event in events), name
+    assert (dev.arm_state, dev.seen_running) == ("armed", ())
+
+
+@pytest.mark.parametrize("relay", ["", "bare", "framed"])
+@pytest.mark.parametrize("name,line,event_type,started", LINES_FROM_A_NAME)
+def test_a_name_can_write_a_whole_line_at_any_place(
+        monkeypatch, relay, name, line, event_type, started):
+    for ending in (b"\n", b"\r\n", b"\r"):
+        for before, after in ((b"", b"noise\r\n"),
+                              (b"noise\r\n", b"noise\r\n"),
+                              (b"noise\r\n", b"")):
+            row = before + b"  HomeNet" + ending + line.encode() + ending + b"  -40dB\r\n" + after
+            dev, events = _read_named_line(monkeypatch, row, relay)
+            assert any(event.event_type == event_type for event in events), (name, ending, relay)
+            assert dev.seen_running == ((started,) if started else ()), (name, ending, relay)
+            assert dev.arm_state == "armed", (name, ending, relay)
+            assert arm_gate.lamp([dev], now=100.0)["still_running"] == (
+                [{"port": PORT, "what": [started]}] if started else [])
