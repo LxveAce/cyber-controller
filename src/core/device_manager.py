@@ -117,7 +117,9 @@ RELAY_GATE = (
     "{port} printed a Dead Man's Switch gate line. A nearby device can write lines on an "
     "LxveNode's port, so the app cannot be sure what the board behind it said. The app keeps "
     "this guard. If the board itself shows it is unlocked, disconnect the node and connect it "
-    "again to clear this guard; an automatic link drop does not clear it. "
+    "again to clear this guard. An automatic link drop keeps the guard only while this app runs "
+    "and the node returns on the same port name. After an app restart or on another port name, "
+    "check the board itself before sending. "
     "An older gate that accepts only a bare password may count this app's unlock line as "
     "wrong; unlock it at the board. The far board may still be transmitting. Use the board "
     "itself to stop it.")
@@ -126,12 +128,15 @@ RELAY_ERASE = (
     "that line on an LxveNode's port, so the app cannot be sure the board behind it asked. "
     "The app sends no further unlock on this connection, because the password could "
     "erase the board. Check the board itself. "
-    "Disconnect and reconnect the node to clear this guard after the board is safe. The far "
+    "Disconnect and reconnect the node to clear this guard after the board is safe. A returned "
+    "guard is kept only while this app runs and the node returns on the same port name; after "
+    "an app restart or on another port name, check the board itself before sending. The far "
     "board may still be transmitting; use the board itself to stop it.")
 RELAY_STOP_HELD = (
     "STOP ALL was not sent to the board behind {port}. It may still be transmitting. Use the "
-    "board itself to stop it. The app keeps this guard until you disconnect and connect the "
-    "node yourself after checking the board.")
+    "board itself to stop it. The app keeps a returned guard only while this app runs and the "
+    "node returns on the same port name. After an app restart or on another port name, check "
+    "the board itself before sending. Disconnect and connect the node after checking it.")
 
 RELAY_NOT_SHOWING = (
     "The app cannot tell whether the board behind {port} is waiting at its Dead Man's Switch "
@@ -883,6 +888,11 @@ class DeviceManager:
             if owner and owners is not None:
                 owners.discard(owner)
                 if owners:
+                    if clear_gate:
+                        self._held_relay_gates.pop(port, None)
+                        wire = self._wires.get(port)
+                        if wire is not None:
+                            wire.watch.clear_gate()
                     return  # other owners still using it -> keep it alive
             conn = self._connections.pop(port, None)
             wire = self._wires.pop(port, None)

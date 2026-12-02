@@ -34,7 +34,8 @@ def change(name: str, file: str, old: str, new: str) -> None:
 
 
 change("naming a live port as a node does not latch the guard", MANAGER,
-       'wire.watch.use_record(\n                None if not firmware.strip() else resolve_protocol_name(firmware) == "lxvenode")',
+       ('wire.watch.use_record(\n                None if not firmware.strip() '
+        'else resolve_protocol_name(firmware) == "lxvenode")'),
        "wire.watch.use_record(False)")
 change("replacing a live record with a node does not latch the guard", MANAGER,
        "wire.watch.use_record(self._relay_on_port(device.port))",
@@ -43,7 +44,8 @@ change("the reader does not look up the current port record", MANAGER,
        "relay_now=lambda: self._relay_on_port(port))",
        "relay_now=lambda: False)")
 change("the current port record is ignored", MANAGER,
-       "device = self._devices.get(port)\n        if device is None or not device.firmware.strip():",
+       ("device = self._devices.get(port)\n        if device is None or "
+        "not device.firmware.strip():"),
        "device = None\n        if device is None or not device.firmware.strip():")
 change("a plain port is treated as a node", MANAGER,
        'return resolve_protocol_name(device.firmware) == "lxvenode"',
@@ -58,6 +60,8 @@ change("a named plain record does not drop an earlier line latch", WATCH,
        "self._line_relay = node", "self._line_relay = self._line_relay or node")
 change("the watch does not cut a relayed frame", WATCH,
        "records = LxveNodeProtocol().frames(line, payloads=True)", "records = [line]")
+change("an rx prompt on a named plain port is left wrapped", WATCH,
+       "if self.relay or rx_frame:", "if self.relay:")
 change("the watch sees the rx wrapper instead of its text", WATCH,
        "records = LxveNodeProtocol().frames(line, payloads=True)",
        "records = LxveNodeProtocol().frames(line)")
@@ -72,8 +76,11 @@ change("a node frame does not name its port to the watch", WATCH,
 change("a lowercase node-like line lifts a plain guard", WATCH,
        "not _NODE_LIKE.match(line)", "not _NODE_FRAME.match(line)")
 change("a node unlock takes its form from a printed alias", WATCH,
-       'line = f"unlock {password}" if self.relay else unlock_line(password, self._said)',
+       'line = (f"unlock {password}" if self._record_node\n'
+       '                        else unlock_line(password, self._said))',
        'line = unlock_line(password, self._said)')
+change("an unnamed alias uses the node unlock form", WATCH,
+       "self._record_node = node is True", "self._record_node = self.relay")
 change("a node gate is not restored after an unasked close", MANAGER,
        "watch.restore_relay_gate(held[1])", "pass")
 change("a node guard is forgotten when its port goes away", MANAGER,
@@ -85,6 +92,8 @@ change("a node without a USB serial loses its guard on return", MANAGER,
 change("the person's disconnect does not clear the guard", MANAGER,
        "if clear_gate:\n                self._held_relay_gates.pop(port, None)",
        "if False:\n                self._held_relay_gates.pop(port, None)")
+change("the person's disconnect leaves a shared guard", MANAGER,
+       "wire.watch.clear_gate()", "pass")
 change("a long printed count raises from int conversion", WATCH,
        r"attempts?\s*left[:\s]*(\d{1,20})(?!\d)",
        r"attempts?\s*left[:\s]*(\d+)")
@@ -98,9 +107,12 @@ change("a held node stop omits its possible transmission", MANAGER,
        "The far board may still be transmitting. Use the board ",
        "The far board has stopped transmitting. Use the board ")
 change("a split rx prompt loses its first part", WATCH,
-       "self._rx_tail = record", 'self._rx_tail = ""')
+       "record = self._rx_tail + part", "record = part")
+change("an ordinary rx tail hides the next split prompt", WATCH,
+       "and gate_line(self._rx_tail + part) is not None):",
+       "and False):")
 change("an rx tail has no room for a short split prompt", WATCH,
-       "len(record) <= 256", "len(record) < 0")
+       "len(part) <= 256", "len(part) < 0")
 change("a relay gate lifts on a forged unlocked line", WATCH,
        "elif self.gated and self.relay:", "elif self.gated and False:")
 change("a printed answer on a node is called unlocked", WATCH,
@@ -112,8 +124,10 @@ change("a printed answer on a node is not shown", WATCH,
 change("the watch calls a node gate sure", WATCH,
        "return not self.doubt and not self.relay", "return not self.doubt")
 change("a command held at a node gate gets ordinary gate words", MANAGER,
-       "if relay:\n            words = (RELAY_ERASE if erase_asked else RELAY_GATE).format(port=port)",
-       "if False:\n            words = (RELAY_ERASE if erase_asked else RELAY_GATE).format(port=port)")
+       ("if relay:\n            words = "
+        "(RELAY_ERASE if erase_asked else RELAY_GATE).format(port=port)"),
+       ("if False:\n            words = "
+        "(RELAY_ERASE if erase_asked else RELAY_GATE).format(port=port)"))
 change("an erase question on a node gets ordinary refusal words", MANAGER,
        "if relay:\n        return SendRefused(RELAY_ERASE.format(port=port)",
        "if False:\n        return SendRefused(RELAY_ERASE.format(port=port)")
@@ -132,8 +146,13 @@ change("STOP ALL does not say the far board may still transmit", MANAGER,
        'It may still be transmitting. Use the ',
        'Use the ')
 change("the node gate words omit reconnecting the node", MANAGER,
-       '"again to clear this guard; an automatic link drop does not clear it. "',
-       '"again; an automatic link drop does not clear it. "')
+       ('"again to clear this guard. An automatic link drop keeps the guard '
+        'only while this app runs "'),
+       '"again. An automatic link drop keeps the guard only while this app runs "')
+change("node gate words omit the return limit", MANAGER,
+       ('"and the node returns on the same port name. After an app restart '
+        'or on another port name, "'),
+       '"and the node returns. After it comes back, "')
 change("the erase question on a node is called certain", MANAGER,
        '"that line on an LxveNode\'s port, so the app cannot be sure the board behind it asked. "',
        '"that line on an LxveNode\'s port. The board behind it asked. "')

@@ -437,9 +437,9 @@
         answer.status === "refused" ? "The board refused that password." :
         answer.status === "erase-asked" ? "The board took that line for a request to erase. Nothing more is sent to it." :
         answer.status === "not-sure" && answer.gate && answer.gate.erase_asked ?
-          "The port printed an erase question. The password could erase the board behind the node. The app keeps the guard and sends no more unlocks. Check the board itself; disconnect and connect the node only after the board is safe." :
+          "The port printed an erase question. The password could erase the board behind the node. The app keeps the guard and sends no more unlocks. Check the board itself; disconnect and connect the node only after the board is safe. A returned guard is kept only while this app runs and the node returns on the same port name. After an app restart or on another port, check the board itself before sending." :
         answer.status === "not-sure" ?
-          "The port printed an answer, but a nearby device could have written it. The app keeps the guard. Check the board itself; if it shows it is unlocked, disconnect the node and connect it again." :
+          "The port printed an answer, but a nearby device could have written it. The app keeps the guard. Check the board itself; if it shows it is unlocked, disconnect the node and connect it again. A returned guard is kept only while this app runs and the node returns on the same port name. After an app restart or on another port, check the board itself before sending." :
         "The board did not answer. It may still be waiting at its prompt.";
       if (unlocked) setDevMsg("unlocked " + port + ". Press Identify to find out what it runs.");
       // The outcome is written now, and again once the panel took the board's new state, which
