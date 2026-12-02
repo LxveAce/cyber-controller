@@ -266,6 +266,15 @@ def _dtr_for(dev: Device, wire: _Wire) -> bool:
         dev.firmware_forced or wire.answered_on == wire.epoch)
 
 
+def can_choose_firmware(firmware: str) -> bool:
+    """A web choice needs a line based protocol with its own command table."""
+    from src.protocols import driver_type_for, get_protocol_module
+
+    module = get_protocol_module(firmware)
+    return (driver_type_for(firmware) == "text-cli"
+            and bool(getattr(module, "BROADCAST_CAPABILITIES", {})))
+
+
 @dataclass(eq=False)
 class _Probe:
     #: A newer identify of the same port started before this one ended.

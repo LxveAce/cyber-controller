@@ -528,7 +528,8 @@ def _unsupported(device: Any, verb: BroadcastVerb) -> str:
     LxveNode that it did not reach the board behind it, and the lines that stop that board's
     firmware, when a person named one that has them."""
     from src.protocols import get_protocol_module, resolve_protocol_name
-    if verb is not BroadcastVerb.STOP_ALL or resolve_protocol_name(device.firmware) != "lxvenode":
+    if (verb is not BroadcastVerb.STOP_ALL or resolve_protocol_name(device.firmware) != "lxvenode"
+            or device.firmware_forced):
         return UNSUPPORTED
     words = NODE_NOT_STOPPED.format(port=device.port)
     row = getattr(get_protocol_module(device.relays), "BROADCAST_CAPABILITIES", {}).get(verb)
