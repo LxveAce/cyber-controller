@@ -94,7 +94,7 @@ HEARS = Hears(
     from_air=frozenset({_CHAT, _RECEIVE, _DECODE, _NFC, _LOG, _FILE}),
     starts={("subghz", "chat"): _CHAT, ("subghz", "rx"): _RECEIVE,
             ("subghz", "decode_raw"): _DECODE, ("nfc",): _NFC, ("log",): _LOG,
-            ("storage", "read"): _FILE},
+            ("storage", "read"): _FILE, ("storage", "read_chunks"): _FILE},
     at_connect="", quiet_s=0, wait_s=0,
     # A chat's line is the Flipper's answer on the same console, so a name from the air can
     # write any line of its own.
