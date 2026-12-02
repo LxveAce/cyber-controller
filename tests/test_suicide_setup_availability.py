@@ -319,6 +319,19 @@ def test_runtime_rejects_zero_exit_with_unseen_child(monkeypatch, tmp_path):
     assert "could not see the tool end" in reason
 
 
+def test_runtime_includes_stderr_in_completed_rejection(monkeypatch, tmp_path):
+    module = SimpleNamespace(__name__="synthetic_cli_nvs")
+    _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))
+    monkeypatch.setattr(tool_process, "capture", lambda *_a, **_k:
+                        tool_process.CaptureResult(2, "", "missing dependency\n", True))
+
+    available, reason = suicide_setup.dms_runtime_status()
+
+    assert not available
+    assert "rejected its generate interface" in reason
+    assert "missing dependency" in reason
+
+
 def test_runtime_rejects_help_from_child_holding_output(monkeypatch, tmp_path):
     module = SimpleNamespace(__name__="synthetic_cli_nvs")
     _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))

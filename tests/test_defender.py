@@ -66,7 +66,8 @@ def test_status_probe_keeps_completed_output_only(monkeypatch, code, output, exp
 
 def test_executable_probe_accepts_nonzero_but_not_a_cut(monkeypatch):
     answers = iter((tool_process.CaptureResult(2, "help", "", True),
-                    tool_process.CaptureResult(tool_process.OUTPUT_HELD, "help", "", True)))
+                    tool_process.CaptureResult(tool_process.OUTPUT_HELD, "help", "", True),
+                    tool_process.CaptureResult(0, "help", "", False)))
     calls = []
 
     def capture(argv, *, whole):
@@ -76,7 +77,8 @@ def test_executable_probe_accepts_nonzero_but_not_a_cut(monkeypatch):
     monkeypatch.setattr(tool_process, "capture", capture)
     assert defender.exe_runs("stand-in", timeout=9)
     assert not defender.exe_runs("stand-in", timeout=9)
-    assert calls == [(["stand-in", "--help"], 9)] * 2
+    assert not defender.exe_runs("stand-in", timeout=9)
+    assert calls == [(["stand-in", "--help"], 9)] * 3
 
 
 def test_status_probe_ends_a_child_that_holds_its_output(monkeypatch):

@@ -347,6 +347,12 @@ def test_verify_gpg_detached_bad_signature_still_refuses(monkeypatch):
     assert oc.verify_gpg_detached("img", "sig", _PARROT_FPR, _silent) is False
 
 
+def test_verify_gpg_detached_accepts_completed_status_on_stderr(monkeypatch):
+    _mock_gpg_status(monkeypatch, f"[GNUPG:] VALIDSIG {_PARROT_FPR}\n[GNUPG:] GOODSIG\n",
+                     stderr=True)
+    assert oc.verify_gpg_detached("img", "sig", _PARROT_FPR, _silent) is True
+
+
 def test_verify_clearsigned_missing_pubkey_defers_to_sha(monkeypatch):
     _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n", code=1)
     assert oc.verify_gpg_clearsigned("hashes.txt", _PARROT_FPR, _silent) is None
