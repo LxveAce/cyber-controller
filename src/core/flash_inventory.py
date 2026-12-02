@@ -35,6 +35,23 @@ def _version(path: str, backend: str) -> tuple[str, str]:
     return (match.group(1), "") if match else ("unknown", "The tool gave no readable version.")
 
 
+def _compatibility(backend: str, path: str, version: str) -> tuple[str, str]:
+    if version == "unknown":
+        return "unknown", "The tool's command interface was not established."
+    if backend == "qflipper":
+        if version == "1.3.3":
+            return "compatible", "The firmware command is documented for qFlipper-cli 1.3.3."
+        return "unknown", "This qFlipper-cli version's firmware command has not been checked."
+    if backend == "nrf_dfu":
+        if "adafruit" in os.path.basename(path).lower():
+            return "compatible", "The adafruit-nrfutil dfu serial command family is supported."
+        if version.split(".", 1)[0] == "6":
+            return "compatible", "The legacy nrfutil 6.x dfu usb-serial family is supported."
+        if version.split(".", 1)[0] == "7":
+            return "incompatible", "nrfutil 7 uses a different command interface."
+    return "unknown", "No version compatibility rule is established for this tool."
+
+
 def _selected(backend: str, raw: Mapping[str, Any]) -> tuple[str, str, str, str]:
     """Selected CLI path, its source, a GUI path, and a bad configured path."""
     if backend == "qflipper":
@@ -101,11 +118,15 @@ def for_profile(raw: Mapping[str, Any], build: str = "",
     version, version_reason = (_version(path, backend) if check_versions and path else
                                ("unknown", "Run a version check to inspect this program." if path else
                                 "The program was not found."))
+    compatibility, compatibility_reason = _compatibility(backend, path, version)
+    if compatibility == "incompatible":
+        next_step = "Install adafruit-nrfutil or legacy nrfutil 6.x, then retry inspection."
     requirement = {
         "id": backend, "purpose": f"Flash this build with {record.label}", "backend": backend,
         "state": state, "path": _absolute(path), "source": source,
         "version": version, "version_reason": version_reason,
-        "compatibility": "unknown", "next_step": next_step,
+        "compatibility": compatibility, "compatibility_reason": compatibility_reason,
+        "next_step": next_step,
         "configured_path_missing": bad, "gui_path": _absolute(gui),
         "windows_dll_present": (os.path.isfile(os.path.join(os.path.dirname(path), "cygwin1.dll"))
                                 if backend == "rtl8720" and os.name == "nt" and path else None),

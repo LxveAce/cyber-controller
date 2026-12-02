@@ -152,3 +152,33 @@ def test_an_unreadable_version_and_a_tool_without_safe_probe_remain_unknown(monk
     assert hackrf["version"] == "unknown"
     assert "No safe version" in hackrf["version_reason"]
     assert calls == [[program, "--version"]]
+
+
+def test_only_grounded_cli_versions_get_a_compatibility_verdict(monkeypatch, tmp_path):
+    paths = {name: str(tmp_path / name) for name in ("nrfutil", "adafruit-nrfutil",
+                                                     "qFlipper-cli.exe", "dfu-util")}
+    monkeypatch.setattr(flash_backends.shutil, "which", lambda name: paths.get(name))
+    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda directory=None:
+                        qflipper_tool.QFlipperTools(paths["qFlipper-cli.exe"], None, "PATH"))
+    versions = {"nrf_dfu": "6.1.0", "qflipper": "1.3.3"}
+    monkeypatch.setattr(flash_inventory, "_version", lambda _path, backend:
+                        (versions.get(backend, "unknown"), ""))
+    nrf = {"id": "n", "backend": "nrf_dfu", "nrf_dfu_tool": "nrfutil"}
+    q = {"id": "q", "backend": "qflipper"}
+    assert flash_inventory.for_profile(nrf, check_versions=True)["requirements"][0][
+        "compatibility"] == "compatible"
+    versions["nrf_dfu"] = "7.0.0"
+    assert flash_inventory.for_profile(nrf, check_versions=True)["requirements"][0][
+        "compatibility"] == "incompatible"
+    nrf["nrf_dfu_tool"] = "adafruit-nrfutil"
+    versions["nrf_dfu"] = "0.5.3"
+    assert flash_inventory.for_profile(nrf, check_versions=True)["requirements"][0][
+        "compatibility"] == "compatible"
+    assert flash_inventory.for_profile(q, check_versions=True)["requirements"][0][
+        "compatibility"] == "compatible"
+    versions["qflipper"] = "1.4.0"
+    assert flash_inventory.for_profile(q, check_versions=True)["requirements"][0][
+        "compatibility"] == "unknown"
+    assert flash_inventory.for_profile({"id": "d", "backend": "dfu"},
+                                       check_versions=True)["requirements"][0][
+        "compatibility"] == "unknown"
