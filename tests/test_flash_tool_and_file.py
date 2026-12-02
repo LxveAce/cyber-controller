@@ -1843,6 +1843,19 @@ def test_no_accepted_build_is_not_offered_as_a_choice(rig, variant):
     assert rig.nothing_happened()
 
 
+@pytest.mark.parametrize("backend", EVERY_ONE_FILE_BACKEND)
+def test_each_one_file_backend_refuses_before_download_or_tool_start(rig, backend):
+    all_tools(rig)
+    rig.build("fw.bin", b"file bytes")
+    boards = [{"name": "Pico", "chip": "rp2040", "backend": "another"}]
+
+    outcome = rig.flash(backend, boards=boards)
+
+    assert outcome.wrote is False and outcome.choose_from == ()
+    assert "board rules do not accept fw.bin" in outcome.message
+    assert rig.downloaded == [] and rig.started == []
+
+
 @pytest.mark.parametrize("place", ["before", "during", "after"])
 @pytest.mark.parametrize("ending", [b"\n", b"\r\n", b"\r"])
 @pytest.mark.parametrize("whole", [False, True], ids=["in-row", "whole-line"])
