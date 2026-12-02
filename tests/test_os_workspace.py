@@ -233,6 +233,27 @@ def test_linux_external_disk_carries_nested_volume_and_boot_facts(monkeypatch):
     assert card["boot"] is True and card["system"] is True
 
 
+def test_card_swap_in_one_reader_changes_the_medium_identity(monkeypatch):
+    def scan(volume_uuid):
+        row = {"blockdevices": [{"name": "fake", "type": "disk", "size": 4096,
+                                  "rm": True, "tran": "usb", "model": "Card Reader",
+                                  "serial": "same-reader", "ptuuid": "same-table",
+                                  "mountpoints": [None], "children": [{
+                                      "type": "part", "label": "CAMERA", "fstype": "exfat",
+                                      "uuid": volume_uuid, "partuuid": "same-partition",
+                                      "mountpoints": ["/media/CAMERA"]}]}]}
+        monkeypatch.setattr(sd.subprocess, "run", lambda *_a, **_k: SimpleNamespace(
+            returncode=0, stdout=json.dumps(row), stderr=""))
+        card, = _DETECT_LINUX(lambda _line: None)
+        return card
+
+    first = scan("AAAA-1111")
+    second = scan("BBBB-2222")
+    assert first["identity"] == second["identity"]
+    assert first["name"] == second["name"] and first["labels"] == second["labels"]
+    assert first["medium_id"] != second["medium_id"]
+
+
 def test_macos_external_disk_carries_volume_labels(monkeypatch):
     listing = {"WholeDisks": ["disk9"], "AllDisksAndPartitions": [
         {"DeviceIdentifier": "disk9", "Partitions": [
