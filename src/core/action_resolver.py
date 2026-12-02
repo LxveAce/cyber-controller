@@ -564,6 +564,57 @@ def _outcome(port: str, lines: tuple[str, ...], written: int, stop: str, uncerta
                                f"The next was not sent: {refused}. The rest were not sent.")
 
 
+def send_chosen_stop(dm: DeviceManager, port: str, binding: ConnectionBinding,
+                     select: Callable[[], tuple[tuple[str, ...], str]],
+                     still_chosen: Callable[[], bool], origin: Origin, *,
+                     wait: float, stopping: Stop) -> tuple[RunOutcome, int, str]:
+    """Select STOP ALL under the port hold, then admit each line against that choice."""
+    written, heard = 0, True
+    try:
+        with dm.hold(port, binding, wait=wait):
+            with dm.firmware_choice(port):
+                lines, refusal = select()
+                if not lines:
+                    return "refused", 0, refusal
+                if refusal := next(filter(None, (_never_sent(port, line) for line in lines)), ""):
+                    return "refused", 0, refusal
+                went, refusal, uncertain, heard = _write_lines(
+                    dm, port, binding, lines[:1], origin, stopping)
+                written += went
+            for line in lines[1:] if written else ():
+                try:
+                    dm.wait_for_answer(binding)
+                except Exception:  # noqa: BLE001 - no later line was attempted
+                    return "partly", written, (
+                        f"{written} of {len(lines)} STOP ALL lines went to {port}. The app "
+                        "could not wait for the next answer. No later line went. "
+                        "The board may still be transmitting.")
+                with dm.firmware_choice(port):
+                    if not still_chosen():
+                        return "partly", written, (
+                            f"The firmware choice changed after {written} of {len(lines)} STOP ALL "
+                            f"lines went to {port}. No later line went. The board may still be transmitting.")
+                    went, refusal, uncertain, line_heard = _write_lines(
+                        dm, port, binding, (line,), origin, stopping)
+                    written += went
+                    heard = heard and line_heard
+                if not went:
+                    break
+    except PortRunning as running:
+        return "busy", 0, str(running)
+    if uncertain:
+        return "unknown", written, (
+            f"The app cannot tell whether command {written + 1} of {len(lines)} reached "
+            f"{port}: {refusal.rstrip('.')}. Nothing after it was sent.")
+    if written == len(lines):
+        return "sent", written, "" if heard else FLIPPER_LINE_LOW.format(port=port)
+    if not written:
+        return "refused", 0, refusal
+    refused = " ".join(refusal.replace("Nothing was sent.", "").split()).rstrip(".")
+    return "partly", written, (f"{written} of {len(lines)} commands went to {port}. "
+                               f"The next was not sent: {refused}. The rest were not sent.")
+
+
 def execute_action(
     action: TargetAction,
     device_port: str,

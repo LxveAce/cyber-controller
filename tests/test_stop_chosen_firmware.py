@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+import pytest
+
+from src.core.broadcast import BroadcastEngine, BroadcastVerb
+from src.core.device_manager import NotIdentified, Origin, SendRefused
+from src.ui.web.broadcast_api import _sent, reached, recorded
+from tests.ports import identified
+from tests.test_broadcast import _Bus
+from tests.test_target_action_run import Bench, Board
+
+
+class ChoiceBoard(Board):
+    def set_dtr(self, value):
+        self.dtr = value
+
+
+@pytest.fixture
+def bench(monkeypatch):
+    return Bench(monkeypatch)
+
+
+def test_stop_uses_choice_at_dispatch_not_the_older_plan(bench):
+    board = bench.plug("TEST_PORT", "marauder", board=ChoiceBoard("TEST_PORT"), known=False)
+    engine = BroadcastEngine(bench.dm, _Bus())
+    plan = engine.plan(BroadcastVerb.STOP_ALL)
+    bench.dm.set_firmware("TEST_PORT", "ghost-esp", forced=True)
+
+    result, = engine.dispatch(plan, origin=Origin.BROADCAST)
+
+    assert result.status == "sent"
+    assert result.firmware == "ghost-esp" and result.command == "stop"
+    assert "unverified" in result.detail
+    assert "cannot tell whether" in result.detail
+    assert board.wire == ["stop"]
+    assert _sent(plan, [result])["results"][0]["lines"] == ["stop"]
+    assert reached(plan.concrete[0], result) == ("stop",)
+    assert recorded(plan.concrete[0], result)["command"] == ("stop",)
+
+
+def test_stop_reports_a_choice_changed_between_lines(bench, monkeypatch):
+    board = bench.plug("TEST_PORT", "lxveos", board=ChoiceBoard("TEST_PORT"), known=False)
+    bench.dm.set_firmware("TEST_PORT", "lxveos", forced=True)
+    engine = BroadcastEngine(bench.dm, _Bus())
+    plan = engine.plan(BroadcastVerb.STOP_ALL)
+    original = bench.dm.wait_for_answer
+
+    def change_after_first(binding):
+        bench.dm.set_firmware("TEST_PORT", "ghost-esp", forced=True)
+        return original(binding)
+
+    monkeypatch.setattr(bench.dm, "wait_for_answer", change_after_first)
+    result, = engine.dispatch(plan, origin=Origin.BROADCAST)
+
+    assert board.wire == ["evilportal stop"]
+    assert result.status == "failed" and result.written == 1 and result.of == 3
+    assert "choice changed" in result.detail
+    assert "may still be transmitting" in result.detail
+
+
+def test_clear_before_dispatch_skips_with_continuing_transmission_warning(bench):
+    board = bench.plug("TEST_PORT", "marauder", board=ChoiceBoard("TEST_PORT"), known=False)
+    engine = BroadcastEngine(bench.dm, _Bus())
+    plan = engine.plan(BroadcastVerb.STOP_ALL)
+    bench.dm.set_firmware("TEST_PORT", "", forced=False)
+
+    result, = engine.dispatch(plan, origin=Origin.BROADCAST)
+
+    assert result.status == "skipped"
+    assert "may still be transmitting" in result.detail
+    assert board.wire == []
+
+
+@pytest.mark.parametrize("forced", [False, True])
+@pytest.mark.parametrize("proven", [False, True])
+def test_choice_and_banner_have_equal_write_admission(bench, forced, proven):
+    board = bench.plug("TEST_PORT", "marauder", board=ChoiceBoard("TEST_PORT"), known=False)
+    if forced:
+        bench.dm.set_firmware("TEST_PORT", "marauder", forced=True)
+    if proven:
+        identified(bench.dm, "TEST_PORT")
+
+    results = {}
+    for origin in Origin:
+        try:
+            bench.dm.send_text("TEST_PORT", "help", origin=origin)
+        except (NotIdentified, SendRefused) as refusal:
+            results[origin] = type(refusal).__name__
+        else:
+            results[origin] = "sent"
+
+    assert results == {
+        Origin.PERSON: "sent",
+        Origin.STEP: "sent",
+        Origin.BROADCAST: "sent",
+        Origin.AUTOMATIC: "sent" if proven else "NotIdentified",
+        Origin.IDENTIFY_ON_CONNECT: "SendRefused",
+    }
+    assert len(board.wire) == (4 if proven else 3)

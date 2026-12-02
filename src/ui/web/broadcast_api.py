@@ -91,7 +91,8 @@ def send_wrong(data: dict, known_ports: Callable[[list[str]], set[str]]) -> str:
 def reached(board: ConcreteCommand, result: BroadcastResult) -> tuple[str, ...]:
     """The lines of *board* that went to it or may have: the ones the app saw written, or every
     one when it cannot tell."""
-    return board.lines if result.status == "unknown" else board.lines[:result.written]
+    lines = board.lines if result.lines is None else result.lines
+    return lines if result.status == "unknown" else lines[:result.written]
 
 
 def transmits(board: ConcreteCommand, result: BroadcastResult) -> bool:
@@ -106,7 +107,7 @@ def transmits(board: ConcreteCommand, result: BroadcastResult) -> bool:
 def recorded(board: ConcreteCommand, result: BroadcastResult) -> dict:
     """What the record of *board* holds of its lines: those the app saw go as its command and,
     when the app cannot tell, the rest apart as not known. A line of presses is the key."""
-    shown = tuple(map(as_shown, board.lines))
+    shown = tuple(map(as_shown, board.lines if result.lines is None else result.lines))
     held = {"command": shown[:result.written]}
     if result.status == "unknown":
         held["not_known"] = shown[result.written:]
@@ -147,7 +148,8 @@ def _sent(plan: BroadcastPlan, results: list[BroadcastResult]) -> dict:
         "already_stopping": counts["already_stopping"],
         "skipped": len(plan.skipped) + counts["skipped"],
         "results": [{"port": result.port, "firmware": result.firmware,
-                     "lines": list(map(as_shown, board.lines)),
+                     "lines": list(map(as_shown, board.lines if result.lines is None
+                                       else result.lines)),
                      "status": result.status, "written": result.written, "of": result.of,
                      "detail": result.detail,
                      **({"said": result.said} if result.said is not None else {})}

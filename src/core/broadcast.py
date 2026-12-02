@@ -21,7 +21,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from threading import Event, Lock
 from typing import Any
@@ -162,6 +162,7 @@ class BroadcastResult:
     written: int = 0
     of: int = 0
     said: str | None = None
+    lines: tuple[str, ...] | None = None
 
 
 #: Why a board waiting at its Dead Man's Switch prompt is left out of a plan.
@@ -409,6 +410,9 @@ class BroadcastEngine:
             nonlocal finalized
             sending = False
             said = None
+            actual = cc
+            selected_lines = cc.lines
+            forced = False
             try:
                 if cc.binding is None:
                     status, written, detail = "failed", 0, "no live connection"
@@ -418,13 +422,9 @@ class BroadcastEngine:
                 else:
                     sending = True
                     stopping = Stop()
-                    module = get_protocol_module(cc.firmware)
+                    module = None
                     conn = cc.binding.conn
-                    listen = (stop and callable(getattr(module, "stop_answer", None))
-                              and cc.binding.wire is not None
-                              and cc.binding.wire.conn is conn
-                              and callable(getattr(conn, "on_line", None))
-                              and callable(getattr(conn, "remove_line_callback", None)))
+                    listen = False
                     answer = []
                     heard = Event()
                     answer_lock = Lock()
@@ -442,12 +442,52 @@ class BroadcastEngine:
                             heard.set()
                         conn.remove_line_callback(on_line)
 
-                    if listen:
-                        conn.on_line(on_line)
                     try:
-                        outcome, written, detail = send_held(
-                            self._dm, cc.port, cc.binding, cc.lines, origin, wait=wait,
-                            stopping=stopping if stop else None)
+                        if stop:
+                            from src.core.action_resolver import send_chosen_stop
+
+                            selected_device = None
+
+                            def select() -> tuple[tuple[str, ...], str]:
+                                nonlocal actual, selected_lines, forced, selected_device
+                                nonlocal module, listen
+                                selected_device = self._dm.get_device(cc.port)
+                                fw = (getattr(selected_device, "firmware", "") or "").strip()
+                                forced = bool(getattr(selected_device, "firmware_forced", False))
+                                actual = replace(cc, firmware=fw, pre_commands=(), command="")
+                                selected_lines = ()
+                                if not fw:
+                                    return (), (f"STOP ALL was skipped for {cc.port}: its firmware is "
+                                                "unknown. The board may still be transmitting.")
+                                module = get_protocol_module(fw)
+                                caps = getattr(module, "BROADCAST_CAPABILITIES", {}) if module else {}
+                                row = caps.get(BroadcastVerb.STOP_ALL)
+                                if row is None:
+                                    return (), (f"STOP ALL was skipped for {cc.port}: {fw} has no "
+                                                "STOP ALL line. The board may still be transmitting.")
+                                pre, command = row
+                                actual = _concrete(plan.action, cc.port, fw, tuple(pre), command,
+                                                   cc.binding, cc.connection, cc.doubt)
+                                selected_lines = actual.lines
+                                listen = (callable(getattr(module, "stop_answer", None))
+                                          and cc.binding.wire is not None
+                                          and cc.binding.wire.conn is conn
+                                          and callable(getattr(conn, "on_line", None))
+                                          and callable(getattr(conn, "remove_line_callback", None)))
+                                if listen:
+                                    conn.on_line(on_line)
+                                return selected_lines, ""
+
+                            def still_chosen() -> bool:
+                                device = self._dm.get_device(cc.port)
+                                return device is selected_device and device.firmware == actual.firmware
+
+                            outcome, written, detail = send_chosen_stop(
+                                self._dm, cc.port, cc.binding, select, still_chosen, origin,
+                                wait=wait, stopping=stopping)
+                        else:
+                            outcome, written, detail = send_held(self._dm, cc.port, cc.binding,
+                                                                 cc.lines, origin, wait=wait)
                         if listen and outcome == "sent" and not detail:
                             heard.wait(self._answer_seconds)
                     finally:
@@ -456,6 +496,8 @@ class BroadcastEngine:
                                 active = False
                             conn.remove_line_callback(on_line)
                     status = _STATUS[outcome]
+                    if stop and not selected_lines:
+                        status = "skipped"
                     if stopping.held and not written:
                         status, detail = "held", stop_held(cc.port, stopping.held)
                     elif outcome == "sent" and stop:
@@ -480,6 +522,9 @@ class BroadcastEngine:
                             f"whole {wait:g} seconds. Send it again.")
                     elif outcome == "busy":
                         detail = "running another action"
+                    if stop and forced:
+                        detail += (" The firmware was chosen by you and is unverified. The app "
+                                   "cannot tell whether the board stopped transmitting.")
             except Exception as failure:  # noqa: BLE001 - every board gives its own account
                 reason = str(failure).rstrip(".")
                 if sending:
@@ -489,16 +534,16 @@ class BroadcastEngine:
                 else:
                     status, written, detail = "failed", 0, (
                         f"The app failed before sending to {cc.port}: {reason}. Nothing was sent.")
-            res = BroadcastResult(cc.port, cc.firmware, cc.command, status, detail, written,
-                                  len(cc.lines), said)
+            res = BroadcastResult(cc.port, actual.firmware, actual.command, status, detail,
+                                  written, len(selected_lines), said, selected_lines)
             # Use the summary lock so no event arrives after the summary that counts it.
             with lock:
                 if finalized:
                     return  # broadcast already summarized (slow write) -> drop the late result + event
                 results[at] = res
                 event = {
-                    "port": cc.port, "firmware": cc.firmware,
-                    "command": as_shown(lines_without_secrets(cc.lines)[0][-1]),
+                    "port": cc.port, "firmware": actual.firmware,
+                    "command": as_shown(lines_without_secrets(selected_lines or cc.lines)[0][-1]),
                     "status": res.status, "detail": res.detail, "source": "broadcast",
                 }
                 if res.said is not None:
