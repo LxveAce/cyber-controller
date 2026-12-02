@@ -170,6 +170,23 @@ def test_the_two_records_say_nothing_of_where_the_partitions_end():
     assert flash_core.partitions_end(alone) is None
 
 
+@pytest.mark.parametrize("record", [
+    VectorPartition("bootloader", 2, 0, 0x0, 0),
+    VectorPartition("bootloader", 2, 0, 0x1000, 0x8000),
+    VectorPartition("partition_table", 3, 0, 0x7000, 0x1000),
+    VectorPartition("partition_table", 3, 0, 0x8100, 0x100),
+    VectorPartition("partition_table", 3, 0, 0x8000, 0),
+    VectorPartition("partition_table", 3, 0, 0x8000, 0x1001),
+], ids=["empty bootloader", "bootloader crosses the table", "table before its place",
+        "table inside its sector", "empty table", "table crosses its sector"])
+def test_an_invalid_primary_special_record_makes_no_whole_image(record):
+    image = listing(record)
+
+    assert flash_core.partitions_end(image) is None
+    assert flash_core.read_merged_image(image, "esp32s3").invalid_table is True
+    assert read(image).kind == UNKNOWN
+
+
 @pytest.mark.parametrize("number, chip", FAMILY)
 def test_an_app_is_known_by_its_mark_and_says_its_chip(number, chip):
     assert read(app(number, project=b"marauder", version=b"v1.4.6")) == FirmwareFile(
