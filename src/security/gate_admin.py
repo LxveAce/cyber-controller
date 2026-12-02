@@ -116,6 +116,17 @@ def way_out(authority: Optional["vault.Vault"]) -> bool:
             and authority.recovery_proven())
 
 
+def opens_beyond_policy() -> list[str]:
+    """The factors that still open the vault alone though the policy does not let either in
+    alone: a vault that waits for its change-over to both, or a slot that a one-factor policy
+    keeps until the owner answers."""
+    wanted = _factor_slots(pk.load_config())
+    if wanted not in ({vault.JOINT}, {"password"}, {"key"}) or vault.header_state() != "ok":
+        return []
+    have = vault.factors()
+    return [name for name in ("password", "key") if name in have and name not in wanted]
+
+
 def vault_both() -> Optional[str]:
     """Where the vault is in its change-over to the joint slot, for a gate that asks for its
     password and its key together: ``done``, ``waiting`` (it still opens with one factor) or
@@ -136,9 +147,10 @@ class Refused(Exception):
 
 
 class NeedsAnswer(Refused):
-    """The change would leave the vault with no way in but the password and the key together,
-    and the user has not been told so. It is made when they answer yes (``without_code``), or
-    once a recovery code is confirmed. Nothing was changed. The message says the price."""
+    """The change would take a way into the vault away, the user has not been told so, and no
+    recovery code was seen to open the vault. It is made when they answer yes
+    (``without_code``), or once a code proves itself. Nothing was changed. The message says
+    the price (:func:`price`)."""
 
 
 class Unfinished(Exception):
@@ -146,12 +158,29 @@ class Unfinished(Exception):
     the user and says what is still true."""
 
 
+#: Under each policy that takes a way into the vault away: what then opens it, and what losing
+#: costs everything.
+_LEFT = {
+    "both": ("the encrypted vault opens only with the admin password and the key together",
+             "either the password or the key"),
+    "password": ("only the admin password opens the encrypted vault, and the key no longer does",
+                 "the password"),
+    "key": ("only the key opens the encrypted vault, and the admin password no longer does",
+            "the key"),
+}
+
+
+def price(policy: str) -> str:
+    """What is said before *policy* takes a way into the vault away and no recovery code was
+    seen to open it. The one question: every surface asks it in these words."""
+    opens, lost = _LEFT[policy]
+    return (f"With '{policy}' {opens}. There is no recovery code that was seen to open this "
+            f"vault, so if {lost} is ever lost, everything in the vault is lost for good. Make "
+            "a recovery code first, or answer yes to go on without one. Nothing was changed.")
+
+
 #: What is said before the vault is left with no way in but the password and the key together.
-BOTH_WITHOUT_CODE = (
-    "With 'both' the encrypted vault opens only with the admin password and the key together. "
-    "There is no confirmed recovery code, so if either the password or the key is ever lost, "
-    "everything in the vault is lost for good. Make a recovery code first, or answer yes to go "
-    "on without one. Nothing was changed.")
+BOTH_WITHOUT_CODE = price("both")
 
 #: What is said before the recovery code of a vault that needs both is removed.
 LAST_WAY_OUT = (
@@ -509,9 +538,11 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
     to be written needs its secret: *password* is the admin password as typed, and the key is
     read from *drives* or the system's key drives. *authority* is the open vault.
 
-    Entering ``both`` when no confirmed recovery code opens the vault is refused with the price
-    (:class:`NeedsAnswer`) unless *without_code* is the user's yes. Choosing ``both`` again
-    finishes the change-over of a vault that waits for it.
+    A change that takes a way into the vault away (``both`` from one slot for each factor, or
+    ``password`` or ``key`` from a slot of the other factor) is refused with the price
+    (:func:`price`, :class:`NeedsAnswer`) before anything else is asked, unless a recovery code
+    was seen to open the vault (:func:`way_out`) or *without_code* is the user's yes. Choosing
+    the policy again finishes such a change of a vault that waits for it.
 
     Raises:
         ValueError: no such policy, or one that asks for a factor the gate does not have.
@@ -531,11 +562,11 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
         if not _to_write(wanted, have):
             _write_policy(policy)
             return
+        if vault.JOINT not in have and not way_out(authority) and not without_code:
+            raise NeedsAnswer(BOTH_WITHOUT_CODE)
         _needs_the_vault_open(authority)
         joint = vault.joint_secret(_secret("password", password, drives),
                                    _secret("key", password, drives))
-        if vault.JOINT not in have and not way_out(authority) and not without_code:
-            raise NeedsAnswer(BOTH_WITHOUT_CODE)
         _staged_and_opened(authority, vault.JOINT, joint, beside_joint=False)
         _write_policy(policy)
         try:
@@ -543,8 +574,10 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
         except Exception as failed:  # noqa: BLE001 (the gate has the policy: say what is true)
             raise Unfinished(_UNFINISHED.format(policy=policy)) from failed
         return
-    missing = _to_write(wanted, have)
-    if missing or (have & {"password", "key", vault.JOINT}) - wanted:
+    missing, dropped = _to_write(wanted, have), (have & {"password", "key", vault.JOINT}) - wanted
+    if dropped & {"password", "key"} and not way_out(authority) and not without_code:
+        raise NeedsAnswer(price(policy))
+    if missing or dropped:
         _needs_the_vault_open(authority)
     made = {name: _secret(name, password, drives) for name in sorted(missing)}
     for name, secret in made.items():
@@ -552,7 +585,7 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
     _write_policy(policy)
     if authority is not None:
         try:
-            _follow_the_gate(authority)
+            _follow_the_gate(authority, told=True)
         except Exception as failed:  # noqa: BLE001 (the gate has the policy: say what is true)
             raise Unfinished(_UNFINISHED.format(policy=policy)) from failed
 
@@ -739,13 +772,17 @@ def _change_over(handle: "vault.Vault", joint: bytes) -> None:
         return
 
 
-def _follow_the_gate(handle: "vault.Vault") -> None:
+def _follow_the_gate(handle: "vault.Vault", *, told: bool = False) -> None:
     """Bring the vault's slots in line with the gate where no secret is needed to tell how.
 
     A factor the gate does not have keeps no slot: a password or a key that was not presented
     when the gate was rebuilt, a recovery code that was removed. A slot left there would still
     open the vault's file for whoever holds that secret. And a change of the recovery code that
     was cut short is finished or undone, by the rule at the top of this module.
+
+    A slot of a factor the gate still has goes only when *told*: a change of policy that asked
+    first, or had a proven recovery code. At an ordinary unlock it stays, and the state says
+    that it still opens the vault (:func:`opens_beyond_policy`).
     """
     cfg = pk.load_config()
     for name, fields in _GATE_FIELDS.items():
@@ -760,7 +797,8 @@ def _follow_the_gate(handle: "vault.Vault") -> None:
             handle.discard("key")
     elif wanted <= have:
         for name in sorted({"password", "key", vault.JOINT} - wanted):
-            handle.drop(name)
+            if name == vault.JOINT or told:
+                handle.drop(name)
     waiting, staged = "recovery_next" in cfg, "recovery" in vault.staged()
     if staged and not waiting:
         handle.promote("recovery")
