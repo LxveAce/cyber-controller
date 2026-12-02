@@ -26,7 +26,7 @@ from collections.abc import Callable
 from src.core import arm_gate
 from src.core.capture_correlate import CaptureCorrelator
 from src.core.capture_store import CaptureStore
-from src.core.cross_comm import AutoRouter, EventBus, TargetPool
+from src.core.cross_comm import AutoRouter, EventBus, RouteUncertain, TargetPool
 from src.core.device_manager import DeviceManager, Origin, PortState, SendRefused
 from src.core.lifecycle import CallbackScope
 from src.core.node_link import NodeLink
@@ -493,15 +493,15 @@ class CrossCommHub:
     def send_to_port(self, port: str, command: str) -> bool:
         """Deliver a routed command through :meth:`DeviceManager.send_text` and say whether it
         was written. See :meth:`_route`."""
-        return not self._route(port, command)
+        return self._route(port, command) == ""
 
-    def _route(self, port: str, command: str) -> str:
+    def _route(self, port: str, command: str) -> str | RouteUncertain:
         """The AutoRouter's sink. A routed command is the app's own initiative, so it goes only
         to a board identified on this connection.
 
-        Returns ``""`` when the command was written, else why it was not. A refusal (no live
-        connection, a board at its Dead Man's Switch prompt or not identified yet, a device with
-        no text command channel) is logged, never raised: this runs on a device's reader thread.
+        Returns ``""`` when the command was written, a reason when it was refused, or
+        ``RouteUncertain`` when the write raised and delivery cannot be known. This runs on a
+        device's reader thread, so refusals and uncertain writes are logged, not raised.
         """
         try:
             self.dm.send_text(port, command, origin=Origin.AUTOMATIC)
@@ -509,8 +509,8 @@ class CrossCommHub:
             log.warning("send_to_port: %s", refusal)
             return str(refusal)
         except Exception:
-            log.exception("send_to_port %s failed", port)
-            return f"the write to {port} failed"
+            log.exception("send_to_port %s raised; delivery is not known", port)
+            return RouteUncertain(f"the write to {port} raised and may have reached the board")
         return ""
 
     def _needs_confirm(self, port: str, text: str) -> bool:

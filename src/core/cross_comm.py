@@ -348,6 +348,11 @@ def _safe_render(template: str, mac: str, ssid: str, channel: Any) -> str:
     return _PLACEHOLDER_RE.sub(lambda m: values.get(m.group(1), ""), template)
 
 
+@dataclass(frozen=True)
+class RouteUncertain:
+    reason: str
+
+
 class AutoRouter:
     """Rules engine that routes targets to device commands.
 
@@ -359,14 +364,14 @@ class AutoRouter:
     def __init__(
         self,
         bus: EventBus,
-        send_command: Callable[[str, str], None],
+        send_command: Callable[[str, str], str | RouteUncertain | None],
         needs_confirm: Callable[[str, str], bool] | None = None,
     ) -> None:
         """
         Args:
             bus: EventBus to subscribe to ``target.added`` events.
             send_command: Callable(port, command) to execute matched rules. It may return a
-                sentence saying why nothing was written, which is reported as a refusal.
+                sentence saying why nothing was written or RouteUncertain when delivery is unknown.
             needs_confirm: Callable(port, text): would a person typing *text* to *port* have to
                 confirm it first? With it, a fire is checked the way a typed command is (see
                 :meth:`_refusal`). Without it, every match fires.
@@ -485,8 +490,8 @@ class AutoRouter:
             try:
                 unsent = self._send(rule.device_port, cmd)
             except Exception:
-                log.exception("AutoRouter send_command failed")
-                continue
+                log.exception("AutoRouter send_command raised; delivery is not known")
+                unsent = RouteUncertain("the send raised")
             if isinstance(unsent, str) and unsent:
                 self._bus.publish("route.refused", {
                     "rule": rule.name, "port": rule.device_port, "reason": unsent})
@@ -496,6 +501,17 @@ class AutoRouter:
             # The fire is not held for that: it says where the target came from.
             source = payload.get("device_source", "")
             kind, key = _sanitize_value(target_type.value), _sanitize_value(mac)
+            if isinstance(unsent, RouteUncertain):
+                self._bus.publish("route.uncertain", {
+                    "rule": rule.name, "port": rule.device_port, "source": source,
+                    "target": {"type": kind, "key": key}, "reason": unsent.reason,
+                    "words": (
+                        f"Rule '{rule.name}' tried to send its command to {rule.device_port} for "
+                        f"the {kind} {key} that {source or 'a board'} reported. The send raised, "
+                        "so the command may have reached the board. A board that prints the names "
+                        "other devices send can be made to print such a row by a device nearby, so "
+                        "that target may not be there.")})
+                continue
             self._bus.publish("route.fired", {
                 "rule": rule.name, "port": rule.device_port, "source": source,
                 "target": {"type": kind, "key": key},

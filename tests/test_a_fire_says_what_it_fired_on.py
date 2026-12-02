@@ -54,7 +54,7 @@ def _router(send=None, needs_confirm=None, **rule_fields):
     def record(topic, payload):
         events.append((topic, payload, list(sent)))
 
-    for topic in ("route.fired", "route.refused"):
+    for topic in ("route.fired", "route.refused", "route.uncertain"):
         bus.subscribe(topic, record)
     fields = dict(name="r", device_port=BOARD, command_template="channel {channel}", cooldown=0.0)
     fields.update(rule_fields)
@@ -206,7 +206,7 @@ def test_a_send_that_gave_a_reason_is_refused_and_does_not_fire():
     router.close()
 
 
-def test_a_send_that_raised_does_not_fire_and_does_not_refuse():
+def test_a_send_that_raised_says_the_command_may_have_reached_the_board():
     def send(_port, _command):
         raise OSError("gone")
 
@@ -214,7 +214,12 @@ def test_a_send_that_raised_does_not_fire_and_does_not_refuse():
 
     bus.publish("target.added", _target())
 
-    assert events == []
+    assert _topics(events) == ["route.uncertain"]
+    assert events[0][1]["port"] == BOARD
+    assert events[0][1]["reason"] == "the send raised"
+    assert events[0][1]["target"] == {"type": "ap", "key": "AA:BB:CC:DD:EE:FF"}
+    assert "may have reached the board" in events[0][1]["words"]
+    assert "did not fire" not in events[0][1]["words"]
     router.close()
 
 

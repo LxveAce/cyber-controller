@@ -4,10 +4,12 @@ tests pin the assembly + the routed-command send sink so the UI can stay a thin 
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from src.core.broadcast import BroadcastVerb
-from src.core.cross_comm import EventBus, RoutingRule, TargetPool
+from src.core.cross_comm import EventBus, RouteUncertain, RoutingRule, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.models.device import Device
@@ -88,6 +90,21 @@ def test_send_to_port_skips_a_dead_connection():
     hub = CrossCommHub(dm)
     hub.send_to_port("COM_D", "stop")
     assert conn.written == []  # a disconnected port is not written to
+
+
+def test_a_write_that_raised_after_handover_has_an_uncertain_result():
+    handed = []
+
+    def send_text(port, command, **_kwargs):
+        handed.append((port, command))
+        raise OSError("the write raised after bytes were handed out")
+
+    hub = SimpleNamespace(dm=SimpleNamespace(send_text=send_text))
+    outcome = CrossCommHub._route(hub, "BOARD", "channel 6")
+
+    assert handed == [("BOARD", "channel 6")]
+    assert isinstance(outcome, RouteUncertain)
+    assert outcome.reason == "the write to BOARD raised and may have reached the board"
 
 
 def test_router_dispatches_through_the_hub_send_sink():
