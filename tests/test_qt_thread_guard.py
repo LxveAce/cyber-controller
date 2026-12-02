@@ -60,7 +60,7 @@ def the_end_of_a_run(monkeypatch) -> tuple:
     class Session:
         config, exitstatus = Config(), 0
 
-    monkeypatch.setattr(conftest.shutil, "rmtree", lambda *args, **kwargs: None)
+    monkeypatch.setitem(conftest._device_guards(), "rmtree", lambda *args, **kwargs: None)
     conftest.pytest_sessionfinish(Session, 0)
     return said, Session.exitstatus
 
