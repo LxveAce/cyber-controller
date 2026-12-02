@@ -65,13 +65,16 @@ def test_window_stays_visible_and_names_an_active_os_write(monkeypatch):
                              create_confirmation_dialog=lambda title, message:
                              dialogs.append((title, message)))
     view.create_window = lambda *_a, **_k: window
-    work = SimpleNamespace(active_writes=lambda: writing)
+    closed = []
+    work = SimpleNamespace(active_writes=lambda: writing,
+                           begin_close=lambda: closed.append(True))
     assert desktop._run_desktop_window(view, PORT, "token", os_work=work) == 0
     assert closing.handler() is False
     assert "External SSD" in dialogs[0][1]
     assert "must be written again" in dialogs[0][1]
     writing.clear()
     assert closing.handler() is True
+    assert closed == [True]
 
 
 # The window step, with webview doubled.
