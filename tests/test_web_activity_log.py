@@ -3,6 +3,7 @@ computer after the gate was asked again, and not filled by whoever has no sessio
 from __future__ import annotations
 
 import base64
+import contextlib
 import errno
 import json
 import os
@@ -465,6 +466,35 @@ def test_the_log_is_cleared_at_this_computer_and_one_record_says_so(home, rig):
     assert [(record["action"], record["details"]) for record in reply["records"]] == [
         ("log_cleared", {"records_removed": 5})]
     assert rig.actions() == ["log_cleared"] and rig.trail.verify_integrity() == (True, -1)
+
+
+def test_a_clear_without_the_shared_lock_removes_nothing(home, rig, monkeypatch):
+    rig.trail.record("before")
+
+    @contextlib.contextmanager
+    def unavailable(_path):
+        yield False
+
+    monkeypatch.setattr(audit_trail, "advisory_lock", unavailable)
+    answer = rig.clear()
+    assert answer.status_code == 409
+    assert "Another program holds the activity log" in answer.get_json()["message"]
+    assert rig.actions() == ["before"]
+
+
+def test_an_oldest_file_delete_without_the_shared_lock_removes_nothing(
+        home, full, monkeypatch):
+    before = {path.name: path.read_bytes() for path in full.trail.files()}
+
+    @contextlib.contextmanager
+    def unavailable(_path):
+        yield False
+
+    monkeypatch.setattr(audit_trail, "advisory_lock", unavailable)
+    answer = delete(full, "audit-trail.2.jsonl")
+    assert answer.status_code == 409
+    assert "Another program holds the activity log" in answer.get_json()["message"]
+    assert {path.name: path.read_bytes() for path in full.trail.files()} == before
 
 
 @pytest.mark.parametrize("how", [

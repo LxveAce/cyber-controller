@@ -411,6 +411,10 @@ class NotRecorded(Exception):
     text is what the system said when it kept a file of the log."""
 
 
+class LogBusy(Exception):
+    """Another program holds the shared lock, so no destructive action began."""
+
+
 def _lines_from_the_end(path: Path) -> Iterator[bytes]:
     """The lines of the file that are not empty, last first, read in pieces from its end. A long
     file is not read whole for its last line or its last page."""
@@ -1136,7 +1140,9 @@ class AuditTrail:
         if self._persist_path is None:
             raise NoSuchFile(name)
         with self._lock:
-            with self._locked():
+            with self._locked() as locked:
+                if not locked:
+                    raise LogBusy("Another program holds the activity log.")
                 files = self.files()
                 if name not in [file.name for file in files]:
                     raise NoSuchFile(name)
@@ -1180,6 +1186,8 @@ class AuditTrail:
             else:
                 gone, removed_any = 0, False
                 with self._locked() as held:
+                    if not held:
+                        raise LogBusy("Another program holds the activity log.")
                     counted = self.not_written()
                     try:
                         self._drop_count()

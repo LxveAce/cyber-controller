@@ -144,6 +144,9 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
         proved(sent("current"))
         try:
             removed = trail.clear()
+        except audit_trail.LogBusy:
+            return jsonify({"error": "log_busy", "message":
+                            "Another program holds the activity log. Nothing was removed."}), 409
         except audit_trail.NotCleared as held:
             return jsonify({"error": "not_cleared", "message":
                             f"The activity log could not be cleared. The system said: {held}. "
@@ -180,6 +183,9 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
         proved(asked)
         try:
             held = trail.delete_oldest(name, asked["first"])
+        except audit_trail.LogBusy:
+            return jsonify({"error": "log_busy", "message":
+                            "Another program holds the activity log. Nothing was removed."}), 409
         except audit_trail.NoSuchFile:
             return jsonify({"error": "no_such_file", "message":
                             f"There is no file of the activity log called {name}."}), 404
