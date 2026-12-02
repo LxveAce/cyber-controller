@@ -971,7 +971,9 @@ def test_a_flash_that_raises_does_not_say_that_nothing_was_written(bench, monkey
 
     outcome = b.flash()
 
-    assert outcome == FlashOutcome(False, wrote=None, message="Flash failed. division by zero")
+    assert outcome == FlashOutcome(
+        False, wrote=None, message=("Flash failed. The app cannot tell how far the work got. "
+                                    "Check the diagnostic report for details."))
     assert b.engine.is_port_busy(PORT) is False, "the port is let go"
 
 
