@@ -217,13 +217,11 @@ class _Pass:
     written: a known name that is one of them would tell the reader the name by its mark. A
     port keeps the number it was given where it was first seen, and ``removed`` counts every
     part, as ``key_lines_by_source`` counts the lines that lost something to a private key in
-    each known section and ``key_runs`` what was taken out after a key that did not end
-    plainly."""
+    each known section."""
 
     known: redaction.Known
     ports: tuple[str, ...] = ()
     removed: dict[str, int] = field(default_factory=dict)
-    key_runs: int = 0
     key_lines_by_source: dict[str, int] = field(default_factory=dict)
 
     def __call__(self, text: str, *, source: str = "") -> str:
@@ -231,7 +229,6 @@ class _Pass:
         self.ports = done.ports
         for kind, count in done.removed.items():
             self.removed[kind] = self.removed.get(kind, 0) + count
-        self.key_runs += done.key_runs
         if done.key_lines and source:
             self.key_lines_by_source[source] = (self.key_lines_by_source.get(source, 0)
                                                 + done.key_lines)
@@ -281,14 +278,12 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
             f"Taken out before you saw it: {_counted(handed.removed)}." if handed.removed
             else "Nothing that the app looked for was found." if not_looked_for
             else "Nothing private that the app knows of was found."]
+    if handed.key_lines_by_source:
+        head.append("After a private key begins, whole lines are withheld through the end of "
+                    f"their source or until {redaction.KEY_REACH} lines in a row cannot be key data.")
     for source, count in handed.key_lines_by_source.items():
         head.append("Possible private-key data was withheld from "
                     f"{count} {'line' if count == 1 else 'lines'} in {source}.")
-    if handed.key_runs:
-        head.append("After a private key that did not end as a key ends, "
-                    + ("1 piece of text that could be part of it was" if handed.key_runs == 1 else
-                       f"{handed.key_runs} pieces of text that could be part of it were")
-                    + " taken out of the lines after it.")
     if not_looked_for:
         head.append("Not looked for, as shorter than three letters (four for a secret), not "
                     f"text, past the first {redaction.MOST_VALUES:,} values, or a part of an "
