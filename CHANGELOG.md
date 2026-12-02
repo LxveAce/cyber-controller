@@ -95,6 +95,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - When a routing rule sends a command, the destination board's terminal says which target a board reported and that a nearby device may have made it print the row. If the write raises, the terminal says the command may have reached the board.
 - Adding or arming a dangerous routing rule asks for consent with words that say a nearby device can make a connected board report a target that is not there, with an address or a name it chose.
 - Signed-in reads of `/api/version` now include the running version, the recorded version, the installation outcome and any warning.
+- Firmware rows now say which outside tool their selected backend needs, where the app found it, what it could read of its version, whether its command is known to work, and what to do next. `GET /api/firmware-requirements` can check a selected profile and build on request. It starts a bounded version check only with `check_versions=1`; an ordinary firmware list starts none.
+- `GET /api/recon/requirements` gives the Nmap path and version Recon found and says that its built-in scanner needs no outside tool. The active Orbic install says it needs no adb, while the retained legacy install still does.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
