@@ -19,7 +19,6 @@ from src.security import win_acl
 from src.security.audit_trail import AuditTrail
 
 
-
 def test_remove_line_callback_is_idempotent():
     conn = SerialConnection("COM_TEST")  # Only callbacks are needed. The port stays closed.
     seen = []
