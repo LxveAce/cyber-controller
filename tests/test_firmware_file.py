@@ -560,6 +560,14 @@ def test_a_partition_for_the_app_can_begin_right_after_the_table():
                                    ) == firmware_file.AppPlace("factory", 0x9000, 1, None)
 
 
+def test_a_sector_aligned_app_offset_that_is_not_0x10000_aligned_is_currently_accepted():
+    listed = table(VectorPartition("nvs", 1, 2, 0x9000, 0x8000),
+                   VectorPartition("factory", 0, 0, 0x11000, 0x10000))
+
+    assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.AppPlace(
+        "factory", 0x11000, 0x10000, None)
+
+
 @pytest.mark.parametrize("partition, said", [
     (VectorPartition("otadata", 1, 0, 0x8000, 0x2000),
      "the partition otadata of its table is said to begin at 0x8000 and to hold 8192 bytes, "
