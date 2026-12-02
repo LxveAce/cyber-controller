@@ -433,7 +433,7 @@ def _putty_keys(text: str) -> Iterator[Found]:
                 break
             read, at = line.end(), line.start("line") + run.end("run")
         if at:
-            yield start, at, "<private-key>", "private-key"
+            yield start, at, "<key>", "private-key"
         since = read
 
 
@@ -446,7 +446,7 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
     start = _line_start(text, begin.start(), since)
     read = begin.end()
     dresses = {_shape(text[start:begin.start()])}
-    marks: list[Found] = [(start, read, "<private-key>", "private-key")]
+    marks: list[Found] = [(start, read, "<key>", "private-key")]
     quiet = 0
     while line := _KEY_LINE.match(text, read):
         read = line.end()
@@ -459,7 +459,7 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
                         or _LONG_RUN.search(body)
                         or any(dress and shape.startswith(dress) for dress in dresses))
         quiet = 0 if possible else quiet + 1
-        marks.append((line.start("line"), read, "<private-key>",
+        marks.append((line.start("line"), read, "<key>",
                       "private-key" if opening else None))
         if quiet == KEY_REACH:
             break
