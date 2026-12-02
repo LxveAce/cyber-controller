@@ -1729,12 +1729,13 @@ def test_a_windowed_unlock_asks_in_a_window(home, monkeypatch, answer, done):
     assert (gate_admin.vault_both() == "done") is done
 
 
-def test_an_unlock_with_a_proven_code_takes_away_a_kept_slot(home):
+def test_an_unlock_with_a_proven_code_keeps_a_kept_slot_until_it_is_answered(home):
     code = an_old_password_policy_gate(home, code=True)
 
     granted, opened = home.unlock("p0")
 
-    assert granted and opened is not None and vault.factors() == ["password", "recovery"]
+    assert granted and opened is not None
+    assert sorted(vault.factors()) == ["key", "password", "recovery"]
     assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
 
 
