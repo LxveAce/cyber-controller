@@ -12,6 +12,8 @@ import re
 import time
 from typing import NamedTuple, Optional
 
+import psutil
+
 #: The names Windows keeps for its devices (Microsoft, "Naming Files, Paths, and Namespaces").
 _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3]",
                      re.IGNORECASE)
@@ -104,10 +106,19 @@ def secure_file(path: str) -> None:
         pass
 
 
+def _holder_alive(owner: bytes) -> bool:
+    """Whether the process that made a marker is still the same live process."""
+    try:
+        pid, started = owner.decode("ascii").split(":")
+        return psutil.Process(int(pid)).create_time() == float(started)
+    except psutil.AccessDenied:
+        return True
+    except (psutil.NoSuchProcess, ValueError, UnicodeError):
+        return False
+
+
 def _remove_old_markers(folder: str, now: float) -> None:
-    """Remove the markers in *folder* that are more than a day old. A program that held a name
-    and was stopped before it let go of it left them. What the system refuses here is left for
-    a later taker."""
+    """Remove a day-old marker only when its holder is gone."""
     try:
         names = os.listdir(folder)
     except OSError:
@@ -116,6 +127,9 @@ def _remove_old_markers(folder: str, now: float) -> None:
         marker = os.path.join(folder, name)
         try:
             if name.endswith(_MARKER) and now - os.path.getmtime(marker) > _MARKER_KEPT_SECONDS:
+                with open(marker, "rb") as held:
+                    if _holder_alive(held.read(80)):
+                        continue
                 os.remove(marker)
         except OSError:
             pass
@@ -151,8 +165,8 @@ class Kept(NamedTuple):
 
         Nothing is made under the name itself, so until the one who asked puts its file there
         the folder has no file of that name to list, open or delete. ``let_go`` removes the
-        marker once the file is in place or the work failed. A marker that a program which was
-        stopped left behind is removed by a later taker once it is more than a day old.
+        marker once the file is in place or the work failed. A marker left by a stopped program
+        is removed after a day; a live holder keeps its name however long it writes.
         """
         if is_device_name(stem):
             stem = "_" + stem
@@ -161,7 +175,8 @@ class Kept(NamedTuple):
         count, path = 1, os.path.join(folder, stem + self.ending)
         while True:
             try:
-                open(path + _MARKER, "xb").close()
+                with open(path + _MARKER, "xb") as marker:
+                    marker.write(f"{os.getpid()}:{psutil.Process().create_time()}".encode("ascii"))
             except FileExistsError:
                 pass
             else:
