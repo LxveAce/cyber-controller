@@ -1805,3 +1805,17 @@ def test_the_limit_an_old_slot_grafted_back_opens_with_one_factor_and_is_not_cal
     assert reads_what_was_stored({"key": home.key()})
     assert gate_admin.vault_both() == "waiting"
     assert access_gate.gate_state()["vault_opens_alone"] == ["key"]
+
+
+def test_a_password_alone_takes_the_key_s_old_slot_away_as_its_warning_says(home):
+    code = a_gate_with_both(home)
+    (home.stick / pk.KEY_FILENAME).unlink()
+    access_gate.revoke_current_vault()
+    opened = home.unlock(code)[1]
+    assert "key" in vault.factors()
+
+    gate_admin.change_password("p-new", opened, alone=True)
+
+    assert vault.factors() == ["password", "recovery"]
+    assert reads_what_was_stored({"password": b"p-new"})
+    assert "The key no longer opens it." in access_gate.ALONE_WORDS

@@ -303,7 +303,8 @@ def change_password(new: str, authority: Optional["vault.Vault"], *,
     audit_trail.note("access_gate_password_set")
     if alone:
         audit_trail.note("access_gate_policy_set", {"policy": "password"})
-    _finish(name, secret, authority)
+    # A password alone was asked for with its warning that the key no longer opens the vault.
+    _finish(name, secret, authority, told=alone)
 
 
 def _is_scanned(target: Path, drives: Optional[list[Path]]) -> bool:
@@ -377,13 +378,15 @@ def enroll_key(target: str | Path, authority: Optional["vault.Vault"], *,
     return kid
 
 
-def _finish(name: str, secret: bytes, authority: Optional["vault.Vault"]) -> None:
+def _finish(name: str, secret: bytes, authority: Optional["vault.Vault"], *,
+            told: bool = False) -> None:
     """The last step of a change that has taken effect: the vault's side. A failure here leaves
-    both slots, which every reader accepts, and :func:`settle` tidies it at the next unlock."""
+    both slots, which every reader accepts, and :func:`settle` tidies it at the next unlock.
+    *told* is :func:`_follow_the_gate`'s."""
     try:
         if authority is not None:
             authority.promote(name)
-            _follow_the_gate(authority)
+            _follow_the_gate(authority, told=told)
         elif not vault.exists():
             vault.set_factor(name, secret)
     except Exception:  # noqa: BLE001
