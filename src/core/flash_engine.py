@@ -1752,11 +1752,6 @@ class FlashEngine:
             if progress:
                 progress(0, message)
             return FlashOutcome(False, message=message, wrote=None, stopped=stopped)
-        if code == -2:
-            # A plain -2 is not the runner's CANCELLED marker. Keep its prior last event.
-            if progress:
-                progress(0, "Flash failed")
-            return FlashOutcome(False, wrote=True)
         detail = f" (exit {code})" if code > 0 else ""
         message = ("" if code == 0 else f"The {os.path.basename(program)} tool ended with an error"
                    f"{detail}. "

@@ -1397,7 +1397,9 @@ def test_a_port_whose_tool_was_seen_to_end_is_free_when_its_work_is(monkeypatch,
     (tool_process.CANCELLED, FlashOutcome(
         False, message="Cancelled while dfu-util.exe was writing. What it had written to the "
                        "board is not known.", wrote=None, stopped="cancelled")),
-    (-2, FlashOutcome(False, wrote=True))],
+    (-2, FlashOutcome(
+        False, message="The dfu-util.exe tool ended with an error. What is on the board now "
+                       "is not known.", wrote=True))],
     ids=["the app ended it", "it ended with -2 by itself"])
 def test_another_tool_that_was_cancelled_wrote_what_nobody_knows(monkeypatch, tmp_path, code,
                                                                  record):
@@ -1419,7 +1421,7 @@ def test_another_tool_that_was_cancelled_wrote_what_nobody_knows(monkeypatch, tm
         lambda percent, message: said.append(message))
 
     assert outcome == record
-    assert said[-1] == (record.message or "Flash failed")
+    assert said[-1] == record.message
 
 
 def a_uf2_drive(monkeypatch, tmp_path, during):
