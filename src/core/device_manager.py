@@ -781,10 +781,8 @@ class DeviceManager:
             # Listening before the port opens, so the very first line can be the gate prompt.
             # A reply can arrive on the thread that is writing, so the lock is re-entrant.
             wire_lock = threading.RLock()
-            from src.protocols import resolve_protocol_name
             watch = GateWatch(
                 port, barrier=wire_lock, air=self._prints_from_air,
-                relay=resolve_protocol_name(fw) == "lxvenode",
                 relay_now=lambda: self._relay_on_port(port))
             with self._lock:
                 held = self._held_relay_gates.get(port)

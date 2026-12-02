@@ -33,23 +33,29 @@ def change(name: str, file: str, old: str, new: str) -> None:
     base.MUTATIONS.append((name, "gate", file, old, new))
 
 
-change("a port known as a node at open is treated as plain", MANAGER,
-       'relay=resolve_protocol_name(fw) == "lxvenode",', "relay=False,")
 change("naming a live port as a node does not latch the guard", MANAGER,
-       'if wire is not None and resolve_protocol_name(firmware) == "lxvenode":',
-       "if wire is not None and False:")
+       'wire.watch.use_record(\n                None if not firmware.strip() else resolve_protocol_name(firmware) == "lxvenode")',
+       "wire.watch.use_record(False)")
 change("replacing a live record with a node does not latch the guard", MANAGER,
-       "if wire is not None and self._relay_on_port(device.port):",
-       "if wire is not None and False:")
+       "wire.watch.use_record(self._relay_on_port(device.port))",
+       "wire.watch.use_record(False)")
 change("the reader does not look up the current port record", MANAGER,
        "relay_now=lambda: self._relay_on_port(port))",
        "relay_now=lambda: False)")
 change("the current port record is ignored", MANAGER,
-       "device = self._devices.get(port)\n        return device is not None",
-       "device = None\n        return device is not None")
+       "device = self._devices.get(port)\n        if device is None or not device.firmware.strip():",
+       "device = None\n        if device is None or not device.firmware.strip():")
 change("a plain port is treated as a node", MANAGER,
-       'return device is not None and resolve_protocol_name(device.firmware) == "lxvenode"',
-       "return device is not None")
+       'return resolve_protocol_name(device.firmware) == "lxvenode"',
+       "return True")
+change("an unnamed record is treated as named plain", MANAGER,
+       "if device is None or not device.firmware.strip():",
+       "if device is None:")
+change("a named plain record does not override a node-looking line", WATCH,
+       "if record is not None:\n            self.use_record(record)",
+       "if False:\n            self.use_record(record)")
+change("a named plain record does not drop an earlier line latch", WATCH,
+       "self._line_relay = node", "self._line_relay = self._line_relay or node")
 change("the watch does not cut a relayed frame", WATCH,
        "records = LxveNodeProtocol().frames(line, payloads=True)", "records = [line]")
 change("the watch sees the rx wrapper instead of its text", WATCH,
@@ -62,7 +68,7 @@ change("a printed prompt ends a node erase question", WATCH,
        "self.erase_asked = kind == ERASE_ASKED or (self.relay and self.erase_asked)",
        "self.erase_asked = kind == ERASE_ASKED")
 change("a node frame does not name its port to the watch", WATCH,
-       "(_NODE_FRAME.match(line) is not None)", "False")
+       "elif _NODE_FRAME.match(line) is not None:", "elif False:")
 change("a lowercase node-like line lifts a plain guard", WATCH,
        "not _NODE_LIKE.match(line)", "not _NODE_FRAME.match(line)")
 change("a node unlock takes its form from a printed alias", WATCH,
