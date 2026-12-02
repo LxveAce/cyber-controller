@@ -22,8 +22,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.core.resources import resource_path
 from src.core import flash_core, tool_process
+from src.core.resources import resource_path
 
 _SUBMODULE = resource_path("deadmans-switch")
 _HOST = _SUBMODULE / "host"
