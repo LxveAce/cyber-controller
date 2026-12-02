@@ -48,17 +48,31 @@ WORDS = ("ESP32-S2FH4 chip was placed into download mode using GPIO0.\\n"
          "esptool.py can not exit the download mode over USB. To run the app, reset the chip "
          "manually.\\nTo suppress this note, set --after option to 'no_reset'.")
 PRINTS = 'print("WARNING: ' + WORDS + '")'
-ENDS_WITH = 'raise SystemExit("Error: ' + WORDS + '")'
 NOTE = ("[note] The work is done. esptool could not restart the board over its USB port. "
         "Press the board's reset button to start it.")
 
 
-@pytest.mark.parametrize("ending", [PRINTS + "; raise SystemExit(1)", ENDS_WITH],
+@pytest.mark.parametrize("prefix, chip", [("WARNING:", "esp32s2"), ("Error:", "esp32s3")],
                          ids=["as esptool 4.7 says it", "as esptool 4.8 says it"])
-def test_a_flash_that_esptool_could_not_restart_the_board_after_is_a_flash_that_was_done(ending):
+def test_a_flash_that_esptool_could_not_restart_the_board_after_is_a_flash_that_was_done(
+        monkeypatch, prefix, chip):
     """esptool 4.7 and 4.8 end with 1 here, after "Hash of data verified." The app read a
-    complete flash of an S2 or S3 over the chip's own USB as one that failed."""
-    rc, lines = _run([sys.executable, "-c", "print('Hash of data verified.'); " + ending])
+    complete flash of an S2 or S3 over the chip's own USB as done."""
+    monkeypatch.setattr(flash_core, "_warn_esptool_version_once", lambda _on_line: None)
+
+    def tool(_argv, on_line, *, echo, **_kwargs):
+        on_line(tool_process.CommandEcho(echo))
+        on_line("Wrote 7 bytes at 0x00001000 in 0.1 seconds.")
+        on_line("Hash of data verified.")
+        on_line(f"{prefix} ESP32-S2FH4 chip was placed into download mode using GPIO0.")
+        on_line("esptool.py can not exit the download mode over USB. To run the app, reset the "
+                "chip manually.")
+        on_line("To suppress this note, set --after option to 'no_reset'.")
+        return 1
+
+    monkeypatch.setattr(tool_process, "run", tool)
+    rc, lines = _run(["python", "-m", "esptool", "--chip", chip, "write_flash", "0x1000",
+                      "firmware.bin"])
 
     assert rc == 0
     assert lines[-2:] == ["[exit 1]", NOTE]
@@ -92,6 +106,10 @@ def test_no_hint_on_unrelated_failure():
 def test_a_reset_phrase_in_a_non_esptool_argument_does_not_change_its_exit(monkeypatch):
     def failed(_argv, on_line, *, echo, **_kwargs):
         on_line(echo)
+        on_line("Wrote 7 bytes at 0x00001000 in 0.1 seconds.")
+        on_line("Hash of data verified.")
+        on_line("esptool.py can not exit the download mode over USB. To run the app, reset the "
+                "chip manually.")
         return 1
 
     monkeypatch.setattr(tool_process, "run", failed)
