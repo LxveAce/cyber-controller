@@ -94,5 +94,3 @@ def test_long_runs_among_other_words_keep_the_stretch_open():
     result = redaction.redact(source, redaction.Known())
     assert ("latekey" in result.text) is False
     assert (result.key_lines == 66) is True
-
-
