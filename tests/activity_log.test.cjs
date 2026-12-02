@@ -720,6 +720,10 @@ test('malformed check counts and a failed check never become a clean verdict', a
     assert.equal(log.verdict({ whole: true, records: 5, unread: 0, unchecked: bad }),
       'The check gave no answer that can be read.');
   }
+  assert.equal(log.verdict({ whole: true, records: '5', unread: 0, unchecked: 0 }),
+    'The check gave no answer that can be read.');
+  assert.equal(log.verdict({ whole: false, records: 9, first_bad: -1, unread: 0, unchecked: 0 }),
+    'The check gave no answer that can be read.');
   assert.match(log.verdict({ whole: false, records: 9, first_bad: 4, unread: 1, unchecked: 1 }),
     /^The chain breaks at record 5/);
   const p = await page({ answers: { '/api/activity-log/check': { status: 500,
