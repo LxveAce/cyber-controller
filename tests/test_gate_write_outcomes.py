@@ -20,13 +20,14 @@ def code_in(home):
     return opened, code
 
 
-def test_removal_finishes_after_gate_replace_reports_failure(home, monkeypatch):
+@pytest.mark.parametrize("fault", [StorageUnavailable, OSError])
+def test_removal_finishes_after_gate_replace_reports_failure(home, monkeypatch, fault):
     opened, code = code_in(home)
     save = pk.save_config
 
     def fail_after_replace(cfg):
         save(cfg)
-        raise StorageUnavailable("post-replace check failed")
+        raise fault("post-replace check failed")
 
     with monkeypatch.context() as patch:
         patch.setattr(pk, "save_config", fail_after_replace)
@@ -121,7 +122,8 @@ def test_removal_reports_unknown_when_gate_cannot_be_read_back(home, monkeypatch
     assert "Nothing was changed" not in said
 
 
-def test_policy_change_finishes_after_gate_replace_reports_failure(home, monkeypatch):
+@pytest.mark.parametrize("fault", [StorageUnavailable, OSError])
+def test_policy_change_finishes_after_gate_replace_reports_failure(home, monkeypatch, fault):
     opened = home.with_password()
     gate_admin.enroll_key(home.stick, opened, drives=home.drives)
     gate_admin.set_policy("either", opened)
@@ -130,7 +132,7 @@ def test_policy_change_finishes_after_gate_replace_reports_failure(home, monkeyp
     def fail_after_replace(cfg):
         save(cfg)
         if cfg.get("policy") == "password":
-            raise StorageUnavailable("post-replace check failed")
+            raise fault("post-replace check failed")
 
     with monkeypatch.context() as patch:
         patch.setattr(pk, "save_config", fail_after_replace)

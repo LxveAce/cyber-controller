@@ -584,7 +584,7 @@ def remove_recovery_code(authority: Optional["vault.Vault"] = None, *,
                           "was changed.") from failed
     try:
         had = pk.clear_recovery()
-    except StorageUnavailable as failed:
+    except Exception as failed:
         try:
             state, current = pk._read_config()
         except Exception:
@@ -740,7 +740,7 @@ _UNFINISHED = ("The gate now asks for what the policy '{policy}' says. The encry
 def _write_policy(policy: str) -> None:
     try:
         pk.set_policy(policy)
-    except StorageUnavailable as failed:
+    except Exception as failed:
         try:
             state, current = pk._read_config()
         except Exception:
