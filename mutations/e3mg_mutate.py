@@ -63,6 +63,8 @@ change("a printed prompt ends a node erase question", WATCH,
        "self.erase_asked = kind == ERASE_ASKED")
 change("a node frame does not name its port to the watch", WATCH,
        "(_NODE_FRAME.match(line) is not None)", "False")
+change("a lowercase node-like line lifts a plain guard", WATCH,
+       "not _NODE_LIKE.match(line)", "not _NODE_FRAME.match(line)")
 change("a node unlock takes its form from a printed alias", WATCH,
        'line = f"unlock {password}" if self.relay else unlock_line(password, self._said)',
        'line = unlock_line(password, self._said)')
