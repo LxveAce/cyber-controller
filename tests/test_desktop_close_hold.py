@@ -213,6 +213,50 @@ def test_second_close_after_a_bounded_error_can_finish():
     assert hold.request().may_close
 
 
+def test_bounded_wait_can_be_started_again_after_an_error():
+    active = [item()]
+    failed, waiting, release, closed = (threading.Event() for _ in range(4))
+    calls = []
+
+    def wait():
+        calls.append(True)
+        if len(calls) == 1:
+            raise TimeoutError("still erasing")
+        waiting.set()
+        release.wait()
+        active.clear()
+
+    hold = DesktopCloseHold(lambda: tuple(active), lambda: None, wait=wait)
+    hold.on_error(failed.set)
+    hold.on_safe(closed.set)
+    hold.request()
+    hold.close_when_safe()
+    assert failed.wait(5)
+    assert hold.status().error == "still erasing"
+    hold.close_when_safe()
+    assert waiting.wait(5)
+    assert hold.status().waiting
+    release.set()
+    assert closed.wait(5)
+    assert len(calls) == 2
+
+
+def test_explicit_close_asks_stop_and_reaches_teardown_once_with_held_port():
+    row = CloseWork("erase", "board A", "unknown",
+                    "The erase may still be running on the chip.", False)
+    begun, stopped, teardown = [], [], []
+    hold = DesktopCloseHold(lambda: (row,), lambda: begun.append(True),
+                            stop_now=lambda: stopped.append("board A"))
+    hold.on_safe(lambda: teardown.append(True))
+    assert not hold.request().may_close
+    assert hold.end_now().may_close
+    assert hold.request().may_close
+    assert hold.end_now().may_close
+    assert begun == [True]
+    assert stopped == ["board A"]
+    assert teardown == [True]
+
+
 def test_engine_work_without_a_dispatch_reservation_still_holds_close():
     tracker, engine = WorkTracker(), FlashEngine()
     with engine._port_guard("board C", "restore"):

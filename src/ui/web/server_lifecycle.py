@@ -38,6 +38,7 @@ class CloseDecision:
     work: tuple[CloseWork, ...]
     error: str = ""
     requested: bool = False
+    waiting: bool = False
 
 
 @dataclass(frozen=True)
@@ -67,17 +68,21 @@ class DesktopCloseHold:
     def __init__(self, active: Callable[[], tuple[CloseWork, ...]],
                  begin_close: Callable[[], None],
                  before_request: Callable[[], list[str]] = lambda: [],
-                 wait: Callable[[], None] | None = None):
+                 wait: Callable[[], None] | None = None,
+                 stop_now: Callable[[], None] = lambda: None):
         self._active = active
         self._begin_close = begin_close
         self._before_request = before_request
         self._wait = wait
+        self._stop_now = stop_now
         self._lock = threading.Lock()
         self._started = False
         self._error = ""
         self._requested = False
         self._stopped: tuple[CloseWork, ...] = ()
         self._wait_started = False
+        self._forced = False
+        self._safe_notified = False
         self._on_safe: Callable[[], None] = lambda: None
         self._on_error: Callable[[], None] = lambda: None
 
@@ -104,11 +109,14 @@ class DesktopCloseHold:
 
     def _decision(self) -> CloseDecision:
         active = self._active()
-        return CloseDecision(self._started and not active and not self._error,
-                             active + self._stopped, self._error, self._requested)
+        return CloseDecision(self._forced or self._started and not active and not self._error,
+                             active + self._stopped, self._error, self._requested,
+                             self._wait_started)
 
     def request(self) -> CloseDecision:
         with self._lock:
+            if self._forced:
+                return self._decision()
             stopped = self._before_request() or []
             self._stopped += tuple(CloseWork("OS image", target, "stopped",
                                              "Nothing was written to this drive.", True)
@@ -124,31 +132,66 @@ class DesktopCloseHold:
 
     def dismiss(self) -> CloseDecision:
         with self._lock:
-            if not self._started:
+            if not self._wait_started:
                 self._requested = False
+            if not self._started:
                 self._stopped = ()
             return self._decision()
 
     def close_when_safe(self) -> CloseDecision:
         with self._lock:
+            if self._forced:
+                return self._decision()
             self._requested = True
             self._stopped = ()
             self._begin()
+            if self._started and not self._wait_started:
+                self._error = ""
             if self._wait is not None and not self._wait_started and not self._error:
                 self._wait_started = True
                 threading.Thread(target=self._wait_and_report, name="cc-desktop-close-wait",
                                  daemon=True).start()
             return self._decision()
 
+    def end_now(self) -> CloseDecision:
+        with self._lock:
+            if self._forced:
+                return self._decision()
+            self._requested = True
+            self._stopped = ()
+            self._begin()
+            try:
+                self._stop_now()
+            except Exception as exc:
+                self._error = str(exc)
+            self._forced = True
+            notify = not self._safe_notified
+            self._safe_notified = True
+            answer = self._decision()
+        if notify:
+            self._on_safe()
+        return answer
+
     def _wait_and_report(self) -> None:
         try:
             self._wait()
         except Exception as exc:
             with self._lock:
-                self._error = str(exc)
-            self._on_error()
+                self._wait_started = False
+                if not self._forced:
+                    self._error = str(exc)
+                    notify = True
+                else:
+                    notify = False
+            if notify:
+                self._on_error()
         else:
-            self._on_safe()
+            with self._lock:
+                self._wait_started = False
+                notify = not self._safe_notified
+                self._safe_notified = True
+            if notify:
+                self._on_safe()
 
 
 def tracked_board_work(tracker, engine) -> tuple[CloseWork, ...]:

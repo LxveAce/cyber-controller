@@ -5,18 +5,25 @@
   if (!notice) return;
   var words = document.getElementById("desktop-close-words");
   var status = document.getElementById("desktop-close-status");
-  var keep = document.getElementById("desktop-close-keep");
-  var whenSafe = document.getElementById("desktop-close-when-safe");
+  var keep = /** @type {HTMLButtonElement} */ (document.getElementById("desktop-close-keep"));
+  var whenSafe = /** @type {HTMLButtonElement} */ (document.getElementById("desktop-close-when-safe"));
+  var endNow = /** @type {HTMLButtonElement} */ (document.getElementById("desktop-close-end-now"));
+  var choices = document.getElementById("desktop-close-choices");
+  var confirmation = document.getElementById("desktop-close-confirmation");
+  var confirmWords = document.getElementById("desktop-close-confirm-words");
+  var back = document.getElementById("desktop-close-back");
+  var confirmEnd = /** @type {HTMLButtonElement} */ (document.getElementById("desktop-close-confirm-end"));
   var pending = false;
-  var waiting = false;
+  var confirming = false;
+  var current = null;
   var generation = 0;
 
-  function ask(path) {
+  function ask(path, body) {
     return fetch("/api/desktop-close/" + path, {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
-      body: "{}"
+      body: JSON.stringify(body || {})
     }).then(function (response) {
       if (!response.ok) throw new Error("close status unavailable");
       return response.json();
@@ -24,21 +31,37 @@
   }
 
   function render(answer) {
+    current = answer;
     notice.hidden = !answer.requested;
     if (!answer.requested) {
-      waiting = false;
+      confirming = false;
       keep.disabled = false;
       whenSafe.disabled = false;
+      endNow.disabled = false;
+      confirmation.hidden = true;
+      choices.hidden = false;
       return;
     }
     words.textContent = answer.work.map(function (work) {
       return work.kind + " " + (work.relation || "on") + " " + work.target + ": " + work.phase + ". " + work.consequence;
     }).join("\n") || (answer.error ? "Close did not finish." : "Work has ended. Closing the app.");
+    confirmWords.textContent = answer.work.map(function (work) {
+      var line = work.kind + " " + (work.relation || "on") + " " + work.target + ": " + work.consequence;
+      if (work.phase === "stopped") return line;
+      if (work.kind === "OS image" && (work.phase === "writing" || work.phase === "read-back")) {
+        return line + " This raw write has no stop in the app. It may continue in the background until it ends or the 15-minute close ceiling is reached.";
+      }
+      return line + " The app will ask it to stop. If its tool cannot stop, it may continue in the background until it ends or the 15-minute close ceiling is reached.";
+    }).join("\n");
     status.textContent = answer.error
       ? "Close did not finish: " + answer.error + ". The app is still open."
-      : waiting ? "The app will close when this work is safe to leave." : "";
-    keep.disabled = waiting;
-    whenSafe.disabled = waiting;
+      : answer.waiting ? "The app will close when this work is safe to leave." : "";
+    whenSafe.textContent = answer.error ? "Keep waiting" : "Close when this work is safe to leave";
+    keep.disabled = !!answer.waiting;
+    whenSafe.disabled = !!answer.waiting;
+    endNow.disabled = false;
+    confirmation.hidden = !confirming;
+    choices.hidden = confirming;
   }
 
   function refresh() {
@@ -60,13 +83,37 @@
   });
   whenSafe.addEventListener("click", function () {
     generation += 1;
-    waiting = true;
     keep.disabled = true;
     whenSafe.disabled = true;
     return ask("when-safe").then(render).catch(function () {
       status.textContent = "Could not ask the app to close. Keep the app open.";
-      waiting = false;
       keep.disabled = false;
+      whenSafe.disabled = false;
+    });
+  });
+  endNow.addEventListener("click", function () {
+    confirming = true;
+    if (current) render(current);
+  });
+  function goBack() {
+    confirming = false;
+    if (current) render(current);
+  }
+  back.addEventListener("click", goBack);
+  function refuseKeyboardChoice(event) {
+    if (event.key === "Enter" || event.key === "Escape") {
+      event.preventDefault();
+      if (event.key === "Escape") goBack();
+    }
+  }
+  confirmEnd.addEventListener("keydown", refuseKeyboardChoice);
+  confirmation.addEventListener("keydown", refuseKeyboardChoice);
+  confirmEnd.addEventListener("click", function () {
+    generation += 1;
+    confirmEnd.disabled = true;
+    return ask("end-now", { confirm: "end-this-work" }).then(render).catch(function () {
+      status.textContent = "Could not send the close request. The app is still open.";
+      confirmEnd.disabled = false;
     });
   });
   setInterval(refresh, 500);
