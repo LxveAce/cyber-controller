@@ -140,7 +140,9 @@ PATHS = {
                ("[" + REFUSED_AT_GATE + "]", [])),
     one_command: ((409, []), (200, ["status\n"]), (409, [])),
     an_intent: ((409, []), (200, ["bridge on\n", "scan\n"]), (409, [])),
-    stop_all: ((["held"], []), (["sent"], STOP_LINES), ([AT_GATE], [])),
+    stop_all: ((["held"], []), (["sent"], STOP_LINES),
+               ([AT_GATE + ". STOP ALL sent this board nothing. "
+                 "The board may still be transmitting."], [])),
     disarm: ((409, []), (200, ["disarm\n"]), (409, [])),
     identify: ((409, []), (200, ["help\n"]), (409, [])),
     a_mission_step: ((REFUSED_IN_DOUBT, []), (STEPS, []), (REFUSED_AT_GATE, [])),

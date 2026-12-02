@@ -193,7 +193,9 @@ def test_stop_all_writes_nothing_into_a_gate_in_doubt_or_a_sure_one(ws, silent):
     assert (doubted.wire, sure.wire, other.wire) == ([], [], ["stopscan\n"])
     assert [(r["port"], r["written"]) for r in sent["results"]] == [("COM7", 0), ("COM9", 1)]
     assert sent["skipped_boards"] == [{"port": "COM8", "firmware": "marauder",
-                                       "reason": "waiting at its Dead Man's Switch prompt"}]
+                                       "reason": "waiting at its Dead Man's Switch prompt. "
+                                       "STOP ALL sent this board nothing. "
+                                       "The board may still be transmitting."}]
 
 
 def test_only_stop_all_plans_a_gate_in_doubt_and_no_plan_a_sure_gate(ws):  # noqa: F811
@@ -207,7 +209,8 @@ def test_only_stop_all_plans_a_gate_in_doubt_and_no_plan_a_sure_gate(ws):  # noq
     scans = ws.hub.broadcast.plan(BroadcastVerb.FIND_APS)
 
     assert [c.port for c in stops.concrete] == ["COM7"]
-    assert stops.skipped == [("COM8", "marauder", AT_GATE)]
+    assert stops.skipped == [("COM8", "marauder", AT_GATE + ". STOP ALL sent this board "
+                              "nothing. The board may still be transmitting.")]
     assert scans.concrete == []
     assert scans.skipped == [("COM7", "lxveos", AT_GATE), ("COM8", "marauder", AT_GATE)]
 
@@ -523,7 +526,8 @@ def test_a_gate_in_doubt_whose_link_dropped_and_came_back_is_a_gate_with_nothing
 
     assert (gate["port"], gate["sure"], gate["why"]) == ("COM7", True, "")
     assert typed_in["error"] == REFUSED_AT_GATE
-    assert plan.skipped == [("COM7", "lxveos", AT_GATE)] and not plan.concrete
+    assert plan.skipped == [("COM7", "lxveos", AT_GATE + ". STOP ALL sent this board "
+                             "nothing. The board may still be transmitting.")] and not plan.concrete
     assert board.wire == []
 
 
