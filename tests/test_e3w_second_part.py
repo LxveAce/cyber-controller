@@ -62,6 +62,18 @@ def test_short_key_token_before_trailing_prose_stays_hidden(tail):
     assert "wrote it" in result.text
 
 
+def test_lowercase_short_tail_after_a_label_stays_hidden():
+    prefix = "I (7) app: "
+    tail = "abcdef"
+    lines = [prefix + "-----BEGIN PRIVATE KEY-----", prefix + _parts()[0],
+             prefix + "-----END PRIVATE KEY-----", prefix + "note: " + tail]
+
+    result = redaction.redact("\n".join(lines), redaction.Known())
+
+    safe = _no_run(result.text, [tail])
+    assert safe is True
+
+
 def test_plain_prose_and_other_dress_stay_visible_after_end():
     prefix = "I (7) app: "
     lines = [prefix + "-----BEGIN PRIVATE KEY-----", prefix + _parts()[0],
