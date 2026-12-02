@@ -527,7 +527,7 @@ Nothing was removed.
 - A flash reads esptool's own complete write and hash lines for verification. An ESP32-S2 or S3 write that ends with exit 1 at the USB reset step counts as complete only after esptool said it wrote and verified the image.
 - A Realtek flash says the bundle was verified only after ImageTool prints its bundle checksum line and final `done.` line. If those lines are missing, the app cannot tell what is on the board.
 - A restore writes the same private copy of the backup that it checked against the recorded SHA-256, even if the stored backup changes while the board is read.
-- When a started flashing tool ends with an error other than a plain -2 interrupt status, the workspace says so and says that what is on the board is not known. A tool the app cancelled keeps its previous outcome and words.
+- When a started flashing tool ends with an error, the workspace says so and says that what is on the board is not known. A tool the app cancelled keeps its previous outcome and words.
 
 ### Added
 - **Flipper Zero: qFlipper is now provisioned and driven by CC.** The Device dashboard has a Flipper card
