@@ -1263,6 +1263,49 @@ def test_similar_names_and_nested_files_do_not_identify_a_board(rig, monkeypatch
     assert copied(folders) == []
 
 
+@pytest.mark.parametrize("other_board", [False, True])
+def test_two_spellings_on_one_drive_refuse_even_with_another_valid_drive(
+        rig, monkeypatch, other_board):
+    import builtins
+    import io
+
+    folders = drives(rig, monkeypatch, None, "Model: Valid\n" if other_board else None)
+    a_uf2_build(rig)
+    names = ["INFO_UF2.TXT", "info_uf2.txt"]
+    contents = {names[0]: b"Model: First\n", names[1]: b"Model: Second\n"}
+    real_listdir, real_isfile, real_open = os.listdir, os.path.isfile, builtins.open
+    copies = []
+
+    def listdir(path):
+        return names if os.fspath(path) == str(folders[0]) else real_listdir(path)
+
+    def isfile(path):
+        if os.path.dirname(path) == str(folders[0]) and os.path.basename(path) in contents:
+            return True
+        return real_isfile(path)
+
+    def opening(file, *args, **options):
+        if os.path.dirname(os.fspath(file)) == str(folders[0]):
+            return io.BytesIO(contents[os.path.basename(file)])
+        return real_open(file, *args, **options)
+
+    def copyfile(src, dst):
+        copies.append((src, dst))
+        return dst
+
+    monkeypatch.setattr(os, "listdir", listdir)
+    monkeypatch.setattr(os.path, "isfile", isfile)
+    monkeypatch.setattr(builtins, "open", opening)
+    monkeypatch.setattr(flash_engine.shutil, "copyfile", copyfile)
+
+    outcome = rig.flash("uf2")
+
+    assert outcome == refused(
+        f"Nothing was written. The UF2 information file has more than one spelling on "
+        f"{folders[0]}. Keep one INFO_UF2.TXT file on that drive and flash again.")
+    assert copies == []
+
+
 def test_a_folder_called_as_the_info_file_makes_no_board(rig, monkeypatch):
     folders = drives(rig, monkeypatch, None)
     (folders[0] / "INFO_UF2.TXT").mkdir()
