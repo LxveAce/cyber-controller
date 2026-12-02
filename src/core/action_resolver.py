@@ -118,7 +118,7 @@ class ActionRun:
     #: A separate yes is needed for an incomplete scan row.
     doubt_question: bool = False
     doubt_stamp: DoubtStamp | None = None
-    #: The action went while a scan row left its network number in doubt.
+    #: The action went, or may have gone, while its network number was in doubt.
     doubt_sent: bool = False
 
 
@@ -455,6 +455,8 @@ ROW_QUESTION = ("A scan row on {port} was incomplete. The app cannot be sure whi
                 "{check}. Send the action anyway?")
 ROW_SENT = ("The app sent network number {index} on {port} while it could not be sure which "
             "network that number stands for.")
+ROW_MAY_SENT = ("The app may have sent network number {index} on {port} while it could not be "
+                "sure which network that number stands for.")
 BARE_QUESTION = ("The whole answer to {check} on {port} named {network}, the address you chose. "
                  "Beside it, {bare_line}. A name in a running scan can write an address line. Stop "
                  "the scan with stopscan before checking again to keep names out of the "
@@ -916,8 +918,11 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
         if hear is not None:
             hear.remove_event_observer(on_event)
     outcome, written, reason = _outcome(port, offered.lines, *went)
-    may_have_sent = bool(written)
+    may_have_sent = bool(written or outcome == "unknown")
     if under_doubt and may_have_sent and outcome != "sent":
-        reason += " " + ROW_SENT.format(port=port, index=index)
+        words = ROW_SENT if written else ROW_MAY_SENT
+        reason += " " + words.format(port=port, index=index)
+        if bare_addresses:
+            reason += " " + BARE_SENT.format(network=network, bare_line=bare_line)
     return run(outcome, said if outcome == "sent" else reason, written,
                doubt_sent=bool(under_doubt and may_have_sent))
