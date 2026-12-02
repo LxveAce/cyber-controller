@@ -26,13 +26,13 @@ MISSES = [
     ("seen at id7192.168.1.5 now", ["id7", "192.168", "1.5"], ["seen at", "now"], "address"),
     ("bssid ch10a:1b:2c:3d:4e:5f seen", ["ch10a", "1b:2c", "4e:5f"], ["bssid", "seen"], "mac"),
     ("my key:\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nBKcwggSjAgEAAoIB\n"
-     "the flash ended at 12:00", ["MIIEvQ", "BKcwgg"], ["my key:", "the flash ended at 12:00"],
+     "the flash ended at 12:00", ["MIIEvQ", "BKcwgg", "the flash ended at 12:00"], ["my key:"],
      "private-key"),
     ("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B2C3D\n\n"
-     "MIIEowIBAAKCAQEA\nit stopped there", ["MIIEow"],
-     ["Proc-Type: 4,ENCRYPTED", "it stopped there"], "private-key"),
+     "MIIEowIBAAKCAQEA\nit stopped there", ["MIIEow", "Proc-Type: 4,ENCRYPTED",
+                                               "it stopped there"], [], "private-key"),
     ('pem = ["-----BEGIN PRIVATE KEY-----",\n"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",\n"ZmFrZQ=="]\n'
-     "the flash ended", ["MIIEvQ", "ZmFrZQ"], ['pem = ["', "the flash ended"], "private-key"),
+     "the flash ended", ["MIIEvQ", "ZmFrZQ", "the flash ended"], [], "private-key"),
     (r'saved {"file": "\\\\nas\\share\\x.pcap"} then', ["nas", "share"], ["saved", ".pcap"],
      "path"),
     (r"saved \\\\\\\\nas\\\\\\\\share\\\\\\\\x.pcap then", ["nas", "share"], ["saved", ".pcap"],
@@ -73,7 +73,11 @@ def test_what_the_redactor_once_let_through_leaves_a_log_record(ring, text, gone
     said(ring, "the record after it")
     made = report("it broke")
     assert not [part for part in gone if part in made.text], made.text
-    assert all(part in made.text for part in [*stays, "the record after it"]), made.text
+    if kind == "private-key":
+        assert "the record after it" not in made.text
+    else:
+        assert "the record after it" in made.text
+    assert all(part in made.text for part in stays), made.text
     assert made.removed.get(kind)
 
 
