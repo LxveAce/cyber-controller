@@ -921,8 +921,18 @@ def set_password_cli() -> int:
 def set_policy_cli(policy: str) -> int:
     asked = _asked_once(_ask_current_password)
     authority = open_vault_for_change(asked)
-    password = asked() if "password" in gate_admin.secrets_for_policy(policy) else None
     without_code = False
+    # The price is asked before any secret, as the workspace does.
+    while not without_code and (question := gate_admin.asks(policy, authority)):
+        print(question)
+        answer = _answer("  Type YES to go on without a recovery code, CODE to make one "
+                         "first, or anything else to stop: ")
+        if answer == "YES":
+            without_code = True
+        elif answer != "CODE" or not _new_recovery_code(authority):
+            print("The policy is NOT changed. Nothing was changed.", file=sys.stderr)
+            return 2
+    password = asked() if "password" in gate_admin.secrets_for_policy(policy) else None
     while True:
         try:
             gate_admin.set_policy(policy, authority, password=password,

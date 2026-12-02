@@ -596,12 +596,13 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
     if not vault.exists() or not (cfg.get("password") and cfg.get("key")):
         _write_policy(policy)
         return
+    question = asks(policy, authority)
+    if question and not without_code:
+        raise NeedsAnswer(question)
     if wanted == {vault.JOINT}:
         if not _to_write(wanted, have):
             _write_policy(policy)
             return
-        if vault.JOINT not in have and not way_out(authority) and not without_code:
-            raise NeedsAnswer(BOTH_WITHOUT_CODE)
         _needs_the_vault_open(authority)
         joint = vault.joint_secret(_secret("password", password, drives),
                                    _secret("key", password, drives))
@@ -613,8 +614,6 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
             raise Unfinished(_UNFINISHED.format(policy=policy)) from failed
         return
     missing, dropped = _to_write(wanted, have), (have & {"password", "key", vault.JOINT}) - wanted
-    if dropped & {"password", "key"} and not way_out(authority) and not without_code:
-        raise NeedsAnswer(price(policy))
     if missing or dropped:
         _needs_the_vault_open(authority)
     # Before anything is dropped, every slot the new policy relies on is opened with its
@@ -636,6 +635,22 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
             _follow_the_gate(authority, ordered=True)
         except Exception as failed:  # noqa: BLE001 (the gate has the policy: say what is true)
             raise Unfinished(_UNFINISHED.format(policy=policy)) from failed
+
+
+def asks(policy: str, authority: Optional["vault.Vault"]) -> Optional[str]:
+    """The price question a change to *policy* asks before anything else, in its words, or
+    None when it asks none: it takes no way into the vault away, or a recovery code proven to
+    open the vault makes the question needless. For a caller that asks it before any secret."""
+    cfg = pk.load_config()
+    if policy not in pk.POLICIES or not vault.exists() \
+            or not (cfg.get("password") and cfg.get("key")):
+        return None
+    wanted, have = _factor_slots({**cfg, "policy": policy}), set(vault.factors())
+    if wanted == {vault.JOINT}:
+        takes = bool(_to_write(wanted, have)) and vault.JOINT not in have
+    else:
+        takes = bool((have & {"password", "key"}) - wanted)
+    return price(policy) if takes and not way_out(authority) else None
 
 
 def _to_write(wanted: set[str], have: set[str]) -> set[str]:
