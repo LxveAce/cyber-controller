@@ -506,7 +506,7 @@ def test_an_app_that_does_not_fit_its_partition_is_not_written(bench):
 
     assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
         f"Nothing was written. mine.bin holds {len(app(9)) + 0x1000} bytes, and the partition "
-        "factory of the board holds 4096."))
+            "\"factory\" of the board holds 4096."))
     assert len(b.ran) == 1
 
 
