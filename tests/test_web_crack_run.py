@@ -1,6 +1,7 @@
 """The route requires explicit consent before starting any work."""
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -103,6 +104,47 @@ def test_stop_endpoint():
     r = c.post("/api/crack/stop", json={}, headers={"X-CSRF-Token": token})
     assert r.status_code == 200
     assert r.get_json()["stopping"] is True
+
+
+@pytest.mark.parametrize("action", ["stop", "close"])
+def test_stop_cancels_the_owned_tool_handle(tmp_path, monkeypatch, action):
+    from src.core import crack_pipeline, tool_process
+
+    store = _store_with_pmkid("password1")
+    app, _socketio = _app(store)
+    c, token = _http(app)
+    key = store.all()[0].key
+    wl = tmp_path / "words.txt"
+    wl.write_text("example\n", encoding="utf-8")
+    registered, release, done = threading.Event(), threading.Event(), threading.Event()
+    handles = []
+
+    def run_hashcat(_hash_file, _wordlist, _on_line, tools=None, on_proc=None):
+        handle = tool_process.CaptureHandle()
+        handles.append(handle)
+        on_proc(handle)
+        registered.set()
+        release.wait(30)
+        done.set()
+        return crack_pipeline.CrackResult(detail="stopped")
+
+    monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
+    monkeypatch.setattr(crack_pipeline, "run_hashcat", run_hashcat)
+    response = c.post("/api/crack/run", json={"consent": True, "capture_key": key,
+                                               "wordlist": str(wl), "engine": "hashcat"},
+                      headers={"X-CSRF-Token": token})
+    assert response.status_code == 202
+    try:
+        assert registered.wait(30)
+        if action == "stop":
+            assert c.post("/api/crack/stop", json={},
+                          headers={"X-CSRF-Token": token}).status_code == 200
+        else:
+            app.extensions["cc_begin_close"]()
+        assert handles[0].is_cancelled()
+    finally:
+        release.set()
+        assert done.wait(30)
 
 
 def test_run_cracks_real_pmkid_end_to_end(tmp_path):
