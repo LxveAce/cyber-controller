@@ -135,6 +135,13 @@ def test_a_running_beta_is_offered_its_later_beta():
     assert uc.classify_releases("2.1.0", releases)[0] == uc.UP_TO_DATE
 
 
+def test_an_old_bare_beta_tag_is_ordered_as_beta_zero():
+    releases = [_release("v2.0.0-beta", prerelease=True)]
+    assert uc.classify_releases("2.0.0-alpha.1", releases)[0] == uc.AVAILABLE
+    assert uc.classify_releases("2.0.0-beta.0", releases)[0] == uc.UP_TO_DATE
+    assert uc.classify_releases("2.0.0-beta.1", releases)[0] == uc.UP_TO_DATE
+
+
 @pytest.mark.parametrize("running, releases", [
     ("not-a-version", [_release("v2.1.0")]),
     ("2.1.0", [_release("vbad")]),

@@ -11,6 +11,7 @@ import re
 __version__ = "2.1.0-beta.1"
 
 _FORM = re.compile(r"(\d+\.\d+\.\d+)(?:-(alpha|beta|rc)\.(\d+))?")
+_BARE_STAGE = re.compile(r"\d+\.\d+\.\d+-(?:alpha|beta|rc)")
 _PACKAGE_STAGE = {"alpha": "a", "beta": "b", "rc": "rc"}
 _STAGE_ORDER = {"alpha": 0, "beta": 1, "rc": 2, None: 3}
 
@@ -23,6 +24,13 @@ def parse_version(version: str) -> tuple[int, int, int, int, int]:
     number, stage, serial = match.groups()
     major, minor, patch = (int(part) for part in number.split("."))
     return major, minor, patch, _STAGE_ORDER[stage], int(serial) if serial is not None else 0
+
+
+def parse_recorded_version(version: str) -> tuple[int, int, int, int, int]:
+    """Read a version written by this build or an older build with a bare stage."""
+    if _BARE_STAGE.fullmatch(version):
+        version += ".0"
+    return parse_version(version)
 
 
 def parse_release_tag(tag: str) -> tuple[int, int, int, int, int]:

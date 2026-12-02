@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from src.version import __version__, parse_version
+from src.version import __version__, parse_recorded_version, parse_version
 
 log = logging.getLogger(__name__)
 
@@ -144,7 +144,7 @@ def classify(current: str = __version__, stored: str | object = "__auto__") -> s
         stored = installed_version()
     if stored is not None:
         try:
-            recorded = parse_version(stored)  # type: ignore[arg-type]
+            recorded = parse_recorded_version(stored)  # type: ignore[arg-type]
         except ValueError:
             return "unknown"
     if not has_existing_state():
@@ -186,7 +186,7 @@ def backup_config_dir() -> Path | None:
 
 def run_migrations(from_v: str | None, to_v: str = __version__) -> list[str]:
     applied: list[str] = []
-    prior = parse_version(from_v) if from_v else (0, 0, 0, 0, 0)
+    prior = parse_recorded_version(from_v) if from_v else (0, 0, 0, 0, 0)
     current = parse_version(to_v)
     for ver, fn in _MIGRATIONS:
         if prior < parse_version(ver) <= current:

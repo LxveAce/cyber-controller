@@ -118,6 +118,39 @@ def test_invalid_marker_alone_is_not_treated_as_fresh(cfg):
     assert marker.read_bytes() == b"not a version\r\n"
 
 
+@pytest.mark.parametrize("stored,current,boundary", [
+    ("1.8.0", "2.1.0-beta.1", "1.9.0"),
+    ("1.9.0-beta", "2.1.0-beta.1", "1.9.0"),
+    ("2.0.0-beta", "2.1.0-beta.1", "2.0.0"),
+    ("2.0.1", "2.1.0-beta.1", "2.1.0-alpha.1"),
+    ("2.1.0-beta.1", "2.1.0-beta.2", "2.1.0-beta.2"),
+])
+def test_a_declared_release_version_upgrades_and_runs_migration(
+        cfg, monkeypatch, stored, current, boundary):
+    _seed_state(cfg, stored)
+    applied = []
+    monkeypatch.setattr(install, "_MIGRATIONS", [(boundary, lambda: applied.append(boundary))])
+    assert install.classify(current=current) == "upgrade"
+    assert install.reconcile(current=current) == "upgrade"
+    assert applied == [boundary]
+    assert (cfg / ".installed_version").read_text(encoding="utf-8") == current
+
+
+@pytest.mark.parametrize("stage", ["alpha", "beta", "rc"])
+def test_a_bare_stage_is_serial_zero(cfg, stage):
+    _seed_state(cfg, f"2.0.0-{stage}")
+    assert install.classify(current=f"2.0.0-{stage}.0") == "same"
+    assert install.classify(current=f"2.0.0-{stage}.1") == "upgrade"
+    assert install.classify(current="2.0.0") == "upgrade"
+
+
+@pytest.mark.parametrize("stored", ["2.0.0-beta.x", "v2.0.0-beta", "2.0"])
+def test_a_record_outside_declared_release_forms_stays_unknown(cfg, stored):
+    _seed_state(cfg, stored)
+    assert install.reconcile(current="2.1.0-beta.1") == "unknown"
+    assert (cfg / ".installed_version").read_text(encoding="utf-8") == stored
+
+
 def test_beta_downgrade_keeps_marker_and_exposes_snapshot(cfg, monkeypatch):
     _seed_state(cfg, "2.1.0-beta.2")
     migrated = []

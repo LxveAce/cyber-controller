@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from src.core import flash_core
-from src.version import parse_version
+from src.version import parse_recorded_version, parse_version
 
 log = logging.getLogger(__name__)
 
@@ -137,7 +137,7 @@ def _version_key(version: str) -> tuple[int, int, int, int, int]:
     """Parse a release input, including the short forms kept for older callers."""
     bare = version.removeprefix("v")
     try:
-        return parse_version(bare)
+        return parse_recorded_version(bare)
     except ValueError:
         match = _HISTORICAL_VERSION.fullmatch(bare)
         if match is None:
