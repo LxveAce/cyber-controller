@@ -21,7 +21,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any
 
@@ -160,6 +160,7 @@ class BroadcastResult:
     detail: str = ""
     written: int = 0
     of: int = 0
+    lines: tuple[str, ...] | None = None
 
 
 #: Why a board waiting at its Dead Man's Switch prompt is left out of a plan.
@@ -397,6 +398,9 @@ class BroadcastEngine:
         def _send(at: int, cc: ConcreteCommand) -> None:
             nonlocal finalized
             sending = False
+            actual = cc
+            selected_lines = cc.lines
+            forced = False
             try:
                 if cc.binding is None:
                     status, written, detail = "failed", 0, "no live connection"
@@ -406,16 +410,52 @@ class BroadcastEngine:
                 else:
                     sending = True
                     stopping = Stop()
-                    outcome, written, detail = send_held(self._dm, cc.port, cc.binding, cc.lines,
-                                                         origin, wait=wait,
-                                                         stopping=stopping if stop else None)
+                    if stop:
+                        from src.core.action_resolver import send_chosen_stop
+
+                        selected_device = None
+
+                        def select() -> tuple[tuple[str, ...], str]:
+                            nonlocal actual, selected_lines, forced, selected_device
+                            selected_device = self._dm.get_device(cc.port)
+                            fw = (getattr(selected_device, "firmware", "") or "").strip()
+                            forced = bool(getattr(selected_device, "firmware_forced", False))
+                            actual = replace(cc, firmware=fw, pre_commands=(), command="")
+                            selected_lines = ()
+                            if not fw:
+                                return (), (f"STOP ALL was skipped for {cc.port}: its firmware is "
+                                            "unknown. The board may still be transmitting.")
+                            mod = get_protocol_module(fw)
+                            caps = getattr(mod, "BROADCAST_CAPABILITIES", {}) if mod else {}
+                            row = caps.get(BroadcastVerb.STOP_ALL)
+                            if row is None:
+                                return (), (f"STOP ALL was skipped for {cc.port}: {fw} has no "
+                                            "STOP ALL line. The board may still be transmitting.")
+                            pre, command = row
+                            actual = _concrete(plan.action, cc.port, fw, tuple(pre), command,
+                                               cc.binding, cc.connection, cc.doubt)
+                            selected_lines = actual.lines
+                            return selected_lines, ""
+
+                        def still_chosen() -> bool:
+                            device = self._dm.get_device(cc.port)
+                            return device is selected_device and device.firmware == actual.firmware
+
+                        outcome, written, detail = send_chosen_stop(
+                            self._dm, cc.port, cc.binding, select, still_chosen, origin,
+                            wait=wait, stopping=stopping)
+                    else:
+                        outcome, written, detail = send_held(self._dm, cc.port, cc.binding,
+                                                             cc.lines, origin, wait=wait)
                     status = _STATUS[outcome]
+                    if stop and not selected_lines:
+                        status = "skipped"
                     if stopping.held and not written:
                         status, detail = "held", stop_held(cc.port, stopping.held)
                     elif outcome == "sent" and stop:
                         # What the firmware can tell of its own stop, or nothing. A sent run
                         # has words only when the board's command line was not open.
-                        detail = getattr(get_protocol_module(cc.firmware),
+                        detail = getattr(get_protocol_module(actual.firmware),
                                          "STOP_ALL_LINE_LOW" if detail else "STOP_ALL_SENT",
                                          "").format(port=cc.port)
                     elif outcome == "busy" and stop:
@@ -424,6 +464,9 @@ class BroadcastEngine:
                             f"whole {wait:g} seconds. Send it again.")
                     elif outcome == "busy":
                         detail = "running another action"
+                    if stop and forced:
+                        detail += (" The firmware was chosen by you and is unverified. The app "
+                                   "cannot tell whether the board stopped transmitting.")
             except Exception as failure:  # noqa: BLE001 - every board gives its own account
                 reason = str(failure).rstrip(".")
                 if sending:
@@ -433,16 +476,16 @@ class BroadcastEngine:
                 else:
                     status, written, detail = "failed", 0, (
                         f"The app failed before sending to {cc.port}: {reason}. Nothing was sent.")
-            res = BroadcastResult(cc.port, cc.firmware, cc.command, status, detail, written,
-                                  len(cc.lines))
+            res = BroadcastResult(cc.port, actual.firmware, actual.command, status, detail,
+                                  written, len(selected_lines), selected_lines)
             # Use the summary lock so no event arrives after the summary that counts it.
             with lock:
                 if finalized:
                     return  # broadcast already summarized (slow write) -> drop the late result + event
                 results[at] = res
                 self._publish("action.executed", {
-                    "port": cc.port, "firmware": cc.firmware,
-                    "command": as_shown(lines_without_secrets(cc.lines)[0][-1]),
+                    "port": cc.port, "firmware": actual.firmware,
+                    "command": as_shown(lines_without_secrets(actual.lines or cc.lines)[0][-1]),
                     "status": res.status, "detail": res.detail, "source": "broadcast",
                 })
 

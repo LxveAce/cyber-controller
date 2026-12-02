@@ -340,6 +340,7 @@ class DeviceManager:
         # Serialize opens per port. Otherwise two callers can create connections and leak the
         # first one. Other ports can open independently.
         self._build_locks: dict[str, threading.Lock] = {}
+        self._firmware_locks: dict[str, threading.RLock] = {}
         self._probe_tokens: dict[str, _Probe] = {}
         # port -> the serial connection this manager opened, with its gate watch and write lock.
         # A link injected through attach_connection is not a serial port and has no entry of its
@@ -541,15 +542,24 @@ class DeviceManager:
         node. Otherwise return True. On a live connection update DTR and the line ending
         immediately, even during a port hold (see :meth:`_set_line`).
         """
-        with self._lock:
-            dev = self._devices.get(port)
-            if dev is None:
-                return False
-            changed = self._choose_firmware(port, dev, firmware, forced)
+        with self.firmware_choice(port):
+            with self._lock:
+                dev = self._devices.get(port)
+                if dev is None:
+                    return False
+                changed = self._choose_firmware(port, dev, firmware, forced)
         if changed:
             self._set_line(port)
             self._fire_changed(dev)
         return True
+
+    @contextmanager
+    def firmware_choice(self, port: str) -> Iterator[None]:
+        """Keep one firmware selection stable while admitting a STOP ALL line on *port*."""
+        with self._lock:
+            lock = self._firmware_locks.setdefault(port, threading.RLock())
+        with lock:
+            yield
 
     def _choose_firmware(self, port: str, dev: Device, firmware: str, forced: bool) -> bool:
         """Set *dev*'s firmware and whether a person chose it, and say whether either changed.
