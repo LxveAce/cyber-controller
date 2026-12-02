@@ -227,7 +227,10 @@ def test_find_nmap_unavailable_returns_none(tmp_path, monkeypatch, failure):
     assert nmap_runner.find_nmap(str(executable), which=lambda name: None, environ={}) is None
 
 
-@pytest.mark.parametrize("code,gone", [(0, False), (1, True), (-5, True)])
+@pytest.mark.parametrize("code,gone", [
+    (0, False), (1, True), (tool_process.NOT_STARTED, True),
+    (tool_process.OUTPUT_HELD, True),
+])
 def test_find_nmap_refuses_unfinished_tree_even_with_version(tmp_path, monkeypatch, code, gone):
     from src.core import tool_process
     from src.core.recon import nmap_runner
@@ -240,6 +243,37 @@ def test_find_nmap_refuses_unfinished_tree_even_with_version(tmp_path, monkeypat
             code=code, stdout="Nmap version 7.95\n", stderr="", seen_gone=gone),
     )
     assert nmap_runner.find_nmap(str(executable), which=lambda name: None, environ={}) is None
+
+
+def test_find_nmap_refuses_child_holding_output(tmp_path, monkeypatch):
+    from src.core.recon import nmap_runner
+
+    executable = tmp_path / "nmap.exe"
+    executable.touch()
+    child = []
+    script = ("import subprocess, sys\n"
+              "child = subprocess.Popen([sys.executable, '-c', "
+              "'import time; time.sleep(600)'], stdout=sys.stdout)\n"
+              "print('Nmap version 7.95', flush=True)\n"
+              "print(child.pid, flush=True)\n")
+    capture = tool_process.capture
+
+    def probe(argv, *, whole):
+        def read(line, is_error):
+            if not is_error and line.strip().isdigit():
+                child.append(int(line.strip()))
+                monkeypatch.setattr(tool_process, "LEFT_OPEN", 0)
+        return capture([sys.executable, "-c", script], whole=whole, on_line=read)
+
+    monkeypatch.setattr(tool_process, "capture", probe)
+    assert nmap_runner.find_nmap(str(executable), which=lambda name: None, environ={}) is None
+    assert len(child) == 1
+    try:
+        process = psutil.Process(child[0])
+        process.wait(timeout=10)
+        assert not process.is_running() or process.status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        pass
 
 
 @pytest.mark.parametrize("source", ["output", "xml"])
