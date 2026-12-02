@@ -97,6 +97,18 @@ def test_a_failed_vault_drop_reports_unfinished_and_the_next_unlock_settles_it(
     assert not gate_works and not vault_opens
 
 
+def test_a_slot_that_remains_after_a_drop_is_not_called_removed(home, monkeypatch):
+    opened = home.with_password()
+    code = code_for(opened)
+    monkeypatch.setattr(opened, "drop", lambda _name: False)
+
+    with pytest.raises(gate_admin.Unfinished, match="did not finish"):
+        gate_admin.remove_recovery_code(opened)
+
+    gate_works, vault_opens = passes_the_gate(code), opens_the_vault(code)
+    assert not gate_works and vault_opens
+
+
 def test_supported_gate_changes_keep_a_way_to_open_the_vault(home):
     gate_admin.change_password("p0", None)
     granted, opened = home.unlock("p0")
