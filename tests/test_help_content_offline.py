@@ -42,7 +42,8 @@ def test_guide_preserves_every_qt_section():
 def test_source_layout_and_wheel_include_both_documents():
     build = (ROOT / "build.py").read_text(encoding="utf-8")
     wheel = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    for name in ("HOWTO.md", "USER_GUIDE.md"):
+    for name, variable in (("HOWTO.md", "howto"), ("USER_GUIDE.md", "guide")):
         assert (ROOT / "docs" / name).is_file()
-        assert f'"{name}"' in build
+        assert f'{variable} = _ROOT / "docs" / "{name}"' in build
+        assert f'cmd.extend(["--add-data", f"{{{variable}}}{{sep}}docs"])' in build
         assert f'"docs/{name}"' in wheel
