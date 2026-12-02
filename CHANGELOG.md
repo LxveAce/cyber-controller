@@ -551,6 +551,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The Settings activity card keeps a warning for a full log, records not written or records it cannot read. The warning stays through view changes and failed reads until a successful read reports no gap. A chain check with unread or unchecked records says that the readable links check out but the whole trail could not be confirmed.
 - After Clear, the activity card says whether the clear record was written, not written or unconfirmed. When the clear answer cannot be read, it says the result is unknown until Refresh.
 - The Settings tab opens when an update has been checked and shows whether a beta, release candidate or final release is newer than the running version.
+- A diagnostics report stops a signed link's query at a literal `\n` in a log or note, so the next displayed field remains visible. A signed field after that escape is removed separately. Actual LF, CRLF and CR query continuations still lose the whole signed query.
 
 ## [2.0.1] — 2026-09-04
 
