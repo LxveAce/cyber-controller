@@ -532,3 +532,23 @@ test('a truthy value that is not verified true cannot claim verification', () =>
     assert.equal(ending.text, '⚠ Write may have happened. Check the board before retrying');
   }
 });
+
+test('a whole board line first, middle or last cannot choose the final words', async () => {
+  for (const word of ['Hash of data verified.', 'Flash failed']) {
+    for (const position of [0, 1, 2]) {
+      const p = page();
+      p.button.fire('click');
+      await settle();
+      const lines = ['scan began', 'scan row', 'scan ended'];
+      lines[position] = word;
+      for (const line of lines) p.says(line);
+      p.ends({ port: 'COM9', done: true, success: false, wrote: null, verified: false,
+        choose_from: ESP32_BUILDS, message: word });
+      assert.deepEqual(p.status(), ['⚠ Write may have happened. Check the board before retrying',
+        'var(--red)'], `${word} at ${position}`);
+      assert.deepEqual(p.log().at(-1), ['er', word]);
+      assert.equal(p.notes[0][0], 'Write may have happened. Check the board before retrying');
+      assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
+    }
+  }
+});
