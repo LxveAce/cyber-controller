@@ -323,7 +323,8 @@ CUT_INTO = binary_partition_table(4 * MIB, entries=(
     VectorPartition("factory", 0, 0, 0x10000, 0x10800),
     VectorPartition("storage", 1, 0x81, 0x20800, 0x1000)))
 CUT_INTO_WHY = ("the partition \"storage\" of its table is said to begin at 0x20800, inside the "
-                "last sector of the partition \"factory\", and a write into \"factory\" would erase "
+                "last sector of the partition \"factory\", and a write into "
+                "\"factory\" would erase "
                 "the start of \"storage\"")
 
 
@@ -584,7 +585,8 @@ def test_the_app_alone_goes_where_the_table_puts_it_and_the_data_for_the_slot(be
 
     assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32c5", mode="app")
     assert b.written == {"0xf000": b"\xff" * 0x2000, "0x20000": build(C5, V8_BYTES)}
-    assert f"[file] {RELEASE}v8.bin is an app, and goes into the partition \"ota_0\" at 0x20000" in (
+    assert (f"[file] {RELEASE}v8.bin is an app, and goes into the "
+            "partition \"ota_0\" at 0x20000") in (
         b.lines)
 
 

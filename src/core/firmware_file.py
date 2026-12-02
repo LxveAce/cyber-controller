@@ -63,7 +63,6 @@ The tools that are not esptool take files of their own kinds:
 from __future__ import annotations
 
 import hashlib
-import html
 import os
 import re
 import struct
@@ -193,8 +192,29 @@ def _text(field: bytes) -> str:
 
 
 def shown_partition(name: str) -> str:
-    """A partition name in the app's words: plain escaped text inside quotation marks."""
-    return f'"{html.escape(name, quote=True)}"'
+    """A table name inside quotation marks, with boundaries and hidden bytes visible."""
+    shown = []
+    for sign in name:
+        if sign in ('"', "\\"):
+            shown.append("\\" + sign)
+        elif sign.isprintable():
+            shown.append(sign)
+        else:
+            code = ord(sign)
+            if 0xDC80 <= code <= 0xDCFF:
+                code -= 0xDC00  # A byte that was not UTF-8, kept by surrogateescape.
+            if code <= 0xFF:
+                shown.append(f"\\x{code:02x}")
+            elif code <= 0xFFFF:
+                shown.append(f"\\u{code:04x}")
+            else:
+                shown.append(f"\\U{code:08x}")
+    return '"' + "".join(shown) + '"'
+
+
+def _partition_name(field: bytes) -> str:
+    """Keep a table name through its first zero, including bytes needing visible escapes."""
+    return field.split(b"\x00", 1)[0].decode("utf-8", "surrogateescape")
 
 
 def _said(head: bytes, at: int) -> str:
@@ -329,7 +349,8 @@ class Partition(NamedTuple):
 def partitions(table: bytes) -> List[Partition]:
     """The records of the partition table that begins at the start of *table*, up to the first
     that is none. Nothing in the bytes makes this fail: what is no table has no records."""
-    return [Partition(_text(record.name), record.type, record.subtype, record.offset, record.size)
+    return [Partition(_partition_name(record.name), record.type, record.subtype,
+                      record.offset, record.size)
             for record in flash_core._table_records(bytes(table))]
 
 
@@ -401,7 +422,8 @@ def app_place(table: bytes, flash_bytes: Optional[int] = None) -> Union[AppPlace
             continue
         first = roles.get(role)
         if first is not None:
-            return NoPlace(f"the partitions {shown_partition(first.name)} and {shown_partition(record.name)} of its table "
+            return NoPlace(f"the partitions {shown_partition(first.name)} and "
+                           f"{shown_partition(record.name)} of its table "
                            "both claim the same boot role")
         roles[role] = record
     apps = [record for record in records if record.type == _APP and (
@@ -413,48 +435,58 @@ def app_place(table: bytes, flash_bytes: Optional[int] = None) -> Union[AppPlace
                   if record.type == _DATA and record.subtype == _WHICH_SLOT), None)
     for used in filter(None, (place, which)):
         if used.offset < flash_core._PARTITIONS_FROM or used.size == 0:
-            return NoPlace(f"the partition {shown_partition(used.name)} of its table is said to begin at "
+            return NoPlace(f"the partition {shown_partition(used.name)} of its table is said "
+                           "to begin at "
                            f"{hex(used.offset)} and to hold {used.size} bytes, and a partition "
                            f"begins at {hex(flash_core._PARTITIONS_FROM)} or later and holds "
                            "something")
         if used.offset % flash_core.SECTOR_BYTES:
-            return NoPlace(f"the partition {shown_partition(used.name)} of its table is said to begin at "
+            return NoPlace(f"the partition {shown_partition(used.name)} of its table is said "
+                           "to begin at "
                            f"{hex(used.offset)}, inside a sector of "
                            f"{hex(flash_core.SECTOR_BYTES)} bytes, and a write there would erase "
                            "what lies before the partition in that sector")
     if which and which.size != SLOT_DATA_BYTES:
-        return NoPlace(f"the partition {shown_partition(which.name)} of its table, which says which slot is "
+        return NoPlace(f"the partition {shown_partition(which.name)} of its table, "
+                       "which says which slot is "
                        f"started, is said to hold {which.size} bytes, and it always holds "
                        f"{SLOT_DATA_BYTES}")
     for record in records:
         bounds = flash_core._record_bounds(
             record.type, record.subtype, record.offset, record.size)
         if bounds == flash_core._RecordBounds.EMPTY:
-            return NoPlace(f"the partition {shown_partition(record.name)} of its table is said to hold 0 bytes")
+            return NoPlace(f"the partition {shown_partition(record.name)} of its table is said "
+                           "to hold 0 bytes")
         if bounds == flash_core._RecordBounds.OUTSIDE:
-            return NoPlace(f"the partition {shown_partition(record.name)} of its table reaches past the flash "
+            return NoPlace(f"the partition {shown_partition(record.name)} of its table "
+                           "reaches past the flash "
                            "address range")
         if bounds in (flash_core._RecordBounds.BAD_SPECIAL, flash_core._RecordBounds.EARLY):
-            return NoPlace(f"the partition {shown_partition(record.name)} of its table has invalid bounds before "
+            return NoPlace(f"the partition {shown_partition(record.name)} of its table "
+                           "has invalid bounds before "
                            "0x9000")
     sector = flash_core.SECTOR_BYTES
     erased_to = -(-(place.offset + place.size) // sector) * sector
     for other in records:
         if other is not place and erased_to - sector <= other.offset < erased_to:
-            return NoPlace(f"the partition {shown_partition(other.name)} of its table is said to begin at "
+            return NoPlace(f"the partition {shown_partition(other.name)} of its table is said "
+                           "to begin at "
                            f"{hex(other.offset)}, inside the last sector of the partition "
-                           f"{shown_partition(place.name)}, and a write into {shown_partition(place.name)} would erase the start "
+                           f"{shown_partition(place.name)}, and a write into "
+                           f"{shown_partition(place.name)} would erase the start "
                            f"of {shown_partition(other.name)}")
         if (other is not place and other.offset < erased_to
                 and place.offset < other.offset + other.size):
-            return NoPlace(f"the partition {shown_partition(other.name)} of its table overlaps the erase of the "
+            return NoPlace(f"the partition {shown_partition(other.name)} of its table "
+                           "overlaps the erase of the "
                            f"partition {shown_partition(place.name)}")
     if which:
         slot_end = which.offset + SLOT_DATA_BYTES
         for other in records:
             if (other is not which and other.offset < slot_end
                     and which.offset < other.offset + other.size):
-                return NoPlace(f"the partition {shown_partition(other.name)} of its table overlaps the erase of "
+                return NoPlace(f"the partition {shown_partition(other.name)} of its table "
+                               "overlaps the erase of "
                                f"the partition {shown_partition(which.name)}")
     end = max(record.offset + record.size for record in records)
     if flash_bytes and end > flash_bytes:

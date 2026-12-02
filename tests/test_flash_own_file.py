@@ -355,7 +355,8 @@ def test_an_app_goes_into_the_factory_partition_of_the_boards_own_table(bench):
     assert table_read[:6] == ["--chip", "esp32s3", "--port", PORT, "read_flash", "0x8000"]
     assert table_read[6] == "0xc00" and len(table_read) == 8
     assert write == written(b.copy, "0x10000")
-    assert "[file] mine.bin is an app, and goes into the partition \"factory\" at 0x10000" in b.lines
+    assert ("[file] mine.bin is an app, and goes into the partition "
+            "\"factory\" at 0x10000") in b.lines
     assert not os.path.exists(table_read[7]), "what was read of the board is not left lying"
 
 
@@ -1106,7 +1107,8 @@ def test_nothing_is_written_into_a_partition_whose_last_sector_holds_the_start_o
     assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
         f"Nothing was written. An app alone would not start on the board on {PORT}: the "
         "partition \"storage\" of its table is said to begin at 0x20800, inside the last sector of "
-        "the partition \"factory\", and a write into \"factory\" would erase the start of \"storage\". Flash "
+        "the partition \"factory\", and a write into \"factory\" would "
+        "erase the start of \"storage\". Flash "
         "a whole image to it first."))
     assert len(b.ran) == 1 and "read_flash" in b.ran[0]
 

@@ -975,8 +975,10 @@ def test_a_table_in_which_another_partition_begins_inside_the_last_sector_of_the
                    VectorPartition("storage", 1, 0x81, begins, 0x1000))
 
     assert firmware_file.app_place(listed) == firmware_file.NoPlace(
-        f"the partition \"storage\" of its table is said to begin at {hex(begins)}, inside the last "
-        "sector of the partition \"factory\", and a write into \"factory\" would erase the start of "
+        f"the partition \"storage\" of its table is said to begin at "
+        f"{hex(begins)}, inside the last "
+        "sector of the partition \"factory\", and a write into "
+        "\"factory\" would erase the start of "
         "\"storage\"")
 
 
@@ -1066,7 +1068,8 @@ def cut_into(name: str, begins: int) -> firmware_file.NoPlace:
     """What a table says that has *name* begin at *begins* in the last sector of the factory."""
     return firmware_file.NoPlace(
         f"the partition \"{name}\" of its table is said to begin at {hex(begins)}, inside the last "
-        f"sector of the partition \"factory\", and a write into \"factory\" would erase the start of "
+        f"sector of the partition \"factory\", and a write into "
+        "\"factory\" would erase the start of "
         f"\"{name}\"")
 
 
