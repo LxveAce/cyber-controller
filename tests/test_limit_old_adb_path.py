@@ -15,6 +15,7 @@ import sys
 import textwrap
 
 import psutil
+from process_completion import has_exited
 
 from src.core.backends import adb_backend
 
@@ -46,9 +47,13 @@ def _server_alive(pidfile) -> bool:
     pid = int(pidfile.read_text())
     try:
         process = psutil.Process(pid)
-        alive = process.is_running() and process.status() != psutil.STATUS_ZOMBIE
+        alive = not has_exited(pid)
         if alive:
-            process.kill()  # the probe ends what it started
+            try:
+                process.kill()  # the probe ends what it started
+                process.wait(timeout=5)
+            except psutil.NoSuchProcess:
+                pass
         return alive
     except psutil.NoSuchProcess:
         return False
