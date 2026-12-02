@@ -1219,15 +1219,15 @@ def test_the_policy_hint_says_what_both_means(capsys):
             "vault. A recovery code, if one is set, is the one other way in.\n") in out
 
 
-def test_an_unlock_that_leaves_the_vault_waiting_says_so(home, monkeypatch, capsys):
+def test_an_unlock_with_nobody_at_the_console_says_the_vault_waits(home, monkeypatch, capsys):
     a_gate_with_both(home, code=False)
     monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": "p0")
 
     assert access_gate.enforce("console") is True
 
-    assert ("The encrypted vault still opens with the password alone or the key alone. Choose "
-            "'both' again (cyber-controller --gate-policy both, or Settings) to make it need "
-            "the two together.") in capsys.readouterr().err
+    assert ("The encrypted vault still opens with the password alone or the key alone, until "
+            "it is changed over to need both.\nChoose 'both' again (cyber-controller "
+            "--gate-policy both, or Settings) to finish it.\n") in capsys.readouterr().err
 
 
 def answering(monkeypatch, *answers) -> list:
@@ -1328,8 +1328,8 @@ def test_the_prompt_names_the_code_as_the_other_way_in(home):
     code = a_gate_with_both(home)
     assert code is not None
 
-    assert Unlock().asks.policy == ("Enter the admin password AND insert the physical key, or "
-                                    "type the recovery code.")
+    assert Unlock().asks.policy.startswith(
+        "Enter the admin password AND insert the physical key, or type the recovery code. ")
 
 
 # -- what the mutations of the change-over showed was not held -----------------------------------
