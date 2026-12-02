@@ -312,6 +312,11 @@ REMOVALS = {
                                       "another's."),
         "_release_file_lock": Removal(NEVER_FINISHED, {"unlink": 1}, "Its own lock file."),
     },
+    "src/core/os_work.py": {
+        "OSWorkService._write": Removal(WORKING_STATE, {"unlink": 1},
+                                         "The app's note of a write in progress, removed when "
+                                         "that write ends."),
+    },
     "src/core/qflipper_tool.py": {
         "provision_qflipper": Removal(NEVER_FINISHED, {"rmtree": 1},
                                       "The staging folder of an install not promoted."),
