@@ -24,3 +24,18 @@ def test_realtek_parent_exit_with_child_unseen_is_not_success():
     assert "tool finished" in outcome.message.lower()
     assert tool_process.NOT_SEEN_GONE in outcome.message
     assert "ended with an error" not in outcome.message
+
+
+def test_realtek_timeout_message_names_the_app_and_limit():
+    outcome = FlashEngine._tool_ended(tool_process.TIMED_OUT, "ImageTool.exe", None,
+                                      whole=17)
+    assert not outcome.ok and outcome.stopped
+    assert "app ended" in outcome.message and "17 seconds" in outcome.message
+    assert "ended with an error" not in outcome.message
+
+
+def test_realtek_unseen_timeout_keeps_runner_warning():
+    outcome = FlashEngine._tool_ended(tool_process.TIMED_OUT, "ImageTool.exe", None,
+                                      whole=17, seen_gone=False)
+    assert not outcome.ok and outcome.stopped
+    assert tool_process.NOT_SEEN_GONE in outcome.message
