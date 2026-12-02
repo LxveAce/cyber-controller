@@ -1260,6 +1260,13 @@ class FlashEngine:
         that only a tool the app ended may still hold is not among them (``held_ports``)."""
         return self._ports(over=False)
 
+    def close_work(self) -> tuple[dict, ...]:
+        """Snapshot board jobs and whether a tool has begun to write or erase."""
+        with self._lock:
+            return tuple({"port": port, "kind": work.kind, "writing": work.writing,
+                          "over": work.over}
+                         for port, work in self._busy_ports.items())
+
     def held_ports(self) -> list[str]:
         """The ports no work runs on that a tool the app ended there and did not see gone may
         still hold. They are busy until it is seen gone."""
