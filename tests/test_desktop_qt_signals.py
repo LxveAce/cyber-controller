@@ -61,6 +61,9 @@ def test_signal_exits_past_a_held_person_close_and_reaches_teardown():
         def quit(self):
             events.append("loop ended")
 
+        def close(self):
+            events.append("app close held")
+
     class HeldWindow:
         def close(self):
             events.append("person close held")
