@@ -128,6 +128,23 @@ def test_sector_padding_must_fit_before_confirmation(service):
     assert writes == []
 
 
+def test_empty_image_refuses_before_confirmation(service):
+    work, _disk, _disks, prepared, writes, _events = service
+    prepared.size = 0
+    choice, = work.choices("owner")
+    work_id = work.start("arch", choice["selection"], "owner")
+    work.wait(work_id)
+    assert work.status(work_id, "owner")["phase"] == "failure"
+    assert writes == []
+
+
+def test_duplicate_disk_identity_is_not_offered(service):
+    work, disk, disks, _prepared, writes, _events = service
+    disks.append(dict(disk, device="another-path"))
+    assert work.choices("owner") == []
+    assert writes == []
+
+
 def test_second_write_refused_and_close_waits_for_active_writer(service, monkeypatch):
     work, _disk, _disks, _prepared, writes, events = service
     work_id = _ready(service)
