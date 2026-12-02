@@ -244,3 +244,31 @@ test('the markup keeps the password field apart from the erase notice, which sta
   assert.match(panel, /id="gate-title-text"/);
   assert.match(panel, /id="gate-lead"/);
 });
+
+test('a node port panel shows printed words and hides unlock at an erase question', async () => {
+  const gate = { ...asking, relay: true, attempts_left: 1,
+    why: 'COM7 printed a question asking for the password to erase. Check the board itself.' };
+  const p = page({ gates: [gate] });
+  await p.context.refreshSafetyState();
+  assert.match(p.element('gate-title-text').textContent, /port printed/);
+  assert.match(p.element('gate-lead').textContent, /Check the board itself/);
+  assert.equal(p.element('gate-entry').hidden, true);
+  assert.equal(p.element('gate-erase').hidden, false);
+  assert.equal(p.element('gate-attempts').textContent, 'The port printed 1 attempt left.');
+});
+
+test('a node answer followed by an erase question warns that the password could erase', async () => {
+  const gate = { ...waiting, relay: true, why: 'The port printed a gate line.' };
+  const asked = { ...asking, relay: true, why: 'The port printed an erase question.' };
+  const p = page({ gates: [gate], unlock: [{ ok: true, status: 200,
+    data: { status: 'not-sure', unlocked: false, gate: asked } }] });
+  await p.context.refreshSafetyState();
+  p.serverGates.current = [asked];
+
+  p.submit('hunter2');
+  await settle();
+
+  assert.match(p.element('gate-status').textContent, /password could erase/);
+  assert.match(p.element('gate-status').textContent, /board itself/);
+  assert.equal(p.element('gate-entry').hidden, true);
+});
