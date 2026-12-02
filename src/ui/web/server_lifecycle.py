@@ -66,13 +66,15 @@ class DesktopCloseHold:
         self._on_error = callback
 
     def _begin(self) -> None:
-        if self._started or self._error:
+        if self._started:
             return
-        self._started = True
+        self._error = ""
         try:
             self._begin_close()
         except Exception as exc:
             self._error = str(exc)
+        else:
+            self._started = True
 
     def status(self) -> CloseDecision:
         with self._lock:
