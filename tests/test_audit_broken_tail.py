@@ -143,6 +143,21 @@ def test_complete_deep_json_is_kept_as_a_broken_segment(path, after_start):
     assert trail.verify_integrity() == (False, 1)
 
 
+@pytest.mark.parametrize("bad_hash", [7, ""])
+def test_a_hash_that_cannot_link_starts_a_new_segment(path, bad_hash):
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+    damaged = json.dumps({"timestamp": "2026-01-01T00:00:00+00:00", "action": "bad",
+                          "details": {}, "prev_hash": "0" * 64,
+                          "entry_hash": bad_hash}).encode() + b"\n"
+    path.write_bytes(path.read_bytes() + damaged)
+
+    trail.record("next")
+
+    assert path.with_name("audit-trail.1.jsonl").read_bytes().endswith(damaged)
+    assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "next"]
+
+
 def test_an_appender_that_wins_the_lock_is_not_overwritten(path, monkeypatch):
     first = AuditTrail(path, max_bytes=4096)
     second = AuditTrail(path, max_bytes=4096)
