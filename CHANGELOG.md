@@ -553,6 +553,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The Settings tab opens when an update has been checked and shows whether a beta, release candidate or final release is newer than the running version.
 - A diagnostics report stops a signed link's query at a literal `\n` in a log or note, so the next displayed field remains visible. A signed field after that escape is removed separately. Actual LF, CRLF and CR query continuations still lose the whole signed query.
 - If the activity log ends in a whole JSON line with no usable record hash, the app keeps that file and starts a new one with a record saying the chain cannot be linked across the break. The next event stays in the new file. If no older file place remains, the event is counted as not written.
+- A standalone qFlipper flash and its CLI version check run in an owned tool tree. If the app ends the flash or cannot see the tree gone, it does not report success and says the board's state is not known. These starts use the command-line program, not the windowed one.
 
 ## [2.0.1] — 2026-09-04
 
