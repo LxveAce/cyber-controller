@@ -228,9 +228,10 @@ NO_SUCH_MAGIC = ["Detecting chip type... Unsupported detection protocol, switchi
      "Chip is ESP32-C62 (revision v1.0)"),
     (["Detecting chip type... ESP32-", "Chip type:          ESP8685"], 0, "unknown chip",
      "Detecting chip type... ESP32-"),
-    (["[error] [WinError 2] The system cannot find the file specified"], 127, "no tool",
+    (["[error] [WinError 2] The system cannot find the file specified"],
+     tool_process.NOT_STARTED, "no tool",
      "[WinError 2] The system cannot find the file specified"),
-    ([], 127, "no tool", ""),
+    ([], tool_process.NOT_STARTED, "no tool", ""),
     (["C:\\Python312\\python.exe: No module named esptool"], 1, "no tool",
      "C:\\Python312\\python.exe: No module named esptool"),
     (["esptool v5.3.0", "A fatal error occurred: Something nobody has seen yet"], 2,
@@ -285,7 +286,8 @@ def test_a_board_that_was_read_has_no_reason(esptool):
 
 
 def test_a_tool_that_is_missing_goes_before_what_its_lines_say(esptool):
-    esptool["lines"], esptool["code"] = cannot_connect("No serial data received."), 127
+    esptool["lines"], esptool["code"] = (cannot_connect("No serial data received."),
+                                          tool_process.NOT_STARTED)
 
     assert flash_core.read_board(PORT, lambda line: None).why == "no tool"
 
