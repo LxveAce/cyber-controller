@@ -186,23 +186,24 @@ def test_merging_goes_by_the_time_a_row_was_read_and_not_by_the_order_of_the_cal
 
 # -- a full survey ------------------------------------------------------------------------------
 
-def test_a_full_survey_keeps_what_it_has_and_counts_what_it_could_not_keep():
+def test_a_full_survey_keeps_the_newest_and_counts_what_went():
     log = SurveyLog(limit=2)
     log.take("ap_found", {"bssid": AP, "ssid": "one"}, T0)
     log.take("ap_found", {"bssid": AP2, "ssid": "two"}, T0)
 
-    assert log.take("client_found", {"client_mac": STA, "ap_mac": AP}, T1) is None
-    assert log.take("ap_found", {"bssid": "02:00:00:aa:bb:03", "ssid": "three"}, T1) is None
-    again = log.take("ap_found", {"bssid": AP, "ssid": "one", "rssi": -30}, T2)
+    assert log.take("ap_found", {"bssid": "02:00:00:aa:bb:03", "ssid": "three"}, T1)
+    assert log.take("ap_found", {"bssid": "02:00:00:aa:bb:04", "ssid": "four"}, T1)
+    again = log.take("ap_found", {"bssid": "02:00:00:aa:bb:03", "ssid": "three",
+                                  "rssi": -30}, T2)
 
-    assert log.not_kept == 2 and [seen.name for seen in log.sightings] == ["one", "two"]
+    assert log.dropped == 2 and [seen.name for seen in log.sightings] == ["four", "three"]
     assert again.rows == 2 and again.rssi == -30, "a known sighting stopped being added to"
 
 
 def test_a_line_that_is_no_sighting_is_not_counted_against_a_full_survey():
     log = SurveyLog(limit=0)
 
-    assert log.take("info", {"message": "x"}, T0) is None and log.not_kept == 0
+    assert log.take("info", {"message": "x"}, T0) is None and log.dropped == 0
 
 
 def test_a_survey_keeps_five_thousand_sightings():
