@@ -481,6 +481,8 @@ def send_chosen_stop(dm: DeviceManager, port: str, binding: ConnectionBinding,
         with dm.hold(port, binding, wait=wait):
             with dm.firmware_choice(port):
                 selection = dm.stop_selection(port)
+                if selection is None:
+                    return done("refused", 0, f"No live connection on {port}. Nothing was sent.")
                 lines, refusal = lines_for(selection.firmware)
                 if not lines:
                     return done("refused", 0, refusal)

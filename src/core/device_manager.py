@@ -660,10 +660,12 @@ class DeviceManager:
         dev.firmware_forced = forced
         return changed or drop_proof
 
-    def stop_selection(self, port: str) -> FirmwareSelection:
+    def stop_selection(self, port: str) -> FirmwareSelection | None:
         with self.firmware_choice(port):
             with self._lock:
-                dev = self._devices[port]
+                dev = self._devices.get(port)
+                if dev is None:
+                    return None
                 return FirmwareSelection(dev.firmware, dev.firmware_forced,
                                          self._firmware_generation.get(port, 0))
 

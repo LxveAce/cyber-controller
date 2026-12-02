@@ -90,6 +90,25 @@ def test_clear_before_dispatch_skips_with_continuing_transmission_warning(bench)
     assert board.wire == []
 
 
+def test_removed_record_before_stop_selection_reports_nothing_sent(bench, monkeypatch):
+    board = bench.plug("TEST_PORT", "marauder", board=ChoiceBoard("TEST_PORT"), known=False)
+    engine = BroadcastEngine(bench.dm, _Bus())
+    plan = engine.plan(BroadcastVerb.STOP_ALL)
+    original = bench.dm.stop_selection
+
+    def removed_first(port):
+        bench.dm.remove_device(port, gone=True)
+        return original(port)
+
+    monkeypatch.setattr(bench.dm, "stop_selection", removed_first)
+    result, = engine.dispatch(plan, origin=Origin.BROADCAST)
+
+    assert result.status == "skipped"
+    assert result.written == 0 and result.of == 0 and result.lines == ()
+    assert "Nothing was sent" in result.detail
+    assert board.wire == []
+
+
 @pytest.mark.parametrize("forced", [False, True])
 @pytest.mark.parametrize("proven", [False, True])
 def test_choice_and_banner_have_equal_write_admission(bench, forced, proven):
