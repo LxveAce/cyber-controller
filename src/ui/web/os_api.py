@@ -63,4 +63,18 @@ def register(app, socketio, *, requires_auth, requires_csrf, body, local_only, b
             return jsonify({"error": str(exc)}), 409
         return jsonify({"status": "writing"}), 202
 
+    @app.route("/api/os/work/cancel", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def os_cancel():
+        local_request()
+        data = body()
+        if not isinstance(data.get("work_id"), str):
+            return jsonify({"error": "OS work id is required"}), 400
+        try:
+            work.cancel(data["work_id"], session["csrf"])
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 409
+        return jsonify({"status": "cancelled"}), 200
+
     return work

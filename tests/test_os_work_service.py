@@ -161,6 +161,33 @@ def test_failed_write_after_raw_open_says_drive_must_be_written_again(service, m
     assert "drive is incomplete and must be written again" in status["message"]
 
 
+def test_cancel_ready_image_releases_drive_and_private_folder(service):
+    work, _disk, _disks, _prepared, writes, _events = service
+    work_id = _ready(service)
+    folder = Path(work._jobs[work_id].folder)
+    assert folder.is_dir()
+    work.cancel(work_id, "owner")
+    assert work.status(work_id, "owner")["phase"] == "failure"
+    assert not folder.exists()
+    assert writes == []
+    choice, = work.choices("owner")
+    next_id = work.start("kali", choice["selection"], "owner")
+    work.wait(next_id)
+    assert work.status(next_id, "owner")["phase"] == "ready"
+
+
+def test_ready_image_expires_on_the_next_request(service, tmp_path):
+    _work, _disk, _disks, _prepared, writes, events = service
+    now = [100.0]
+    work = OSWorkService(events.append, scratch_root=tmp_path, clock=lambda: now[0])
+    work_id = _ready((work,))
+    folder = Path(work._jobs[work_id].folder)
+    now[0] += 901
+    assert work.status(work_id, "owner")["phase"] == "failure"
+    assert not folder.exists()
+    assert writes == []
+
+
 @pytest.mark.parametrize("size", [0, 256 * (1 << 30)])
 def test_unknown_or_overfull_capacity_refuses_before_preparation(service, size):
     work, disk, disks, _prepared, writes, _events = service
