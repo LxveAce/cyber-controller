@@ -104,12 +104,18 @@ def test_cli_uses_the_preparation_flow(tmp_path, monkeypatch):
                         lambda *args, **kwargs: calls.append((args, kwargs)) or prepared)
     monkeypatch.setattr(catalog, "resolve", lambda *_a, **_k: pytest.fail("separate resolve"))
     monkeypatch.setattr(catalog.sd, "detect_sd_cards", lambda _line: [
-        {"device": "fake-disk", "name": "Fake", "size": 100, "bus": "USB"}])
-    monkeypatch.setattr(catalog, "write_prepared_image", lambda *_a, **_k: 0, raising=False)
+        {"device": "fake-disk", "name": "Fake", "size": 100, "bus": "USB",
+         "identity": "fake-medium", "removable": True, "fixed": False,
+         "system": False, "boot": False,
+         "labels": [], "labels_known": True}])
+    writes = []
+    monkeypatch.setattr(catalog, "write_prepared_image",
+                        lambda *_a, **kwargs: writes.append(kwargs) or 0, raising=False)
 
     assert catalog.run_os_flash_cli("arch", target="fake-disk", image=str(image),
                                     assume_yes=True, offline=True) == 0
     assert calls[0][1]["local_image"] == str(image)
+    assert writes[0]["expected_target"]["identity"] == "fake-medium"
 
 
 def test_cli_erase_question_names_fixed_disk_and_volumes(tmp_path, monkeypatch, capsys):
