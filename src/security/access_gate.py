@@ -527,7 +527,8 @@ def recover_cli() -> int:
               file=sys.stderr)
         return 2
     slots = vault.factors() + vault.staged()
-    if not {"password", "key", "recovery"} & set(slots):
+    joint = vault.JOINT in slots
+    if not {"password", "key", "recovery", vault.JOINT} & set(slots):
         # The gate was removed and its vault kept: only the gate file opened it.
         opening = pk.open_secret_in_a_damaged_file()
         if opening is None or vault.open_vault({"open": opening}) is None:
@@ -541,17 +542,24 @@ def recover_cli() -> int:
               "could still be read. They are rebuilt as they were: no access gate, and the "
               "vault kept and opened by the app itself.")
         return 0
-    key = next(((kid, secret) for kid, secret in pk.present_key_files()
+    keys = pk.present_key_files()
+    key = next(((kid, secret) for kid, secret in keys
                 if vault.open_vault({"key": secret}) is not None), None)
     password = code = None
     typed = ""
-    if "password" in slots or "recovery" in slots:
+    if "password" in slots or "recovery" in slots or joint:
         typed = getpass.getpass(
             "  Admin password" + (", or the recovery code" if "recovery" in slots else "")
             + (" (leave empty to keep only the key that is inserted): " if key else ": "))
         try:
-            if vault.open_vault({"password": pk.password_bytes(typed)}) is not None:
+            typed_bytes = pk.password_bytes(typed)
+            if vault.open_vault({"password": typed_bytes}) is not None:
                 password = typed
+            elif joint:
+                # Neither the password nor the key alone is proof here: only the pair.
+                key = next(((kid, secret) for kid, secret in keys if vault.open_vault(
+                    {"password": typed_bytes, "key": secret}) is not None), None)
+                password = typed if key is not None else None
         except ValueError:
             pass
         if password is None and recovery_code.secret(typed) is not None \
@@ -559,8 +567,12 @@ def recover_cli() -> int:
             code = recovery_code.secret(typed)
     if key is None and password is None and code is None:
         slip = recovery_code.looks_like_one(typed) and recovery_code.secret(typed) is None
-        print("Nothing presented opens the encrypted vault: not what was typed, and no key on a "
-              "removable drive. "
+        print(("This encrypted vault opens only with the admin password and the key together, "
+               "or with a recovery code. Neither one alone opens it, and nothing else can. "
+               "What was typed and the keys that are in do not open it together. "
+               if joint else
+               "Nothing presented opens the encrypted vault: not what was typed, and no key on "
+               "a removable drive. ")
               + ("What was typed looks like a recovery code with a character mistyped. "
                  if slip else "") + "Nothing was changed.", file=sys.stderr)
         return 2
@@ -586,8 +598,12 @@ def recover_cli() -> int:
                 opened.promote("recovery")
             else:
                 opened.discard("recovery")
-            if new_password is not None:
+            if new_password is not None and joint:
+                # The gate is rebuilt with the password alone, and the joint slot then goes.
+                opened.beside_joint("password", pk.password_bytes(new_password))
+            elif new_password is not None:
                 opened.ensure("password", pk.password_bytes(new_password))
+            if new_password is not None:
                 opened.discard("password")
         pk.rebuild_config(password=new_password or password, key=key, recovery=code)
         if state == "wiped":
@@ -668,9 +684,12 @@ def open_vault_for_change(ask_password=None) -> Optional["vault.Vault"]:
     handle = vault.open_vault({"open": opening}) if opening is not None else None
     if handle is None and key is not None:
         handle = vault.open_vault({"key": key})
-    if handle is None and ask_password is not None and "password" in vault.factors():
+    if handle is None and ask_password is not None \
+            and {"password", vault.JOINT} & set(vault.factors()):
         try:
-            handle = vault.open_vault({"password": pk.password_bytes(ask_password())})
+            # With the key in, the two are tried together too: a joint vault opens no other way.
+            handle = vault.open_vault({"password": pk.password_bytes(ask_password()),
+                                       **({"key": key} if key is not None else {})})
         except ValueError:
             handle = None
     return handle
