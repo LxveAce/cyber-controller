@@ -216,6 +216,7 @@ def test_a_flipper_s_own_stop_all_is_the_same_presses_and_words(bench):  # noqa:
 
 @pytest.mark.parametrize("words", [
     "three times.", "went to COM4", "Whether the Flipper stopped is not known",
+    "the app does not read its answer",
 ])
 def test_a_sent_flipper_without_a_line_reader_keeps_its_account(bench, words):  # noqa: F811
     board = a_flipper(bench)
