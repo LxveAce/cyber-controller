@@ -519,6 +519,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - An older build keeps a newer installed-version record, skips migration and warns before continuing against existing state. An invalid record is kept and reported as unknown.
 - An update check with an invalid version or a full first release page without a newer eligible release reports an error instead of claiming the build is up to date.
 - A forced `PYWEBVIEW_GUI=mshtml` choice is named when the desktop falls back to a browser, without claiming that WebView2 is missing.
+- A diagnostics report now hides an unquoted secret across a lone carriage return, through the next LF, CRLF or end of text. A board's separate CR-only line after a secret can be hidden too, because the report cannot tell it from the secret's continuation. A CRLF keeps the next line visible.
 
 ## [2.0.1] — 2026-09-04
 
