@@ -631,6 +631,9 @@ class DeviceManager:
                 conn = self._connections.get(port)
                 if dev is None or (require_live and (conn is None or not conn.is_connected)):
                     return False
+                wire = self._wire_for(port)
+                if forced and wire is not None and wire.watch.gated:
+                    return False
                 changed = self._choose_firmware(port, dev, firmware, forced)
             if changed:
                 self._set_line(port)
