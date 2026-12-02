@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import subprocess
+import sys
 import threading
 
 import pytest
@@ -227,6 +230,45 @@ def test_readers_do_not_hold_the_unreadable_file_open_during_its_move(
     assert path not in S._NOT_TO_WRITE
     S.save_settings(loaded[0])
     assert path.is_file()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows named mutex")
+def test_settings_lock_is_shared_with_another_process(path):
+    script = """
+import ctypes
+import hashlib
+import os
+import sys
+from ctypes import wintypes
+
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+kernel32.CreateMutexW.restype = wintypes.HANDLE
+kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+kernel32.WaitForSingleObject.restype = wintypes.DWORD
+kernel32.ReleaseMutex.argtypes = (wintypes.HANDLE,)
+kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+name = "Local\\\\CyberControllerSettings-" + hashlib.sha256(
+    os.fsencode(os.path.normcase(os.path.abspath(sys.argv[1])))).hexdigest()
+handle = kernel32.CreateMutexW(None, False, name)
+assert handle
+result = kernel32.WaitForSingleObject(handle, 0)
+print(result)
+if result == 0:
+    kernel32.ReleaseMutex(handle)
+kernel32.CloseHandle(handle)
+"""
+
+    def observe():
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(path)], capture_output=True, text=True,
+            timeout=HAND_OVER_LIMIT, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
+        return int(result.stdout.strip())
+
+    assert observe() == 0
+    with S._settings_lock():
+        assert observe() == 258
+    assert observe() == 0
 
 
 class WriteLockWatched:
