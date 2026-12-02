@@ -130,13 +130,24 @@ def _patch_complete_runtime(monkeypatch, tmp_path, generator):
     return provisioner
 
 
+def _capture_output(code, stdout="", stderr="", seen_gone=True):
+    def capture(_argv, *, on_line, **_kwargs):
+        if stdout:
+            on_line(stdout, False)
+        if stderr:
+            on_line(stderr, True)
+        return tool_process.CaptureResult(code, stdout, stderr, seen_gone)
+
+    return capture
+
+
 def test_runtime_rejects_importable_module_with_no_usable_interface(monkeypatch, tmp_path):
     module = SimpleNamespace(__name__="synthetic_broken_nvs_parent")
     _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))
     monkeypatch.setattr(
         tool_process,
         "capture",
-        lambda *_args, **_kwargs: tool_process.CaptureResult(1, "missing leaf dependency", "", True),
+        _capture_output(1, "missing leaf dependency"),
     )
 
     available, reason = suicide_setup.dms_runtime_status()
@@ -201,6 +212,7 @@ def test_runtime_rejects_wrong_callable_signature_when_cli_fallback_fails(monkey
 
     def fake_run(command, **_kwargs):
         calls.append(command)
+        _kwargs["on_line"]("no runnable module", False)
         return tool_process.CaptureResult(1, "no runnable module", "", True)
 
     monkeypatch.setattr(tool_process, "capture", fake_run)
@@ -321,14 +333,31 @@ def test_runtime_rejects_zero_exit_with_unseen_child(monkeypatch, tmp_path):
 def test_runtime_includes_stderr_in_completed_rejection(monkeypatch, tmp_path):
     module = SimpleNamespace(__name__="synthetic_cli_nvs")
     _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))
-    monkeypatch.setattr(tool_process, "capture", lambda *_a, **_k:
-                        tool_process.CaptureResult(2, "", "missing dependency\n", True))
+    monkeypatch.setattr(tool_process, "capture",
+                        _capture_output(2, stderr="missing dependency\n"))
 
     available, reason = suicide_setup.dms_runtime_status()
 
     assert not available
     assert "rejected its generate interface" in reason
     assert "missing dependency" in reason
+
+
+def test_runtime_keeps_interleaved_rejection_output(monkeypatch, tmp_path):
+    module = SimpleNamespace(__name__="synthetic_cli_nvs")
+    _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))
+
+    def capture(_argv, *, whole, on_line):
+        assert whole == 5
+        on_line("first ", True)
+        on_line("second\n", False)
+        return tool_process.CaptureResult(2, "second\n", "first ", True)
+
+    monkeypatch.setattr(tool_process, "capture", capture)
+    available, reason = suicide_setup.dms_runtime_status()
+
+    assert not available
+    assert reason.endswith(": first second")
 
 
 def test_runtime_rejects_help_from_child_holding_output(monkeypatch, tmp_path):
@@ -343,11 +372,12 @@ def test_runtime_rejects_help_from_child_holding_output(monkeypatch, tmp_path):
               "print('usage: generate', flush=True)\n"
               "print('child', child.pid, flush=True)\n")
 
-    def capture(argv, *, whole):
+    def capture(argv, *, whole, on_line):
         assert argv == [sys.executable, "-m", "synthetic_cli_nvs", "generate", "--help"]
         assert whole == 5
 
         def saw_line(line, is_error):
+            on_line(line, is_error)
             if not is_error and line.startswith("child "):
                 child_pid.append(int(line.split()[1]))
                 monkeypatch.setattr(tool_process, "LEFT_OPEN", 0)
