@@ -96,6 +96,18 @@ def test_reconcile_downgrade_keeps_newer_marker(cfg):
     assert install.installed_version() == "1.5.0"  # NOT overwritten — GUI will prompt
 
 
+def test_invalid_marker_is_unknown_and_kept_byte_for_byte(cfg, monkeypatch):
+    _seed_state(cfg, "not a version\r\n")
+    marker = cfg / ".installed_version"
+    before = marker.read_bytes()
+    migrated = []
+    monkeypatch.setattr(install, "run_migrations", lambda *args: migrated.append(args))
+    assert install.classify(current="2.1.0-beta.1") == "unknown"
+    assert install.reconcile(current="2.1.0-beta.1") == "unknown"
+    assert marker.read_bytes() == before
+    assert migrated == []
+
+
 def test_backup_moves_aside_not_delete(cfg):
     _seed_state(cfg, "1.5.0")
     bk = install.backup_config_dir()
