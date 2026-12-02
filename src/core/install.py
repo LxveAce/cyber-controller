@@ -12,23 +12,21 @@ migration.
                    settings deep-merge onto DEFAULTS and the AES-GCM vault carries its own format
                    version, so existing config stays usable).
   * **legacy**   — state exists but predates version tracking (pre-1.4) → treated as an upgrade.
-  * **downgrade**— state from a *newer* version → genuinely risky (the newer version may have written
-                   formats this build can't read). The GUI prompts: keep & continue, or back up & start
-                   fresh. This is the "paths collide / overwrite old installation" case.
+  * **downgrade**— state from a newer version → retain its marker and continue against existing state.
+  * **unknown**  — an invalid version marker → retain it without migration.
 
-Pure logic + filesystem only (no Qt) so it is unit-testable; the GUI shows the downgrade prompt.
+Pure logic + filesystem only (no Qt) so it is unit-testable.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import re
 import shutil
 from datetime import datetime
 from pathlib import Path
 
-from src.version import __version__
+from src.version import __version__, parse_version
 
 log = logging.getLogger(__name__)
 
@@ -109,20 +107,17 @@ def record_version(v: str = __version__) -> None:
         log.debug("could not record installed version", exc_info=True)
 
 
-def _parse(v: str | None) -> tuple[int, ...]:
-    nums = re.findall(r"\d+", v or "")
-    return tuple(int(x) for x in nums[:3]) or (0,)
-
-
 def classify(current: str = __version__, stored: str | object = "__auto__") -> str:
-    """Return one of: ``fresh`` | ``legacy`` | ``same`` | ``upgrade`` | ``downgrade``."""
     if stored == "__auto__":
         stored = installed_version()
     if not has_existing_state():
         return "fresh"
     if stored is None:
         return "legacy"
-    c, s = _parse(current), _parse(stored)  # type: ignore[arg-type]
+    try:
+        c, s = parse_version(current), parse_version(stored)  # type: ignore[arg-type]
+    except ValueError:
+        return "unknown"
     if c == s:
         return "same"
     return "upgrade" if c > s else "downgrade"
@@ -153,7 +148,7 @@ def backup_config_dir() -> Path | None:
 def run_migrations(from_v: str | None, to_v: str = __version__) -> list[str]:
     applied: list[str] = []
     for ver, fn in _MIGRATIONS:
-        if _parse(from_v) < _parse(ver) <= _parse(to_v):
+        if (parse_version(from_v) if from_v else (0, 0, 0, 0, 0)) < parse_version(ver) <= parse_version(to_v):
             try:
                 fn()  # type: ignore[operator]
                 applied.append(ver)
@@ -163,11 +158,8 @@ def run_migrations(from_v: str | None, to_v: str = __version__) -> list[str]:
 
 
 def reconcile(current: str = __version__) -> str:
-    """Startup reconciliation safe for ALL UIs (and headless): classify, migrate-on-upgrade, record.
-
-    Records the version for fresh/same/upgrade/legacy. For a **downgrade** it logs a warning and does
-    NOT overwrite the newer marker — the GUI calls :func:`classify` again and prompts the user. Returns
-    the classification.
+    """Return the startup classification for any UI or headless run. Migrate upgrades and record
+    fresh, same, upgrade and legacy versions. Keep downgrade and unknown markers.
     """
     prior = installed_version()
     status = classify(current)
@@ -180,6 +172,6 @@ def reconcile(current: str = __version__) -> str:
     elif status == "downgrade":
         log.warning(
             "Existing config was written by a newer version (v%s) than this build (v%s); "
-            "the GUI will offer to keep it or back up and start fresh.", prior, current,
+            "the newer marker is kept while this build uses existing state.", prior, current,
         )
     return status
