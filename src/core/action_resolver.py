@@ -92,6 +92,7 @@ class PortActions:
 #: name the target's network.
 RunOutcome = Literal["missing", "changed", "busy", "needs_confirm", "refused", "not_sure",
                      "partly", "sent", "unknown"]
+DoubtStamp = tuple[object, int, tuple[str, ...]]
 
 
 @dataclass(frozen=True)
@@ -116,7 +117,7 @@ class ActionRun:
     check_seen: bool = True
     #: A separate yes is needed for an incomplete scan row.
     doubt_question: bool = False
-    doubt_stamp: tuple[object, int] | None = None
+    doubt_stamp: DoubtStamp | None = None
     #: The action went while a scan row left its network number in doubt.
     doubt_sent: bool = False
 
@@ -376,6 +377,11 @@ class AskedWords:
         with self._lock:
             return key in self._words
 
+    def recalled(self, key: tuple) -> tuple[str, object | None] | None:
+        """The last question and its state for *key*, if its yes is still pending."""
+        with self._lock:
+            return self._words.get(key)
+
     def take(self, key: tuple, words: str) -> bool:
         """Whether *words* are the ones the app asked with last for *key*. When they are, the
         question goes in the same step, so that one yes never runs two requests."""
@@ -449,6 +455,12 @@ ROW_QUESTION = ("A scan row on {port} was incomplete. The app cannot be sure whi
                 "{check}. Send the action anyway?")
 ROW_SENT = ("The app sent network number {index} on {port} while it could not be sure which "
             "network that number stands for.")
+BARE_QUESTION = ("The whole answer to {check} on {port} named {network}, the address you chose. "
+                 "Beside it, {bare_line}. A name in a running scan can write an address line. Stop "
+                 "the scan with stopscan before checking again to keep names out of the "
+                 "answer. The app sent only the question {check}. Send the action anyway?")
+BARE_SENT = ("Beside the whole answer for {network}, the app read {bare_line}. A name in a "
+             "running scan can write an address line.")
 READER_NOT_SURE = ("The scan reader for {port} changed or was unavailable while the app "
                    "checked {check}. The app cannot tell which network that number stands for. "
                    "It sent only the question. Stop the scan and scan again before running "
@@ -693,12 +705,9 @@ def run_target_action(
     ask_doubt = safety.confirmation_required(safety.LAB_ONLY, settings)
     must_ask = bool(offered.doubt) or safety.confirmation_required(offered.danger, settings)
     doubt_key = (target.key, port, name, offered.lines, ask_words(offered), "row")
-    doubt_words_now = (ROW_QUESTION.format(
-        port=port, index=target.extra["index"],
-        network=(target.extra["ap_mac"] if target.target_type is TargetType.CLIENT
-                 else target.mac).lower(), check=offered.check) if offered.check else "")
-    pending_doubt = bool(offered.check) and asked.kept(doubt_key)
-    accepted_doubt: tuple[object, int] | None = None
+    pending_words = asked.recalled(doubt_key) if offered.check else None
+    pending_doubt = pending_words is not None
+    accepted_doubt: DoubtStamp | None = None
 
     def ask(words: str) -> ActionRun:
         asked.ask(question, words)
@@ -718,11 +727,11 @@ def run_target_action(
         if pending_doubt:
             if ask_doubt and acknowledged_doubt is not True:
                 return ActionRun(port, name, offered.lines, 0, "needs_confirm",
-                                 offered.danger, doubt_words_now, doubt_question=True)
-            taken, stamp = asked.take_context(doubt_key, doubt_words_now)
+                                 offered.danger, pending_words[0], doubt_question=True)
+            taken, stamp = asked.take_context(doubt_key, pending_words[0])
             if not taken:
                 return ActionRun(port, name, offered.lines, 0, "needs_confirm",
-                                 offered.danger, doubt_words_now, doubt_question=True)
+                                 offered.danger, pending_words[0], doubt_question=True)
             accepted_doubt = stamp
         words = ask_words(offered) if must_ask else ""
         if words and not pending_doubt and (confirmed is not True or not asked.take(question, words)):
@@ -766,7 +775,7 @@ def run_target_action(
 def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
                  offered: OfferedAction, port: str, *, origin: Origin,
                  hear: TargetIngestor | None, wait: float, ask_doubt: bool,
-                 acknowledged_doubt: tuple[object, int] | None) -> ActionRun:
+                 acknowledged_doubt: DoubtStamp | None) -> ActionRun:
     """Run *offered*, an action on a number of the board's list. Ask the board which
     network it holds at that number, then write the action if no other line went to the port.
 
@@ -791,7 +800,7 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
 
     def run(outcome: RunOutcome, reason: str, written: int = 0, check: str = offered.check,
             seen: bool = True, *, doubt_question: bool = False,
-            doubt_stamp: tuple[object, int] | None = None,
+            doubt_stamp: DoubtStamp | None = None,
             doubt_sent: bool = False) -> ActionRun:
         return ActionRun(port, offered.name, offered.lines, written, outcome, offered.danger,
                          reason, check, seen, doubt_question, doubt_stamp, doubt_sent)
@@ -843,32 +852,60 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
                     return run("not_sure", OTHER_NETWORK.format(
                         port=port, index=index, found=found, target=network,
                         check=offered.check))
-                # A long cut name can print a whole forged answer before the board's own
-                # address. The parser has already ended that answer, so its later bare BSSID
-                # line is plain output. It still contradicts the address just accepted.
-                for kind, data in heard:
+                bare_addresses = set()
+                for position, (kind, data) in enumerate(heard):
                     raw = data.get("message", "") if kind == "info" else ""
                     extra_address = re.fullmatch(r"\s*BSSID:\s*([\da-fA-F:]{17})\s*", raw)
                     if extra_address and extra_address.group(1).lower() != network:
-                        return run("not_sure", OTHER_NETWORK.format(
-                            port=port, index=index, found=extra_address.group(1).lower(),
-                            target=network, check=offered.check))
+                        address = extra_address.group(1).lower()
+                        # After a forged whole match, the true answer can be read as a
+                        # legacy multi-line AP record. Its ESSID, BSSID, channel and
+                        # completed AP event are a whole other-address answer.
+                        complete_other = (
+                            position > 0 and position + 2 < len(heard) and
+                            heard[position - 1][0] == "info" and
+                            heard[position - 1][1].get("message", "").startswith("ESSID:") and
+                            heard[position + 1][0] == "info" and
+                            heard[position + 1][1].get("message", "").startswith("Channel:") and
+                            heard[position + 2][0] == "ap_found" and
+                            heard[position + 2][1].get("bssid", "").lower() == address and
+                            not heard[position + 2][1].get("name_incomplete"))
+                        if complete_other:
+                            return run("not_sure", OTHER_NETWORK.format(
+                                port=port, index=index, found=address, target=network,
+                                check=offered.check))
+                        bare_addresses.add(address)
+                bare_addresses = tuple(sorted(bare_addresses))
                 current_doubt = current.number_check_doubt() if hear is not None else (False, 0)
-                under_doubt = (row_doubt is not None and
-                               (row_doubt[0] or current_doubt[1] != row_doubt[1]))
-                stamp = (parser, current_doubt[1])
+                row_unsure = (row_doubt is not None and
+                              (row_doubt[0] or current_doubt[1] != row_doubt[1]))
+                under_doubt = bool(row_unsure or bare_addresses)
+                stamp = (parser, current_doubt[1], bare_addresses)
+                if bare_addresses:
+                    named = " and ".join(bare_addresses)
+                    bare_line = ("a separate address line naming " if len(bare_addresses) == 1
+                                 else "separate address lines naming ") + named
+                    question_words = ("A scan row on {port} was incomplete. ".format(port=port)
+                                      if row_unsure else "") + BARE_QUESTION.format(
+                                          port=port, index=index, network=network,
+                                          check=offered.check, bare_line=bare_line)
+                else:
+                    question_words = ROW_QUESTION.format(
+                        port=port, index=index, network=network, check=offered.check)
                 if under_doubt and ask_doubt and (
                         acknowledged_doubt is None or
                         acknowledged_doubt[0] is not parser or
                         acknowledged_doubt[1] != row_doubt[1] or
-                        current_doubt[1] != row_doubt[1]):
-                    return run("needs_confirm", ROW_QUESTION.format(
-                        port=port, index=index, network=network, check=offered.check),
+                        current_doubt[1] != row_doubt[1] or
+                        not set(bare_addresses).issubset(acknowledged_doubt[2])):
+                    return run("needs_confirm", question_words,
                         doubt_question=True, doubt_stamp=stamp)
                 dm.remove_command_writing_callback(on_writing)
                 said = ANSWERED.format(port=port, index=index, found=found)
                 if under_doubt:
                     said += " " + ROW_SENT.format(port=port, index=index)
+                if bare_addresses:
+                    said += " " + BARE_SENT.format(network=network, bare_line=bare_line)
                 went = _write_lines(dm, port, binding, offered.lines, origin, None)
         except PortRunning:
             if other_wrote:
