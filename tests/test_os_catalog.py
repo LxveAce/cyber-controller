@@ -354,7 +354,8 @@ def test_verify_gpg_detached_missing_pubkey_defers_to_sha(monkeypatch):
     # emits NO_PUBKEY/ERRSIG with no VALIDSIG. That must return None (defer to SHA-256), NOT False —
     # otherwise a genuine download is hard-refused with a misleading "signature is NOT valid" for every
     # user who never imported the key.
-    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n", code=1)
+    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n"
+                     "[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n", code=1)
     assert oc.verify_gpg_detached("img", "sig", _PARROT_FPR, _silent) is None
 
 
@@ -372,7 +373,8 @@ def test_verify_gpg_detached_accepts_completed_status_on_stderr(monkeypatch):
 
 
 def test_verify_clearsigned_missing_pubkey_defers_to_sha(monkeypatch):
-    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n", code=1)
+    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n"
+                     "[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n", code=1)
     assert oc.verify_gpg_clearsigned("hashes.txt", _PARROT_FPR, _silent) is None
 
 

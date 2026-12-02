@@ -462,9 +462,15 @@ def enable_bundled_result(pack: ToolPack, on_line: Optional[Line] = None, *,
             return EnableOutcome("failed", "extracted, but the tool binary is missing — Windows Defender "
                                  "likely quarantined it. Add the exclusion (see the notice) for this folder "
                                  "and try again.")
-        if defender.is_windows() and not defender.exe_runs(exe):
-            return EnableOutcome("failed", "extracted, but the tool won't launch — Defender is still blocking "
-                                 "it. Make sure the exclusion covers this folder, then try again.")
+        if defender.is_windows():
+            runs = defender.exe_runs(exe)
+            if runs is None:
+                return EnableOutcome("failed", "extracted, but the tool launch check could not be "
+                                     "completed. Try again.")
+            if not runs:
+                return EnableOutcome("failed", "extracted, but the tool won't launch — Defender is "
+                                     "still blocking it. Make sure the exclusion covers this "
+                                     "folder, then try again.")
         return EnableOutcome("succeeded", f"{pack.tool} enabled: {exe}", exe=exe, verification_method="sha256")
 
 

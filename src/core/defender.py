@@ -99,11 +99,14 @@ def add_exclusion_elevated(path: str, timeout: float = 180.0) -> bool:
             pass
 
 
-def exe_runs(exe_path: str, timeout: float = 10.0) -> bool:
-    """True if *exe_path* actually executes (best-effort). Used to confirm the bundled tool survived +
-    launches after the exclusion — a Defender block raises OSError, so this returns False honestly."""
+def exe_runs(exe_path: str, timeout: float = 10.0) -> bool | None:
+    """True if the tool ran, False if it could not start, None if the run did not complete."""
     try:
         result = tool_process.capture([exe_path, "--help"], whole=timeout)
-        return not isinstance(result.code, tool_process.Cut) and result.seen_gone
+        if result.code is tool_process.NOT_STARTED:
+            return False
+        if isinstance(result.code, tool_process.Cut) or not result.seen_gone:
+            return None
+        return True
     except OSError:
         return False
