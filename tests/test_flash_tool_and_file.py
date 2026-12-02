@@ -8,6 +8,7 @@ import os
 import pytest
 
 from src.core import flash_core, flash_engine, qflipper_tool, releases, tool_process
+from src.core.backends import rtl8720_backend
 from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
 from tests.github_stand_in import serve
 from tests.tool_file_vectors import (
@@ -687,7 +688,7 @@ class RealtekRig:
         if isinstance(self.code, Exception):
             raise self.code
         self.flashed.append(port)
-        return self.code
+        return rtl8720_backend.RunResult(self.code, True, 300)
 
 
 @pytest.mark.parametrize("code", [0, 1])
