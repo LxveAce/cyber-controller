@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import functools
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from src.core import flash_backends, profile_loader, qflipper_tool
+from src.core import flash_backends, flash_inventory, profile_loader, qflipper_tool
 from src.core.backends import adb_backend, rtl8720_backend
 from src.core.flash_backends import BACKENDS, Backend
 from src.core.flash_engine import FirmwareProfile
@@ -223,6 +223,7 @@ class Row:
     file: str
     #: Each board of the profile, as ``{"name", "chip"}``.
     boards: tuple[dict[str, str], ...]
+    requirements: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -278,6 +279,7 @@ def _row(name: str, path: Path, installed: Callable[[str], bool], build: str) ->
         file="none" if why in _NO_FILE else _FILE_OF.get(str(profile.get("resolver")), "none"),
         boards=tuple({"name": str(board.get("name") or ""), "chip": str(board.get("chip") or "")}
                      for board in profile_loader.list_boards(profile) if isinstance(board, dict)),
+        requirements=flash_inventory.for_profile(profile, build),
     )
 
 
