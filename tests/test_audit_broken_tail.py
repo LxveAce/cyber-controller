@@ -88,6 +88,44 @@ def test_failed_move_keeps_the_damaged_file_and_counts_the_event(path, monkeypat
     assert trail.refusal is not None
 
 
+def test_failed_restart_record_rolls_the_move_back(path, monkeypatch):
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+    damaged = path.read_bytes() + b'{"action":"broken"}\n'
+    path.write_bytes(damaged)
+    write = trail._write
+
+    def refuse_restart(target, entry):
+        if entry.action == "log_chain_restarted":
+            raise OSError(errno.EACCES, "write refused")
+        return write(target, entry)
+
+    monkeypatch.setattr(trail, "_write", refuse_restart)
+    trail.record("next")
+
+    assert path.read_bytes() == damaged
+    assert not path.with_name("audit-trail.1.jsonl").exists()
+    assert trail.not_written()["records"] == 1
+
+
+def test_restart_shifts_an_older_file_without_losing_it(path):
+    trail = AuditTrail(path, max_bytes=500, kept_files=2)
+    for number in range(5):
+        if path.with_name("audit-trail.1.jsonl").exists():
+            break
+        trail.record("first", {"n": number})
+    first_older = path.with_name("audit-trail.1.jsonl")
+    original_older = first_older.read_bytes()
+    damaged = path.read_bytes() + b'{"action":"broken"}\n'
+    path.write_bytes(damaged)
+
+    trail.record("next")
+
+    assert path.with_name("audit-trail.2.jsonl").read_bytes() == original_older
+    assert first_older.read_bytes() == damaged
+    assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "next"]
+
+
 def test_an_appender_that_wins_the_lock_is_not_overwritten(path, monkeypatch):
     first = AuditTrail(path, max_bytes=4096)
     second = AuditTrail(path, max_bytes=4096)
