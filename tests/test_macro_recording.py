@@ -1,6 +1,7 @@
 """Recording commands into steps, and reading a board's reply for a step that checks it."""
 from __future__ import annotations
 
+import logging
 import threading
 import time
 
@@ -40,6 +41,21 @@ def test_the_first_step_has_no_delay_and_the_rest_have_the_time_since_the_one_be
     assert [(step.command, step.delay_ms) for step in macro.steps] == [
         ("scanall", 0), ("stopscan", 1500), ("list -a", 250)]
     assert macro.device_protocol == "marauder" and macro.name == ""
+
+
+def test_a_recorded_password_stays_in_the_macro_but_not_the_debug_log(recorder, clock,
+                                                                      caplog):
+    command = "join -a 3 -p hunter2 and more"
+    recorder.start_recording("COM7")
+
+    with caplog.at_level(logging.DEBUG, logger=macro_recorder.__name__):
+        assert recorder.record_command(command)
+
+    assert recorder.stop_recording().steps[0].command == command
+    assert [record.getMessage() for record in caplog.records
+            if record.name == macro_recorder.__name__ and record.levelno == logging.DEBUG] == [
+        "Macro recorded: join -a 3 -p [removed] (delay=0ms)",
+    ]
 
 
 def test_a_command_sent_to_another_port_is_left_out(recorder):

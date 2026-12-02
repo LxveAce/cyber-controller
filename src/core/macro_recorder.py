@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from src.core.command_secrets import without_secrets
+
 log = logging.getLogger(__name__)
 
 _DEFAULT_MACROS_DIR = Path.home() / ".cyber-controller" / "macros"
@@ -433,7 +435,7 @@ class MacroRecorder:
             self._last_timestamp = now
             step = MacroStep(command=command, delay_ms=delay_ms)
             self._record_steps.append(step)
-        log.debug("Macro recorded: %s (delay=%dms)", command, delay_ms)
+        log.debug("Macro recorded: %s (delay=%dms)", without_secrets(command)[0], delay_ms)
         return True
 
     def stop_recording(self, name: str = "Untitled", description: str = "") -> Macro:
