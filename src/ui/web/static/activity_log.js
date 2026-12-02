@@ -338,7 +338,14 @@
       return "The check gave no answer that can be read.";
     }
     const records = count(check.records) === null ? "the records" : many(check.records, "record");
-    if (check.whole) return "The chain is whole over " + records + ": " + WHOLE;
+    if (check.whole) {
+      const gaps = [];
+      if (count(check.unread) > 0) gaps.push(many(check.unread, "record") + " could not be read");
+      if (count(check.unchecked) > 0) gaps.push(many(check.unchecked, "record") + " could not be checked");
+      if (gaps.length) return "The readable links check out over " + records +
+        ", but the whole trail could not be confirmed: " + gaps.join(" and ") + ".";
+      return "The chain is whole over " + records + ": " + WHOLE;
+    }
     return "The chain breaks at record " + ((count(check.first_bad) || 0) + 1) + ", counted from the oldest of " +
       records + ". A record was damaged, changed or removed there, or the file was cut.";
   }
