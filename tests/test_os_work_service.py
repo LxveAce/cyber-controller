@@ -160,28 +160,32 @@ def test_second_write_refused_and_close_waits_for_active_writer(service, monkeyp
 
     monkeypatch.setattr(catalog, "write_prepared_image", blocked_writer)
     work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
-    entered.wait()
-    choice, = work.choices("owner")
-    with pytest.raises(ValueError, match="busy"):
-        work.start("arch", choice["selection"], "owner")
-    work.begin_close()
-    assert any(event["phase"] == "waiting" for event in events)
-    at_join = threading.Event()
-    joined = threading.Event()
-    active = work._jobs[work_id].thread
-    real_join = active.join
+    closer = None
+    try:
+        entered.wait()
+        choice, = work.choices("owner")
+        with pytest.raises(ValueError, match="busy"):
+            work.start("arch", choice["selection"], "owner")
+        work.begin_close()
+        assert any(event["phase"] == "waiting" for event in events)
+        at_join = threading.Event()
+        joined = threading.Event()
+        active = work._jobs[work_id].thread
+        real_join = active.join
 
-    def observed_join():
-        at_join.set()
-        real_join()
+        def observed_join():
+            at_join.set()
+            real_join()
 
-    active.join = observed_join
-    closer = threading.Thread(target=lambda: (work.wait(), joined.set()))
-    closer.start()
-    at_join.wait()
-    assert not joined.is_set()
-    release.set()
-    closer.join()
+        active.join = observed_join
+        closer = threading.Thread(target=lambda: (work.wait(), joined.set()))
+        closer.start()
+        at_join.wait()
+        assert not joined.is_set()
+    finally:
+        release.set()
+        if closer is not None:
+            closer.join()
     assert len(writes) == 1
     assert sum(event["terminal"] for event in events if event["work_id"] == work_id) == 1
 
