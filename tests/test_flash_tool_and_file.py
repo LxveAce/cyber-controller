@@ -26,6 +26,12 @@ PORT = "NO-SUCH-PORT-FOR-A-TEST"
 ARCHIVE, MEMBER = "firmware-nrf52840-2.5.0.zip", "firmware-rak4631-2.5.0.uf2"
 
 
+def tool_error(name: str, code: int) -> str:
+    detail = f" (exit {code})" if code > 0 else ""
+    return (f"The {name} tool ended with an error{detail}. "
+            "What is on the board now is not known.")
+
+
 class Release:
     """The latest release of a firmware, as a resolver gives it."""
 
@@ -639,9 +645,10 @@ def test_once_a_tool_was_started_something_was_written_and_nothing_is_verified(
 
     outcome = rig.flash(backend)
 
-    assert outcome == FlashOutcome(code == 0, wrote=True, verified=False)
+    message = "" if code == 0 else tool_error(os.path.basename(rig.started[0][0]), code)
+    assert outcome == FlashOutcome(code == 0, message=message, wrote=True, verified=False)
     assert len(rig.started) == 1
-    assert rig.said[-1] == ("Flash complete" if code == 0 else "Flash failed")
+    assert rig.said[-1] == ("Flash complete" if code == 0 else message)
 
 
 def test_a_transport_nrfutil_is_not_driven_over_ends_before_anything(rig):
@@ -703,7 +710,9 @@ def test_the_realtek_tool_that_was_started_wrote_and_verified_nothing(rig, monke
     realtek = RealtekRig(rig, monkeypatch)
     realtek.code = code
 
-    assert rig.flash("rtl8720") == FlashOutcome(code == 0, wrote=True, verified=False)
+    message = "" if code == 0 else tool_error("upload_image_tool", code)
+    assert rig.flash("rtl8720") == FlashOutcome(code == 0, message=message, wrote=True,
+                                                 verified=False)
     assert realtek.flashed == [PORT]
 
 
@@ -920,8 +929,9 @@ def test_the_end_of_a_tool_that_was_started_is_said_to_the_progress_by_its_code(
     outcome = FlashEngine._tool_ended(code, "/usr/bin/tool",
                                       lambda pct, msg: heard.append((pct, msg)))
 
-    assert outcome == FlashOutcome(code == 0, wrote=True)
-    assert heard == [(100, "Flash complete") if code == 0 else (0, "Flash failed")]
+    message = "" if code == 0 else tool_error("tool", code)
+    assert outcome == FlashOutcome(code == 0, message=message, wrote=True)
+    assert heard == [(100, "Flash complete") if code == 0 else (0, message)]
     assert FlashEngine._tool_ended(code, "/usr/bin/tool", None) == outcome
 
 
@@ -929,7 +939,7 @@ def test_the_realtek_runners_own_limit_is_no_silence():
     """``rtl8720_backend`` ends its tool at a limit on the whole run, also while it prints, and
     answers -1 then."""
     assert FlashEngine._tool_ended(-1, "/usr/bin/upload_image_tool_linux", None) == FlashOutcome(
-        False, wrote=True)
+        False, message=tool_error("upload_image_tool_linux", -1), wrote=True)
 
 
 @pytest.mark.parametrize("code", [0, 1])
@@ -939,7 +949,8 @@ def test_the_end_of_the_realtek_tool_is_said_to_the_progress(rig, monkeypatch, c
 
     _outcome, heard = flash_seen(rig, "rtl8720")
 
-    assert heard[-1] == ((100, "Flash complete") if code == 0 else (0, "Flash failed"))
+    assert heard[-1] == ((100, "Flash complete") if code == 0
+                        else (0, tool_error("upload_image_tool", code)))
 
 
 # -- which build, again ---------------------------------------------------------------------------
