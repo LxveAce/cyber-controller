@@ -1378,3 +1378,63 @@ def test_a_replace_that_failed_and_left_no_header_to_read_is_said_to_be_in_doubt
     assert candidates(home) == []
     assert vault.header_state() == "corrupt" and gate_admin.vault_both() is None
     assert access_gate.gate_state()["vault"] == "corrupt"
+
+
+# -- a recovery code is a way out only when it was seen to open this vault ------------------------
+
+def the_code_slot_wraps_another_key(home, code) -> None:
+    header = json.loads(home.header.read_text("utf-8"))
+    header["slots"]["recovery"] = vault._wrap(
+        bytes(32), vault._scrypt(recovery_code.secret(code), bytes.fromhex(header["salt"])))
+    home.header.write_text(json.dumps(header), encoding="utf-8")
+
+
+def test_a_confirmed_code_that_cannot_open_the_vault_is_no_way_out(home):
+    code = a_gate_with_both(home)
+    the_code_slot_wraps_another_key(home, code)
+    assert pk.recovery_match(code) is not None
+    assert not reads_what_was_stored({"recovery": recovery_code.secret(code)})
+
+    home.unlock("p0")
+
+    assert gate_admin.vault_both() == "waiting"
+    assert reads_what_was_stored({"key": home.key()})
+    assert access_gate.gate_state()["both_needs_answer"] is True
+
+
+def test_a_code_confirmed_with_the_vault_closed_is_no_way_out_until_it_opens_the_vault(home):
+    a_gate_with_both(home, code=False)
+    opened = vault.open_vault({"password": b"p0"})
+    code = gate_admin.make_recovery_code(opened)
+    gate_admin.confirm_recovery_code(code, None)
+    access_gate.revoke_current_vault()
+
+    home.unlock("p0")
+    assert gate_admin.vault_both() == "waiting", "a confirmed code that nothing proved"
+
+    assert home.unlock(code)[1] is not None
+    home.unlock("p0")
+    assert gate_admin.vault_both() == "done"
+
+
+def test_a_proof_that_was_edited_or_copied_from_another_vault_proves_nothing(home):
+    code = a_gate_with_both(home)
+    proof = json.loads(home.header.read_text("utf-8"))["recovery_proof"]
+    header = json.loads(home.header.read_text("utf-8"))
+    header["recovery_proof"] = ("0" if proof[0] != "0" else "1") + proof[1:]
+    home.header.write_text(json.dumps(header), encoding="utf-8")
+
+    home.unlock("p0")
+
+    assert gate_admin.vault_both() == "waiting"
+    assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
+
+
+def test_the_proof_holds_nothing_of_the_code(home):
+    code = a_gate_with_both(home)
+
+    said = home.header.read_text("utf-8")
+
+    secret = recovery_code.secret(code)
+    assert code not in said and code.replace("-", "") not in said and secret.hex() not in said
+    assert set(json.loads(said)) == {"version", "salt", "slots", "check", "recovery_proof"}

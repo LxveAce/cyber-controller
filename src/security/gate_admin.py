@@ -108,10 +108,12 @@ def _factor_slots(cfg: dict) -> set[str]:
     return {"both": {vault.JOINT}, "either": {"password", "key"}}.get(policy, {policy})
 
 
-def way_out() -> bool:
-    """True when a confirmed recovery code opens the gate and the vault: the one way in that is
-    left when a joint vault's password or key is lost."""
-    return "recovery" in pk.load_config() and vault.RECOVERY in vault.factors()
+def way_out(authority: Optional["vault.Vault"]) -> bool:
+    """True when a confirmed recovery code opens the gate and was seen to open this vault: the
+    one way in that is left when the password or the key is lost. *authority* is the open vault,
+    which that is checked with. A slot's name proves nothing (vault.Vault.prove_recovery)."""
+    return ("recovery" in pk.load_config() and authority is not None
+            and authority.recovery_proven())
 
 
 def vault_both() -> Optional[str]:
@@ -450,6 +452,7 @@ def confirm_recovery_code(code, authority: Optional["vault.Vault"] = None) -> No
     if authority is not None:
         try:
             authority.promote("recovery")
+            authority.prove_recovery(match[1])
         except Exception:  # noqa: BLE001 (the code is confirmed: settle finishes this)
             log.warning("The recovery code is confirmed. The vault will be tidied at the next "
                         "unlock.", exc_info=True)
@@ -531,7 +534,7 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
         _needs_the_vault_open(authority)
         joint = vault.joint_secret(_secret("password", password, drives),
                                    _secret("key", password, drives))
-        if vault.JOINT not in have and not way_out() and not without_code:
+        if vault.JOINT not in have and not way_out(authority) and not without_code:
             raise NeedsAnswer(BOTH_WITHOUT_CODE)
         _staged_and_opened(authority, vault.JOINT, joint, beside_joint=False)
         _write_policy(policy)
@@ -695,6 +698,8 @@ def settle(password: Optional[str] = None,
             elif name != vault.JOINT:
                 # A joint slot is made only by the change-over below, which asks first.
                 handle.ensure(name, secret)
+        if code is not None:
+            handle.prove_recovery(code[1])
         if joint is not None:
             _change_over(handle, joint)
         _follow_the_gate(handle)
@@ -723,7 +728,7 @@ def _change_over(handle: "vault.Vault", joint: bytes) -> None:
     slots = set(vault.factors())
     if vault.JOINT in slots and not slots & {"password", "key"}:
         return
-    if vault.JOINT not in slots and not way_out():
+    if vault.JOINT not in slots and not way_out(handle):
         return
     try:
         handle.join(joint)

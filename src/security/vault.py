@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -59,6 +60,10 @@ RECOVERY = "recovery"
 #: slot by this version: that slot may be a later version's factor.
 _KNOWN = frozenset(name + end for name in ("password", "key", RECOVERY, "open", JOINT)
                    for end in ("", STAGED))
+#: The header's record that its recovery slot was seen to open this vault. See
+#: Vault.prove_recovery.
+_PROOF = "recovery_proof"
+_PROOF_TAG = b"cyber-controller vault: this recovery slot opened this vault, v1\x00"
 #: How a header that is being changed over is named while it is written beside the header.
 _CANDIDATE = ".candidate"
 _ONE_FACTOR = frozenset(name + end for name in ("password", "key") for end in ("", STAGED))
@@ -307,6 +312,13 @@ def _check_ok(dek: bytes, chk: dict) -> bool:
         return pt == _CHECK_TOKEN
     except Exception:
         return False
+
+
+def _proof_of(dek: bytes, slot: dict) -> str:
+    """A check of *slot*'s bytes made with the vault's key: only whoever has the key can make
+    it, and a slot that is not those bytes does not match it."""
+    return hmac.new(dek, _PROOF_TAG + json.dumps(slot, sort_keys=True).encode("utf-8"),
+                    hashlib.sha256).hexdigest()
 
 
 def _read_data_with(dek: bytes) -> None:
@@ -643,6 +655,42 @@ class Vault:
         if self.slot_opened_by(name, secret) is not None:
             return False
         return self._edit_slots(lambda slots, wrap: slots.__setitem__(name, wrap(secret)))
+
+    # ── the recovery code's proof ─────────────────────────────────────
+    # A code is the way out of a vault that needs the password and the key together only when
+    # it opens this vault. A verifier in the gate file and a slot with the right name prove
+    # nothing: the slot can wrap another key. So when the code is in hand and opens the slot,
+    # the header gets a check of that slot's bytes made with the vault's key. Later, with the
+    # vault open and no code, the check says whether this very slot was seen to open it. A slot
+    # that was edited or swapped since does not match, and nobody without the vault's key can
+    # make a check that does. Nothing of the code is kept.
+
+    def prove_recovery(self, secret: bytes) -> bool:
+        """Open the recovery slot with *secret* and, when it yields this vault's key, record so.
+        True when it does."""
+        with storage_fence():
+            self._require_current()
+            hdr = _load_hdr()
+            slot = hdr.get("slots", {}).get(RECOVERY)
+            if slot is None or _unwrap(slot, _scrypt(secret, bytes.fromhex(hdr["salt"]))) \
+                    != self._dek:
+                return False
+            proof = _proof_of(self._dek, slot)
+            if hdr.get(_PROOF) != proof:
+                hdr[_PROOF] = proof
+                _save_hdr(hdr)
+            return True
+
+    def recovery_proven(self) -> bool:
+        """True when the recovery slot on disk is the one that was seen to open this vault."""
+        with storage_fence():
+            if not self.is_current():
+                return False
+            hdr = _load_hdr()
+            slot, proof = hdr.get("slots", {}).get(RECOVERY), hdr.get(_PROOF)
+            return (slot is not None and type(proof) is str
+                    and hmac.compare_digest(proof.encode("utf-8"),
+                                            _proof_of(self._dek, slot).encode("utf-8")))
 
     def join(self, joint: bytes) -> None:
         """Change the header over to the joint slot, wrapped by *joint*: it then holds that slot
