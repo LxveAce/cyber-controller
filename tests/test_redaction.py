@@ -2477,6 +2477,14 @@ def test_literal_and_actual_line_ends_keep_their_query_boundaries(text, out, cou
     check(text, Known(), out, {"secret": count} if count else {})
 
 
+@pytest.mark.parametrize("end", ("\n", "\r\n", "\r"), ids=("lf", "crlf", "cr"))
+def test_a_literal_line_end_stops_an_actual_multiline_query_continuation(end):
+    check(f"{ASSET}?sig=first{end}&x=1\\nstatus=failed", Known(),
+          f"{ASSET}<secret>\\nstatus=failed", {"secret": 1})
+    check(f"{ASSET}?sp=r{end}&x=1\\n&jwt=second", Known(),
+          f"{ASSET}?sp=r{end}&x=1\\n<secret>", {"secret": 1})
+
+
 def test_a_literal_line_end_keeps_other_known_values_visible_to_the_redactor():
     known = Known(secrets=("other-secret",), network_names=("NearbyNet",))
     check(f"{ASSET}?sig=sample\\nstatus=failed other-secret NearbyNet", known,
@@ -2487,15 +2495,19 @@ def test_a_literal_line_end_keeps_other_known_values_visible_to_the_redactor():
 
 
 def test_many_literal_line_ends_and_signed_fields_are_read_once(monkeypatch):
-    shape = "?sig=sample\\n&jwt=second\\nstatus=failed " * 20000
+    shape = "?sig=sample\n&x=1\\n&jwt=second\\nstatus=failed " * 20000
     signed: list[int] = []
     queries: list[int] = []
+    continued: list[int] = []
     monkeypatch.setattr(redaction, "_SIGNED", _Handed(redaction._SIGNED, signed))
     monkeypatch.setattr(redaction, "_QUERY", _ReadTo(redaction._QUERY, queries))
+    monkeypatch.setattr(redaction, "_QUERY_GOES_ON",
+                        _Handed(redaction._QUERY_GOES_ON, continued))
     found = list(redaction._signed_queries(shape))
     assert len(found) == 40000
     assert sum(signed) <= len(shape)
     assert sum(queries) <= len(shape)
+    assert sum(continued) <= len(shape)
 
 
 @pytest.mark.parametrize("text, out", [

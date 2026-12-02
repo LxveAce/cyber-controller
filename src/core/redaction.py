@@ -593,8 +593,9 @@ _CRACKED = re.compile(r"(?<!\w)(?:RECOVERED|KEY FOUND)(?!\w)[^\r\n:\[]{0,100}[:\
 #: its query at ``%3F``, and one encoded again at ``%253F`` and on. A field after a literal
 #: ``\n`` can begin a separate query span. Nothing after the start can fail, so a text is read once.
 _QUERY = re.compile(r"(?:\?|%(?:25)*3[Ff]|(?<=\\n)&)(?:[^\\\s\"'>]|\\(?!n))*")
-#: The rest of a query that goes on after a line end, with the ampersand of its next field.
-_QUERY_GOES_ON = re.compile(r"(?:\r\n|\r|\n)&[^\s\"'>]*")
+#: The rest of a query after an actual line end and its next ampersand, also stopping at a
+#: literal backslash and n.
+_QUERY_GOES_ON = re.compile(r"(?:\r\n|\r|\n)&(?:[^\\\s\"'>]|\\(?!n))*")
 #: The fields of a query that sign a link: ``sig`` and ``jwt``, as a GitHub release download is
 #: redirected with, ``signature``, S3's ``X-Amz-Signature`` and ``X-Amz-Credential``, and Google
 #: Cloud Storage's ``X-Goog-Signature`` and ``X-Goog-Credential``. The ampersand before one may
