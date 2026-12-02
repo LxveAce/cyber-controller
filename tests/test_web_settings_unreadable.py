@@ -83,7 +83,8 @@ def test_a_file_still_held_by_an_outside_reader_stays_run_only(client, path, mon
         answer = client.post("/api/settings", json={"serial": {"default_baud": 230400}},
                              headers={"X-CSRF-Token": "tok"})
         assert answer.status_code == 200 and answer.get_json()["run_only"] is True
-        assert client.get("/api/settings").get_json()["settings"]["serial"]["default_baud"] == 230400
+        assert (client.get("/api/settings").get_json()["settings"]["serial"]
+                ["default_baud"] == 230400)
         assert len(attempts) >= 2
         assert path.read_bytes() == GARBAGE and path in S._NOT_TO_WRITE
 
