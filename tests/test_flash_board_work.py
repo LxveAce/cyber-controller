@@ -61,7 +61,14 @@ class Bench:
 
     def __init__(self, monkeypatch, board, says=(), code=0, reads=None):
         self.engine, self.asked, self.ran, self.said = FlashEngine(), [], [], []
+        self.checked, self.handed = [], []
         self.busy_while_asked, self.status_while_asked = [], []
+        hash_file = backup._sha256_file
+
+        def checked_hash(path):
+            digest = hash_file(path)
+            self.checked.append((str(path), digest))
+            return digest
 
         def read_board(port, on_line):
             self.asked.append(port)
@@ -74,6 +81,8 @@ class Bench:
 
         def run_stream(argv, on_line):
             self.ran.append(list(argv[3:]))
+            if "write_flash" in argv:
+                self.handed.append((argv[-1], Path(argv[-1]).read_bytes()))
             if "read_flash" in argv and reads is not None:
                 Path(argv[-1]).write_bytes(reads)
             for line in says:
@@ -82,6 +91,7 @@ class Bench:
 
         monkeypatch.setattr(flash_core, "read_board", read_board)
         monkeypatch.setattr(flash_core, "_run_stream", run_stream)
+        monkeypatch.setattr(backup, "_sha256_file", checked_hash)
         monkeypatch.setattr(flash_core, "detect_chip",
                             lambda port, on_line: pytest.fail("the older question was asked"))
 
@@ -104,6 +114,18 @@ def kept(content: bytes = b"\x5a" * MB, name: str = "kept.bin", **record) -> str
     backup.write_meta(path, **{"chip": "esp32", "port": PORT, "flash_size": hex(len(content)),
                                "size_detected": True, **record})
     return path
+
+
+def assert_the_checked_private_copy_was_written(b: Bench, original: str) -> None:
+    assert len(b.handed) == 1
+    copy, data = b.handed[0]
+    assert copy == b.ran[0][-1] and copy != original
+    assert Path(copy).parent != Path(original).parent
+    digest = hashlib.sha256(data).hexdigest()
+    assert b.checked == [(copy, digest)]
+    assert digest == backup._read_meta(original)["sha256"]
+    assert data == Path(original).read_bytes()
+    assert not Path(copy).exists(), "the private copy is removed after the restore"
 
 
 # -- the board ------------------------------------------------------------------------------------
@@ -365,10 +387,11 @@ def test_a_backup_is_written_back_as_it_is(bench, says, verified):
     outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress, baud=460800)
 
     assert outcome == RestoreOutcome(True, wrote=True, verified=verified, chip="esp32")
-    assert b.ran == [["--chip", "esp32", "--port", PORT, "--baud", "460800", "write_flash", "-z",
-                      "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep",
-                      "0x0", path]], (
+    assert [argv[:-1] for argv in b.ran] == [[
+        "--chip", "esp32", "--port", PORT, "--baud", "460800", "write_flash", "-z",
+        "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep", "0x0"]], (
         "the file's own bytes: the size in its header is not set to another board's")
+    assert_the_checked_private_copy_was_written(b, path)
     assert b.said == [(0, READING), *[(0, line) for line in says], (100, "Restore complete")], (
         "the lines of the reading and of the write, and no word of a guessed size")
     assert b.engine.status == FlashStatus.DONE
@@ -633,9 +656,10 @@ def test_a_restore_keeps_all_three_settings_whatever_the_computer_has_for_them(b
     b = bench(board=("esp32", 4), says=WROTE_5)
 
     assert b.engine.restore_outcome(PORT, "kept.bin", b.progress).ok is True
-    assert b.ran == [["--chip", "esp32", "--port", PORT, "--baud", "921600", "write_flash", "-z",
-                      "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep",
-                      "0x0", path]]
+    assert [argv[:-1] for argv in b.ran] == [[
+        "--chip", "esp32", "--port", PORT, "--baud", "921600", "write_flash", "-z",
+        "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep", "0x0"]]
+    assert_the_checked_private_copy_was_written(b, path)
 
 
 # -- a backup's name while its flash is read ------------------------------------------------------
