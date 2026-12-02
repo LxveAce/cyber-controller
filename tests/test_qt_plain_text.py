@@ -18,12 +18,7 @@ from PyQt5.QtGui import QImage, QPainter, QTextDocument  # noqa: E402
 from PyQt5.QtWidgets import QApplication, QLabel, QMessageBox, QWidget  # noqa: E402
 
 from src.ui.qt import plain_text  # noqa: E402
-from src.ui.qt.plain_text import as_text, escaped, plain  # noqa: E402
-
-#: Markup that makes Qt ask for a file, each within the 32 bytes of a network's name.
-LOADS = ["<img src=//no-such-host.invalid/s/a>",
-         "<table background=//no-such-host.invalid/s>",
-         "<p style=background:url(//no-such-host.invalid/s)>"]
+from src.ui.qt.plain_text import escaped, plain  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -55,46 +50,6 @@ def _shown(html_text):
     document.drawContents(painter)
     painter.end()
     return document, at_parse
-
-
-@pytest.mark.parametrize("value", LOADS)
-def test_markup_in_a_name_is_shown_as_written_and_opens_nothing(qapp, value):
-    document, _at_parse = _shown(as_text(value))
-
-    assert document.asked == []
-    assert document.toPlainText() == value
-
-
-@pytest.mark.parametrize("value", LOADS)
-def test_the_same_markup_handed_to_qt_as_it_is_asks_for_its_file(qapp, value):
-    document, _at_parse = _shown(value)
-
-    assert document.asked
-
-
-def test_qt_asks_for_a_background_while_parsing_and_for_an_image_when_laying_out(qapp):
-    img, table, style = (_shown(value)[1] for value in LOADS)
-
-    assert img == []
-    assert table and style
-
-
-def test_spaces_a_tab_and_a_line_end_are_kept_as_written(qapp):
-    document, _ = _shown(as_text("two  spaces\ta tab\nthe next line"))
-
-    assert document.toPlainText() == "two  spaces\ta tab\nthe next line"
-
-
-@pytest.mark.parametrize("end", ["\r\n", "\r", "\n", "\u2028", "\u2029"])
-def test_every_kind_of_line_end_starts_a_new_line(qapp, end):
-    document, _ = _shown(as_text(f"first{end}second"))
-
-    assert document.toPlainText() == "first\nsecond"
-
-
-def test_nothing_shows_nothing_and_none_shows_its_name(qapp):
-    assert _shown(as_text(""))[0].toPlainText() == ""
-    assert _shown(as_text(None))[0].toPlainText() == "None"
 
 
 def test_a_name_inside_a_line_of_the_apps_own_markup_stays_text(qapp):

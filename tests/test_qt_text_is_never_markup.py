@@ -7,7 +7,6 @@ PyQt5 or calls a widget's method, finds each call that reads markup, and lets a 
 only when it is
 
 - a literal, or a line built from literals,
-- ``as_text(...)``,
 - a line that starts with the app's own tag and in which every value is ``escaped(...)``,
 - handed to a label made plain (``plain(...)`` or ``setTextFormat(Qt.PlainText)``) earlier in
   the same class, for ``self.label``, or in the same function, and not assigned again since,
@@ -157,7 +156,7 @@ def _is_escaped_line(node: ast.AST) -> bool:
 
 
 def _is_text(node: ast.AST) -> bool:
-    return _is_literal(node) or _called(node, "as_text") or _is_escaped_line(node)
+    return _is_literal(node) or _is_escaped_line(node)
 
 
 class _Module:
@@ -425,7 +424,7 @@ def test_every_value_shown_by_qt_is_text_or_listed_with_its_reason(tree):
 
     assert new == [], (
         "A value reaches a Qt call that reads markup. Show it with src.ui.qt.plain_text "
-        "(as_text, escaped in a line of the app's own tags, plain, or warn, inform, ask and "
+        "(escaped in a line of the app's own tags, plain, or warn, inform, ask and "
         "critical), or, for words the app wrote itself, add it to tests/qt_text_known_values.py "
         "with its reason:\n" + "\n".join(f"{v.file}:{v.line} {v.function} {v.call}({v.text})"
                                          for v in new))
@@ -663,7 +662,6 @@ def test_the_guard_finds_a_value_appended_to_a_text_edit():
 
 @pytest.mark.parametrize("lines", [
     ["QLabel('words')", "QLabel('a' + 'b' if w else 'c')"],
-    ["QLabel(as_text(name))"],
     ["self._out = QTextEdit()",
      "self._out.append(f\"<span style='color:red'>[x]</span> {escaped(name)}\")"],
     ["self._out = QTextEdit()", "self._out.append('<b>' + escaped(name) + '</b>')"],
