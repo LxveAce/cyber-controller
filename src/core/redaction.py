@@ -404,6 +404,8 @@ _KEY_DATA = re.compile(r"[A-Za-z0-9+/=]+")
 _DATA_LINE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 _SHORT_DATA_RUN = re.compile(r"(?<![A-Za-z0-9+/=])(?P<run>[A-Za-z0-9+/]{4,15}={0,2})"
                              r"(?![A-Za-z0-9+/=])")
+_KEY_TAIL_LABEL = re.compile(r"(?:note|key(?: bytes| data)?|bytes|data|pem):[ \t]*",
+                             re.IGNORECASE)
 
 
 def _data_run(run: str) -> bool:
@@ -493,6 +495,14 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
     if (end := _KEY_END.search(text, head, line_end)) and _plain_on_one_line(
             text[head:end.start()]):
         marks = [(begin.start(), end.end(), "<private-key>", "private-key")]
+        rest = text[end.end():line_end]
+        later_end = _KEY_END.search(rest)
+        tail = later_end and _DATA_LINE.fullmatch(rest[:later_end.start()].strip())
+        if not rest.strip() or (not _DATA_LINE.fullmatch(rest.strip()) and not tail
+                and not _KEY_BEGIN.search(rest) and not any(
+                _LONG_RUN.fullmatch(piece) and _DATA_LINE.fullmatch(piece)
+                for piece in _PARTING.split(rest))):
+            return marks, line_end
         closed, after_end = marks, True
         marks = []
         plain, read_from = False, end.end()
@@ -519,8 +529,13 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
     headers = bool(begin["armored"]) or begin["head"].startswith("---- ")
     read, quiet, before = line_end, 0, None
     foreign_dresses: set[tuple[str, str]] = set()
+    next_line: re.Match[str] | None = None
     # The mark of the key its END line closed while later lines are looked at.
-    while (after_end or quiet < KEY_REACH) and (line := _KEY_LINE.match(text, read)):
+    while after_end or quiet < KEY_REACH:
+        line = next_line if next_line is not None else _KEY_LINE.match(text, read)
+        next_line = None
+        if line is None:
+            break
         first, read, start = read == line_end, line.end(), line.start("line")
         body = _ESCAPE.sub("  ", line["line"])
         long = list(_LONG_RUN.finditer(body))
@@ -549,12 +564,15 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
             data_after_end = tail_inside is not None and bool(_DATA_LINE.fullmatch(tail_inside))
         same_dress = inside is not None or tail_inside is not None
         tail = _LAST_RUN.search(body) if after_end and (same_dress or foreign_dresses) else None
-        mixed_tail = bool(same_dress and not data_after_end and tail
+        labeled_tail = bool(_KEY_TAIL_LABEL.search(body))
+        mixed_tail = bool(dress[0] and same_dress and labeled_tail and not data_after_end and tail
                           and 4 <= len(tail["run"]) < 16
                           and _DATA_LINE.fullmatch(tail["run"])
                           and (":" in (tail_inside or "") or tail["run"].endswith("=")))
         mixed_runs: list[re.Match[str]] = []
-        if after_end and same_dress and not data_after_end and not mixed_tail:
+        if after_end and dress[0] and same_dress and labeled_tail and not opens and not end \
+                and not data_after_end \
+                and not mixed_tail:
             label = -1
             for _ in range(dress[0].count(":") + 1):
                 label = body.find(":", label + 1)
@@ -574,7 +592,8 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
                                  _shape(body[tail.end("run"):])) in foreign_dresses
                             and _DATA_LINE.fullmatch(tail["run"]))
         continuation = data_after_end or (after_end and same_dress
-                                          and (bool(key_long) or mixed_tail or bool(mixed_runs)))
+                                          and (bool(dress[0] and key_long) or mixed_tail
+                                               or bool(mixed_runs)))
         if closed and (opens or continuation):
             marks, closed = [*closed, *marks], None
             broad_after_end = bool(opens)
@@ -589,13 +608,17 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
             plain = inside == ""
         if after_end and opens:
             prefix = _shape(body[:opens.start()])
-            foreign_dresses.add((prefix, ""))
-            foreign_dresses.add((prefix, _shape(body[opens.end("head"):])))
-            foreign_end = _KEY_END.search(body, opens.end("head"))
-            marks.append((start + opens.start(), start + (foreign_end.end() if foreign_end
-                          else opens.end("head")), "<private-key>", "private-key"))
+            next_line = _KEY_LINE.match(text, read)
+            next_body = _ESCAPE.sub("  ", next_line["line"]) if next_line else ""
+            next_data = _inside(_shape(next_body), (prefix, ""))
+            if next_data and _LONG_RUN.search(next_data):
+                foreign_dresses.add((prefix, ""))
+                foreign_dresses.add((prefix, _shape(body[opens.end("head"):])))
+                foreign_end = _KEY_END.search(body, opens.end("head"))
+                marks.append((start + opens.start(), start + (foreign_end.end() if foreign_end
+                              else opens.end("head")), "<private-key>", "private-key"))
         marked_long = long if not after_end or opens or broad_after_end else (
-            key_long if same_dress else [])
+            key_long if same_dress and dress[0] else [])
         marks += [(start + run.start(), start + run.end(), "<private-key>", None)
                   for run in marked_long]
         marks += [(start + run.start("run"), start + run.end("run"), "<private-key>", None)
