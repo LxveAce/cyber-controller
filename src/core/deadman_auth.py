@@ -544,10 +544,10 @@ class GateWatch:
             EraseAsked: The gate is asking to confirm an erase, so nothing was written."""
         with self._one_unlock:
             with self._changed:
-                if self._mask_failed or self._await_link_prompt or not self.gated or not self.prompt:
-                    raise GateNotShowing
                 if self.erase_asked:
                     raise EraseAsked
+                if self._mask_failed or self._await_link_prompt or not self.gated or not self.prompt:
+                    raise GateNotShowing
                 line = (f"unlock {password}" if self._record_node
                         else unlock_line(password, self._said))
                 echo = _Echo(password, line)

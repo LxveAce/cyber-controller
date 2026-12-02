@@ -488,6 +488,8 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
     the key's own dress, which starts a key of its own. A line of data is base64, including a
     short final line, with its padding at its end only."""
     head, line_end = begin.end("head"), begin.end()
+    line_start = _line_start(text, begin.start(), since)
+    has_dress = bool(_shape(_ESCAPE.sub("  ", text[line_start:begin.start()])))
     marks: list[Found] = [(begin.start(), head, "<private-key>", "private-key")]
     plain, read_from = True, head
     closed: list[Found] | None = None
@@ -498,10 +500,11 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
         rest = text[end.end():line_end]
         later_end = _KEY_END.search(rest)
         tail = later_end and _DATA_LINE.fullmatch(rest[:later_end.start()].strip())
-        if not rest.strip() or (not _DATA_LINE.fullmatch(rest.strip()) and not tail
+        if not has_dress and (not rest.strip() or (not _DATA_LINE.fullmatch(rest.strip())
+                and not tail
                 and not _KEY_BEGIN.search(rest) and not any(
                 _LONG_RUN.fullmatch(piece) and _DATA_LINE.fullmatch(piece)
-                for piece in _PARTING.split(rest))):
+                for piece in _PARTING.split(rest)))):
             return marks, line_end
         closed, after_end = marks, True
         marks = []
@@ -509,7 +512,6 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
     after = _ESCAPE.sub("  ", text[read_from:line_end])
     if after_end and _KEY_BEGIN.search(after):
         broad_after_end = True
-    line_start = _line_start(text, begin.start(), since)
     dress = (_shape(_ESCAPE.sub("  ", text[line_start:begin.start()])), _shape(after))
     tail_dress = (dress[0], "") if after_end else dress
     marks += [(read_from + run.start(), read_from + run.end(), "<private-key>", None)

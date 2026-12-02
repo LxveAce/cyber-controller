@@ -19,6 +19,7 @@ from src.core.deadman_auth import (
     UNLOCKED,
     DeadManAuth,
     EraseAsked,
+    GateNotShowing,
     GateWatch,
     gate_line,
     unlock_line,
@@ -119,7 +120,7 @@ def test_the_attempts_spent_are_the_wrong_passwords_typed():
     assert board.board.attempt_count == 0, "the right password reset the count"
 
 
-def test_a_port_gated_by_a_refusal_alone_gets_the_same_form():
+def test_a_port_gated_by_a_refusal_alone_cannot_unlock_without_a_prompt():
     # The prompt went by before the port opened. A line typed since was refused.
     board = Gate("sm_secret", behind=Booted())
     board.power_on(0.0)
@@ -133,8 +134,9 @@ def test_a_port_gated_by_a_refusal_alone_gets_the_same_form():
         for printed in board.write(line.encode() + b"\n", 10.0):
             watch.feed(printed.line)
 
-    assert watch.unlock("sm_secret", send, timeout=0.2) == UNLOCKED
-    assert sent == ["unlock sm_secret"] and not board.erased
+    with pytest.raises(GateNotShowing):
+        watch.unlock("sm_secret", send, timeout=0.2)
+    assert sent == [] and not board.erased
 
 
 def test_unlock_line_follows_the_gate_that_spoke():
