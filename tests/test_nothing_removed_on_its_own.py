@@ -171,8 +171,8 @@ REMOVALS = {
                               "past, in the figure that ends a download that has slowed to "
                               "almost nothing."),
         "_remove_empty_recovery_dir": Removal(
-            NOT_DATA, {"rmdir": 1}, "The empty internal folder left after a verified "
-            "restoration or replacement."),
+            NOT_DATA, {"rmdir": 1}, "The internal recovery folder only while it is empty, "
+            "including after a move into it failed."),
         "_reconcile": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
                               "A recovery copy goes only when the installed file matches its "
                               "record, or replaces unverified bytes after matching the older "
@@ -183,9 +183,10 @@ REMOVALS = {
         "keep": Removal(NEVER_FINISHED, {"os.remove": 1},
                         "What a download that was refused or failed left, and its record."),
         "_put_in_place": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 2, "replace": 4},
-                                 "A download takes the place of the kept file of its name, an "
-                                 "older one of the same build, with its record. A new file "
-                                 "whose record failed goes again."),
+                                 "The old file moves into recovery before a new file and its "
+                                 "record take the name. A failed install puts the old file "
+                                 "back; a completed install removes the saved copy, and an "
+                                 "unverified new file with no older one is removed."),
     },
     "src/core/drone_watch.py": {
         "DroneWatchModel._evict_stalest": Removal(WORKING_STATE, {"evict": 1},
