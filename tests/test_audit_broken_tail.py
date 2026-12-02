@@ -215,7 +215,7 @@ def test_a_full_set_of_older_files_keeps_the_broken_tail(path):
 
     assert path.read_bytes() == damaged
     assert counted(trail) == 1
-    assert trail.full
+    assert trail.refusal is not None and "No older file place" in trail.refusal.said
 
 
 def test_the_new_segment_checks_on_its_own_without_hiding_the_bad_line(path):

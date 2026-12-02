@@ -710,14 +710,13 @@ class AuditTrail:
         with open(path, "ab") as fh:
             fh.write(b"\n")
 
-    def _head(self) -> tuple[str, bool]:
+    def _head(self) -> tuple[str | None, bool]:
         """The hash the next record continues from: the last record's, in this file or in the
         one set aside before it, and whether it is that one's. The next record is then the first
         of this file. A last record this version cannot read is the last record all the same
-        (:class:`Unread`). After a last line that is no record the chain begins anew, from the
-        genesis hash and in the same file: that line carries no link, and the log did not go on
-        in a new file. A file the system does not let be read raises: the next record must not
-        continue the chain from another one."""
+        (:class:`Unread`). None says the last line is no record; the caller must name a restart
+        before another record is written. A file the system does not let be read raises: the
+        next record must not continue the chain from another one."""
         assert self._persist_path is not None
         for path in (self._persist_path, self._older(1)):
             try:
@@ -726,6 +725,8 @@ class AuditTrail:
                     return _read(line).entry_hash, path != self._persist_path
             except ValueError:
                 log.warning("The last record of %s could not be read", path)
+                if _broken_whole(line):
+                    return None, path != self._persist_path
                 break
         return _GENESIS_HASH, False
 
@@ -735,6 +736,14 @@ class AuditTrail:
         entry = AuditEntry(self._now(), CONTINUED, {"file_before": self._older(1).name}, last)
         self._write(self._persist_path, entry)
         return entry.entry_hash
+
+    def _name_restart(self) -> None:
+        entry = AuditEntry(self._now(), RESTARTED, {
+            "file_before": self._older(1).name,
+            "reason": "The previous file ends in a line with no usable record hash. "
+                      "This segment cannot be linked to it.",
+        }, _GENESIS_HASH)
+        self._write(self._persist_path, entry)
 
     def _restart_broken_tail(self, held: bool) -> bool:
         """Set aside a file whose last line has no hash before writing another record."""
@@ -759,12 +768,7 @@ class AuditTrail:
             for source, target in reversed(list(zip(places, places[1:]))):
                 os.replace(source, target)
                 moved.append((source, target))
-            entry = AuditEntry(self._now(), RESTARTED, {
-                "file_before": self._older(1).name,
-                "reason": "The previous file ends in a line with no usable record hash. "
-                          "This segment cannot be linked to it.",
-            }, _GENESIS_HASH)
-            self._write(path, entry)
+            self._name_restart()
         except OSError:
             for source, target in reversed(moved):
                 os.replace(target, source)
@@ -795,6 +799,8 @@ class AuditTrail:
         if empty is None:
             return False
         last, _first = self._head()
+        if last is None:
+            return True
         places = [path, *(self._older(number) for number in range(1, empty + 1))]
         moved = []
         try:
@@ -819,16 +825,7 @@ class AuditTrail:
                 size = path.stat().st_size
             except OSError:
                 return False    # gone, or set aside by another process: the next file is new
-            if self._empty_place() is not None:
-                return False
-            if size >= self._max_bytes:
-                return True
-            try:
-                with closing(_lines_from_the_end(path)) as lines:
-                    last = next(lines, None)
-                return last is not None and _broken_whole(last)
-            except OSError:
-                return False
+            return size >= self._max_bytes and self._empty_place() is None
 
     def _empty_place(self) -> int | None:
         """The lowest place of an older file that holds none, or None when each holds one."""
@@ -999,9 +996,7 @@ class AuditTrail:
                 with self._locked() as held:
                     try:
                         self._end_the_last_line(held)
-                        if not self._restart_broken_tail(held):
-                            return self._count(action, details, self.not_written())
-                        return self._put(action, details)
+                        return self._put(action, details, held)
                     except OSError as refused:
                         # Each call before the refused one left the files as they were, or
                         # made a whole change of them: this record stands in none.
@@ -1014,7 +1009,7 @@ class AuditTrail:
                 self._last_recorded = "not_written"
                 return AuditEntry(self._now(), action, details, _GENESIS_HASH)
 
-    def _put(self, action: str, details: dict[str, Any]) -> AuditEntry:
+    def _put(self, action: str, details: dict[str, Any], held: bool = False) -> AuditEntry:
         """Append a record when there is room, after the record of the count of those that were
         not written. The count is let go only once that record stands, so a refusal of that
         record leaves the count as it was. Count this one when there is no room."""
@@ -1022,7 +1017,7 @@ class AuditTrail:
             return self._count(action, details, self.not_written())
         counted = self.not_written()
         if counted is not None:
-            self._append(UNWRITTEN, dict(counted))
+            self._append(UNWRITTEN, dict(counted), held)
         try:
             self._drop_count()
         except OSError:
@@ -1030,7 +1025,7 @@ class AuditTrail:
             # which that record took in, is not written again.
             self._unwritten = self._not_on_disk = None
             self._said = self._kept()
-        return self._append(action, details)
+        return self._append(action, details, held)
 
     def _count(self, action: str, details: dict[str, Any], counted: NotWritten | None
                ) -> AuditEntry:
@@ -1041,13 +1036,22 @@ class AuditTrail:
         self._last_recorded = "not_written"
         return AuditEntry(at, action, details, _GENESIS_HASH)
 
-    def _append(self, action: str, details: dict[str, Any]) -> AuditEntry:
+    def _append(self, action: str, details: dict[str, Any], held: bool = True) -> AuditEntry:
         if self._persist_path is None:
             entry = AuditEntry(self._now(), action, details,
                                self._memory[-1].entry_hash if self._memory else _GENESIS_HASH)
             self._memory.append(entry)
         else:
             last, first = self._head()
+            if last is None:
+                if not held:
+                    raise OSError(errno.EBUSY, "The activity log lock is held")
+                if first:
+                    self._name_restart()
+                elif not self._restart_broken_tail(held):
+                    raise OSError(errno.ENOSPC, "No older file place remains for an audit restart")
+                last, first = self._head()
+                assert last is not None
             if first:   # a run that ended, a torn line or a hand left this file empty
                 last = self._continue(last)
             entry = AuditEntry(self._now(), action, details, last)
