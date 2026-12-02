@@ -131,6 +131,35 @@ def test_cli_erase_question_names_fixed_disk_and_volumes(tmp_path, monkeypatch, 
                                             "BACKUP", "fixed"))
 
 
+def test_cli_refuses_a_drive_replaced_after_the_erase_question(tmp_path, monkeypatch):
+    image = tmp_path / "arch.iso"
+    image.write_bytes(b"image bytes")
+    entry = catalog.get_image("arch")
+    resolved = catalog.Resolved("arch", "v", "https://example.invalid/arch.iso", "iso",
+                                "image_sig")
+    prepared = catalog.PreparedImage(entry, resolved, str(image),
+                                     hashlib.sha256(b"image bytes").hexdigest(), 11, "sha256")
+    first = {"device": "fake-disk", "name": "Stick A", "size": 4096, "bus": "USB",
+             "removable": True, "identity": "card-A", "system": False, "boot": False,
+             "fixed": False, "labels": ["BOOT"], "labels_known": True}
+    second = dict(first, name="Backup B", identity="card-B", labels=["PHOTOS"])
+    scans = []
+
+    def detect(_line):
+        scans.append(1)
+        return [first if len(scans) <= 2 else second]
+
+    monkeypatch.setattr(catalog, "prepare_os_image", lambda *_a, **_k: prepared)
+    monkeypatch.setattr(sd, "detect_sd_cards", detect)
+    monkeypatch.setattr(sd.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(sd, "_write_windows", lambda *_a, **_k: pytest.fail("raw write"))
+    monkeypatch.setattr(sd, "verify_write", lambda *_a, **_k: pytest.fail("read-back"))
+    monkeypatch.setattr("builtins.input", lambda _prompt: "fake-disk")
+
+    assert catalog.run_os_flash_cli("arch", target="fake-disk", image=str(image)) == 1
+    assert len(scans) >= 3
+
+
 def test_windows_selection_carries_identity_and_volume_labels(monkeypatch):
     row = {"Number": 9, "FriendlyName": "External SSD", "Size": 8_000_000,
            "BusType": "USB", "IsSystem": False, "IsBoot": False,

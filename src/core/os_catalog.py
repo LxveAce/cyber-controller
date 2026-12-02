@@ -743,7 +743,8 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
             return 2
 
     try:
-        return write_prepared_image(prepared, dev, on)
+        return write_prepared_image(prepared, dev, on,
+                                    expected_target=card if not assume_yes else None)
     except (ValueError, FileNotFoundError, OSError) as exc:
         print(f"Flash aborted: {exc}", file=sys.stderr)
         return 1
