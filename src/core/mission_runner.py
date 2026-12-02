@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from src.core import safety
+from src.core.command_secrets import without_secrets
 from src.core.device_manager import FLIPPER_LINE_LOW, Origin
 from src.core.diagnostics import first_word
 from src.core.mission_planner import (
@@ -150,8 +151,8 @@ class MissionRunner:
             if danger and not self._is_armed(port):
                 log.info("mission '%s': refusing %s on un-ARMED %s (%s)",
                          plan.mission_name, danger, port, first_word(command))
-                log.debug("mission '%s': the refused command in full: %s",
-                          plan.mission_name, command)
+                log.debug("mission '%s': the refused command with details: %s",
+                          plan.mission_name, without_secrets(command)[0])
                 results.append(
                     StepResult(
                         pstep,
