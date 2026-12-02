@@ -115,6 +115,7 @@ def test_cli_uses_the_preparation_flow(tmp_path, monkeypatch):
     assert catalog.run_os_flash_cli("arch", target="fake-disk", image=str(image),
                                     assume_yes=True, offline=True) == 0
     assert calls[0][1]["local_image"] == str(image)
+    assert writes[0].get("expected_target") is not None
     assert writes[0]["expected_target"]["identity"] == "fake-medium"
 
 
