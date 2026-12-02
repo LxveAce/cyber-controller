@@ -690,3 +690,12 @@ test('removing the code of a joint vault says the price first, and goes on only 
     ['/api/gate/recovery-code/remove', {}], ['/api/gate/recovery-code/remove', { without_code: 'yes' }]]);
   assert.equal(p.said(), 'The gate accepts no recovery code any more.');
 });
+
+test('the answer to the price does not send again what was typed before it', async () => {
+  const p = await page({ state: waitingBoth, answers: { '/api/gate/policy': sent =>
+    sent.without_code === 'yes' ? ok(withBoth({ vault_factors: ['both'], vault_both: 'done' })) : priced } });
+  p.type('gate-current', 'p0');
+  await p.press('Apply');
+  await p.press('Yes, go on without a recovery code');
+  assert.deepEqual(p.posts()[1].body, { policy: 'both', without_code: 'yes' });
+});
