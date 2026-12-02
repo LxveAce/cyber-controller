@@ -209,7 +209,8 @@ class LxveNodeProtocol(BaseProtocol):
         """The records of one line. An ``rx`` line's payload is text the far board printed, and
         a name in it can hold a line end the reader never saw. It is cut where the reader would
         cut it, and each part that is not empty is a ``rx`` line of its own, read by the far
-        board's parser alone. With *payloads*, give the parts as bare text to the gate watch."""
+        board's parser alone. With *payloads*, give the parts as bare text to the gate watch,
+        keeping their line ends so it can join a part split across frames."""
         m = _RE_EVENT.match(line.strip())
         if m is None or m.group(2) != "rx":
             return [line]
@@ -217,7 +218,9 @@ class LxveNodeProtocol(BaseProtocol):
         if not payload:
             return [line]
         text, _hex = _hex_field(payload)
-        return [part if payloads else f"LXNODE/{m.group(1)} rx payload={part.encode().hex()}"
+        if payloads:
+            return re.findall(r"[^\r\n]+(?:[\r\n]+|$)", text)
+        return [f"LXNODE/{m.group(1)} rx payload={part.encode().hex()}"
                 for part in _LINE_ENDS.split(text) if part]
 
     def parse_line(self, line: str) -> ParsedEvent | None:

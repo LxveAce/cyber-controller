@@ -43,11 +43,11 @@ AUTH_SUCCESS_PATTERNS = [
 AUTH_FAIL_PATTERNS = [
     re.compile(r"suicide-gate\s*:\s*wrong", re.IGNORECASE),          # real wrong-attempt line
     re.compile(r"suicide-gate\s*:\s*locked", re.IGNORECASE),         # real backoff/lockout line
-    re.compile(r"attempts?\s*left[:\s]*(\d+)", re.IGNORECASE),       # real "attempts left: N"
+    re.compile(r"attempts?\s*left[:\s]*(\d{1,20})(?!\d)", re.IGNORECASE),
     re.compile(r"BOOTGATE[:\s]*denied", re.IGNORECASE),
     re.compile(r"SM_AUTH_FAIL", re.IGNORECASE),
     re.compile(r"DMS[:\s]*wrong\s*password", re.IGNORECASE),
-    re.compile(r"attempts?\s*remaining[:\s]*(\d+)", re.IGNORECASE),
+    re.compile(r"attempts?\s*remaining[:\s]*(\d{1,20})(?!\d)", re.IGNORECASE),
 ]
 
 #: What a line can say about the gate.
@@ -76,7 +76,8 @@ _GATE_CHATTER = re.compile(r"suicide-gate\s*:|^\s*SM>", re.IGNORECASE)
 
 # A line of an LxveNode base's own (lxvenode_main.c:105, :188). The base prints it whatever the
 # board behind it does, so it says nothing of a gate there.
-_NODE_FRAME = re.compile(r"\s*LX(?:VE)?NODE/", re.IGNORECASE)
+_NODE_FRAME = re.compile(r"\s*LX(?:VE)?NODE/\d{1,20}\s+\w+\b")
+_NODE_RX_FRAME = re.compile(r"\s*LX(?:VE)?NODE/\d{1,20}\s+rx\b")
 
 #: What the watch keeps when ordinary output lifted a gate with no unlock waiting for its answer.
 #: The gate prints nothing after its prompt until a line is typed (GateInput_serial.cpp:72-99,
@@ -221,12 +222,13 @@ class GateWatch:
 
     A gate that asks to confirm an erase takes no unlock: the password would erase the board.
     The firmware drops the question after two minutes, or on an empty line, and prints nothing
-    when it does. So the question stands here until the board prints its prompt again, refuses
-    a password, or prints on, which is the only proof that it is over.
+    when it does. On a direct port, the question stands here until the board prints its prompt
+    again, refuses a password, or prints on. On a node's port it stands for the connection:
+    another device can print those lines.
 
     A node's port can print a nearby device's line. Once known as a node, its gate stays up
-    until this watch is replaced at disconnect. Its printed answers are shown, never taken as
-    proof that the far board left its gate.
+    until a person's disconnect. Its printed answers are shown, never taken as proof that the
+    far board left its gate.
     """
 
     def __init__(self, port: str = "", *, barrier=None,
@@ -263,6 +265,7 @@ class GateWatch:
         self._echoes: list[_Echo] = []
         self._answer: Optional[str] = None
         self._said = ""  # the gate's last line: it decides the form of the unlock
+        self._rx_tail = ""
 
     def feed(self, line: str) -> str:
         """Take one line from the device, as it came, and give the line the port's other
@@ -275,14 +278,25 @@ class GateWatch:
         The port is gated before this returns, and any write admitted before the line was read
         has finished. It cannot do more than that: a line still unread in the serial driver is
         not known here, so a write can still cross a prompt that is on its way in."""
-        if not self.relay and self._relay_now is not None and self._relay_now():
+        if not self.relay and ((_NODE_FRAME.match(line) is not None)
+                               or (self._relay_now is not None and self._relay_now())):
             self.relay = True
         if self.relay:
             from src.protocols.lxvenode import LxveNodeProtocol
             records = LxveNodeProtocol().frames(line, payloads=True)
         else:
             records = [line]
-        classified = [(record, gate_line(record)) for record in records]
+        joined = []
+        for record in records:
+            if _NODE_RX_FRAME.match(line):
+                if self._rx_tail and not _GATE_OWN.match(record):
+                    record = self._rx_tail + record
+                self._rx_tail = ""
+                if (not record.endswith(("\r", "\n")) and len(record) <= 256
+                        and gate_line(record) is None):
+                    self._rx_tail = record
+            joined.append(record)
+        classified = [(record, gate_line(record)) for record in joined]
         # Ask the air rule before the watch's lock is taken, never while it waits.
         doubts = [self._air_names() if kind in _GATE_SPEAKS else ()
                   for _, kind in classified]
@@ -336,9 +350,9 @@ class GateWatch:
             self.doubt = () if kind == REFUSED and self._unlock_sent else doubt
             # A prompt is a new boot, and a refusal is the answer to the question. Either way
             # the question is over and is no longer what the board says.
-            if self.erase_asked and kind != ERASE_ASKED:
+            if self.erase_asked and kind != ERASE_ASKED and not self.relay:
                 self.notice = ""
-            self.erase_asked = kind == ERASE_ASKED
+            self.erase_asked = kind == ERASE_ASKED or (self.relay and self.erase_asked)
         if kind == PROMPT:
             self.prompt = passed_on.strip()
             if not self._unlock_sent:
@@ -346,7 +360,8 @@ class GateWatch:
                 return
             answer = NOT_SURE if self.relay else REFUSED
         elif kind == REFUSED:
-            self.notice = passed_on.strip()
+            if not self.erase_asked or not self.relay:
+                self.notice = passed_on.strip()
             left = attempts_left(line)
             if left is not None:
                 self.attempts_left = left
@@ -431,7 +446,7 @@ class GateWatch:
                     raise GateNotShowing
                 if self.erase_asked:
                     raise EraseAsked
-                line = unlock_line(password, self._said)
+                line = f"unlock {password}" if self.relay else unlock_line(password, self._said)
                 echo = _Echo(password, line)
                 self._answer, self._echo, self._unlock_sent = None, echo, True
                 self._echoes.append(echo)
