@@ -746,8 +746,6 @@ def _follow_the_gate(handle: "vault.Vault") -> None:
     for name, fields in _GATE_FIELDS.items():
         if not any(cfg.get(field) for field in fields):
             handle.drop(name)
-    if not (cfg.get("password") and cfg.get("key")):
-        handle.drop(vault.JOINT)
     wanted, have = _factor_slots(cfg), set(vault.factors())
     if wanted == {vault.JOINT}:
         # The slots of one factor alone go in one checked write, at an unlock with the pair.
