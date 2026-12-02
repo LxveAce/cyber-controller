@@ -330,14 +330,72 @@ def enforce(ui: str | None) -> bool:
         print("The access gate is passed, but the encrypted vault could not be opened with "
               "what was presented. Encrypted macros and node keys stay locked in this session.",
               file=sys.stderr)
-    if gate_admin.vault_both() in ("waiting", "failed"):
-        print(f"The encrypted vault still opens with {_alone_words(vault.factors())}. Choose "
-              "'both' again (cyber-controller --gate-policy both, or Settings) to make it need "
-              "the two together.", file=sys.stderr)
+    _ask_about_what_still_opens(gui, pw)
     audit_trail.note("access_gate_unlocked", {
         "by": _opened_by(pw),
         **({"vault_locked": True} if _CURRENT_VAULT is None and vault.exists() else {})})
     return True
+
+
+#: What the console asks once the owner is in, while the vault still opens with a factor the
+#: policy does not ask for alone.
+STILL_OPENS_QUESTION = ("  Type YES to go on without a recovery code, CODE to make one now, the "
+                        "recovery code you have to prove it, or press Enter to leave it for now: ")
+
+
+def _ask_about_what_still_opens(gui: bool, typed: Optional[str]) -> None:
+    """Once the owner is in: say that the vault still opens with a factor the policy does not
+    ask for alone, tell what taking it away costs, and offer the choices. Asked at every
+    unlock until it is done. Nothing is taken away without the owner's answer or a recovery
+    code that was seen to open the vault."""
+    still = gate_admin.what_still_opens()
+    if not still or _CURRENT_VAULT is None:
+        return
+    policy = pk.get_policy()
+    price = gate_admin.price(policy)
+    if gui:
+        try:
+            from src.ui.dialogs import ask_after_unlock
+            yes = ask_after_unlock(
+                f"{still}\n\n{price}\n\nTo make a recovery code first, choose Not now and make "
+                "one in Settings, Access Gate: once it is confirmed, the next unlock finishes "
+                "this.")
+        except Exception:  # noqa: BLE001 (a question that cannot be shown asks nothing)
+            log.warning("The question about the vault could not be shown.", exc_info=True)
+            return
+        if yes:
+            _finish_the_policy(policy, typed, without_code=True)
+        return
+    print(still, file=sys.stderr)
+    if not _has_console():
+        print(f"Choose '{policy}' again (cyber-controller --gate-policy {policy}, or Settings) "
+              "to finish it.", file=sys.stderr)
+        return
+    print(price, file=sys.stderr)
+    answer = _answer(STILL_OPENS_QUESTION)
+    code = pk.recovery_match(answer)
+    if answer == "YES":
+        _finish_the_policy(policy, typed, without_code=True)
+    elif answer == "CODE":
+        if _new_recovery_code(_CURRENT_VAULT):
+            _finish_the_policy(policy, typed)
+    elif code is not None and _CURRENT_VAULT.prove_recovery(code[1]):
+        _finish_the_policy(policy, typed)
+    elif code is not None:
+        print("That recovery code does not open this vault, so it proves nothing. Left as it "
+              "is. You are asked again at the next unlock.", file=sys.stderr)
+    else:
+        print("Left as it is. You are asked again at the next unlock.", file=sys.stderr)
+
+
+def _finish_the_policy(policy: str, typed: Optional[str], *, without_code: bool = False) -> None:
+    try:
+        gate_admin.set_policy(policy, _CURRENT_VAULT, password=typed, without_code=without_code)
+    except (gate_admin.Refused, gate_admin.Unfinished, ValueError) as said:
+        print(f"Not finished. {said}", file=sys.stderr)
+        return
+    print("Done. " + (gate_admin.what_still_opens() or "Nothing but what the policy asks for "
+                      "opens the encrypted vault now."), file=sys.stderr)
 
 
 def _as_time(seconds: int) -> str:

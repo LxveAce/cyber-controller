@@ -127,6 +127,21 @@ def opens_beyond_policy() -> list[str]:
     return [name for name in ("password", "key") if name in have and name not in wanted]
 
 
+def what_still_opens() -> str:
+    """In words, what still opens the vault alone though the policy does not let it in alone
+    (:func:`opens_beyond_policy`). Empty when nothing does."""
+    alone = opens_beyond_policy()
+    if not alone:
+        return ""
+    wanted = _factor_slots(pk.load_config())
+    if wanted == {vault.JOINT}:
+        return ("The encrypted vault still opens with "
+                + " or ".join(f"the {name} alone" for name in alone)
+                + ", until it is changed over to need both.")
+    return (f"The encrypted vault still opens with the {alone[0]} alone too, though a start "
+            f"asks only for the {next(iter(wanted))}.")
+
+
 def vault_both() -> Optional[str]:
     """Where the vault is in its change-over to the joint slot, for a gate that asks for its
     password and its key together: ``done``, ``waiting`` (it still opens with one factor) or
@@ -766,7 +781,9 @@ def settle(password: Optional[str] = None,
             handle.prove_recovery(code[1])
         if joint is not None:
             _change_over(handle, joint)
-        _follow_the_gate(handle)
+        # Every unlock prompt names a slot that is kept beside the policy, and asks once the
+        # owner is in. With a code that was seen to open the vault it goes here.
+        _follow_the_gate(handle, told=way_out(handle))
         return handle
 
 

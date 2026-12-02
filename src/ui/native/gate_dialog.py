@@ -30,6 +30,13 @@ def rows(asks: Asks, key_line: str) -> list[Row]:
             Button("cancel", "Cancel", cancel=True)]
 
 
+def ask_native(words: str) -> bool:
+    """The question once the gate is passed (src.ui.dialogs.ask_after_unlock). True for yes."""
+    rows = [Text(words), Button("yes", "Yes, go on without a recovery code"),
+            Button("later", "Not now", default=True, cancel=True)]
+    return win32_dialog.run(TITLE, rows, lambda dialog, pressed: dialog.close(pressed)) == "yes"
+
+
 def unlock_native() -> tuple[bool, str | None]:
     """Show the prompt and wait for it. Returns whether the gate opened, and with what."""
     unlock = Unlock()
