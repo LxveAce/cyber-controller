@@ -63,8 +63,11 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
             return jsonify({"error": f"There is no firmware choice to clear on {port}."}), 400
         state = dm.port_state(port)
         if requested.strip():
+            proof_words = ("The app has identified this firmware on this connection. "
+                           if state is PortState.IDENTIFIED else
+                           "The app has not proved that the board runs it. ")
             message = (f"You chose {name} for {port}. The app will read its next lines and choose "
-                       f"its commands as {name}, but has not proved that the board runs it. "
+                       f"its commands as {name}. {proof_words}"
                        "The app cannot tell whether the board stopped transmitting. A wrong choice "
                        "can send a command the board reads differently, including a wrong password "
                        "at a Dead Man's Switch gate the app has not seen.")
