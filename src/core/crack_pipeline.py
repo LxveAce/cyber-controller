@@ -595,8 +595,7 @@ def convert_capture(capture: str, out_hc22000: str, on_line: Line,
         result = _run_tool(argv, 120, on_proc=on_proc)
     except subprocess.TimeoutExpired:
         raise RuntimeError("hcxpcapngtool timed out converting the capture")
-    rc, out, err = result
-    for ln in (out or "").splitlines():
+    for ln in result.stdout.splitlines():
         if ln.strip():
             on_line(f"[hcx] {ln.strip()}")
     stopped = _tool_end(result, conv.path or CONVERTER, 120)
@@ -609,13 +608,14 @@ def convert_capture(capture: str, out_hc22000: str, on_line: Line,
     # real failure into a clean result (verify-never-fake) and bury the cause — its stderr was
     # being dropped too. Surface it with the tool's own stderr, exactly as run_hashcat/run_aircrack
     # now do for their rc != 0.
-    if rc != 0:
-        for ln in (err or "").splitlines():
+    if result.code != 0:
+        for ln in result.stderr.splitlines():
             if ln.strip():
                 on_line(f"[hcx:err] {ln.strip()}")
-        tail = [ln for ln in (err or out or "").splitlines() if ln.strip()]
-        hint = tail[-1].strip() if tail else f"exit {rc}"
-        raise RuntimeError(f"hcxpcapngtool failed to convert the capture (exit {rc}): {hint}")
+        tail = [ln for ln in (result.stderr or result.stdout).splitlines() if ln.strip()]
+        hint = tail[-1].strip() if tail else f"exit {result.code}"
+        raise RuntimeError(
+            f"hcxpcapngtool failed to convert the capture (exit {result.code}): {hint}")
     # rc == 0: no output file, a present-but-empty one (the UI pre-creates the temp path, so the
     # absent-file guard can't fire), or zero extractable hashes all mean the SAME honest thing —
     # this capture holds no PMKID/handshake. Return 0 so the caller does NOT feed an empty
@@ -643,22 +643,20 @@ def _read_show_results(hash_file: str, wordlist: str, hashcat_path: str,
     stopped = _tool_end(result, hashcat_path, 60)
     if stopped:
         raise RuntimeError(stopped)
-    rc, out, _err = result
-    if rc not in (0, 1):
-        raise RuntimeError(f"hashcat result readback ended with exit {rc}")
-    return parse_hashcat_show(out)
+    if result.code not in (0, 1):
+        raise RuntimeError(f"hashcat result readback ended with exit {result.code}")
+    return parse_hashcat_show(result.stdout)
 
 
 ProcSink = Callable[[tool_process.CaptureHandle], None]
 
 
-def _tool_end(result, program: str, whole: Optional[float]) -> str:
+def _tool_end(result: tool_process.CaptureResult, program: str,
+              whole: Optional[float]) -> str:
     """Describe a runner stop or unseen tree, leaving ordinary tool exits to the caller."""
-    code = result[0] if isinstance(result, tuple) else result.code
-    gone = getattr(result, "seen_gone", True)
-    if not isinstance(code, tool_process.Cut) and gone:
+    if not isinstance(result.code, tool_process.Cut) and result.seen_gone:
         return ""
-    return flash_core.tool_ended(code, program, seen_gone=gone, whole=whole,
+    return flash_core.tool_ended(result.code, program, seen_gone=result.seen_gone, whole=whole,
                                  on_port=False, writes_board=False).message
 
 
@@ -699,9 +697,9 @@ def run_hashcat(hash_file: str, wordlist: str, on_line: Line,
         on_line("[crack] hashcat timed out (partial wordlist tried)")
         return CrackResult(cracked=False, detail="timed out before exhausting the wordlist")
 
-    rc, out, err = result
-    stderr_txt = err.strip()
-    for ln in out.splitlines():
+    rc = result.code
+    stderr_txt = result.stderr.strip()
+    for ln in result.stdout.splitlines():
         low = ln.lower()
         if any(k in low for k in ("recovered", "exhausted", "status", "cracked")):
             on_line(f"[hashcat] {ln.strip()}")
@@ -771,13 +769,13 @@ def run_aircrack(capture: str, wordlist: str, on_line: Line,
         on_line("[crack] aircrack-ng timed out (partial wordlist tried)")
         return CrackResult(cracked=False, detail="timed out before exhausting the wordlist")
 
-    rc, out, err = result
+    rc = result.code
     stopped = _tool_end(result, ac.path or AIRCRACK, timeout)
     if stopped:
         on_line(f"[crack] {stopped}")
         return CrackResult(cracked=False, detail=stopped)
 
-    key = parse_aircrack_output(out) if rc == 0 else None
+    key = parse_aircrack_output(result.stdout) if rc == 0 else None
     if key is not None:
         on_line(f"[crack] KEY RECOVERED: {key}")
         return CrackResult(cracked=True, password=key, bssid=bssid, detail="key recovered")
@@ -787,11 +785,11 @@ def run_aircrack(capture: str, wordlist: str, on_line: Line,
     # nothing (no valid WPA handshake in the capture, wrong BSSID, or a tool error). Reporting the
     # latter as "dictionary exhausted" would be a fabricated honest-negative — the wordlist was NOT
     # tried, so the negative isn't trustworthy. Surface the real problem (mirrors run_hashcat).
-    if rc in (0, 1) and _aircrack_exhausted(out):
+    if rc in (0, 1) and _aircrack_exhausted(result.stdout):
         return CrackResult(cracked=False, detail="key not in wordlist (dictionary exhausted)")
     if rc not in (0, 1):
         detail = f"aircrack-ng failed (exit {rc}); its result is not known"
-        last = err.strip().splitlines()[-1].strip() if err.strip() else ""
+        last = result.stderr.strip().splitlines()[-1].strip() if result.stderr.strip() else ""
         if last:
             on_line(f"[aircrack] {last}")
             detail += f": {last}"
@@ -801,7 +799,7 @@ def run_aircrack(capture: str, wordlist: str, on_line: Line,
               "this target; the wordlist was NOT tried, so this is not a real exhaustion")
     if rc:
         detail += f" (aircrack-ng exit {rc})"
-    last = err.strip().splitlines()[-1].strip() if err.strip() else ""
+    last = result.stderr.strip().splitlines()[-1].strip() if result.stderr.strip() else ""
     if last:
         on_line(f"[aircrack] {last}")
         detail += f": {last}"
