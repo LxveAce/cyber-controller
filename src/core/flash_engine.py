@@ -661,6 +661,11 @@ def _one_build_for(boards: str) -> str:
             "flash it.")
 
 
+def _no_board_takes(build: dict, boards: list[str]) -> str:
+    return (f"Nothing was written. This profile's board rules do not accept {build['name']} for "
+            f"{' or '.join(boards)}. Choose a build accepted by this profile.")
+
+
 #: The keys of a board that name the file of the release it takes.
 _BOARD_FILES = ("dfu_package", "uf2_asset")
 
@@ -2044,6 +2049,10 @@ class FlashEngine:
                                      choose_from=builds)
         elif len(builds) == 1:
             takes, others = _boards_of(builds[0], profile)
+            if not takes and others:
+                on_line(f"[variant] {builds[0]['name']} is not accepted for "
+                        f"{', '.join(others)}")
+                return self._refused(progress, _no_board_takes(builds[0], others), chip=chip)
             if takes and others:
                 on_line(f"[variant] {builds[0]['name']} is for {', '.join(takes)}, and not for "
                         f"{', '.join(others)}")

@@ -1837,6 +1837,21 @@ def test_the_one_build_for_two_boards_and_not_a_third_names_both(rig):
     assert heard[-1] == (0, said) and rig.nothing_happened()
 
 
+def test_the_only_build_rejected_by_every_matching_board_starts_no_tool(rig):
+    rig.programs["dfu-util"] = "/usr/bin/dfu-util"
+    rig.build("fw.dfu", dfuse_file())
+    boards = [{"name": "Pico", "chip": "rp2040", "backend": "uf2"},
+              {"name": "Tiny", "chip": "rp2040", "dfu_package": "tiny.dfu"}]
+
+    outcome, heard = flash_seen(rig, "dfu", boards=boards)
+
+    said = ("Nothing was written. This profile's board rules do not accept fw.dfu for Pico or "
+            "Tiny. Choose a build accepted by this profile.")
+    assert outcome == FlashOutcome(False, message=said, wrote=False, chip="rp2040")
+    assert heard[-1] == (0, said)
+    assert rig.nothing_happened()
+
+
 def test_a_name_that_fits_several_builds_of_the_profiles_chip_names_the_chip(rig):
     builds = three_builds(rig)
 
