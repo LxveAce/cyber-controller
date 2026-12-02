@@ -2180,6 +2180,28 @@ def test_no_sixteen_letters_of_a_key_stay_after_an_end_line_a_name_wrote_in_its_
     _taken_and_kept(*_made(key, dress, end, seed, forged), Known(secrets=("hunter22",)))
 
 
+def _key_parts_for_false_end():
+    return ["Q3VyaW91c0tleUJ5dGVz", "MIIEvQIBADANBgkq", "Z9xY7="]
+
+
+@pytest.mark.parametrize("place", [0, 1, 2], ids=["first", "middle", "last"])
+@pytest.mark.parametrize("gap", [0, 31, 33])
+def test_a_forged_end_cannot_expose_even_a_short_key_tail(place, gap):
+    own = "I (7) app: "
+    data = _key_parts_for_false_end()
+    unrelated = "I (8) wifi: scan finished at channel 6"
+    text = "\n".join([own + BEGIN, *(own + part for part in data[:place]), own + END,
+                      *[unrelated] * gap, *(own + part for part in data[place:]),
+                      own + END, unrelated])
+
+    done = redact(text, Known())
+
+    assert not any(part in done.text for part in data)
+    assert done.text.count(unrelated) == gap + 1
+    assert done.removed.get("private-key") == 1
+    assert done.key_lines >= len(data)
+
+
 # Key data can resume after a path, another secret, unrelated records or a blank macro line.
 # Each case specifies what must survive.
 _READ_BEFORE = {
