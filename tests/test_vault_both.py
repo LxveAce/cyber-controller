@@ -1787,3 +1787,21 @@ def test_a_key_s_place_is_told_by_its_name_and_never_by_its_path(home, caplog):
     assert "stick" in logged and "first-stick" in logged
     for words in (*said, logged):
         assert str(home.root) not in words, words
+
+
+# -- a limit: a copy made before the change-over ----------------------------------------------------
+
+def test_the_limit_an_old_slot_grafted_back_opens_with_one_factor_and_is_not_called_done(home):
+    # The change-over keeps the vault's key, so it cannot make a copy of the old header useless:
+    # a slot taken from it opens the data again when it is put back. Here the state says so.
+    a_gate_with_both(home)
+    old = json.loads(home.header.read_text("utf-8"))
+    home.unlock("p0")
+    assert gate_admin.vault_both() == "done"
+    changed = json.loads(home.header.read_text("utf-8"))
+    changed["slots"]["key"] = old["slots"]["key"]
+    home.header.write_text(json.dumps(changed), encoding="utf-8")
+
+    assert reads_what_was_stored({"key": home.key()})
+    assert gate_admin.vault_both() == "waiting"
+    assert access_gate.gate_state()["vault_opens_alone"] == ["key"]

@@ -96,7 +96,11 @@ is appreciated.
   step, so a failure or an end at any point leaves a vault that opens. A copy of the vault's files
   made before the change-over still opens with one factor, and nothing this app writes can make
   that copy secret again. Whoever suspects such a copy was taken should treat the node keys and the
-  container key as known and replace them. A change of policy writes the new policy's keyslots
+  container key as known and replace them. The change-over keeps the vault's own key, so a keyslot
+  taken from such a copy and put back into the header opens the vault again with one factor; the
+  status then says the vault still opens with that factor and not that it needs both. A vault that
+  was copied before its change-over is safe again only once the keys stored in it are replaced.
+  A change of policy writes the new policy's keyslots
   first, then the gate, then removes the old keyslots: an end in between can leave an extra keyslot,
   which still opens a copy of the files, until the next unlock with both factors removes it. An
   older version of the app does not know the joint keyslot and cannot open such a vault.
