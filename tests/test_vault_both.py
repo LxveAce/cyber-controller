@@ -1819,3 +1819,16 @@ def test_a_password_alone_takes_the_key_s_old_slot_away_as_its_warning_says(home
     assert vault.factors() == ["password", "recovery"]
     assert reads_what_was_stored({"password": b"p-new"})
     assert "The key no longer opens it." in access_gate.ALONE_WORDS
+
+
+def test_a_code_whose_slot_wraps_another_key_proves_nothing_when_it_is_typed(home):
+    code = a_gate_with_both(home, code=False) or gate_admin.make_recovery_code(
+        vault.open_vault({"password": b"p0"}))
+    gate_admin.confirm_recovery_code(code, None)
+    opened = home.unlock("p0")[1]
+    the_code_slot_wraps_another_key(home, code)
+    before = home.header.read_bytes()
+
+    assert opened.prove_recovery(recovery_code.secret(code)) is False
+
+    assert opened.recovery_proven() is False and home.header.read_bytes() == before
