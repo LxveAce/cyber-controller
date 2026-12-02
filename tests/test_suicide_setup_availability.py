@@ -8,8 +8,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
-from src.core import suicide_setup
-from src.core import tool_process
+from src.core import suicide_setup, tool_process
 
 
 def test_cli_reports_unavailable_before_collecting_secrets(monkeypatch, tmp_path, capsys):

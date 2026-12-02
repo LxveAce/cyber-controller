@@ -1,7 +1,5 @@
-"""Unit tests for the Windows Defender helper (src/core/defender.py).
-
-Only the pure / read-only pieces are exercised — the elevated exclusion-add and the exe launch-probe
-shell out (and are interactive on Windows), so they're covered by the owner's real-machine test, not here.
+"""The elevated Defender dialog is interactive, so these tests check the command without
+running it.
 """
 from __future__ import annotations
 
@@ -10,8 +8,7 @@ import sys
 import psutil
 import pytest
 
-from src.core import defender
-from src.core import tool_process
+from src.core import defender, tool_process
 
 
 def test_exclusion_command_names_the_path():
