@@ -3913,8 +3913,9 @@ def create_app(
             drives = []
         return jsonify([
             {"device": d.get("device", ""),
-             "name": (f"{d.get('name', '')} (fixed external disk)" if d.get("fixed")
-                      else d.get("name", "")),
+             "name": (f"{d.get('name', '')} (fixed external disk)" if d.get("fixed") is True
+                      else f"{d.get('name', '')} (removability not known)"
+                      if d.get("fixed") is None else d.get("name", "")),
              "size": d.get("size", 0), "bus": d.get("bus", "")}
             for d in drives
         ])

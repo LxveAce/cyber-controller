@@ -716,7 +716,8 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
         print("\n  Removable drives:")
         for i, c in enumerate(cards, 1):
             gb = (c.get("size") or 0) / (1 << 30)
-            kind = " (fixed external disk)" if c.get("fixed") else ""
+            kind = (" (fixed external disk)" if c.get("fixed") is True else
+                    " (removability not known)" if c.get("fixed") is None else "")
             print(f"    {i}) {c['device']}  {c.get('name','')}{kind}  {gb:.1f} GB")
         raw = input("  Pick a drive number (or device path): ").strip()
         if raw.isdigit() and 1 <= int(raw) <= len(cards):
@@ -733,7 +734,9 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
             print("Drive or volume labels could not be read; aborted.", file=sys.stderr)
             return 1
         card = fresh[0]
-        kind = "fixed external disk" if card.get("fixed") else "removable drive"
+        kind = ("fixed external disk" if card.get("fixed") is True else
+                "removable drive" if card.get("fixed") is False else
+                "drive whose removability is not known")
         labels = ", ".join(card.get("labels", [])) or "no named volumes"
         print(f"\n*** ERASE EVERYTHING on the {kind} {card['name']} "
               f"({card['size']} bytes, {dev}; volumes: {labels}) and write "
