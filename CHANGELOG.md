@@ -556,6 +556,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A diagnostics report stops a signed link's query at a literal `\n` in a log or note, so the next displayed field remains visible. A signed field after that escape is removed separately. Actual LF, CRLF and CR query continuations still lose the whole signed query.
 - If the activity log ends in a whole JSON line with no usable record hash, the app keeps that file and starts a new one with a record saying the chain cannot be linked across the break. The next event stays in the new file. If no older file place remains, the event is counted as not written.
 - A qFlipper flash and its CLI version check run in an owned tool tree and use only the command-line program. An esptool or qFlipper flash whose tool exits but whose tree is not seen gone is not reported as successful. The app says what is on the board is unknown and, where the tool held a port, warns that the port may still be held.
+- Settings and RuView now warn when a change is in use but was not written to disk, and show the file problem. Settings also shows the problem on load, before the first edit.
 
 ## [2.0.1] — 2026-09-04
 
