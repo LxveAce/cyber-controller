@@ -54,6 +54,13 @@ STAGED = "-next"
 JOINT = "both"
 _JOINT_TAG = b"cyber-controller vault: the password and the key together, v1\x00"
 _KEY_BYTES = 32
+RECOVERY = "recovery"
+#: Every slot this version writes. A header that holds another is not changed over to the joint
+#: slot by this version: that slot may be a later version's factor.
+_KNOWN = frozenset(name + end for name in ("password", "key", RECOVERY, "open", JOINT)
+                   for end in ("", STAGED))
+#: How a header that is being changed over is named while it is written beside the header.
+_CANDIDATE = ".candidate"
 
 # What a header may hold. A slot's name is a factor's, and a version that knows more factors
 # than this one may have written one this version never asks for, so a name is admitted by its
@@ -66,6 +73,16 @@ _MAX_VAULT_BYTES = 16 * 1024 * 1024
 
 class NeedExistingFactor(Exception):
     """Raised when adding a keyslot but no currently-available factor can unwrap the DEK."""
+
+
+class NotJoined(Exception):
+    """The vault was not changed over to the joint slot. The header in place is the one from
+    before, byte for byte."""
+
+
+class JoinInDoubt(Exception):
+    """Putting the changed-over header in place failed, and the header there afterwards could
+    not be read. Whether it is the one from before or the changed-over one is not known."""
 
 
 def _dir() -> Path:
@@ -280,6 +297,90 @@ def _check_ok(dek: bytes, chk: dict) -> bool:
         return pt == _CHECK_TOKEN
     except Exception:
         return False
+
+
+def _read_data_with(dek: bytes) -> None:
+    """Read the vault's data with *dek*, as a reader would.
+
+    Raises:
+        ValueError: it is not data this key reads.
+    """
+    p = _data_path()
+    if not p.exists():
+        return
+    if p.stat().st_size > _MAX_VAULT_BYTES:
+        raise ValueError("larger than any vault")
+    blob = p.read_bytes()
+    try:
+        data = json.loads(AESGCM(dek).decrypt(blob[:12], blob[12:], None).decode("utf-8"))
+    except (InvalidTag, ValueError, UnicodeDecodeError) as exc:
+        raise ValueError("vault data corrupt or tampered") from exc
+    if type(data) is not dict:
+        raise ValueError("not a vault's contents")
+
+
+def _drop_candidate(path: Path) -> None:
+    with contextlib.suppress(OSError):
+        path.unlink()
+
+
+def _verify_candidate(path: Path, dek: bytes, joint: bytes) -> None:
+    """Read the written candidate back as the header would be read, open its joint slot with
+    *joint*, and read the data with what it yields.
+
+    Raises:
+        ValueError: any of that failed.
+    """
+    hdr = _admit_header(parse_bounded_json(path.read_bytes()))
+    found = _slot_opened_by(hdr, JOINT, joint)
+    if found != (JOINT, dek) or not _check_ok(dek, hdr["check"]):
+        raise ValueError("the joint slot of the new header does not open the vault")
+    _read_data_with(dek)
+
+
+def _replace_header(candidate: dict, dek: bytes, joint: bytes) -> None:
+    """Put *candidate* in the header's place, once it is on disk beside it and reads back.
+
+    A candidate is never opened as a header: only the header's own name is. One that an ended
+    process left is inert, and is removed here under the store's lock.
+
+    Raises:
+        NotJoined: the header in place is the one from before, byte for byte.
+        JoinInDoubt: the replace failed and the header could not be read afterwards.
+    """
+    path = _hdr_path()
+    for left in path.parent.glob(path.name + ".*" + _CANDIDATE):
+        _drop_candidate(left)
+    made = None
+    try:
+        fd, name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".",
+                                    suffix=_CANDIDATE)
+        made = Path(name)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(json.dumps(candidate, indent=2).encode("utf-8"))
+            fh.flush()
+            os.fsync(fh.fileno())
+        restrict_to_current_user(made)
+        _verify_candidate(made, dek, joint)
+    except Exception as failed:
+        if made is not None:
+            _drop_candidate(made)
+        raise NotJoined("the changed-over header could not be written and read back") \
+            from failed
+    except BaseException:
+        if made is not None:
+            _drop_candidate(made)
+        raise
+    try:
+        os.replace(made, path)
+    except OSError as failed:
+        _drop_candidate(made)
+        state, now = _read_hdr()
+        if state == "ok" and now["slots"] == candidate["slots"]:
+            return
+        if state == "ok":
+            raise NotJoined("the changed-over header could not be put in place") from failed
+        raise JoinInDoubt("the header could not be read after its replace failed") from failed
 
 
 # ── provisioning ─────────────────────────────────────────────────────
@@ -513,6 +614,35 @@ class Vault:
         if self.slot_opened_by(name, secret) is not None:
             return False
         return self._edit_slots(lambda slots, wrap: slots.__setitem__(name, wrap(secret)))
+
+    def join(self, joint: bytes) -> None:
+        """Change the header over to the joint slot, wrapped by *joint*: it then holds that slot
+        and the recovery code's slots, and nothing else. The data, the salt and the check stay.
+
+        One replace of the whole header, once the new one has been written beside it and read
+        back: a header with some of its old slots gone is never in place. The joint slot is
+        kept as it is when *joint* opens it already.
+
+        Raises:
+            NotJoined: nothing was changed, and the message says why.
+            JoinInDoubt: see the class.
+        """
+        with storage_fence():
+            self._require_current()
+            hdr = _load_hdr()
+            unknown = sorted(set(hdr["slots"]) - _KNOWN)
+            if unknown:
+                raise NotJoined(f"the header has a slot this version does not know, "
+                                f"{unknown[0]!r}, and it is not dropped")
+            kek = _scrypt(joint, bytes.fromhex(hdr["salt"]))
+            slot = hdr["slots"].get(JOINT)
+            if slot is None or _unwrap(slot, kek) != self._dek:
+                slot = _wrap(self._dek, kek)
+            kept = {name: hdr["slots"][name] for name in (RECOVERY, RECOVERY + STAGED)
+                    if name in hdr["slots"]}
+            candidate = {**hdr, "slots": {JOINT: slot, **kept}}
+            if candidate != hdr:
+                _replace_header(candidate, self._dek, joint)
 
     def get(self, key: str, default=None):
         return self.load().get(key, default)
