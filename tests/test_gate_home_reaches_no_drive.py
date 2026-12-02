@@ -62,7 +62,7 @@ def test_no_test_file_keeps_the_system_s_own_drive_discovery():
 def test_the_answer_of_windows_to_which_drives_it_has_is_read_letter_by_letter():
     types = {"C:\\": 3, "E:\\": 2, "Z:\\": 4}
 
-    found = pk._drives_from((1 << 2) | (1 << 4) | (1 << 25), types.__getitem__)
+    found = pk._drives_from((1 << 2) | (1 << 4) | (1 << 25), lambda top: types.get(top, 0))
 
     assert found == [(Path("C:\\"), 3), (Path("E:\\"), 2), (Path("Z:\\"), 4)]
-    assert pk._drives_from(0, types.__getitem__) == []
+    assert pk._drives_from(0, lambda top: types.get(top, 0)) == []
