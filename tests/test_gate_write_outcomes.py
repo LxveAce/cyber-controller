@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.security import access_gate, gate_admin, vault
+from src.security import access_gate, gate_admin, recovery_code, vault
 from src.security import physical_key as pk
 from src.security.macro_storage_owner import StorageUnavailable
 from tests.support.gate_home import GateHome, opens_the_vault, passes_the_gate
@@ -31,7 +31,11 @@ def test_removal_finishes_after_gate_replace_reports_failure(home, monkeypatch, 
 
     with monkeypatch.context() as patch:
         patch.setattr(pk, "save_config", fail_after_replace)
-        assert gate_admin.remove_recovery_code(opened)
+        try:
+            removed = gate_admin.remove_recovery_code(opened)
+        except Exception:
+            raise AssertionError("removal did not finish after the gate write") from None
+        assert removed
     gate_still_opens = passes_the_gate(code)
     file_still_opens = opens_the_vault(code)
     assert not gate_still_opens and not file_still_opens
@@ -136,6 +140,64 @@ def test_policy_change_finishes_after_gate_replace_reports_failure(home, monkeyp
 
     with monkeypatch.context() as patch:
         patch.setattr(pk, "save_config", fail_after_replace)
-        gate_admin.set_policy("password", opened, password="p0", without_code=True)
+        try:
+            gate_admin.set_policy("password", opened, password="p0", without_code=True)
+        except Exception:
+            raise AssertionError("policy change did not finish after the gate write") from None
     assert pk.get_policy() == "password"
     assert "key" not in vault.factors()
+
+
+def test_confirmed_code_finishes_after_gate_replace_reports_failure(home, monkeypatch):
+    opened = home.with_password()
+    code = gate_admin.make_recovery_code(opened)
+    save = pk.save_config
+
+    def fail_after_replace(cfg):
+        save(cfg)
+        if "recovery" in cfg and "recovery_next" not in cfg:
+            raise StorageUnavailable("post-replace check failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pk, "save_config", fail_after_replace)
+        try:
+            gate_admin.confirm_recovery_code(code, opened)
+        except Exception:
+            raise AssertionError("confirmation did not finish after the gate write") from None
+    confirmed = pk.is_confirmed_recovery(recovery_code.secret(code))
+    assert confirmed
+    assert "recovery" not in vault.staged()
+
+
+def test_code_confirmation_refuses_when_gate_write_did_not_land(home, monkeypatch):
+    opened, old = code_in(home)
+    code = gate_admin.make_recovery_code(opened)
+
+    def fail_before_replace(_cfg):
+        raise StorageUnavailable("pre-replace check failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pk, "save_config", fail_before_replace)
+        with pytest.raises(gate_admin.Refused) as caught:
+            gate_admin.confirm_recovery_code(code, opened)
+    assert "still waiting" in str(caught.value)
+    old_works = passes_the_gate(old)
+    new_works = passes_the_gate(code)
+    assert old_works and new_works
+
+
+def test_code_confirmation_reports_unknown_when_gate_cannot_be_read_back(home, monkeypatch):
+    opened = home.with_password()
+    code = gate_admin.make_recovery_code(opened)
+    save = pk.save_config
+
+    def unreadable_after_replace(cfg):
+        save(cfg)
+        home.gate_file.write_text("{", encoding="utf-8")
+        raise StorageUnavailable("post-replace check failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pk, "save_config", unreadable_after_replace)
+        with pytest.raises(gate_admin.Unfinished) as caught:
+            gate_admin.confirm_recovery_code(code, opened)
+    assert "outcome is not known" in str(caught.value)

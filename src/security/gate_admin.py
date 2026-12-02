@@ -522,7 +522,26 @@ def confirm_recovery_code(code, authority: Optional["vault.Vault"] = None) -> No
     if match is None or (match[0] == "recovery" and pk.recovery_pending()):
         raise Refused("That is not the recovery code that is waiting to be confirmed. Nothing "
                       "was changed.")
-    if pk.promote_recovery():
+    try:
+        promoted = pk.promote_recovery()
+    except Exception as failed:
+        try:
+            state, current = pk._read_config()
+        except Exception:
+            state, current = "corrupt", {}
+        if state != "ok":
+            raise Unfinished("The new recovery code's confirmation outcome is not known. "
+                             "The gate may take the new code or the previous one. Open the "
+                             "vault with a password or key and look at the gate's state "
+                             "again.") from failed
+        now = pk.recovery_match(code)
+        if now is None or now[0] != "recovery" or "recovery_next" in current:
+            raise Refused("The new recovery code is still waiting to be confirmed. The "
+                          "previous confirmed code, if there is one, is still kept. Nothing "
+                          "was changed. Try again "
+                          "after the store can be written.") from failed
+        promoted = True
+    if promoted:
         audit_trail.note("access_gate_recovery_code_confirmed")
     if authority is not None:
         try:
