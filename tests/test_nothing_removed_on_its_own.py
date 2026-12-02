@@ -212,10 +212,13 @@ REMOVALS = {
                                  "The staging folder of one flash."),
     },
     "src/core/flash_engine.py": {
-        "FlashEngine.backup": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 3, "replace": 3},
-                                      "Private incomplete reads and prior copies go; a complete "
-                                      "image and its sidecar replace the pair the person chose, "
-                                      "or the prior image is restored after a failed move."),
+        "_discard_backup_stage": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                         "The private image and sidecar of a read that failed."),
+        "_publish_backup_pair": Removal(WRITES_ITS_NEW_COPY,
+                                        {"os.remove": 1, "replace": 2},
+                                        "A new complete image and sidecar take the chosen names; "
+                                        "the prior pair is moved aside and removed after both "
+                                        "new files arrive, or restored after a failed move."),
         "_remove_what_flashes_left": Removal(NEVER_FINISHED, {"rmtree": 1},
                                              "Scratch folders of the app's names that earlier "
                                              "flashes left, more than a day old."),

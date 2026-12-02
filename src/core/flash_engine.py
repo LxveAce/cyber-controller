@@ -47,6 +47,7 @@ from src.core import (
     kept_files,
     profile_loader,
     qflipper_tool,
+    redaction,
     releases,
     tool_process,
 )
@@ -304,6 +305,77 @@ def _cut_short(said, doing: str) -> "tuple[str, bool | None, str] | None":
         words = left if began else f"Cancelled. {left}"
         return words + _after_a_cancel(why), began, STOPPED_CANCELLED
     return f"{why} {left} {flash_core.PRESS_RESET}", began, STOPPED_SILENT
+
+
+def _backup_size_bytes(size: str) -> int:
+    """The byte count passed to esptool for a plain backup."""
+    if size.upper().endswith("MB"):
+        return int(size[:-2]) * 1024 * 1024
+    return int(size, 0)
+
+
+def _backup_place(path: str) -> str:
+    """A private backup path without the computer user's name."""
+    homes = (os.path.expanduser("~"), os.environ.get("USERPROFILE", ""),
+             os.environ.get("HOME", ""))
+    shown = redaction.from_home(os.path.normpath(path), homes)
+    return shown if shown != os.path.normpath(path) else Path(path).name
+
+
+def _discard_backup_stage(stage: str) -> list[str]:
+    """Remove a private image and sidecar; return paths the system kept."""
+    left = []
+    for path in (stage, stage + ".meta"):
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            left.append(path)
+    return left
+
+
+def _publish_backup_pair(stage: str, output: str) -> list[str]:
+    """Move a complete staged pair into place, restoring any prior pair on failure.
+
+    Return prior private paths that the system would not remove after publication.
+    """
+    meta = output + ".meta"
+    aside = stage + ".previous"
+    aside_meta = aside + ".meta"
+    moves = []
+    planned = [(output, aside), (meta, aside_meta),
+               (stage, output), (stage + ".meta", meta)]
+    for source, destination in planned:
+        if source in (output, meta) and not os.path.exists(source):
+            continue
+        try:
+            os.replace(source, destination)
+        except OSError as refused:
+            rollback_errors = []
+            for previous, current in reversed(moves):
+                try:
+                    os.replace(current, previous)
+                except OSError as rollback_error:
+                    rollback_errors.append(rollback_error.strerror or "a system error")
+            places = ", ".join(
+                f"{Path(path).name} {'exists' if os.path.exists(path) else 'is missing'}"
+                for path in (stage, stage + ".meta", output, meta, aside, aside_meta))
+            reason = refused.strerror or "a system error"
+            if rollback_errors:
+                reason += "; restoration was refused: " + ", ".join(rollback_errors)
+            raise OSError(
+                refused.errno, f"Backup pair was not published: {reason}. {places}"
+            ) from refused
+        moves.append((source, destination))
+    left = []
+    for path in (aside, aside_meta):
+        if os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError:
+                left.append(path)
+    return left
 
 
 #: What a record's ``stopped`` holds for work that ended because its board was not read, by
@@ -3186,75 +3258,41 @@ class FlashEngine:
                     else:
                         size, size_detected = self._assumed_4mb(on_line)
                 output_path = str(output_path)
-                stage_fd, stage = tempfile.mkstemp(
-                    prefix=f".{Path(output_path).name}.", suffix=".part",
-                    dir=str(Path(output_path).parent),
-                )
-                os.close(stage_fd)
-                argv = flash_core.esptool_argv(
-                    "--chip", chip, "--port", port, "--baud", str(baud),
-                    "read_flash", "0x0", size, stage,
-                )
                 ok = False
                 rc = None
                 failure = "Backup failed"
-                left = []
+                stage = None
+                left_previous = []
                 try:
+                    stage_fd, stage = tempfile.mkstemp(
+                        prefix=f".{Path(output_path).name}.", suffix=".part",
+                        dir=str(Path(output_path).parent),
+                    )
+                    os.close(stage_fd)
+                    argv = flash_core.esptool_argv(
+                        "--chip", chip, "--port", port, "--baud", str(baud),
+                        "read_flash", "0x0", size, stage,
+                    )
                     rc = flash_core._run_stream(argv, capture)
                     if rc == 0:
-                        expected = (int(size[:-2]) * 1024 * 1024
-                                    if size.upper().endswith("MB") else int(size, 0))
+                        expected = _backup_size_bytes(size)
                         actual = os.path.getsize(stage)
                         if actual != expected:
                             failure = f"Backup failed: read {actual} bytes; expected {expected}."
                         else:
                             self._write_backup_meta(stage, chip=chip, port=port,
                                                     flash_size=size, size_detected=size_detected)
-                            saved = None
-                            try:
-                                if os.path.exists(output_path):
-                                    saved_fd, saved = tempfile.mkstemp(
-                                        prefix=f".{Path(output_path).name}.", suffix=".previous",
-                                        dir=str(Path(output_path).parent),
-                                    )
-                                    os.close(saved_fd)
-                                    shutil.copyfile(output_path, saved)
-                                os.replace(stage, output_path)
-                                try:
-                                    os.replace(stage + ".meta", output_path + ".meta")
-                                except Exception:
-                                    if saved:
-                                        try:
-                                            os.replace(saved, output_path)
-                                            saved = None
-                                        except OSError:
-                                            try:
-                                                shutil.copyfile(saved, output_path)
-                                            except OSError:
-                                                left.append(
-                                                    f"Previous backup copy remains at {saved}")
-                                                saved = None
-                                                raise
-                                    else:
-                                        os.remove(output_path)
-                                    raise
-                            finally:
-                                if saved:
-                                    try:
-                                        os.remove(saved)
-                                    except OSError:
-                                        left.append(f"Previous backup copy remains at {saved}")
+                            left_previous = _publish_backup_pair(stage, output_path)
                             ok = True
-                except Exception as exc:
-                    failure = f"Backup failed: {exc}"
+                except OSError as exc:
+                    failure = f"Backup failed: {exc.strerror or 'the system refused'}"
+                    log.warning("Plain backup could not finish", exc_info=True)
                 finally:
-                    for unfinished in (stage, stage + ".meta"):
-                        try:
-                            os.remove(unfinished)
-                        except FileNotFoundError:
-                            pass
-                        except OSError:
-                            left.append(f"Incomplete file remains at {unfinished}")
+                    left_stage = _discard_backup_stage(stage) if stage else []
+                left = ([f"Previous backup copy remains at {_backup_place(path)}"
+                         for path in left_previous] +
+                        [f"Incomplete file remains at {_backup_place(path)}"
+                         for path in left_stage])
                 if left:
                     failure += ". " + ". ".join(left)
                 cut = _cut_short(said, "backup") if isinstance(rc, tool_process.Cut) else None
