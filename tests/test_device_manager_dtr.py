@@ -383,19 +383,27 @@ def test_of_two_firmwares_set_at_once_the_last_one_set_decides_the_line(monkeypa
     dm.add_device(Device(port="COM7", board_type=BoardType.ESP32))
     board = dm.open_connection("COM7")
     asked, go = threading.Event(), threading.Event()
+    choice_asked = threading.Event()
     first = threading.Thread(target=dm.set_firmware, args=("COM7", "flipper"),
                              kwargs={"forced": True}, daemon=True)
+    second = threading.Thread(target=dm.set_firmware, args=("COM7", "marauder"),
+                              kwargs={"forced": True}, daemon=True)
     wire = dm._wires["COM7"]
     wire.line_lock = HeldAtTheLock(wire.line_lock, first, asked, go)
     wire.lock = NotTaken(wire.lock, threading.current_thread())
+    dm._firmware_locks["COM7"] = WatchedLock(dm._firmware_locks["COM7"], second, choice_asked)
     first.start()
     try:
-        # The first has set its firmware and asked for the port's line lock.
+        # The second waits for the first to set its line before taking the choice.
         assert asked.wait(60)
-        dm.set_firmware("COM7", "marauder", forced=True)
+        second.start()
+        assert choice_asked.wait(60)
+        assert dm.get_device("COM7").firmware == "flipper"
     finally:
         go.set()
         first.join(60)
+        second.join(60)
+    assert not first.is_alive() and not second.is_alive()
     assert dm.get_device("COM7").firmware == "marauder"
     assert board.events[-1] == ("dtr", False) and board.line_ending == "\n"
 
