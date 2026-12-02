@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 
+from src.core import device_manager as dm_module
 from src.core import serial_handler
 from src.core.broadcast import BroadcastVerb
 from src.core.cross_comm import EventBus, TargetPool
@@ -125,10 +126,10 @@ def test_a_printed_answer_after_the_persons_unlock_is_not_proof(page, monkeypatc
     assert response.status_code == 200
     assert body["status"] == "not-sure" and body["unlocked"] is False
     assert body["gate"]["notice"] == answer
-    assert body["gate"]["sure"] is False and body["gate"]["relay"] is True
+    assert body["gate"]["sure"] is False and body["gate"].get("relay") is True
     assert "Nothing was sent" not in body["gate"]["why"]
     assert "cannot be sure" in body["gate"]["why"]
-    assert "disconnect" in body["gate"]["why"] and "connect" in body["gate"]["why"]
+    assert "disconnect the node and connect it again to clear this guard" in body["gate"]["why"]
     assert dm.gate("COM9") is not None
     assert client.post("/api/command", json={"port": "COM9", "command": "status"},
                        headers=HDR).status_code == 409
@@ -185,8 +186,34 @@ def test_a_line_from_a_visitor_before_the_port_is_named_a_node_cannot_lift_it_la
         assert dm.gate("COM9") is not None
 
         dm.set_firmware("COM9", "lxvenode", forced=True)
+        assert dm.gate("COM9").relay is True
         name_writes(port, line, place)
         name_writes(port, "BOOTGATE: unlocked", "middle")
+
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+        hub.close()
+
+
+def test_a_port_known_as_a_node_keeps_its_guard_if_renamed_while_opening(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    bus = EventBus()
+    hub = CrossCommHub(dm, bus, TargetPool(bus))
+    dm.add_device(Device(port="COM9", firmware="lxvenode"))
+
+    class ChangedWhileOpening(dm_module.SerialConnection):
+        def connect(self):
+            dm.set_firmware("COM9", "marauder", forced=True)
+            return super().connect()
+
+    monkeypatch.setattr(dm_module, "SerialConnection", ChangedWhileOpening)
+    try:
+        dm.open_connection("COM9")
+        printed(port, PROMPT, "BOOTGATE: unlocked", "ordinary output")
 
         assert dm.gate("COM9") is not None
         assert dm.gate("COM9").relay is True
