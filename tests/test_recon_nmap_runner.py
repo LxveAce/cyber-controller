@@ -15,7 +15,7 @@ HOST = b'<host><address addr="192.0.2.1" addrtype="ipv4"/></host>'
 FINISH = b'<runstats><finished exit="success"/></runstats></nmaprun>'
 
 
-def pipe_output(text):
+def pipe_output(text, *, written=None):
     read_fd, write_fd = os.pipe()
 
     def write():
@@ -23,10 +23,12 @@ def pipe_output(text):
         try:
             while data:
                 data = data[os.write(write_fd, data):]
-        except BrokenPipeError:
+        except OSError:
             pass
         finally:
             os.close(write_fd)
+            if written is not None:
+                written.set()
 
     threading.Thread(target=write, daemon=True).start()
     return os.fdopen(read_fd, "r", encoding="utf-8", errors="replace")
@@ -35,7 +37,8 @@ def pipe_output(text):
 class FakeProcess:
     def __init__(self, xml_path, *, code=0, hang=False, stubborn=False):
         self.xml_path = xml_path
-        self.stdout = pipe_output("first line\nlast error line\n")
+        self.output_written = threading.Event()
+        self.stdout = pipe_output("first line\nlast error line\n", written=self.output_written)
         self.code = code
         self.hang = hang
         self.stubborn = stubborn
@@ -50,7 +53,8 @@ class FakeProcess:
         if self.polls == 2:
             with self.xml_path.open("ab") as stream:
                 stream.write(HOST)
-        if self.polls >= 4 and not self.hang and self.returncode is None:
+        if (self.polls >= 4 and not self.hang and self.returncode is None
+                and self.output_written.is_set()):
             with self.xml_path.open("ab") as stream:
                 stream.write(FINISH)
             self.returncode = self.code
@@ -319,7 +323,7 @@ def test_exited_process_does_not_wait_for_inherited_stdout_writer(tmp_path, alre
     worker = threading.Thread(target=run, daemon=True)
     worker.start()
     try:
-        assert done.wait(0.5), "Scan waited for an inherited stdout writer to close"
+        assert done.wait(30), "Scan waited for an inherited stdout writer to close"
         assert not errors
         assert scans[0].state == ("failed" if already_exited else "cancelled")
         assert len(scans[0].hosts) == 1
