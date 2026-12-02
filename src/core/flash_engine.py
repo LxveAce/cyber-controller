@@ -126,6 +126,9 @@ class FlashOutcome:
 STOPPED_SILENT = "silent"
 #: What a record's ``stopped`` holds for work that a person cancelled.
 STOPPED_CANCELLED = "cancelled"
+STOPPED_TIMED_OUT = "timed out"
+STOPPED_OUTPUT_HELD = "output held"
+STOPPED_NOT_GONE = "not gone"
 #: What ``FlashEngine.cancel`` answers: the work was asked to stop; no work that the cancel
 #: names holds the port; the work writes, and the cancel did not say that a stop in the middle
 #: of the write is meant; nothing the app has can stop the work.
@@ -1817,7 +1820,8 @@ class FlashEngine:
 
     @classmethod
     def _tool_ended(cls, code: int, program: str,
-                    progress: ProgressCallback | None) -> FlashOutcome:
+                    progress: ProgressCallback | None, *, seen_gone: bool = True,
+                    whole: float | None = None) -> FlashOutcome:
         """End a flash whose tool *program* was to be started on the board. Once it was,
         ``wrote`` means a tool that can write was started. The flash went well by its exit code.
         No tool's own word that the board holds what it was handed is read, so nothing is
@@ -1825,26 +1829,47 @@ class FlashEngine:
         program that could not be started wrote nothing. What one that the app ended, for its
         silence or because its flash was cancelled, wrote is not known.
 
-        Both runners answer ``tool_process.NOT_STARTED`` for a program they could not start,
-        the Realtek tool's as a plain 127. Only the answer of ``flash_core._run_stream`` *is*
-        ``tool_process.SILENT`` or ``CANCELLED``: the Realtek tool's runner answers -1 at a
-        limit of its own on the whole run, and a tool an interrupt ended answers -2 on POSIX."""
+        Both runners preserve the runner's typed answer, distinct from a process exit code.
+        A Realtek run also says whether the tree was seen gone and what whole limit it used."""
         if code is tool_process.NOT_STARTED:
             return cls._refused(progress, _not_started(program))
-        if code is tool_process.SILENT or code is tool_process.CANCELLED:
-            message, stopped = ((_tool_silent(program), STOPPED_SILENT)
-                                if code is tool_process.SILENT
-                                else (_tool_cancelled(program), STOPPED_CANCELLED))
+        name = os.path.basename(program)
+        duration = f" after {tool_process.how_long(whole)}" if whole is not None else ""
+        endings = {
+            tool_process.SILENT: (_tool_silent(program), STOPPED_SILENT),
+            tool_process.CANCELLED: (_tool_cancelled(program), STOPPED_CANCELLED),
+            tool_process.TIMED_OUT: (
+                f"The app ended the {name} tool{duration} because it "
+                f"{tool_process.END_WORDS[tool_process.TIMED_OUT]}. "
+                "What is on the board now is not known.", STOPPED_TIMED_OUT),
+            tool_process.OUTPUT_HELD: (
+                f"The {name} tool {tool_process.END_WORDS[tool_process.OUTPUT_HELD]}, so the "
+                "app ended it. What is on the board now is not known.", STOPPED_OUTPUT_HELD),
+        }
+        if isinstance(code, tool_process.Cut) and code in endings:
+            message, stopped = endings[code]
+            if not seen_gone:
+                message += " " + tool_process.NOT_SEEN_GONE
+                stopped = STOPPED_NOT_GONE
             if progress:
                 progress(0, message)
             return FlashOutcome(False, message=message, wrote=None, stopped=stopped)
+        if code == 0 and not seen_gone:
+            message = (f"The {name} tool finished, but something it started may still hold the "
+                       f"port. {tool_process.NOT_SEEN_GONE} What is on the board now is not known.")
+            if progress:
+                progress(0, message)
+            return FlashOutcome(False, message=message, wrote=None, stopped=STOPPED_NOT_GONE)
         detail = f" (exit {code})" if code > 0 else ""
         message = ("" if code == 0 else f"The {os.path.basename(program)} tool ended with an error"
                    f"{detail}. "
                    "What is on the board now is not known.")
+        if not seen_gone:
+            message += " " + tool_process.NOT_SEEN_GONE
         if progress:
             progress(100 if code == 0 else 0, "Flash complete" if code == 0 else message)
-        return FlashOutcome(code == 0, message=message, wrote=True)
+        return FlashOutcome(code == 0 and seen_gone, message=message, wrote=True,
+                            stopped=STOPPED_NOT_GONE if not seen_gone else "")
 
     def _tool_writes(self, program: str, argv: list, on_line: Callable[[str], None],
                      progress: ProgressCallback | None) -> FlashOutcome:
@@ -2641,7 +2666,7 @@ class FlashEngine:
             return cancelled
         try:
             # auto=True: the BW16 auto-enters download mode via DTR/RTS (validated on HW).
-            rc = rtl.flash_ambd(port, bundle_dir, auto=True, on_line=on_line)
+            result = rtl.flash_ambd(port, bundle_dir, auto=True, on_line=on_line)
         except FileNotFoundError as exc:
             # No tool, or a bundle that is not whole: flash_ambd starts nothing then.
             return self._refused(progress, f"Nothing was written. {exc}")
@@ -2650,7 +2675,8 @@ class FlashEngine:
             if progress:
                 progress(0, "Flash failed")
             return FlashOutcome(False)
-        return self._tool_ended(rc, tool, progress)
+        return self._tool_ended(result.code, tool, progress, seen_gone=result.seen_gone,
+                                whole=result.limit)
 
     # ── SD image (Raspberry Pi firmwares) ────────────────────────────
 

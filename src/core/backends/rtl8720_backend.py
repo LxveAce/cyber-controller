@@ -68,7 +68,7 @@ import os
 import shutil
 import sys
 import time
-from typing import Callable, List, Optional
+from typing import Callable, List, NamedTuple, Optional
 
 from src.core import tool_process
 from src.core.tool_process import CommandEcho
@@ -306,29 +306,32 @@ def _tool_argv(tool: str, *args: str) -> List[str]:
     return [tool, *args]
 
 
-def _run_stream(argv: List[str], on_line: Line, timeout: int) -> int:
+class RunResult(NamedTuple):
+    code: int
+    seen_gone: bool
+    limit: int
+
+
+def _run_stream(argv: List[str], on_line: Line, timeout: int) -> RunResult:
     """Run rtltool in an owned tree and report its lines and result."""
     held = False
 
     def capture(line: str) -> None:
         nonlocal held
-        if isinstance(line, tool_process.RunnerNotice) and line == (
-                f"[note] {tool_process.NOT_SEEN_GONE}"):
+        if isinstance(line, tool_process.RunnerNotice) and line.endswith(
+                tool_process.NOT_SEEN_GONE):
             held = True
         on_line(line)
 
+    name = os.path.basename(argv[0])
     code = tool_process.run(argv, capture, echo="$ " + " ".join(argv),
-                            name=os.path.basename(argv[0]), silence=tool_process.TOOL_SILENCE,
+                            name=name, silence=tool_process.TOOL_SILENCE,
                             whole=timeout)
     if code is tool_process.TIMED_OUT:
-        on_line("[error] rtltool timed out")
-        return -1
-    if held and code == 0:
-        on_line(f"[error] {tool_process.NOT_SEEN_GONE}")
-        return -1
-    if not isinstance(code, tool_process.Cut):
+        on_line(f"[error] {name} {tool_process.END_WORDS[code]}")
+    if not isinstance(code, tool_process.Cut) and not held:
         on_line(f"[exit {code}]")
-    return code
+    return RunResult(code, not held, timeout)
 
 
 class _Tee:
@@ -403,7 +406,7 @@ def read_flash(port: str, out: str, size: str = DEFAULT_SIZE,
         "rf", FLASH_BASE_OFFSET, size, out,
     )
     tee = _Tee(on_line)
-    rc = _run_stream(argv, tee, timeout)
+    rc = _run_stream(argv, tee, timeout).code
     if rc != 0 and _looks_like_no_sync(tee.text):
         on_line("[rtl8720] no ROM-loader response — the board is probably NOT in "
                 "download mode. " + download_mode_help())
@@ -449,7 +452,7 @@ def write_flash(port: str, image: str, offset: str = FLASH_BASE_OFFSET,
         "wf", offset, image,
     )
     tee = _Tee(on_line)
-    rc = _run_stream(argv, tee, timeout)
+    rc = _run_stream(argv, tee, timeout).code
     if rc != 0 and _looks_like_no_sync(tee.text):
         on_line("[rtl8720] no ROM-loader response — the board is probably NOT in "
                 "download mode. " + download_mode_help())
@@ -626,8 +629,8 @@ def ambd_install_guidance() -> str:
 
 def flash_ambd(port: str, bundle_dir: str, tool: Optional[str] = None,
                auto: bool = True, verbose: int = 1,
-               on_line: Optional[Line] = None, timeout: int = 300) -> int:
-    """Flash a BW16 via Realtek's AmebaD ImageTool from a 3-file *bundle_dir*. Returns 0/!=0.
+               on_line: Optional[Line] = None, timeout: int = 300) -> RunResult:
+    """Flash a BW16 via Realtek's AmebaD ImageTool from a 3-file *bundle_dir*.
 
     *bundle_dir* must contain the three :data:`AMBD_BUNDLE_FILES` plus the SRAM loader
     ``imgtool_flashloader_amebad.bin`` (the tool chdir's there and reads them by name). With
@@ -689,7 +692,10 @@ def flash_ambd(port: str, bundle_dir: str, tool: Optional[str] = None,
 
     argv = [resolved, bundle_dir, port, f"--auto={1 if auto else 0}", f"--verbose={verbose}"]
     tee = _Tee(on_line)
-    rc = _run_stream(argv, tee, timeout)
+    result = _run_stream(argv, tee, timeout)
+    rc = result.code
+    if isinstance(rc, tool_process.Cut) or not result.seen_gone:
+        return result
 
     tool_lines = [line.lower() for line in tee.lines if not isinstance(line, CommandEcho)]
     low = "\n".join(tool_lines)
@@ -702,9 +708,9 @@ def flash_ambd(port: str, bundle_dir: str, tool: Optional[str] = None,
         if _looks_like_no_sync(low):
             on_line("[rtl8720/ambd] no ROM-loader sync — the board did not enter download "
                     "mode. Retry with auto=False + BOOT/RESET, or check the cable.")
-        return rc or 1
+        return result._replace(code=rc or 1)
     if (rc == 0 and "verifying km0 km4 and app blocks....ok." in tool_lines
             and "done." in tool_lines):
         on_line("[rtl8720/ambd] flash complete (checksum verified).")
-        return 0
-    return rc or 1
+        return result
+    return result._replace(code=rc or 1)

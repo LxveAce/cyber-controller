@@ -76,6 +76,16 @@ NOT_STARTED, SILENT, CANCELLED, TIMED_OUT = (
     Cut.NOT_STARTED, Cut.SILENT, Cut.CANCELLED, Cut.TIMED_OUT)
 OUTPUT_HELD = Cut.OUTPUT_HELD
 
+#: Shared end descriptions for callers that need to explain a runner answer in their own
+#: operation's message. The runner's full status line is still the log's source of detail.
+END_WORDS = {
+    NOT_STARTED: "could not start",
+    SILENT: "printed nothing for too long",
+    CANCELLED: "was cancelled",
+    TIMED_OUT: "timed out",
+    OUTPUT_HELD: "finished but something it started kept its output open",
+}
+
 
 #: The work each thread runs tools for: an event that is set once that work is asked to stop,
 #: and where the trees the app ended for it and did not see gone are kept.
@@ -128,7 +138,7 @@ def stop_asked() -> bool:
     return stop is not None and stop.is_set()
 
 
-def _how_long(seconds: float) -> str:
+def how_long(seconds: float) -> str:
     """*seconds* as a person says them: in minutes where they are whole minutes."""
     minutes, rest = divmod(seconds, 60)
     if minutes and not rest:
@@ -139,7 +149,7 @@ def _how_long(seconds: float) -> str:
 def silent_said(name: str, silence: float) -> str:
     """The runner's words for the tool *name* that the app ended after it had printed nothing
     for *silence* seconds."""
-    return f"{name} printed nothing for {_how_long(silence)}, so the app ended it."
+    return f"{name} printed nothing for {how_long(silence)}, so the app ended it."
 
 
 def ended_silent(on_line: Callable[[str], None], name: str, silence: float, *,
@@ -154,7 +164,7 @@ def ended_silent(on_line: Callable[[str], None], name: str, silence: float, *,
 
 def ended_timed_out(on_line: Callable[[str], None], name: str, whole: float, *,
                     gone: bool = True) -> Cut:
-    on_line(RunnerNotice(f"{ENDED_MARK}{name} ran for {_how_long(whole)}, so the app ended it."
+    on_line(RunnerNotice(f"{ENDED_MARK}{name} ran for {how_long(whole)}, so the app ended it."
                          + ("" if gone else " " + _not_seen_gone())))
     return TIMED_OUT
 
