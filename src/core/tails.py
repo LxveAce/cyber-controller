@@ -251,7 +251,7 @@ def download_image(url: str, dest_dir: str, on_line: Line,
 def flash_local_image(img_path: str, device: str, on_line: Line,
                       on_progress: Optional[Callable[[float], None]] = None,
                       expected_sha256: Optional[str] = None, sig_path: Optional[str] = None,
-                      confirmed: bool = False) -> int:
+                      confirmed: bool = False, expected_target: Optional[dict] = None) -> int:
     """Verify then write a local Tails *img_path* to a removable *device*. Returns 0 on success.
 
     Verification precedence: a detached signature (if ``sig_path`` + gpg) OR the published SHA-256
@@ -283,7 +283,8 @@ def flash_local_image(img_path: str, device: str, on_line: Line,
         on_line("[tails] WARNING: image is UNVERIFIED (no valid signature or --tails-sha256 given). "
                 "Strongly verify against the official Tails checksum/signature before writing.")
 
-    rc = sd.write_image(img_path, device, on_line, on_progress, confirmed=True)
+    kwargs = {"expected_target": expected_target} if expected_target is not None else {}
+    rc = sd.write_image(img_path, device, on_line, on_progress, confirmed=True, **kwargs)
     if rc != 0:
         on_line(f"[tails] write FAILED (exit {rc})")
         return rc
@@ -298,6 +299,7 @@ def flash_local_image(img_path: str, device: str, on_line: Line,
 def run_flash_cli(target=None, image=None, sha256=None, sig=None, assume_yes=False) -> int:
     """Interactive CLI for ``cyber-controller --flash-tails``. Destructive — erases the target USB."""
     import tempfile
+    from src.core import os_catalog
 
     def on(s):
         print(s)
@@ -343,14 +345,26 @@ def run_flash_cli(target=None, image=None, sha256=None, sig=None, assume_yes=Fal
             print("No drive chosen — aborted.", file=sys.stderr)
             return 2
 
+    try:
+        selected = [card for card in cards if card["device"] == dev]
+        if len(selected) != 1:
+            raise ValueError("select one drive from the current list")
+        card = sd._validate_write_target(dev, sd.detect_sd_cards(on), on, selected[0])
+        if card.get("labels_known") is not True:
+            raise ValueError("drive or volume labels could not be read")
+    except ValueError as exc:
+        print(f"Drive selection refused: {exc}", file=sys.stderr)
+        return 1
+
     if not assume_yes:
-        print(f"\n*** This will ERASE EVERYTHING on {dev} and write Tails. ***")
+        print(f"\n*** {os_catalog.build_erase_question(card, 'Tails')} ***")
         if input(f"  Type the device to confirm ({dev}): ").strip() != dev:
             print("Confirmation mismatch — aborted.", file=sys.stderr)
             return 2
 
     try:
-        return flash_local_image(img, dev, on, expected_sha256=expected, sig_path=sig, confirmed=True)
+        return flash_local_image(img, dev, on, expected_sha256=expected, sig_path=sig,
+                                 confirmed=True, expected_target=card)
     except (ValueError, FileNotFoundError, OSError) as exc:
         print(f"Flash aborted: {exc}", file=sys.stderr)
         return 1

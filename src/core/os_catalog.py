@@ -762,12 +762,18 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
             print("No drive chosen — aborted.", file=sys.stderr)
             return 2
 
+    try:
+        selected = [card for card in cards if card["device"] == dev]
+        if len(selected) != 1:
+            raise ValueError("select one drive from the current list")
+        card = sd._validate_write_target(dev, sd.detect_sd_cards(on), on, selected[0])
+        if card.get("labels_known") is not True:
+            raise ValueError("drive or volume labels could not be read")
+    except ValueError as exc:
+        print(f"Drive selection refused: {exc}", file=sys.stderr)
+        return 1
+
     if not assume_yes:
-        fresh = [card for card in sd.detect_sd_cards(on) if card["device"] == dev]
-        if len(fresh) != 1 or fresh[0].get("labels_known") is not True:
-            print("Drive or volume labels could not be read; aborted.", file=sys.stderr)
-            return 1
-        card = fresh[0]
         print(f"\n*** {build_erase_question(card, entry.name, prepared.resolved.version,
                                            prepared.digest)} ***")
         if input(f"  Type the device to confirm ({dev}): ").strip() != dev:
@@ -775,8 +781,7 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
             return 2
 
     try:
-        return write_prepared_image(prepared, dev, on,
-                                    expected_target=card if not assume_yes else None)
+        return write_prepared_image(prepared, dev, on, expected_target=card)
     except (ValueError, FileNotFoundError, OSError) as exc:
         print(f"Flash aborted: {exc}", file=sys.stderr)
         return 1

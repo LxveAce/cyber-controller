@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core import os_catalog
+from src.core import os_catalog, tails
 from src.core.backends import sd_backend as sd
 from src.core.os_work import OSWorkService
 
@@ -68,3 +68,52 @@ def test_workspace_and_cli_use_the_same_clone_warning(tmp_path, monkeypatch, cap
     assert os_catalog.run_os_flash_cli("kali", target="fake-drive", image="fake.iso") == 2
     cli_question = capsys.readouterr().out
     assert workspace_question in cli_question
+
+
+@pytest.mark.parametrize("command", ["os", "tails"])
+def test_assumed_cli_write_is_bound_to_the_selected_medium(command, tmp_path, monkeypatch):
+    image = tmp_path / ("tails.img" if command == "tails" else "kali.iso")
+    image.write_bytes(b"image bytes")
+    first = card()
+    second = card(medium_id="another-card", disk_id="87654321")
+    scans = []
+
+    def detect(_line):
+        scans.append(1)
+        return [dict(first if len(scans) <= 2 else second)]
+
+    monkeypatch.setattr(sd, "detect_sd_cards", detect)
+    monkeypatch.setattr(sd.platform, "system", lambda: "Windows")
+    writes = []
+    monkeypatch.setattr(sd, "_write_windows", lambda *_a, **_k: writes.append(True) or 0)
+    monkeypatch.setattr(sd, "verify_write", lambda *_a, **_k: True)
+
+    if command == "os":
+        def prepare(entry, *_args, **_kwargs):
+            resolved = os_catalog.Resolved(entry.id, "v1", "https://example.invalid/k.iso",
+                                           "iso", "image_sig")
+            return os_catalog.PreparedImage(entry, resolved, str(image),
+                                            hashlib.sha256(image.read_bytes()).hexdigest(), 11,
+                                            "sha256")
+
+        monkeypatch.setattr(os_catalog, "prepare_os_image", prepare)
+        result = os_catalog.run_os_flash_cli("kali", target="fake-drive", image=str(image),
+                                             assume_yes=True)
+    else:
+        result = tails.run_flash_cli(target="fake-drive", image=str(image),
+                                     sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
+                                     assume_yes=True)
+    assert result == 1
+    assert writes == []
+    assert len(scans) >= 3
+
+
+def test_tails_cli_uses_the_shared_erase_question(tmp_path, monkeypatch, capsys):
+    image = tmp_path / "tails.img"
+    image.write_bytes(b"image bytes")
+    monkeypatch.setattr(sd, "detect_sd_cards", lambda _line: [card()])
+    monkeypatch.setattr("builtins.input", lambda _prompt: "wrong-drive")
+    assert tails.run_flash_cli(target="fake-drive", image=str(image)) == 2
+    question = capsys.readouterr().out
+    assert "made from the same image" in question
+    assert "Do not change the card or stick" in question
