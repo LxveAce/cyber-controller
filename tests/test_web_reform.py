@@ -731,8 +731,13 @@ def test_os_read_endpoints_require_auth():
 
 
 def test_os_work_routes_are_local_authenticated_and_csrf_gated(monkeypatch):
+    from src.core import os_catalog
     from src.core.backends import sd_backend
 
+    def no_download(*_args, **_kwargs):
+        raise ValueError("inert image")
+
+    monkeypatch.setattr(os_catalog, "prepare_os_image", no_download)
     monkeypatch.setattr(sd_backend, "detect_sd_cards", lambda _line: [{
         "device": "fake-disk", "name": "External", "size": 4096, "bus": "USB",
         "removable": True, "identity": "unique-disk", "system": False, "boot": False,
