@@ -69,7 +69,7 @@ _RECOVERY_LOCKS: dict[str, threading.RLock] = {}
 
 
 class Refused(ValueError):
-    """A download was refused, and nothing of it is kept. What it says is for the person.
+    """A download was refused. What it says is for the person.
 
     It is a ``ValueError``, as a name that was refused has always been."""
 
@@ -609,9 +609,11 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
     only. In the store its record is written beside it under that name: *address*, what
     arrived, and what was *said*. Once every byte has come, the file and its record get their
     names and take the places of the file that has the name already and of its record
-    (``_put_in_place``). A download that is refused, or that fails on its way, leaves nothing,
-    and the file kept before stays with its own record. What an interrupted one left more than
-    an hour ago is removed first, before the room is counted, so that it takes none.
+    (``_put_in_place``). A download that is refused or fails before replacement removes its
+    incoming file where the system permits, and the file kept before stays with its record. If
+    replacement and rollback both fail, the older file remains in the recovery folder and its
+    name cannot be used until it is restored. An interrupted incoming file older than an hour
+    is removed first, before the room is counted.
 
     Raises ``Refused`` for a download over a limit, for one that is not as long as it was
     listed or declared, for one that has not the digest the release lists for it or the
@@ -669,9 +671,9 @@ def _arriving_in(folder_: str) -> str:
 
 def _put_in_place(arriving: str, path: str, recorded: bool) -> None:
     """Give the download at *arriving* the name *path*, and where records are kept its record
-    the name of *path*'s record. Both take their places, or neither: a file that has the name
-    already is moved aside first, and when a later step fails it is put back, where its own
-    record still lies beside it."""
+    the name of *path*'s record. An older file is moved into the recovery folder first. A
+    failed install puts it back; if that move also fails, the older bytes remain recoverable
+    beside the old record, and the name is refused until restoration."""
     with _recovery_lock(path):
         _reconcile(path)
         had = os.path.isfile(path)
