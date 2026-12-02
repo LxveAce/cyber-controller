@@ -303,6 +303,49 @@ windows_only = pytest.mark.skipif(os.name != "nt", reason="the job is Windows'")
 
 
 @windows_only
+def test_a_windows_tool_is_assigned_before_it_is_resumed(monkeypatch):
+    order = []
+    start = subprocess.Popen
+    assign = tool_process._job_holding
+    resume_original = getattr(tool_process, "_resume_process", None)
+
+    def popen(*args, **kwargs):
+        order.append(("start", kwargs.get("creationflags", 0)))
+        return start(*args, **kwargs)
+
+    def holding(pid):
+        order.append(("assign", pid))
+        return assign(pid)
+
+    def resume(process):
+        order.append(("resume", process.pid))
+        return resume_original(process) if resume_original is not None else None
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(tool_process, "_job_holding", holding)
+    monkeypatch.setattr(tool_process, "_resume_process", resume, raising=False)
+    lines = []
+    assert tool_process.run(tool("print('ready')"), lines.append, echo="$ tool",
+                            name="tool", silence=10) == 0
+    assert [step[0] for step in order] == ["start", "assign", "resume"]
+    assert order[0][1] & 0x4
+    assert "ready" in lines
+
+
+@windows_only
+def test_failed_windows_admission_reports_no_tool_output(monkeypatch):
+    def refused(pid):
+        raise OSError(8, "job refused")
+
+    monkeypatch.setattr(tool_process, "_job_holding", refused)
+    lines = []
+    code = tool_process.run(tool("print('ready')"), lines.append, echo="$ tool",
+                            name="tool", silence=10)
+    assert code is tool_process.NOT_STARTED
+    assert "ready" not in lines
+
+
+@windows_only
 @pytest.mark.parametrize("fails", ["CreateJobObjectW", "AssignProcessToJobObject"])
 def test_a_tool_the_app_could_not_put_in_a_job_is_ended_and_was_not_started(bounded, monkeypatch,
                                                                            fails):

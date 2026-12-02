@@ -173,6 +173,9 @@ if os.name == "nt":
     _kernel32.QueryInformationJobObject.argtypes = (
         wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p)
     _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _ntdll = ctypes.WinDLL("ntdll")
+    _ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
+    _ntdll.NtResumeProcess.restype = wintypes.LONG
     #: The rights ``AssignProcessToJobObject`` needs on the process (``winnt.h``).
     _TO_PUT_IN_A_JOB = 0x0100 | 0x0001  # PROCESS_SET_QUOTA | PROCESS_TERMINATE
     _ACCOUNTING = 1  # JobObjectBasicAccountingInformation
@@ -208,23 +211,33 @@ def _job_holding(pid: int) -> int:
     return job
 
 
+def _resume_process(process: subprocess.Popen) -> None:
+    status = _ntdll.NtResumeProcess(int(process._handle))
+    if status != 0:
+        raise OSError(status, "The tool could not be resumed in its job")
+
+
 class _Tree:
     """A tool and every process it starts, held so that they can be ended together."""
 
     def __init__(self, argv, env) -> None:
-        # A session of its own is a POSIX matter. Windows has the job.
+        flags = 0x4 if os.name == "nt" else 0  # CREATE_SUSPENDED
         self.process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT, bufsize=0, env=env,
-                                        start_new_session=True)
+                                        start_new_session=True, creationflags=flags)
         self._job: Optional[int] = None
         try:
             if os.name == "nt":
                 self._job = _job_holding(self.process.pid)
             self.output = self.process.stdout.fileno()
             os.set_blocking(self.output, False)
+            if os.name == "nt":
+                _resume_process(self.process)
         except BaseException:
             # A tool the app could not hold is not left to run where it cannot be ended, also
             # when an interrupt came between its start and the hold.
+            if self._job is not None:
+                _kernel32.TerminateJobObject(self._job, 1)
             self.process.kill()
             self.process.wait()
             self.close()
