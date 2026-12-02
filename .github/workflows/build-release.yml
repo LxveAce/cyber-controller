@@ -143,14 +143,14 @@ jobs:
         shell: pwsh
         run: |
           $ver = $Env:TAG.TrimStart('v')
-          & $Env:ISCC "/DMyAppVersion=$ver" "installer\cyber-controller.iss"
+          python scripts\build_installer.py --iscc $Env:ISCC --version $ver
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # A fresh runner has no Cyber Controller, so the real installer is safe to install here.
       - name: Install, start, upgrade and uninstall the installer
         shell: pwsh
         run: |
           $ver = $Env:TAG.TrimStart('v')
-          $setup = (Get-ChildItem installer\Output\*.exe | Select-Object -First 1).FullName
+          $setup = "installer\Output\cyber-controller-v$ver-windows-x64-setup.exe"
           python scripts\check_installer.py $setup --expect-version $ver --source . --with-shortcuts --dir (Join-Path $Env:RUNNER_TEMP "cc-installed")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload release asset (draft-guarded)
