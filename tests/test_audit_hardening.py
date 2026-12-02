@@ -17,7 +17,6 @@ from src.core.serial_handler import SerialConnection
 from src.security import win_acl
 from src.security.audit_trail import AuditTrail
 
-
 # ── M-1: serial callback removal ─────────────────────────────────────
 
 def test_remove_line_callback_is_idempotent():
