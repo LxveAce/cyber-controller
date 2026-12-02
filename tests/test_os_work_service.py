@@ -71,6 +71,10 @@ def test_exact_preview_and_explicit_unverified_acknowledgement(service):
 
     with pytest.raises(ValueError, match="acknowledge"):
         work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], False)
+    with pytest.raises(ValueError, match="confirmation"):
+        work.confirm(work_id, "owner", "old-token", preview["erase_question"], True)
+    with pytest.raises(ValueError, match="confirmation"):
+        work.confirm(work_id, "owner", preview["confirmation"], "old-question", True)
     assert writes == []
     work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
     work.wait(work_id)
@@ -88,8 +92,8 @@ def test_swapped_disk_and_changed_image_refuse_before_raw_write(service):
         work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
     assert writes == []
     disks[0] = disk
-    with open(prepared.image_path, "ab") as fh:
-        fh.write(b"changed")
+    with open(prepared.image_path, "r+b") as fh:
+        fh.write(b"x")
     with pytest.raises(ValueError, match="image changed"):
         work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
     assert writes == []
@@ -199,4 +203,16 @@ def test_disconnected_event_listener_does_not_abort_preparation(service, monkeyp
     monkeypatch.setattr(work, "_on_event", lost_listener)
     work_id = _ready(service)
     assert work.status(work_id, "owner")["phase"] == "ready"
+    assert writes == []
+
+
+def test_closing_refuses_new_choices_and_confirms_nothing(service):
+    work, _disk, _disks, _prepared, writes, _events = service
+    work_id = _ready(service)
+    preview = work.status(work_id, "owner")["preview"]
+    work.begin_close()
+    with pytest.raises(ValueError, match="closing"):
+        work.choices("owner")
+    with pytest.raises(ValueError, match="closing"):
+        work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
     assert writes == []
