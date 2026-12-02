@@ -171,6 +171,20 @@ def shell_page_class(page_class, open_url: Callable[[Any], Any]):
     return ShellPage
 
 
+def close_window_class(window_class, settings, close_hold):
+    class CloseWindow(window_class):
+        hold = close_hold
+
+        def closeEvent(self, event):  # noqa: N802 (Qt override)
+            if self.hold is not None and not self.hold.request().may_close:
+                event.ignore()
+                return
+            settings.setValue("window/geometry", self.saveGeometry())
+            super().closeEvent(event)
+
+    return CloseWindow
+
+
 def launch_desktop_qt(
     device_manager: DeviceManager,
     flash_engine: FlashEngine,
@@ -258,13 +272,7 @@ def launch_desktop_qt(
         # Window geometry persistence: remember size + position across launches via QSettings
         # (keyed off the org/app name set above). Saved on close, restored on next open.
         _qsettings = QSettings()
-
-        class _CCMainWindow(QMainWindow):
-            def closeEvent(self, ev):  # noqa: N802 (Qt override)
-                _qsettings.setValue("window/geometry", self.saveGeometry())
-                super().closeEvent(ev)
-
-        window = _CCMainWindow()
+        window = close_window_class(QMainWindow, _qsettings, None)()
         window.setWindowTitle("Cyber Controller")
         try:
             from src.ui.qt.widgets.cc_icon import create_cc_icon
@@ -288,7 +296,7 @@ def launch_desktop_qt(
             _tray.setToolTip("Cyber Controller")
             _tray_menu = QMenu()
             _tray_menu.addAction("Show", window.showNormal)
-            _tray_menu.addAction("Quit", app.quit)
+            _tray_menu.addAction("Quit", window.close)
             _tray.setContextMenu(_tray_menu)
             _tray.activated.connect(
                 lambda reason: window.showNormal() if reason == QSystemTrayIcon.Trigger else None
@@ -420,7 +428,7 @@ def launch_desktop_qt(
         def _zoom(delta):
             view.setZoomFactor(max(0.5, min(3.0, round(view.zoomFactor() + delta, 2))))
 
-        _shortcut("Ctrl+Q", app.quit)
+        _shortcut("Ctrl+Q", window.close)
         _shortcut("Ctrl++", lambda: _zoom(0.1))
         _shortcut("Ctrl+=", lambda: _zoom(0.1))
         _shortcut("Ctrl+-", lambda: _zoom(-0.1))
@@ -428,11 +436,23 @@ def launch_desktop_qt(
         _shortcut("F5", view.reload)
         _shortcut("F11", lambda: window.showNormal() if window.isFullScreen() else window.showFullScreen())
 
+        close_hold = server.app.extensions.get("cc_close_hold")
+        window.hold = close_hold
+        if close_hold is not None:
+            from PyQt5.QtCore import pyqtSignal
+
+            class _CloseSignal(QObject):
+                ready = pyqtSignal()
+
+            _close_signal = _CloseSignal(window)
+            _close_signal.ready.connect(window.close)
+            close_hold.on_safe(_close_signal.ready.emit)
+
         window.show()
         log.info("Opening Cyber Controller PyQt/QtWebEngine window (loopback :%d)", port)
         # A service stop or Ctrl+Break closes the window, and the finally below then closes the
         # server, the way closing the window by hand does.
-        with quit_on_termination(app.quit, lambda: start_signal_pump(QTimer)):
+        with quit_on_termination(window.close, lambda: start_signal_pump(QTimer)):
             return app.exec_()
 
     finally:
