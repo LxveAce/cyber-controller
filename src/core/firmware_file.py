@@ -59,7 +59,6 @@ The tools that are not esptool take files of their own kinds:
 from __future__ import annotations
 
 import hashlib
-import html
 import os
 import re
 import struct
@@ -180,8 +179,29 @@ def _text(field: bytes) -> str:
 
 
 def shown_partition(name: str) -> str:
-    """A partition name in the app's words: plain escaped text inside quotation marks."""
-    return f'"{html.escape(name, quote=True)}"'
+    """A table name inside quotation marks, with boundaries and hidden bytes visible."""
+    shown = []
+    for sign in name:
+        if sign in ('"', "\\"):
+            shown.append("\\" + sign)
+        elif sign.isprintable():
+            shown.append(sign)
+        else:
+            code = ord(sign)
+            if 0xDC80 <= code <= 0xDCFF:
+                code -= 0xDC00  # A byte that was not UTF-8, kept by surrogateescape.
+            if code <= 0xFF:
+                shown.append(f"\\x{code:02x}")
+            elif code <= 0xFFFF:
+                shown.append(f"\\u{code:04x}")
+            else:
+                shown.append(f"\\U{code:08x}")
+    return '"' + "".join(shown) + '"'
+
+
+def _partition_name(field: bytes) -> str:
+    """Keep a table name through its first zero, including bytes needing visible escapes."""
+    return field.split(b"\x00", 1)[0].decode("utf-8", "surrogateescape")
 
 
 def _said(head: bytes, at: int) -> str:
@@ -314,7 +334,8 @@ class Partition(NamedTuple):
 def partitions(table: bytes) -> List[Partition]:
     """The records of the partition table that begins at the start of *table*, up to the first
     that is none. Nothing in the bytes makes this fail: what is no table has no records."""
-    return [Partition(_text(record.name), record.type, record.subtype, record.offset, record.size)
+    return [Partition(_partition_name(record.name), record.type, record.subtype,
+                      record.offset, record.size)
             for record in flash_core._table_records(bytes(table))]
 
 
