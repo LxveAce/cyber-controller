@@ -169,6 +169,13 @@ def test_one_refused_replace_is_retried_without_sleep(monkeypatch, stage):
 
     monkeypatch.setattr(downloads.os, "replace", once)
     now, waits = [0.0], []
+    open_answer = source.open
+
+    def slow_answer(request, timeout=None):
+        now[0] += 1.0
+        return open_answer(request, timeout=timeout)
+
+    monkeypatch.setattr(source, "open", slow_answer)
 
     def wait(seconds):
         waits.append(seconds)

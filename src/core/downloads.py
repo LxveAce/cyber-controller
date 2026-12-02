@@ -112,7 +112,6 @@ def retry_busy_replaces(action):
             return action(*args, **kwargs)
         token = _RETRY_ACTIVE.set(True)
         try:
-            until = _replace_clock() + REPLACE_RETRY_SECONDS
             first_refusal = None
             while True:
                 try:
@@ -122,6 +121,7 @@ def retry_busy_replaces(action):
                         raise
                     if first_refusal is None:
                         first_refusal = exc
+                        until = _replace_clock() + REPLACE_RETRY_SECONDS
                     remaining = until - _replace_clock()
                     if remaining <= 0:
                         raise first_refusal
