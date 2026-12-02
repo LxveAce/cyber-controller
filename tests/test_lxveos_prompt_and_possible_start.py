@@ -79,7 +79,10 @@ LINES_FROM_A_NAME = (
     ("portal stop", PORTAL_STOPPED.format(0), "attack_seen", None),
     ("keyboard stop", KEYBOARD_STOPPED, "attack_seen", None),
     ("arm state", "arm state: safe", "arm_state", None),
+    ("disabled arm state", "arm state: tx_disabled", "arm_state", None),
+    ("structured arm state", "LXVEOS/1 arm state=safe", "arm_state", None),
     ("structured status", "LXVEOS/1 status arm=safe", "device_info", None),
+    ("disabled structured status", "LXVEOS/1 status arm=tx_disabled", "device_info", None),
 )
 
 
