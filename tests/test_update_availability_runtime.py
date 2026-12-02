@@ -1,10 +1,10 @@
 """Real manual routes and cleanup ownership with inert fetches/listeners/renderers."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -21,11 +21,13 @@ from src.ui.web import app as webapp
 from src.ui.web import ble_history_runtime as blehr
 from src.ui.web.ble_history_runtime import BleHistoryRuntime
 from src.ui.web.server_lifecycle import (
-    DesktopCleanupError, OwnedWebServer, cleanup_owner_from, close_preserving_primary,
+    DesktopCleanupError,
+    OwnedWebServer,
+    cleanup_owner_from,
+    close_preserving_primary,
 )
 from src.ui.web.update_runtime import UpdateAvailability, WebRuntimeCleanup
 from src.version import __version__
-
 
 STAMP = datetime(2026, 9, 6, 19, tzinfo=timezone.utc)
 
@@ -593,6 +595,7 @@ def test_factory_failure_retains_outer_listener_and_inner_runtime(isolated, monk
 
 def test_actual_native_server_bootstrap_retains_owner_until_join(monkeypatch):
     import werkzeug.serving
+
     from src.ui.web import server_lifecycle
     listener = InertListener()
     monkeypatch.setattr(werkzeug.serving, "make_server", lambda *a, **k: listener)
