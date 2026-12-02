@@ -470,18 +470,19 @@ class DeviceManager:
     def add_device(self, device: Device) -> None:
         """Add or update a device in the registry. A record put over another record of the port
         takes what that one saw run and whether it said armed, as if its connection ended."""
-        with self._lock:
-            old = self._devices.get(device.port)
-            if old is not device:
-                self._probe_tokens.pop(device.port, None)
-                self._choice_before.pop(device.port, None)
-                self._firmware_generation[device.port] = (
-                    self._firmware_generation.get(device.port, 0) + 1)
-                if old is not None:
-                    old.connection_ended()
-                    device.given_back(old, True)
-            self._devices[device.port] = device
-            self._give_back(device)
+        with self.firmware_choice(device.port):
+            with self._lock:
+                old = self._devices.get(device.port)
+                if old is not device:
+                    self._probe_tokens.pop(device.port, None)
+                    self._choice_before.pop(device.port, None)
+                    self._firmware_generation[device.port] = (
+                        self._firmware_generation.get(device.port, 0) + 1)
+                    if old is not None:
+                        old.connection_ended()
+                        device.given_back(old, True)
+                self._devices[device.port] = device
+                self._give_back(device)
         log.info("Device added: %s", device.display_name)
 
     def _give_back(self, device: Device) -> None:
@@ -497,21 +498,22 @@ class DeviceManager:
         battery, so what the app saw it run when its connection ended, and whether it said armed
         then, are kept for the port until it is there again (:meth:`list_gone`). A person
         removing a board takes that with it."""
-        with self._lock:
-            self._probe_tokens.pop(port, None)
-            self._choice_before.pop(port, None)
-            self._firmware_generation[port] = self._firmware_generation.get(port, 0) + 1
-            device = self._devices.pop(port, None)
-            conn = self._connections.pop(port, None)
-            wire = self._wires.pop(port, None)
-            self._conn_owners.pop(port, None)  # a physical removal drops all owners
-            self._gone.pop(port, None)
-            if gone and device is not None:
-                # Its connection may not have said it ended yet, and now it never will.
-                device.connected = False
-                device.connection_ended()
-                if device.running_when_ended or device.armed_when_ended:
-                    self._gone[port] = device
+        with self.firmware_choice(port):
+            with self._lock:
+                self._probe_tokens.pop(port, None)
+                self._choice_before.pop(port, None)
+                self._firmware_generation[port] = self._firmware_generation.get(port, 0) + 1
+                device = self._devices.pop(port, None)
+                conn = self._connections.pop(port, None)
+                wire = self._wires.pop(port, None)
+                self._conn_owners.pop(port, None)  # a physical removal drops all owners
+                self._gone.pop(port, None)
+                if gone and device is not None:
+                    # Its connection may not have said it ended yet, and now it never will.
+                    device.connected = False
+                    device.connection_ended()
+                    if device.running_when_ended or device.armed_when_ended:
+                        self._gone[port] = device
         if conn:
             self._retire(wire)
             conn.disconnect()
@@ -935,19 +937,24 @@ class DeviceManager:
         on_state = getattr(conn, "on_state_change", None)
         if callable(on_state):
             on_state(_reconcile)
-        with self._lock:
-            self._probe_tokens.pop(port, None)
-            replaced = self._connections.get(port) is not conn
-            old_wire = self._wires.get(port)
-            if old_wire is not None and old_wire.conn is not conn:
-                del self._wires[port]  # the serial connection this link takes the place of
-            else:
-                old_wire = None
-            self._devices[port] = device
-            self._connections[port] = conn
-            device.connected = bool(getattr(conn, "is_connected", False))
-            if owner:
-                self._conn_owners.setdefault(port, set()).add(owner)
+        with self.firmware_choice(port):
+            with self._lock:
+                self._probe_tokens.pop(port, None)
+                replaced = self._connections.get(port) is not conn
+                if replaced or self._devices.get(port) is not device:
+                    self._choice_before.pop(port, None)
+                    self._firmware_generation[port] = (
+                        self._firmware_generation.get(port, 0) + 1)
+                old_wire = self._wires.get(port)
+                if old_wire is not None and old_wire.conn is not conn:
+                    del self._wires[port]  # the serial connection this link takes the place of
+                else:
+                    old_wire = None
+                self._devices[port] = device
+                self._connections[port] = conn
+                device.connected = bool(getattr(conn, "is_connected", False))
+                if owner:
+                    self._conn_owners.setdefault(port, set()).add(owner)
         if replaced:
             self._retire(old_wire)
         self._fire_connected(device)

@@ -93,3 +93,58 @@ def test_a_chosen_flipper_line_is_high_before_stop_can_select_it(monkeypatch):
     assert finished.is_set()
     assert board.sent[-1] == (b"\x03\x03\x03", True)
     assert results[0].status == "sent" and results[0].firmware == "flipper"
+
+
+def test_replacement_record_waits_until_the_selected_stop_line_is_sent(monkeypatch):
+    bench = Bench(monkeypatch)
+    board = bench.plug(PORT, "marauder", board=LineBoard(PORT), known=False)
+    engine = BroadcastEngine(bench.dm, _Bus())
+    original = action_resolver._never_sent
+    replacing = []
+
+    def replace_before_write(port, line):
+        if not replacing:
+            thread = threading.Thread(target=lambda: bench.dm.add_device(
+                Device(port=PORT, firmware="flipper")), daemon=True)
+            replacing.append(thread)
+            thread.start()
+            thread.join(0.1)
+            assert thread.is_alive(), "a new record moved firmware under the stop line"
+        return original(port, line)
+
+    monkeypatch.setattr(action_resolver, "_never_sent", replace_before_write)
+    result, = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.BROADCAST)
+    replacing[0].join(10)
+
+    assert board.sent, result.detail
+    assert board.sent[-1] == ("stopscan", "\n")
+    assert result.status == "sent" and result.firmware == "marauder"
+    assert bench.dm.get_device(PORT).firmware == "flipper"
+
+
+def test_attached_replacement_waits_until_the_selected_stop_line_is_sent(monkeypatch):
+    bench = Bench(monkeypatch)
+    board = bench.plug(PORT, "marauder", board=LineBoard(PORT), known=False)
+    engine = BroadcastEngine(bench.dm, _Bus())
+    original = action_resolver._never_sent
+    replacing = []
+
+    def attach_before_write(port, line):
+        if not replacing:
+            new_board = LineBoard(PORT)
+            new_board.connect()
+            thread = threading.Thread(target=lambda: bench.dm.attach_connection(
+                Device(port=PORT, firmware="flipper"), new_board), daemon=True)
+            replacing.append(thread)
+            thread.start()
+            thread.join(0.1)
+            assert bench.dm.get_device(PORT).firmware == "marauder"
+        return original(port, line)
+
+    monkeypatch.setattr(action_resolver, "_never_sent", attach_before_write)
+    result, = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.BROADCAST)
+    replacing[0].join(10)
+
+    assert board.sent and board.sent[-1] == ("stopscan", "\n")
+    assert result.status == "sent" and result.firmware == "marauder"
+    assert bench.dm.get_device(PORT).firmware == "flipper"
