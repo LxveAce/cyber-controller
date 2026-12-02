@@ -127,6 +127,9 @@ def test_stop_cancels_the_owned_tool_handle(tmp_path, monkeypatch, action):
         on_proc(handle)
         registered.set()
         release.wait(30)
+        late = tool_process.CaptureHandle()
+        handles.append(late)
+        on_proc(late)
         done.set()
         return crack_pipeline.CrackResult(detail="stopped")
 
@@ -147,6 +150,7 @@ def test_stop_cancels_the_owned_tool_handle(tmp_path, monkeypatch, action):
     finally:
         release.set()
         assert done.wait(30)
+    assert handles[1].is_cancelled()
 
 
 # ── end-to-end: a real PMKID cracks over the wordlist, streamed to crack_done ──
