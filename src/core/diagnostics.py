@@ -187,7 +187,8 @@ def _built(note: str, fact_lines: list[_FactLine], logs: str, known: redaction.K
                 "been looked for." for kind in sorted(set(not_listed), key=list(KIND_WORDS).index)]
     handed = _Pass(known)
     top = ["## What happened", _note(note, handed), "", "## This computer and this app",
-           *(own + (handed(given) if given else "") for own, given in fact_lines)]
+           *(own + (handed(given, source="this computer and this app") if given else "")
+             for own, given in fact_lines)]
     # What was not looked for is of *known* alone, and of what the caller passed over.
     not_looked_for = redaction.redact("", known).not_looked_for
     for kind in passed_over:
@@ -215,27 +216,31 @@ class _Pass:
     facts not of the report's own and the log's records. The report's own words stand as
     written: a known name that is one of them would tell the reader the name by its mark. A
     port keeps the number it was given where it was first seen, and ``removed`` counts every
-    part, as ``key_lines`` counts the lines that lost something to a private key and
-    ``key_runs`` what was taken out after a key that did not end plainly."""
+    part, as ``key_lines_by_source`` counts the lines that lost something to a private key in
+    each known section and ``key_runs`` what was taken out after a key that did not end
+    plainly."""
 
     known: redaction.Known
     ports: tuple[str, ...] = ()
     removed: dict[str, int] = field(default_factory=dict)
-    key_lines: int = 0
     key_runs: int = 0
+    key_lines_by_source: dict[str, int] = field(default_factory=dict)
 
-    def __call__(self, text: str) -> str:
+    def __call__(self, text: str, *, source: str = "") -> str:
         done = _redacted(text, self.known, self.ports)
         self.ports = done.ports
         for kind, count in done.removed.items():
             self.removed[kind] = self.removed.get(kind, 0) + count
-        self.key_lines += done.key_lines
         self.key_runs += done.key_runs
+        if done.key_lines and source:
+            self.key_lines_by_source[source] = (self.key_lines_by_source.get(source, 0)
+                                                + done.key_lines)
         return done.text
 
     def going_on(self) -> _Pass:
         """A pass that goes on from where this one is, which stays as it is."""
-        return replace(self, removed=dict(self.removed))
+        return replace(self, removed=dict(self.removed),
+                       key_lines_by_source=dict(self.key_lines_by_source))
 
 
 def _note(note: str, handed: _Pass) -> str:
@@ -244,7 +249,7 @@ def _note(note: str, handed: _Pass) -> str:
     half of a value."""
     if not note.strip():
         return "(no description given)"
-    text = handed(note)
+    text = handed(note, source="your description")
     return text[:NOTE_MOST] if len(note) > NOTE_MOST else text
 
 
@@ -266,7 +271,7 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
             f"the report under {REPORT_MOST // 1024} KiB."]
         body += ["", f"## {log.heading}", *cut_said, *log.said]
         if kept := log.records[cut:]:
-            body.append(handed("\n".join(kept)))
+            body.append(handed("\n".join(kept), source="the " + log.heading.lower()))
         elif not (log.records or log.said):
             body.append("Nothing was logged.")
     head = ["Cyber Controller diagnostics report",
@@ -276,11 +281,9 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
             f"Taken out before you saw it: {_counted(handed.removed)}." if handed.removed
             else "Nothing that the app looked for was found." if not_looked_for
             else "Nothing private that the app knows of was found."]
-    keys = handed.removed.get("private-key", 0)
-    if handed.key_lines > keys:
-        head.append(f"The private key took {handed.key_lines} lines of the text with it."
-                    if keys == 1 else
-                    f"The private keys took {handed.key_lines} lines of the text with them.")
+    for source, count in handed.key_lines_by_source.items():
+        head.append("Possible private-key data was withheld from "
+                    f"{count} {'line' if count == 1 else 'lines'} in {source}.")
     if handed.key_runs:
         head.append("After a private key that did not end as a key ends, "
                     + ("1 piece of text that could be part of it was" if handed.key_runs == 1 else

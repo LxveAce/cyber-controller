@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import logging
+
 import pytest
 
-from src.core import redaction
+from src.core import diagnostics, redaction
 
 
 def _parts() -> list[str]:
@@ -69,3 +71,27 @@ def test_second_key_in_other_dress_keeps_its_short_tail():
     safe = _no_run(result.text, [*parts, next_key])
     assert safe is True
     assert result.removed.get("private-key") == 2
+
+
+def test_report_says_how_many_possible_key_lines_each_known_section_lost(monkeypatch):
+    prefix = "I (7) app: "
+    ring = diagnostics.RingLogHandler()
+    monkeypatch.setattr(diagnostics, "_RING", ring)
+    note = "-----BEGIN PRIVATE KEY----- " + _parts()[0] + " -----END PRIVATE KEY-----"
+    records = [prefix + "-----BEGIN PRIVATE KEY-----",
+               prefix + "-----END PRIVATE KEY-----",
+               *(prefix + f"A{number:08x}B{number:08x}" for number in range(5))]
+    for record in records:
+        ring.emit(logging.LogRecord("cc.board", logging.INFO, __file__, 1,
+                                   record, None, None))
+
+    report = diagnostics.build_report(note, facts={}, logs="this_run", known=redaction.Known())
+
+    note_count = "Possible private-key data was withheld from 1 line in your description."
+    log_count = "Possible private-key data was withheld from 7 lines in the log of this run."
+    has_note = note_count in report.text
+    has_log = log_count in report.text
+    assert has_note is True
+    assert has_log is True
+    safe = _no_run(report.text, _parts()[:1])
+    assert safe is True

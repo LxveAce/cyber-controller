@@ -402,6 +402,14 @@ _KEY_DATA = re.compile(r"[A-Za-z0-9+/=]+")
 #: A line of a key's data after an END line: base64's letters with its padding at the end only,
 #: as a decoder of base64 takes them, and not ``password=hunter2``.
 _DATA_LINE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+
+
+def _data_run(run: str) -> bool:
+    """Whether a base64-letter run puts at most two padding signs at its end."""
+    body = run.rstrip("=")
+    return bool(body) and "=" not in body and len(run) - len(body) <= 2
+
+
 #: The name of a header at the start of what a line holds inside the key's dress.
 _HEADER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]*:")
 _DIGITS = re.compile(r"[0-9]+")
@@ -526,6 +534,7 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
             continue
         if end:
             after_end = True
+        key_long = [run for run in long if _data_run(run[0])] if after_end else []
         opens = _KEY_BEGIN.search(body) if after_end or not long or closed else None
         if after_end and opens and _shape(body[:opens.start()]) == dress[0]:
             return closed or marks, start
@@ -546,7 +555,8 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
                             and (_shape(body[:tail.start("run")]),
                                  _shape(body[tail.end("run"):])) in foreign_dresses
                             and _DATA_LINE.fullmatch(tail["run"]))
-        continuation = data_after_end or (after_end and same_dress and (bool(long) or mixed_tail))
+        continuation = data_after_end or (after_end and same_dress
+                                          and (bool(key_long) or mixed_tail))
         if closed and (opens or continuation):
             marks, closed = [*closed, *marks], None
             broad_after_end = bool(opens)
@@ -566,9 +576,10 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
             foreign_end = _KEY_END.search(body, opens.end("head"))
             marks.append((start + opens.start(), start + (foreign_end.end() if foreign_end
                           else opens.end("head")), "<private-key>", "private-key"))
-        if not after_end or opens or broad_after_end or same_dress:
-            marks += [(start + run.start(), start + run.end(), "<private-key>", None)
-                      for run in long]
+        marked_long = long if not after_end or opens or broad_after_end else (
+            key_long if same_dress else [])
+        marks += [(start + run.start(), start + run.end(), "<private-key>", None)
+                  for run in marked_long]
         if (data_after_end or mixed_tail or foreign_tail) and tail:
             marks.append((start + tail.start("run"), start + tail.end("run"),
                           "<private-key>", None))

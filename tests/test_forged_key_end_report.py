@@ -48,7 +48,8 @@ def test_forged_end_from_serial_reader_stays_masked_in_report(place, gap, monkey
     assert counts.removed.get("private-key") == 1
     assert counts.key_lines >= len(data)
     assert report.removed.get("private-key") == 1
-    assert "The private key took" in report.text
+    notice = "Possible private-key data was withheld from" in report.text
+    assert notice is True
     assert hashlib.sha256(exported).hexdigest() == report.sha256
 
 
