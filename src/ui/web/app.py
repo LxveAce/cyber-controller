@@ -2261,9 +2261,10 @@ def create_app(
             return v if isinstance(v, dict) else {}
 
         def _apply_int(section: str, key: str, allowed) -> None:
-            v = _sec(section).get(key)
-            if v is None:
+            values = _sec(section)
+            if key not in values:
                 return
+            v = values[key]
             if type(v) not in (int, str):
                 errors.append(f"{section}.{key}")
                 return
