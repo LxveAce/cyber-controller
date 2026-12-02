@@ -372,6 +372,17 @@ test('a RuView address saved with a problem says saved and shows it as text', as
   assert.equal(note.innerHTML, 'untouched');
 });
 
+test('clearing a RuView address with a problem says saved', async () => {
+  const p = page({ posts: { '/api/ruview/config': { url: '', token_set: false,
+    problem: 'An older file was kept.' } }, states: [NOT_SET_UP] });
+  p.view.syncVisibility();
+  await settle();
+  tagged(p.root, 'form')[0].fire('submit');
+  await settle();
+  const note = all(p.root, node => node.className.includes('ruview-form-note'))[0];
+  assert.equal(note.textContent, 'Saved. Address cleared. An older file was kept.');
+});
+
 test('an address the app refuses is answered with the app\'s own sentence', async () => {
   const p = page({ posts: { '/api/ruview/config': { status: 400, body: { error: 'RuView servers are expected on this computer or your local network.' } } } });
   p.view.syncVisibility();

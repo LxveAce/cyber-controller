@@ -453,7 +453,13 @@
         if (!result.ok) { formNote.textContent = text(result.data && result.data.error) || "The address could not be saved."; return; }
         address.input.value = text(result.data.url) || "";
         token.input.value = result.data.token_set === true ? MASK : "";
-        formNote.textContent = address.input.value ? "Saved." : "Cleared.";
+        const problem = text(result.data.problem);
+        const runOnly = result.data.run_only === true;
+        formNote.textContent = runOnly ?
+          "In use now, but not written to disk. This change will be lost when the app closes. " + (problem || "") :
+          (problem ? (address.input.value ? "Saved." : "Saved. Address cleared.") + " " + problem :
+            address.input.value ? "Saved." : "Cleared.");
+        formNote.style.color = runOnly ? "var(--red)" : "";
         Object.assign(view, { loading: true, readAt: null, recordings: null, recordingsProblem: null });
         render();
         if (timer !== null) deps.clearTimeout(timer);
