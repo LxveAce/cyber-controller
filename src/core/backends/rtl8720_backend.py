@@ -44,6 +44,8 @@ import threading
 import time
 from typing import Callable, List, Optional
 
+from src.core.tool_process import CommandEcho
+
 Line = Callable[[str], None]
 
 #: Default UART baud for the AmebaD ROM loader. 1.5 Mbaud is what rtltool negotiates.
@@ -244,7 +246,7 @@ def _run_stream(argv: List[str], on_line: Line, timeout: int) -> int:
     exiting therefore cannot silently defeat it. Mirrors :func:`adb_backend._run_adb`.
     Returns 127 if the executable itself is missing.
     """
-    on_line("$ " + " ".join(argv))
+    on_line(CommandEcho("$ " + " ".join(argv)))
     try:
         proc = subprocess.Popen(
             argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -314,7 +316,7 @@ class _Tee:
 
     @property
     def text(self) -> str:
-        return "\n".join(self.lines)
+        return "\n".join(line for line in self.lines if not isinstance(line, CommandEcho))
 
 
 def _looks_like_no_sync(text: str) -> bool:
@@ -573,8 +575,9 @@ def flash_ambd(port: str, bundle_dir: str, tool: Optional[str] = None,
     ``imgtool_flashloader_amebad.bin`` (the tool chdir's there and reads them by name). With
     *auto* True the tool toggles DTR/RTS to enter download mode automatically (proven to work
     on the BW16); with *auto* False it gives a 5s countdown for a manual BOOT+RESET. Success is
-    detected from the tool's output ("done." with no "failed"), since the ImageTool exits 0
-    regardless. Raises :class:`AmbdToolNotFound` (a :class:`RtlToolNotFound` subclass) only when the
+    detected from the tool's whole-bundle checksum line followed by "done.", since the
+    ImageTool exits 0 regardless. Raises :class:`AmbdToolNotFound` (a :class:`RtlToolNotFound`
+    subclass) only when the
     ImageTool is genuinely absent — nothing configured and nothing discovered. A *configured* path
     (an explicit ``tool=`` or ``CYBERC_AMEBAD_TOOL``) that does not exist raises a plain
     :class:`FileNotFoundError` naming that path, and an incomplete bundle/loader also raises
@@ -626,7 +629,8 @@ def flash_ambd(port: str, bundle_dir: str, tool: Optional[str] = None,
     tee = _Tee(on_line)
     rc = _run_stream(argv, tee, timeout)
 
-    low = tee.text.lower()
+    tool_lines = [line.lower() for line in tee.lines if not isinstance(line, CommandEcho)]
+    low = "\n".join(tool_lines)
     # ImageTool exits zero even on failure. A failure or sync timeout takes precedence over
     # "done.", the checksum confirmation.
     if "failed" in low or _looks_like_no_sync(low):
@@ -634,7 +638,8 @@ def flash_ambd(port: str, bundle_dir: str, tool: Optional[str] = None,
             on_line("[rtl8720/ambd] no ROM-loader sync — the board did not enter download "
                     "mode. Retry with auto=False + BOOT/RESET, or check the cable.")
         return rc or 1
-    if rc == 0 and "done." in low:
+    if (rc == 0 and "verifying km0 km4 and app blocks....ok." in tool_lines
+            and "done." in tool_lines):
         on_line("[rtl8720/ambd] flash complete (checksum verified).")
         return 0
     return rc or 1
