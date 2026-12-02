@@ -1402,7 +1402,7 @@ def test_a_program_that_could_not_be_started_wrote_nothing(rig, monkeypatch, bac
     all_tools(rig)
     rig.build(named_as(TAKEN[backend]), file_of(TAKEN[backend], rig.tmp))
     monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: rig.run(argv, on_line)
-                        or 127)
+                        or tool_process.NOT_STARTED)
 
     outcome, heard = flash_seen(rig, backend)
 
@@ -1454,7 +1454,7 @@ def test_dfu_util_is_started_by_the_program_that_was_found(rig):
 
 def test_a_realtek_tool_that_could_not_be_started_wrote_nothing(rig, monkeypatch):
     realtek = RealtekRig(rig, monkeypatch)
-    realtek.code = 127
+    realtek.code = tool_process.NOT_STARTED
 
     assert rig.flash("rtl8720") == refused(
         f"Nothing was written. The program {REALTEK_TOOL} could not be started.")
