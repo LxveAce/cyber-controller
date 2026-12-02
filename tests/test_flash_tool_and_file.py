@@ -1230,16 +1230,26 @@ def test_a_board_is_known_by_the_info_name_in_lowercase(rig, monkeypatch):
 @pytest.mark.parametrize("name", ["INFO_UF2.TXT", "info_uf2.txt", "InFo_Uf2.TxT"])
 def test_each_ascii_case_of_the_info_name_shows_its_model_and_board_id(
         rig, monkeypatch, name):
+    import builtins
+
     folders = drives(rig, monkeypatch, None, "UF2 Bootloader\n")
     (folders[0] / name).write_text("Model: Board A\nBoard-ID: A1\n")
     a_uf2_build(rig)
     real_isfile = os.path.isfile
+    real_open = builtins.open
 
     def case_sensitive_isfile(path):
         return (real_isfile(path) and
                 os.path.basename(path) in os.listdir(os.path.dirname(path)))
 
+    def case_sensitive_open(file, *args, **options):
+        if os.path.dirname(os.fspath(file)) == str(folders[0]):
+            if os.path.basename(file) != name:
+                raise FileNotFoundError(file)
+        return real_open(file, *args, **options)
+
     monkeypatch.setattr(os.path, "isfile", case_sensitive_isfile)
+    monkeypatch.setattr(builtins, "open", case_sensitive_open)
 
     outcome = rig.flash("uf2")
 
