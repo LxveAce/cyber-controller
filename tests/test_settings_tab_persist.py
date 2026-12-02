@@ -105,6 +105,18 @@ def test_format_update_status_flags_a_newer_release():
     assert "newer release available: v1.9.0" in s
 
 
+@pytest.mark.parametrize("current, seen, expected", [
+    ("2.1.0-beta.1", "v2.1.0-beta.2", "newer release available"),
+    ("2.1.0-beta.2", "v2.1.0-beta.1", "up to date"),
+    ("2.1.0-beta.2", "v2.1.0", "newer release available"),
+    ("2.1.0", "v2.1.0-beta.2", "up to date"),
+])
+def test_format_update_status_orders_prereleases(current, seen, expected):
+    from src.ui.qt.settings_tab import format_update_status
+
+    assert expected in format_update_status(current, {"last_seen_latest": seen})
+
+
 def test_settings_update_status_label_is_wired(qapp, isolated_settings):
     # End-to-end: construction loads settings and paints the status line with the running version.
     from src.config import settings as S
