@@ -38,6 +38,18 @@ change("a port known as a node at open is treated as plain", MANAGER,
 change("naming a live port as a node does not latch the guard", MANAGER,
        'if wire is not None and resolve_protocol_name(firmware) == "lxvenode":',
        "if wire is not None and False:")
+change("replacing a live record with a node does not latch the guard", MANAGER,
+       "if wire is not None and self._relay_on_port(device.port):",
+       "if wire is not None and False:")
+change("the reader does not look up the current port record", MANAGER,
+       "relay_now=lambda: self._relay_on_port(port))",
+       "relay_now=lambda: False)")
+change("the current port record is ignored", MANAGER,
+       "device = self._devices.get(port)\n        return device is not None",
+       "device = None\n        return device is not None")
+change("a plain port is treated as a node", MANAGER,
+       'return device is not None and resolve_protocol_name(device.firmware) == "lxvenode"',
+       "return device is not None")
 change("the watch does not cut a relayed frame", WATCH,
        "records = LxveNodeProtocol().frames(line, payloads=True)", "records = [line]")
 change("the watch sees the rx wrapper instead of its text", WATCH,
