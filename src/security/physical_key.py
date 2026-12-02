@@ -929,12 +929,18 @@ def _windows_drives() -> list[tuple[Path, int]]:
     try:
         import ctypes
         k32 = ctypes.windll.kernel32
-        bitmask = k32.GetLogicalDrives()
-        return [(Path(f"{letter}:\\"), k32.GetDriveTypeW(ctypes.c_wchar_p(f"{letter}:\\")))
-                for i, letter in enumerate(string.ascii_uppercase) if bitmask & (1 << i)]
+        return _drives_from(k32.GetLogicalDrives(),
+                            lambda top: k32.GetDriveTypeW(ctypes.c_wchar_p(top)))
     except Exception as exc:  # pragma: no cover - platform/driver dependent
         log.debug("Windows drive scan failed: %s", exc)
         return []
+
+
+def _drives_from(bitmask: int, type_of) -> list[tuple[Path, int]]:
+    """Every drive letter whose bit *bitmask* sets, as GetLogicalDrives answers, with the type
+    *type_of* gives its top folder, as GetDriveTypeW answers."""
+    return [(Path(f"{letter}:\\"), type_of(f"{letter}:\\"))
+            for i, letter in enumerate(string.ascii_uppercase) if bitmask & (1 << i)]
 
 
 def _mounted_media() -> list[Path]:
