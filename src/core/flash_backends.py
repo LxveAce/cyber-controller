@@ -112,10 +112,13 @@ def backend_of(raw: Mapping[str, Any], build: str = "") -> tuple[str, str]:
     return backend, ""
 
 
-def program(backend: str, first: str = "") -> str | None:
-    """The path of the program *backend* is started by, or None where none is on the PATH. It
-    is looked up by *first*, when given, and then by the names of the backend's record. It looks
-    at the PATH only and starts nothing."""
+def program_choice(backend: str, first: str = "") -> tuple[str | None, str]:
+    """The selected path and name, with *first* ahead of the backend's program names."""
     programs = BACKENDS[backend].programs
-    return next((found for name in ((first, *programs) if first else programs)
-                 if (found := shutil.which(name))), None)
+    return next(((found, name) for name in ((first, *programs) if first else programs)
+                 if (found := shutil.which(name))), (None, ""))
+
+
+def program(backend: str, first: str = "") -> str | None:
+    """The program *backend* starts, by *first* and then its record's names. Starts nothing."""
+    return program_choice(backend, first)[0]
