@@ -1171,8 +1171,10 @@ def test_nrfutil_that_can_make_a_package_says_that_it_takes_intel_hex_too(rig):
                               'package, and "x.zip" is an archive.')
 
 
-def test_a_board_is_known_by_the_exact_name_of_its_info_file(rig, monkeypatch):
+def test_a_board_is_known_by_the_info_name_in_lowercase(rig, monkeypatch):
     folders = drives(rig, monkeypatch, "UF2 Bootloader\n")
+    (folders[0] / "INFO_UF2.TXT").unlink()
+    (folders[0] / "info_uf2.txt").write_text("UF2 Bootloader\n")
     a_uf2_build(rig)
     real_isfile, asked = os.path.isfile, []
 
@@ -1180,13 +1182,14 @@ def test_a_board_is_known_by_the_exact_name_of_its_info_file(rig, monkeypatch):
         """As a file system that tells small letters from capitals would answer."""
         if os.path.basename(path).upper() == "INFO_UF2.TXT":
             asked.append(os.path.basename(path))
-            return real_isfile(path) and os.path.basename(path) == "INFO_UF2.TXT"
+            return (real_isfile(path) and
+                    os.path.basename(path) in os.listdir(os.path.dirname(path)))
         return real_isfile(path)
 
     monkeypatch.setattr(os.path, "isfile", isfile)
 
     assert rig.flash("uf2").ok
-    assert asked == ["INFO_UF2.TXT"] and copied(folders) == [folders[0].name]
+    assert asked == ["info_uf2.txt"] and copied(folders) == [folders[0].name]
 
 
 def test_a_folder_called_as_the_info_file_makes_no_board(rig, monkeypatch):
