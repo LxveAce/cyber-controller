@@ -58,7 +58,7 @@ class OSWorkService:
                 and isinstance(size, int) and 0 < size < sd._MAX_SD_BYTES
                 and str(disk.get("bus", "")).upper() in _BUSES
                 and disk.get("system") is False and disk.get("boot") is False
-                and isinstance(disk.get("fixed"), bool)
+                and disk.get("fixed") in (True, False, None)
                 and disk.get("labels_known") is True
                 and isinstance(disk.get("labels"), list)
                 and all(isinstance(label, str) for label in disk["labels"]))
@@ -170,7 +170,9 @@ class OSWorkService:
                 job.prepared = prepared
                 job.confirmation = secrets.token_urlsafe(24)
                 labels = ", ".join(job.disk["labels"]) or "no named volumes"
-                kind = "fixed external disk" if job.disk["fixed"] else "removable drive"
+                kind = ("fixed external disk" if job.disk["fixed"] is True else
+                        "removable drive" if job.disk["fixed"] is False else
+                        "drive whose removability is not known")
                 job.question = (f"ERASE the entire {kind} {job.disk['name']} "
                                 f"({job.disk['size']} bytes, {job.disk['device']}; "
                                 f"volumes: {labels}) with {entry.name} "
