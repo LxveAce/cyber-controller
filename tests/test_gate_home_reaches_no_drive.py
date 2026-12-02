@@ -3,6 +3,8 @@ if the caller catches errors.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from src.security import access_gate, gate_admin
@@ -35,3 +37,27 @@ def test_the_cli_policy_change_uses_only_the_stand_in_key_folder(home, monkeypat
     access_gate.set_policy_cli("both")
 
     assert pk.present_key_drive() == pk.KeyDrive(home.stick, True)
+
+
+def test_no_test_file_keeps_the_system_s_own_drive_discovery():
+    # A drive lookup saved at import time would bypass the fixture and read the host's drives.
+    import ast
+    kept = []
+    for path in sorted(Path(__file__).parent.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for statement in tree.body:
+            if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            kept += [f"{path.name}:{node.lineno}" for node in ast.walk(statement)
+                     if isinstance(node, ast.Attribute)
+                     and node.attr in ("_windows_drives", "_mounted_media")]
+    assert kept == []
+
+
+def test_the_answer_of_windows_to_which_drives_it_has_is_read_letter_by_letter():
+    types = {"C:\\": 3, "E:\\": 2, "Z:\\": 4}
+
+    found = pk._drives_from((1 << 2) | (1 << 4) | (1 << 25), types.__getitem__)
+
+    assert found == [(Path("C:\\"), 3), (Path("E:\\"), 2), (Path("Z:\\"), 4)]
+    assert pk._drives_from(0, types.__getitem__) == []
