@@ -167,6 +167,7 @@ def test_confirmed_code_finishes_after_gate_replace_reports_failure(home, monkey
     confirmed = pk.is_confirmed_recovery(recovery_code.secret(code))
     assert confirmed
     assert "recovery" not in vault.staged()
+    assert ("access_gate_recovery_code_confirmed", {}) in home.recorded()
 
 
 def test_code_confirmation_refuses_when_gate_write_did_not_land(home, monkeypatch):
@@ -198,6 +199,12 @@ def test_code_confirmation_reports_unknown_when_gate_cannot_be_read_back(home, m
 
     with monkeypatch.context() as patch:
         patch.setattr(pk, "save_config", unreadable_after_replace)
-        with pytest.raises(gate_admin.Unfinished) as caught:
+        try:
             gate_admin.confirm_recovery_code(code, opened)
-    assert "outcome is not known" in str(caught.value)
+        except gate_admin.Unfinished as caught:
+            said = str(caught)
+        except Exception:
+            raise AssertionError("confirmation did not report an unknown gate state") from None
+        else:
+            raise AssertionError("confirmation did not report an unknown gate state")
+    assert "outcome is not known" in said
