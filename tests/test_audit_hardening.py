@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from src.core.serial_handler import SerialConnection
 from src.core.backends import adb_backend
+from src.core.serial_handler import SerialConnection
 from src.security import win_acl
 from src.security.audit_trail import AuditTrail
 
@@ -88,6 +88,24 @@ def test_restrict_to_current_user_removes_explicit_world_grant(tmp_path):
         capture_output=True, text=True, check=True,
     )
     assert str(file) not in found.stdout
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS ACLs are Windows-only")
+def test_secure_dir_removes_explicit_world_grant(tmp_path):
+    folder = tmp_path / "private"
+    folder.mkdir()
+    icacls = win_acl._icacls_program()
+    subprocess.run(
+        [icacls, str(folder), "/grant", "*S-1-1-0:(OI)(CI)R"],
+        check=True, capture_output=True,
+    )
+
+    assert win_acl.secure_dir(folder) is True
+    found = subprocess.run(
+        [icacls, str(folder), "/findsid", "*S-1-1-0"],
+        capture_output=True, text=True, check=True,
+    )
+    assert str(folder) not in found.stdout
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="token SIDs are Windows-only")

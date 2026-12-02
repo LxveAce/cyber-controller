@@ -6,9 +6,8 @@ settings.json) is protected only by the *inherited* NTFS ACL — typically reada
 accounts. A local user who can read the secret key can forge authenticated session cookies for the
 web remote, so on the Windows-primary deployment this is the ACL that actually matters.
 
-This module replaces the inherited ACL with an explicit owner-only one via ``icacls``:
-``/inheritance:r`` strips inherited ACEs, then full control is granted to the current user and
-SYSTEM only. Directories get ``(OI)(CI)`` so files created inside inherit the restrictive ACL.
+This module replaces the inherited and explicit ACL entries with an owner-only one.
+Directories get ``(OI)(CI)`` so files created inside inherit the restrictive ACL.
 Everything here is best-effort: non-Windows is a no-op, and any failure is logged, never raised —
 the caller's POSIX ``chmod`` path stays the fallback.
 """
@@ -148,6 +147,36 @@ def _run_icacls(path: Path, grant_spec: str) -> bool:
     if proc.returncode != 0:
         log.warning("win_acl: icacls rc=%s for %s: %s — file left on its INHERITED ACL "
                     "(may be readable by other local accounts)", proc.returncode, path, proc.stderr.strip())
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+        convert.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p),
+                            ctypes.POINTER(wintypes.DWORD)]
+        convert.restype = wintypes.BOOL
+        set_security = advapi32.SetFileSecurityW
+        set_security.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p]
+        set_security.restype = wintypes.BOOL
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+
+        flags = "OICI" if grant_spec.startswith("(OI)(CI)") else ""
+        descriptor = ctypes.c_void_p()
+        sddl = f"D:P(A;{flags};FA;;;{sid})(A;{flags};FA;;;SY)"
+        if not convert(sddl, 1, ctypes.byref(descriptor), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            if not set_security(str(path), 0x80000004, descriptor):
+                raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            kernel32.LocalFree(descriptor)
+    except OSError as exc:
+        log.warning("win_acl: replacing explicit ACL for %s failed: %s "
+                    "(may be readable by other local accounts)", path, exc)
         return False
     return True
 
