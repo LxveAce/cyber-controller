@@ -56,8 +56,43 @@ change("the watch sees the rx wrapper instead of its text", WATCH,
        "records = LxveNodeProtocol().frames(line, payloads=True)",
        "records = LxveNodeProtocol().frames(line)")
 change("the shared cut wraps the gate's text again", FRAMES,
-       'part if payloads else f"LXNODE/{m.group(1)} rx payload={part.encode().hex()}"',
-       'f"LXNODE/{m.group(1)} rx payload={part.encode().hex()}"')
+       'return re.findall(r"[^\\r\\n]+(?:[\\r\\n]+|$)", text)',
+       'return [f"LXNODE/{m.group(1)} rx payload={text.encode().hex()}"]')
+change("a printed prompt ends a node erase question", WATCH,
+       "self.erase_asked = kind == ERASE_ASKED or (self.relay and self.erase_asked)",
+       "self.erase_asked = kind == ERASE_ASKED")
+change("a node frame does not name its port to the watch", WATCH,
+       "(_NODE_FRAME.match(line) is not None)", "False")
+change("a node unlock takes its form from a printed alias", WATCH,
+       'line = f"unlock {password}" if self.relay else unlock_line(password, self._said)',
+       'line = unlock_line(password, self._said)')
+change("a node gate is not restored after an unasked close", MANAGER,
+       "watch.restore_relay_gate(held[1])", "pass")
+change("a node guard is forgotten when its port goes away", MANAGER,
+       "memory = wire.watch.remember_relay_gate() if wire is not None else None",
+       "memory = None")
+change("a node without a USB serial loses its guard on return", MANAGER,
+       "or not previous.serial_number or not device.serial_number):",
+       "or False):")
+change("the person's disconnect does not clear the guard", MANAGER,
+       "if clear_gate:\n                self._held_relay_gates.pop(port, None)",
+       "if False:\n                self._held_relay_gates.pop(port, None)")
+change("a long printed count raises from int conversion", WATCH,
+       r"attempts?\s*left[:\s]*(\d{1,20})(?!\d)",
+       r"attempts?\s*left[:\s]*(\d+)")
+change("an ungated node is called certainly open", MANAGER,
+       "The app cannot tell whether the board behind {port} is waiting",
+       "The board behind {port} is not waiting")
+change("a gated node broadcast is called certainly waiting", WEB,
+       "printed a Dead Man's Switch gate line. A nearby device",
+       "is waiting at its Dead Man's Switch prompt. A nearby device")
+change("a held node stop omits its possible transmission", MANAGER,
+       "The far board may still be transmitting. Use the board ",
+       "The far board has stopped transmitting. Use the board ")
+change("a split rx prompt loses its first part", WATCH,
+       "self._rx_tail = record", 'self._rx_tail = ""')
+change("an rx tail has no room for a short split prompt", WATCH,
+       "len(record) <= 256", "len(record) < 0")
 change("a relay gate lifts on a forged unlocked line", WATCH,
        "elif self.gated and self.relay:", "elif self.gated and False:")
 change("a printed answer on a node is called unlocked", WATCH,
@@ -89,7 +124,8 @@ change("STOP ALL does not say the far board may still transmit", MANAGER,
        'It may still be transmitting. Use the ',
        'Use the ')
 change("the node gate words omit reconnecting the node", MANAGER,
-       '"again to clear this guard.")', '"again.")')
+       '"again to clear this guard; an automatic link drop does not clear it. "',
+       '"again; an automatic link drop does not clear it. "')
 change("the erase question on a node is called certain", MANAGER,
        '"that line on an LxveNode\'s port, so the app cannot be sure the board behind it asked. "',
        '"that line on an LxveNode\'s port. The board behind it asked. "')
