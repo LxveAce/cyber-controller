@@ -15,7 +15,6 @@ import pytest
 from src.core import crack_pipeline as cp
 
 
-
 def test_run_hashcat_timeout_is_not_reported_as_exhausted(monkeypatch, tmp_path):
     hash_file = tmp_path / "h.hc22000"
     hash_file.write_text("WPA*01*deadbeef*aabbccddeeff*112233445566*7373696400*00*00\n", encoding="utf-8")
@@ -153,6 +152,7 @@ def test_convert_capture_passes_child_to_on_proc(monkeypatch, tmp_path):
 
 pytest.importorskip("PyQt5.QtWidgets")
 from PyQt5.QtWidgets import QApplication  # noqa: E402
+
 import src.ui.qt.crack_lab_tab as clt  # noqa: E402
 
 
