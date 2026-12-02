@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import plistlib
@@ -269,6 +270,36 @@ def test_card_swap_in_one_reader_changes_the_medium_identity(monkeypatch):
     assert first["medium_id"] != second["medium_id"]
 
 
+def test_raw_handle_disk_signature_refuses_a_swapped_medium(tmp_path, monkeypatch):
+    import builtins
+
+    image = tmp_path / "arch.iso"
+    image.write_bytes(b"image bytes")
+    header = bytearray(1024)
+    header[440:444] = bytes.fromhex("78563412")
+    header[510:512] = b"\x55\xaa"
+
+    class FakeDisk(io.BytesIO):
+        def close(self):
+            pass
+
+    disk = FakeDisk(header + b"\x00" * 1024)
+    actual_open = builtins.open
+
+    def fake_open(path, *args, **kwargs):
+        if path == "fake-disk":
+            return disk
+        return actual_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", fake_open)
+    opened = []
+    with pytest.raises(ValueError, match="medium"):
+        sd._write_direct(str(image), "fake-disk", lambda _line: None,
+                         expected_disk_id="aabbccdd", on_open=lambda: opened.append(True))
+    assert disk.getvalue() == header + b"\x00" * 1024
+    assert opened == []
+
+
 def test_macos_external_disk_carries_volume_labels(monkeypatch):
     listing = {"WholeDisks": ["disk9"], "AllDisksAndPartitions": [
         {"DeviceIdentifier": "disk9", "Partitions": [
@@ -367,6 +398,37 @@ def test_windows_writer_receives_detected_volume_paths(tmp_path, monkeypatch):
                         lambda *_a, **kwargs: seen.append(kwargs["volume_paths"]) or 0)
     assert sd.write_image(str(image), "fake-disk", lambda _line: None, confirmed=True) == 0
     assert seen == [["\\\\.\\X:"]]
+
+
+def test_windows_write_handle_checks_medium_before_first_byte(tmp_path, monkeypatch):
+    import ctypes
+    from unittest.mock import Mock
+
+    image = tmp_path / "arch.iso"
+    image.write_bytes(b"image bytes")
+    header = bytearray(1024)
+    header[440:444] = bytes.fromhex("78563412")
+    header[510:512] = b"\x55\xaa"
+    handles = []
+
+    def read_file(_handle, buffer, _size, read_pointer, _overlap):
+        ctypes.memmove(buffer, bytes(header), len(header))
+        ctypes.cast(read_pointer, ctypes.POINTER(ctypes.c_ulong)).contents.value = len(header)
+        return True
+
+    kernel = SimpleNamespace(
+        CreateFileW=lambda path, *_a: handles.append(path) or 7,
+        ReadFile=read_file,
+        SetFilePointerEx=Mock(return_value=True),
+        CloseHandle=lambda _handle: True)
+    monkeypatch.setattr(sd.ctypes, "windll", SimpleNamespace(kernel32=kernel), raising=False)
+    monkeypatch.setattr(sd, "_configure_kernel32", lambda _kernel: None)
+    opened = []
+    with pytest.raises(ValueError, match="medium"):
+        _RAW_WINDOWS(str(image), "fake-disk", lambda _line: None,
+                     expected_disk_id="aabbccdd", on_open=lambda: opened.append(True))
+    assert handles == ["fake-disk"]
+    assert opened == []
 
 
 @pytest.mark.parametrize("length", [None, "16"])
