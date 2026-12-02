@@ -1128,7 +1128,8 @@ STATE_ROWS = {
     "one factor": (lambda home: home.with_password("p0"), None, False),
     "waiting, with no way out": (lambda home: (a_gate_with_both(home, code=False),
                                                home.unlock("p0")), "waiting", True),
-    "waiting, with a confirmed code": (lambda home: a_gate_with_both(home), "waiting", False),
+    "waiting, with a confirmed code and no vault open to prove it": (
+        lambda home: a_gate_with_both(home), "waiting", True),
     "done": (lambda home: a_joint_gate(home), "done", False),
 }
 
