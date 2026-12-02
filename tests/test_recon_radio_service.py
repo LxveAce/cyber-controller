@@ -259,7 +259,7 @@ def test_a_board_has_one_job_at_a_time_and_another_board_has_its_own(tmp_path):
             service.start_radio_survey("SIM7", "bluetooth", None)
         other = service.start_radio_survey("SIM8", "bluetooth", None)
 
-        assert [scan.id for scan in service.list()] == sorted([first.id, other.id], reverse=True)
+        assert [scan.id for scan in service.list()] == [other.id, first.id]
         service.cancel(first.id)
         wait_until(lambda: first.id not in service._live)
         again = service.start_radio_survey("SIM7", "bluetooth", None)

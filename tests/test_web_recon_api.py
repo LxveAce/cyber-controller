@@ -7,6 +7,8 @@ import io
 import json
 import shutil
 import time
+from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,15 +20,18 @@ from src.config import settings as app_settings  # noqa: E402
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
+from src.core.recon import service as recon_service  # noqa: E402
 from src.core.recon.model import Hostname, Scan, scan_from_json  # noqa: E402
 from src.core.recon.nmap_command import SCRIPT_NAMES_NOTE  # noqa: E402
-from src.core.recon.radio_net import SERVICES  # noqa: E402
 from src.core.recon.radio_model import SurveyLog  # noqa: E402
+from src.core.recon.radio_net import SERVICES  # noqa: E402
 from src.core.recon.scan_store import ScanStore  # noqa: E402
 from src.core.recon.service import ReconService  # noqa: E402
 from src.ui.web import app as webapp  # noqa: E402
-from src.ui.web import recon_api  # noqa: E402
-from src.ui.web import server_lifecycle  # noqa: E402
+from src.ui.web import (
+    recon_api,  # noqa: E402
+    server_lifecycle,  # noqa: E402
+)
 from tests.recon_fakes import (  # noqa: E402
     BOARD,
     NMAP,
@@ -586,14 +591,32 @@ def test_a_running_scan_is_read_with_its_hosts_and_progress(rig):
 
 
 def test_the_history_is_newest_first_without_hosts(rig):
+    rig.service._now = lambda: datetime(2026, 12, 2, tzinfo=timezone.utc)
     first = rig.start(BUILTIN)["scan"]["id"]
     rig.finish(first)
-    time.sleep(1.1)                 # ids sort by the second they were made
     second = rig.start(BUILTIN)["scan"]["id"]
     scans = rig.get("/api/recon/scans").get_json()["scans"]
     assert [s["id"] for s in scans] == [second, first]
     assert all("hosts" not in s for s in scans)
     assert [s["state"] for s in scans] == ["running", "done"]
+
+
+def test_the_history_is_newest_first_for_scans_started_in_one_second(rig, monkeypatch):
+    rig.service._now = lambda: datetime(2026, 12, 2, tzinfo=timezone.utc)
+    random_bytes = iter((b"\xff\xff", b"\x00\x00"))
+    monkeypatch.setattr(recon_service, "secrets",
+                        SimpleNamespace(token_bytes=lambda size: next(random_bytes)))
+
+    first = rig.start(BUILTIN)["scan"]["id"]
+    rig.finish(first)
+    second = rig.start(BUILTIN)["scan"]["id"]
+    rig.finish(second)
+
+    scans = rig.get("/api/recon/scans").get_json()["scans"]
+    assert [scan["id"] for scan in scans] == [second, first]
+    reopened = ReconService(ScanStore(rig.root))
+    assert [scan.id for scan in reopened.list()] == [second, first]
+    assert [scan.id for scan, _seen in reopened.kept()[0]] == [second, first]
 
 
 def test_output_is_read_once_and_done_only_after_the_scan_ends(rig):
@@ -1076,10 +1099,10 @@ def test_the_inventory_has_the_hosts_the_sightings_and_the_link_between_them(rig
 
 
 def test_a_scan_whose_files_cannot_be_read_is_named_and_the_rest_is_given(rig):
+    rig.service._now = lambda: datetime(2026, 12, 2, tzinfo=timezone.utc)
     rig.engine.hosts = [host("10.0.0.5")]
     good = rig.start(BUILTIN)["scan"]
     rig.finish(good["id"])
-    time.sleep(1.1)       # a scan's ID is its start time to the second, and two must differ
     bad = rig.start(BUILTIN)["scan"]
     rig.finish(bad["id"])
     (rig.root / bad["id"] / "hosts.json").write_text("{ not json", encoding="utf-8")

@@ -12,7 +12,7 @@ import shlex
 import threading
 import time
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import BinaryIO, Callable
 
 from . import builtin_scan, nmap_runner, radio, radio_net
@@ -21,8 +21,8 @@ from .model import SCAN_ID_RE, Host, Scan, new_scan_id
 from .nmap_command import NmapCommand
 from .nmap_runner import NmapInfo
 from .radio import BoardInfo, Boards, RadioRefused
-from .radio_net import NetScan
 from .radio_model import MAX_SIGHTINGS, Sighting, SurveyLog
+from .radio_net import NetScan
 from .scan_store import ScanStore
 from .targets import TargetSet
 
@@ -132,6 +132,7 @@ class ReconService:
         self._max_running = max_running
         self._now = now
         self._clock = clock
+        self._last_started: datetime | None = None
         self._lock = threading.RLock()
         self._live: dict[str, _Live] = {}
         self._unsaved: dict[str, _Unsaved] = {}
@@ -239,6 +240,8 @@ class ReconService:
                 raise ReconBusy("Eight scans could not be saved and are kept in memory. Save "
                                 "them again, or delete them, before starting another.")
             started = self._now()
+            if self._last_started is not None and started <= self._last_started:
+                started = self._last_started + timedelta(microseconds=1)
             for _ in range(100):
                 scan = Scan(id=new_scan_id(started, secrets.token_bytes(2)), engine=engine,
                             label=label, command=command, targets=list(targets), state="running",
@@ -250,6 +253,7 @@ class ReconService:
                     continue
             else:
                 raise FileExistsError("A unique scan ID could not be allocated.")
+            self._last_started = started
             began = self._clock()
             try:
                 output = (folder / "output.txt").open("ab")
@@ -492,6 +496,8 @@ class ReconService:
                     found.append((self.store.load(scan_id), self.store.load_sightings(scan_id)[0]))
                 except (OSError, ValueError):
                     unreadable.append(scan_id)
+            found.sort(key=lambda entry: (entry[0].id[:15], entry[0].started_at or "",
+                                          entry[0].id), reverse=True)
             return found, unreadable
 
     def list(self) -> list[Scan]:
@@ -501,7 +507,9 @@ class ReconService:
             listed = {scan.id: scan for scan in self.store.list()}
             listed.update((scan_id, replace(held.scan, hosts=[]))
                           for scan_id, held in self._unsaved.items())
-            return sorted(listed.values(), key=lambda scan: scan.id, reverse=True)
+            return sorted(listed.values(),
+                          key=lambda scan: (scan.id[:15], scan.started_at or "", scan.id),
+                          reverse=True)
 
     def read_output(self, scan_id: str, offset: int) -> tuple[str, int, bool]:
         """Output text from a byte offset, where to read from next, and whether it is complete."""
