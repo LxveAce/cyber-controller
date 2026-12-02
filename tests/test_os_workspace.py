@@ -52,6 +52,44 @@ def test_unchecked_preparation_never_starts_a_write(tmp_path, monkeypatch):
     assert prepared.verification == "unverified"
 
 
+def test_prepared_image_reports_a_pinned_key_signature(tmp_path, monkeypatch):
+    image = tmp_path / "arch.iso"
+    image.write_bytes(b"image bytes")
+    entry = catalog.get_image("arch")
+    resolved = catalog.Resolved("arch", "v", "https://example.invalid/arch.iso", "iso",
+                                "image_sig")
+    monkeypatch.setattr(catalog, "resolve", lambda *_a, **_k: resolved)
+    monkeypatch.setattr(catalog, "download", lambda *_a, **_k: str(image))
+    monkeypatch.setattr(catalog, "verify_gpg_detached", lambda *_a, **_k: True)
+    prepared = catalog.prepare_os_image(entry, str(tmp_path), lambda _line: None,
+                                        sig_path="fake-signature")
+    assert prepared.verification == "signature"
+
+
+def test_checked_bytes_and_target_facts_reach_the_writer(tmp_path, monkeypatch):
+    image = tmp_path / "arch.iso"
+    image.write_bytes(b"image bytes")
+    entry = catalog.get_image("arch")
+    resolved = catalog.Resolved("arch", "v", "https://example.invalid/arch.iso", "iso",
+                                "image_sig")
+    digest = hashlib.sha256(image.read_bytes()).hexdigest()
+    prepared = catalog.PreparedImage(entry, resolved, str(image), digest, image.stat().st_size,
+                                     "unverified")
+    target = {"device": "fake-disk", "identity": "unique"}
+    calls = []
+    monkeypatch.setattr(catalog.sd, "write_image",
+                        lambda *_a, **kwargs: calls.append(kwargs) or 0)
+    monkeypatch.setattr(catalog.sd, "verify_write", lambda *_a, **_k: True)
+    assert catalog.write_prepared_image(prepared, "fake-disk", lambda _line: None,
+                                        expected_target=target) == 0
+    assert calls[0]["expected_target"] is target
+    image.write_bytes(b"changed!!!x")
+    with pytest.raises(ValueError, match="image changed"):
+        catalog.write_prepared_image(prepared, "fake-disk", lambda _line: None,
+                                     expected_target=target)
+    assert len(calls) == 1
+
+
 def test_cli_uses_the_preparation_flow(tmp_path, monkeypatch):
     image = tmp_path / "arch.iso"
     image.write_bytes(b"image bytes")
