@@ -801,3 +801,16 @@ test('a clear with no readable record status says the record result is unknown',
   await p.press('Clear the log');
   assert.match(p.said(), /cannot tell whether the clear was recorded/);
 });
+
+test('the clear record field supplies its words when the server has no message', async () => {
+  for (const [recorded, expected] of [
+    ['not_written', /The clear was not recorded in the activity log/],
+    ['unconfirmed', /The system did not confirm that the clear record is on disk/],
+  ]) {
+    const p = await page({ answers: { '/api/activity-log/clear': { status: 200,
+      body: { ...CLEARED(1).body, recorded, message: null } } } });
+    await p.press('Clear the log…');
+    await p.press('Clear the log');
+    assert.match(p.said(), expected);
+  }
+});
