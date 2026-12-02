@@ -277,7 +277,7 @@ def test_a_split_row_refuses_a_matching_number_from_the_workspace(ws):
     neighbour = ws.pool.get("ap:" + B)
     assert neighbour is not None
     assert (neighbour.ssid, neighbour.rssi, neighbour.channel) == ("", -50, 6)
-    assert neighbour.extra["name_incomplete"] is True
+    assert neighbour.extra.get("name_incomplete") is True
     assert conn.wire == ["scanall\n", "info -a 1\n"]
     assert [(record["command"], record["written"], record["of"], record["offensive"])
             for record in records(ws)] == [("info -a 1", 1, 1, False)]
