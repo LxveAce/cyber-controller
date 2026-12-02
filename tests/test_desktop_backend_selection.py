@@ -66,8 +66,8 @@ def test_window_stays_visible_and_names_an_active_os_write(monkeypatch):
                              dialogs.append((title, message)))
     view.create_window = lambda *_a, **_k: window
     closed = []
-    work = SimpleNamespace(active_writes=lambda: writing,
-                           begin_close=lambda: closed.append(True))
+    work = SimpleNamespace(prepare_desktop_close=lambda:
+                           writing if writing else closed.append(True) or [])
     assert desktop._run_desktop_window(view, PORT, "token", os_work=work) == 0
     assert closing.handler() is False
     assert "External SSD" in dialogs[0][1]
