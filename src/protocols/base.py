@@ -172,6 +172,10 @@ class BaseProtocol(ABC):
         """Take back the newest note of *command*: it was not written after all."""
         self.hearing.forget(command)
 
+    def number_check_doubt(self) -> tuple[bool, int]:
+        """Whether a scan row was incomplete, and how many such rows this parser saw."""
+        return False, 0
+
     @property
     @abstractmethod
     def protocol_name(self) -> str:
