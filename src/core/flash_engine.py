@@ -2447,10 +2447,18 @@ class FlashEngine:
         target = profile.raw.get("uf2_target")
         # Resolve mount aliases so one board can't appear twice.
         found: dict[str, tuple[str, str]] = {}
+        ambiguous: list[str] = []
         for drive in [target] if target else self._uf2_candidate_volumes():
             infos = _uf2_information_files(drive)
+            if len(infos) > 1:
+                ambiguous.append(drive)
+                continue
             if infos:
                 found.setdefault(os.path.realpath(drive), (drive, infos[0]))
+        if ambiguous:
+            return self._refused(progress, (
+                "Nothing was written. The UF2 information file has more than one spelling on "
+                f"{ambiguous[0]}. Keep one INFO_UF2.TXT file on that drive and flash again."))
         boards = list(found.values())
         if not boards:
             return self._refused(progress, NO_UF2_BOARD)
