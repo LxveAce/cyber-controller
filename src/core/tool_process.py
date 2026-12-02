@@ -68,9 +68,13 @@ class Cut(enum.IntEnum):
     #: The app ended the tool after its whole-run limit, even if it kept printing.
     TIMED_OUT = -3
 
+    #: The tool exited, but something it started kept its output open past the drain limit.
+    OUTPUT_HELD = -4
+
 
 NOT_STARTED, SILENT, CANCELLED, TIMED_OUT = (
     Cut.NOT_STARTED, Cut.SILENT, Cut.CANCELLED, Cut.TIMED_OUT)
+OUTPUT_HELD = Cut.OUTPUT_HELD
 
 
 #: The work each thread runs tools for: an event that is set once that work is asked to stop,
@@ -312,8 +316,8 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
     holds its output open. A last line with no line end is passed on too. Then end what is
     left of the tree.
 
-    ``SILENT`` when the tool printed nothing for *silence* seconds while it ran, and
-    ``CANCELLED`` when the work of this thread was asked to stop while it ran: either ends the
+    ``SILENT`` when the tree printed nothing for *silence* seconds, and
+    ``CANCELLED`` when the work of this thread was asked to stop: either ends the
     tree there, and what the tool printed before it was ended is then read and passed on to
     its last line. None otherwise. And whether the tree was seen gone: only then is all that
     the tool printed known to have been read."""
@@ -329,13 +333,21 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
             say(line)
 
     while True:
-        if stop_asked() and tree.process.poll() is None:
+        if stop_asked() and not tree.gone():
             cut = CANCELLED
             break
-        if whole is not None and tree.process.poll() is None and (
-                time.monotonic() - started_at >= whole):
+        now = time.monotonic()
+        if whole is not None and now - started_at >= whole:
             cut = TIMED_OUT
             break
+        if now - heard >= silence:
+            cut = SILENT
+            break
+        if tree.process.poll() is not None:
+            ended_at = ended_at or now
+            if output_open and now - ended_at >= LEFT_OPEN:
+                cut = OUTPUT_HELD
+                break
         chunk = _bytes_from(tree.output) if output_open else None
         if chunk:
             heard = time.monotonic()
@@ -344,12 +356,8 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
         if chunk == b"":
             output_open = False
         if tree.process.poll() is not None:
-            ended_at = ended_at or time.monotonic()
-            if not output_open or time.monotonic() - ended_at >= LEFT_OPEN:
+            if not output_open:
                 break
-        elif time.monotonic() - heard >= silence:
-            cut = SILENT
-            break
         time.sleep(_TICK)
     gone = tree.gone() or tree.end()
     if cut:
@@ -444,6 +452,11 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
         return ended_timed_out(say, name, whole, gone=gone)
     if cut is CANCELLED:
         return ended_cancelled(say, name, gone=gone)
+    if cut is OUTPUT_HELD:
+        say(RunnerNotice(f"{ENDED_MARK}{name} finished, but something it started kept its "
+                         "output open, so the app ended it." + (
+                             "" if gone else " " + _not_seen_gone())))
+        return OUTPUT_HELD
     if not gone:
         say(RunnerNotice(f"[note] {_not_seen_gone()}"))
     return tree.process.returncode
