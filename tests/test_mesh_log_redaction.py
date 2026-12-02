@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import logging
 
+import pytest
+
 from src.core.cross_comm_hub import CrossCommHub
+from src.core.deadman_auth import GateWatch
 from src.core.device_manager import DeviceManager
 from src.models.device import Device
 from tests.ports import identified
@@ -13,6 +16,14 @@ from tests.test_meshtastic_fidelity import InertConnection, text
 
 def _password():
     return "made-up-pw"
+
+
+def test_an_uncertain_gate_refuses_a_redaction_only_view():
+    watch = GateWatch()
+    watch.mask_failed()
+
+    with pytest.raises(RuntimeError):
+        watch.redact_text(_password())
 
 
 def test_stream_debug_text_is_masked_and_dropped_when_the_view_fails(tmp_path, monkeypatch,
