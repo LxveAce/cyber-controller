@@ -58,4 +58,9 @@ def test_the_real_command_ends_at_once_with_the_message_and_makes_nothing(tmp_pa
     assert ran.returncode == 2, ran.stderr
     assert ran.stdout == ""
     assert ran.stderr.strip() == build.NOT_THE_WHEEL_TOOL.strip()
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["build.py"], "something was made"
+    made = sorted(path.name for path in tmp_path.iterdir() if path.name != "__pycache__")
+    assert made == ["build.py"], "the command made a file"
+    cache = tmp_path / "__pycache__"
+    if cache.exists():
+        assert all(path.name.startswith("build.") and path.suffix == ".pyc"
+                   for path in cache.iterdir()), "the command made something in the cache"

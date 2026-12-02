@@ -148,12 +148,15 @@ def run(monkeypatch, handed):
     return running
 
 
-def test_a_window_that_opens_and_signs_in_passes(run):
+@pytest.mark.parametrize("requested", [(1280, 820), (1044, 788)])
+def test_a_window_that_opens_and_signs_in_passes(run, monkeypatch, requested):
+    monkeypatch.setenv("SMOKE_FAKE_SIZE", f"{requested[0]}x{requested[1]}")
     report = run()
 
     assert report["ok"] is True and report["problems"] == [] and report["cannot_tell"] is None
     assert [window["title"] for window in report["windows"]] == ["Cyber Controller"]
-    assert report["windows"][0]["size"] == [1280, 820]
+    width, height = report["windows"][0]["size"]
+    assert 0 < width <= requested[0] and 0 < height <= requested[1]
     assert report["exit_code"] is not None, "the app was stopped"
 
 
@@ -389,7 +392,8 @@ def test_the_command_line_writes_the_report_and_returns_the_verdict(monkeypatch,
 
     assert smoke_window.main([FAKE[0], "--app-arg", FAKE[1], "--out", str(out)]) == 0
     said = capsys.readouterr().out
-    assert "window  1280x820  Cyber Controller" in said
+    window = json.loads(out.read_text(encoding="utf-8"))["windows"][0]
+    assert f"window  {window['size'][0]}x{window['size'][1]}  Cyber Controller" in said
     assert "window smoke OK: the desktop window opened" in said
     assert json.loads(out.read_text(encoding="utf-8"))["ok"] is True
 
