@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from src.core import defender
 from src.core import tool_bundle as tb
 
 pyzipper = pytest.importorskip("pyzipper")
@@ -492,6 +493,28 @@ def test_enable_bundled_result_success_and_legacy_tuple(tmp_path, monkeypatch):
     assert out.verification_method == "sha256"                          # honest: members verify by SHA-256
     ok, msg = tb.enable_bundled(pack)                                    # legacy wrapper still works
     assert ok is True and "enabled" in msg
+
+
+@pytest.mark.parametrize("probe,expected", [
+    (None, "launch check could not be completed"),
+    (False, "Defender is still blocking"),
+])
+def test_enable_bundled_result_reports_incomplete_launch_check_without_blame(
+        tmp_path, monkeypatch, probe, expected):
+    packs = tmp_path / "packs"
+    _write_ac_pack(packs, b"MZ NEW aircrack", planted=False)
+    monkeypatch.setattr(tb, "packs_dir", lambda: str(packs))
+    monkeypatch.setattr(tb, "enable_dir", lambda: str(tmp_path / "tools"))
+    monkeypatch.setattr(defender, "is_windows", lambda: True)
+    monkeypatch.setattr(defender, "exe_runs", lambda _exe: probe)
+    pack = tb.pack_for_tool("aircrack-ng", "windows")
+
+    out = tb.enable_bundled_result(pack)
+
+    assert out.status == "failed"
+    assert expected in out.message
+    if probe is None:
+        assert "Defender" not in out.message
 
 
 def test_enable_bundled_result_distinguishes_cancel_from_failure(tmp_path, monkeypatch):

@@ -83,6 +83,21 @@ def test_executable_probe_accepts_nonzero_but_not_a_cut(monkeypatch):
     assert calls == [(["stand-in", "--help"], 9)] * 3
 
 
+@pytest.mark.parametrize("code,gone,expected", [
+    (tool_process.NOT_STARTED, True, False),
+    (tool_process.TIMED_OUT, True, None),
+    (tool_process.OUTPUT_HELD, True, None),
+    (0, False, None),
+    (2, True, True),
+])
+def test_executable_probe_distinguishes_start_failure_from_incomplete_run(
+        monkeypatch, code, gone, expected):
+    monkeypatch.setattr(tool_process, "capture", lambda *_a, **_k:
+                        tool_process.CaptureResult(code, "help", "", gone))
+
+    assert defender.exe_runs("stand-in") is expected
+
+
 def test_status_probe_ends_a_child_that_holds_its_output(monkeypatch):
     actual_capture = tool_process.capture
     child_pid = []
