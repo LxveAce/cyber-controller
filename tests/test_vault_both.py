@@ -575,3 +575,158 @@ def test_a_slot_beside_the_joint_one_is_written_only_by_the_change_of_policy(hom
 
     assert slots() == {"both", "recovery", "password"}
     assert reads_what_was_stored({"password": b"p0"})
+
+
+# -- decision 4: a factor is changed under the joint slot ----------------------------------------
+
+def joint_and_code_only(home, password: bytes, code) -> None:
+    """The vault holds the joint slot and the code's, the password and the key in now open it
+    together, and neither alone does."""
+    assert slots() == {"both", "recovery"} and vault.staged() == []
+    assert reads_what_was_stored({"password": password, "key": home.key()})
+    assert not reads_what_was_stored({"password": password})
+    assert not reads_what_was_stored({"key": home.key()})
+    assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
+    assert "key_next" not in pk.load_config()
+    assert not (home.stick / pk.STAGED_KEY_FILENAME).exists()
+
+
+def test_the_password_is_changed_with_the_key_in(home):
+    code, opened = a_joint_gate(home)
+
+    gate_admin.change_password("p1", opened, drives=home.drives)
+
+    assert pk.verify_admin_password("p1") and not pk.verify_admin_password("p0")
+    joint_and_code_only(home, b"p1", code)
+    assert not reads_what_was_stored({"password": b"p0", "key": home.key()})
+
+
+def test_the_key_is_replaced_with_the_password_typed(home):
+    code, opened = a_joint_gate(home)
+    old = home.key()
+
+    gate_admin.enroll_key(home.stick, opened, drives=home.drives, password="p0")
+
+    assert home.key() != old
+    joint_and_code_only(home, b"p0", code)
+    assert not reads_what_was_stored({"password": b"p0", "key": old})
+
+
+def test_a_new_password_without_the_key_in_is_refused_before_anything_is_written(home):
+    _code, opened = a_joint_gate(home)
+    before = home.everything()
+
+    with pytest.raises(gate_admin.Refused, match="key") as refused:
+        gate_admin.change_password("p1", opened, drives=[])
+
+    assert "Nothing was changed" in str(refused.value)
+    assert home.everything() == before
+
+
+@pytest.mark.parametrize("typed", [None, "", "not the password"])
+def test_a_new_key_without_the_password_is_refused_before_anything_is_written(home, typed):
+    _code, opened = a_joint_gate(home)
+    before = home.everything()
+
+    with pytest.raises(gate_admin.Refused, match="password") as refused:
+        gate_admin.enroll_key(home.stick, opened, drives=home.drives, password=typed)
+
+    assert "Nothing was changed" in str(refused.value)
+    assert home.everything() == before
+
+
+JOINT_KEY_STEPS = [
+    ("gate", "stage_key_file"), ("vault", "stage"), ("gate", "stage_key_verifier"),
+    ("gate", "commit_key_file"), ("gate", "promote_key_verifier"), ("vault", "promote")]
+JOINT_PASSWORD_STEPS = [("vault", "stage"), ("gate", "set_admin_password"), ("vault", "promote")]
+CLEAN_UP = [("gate", "discard_key_verifier"), ("gate", "discard_key_file"), ("vault", "discard")]
+
+
+@contextlib.contextmanager
+def dies_before(step, monkeypatch, *, clean_up_runs=False, error=Died):
+    side, name = step
+
+    def die(*_args, **_kwargs):
+        raise error("the step did not run")
+
+    holder = {"vault": vault.Vault, "gate": pk}
+    with monkeypatch.context() as patch:
+        patch.setattr(holder[side], name, die)
+        if not clean_up_runs:
+            for undo_side, undo in CLEAN_UP:
+                patch.setattr(holder[undo_side], undo, lambda *a, **k: False)
+        yield
+
+
+@pytest.mark.parametrize("step", JOINT_KEY_STEPS, ids=lambda step: step[1])
+def test_the_app_ended_before_each_step_of_a_key_change_leaves_a_pair_that_opens_everything(
+        home, monkeypatch, step):
+    code, opened = a_joint_gate(home)
+
+    with dies_before(step, monkeypatch), pytest.raises(Died):
+        gate_admin.enroll_key(home.stick, opened, drives=home.drives, password="p0")
+
+    access_gate.revoke_current_vault()
+    granted, reopened = home.unlock("p0")
+    assert granted, "no key on the stick is accepted by the gate"
+    assert reopened is not None and reopened.get("node_keys") == STORED["node_keys"]
+    joint_and_code_only(home, b"p0", code)
+    assert pk.check_access(password="p0", drives=home.drives)[0]
+    granted, again = home.unlock("p0")
+    assert granted and again is not None and slots() == {"both", "recovery"}
+
+
+@pytest.mark.parametrize("step", JOINT_PASSWORD_STEPS, ids=lambda step: step[1])
+def test_the_app_ended_before_each_step_of_a_password_change_leaves_one_that_opens_everything(
+        home, monkeypatch, step):
+    code, opened = a_joint_gate(home)
+
+    with dies_before(step, monkeypatch), pytest.raises(Died):
+        gate_admin.change_password("p1", opened, drives=home.drives)
+
+    access_gate.revoke_current_vault()
+    working = [typed for typed in ("p0", "p1") if home.unlock(typed)[0]]
+    assert len(working) == 1, f"the gate accepts {working}"
+    granted, reopened = home.unlock(working[0])
+    assert reopened is not None and reopened.get("node_keys") == STORED["node_keys"]
+    joint_and_code_only(home, working[0].encode(), code)
+    other = b"p1" if working[0] == "p0" else b"p0"
+    assert not reads_what_was_stored({"password": other, "key": home.key()})
+
+
+@pytest.mark.parametrize("step", JOINT_KEY_STEPS[:4], ids=lambda step: step[1])
+def test_a_key_change_step_that_fails_before_it_takes_effect_is_undone(home, monkeypatch, step):
+    code, opened = a_joint_gate(home)
+    old = home.key()
+    before = home.header.read_bytes()
+
+    with dies_before(step, monkeypatch, clean_up_runs=True, error=OSError), \
+            pytest.raises(OSError):
+        gate_admin.enroll_key(home.stick, opened, drives=home.drives, password="p0")
+
+    assert home.key() == old and home.header.read_bytes() == before
+    joint_and_code_only(home, b"p0", code)
+
+
+def test_a_password_change_step_that_fails_before_it_takes_effect_is_undone(home, monkeypatch):
+    code, opened = a_joint_gate(home)
+    before = home.header.read_bytes()
+
+    with dies_before(JOINT_PASSWORD_STEPS[1], monkeypatch, clean_up_runs=True, error=OSError), \
+            pytest.raises(OSError):
+        gate_admin.change_password("p1", opened, drives=home.drives)
+
+    assert pk.verify_admin_password("p0") and home.header.read_bytes() == before
+    joint_and_code_only(home, b"p0", code)
+
+
+def test_the_code_opens_a_joint_vault_whose_password_and_key_were_both_changed(home):
+    code, opened = a_joint_gate(home)
+
+    gate_admin.change_password("p1", opened, drives=home.drives)
+    gate_admin.enroll_key(home.stick, opened, drives=home.drives, password="p1")
+    access_gate.revoke_current_vault()
+
+    assert pk.check_access(password=code, drives=[])[0] is True
+    assert reads_what_was_stored({"recovery": recovery_code.secret(code)})
+    joint_and_code_only(home, b"p1", code)

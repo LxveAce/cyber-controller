@@ -222,6 +222,63 @@ def test_a_key_on_a_fixed_drive_is_replaced_there(home, machine):
     assert not holds_the_note({"key": old}), "the key that was replaced still opens the vault"
 
 
+def unlock_with(password):
+    granted, _why = pk.check_access(password=password)
+    return gate_admin.settle(password) if granted else None
+
+
+def joint_gate_on(ssd):
+    """A password and a key on *ssd* under the policy both, a confirmed recovery code, and a
+    vault changed over to the joint slot that holds NOTE."""
+    gate_admin.change_password("p0", None)
+    opened = unlock_with("p0")
+    opened.set("note", NOTE)
+    gate_admin.enroll_key(ssd, opened)
+    gate_admin.confirm_recovery_code(gate_admin.make_recovery_code(opened), opened)
+    access_gate.revoke_current_vault()
+    opened = unlock_with("p0")
+    assert sorted(vault.factors()) == ["both", "recovery"]
+    return opened
+
+
+def test_a_key_on_a_fixed_drive_is_replaced_there_under_the_joint_slot(home, machine):
+    ssd = machine.drive("E", FIXED, 11)
+    opened = joint_gate_on(ssd)
+    old = pk._read_key_secret(ssd / pk.KEY_FILENAME)
+
+    gate_admin.enroll_key(ssd, opened, password="p0")
+
+    new = pk._read_key_secret(ssd / pk.KEY_FILENAME)
+    assert new != old and sorted(vault.factors()) == ["both", "recovery"]
+    assert holds_the_note({"password": b"p0", "key": new})
+    assert not holds_the_note({"key": new}) and not holds_the_note({"password": b"p0"})
+    assert not holds_the_note({"password": b"p0", "key": old})
+    moved = machine.comes_back_as(ssd, "F")
+    assert pk.present_key_drive() == pk.KeyDrive(moved, False)
+    assert unlock_with("p0").get("note") == NOTE
+
+
+def test_a_joint_key_change_cut_short_is_finished_when_its_drive_comes_back_elsewhere(
+        home, machine, monkeypatch):
+    ssd = machine.drive("E", FIXED, 11)
+    opened = joint_gate_on(ssd)
+    with monkeypatch.context() as patch:
+        def ended(*_args, **_kwargs):
+            raise KeyboardInterrupt("the app ended here")
+        patch.setattr(pk, "promote_key_verifier", ended)
+        with pytest.raises(KeyboardInterrupt):
+            gate_admin.enroll_key(ssd, opened, password="p0")
+    new = pk._read_key_secret(ssd / pk.KEY_FILENAME)
+    access_gate.revoke_current_vault()
+
+    machine.comes_back_as(ssd, "F")
+
+    assert unlock_with("p0").get("note") == NOTE
+    assert sorted(vault.factors()) == ["both", "recovery"] and vault.staged() == []
+    assert "key_next" not in pk.load_config()
+    assert holds_the_note({"password": b"p0", "key": new})
+
+
 def test_recovery_finds_a_key_on_a_fixed_drive_when_the_gate_file_cannot_be_read(
         home, machine, capsys):
     ssd = machine.drive("E", FIXED, 11)
