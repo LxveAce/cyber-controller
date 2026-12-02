@@ -104,6 +104,16 @@ def test_no_line_carries_any_control_byte_to_a_board(byte):
     assert conn._serial.written == []
 
 
+def test_a_routed_line_uses_its_flipper_device_line_ending():
+    conn = real_connection()
+    dm = managed(conn, firmware="flipper")
+    conn.line_ending = "\n"
+
+    dm.send_text(conn.port, "help", origin=PERSON)
+
+    assert conn._serial.written == [b"help\r"]
+
+
 # -- the manager presses it --------------------------------------------------------------------
 
 @pytest.mark.parametrize("presses", [1, 2, 3])
