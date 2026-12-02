@@ -513,7 +513,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - On Windows, access-gate files and the app's data folder lose explicit grants to other accounts when their permissions are hardened. Only the current account and SYSTEM remain.
 - On Windows, a tool is put into the app's job before it runs. If the app cannot hold or resume it, the tool is ended and the app says it did not start.
 - ADB, Realtek and the CYD flash probe now ask the system to end the tool and its children on a whole-run timeout or cancellation. A child that keeps printing after its parent exits no longer bypasses the limit or a stop. A Realtek flash says when the app ended its tool and that the board's state is unknown; if the tree was not seen gone, it warns that the port may still be held. Closing does not cut a CYD probe write, and an unconfirmed cancel is refused while it writes.
-- A standalone qFlipper flash and its CLI version check run in an owned tool tree. If the app ends the flash or cannot see the tree gone, it does not report success and says the board's state is not known. These starts use the command-line program, not the windowed one.
+- A qFlipper flash and its CLI version check run in an owned tool tree and use only the command-line program. An esptool or qFlipper flash whose tool exits but whose tree is not seen gone is not reported as successful. The app says what is on the board is unknown and, where the tool held a port, warns that the port may still be held.
 
 ## [2.0.1] — 2026-09-04
 
