@@ -509,6 +509,10 @@ def _too_large(needs_mb: int, has_mb: int) -> str:
             f"{has_mb}MB, so it would not boot. Choose a build made for a {has_mb}MB board.")
 
 
+_BAD_PRIMARY_TABLE = ("Nothing was written. The image's partition table has an invalid primary "
+                      "bootloader or partition-table record.")
+
+
 def _no_such_file(name: str) -> str:
     return f"Nothing was written. There is no firmware file called {name}."
 
@@ -1994,10 +1998,8 @@ class FlashEngine:
             on_line(f"[error] {empty} is empty or cannot be read")
             return self._refused(progress, _nothing_to_write(empty), chip=chip)
         if image is not None and image.invalid_table:
-            message = ("Nothing was written. The image's partition table has an invalid primary "
-                       "bootloader or partition-table record.")
             on_line("[error] invalid primary record in the image's partition table")
-            return self._refused(progress, message, chip=chip)
+            return self._refused(progress, _BAD_PRIMARY_TABLE, chip=chip)
         needs_mb = flash_core.flash_needed_mb(image)
         if needs_mb and flash_mb and needs_mb > flash_mb:
             on_line(f"[error] the image needs {needs_mb}MB of flash, the board has {flash_mb}MB")
@@ -3186,14 +3188,18 @@ class FlashEngine:
 
         at = written_as_it_is_at(what, at)
         if at is not None:
+            image = (flash_core.read_merged_image(head, chip)
+                     if what.kind == firmware_file.WHOLE else None)
+            if image is not None and image.invalid_table:
+                on_line("[error] invalid primary record in the image's partition table")
+                return refused(_BAD_PRIMARY_TABLE, chip=chip)
             # esptool holds no file against a flash whose size it could not read.
             if not board.flash_mb:
                 return refused(_no_flash_size_for_a_place(name, port, at), chip=chip)
-            image = None
-            if at == 0 and what.kind == firmware_file.WHOLE:
-                # Written as it is, its bootloader's header keeps the size it was made for.
-                image = flash_core.read_merged_image(head, chip)._replace(
-                    header_is_set_in_the_write=False)
+            if image is not None:
+                # At zero esptool keeps the header. Else the file is raw bytes.
+                image = (image._replace(header_is_set_in_the_write=False)
+                         if at == 0 else None)
 
             def as_it_is(capture: Callable[[str], None]) -> int:
                 on_line(f"[file] {name} is written as it is, from {hex(at)} on")

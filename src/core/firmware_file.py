@@ -259,10 +259,7 @@ def read(head: bytes) -> FirmwareFile:
                             "" if chip else f"an app for a chip with the number {number}, "
                                             "which this app does not know")
     bounds = flash_core._partition_bounds(head)
-    if bounds.invalid_table:
-        return FirmwareFile(UNKNOWN, found="a partition table with an invalid primary bootloader "
-                                           "or partition-table record")
-    if bounds.end is not None:
+    if bounds.end is not None or bounds.invalid_table:
         for at in (0x0, 0x1000, 0x2000):
             found = _chip_number_at(head, at)
             chip = "" if found is None else CHIP_BY_NUMBER.get(found, "")

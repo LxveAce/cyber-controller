@@ -243,6 +243,56 @@ def test_a_whole_file_with_an_oversized_special_record_starts_no_write(bench):
     assert not any("write_flash" in words for words in b.ran)
 
 
+@pytest.mark.parametrize("place", [None, "0x0", "0x1000"],
+                         ids=["whole image", "hand placed at zero", "hand placed as bytes"])
+def test_a_whole_file_with_an_invalid_primary_record_starts_no_write_at_any_place(bench, place):
+    image = bytearray(whole("esp32s3", 4 * MIB))
+    table = binary_partition_table(4 * MIB, entries=(
+        VectorPartition("partition_table", 3, 0, 0x8000, 0x1001), *PARTITIONS_4MB))
+    image[0x8000:0x8000 + len(table)] = table
+    kept(bytes(image))
+    b = bench(board=("esp32s3", 4))
+
+    outcome = b.flash(place=place)
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
+        "Nothing was written. The image's partition table has an invalid primary bootloader "
+        "or partition-table record."))
+    assert not any("write_flash" in words for words in b.ran)
+
+
+def test_a_hand_placed_invalid_table_with_a_16mb_layout_is_not_written_to_4mb(bench):
+    image = bytearray(whole("esp32s3", 4 * MIB))
+    table = binary_partition_table(4 * MIB, entries=(
+        VectorPartition("partition_table", 3, 0, 0x8000, 0x1001),
+        *PARTITIONS_4MB[:3],
+        VectorPartition("storage", 1, 0x81, 0x2E0000, 0xD20000)))
+    image[0x8000:0x8000 + len(table)] = table
+    kept(bytes(image))
+    b = bench(board=("esp32s3", 4))
+
+    outcome = b.flash(place="0x0")
+
+    assert outcome.wrote is False and outcome.ok is False
+    assert not any("write_flash" in words for words in b.ran)
+
+
+def test_a_hand_placed_invalid_table_is_named_before_an_unknown_board_size(bench):
+    image = bytearray(whole("esp32s3", 4 * MIB))
+    table = binary_partition_table(4 * MIB, entries=(
+        VectorPartition("partition_table", 3, 0, 0x8000, 0x1001), *PARTITIONS_4MB))
+    image[0x8000:0x8000 + len(table)] = table
+    kept(bytes(image))
+    b = bench(board=("esp32s3", None))
+
+    outcome = b.flash(place="0x0")
+
+    assert outcome.message == (
+        "Nothing was written. The image's partition table has an invalid primary bootloader "
+        "or partition-table record.")
+    assert outcome.wrote is False and not any("write_flash" in words for words in b.ran)
+
+
 def test_a_whole_image_for_a_classic_esp32_is_held_to_the_size_its_bootloader_declares(bench):
     """esptool does not set that size in a bootloader that lies 0x1000 into the file."""
     image = bytearray(whole("esp32", 4 * MIB))
