@@ -207,6 +207,7 @@ def test_failed_publication_preserves_the_previous_pair(monkeypatch, tmp_path, f
     assert FlashEngine().backup("TEST-PORT", out,
                                 lambda percent, message: said.append(message),
                                 chip="esp32", size="0x8") is False
+    assert out.is_file()
     assert out.read_bytes() == b"old image"
     assert meta.read_text(encoding="utf-8") == "old metadata"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["bk.bin", "bk.bin.meta"]
