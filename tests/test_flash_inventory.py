@@ -184,20 +184,18 @@ def test_version_check_is_explicit_bounded_and_uses_no_board_argument(monkeypatc
     monkeypatch.setenv("CC_QFLIPPER", program)
     calls = []
 
-    def run(argv, **kwargs):
-        calls.append((argv, kwargs))
-        return subprocess.CompletedProcess(argv, 0, "qFlipper 1.3.3")
+    def run(argv, on_line, *, echo, name, silence, env=None):
+        calls.append((argv, silence))
+        on_line("qFlipper 1.3.3")
+        return 0
 
-    monkeypatch.setattr(flash_inventory.subprocess, "run", run)
+    monkeypatch.setattr(tool_process, "run", run)
     raw = {"id": "f", "backend": "qflipper"}
     assert flash_inventory.for_profile(raw)["requirements"][0]["version"] == "unknown"
     assert calls == []
     item = flash_inventory.for_profile(raw, check_versions=True)["requirements"][0]
     assert item["version"] == "1.3.3"
-    assert calls[0][0] == [program, "--version"]
-    assert calls[0][1]["timeout"] <= 3
-    assert calls[0][1]["shell"] is False
-    assert calls[0][1]["stdin"] == subprocess.DEVNULL
+    assert calls == [([program, "--version"], 3)]
 
 
 def test_a_timeout_and_a_program_that_cannot_start_leave_version_unknown(monkeypatch, tmp_path):
@@ -206,15 +204,14 @@ def test_a_timeout_and_a_program_that_cannot_start_leave_version_unknown(monkeyp
                         if name == "nrfutil" else None)
     raw = {"id": "n", "backend": "nrf_dfu"}
 
-    def timed_out(argv, **_kwargs):
-        raise subprocess.TimeoutExpired(argv, 3)
+    def timed_out(argv, on_line, **kwargs):
+        return tool_process.ended_silent(on_line, "nrfutil", kwargs["silence"])
 
-    monkeypatch.setattr(flash_inventory.subprocess, "run", timed_out)
+    monkeypatch.setattr(tool_process, "run", timed_out)
     item = flash_inventory.for_profile(raw, check_versions=True)["requirements"][0]
     assert item["version"] == "unknown"
     assert "timed out" in item["version_reason"]
-    monkeypatch.setattr(flash_inventory.subprocess, "run", lambda *_a, **_k:
-                        (_ for _ in ()).throw(OSError("cannot start")))
+    monkeypatch.setattr(tool_process, "run", lambda *_a, **_k: tool_process.NOT_STARTED)
     item = flash_inventory.for_profile(raw, check_versions=True)["requirements"][0]
     assert item["version"] == "unknown"
     assert "could not start" in item["version_reason"]
@@ -226,11 +223,12 @@ def test_an_unreadable_version_and_a_tool_without_safe_probe_remain_unknown(monk
                         if name in ("nrfutil", "hackrf_spiflash") else None)
     calls = []
 
-    def run(argv, **_kwargs):
+    def run(argv, on_line, **_kwargs):
         calls.append(argv)
-        return subprocess.CompletedProcess(argv, 0, "help only")
+        on_line("help only")
+        return 0
 
-    monkeypatch.setattr(flash_inventory.subprocess, "run", run)
+    monkeypatch.setattr(tool_process, "run", run)
     nrf = flash_inventory.for_profile({"id": "n", "backend": "nrf_dfu"},
                                       check_versions=True)["requirements"][0]
     hackrf = flash_inventory.for_profile({"id": "h", "backend": "hackrf_spiflash"},
