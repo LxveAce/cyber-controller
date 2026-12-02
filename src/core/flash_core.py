@@ -720,8 +720,10 @@ def stream_result(value: int | StreamResult, lines=()) -> StreamResult:
 
 
 def _run_stream(argv: List[str], on_line: Line, *, result: bool = False) -> int | StreamResult:
-    """Run a tool, pass each line it prints on without the codes of a terminal, and give its
-    exit code.
+    """Run one tool, pass on its lines, and return its code or observed tree result.
+
+    With *result*, the runner's code and whether its tree was seen gone travel together.
+    Callers that only need the code keep the original return value.
 
     The tool runs on ``tool_process.run``, which ends it with everything it started when
     *on_line* raises, so that nothing keeps holding the serial port. The run then answers -1,
@@ -743,16 +745,23 @@ def _run_stream(argv: List[str], on_line: Line, *, result: bool = False) -> int 
         _warn_esptool_version_once(on_line)
     saw_download_mode_fail = False
     stays_in_download_mode = False
+    seen_gone = True
     regions = WrittenRegions()
     chip = argv[argv.index("--chip") + 1] if "--chip" in argv else ""
     reset_after_write = esptool and "write_flash" in argv and chip in ("esp32s2", "esp32s3")
 
     def heard(line: str) -> None:
-        nonlocal saw_download_mode_fail, stays_in_download_mode
+        nonlocal saw_download_mode_fail, stays_in_download_mode, seen_gone
+        if isinstance(line, tool_process.RunnerNotice) and line.endswith(
+                (tool_process.NOT_SEEN_GONE, tool_process.NOT_SEEN_END)):
+            seen_gone = False
         # A tool that writes for a terminal all the same is read without its codes.
         text = _plain(line)
         if isinstance(line, tool_process.CommandEcho):
             on_line(tool_process.CommandEcho(text))
+            return
+        if isinstance(line, tool_process.RunnerNotice):
+            on_line(tool_process.RunnerNotice(text))
             return
         if text.startswith("A fatal error occurred:") and any(
                 sig in text.lower() for sig in _DOWNLOAD_MODE_FAIL):
@@ -764,6 +773,9 @@ def _run_stream(argv: List[str], on_line: Line, *, result: bool = False) -> int 
                 regions.line(text)
         on_line(text)
 
+    def answer(code: int) -> int | StreamResult:
+        return StreamResult(code, seen_gone) if result else code
+
     try:
         code = tool_process.run(
             argv, heard, echo="$ " + " ".join(argv),
@@ -772,23 +784,24 @@ def _run_stream(argv: List[str], on_line: Line, *, result: bool = False) -> int 
             env=_tool_environment())
     except Exception as e:
         on_line(f"[error] {e}")
-        return -1
+        return answer(-1)
     if isinstance(code, tool_process.Cut):
-        return code
-    on_line(f"[exit {code}]")
-    if code == 1 and stays_in_download_mode and regions.verified:
+        return answer(code)
+    if seen_gone:
+        on_line(f"[exit {code}]")
+    if code == 1 and seen_gone and stays_in_download_mode and regions.verified:
         # esptool comes to these words only when the command it was given has been done. A
         # command that fails ends with 2 before esptool tries to restart the board.
         on_line("[note] The work is done. esptool could not restart the board over its USB "
                 "port. Press the board's reset button to start it.")
-        return 0
+        return answer(0)
     if code != 0 and saw_download_mode_fail:
         on_line("[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 "
                 "USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) "
                 "button, tap EN/RST once, keep holding BOOT until 'Connecting…' succeeds, then release. "
                 "If it still fails, lower the flash baud (Settings ▸ Flash) and use a data-capable USB "
                 "cable — charge-only cables can't flash.")
-    return code
+    return answer(code)
 
 
 #: esptool's name of a chip family: ESP8266, ESP32, or ESP32 with a letter and a number.
@@ -1510,10 +1523,10 @@ def read_partition_table(port: str, chip: str, on_line: Line, folder: str) -> Op
 
     The file's name has no ending, so it is never the name of a kept firmware file."""
     path = os.path.join(folder, "the-boards-partition-table")
-    code = _run_stream(esptool_argv(
+    run = stream_result(_run_stream(esptool_argv(
         "--chip", chip, "--port", port, "read_flash", hex(_PARTITION_TABLE_AT),
-        hex(_PARTITION_TABLE_BYTES), path), on_line)
-    if code != 0 or not os.path.isfile(path):
+        hex(_PARTITION_TABLE_BYTES), path), on_line, result=True))
+    if run.code != 0 or not run.seen_gone or not os.path.isfile(path):
         return None
     with open(path, "rb") as file:
         return file.read()
@@ -2701,7 +2714,9 @@ def _qflipper_install(app_path: str, on_line: Line) -> int:
     has no ``--install`` flag — that older invocation opened the GUI and flashed nothing."""
     from . import qflipper_tool
     allow = os.environ.get("CC_QFLIPPER_AUTOFETCH", "").lower() in ("1", "true", "yes")
-    return qflipper_tool.flash_bundle(app_path, on_line, allow_provision=allow, runner=_run_stream)
+    return qflipper_tool.flash_bundle(
+        app_path, on_line, allow_provision=allow,
+        runner=lambda argv, heard: _run_stream(argv, heard, result=True))
 
 
 class MomentumProfile(FirmwareProfile):
