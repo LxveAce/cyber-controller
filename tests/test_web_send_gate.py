@@ -335,6 +335,33 @@ def test_a_partial_target_action_audit_uses_the_web_danger_reading():
     assert transmits(run, lambda _line: "lab-only") is True
 
 
+def test_a_name_fallback_keeps_a_previously_asked_broadcast(rig):
+    conn = rig.open("COM7", "")
+    rig.dm.get_device("COM7").name = "lxveos"
+    rig.start()
+    asked = rig.post("/api/broadcast", {"command": "evilportal stop", "ports": ["COM7"]})
+    assert (asked.status_code, asked.get_json()["danger"]) == (403, "lab-only")
+    assert conn.wire == []
+
+
+def test_a_name_fallback_keeps_a_previously_asked_macro(rig, tmp_path, monkeypatch):
+    conn = rig.open("COM7", "")
+    rig.dm.get_device("COM7").name = "lxveos"
+    _macros(rig, tmp_path, monkeypatch, _steps("evilportal stop"))
+    asked = rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"})
+    assert (asked.status_code, asked.get_json()["danger"]) == (403, "lab-only")
+    assert conn.wire == []
+
+
+def test_a_name_fallback_keeps_a_previously_asked_rule(rig, monkeypatch):
+    hub, conn, _emitted = _rules(rig, monkeypatch, firmware="")
+    rig.dm.get_device("COM7").name = "lxveos"
+    asked = _add_rule(rig, "evilportal stop")
+    assert (asked.status_code, asked.get_json()["danger"]) == (403, "lab-only")
+    assert conn.wire == []
+    hub.close()
+
+
 def test_with_confirmations_turned_off_no_confirm_is_needed(rig, settings):
     conn = rig.open()
     rig.start()
