@@ -87,11 +87,20 @@ is appreciated.
   without the key file. A recovery code, if one is set, is the one other way in. The price: with no
   recovery code, losing either the password or the key loses everything in the vault for good, and
   no reset or other factor gets it back. So the app says that before it makes a vault need both,
-  offers to make a recovery code first, and goes on only once a code is confirmed or the owner
-  answers yes; it asks the same before the code of such a vault is removed.
+  offers to make a recovery code first, and goes on only once a code has been seen to open the
+  vault or the owner answers yes; it asks the same before the code of such a vault is removed. A
+  code counts only when it opened this vault's key: when it is confirmed or used with the vault
+  open, the header gets a check of its keyslot's bytes made with the vault's key, which a later
+  unlock verifies without the code. A keyslot edited or swapped since does not match. Nothing of
+  the code itself is kept.
   A vault made before this version has a keyslot for each factor. It is changed over at an unlock
-  with both factors once a confirmed recovery code opens it, or when the owner chooses `both` again
-  and answers. Until then it still opens with either factor alone, and the status says so. The new
+  with both factors once a recovery code has been seen to open it, or when the owner answers yes,
+  at the unlock or by choosing `both` again. Until then it still opens with either factor alone,
+  the unlock prompt says so and asks at every unlock, and the status says so. The same holds for a
+  policy that asks for one factor: the other factor's keyslot stays, and is named as a way in,
+  until the owner is told what removing it costs and answers or has such a code. A change of
+  policy opens every keyslot the new policy relies on, and reads the stored data with it, before
+  it removes any. The new
   header is written beside the old one, read back and opened before it replaces the old one in one
   step, so a failure or an end at any point leaves a vault that opens. A copy of the vault's files
   made before the change-over still opens with one factor, and nothing this app writes can make

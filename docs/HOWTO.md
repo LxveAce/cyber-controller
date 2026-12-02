@@ -137,10 +137,14 @@ you that before it makes the vault need both, and offers to make a code first; i
 one only when you answer yes. A vault from an earlier version still opens with either factor alone
 until it is changed over: at the next unlock with the password and the key once a recovery code is
 confirmed, or when you choose `both` again (`--gate-policy both`, or Apply in Settings) and answer.
-`--gate-status` and the Settings card say which it is. A copy of the vault's files made before then
-still opens with one factor. A new password then needs the key in its drive, and a new key needs the
+`--gate-status`, the Settings card and the unlock prompt say which it is, and the unlock asks
+what to do at every start until it is done. A copy of the vault's files made before then still
+opens with one factor. A recovery code counts as the way out only once it has opened this vault:
+confirm it when you make it, or unlock with it once. A policy that asks for the password alone or
+the key alone keeps the other factor's way into the vault until you answer the same question. A new password then needs the key in its drive, and a new key needs the
 current password. If the password is forgotten and the key is lost, unlock with the recovery code and
-run `--set-admin-password`: it offers to make the new password the one thing the app asks for. For a
+run `--set-admin-password`, or use Set it as the only thing asked in Settings: the new password
+becomes the one thing the app asks for. For a
 damaged settings file, `--recover-gate` needs the password and the key together, or the code.
 
 `--clear-gate` removes the gate and keeps what the vault holds. The app then starts without asking, and
