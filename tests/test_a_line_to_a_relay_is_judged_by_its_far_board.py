@@ -72,6 +72,12 @@ def test_a_relay_consent_names_what_the_far_board_last_said(ws, relay, state, wo
         assert status == 403
         assert body["arm_state"] == state
         assert words in body["label"]
+        if port == "COM9":
+            assert arm_gate.NOT_TAKEN_BEHIND in body["label"]
+            if state == "armed":
+                assert arm_gate.BEHIND_ARMED.format(port) in body["label"]
+        else:
+            assert arm_gate.NOT_TAKEN_BEHIND not in body["label"]
     assert conn.wire == direct.wire == []
 
 

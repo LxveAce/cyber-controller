@@ -3060,6 +3060,10 @@ def create_app(
         if device is not None and arm_gate.supports_arm(device.relays or device.firmware):
             body["arm_state"] = device.arm_state
             words = arm_gate.before_attack(device, text, time.monotonic())
+            if device.relays:
+                if device.arm_state == "armed":
+                    words = arm_gate.BEHIND_ARMED.format(port) + (" " + words if words else "")
+                words = (words + " " if words else "") + arm_gate.NOT_TAKEN_BEHIND
             if words:
                 body["label"] += "\n\n" + words
         return body
