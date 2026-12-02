@@ -1834,7 +1834,7 @@ class FlashEngine:
         if code is tool_process.NOT_STARTED:
             return cls._refused(progress, _not_started(program))
         name = os.path.basename(program)
-        duration = f" after {tool_process.how_long(whole)}" if whole is not None else ""
+        duration = f" after {tool_process._how_long(whole)}" if whole is not None else ""
         endings = {
             tool_process.SILENT: (_tool_silent(program), STOPPED_SILENT),
             tool_process.CANCELLED: (_tool_cancelled(program), STOPPED_CANCELLED),
