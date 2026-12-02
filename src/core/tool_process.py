@@ -445,6 +445,11 @@ class CaptureResult:
     stderr: str
     seen_gone: bool
 
+    def __iter__(self):
+        yield self.code
+        yield self.stdout
+        yield self.stderr
+
 
 def capture(argv, *, whole: Optional[float], handle: Optional[CaptureHandle] = None,
             on_line: Optional[Callable[[str, bool], None]] = None) -> CaptureResult:

@@ -42,10 +42,11 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import signal
 import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
+
+from . import flash_core, tool_process
 
 Line = Callable[[str], None]
 
@@ -104,8 +105,11 @@ class CrackResult:
 def _probe_version(path: str, args: tuple[str, ...]) -> str:
     """Best-effort single-line version string. Never raises; '' if the tool won't answer."""
     try:
-        r = subprocess.run([path, *args], capture_output=True, text=True, timeout=8)
+        with tool_process.off_the_port():
+            r = tool_process.capture([path, *args], whole=8)
     except Exception:  # noqa: BLE001 -- a version probe must never break detection
+        return ""
+    if isinstance(r.code, tool_process.Cut) or not r.seen_gone:
         return ""
     blob = (r.stdout or "") + (r.stderr or "")
     for ln in blob.splitlines():
@@ -563,8 +567,7 @@ def convert_capture(capture: str, out_hc22000: str, on_line: Line,
                     on_proc: Optional[ProcSink] = None) -> int:
     """Run hcxpcapngtool: *capture* -> *out_hc22000*. Returns the extractable-hash count (0 =
     nothing usable). Raises ValueError on bad input / missing converter; RuntimeError if the tool
-    timed out. *on_proc* receives the spawned child so a UI's Stop can kill it (the convert step can be
-    slow on a large capture; without this, Stop was a no-op until the converter finished)."""
+    timed out. *on_proc* receives the owned cancellation handle for Stop."""
     validate_capture(capture)
     tools = tools or detect_tools()
     conv = tools.get(CONVERTER, ToolStatus(CONVERTER))
@@ -573,12 +576,16 @@ def convert_capture(capture: str, out_hc22000: str, on_line: Line,
     argv = build_convert_argv(capture, out_hc22000, conv.path or CONVERTER)
     on_line(f"[crack] converting capture: {' '.join(os.path.basename(a) for a in argv)}")
     try:
-        rc, out, err = _run_tool(argv, 120, on_proc=on_proc)
+        result = _run_tool(argv, 120, on_proc=on_proc)
     except subprocess.TimeoutExpired:
         raise RuntimeError("hcxpcapngtool timed out converting the capture")
+    rc, out, err = result
     for ln in (out or "").splitlines():
         if ln.strip():
             on_line(f"[hcx] {ln.strip()}")
+    stopped = _tool_end(result, conv.path or CONVERTER, 120)
+    if stopped:
+        raise RuntimeError(stopped)
     # A NONZERO exit means the converter itself FAILED (corrupt/truncated/unreadable capture,
     # a crash), NOT that the capture holds no handshake. hcxpcapngtool exits 0 even when it
     # extracts zero hashes from a VALID pcap, so rc != 0 is a genuine tool failure. Reporting it
@@ -610,62 +617,49 @@ def convert_capture(capture: str, out_hc22000: str, on_line: Line,
 
 
 def _read_show_results(hash_file: str, wordlist: str, hashcat_path: str,
-                       on_line: Line) -> list[dict]:
-    """Run `hashcat --show` and parse the potfile-backed cracked list. Best-effort -- a failure to
-    read back returns [] (reported as 'not cracked'), never a fabricated hit."""
+                       on_line: Line, on_proc: Optional[ProcSink] = None) -> list[dict]:
+    """Run `hashcat --show` and parse its completed output."""
     argv = build_hashcat_argv(hash_file, wordlist, hashcat_path, show=True)
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-    except Exception as exc:  # noqa: BLE001
-        on_line(f"[crack] could not read hashcat results: {exc}")
-        return []
-    return parse_hashcat_show(r.stdout or "")
+        result = _run_tool(argv, 60, on_proc=on_proc)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("hashcat result readback timed out") from None
+    stopped = _tool_end(result, hashcat_path, 60)
+    if stopped:
+        raise RuntimeError(stopped)
+    rc, out, _err = result
+    if rc not in (0, 1):
+        raise RuntimeError(f"hashcat result readback ended with exit {rc}")
+    return parse_hashcat_show(out)
 
 
-ProcSink = Callable[["subprocess.Popen"], None]
+ProcSink = Callable[[tool_process.CaptureHandle], None]
 
 
-def _spawn_kwargs() -> dict:
-    """Spawn a crack child in its OWN process group so a Stop can kill the whole tree (the tool may fork
-    helpers), on Windows and POSIX."""
-    if os.name == "nt":
-        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-    return {"start_new_session": True}
+def _tool_end(result, program: str, whole: Optional[float]) -> str:
+    """Describe a runner stop or unseen tree, leaving ordinary tool exits to the caller."""
+    code = result[0] if isinstance(result, tuple) else result.code
+    gone = getattr(result, "seen_gone", True)
+    if not isinstance(code, tool_process.Cut) and gone:
+        return ""
+    return flash_core.tool_ended(code, program, seen_gone=gone, whole=whole,
+                                 on_port=False, writes_board=False).message
 
 
-def kill_proc_tree(proc: Optional["subprocess.Popen"]) -> None:
-    """Best-effort kill of *proc* and its process group. A UI's Stop calls this so a running aircrack /
-    hashcat child is actually terminated instead of orphaned — QThread.terminate() on the wrapper thread
-    kills only the Python thread, never the separate OS process it is blocked waiting on."""
-    if proc is None or proc.poll() is not None:
-        return
-    if os.name != "nt":
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except (OSError, ProcessLookupError):
-            pass
-    try:
-        proc.kill()   # TerminateProcess on Windows / SIGKILL the direct child on POSIX
-    except OSError:
-        pass
+def kill_proc_tree(proc: Optional[tool_process.CaptureHandle]) -> None:
+    """Request cancellation of a capture that owns its whole process tree."""
+    if proc is not None:
+        proc.cancel()
 
 
 def _run_tool(argv: list[str], timeout: Optional[float],
-              on_proc: Optional[ProcSink] = None) -> tuple[int, str, str]:
-    """Run *argv* to completion and return ``(returncode, stdout, stderr)``. The child runs in its own
-    process group and is handed to *on_proc* the instant it spawns, so a caller can kill it (and any
-    children) on Stop. Raises :class:`subprocess.TimeoutExpired` (after killing the group) on timeout."""
-    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            **_spawn_kwargs())
+              on_proc: Optional[ProcSink] = None) -> tool_process.CaptureResult:
+    """Capture separate output streams through the runner's owned tree."""
+    handle = tool_process.CaptureHandle()
     if on_proc is not None:
-        on_proc(proc)
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        kill_proc_tree(proc)
-        proc.communicate()   # reap the killed child so no handle/zombie leaks
-        raise
-    return proc.returncode, out or "", err or ""
+        on_proc(handle)
+    with tool_process.off_the_port():
+        return tool_process.capture(argv, whole=timeout, handle=handle)
 
 
 def run_hashcat(hash_file: str, wordlist: str, on_line: Line,
@@ -673,8 +667,8 @@ def run_hashcat(hash_file: str, wordlist: str, on_line: Line,
                 timeout: Optional[float] = None,
                 on_proc: Optional[ProcSink] = None) -> CrackResult:
     """Run a hashcat mode-22000 dictionary attack, then read the result back via ``--show``.
-    Returns a :class:`CrackResult`. Raises ValueError on bad input / missing tool. *on_proc* receives the
-    spawned child so a UI's Stop can kill it (see :func:`kill_proc_tree`)."""
+    Returns a :class:`CrackResult`. Raises ValueError on bad input or a missing tool.
+    *on_proc* receives the owned cancellation handle for each tool stage."""
     validate_wordlist(wordlist)
     tools = tools or detect_tools()
     hc = tools.get(HASHCAT, ToolStatus(HASHCAT))
@@ -683,21 +677,41 @@ def run_hashcat(hash_file: str, wordlist: str, on_line: Line,
 
     argv = build_hashcat_argv(hash_file, wordlist, hc.path or HASHCAT)
     on_line(f"[crack] hashcat -m {HASHCAT_MODE_WPA} -a 0 (dictionary) started")
-    rc: Optional[int] = None
-    stderr_txt = ""
-    timed_out = False
     try:
-        rc, out, err = _run_tool(argv, timeout, on_proc=on_proc)
-        stderr_txt = err.strip()
-        for ln in out.splitlines():
-            low = ln.lower()
-            if any(k in low for k in ("recovered", "exhausted", "status", "cracked")):
-                on_line(f"[hashcat] {ln.strip()}")
+        result = _run_tool(argv, timeout, on_proc=on_proc)
     except subprocess.TimeoutExpired:
         on_line("[crack] hashcat timed out (partial wordlist tried)")
-        timed_out = True
+        return CrackResult(cracked=False, detail="timed out before exhausting the wordlist")
 
-    creds = _read_show_results(hash_file, wordlist, hc.path or HASHCAT, on_line)
+    rc, out, err = result
+    stderr_txt = err.strip()
+    for ln in out.splitlines():
+        low = ln.lower()
+        if any(k in low for k in ("recovered", "exhausted", "status", "cracked")):
+            on_line(f"[hashcat] {ln.strip()}")
+
+    stopped = _tool_end(result, hc.path or HASHCAT, timeout)
+    if stopped:
+        on_line(f"[crack] {stopped}")
+        return CrackResult(cracked=False, detail=stopped)
+
+    if rc not in (0, 1):
+        detail = (f"hashcat failed (exit {rc}) — the wordlist was NOT tested; "
+                  "the negative is not trustworthy")
+        last = stderr_txt.splitlines()[-1].strip() if stderr_txt else ""
+        if last:
+            on_line(f"[hashcat] {last}")
+            detail += f": {last}"
+        on_line(f"[crack] {detail}")
+        return CrackResult(cracked=False, detail=detail)
+
+    try:
+        creds = _read_show_results(hash_file, wordlist, hc.path or HASHCAT, on_line,
+                                   on_proc=on_proc)
+    except RuntimeError as exc:
+        detail = f"could not read hashcat results: {exc}"
+        on_line(f"[crack] {detail}")
+        return CrackResult(cracked=False, detail=detail)
     if creds:
         first = creds[0]
         res = CrackResult(cracked=True, ssid=first["ssid"], bssid=first["bssid"],
@@ -707,24 +721,6 @@ def run_hashcat(hash_file: str, wordlist: str, on_line: Line,
         shown = recovered_key_text(res.password, res.password_hex)
         on_line(f"[crack] KEY RECOVERED for {res.ssid or res.bssid}: {shown}")
         return res
-    # No key recovered. hashcat exit codes: 0 = cracked, 1 = exhausted (both legitimate). ANY other exit
-    # is a TOOL FAILURE that tested nothing (no OpenCL/CUDA device, a malformed .hc22000, etc.). Reporting
-    # that as "key not in wordlist" is a false negative — the engine's verify-never-fake contract requires
-    # surfacing the real error and its stderr instead of a misleading clean negative.
-    if rc is not None and rc not in (0, 1):
-        detail = f"hashcat failed (exit {rc}) — the wordlist was NOT tested; the negative is not trustworthy"
-        last = stderr_txt.splitlines()[-1].strip() if stderr_txt else ""
-        if last:
-            on_line(f"[hashcat] {last}")
-            detail += f": {last}"
-        on_line(f"[crack] {detail}")
-        return CrackResult(cracked=False, detail=detail)
-    if timed_out:
-        # A timeout killed hashcat before it finished the wordlist — the dictionary was NOT exhausted.
-        # Claiming "dictionary exhausted" here would be a fabricated honest-negative (the wordlist may
-        # still hold the key), contradicting the "partial wordlist tried" line already logged. Mirror
-        # run_aircrack's honest timeout negative.
-        return CrackResult(cracked=False, detail="timed out before exhausting the wordlist")
     if rc == 0:
         # hashcat exited 0 = it CRACKED the hash, yet the --show read-back above returned no creds
         # (a potfile path/permission race, or --show couldn't re-derive the line). Reporting
@@ -742,8 +738,8 @@ def run_aircrack(capture: str, wordlist: str, on_line: Line,
                  tools: Optional[dict[str, ToolStatus]] = None,
                  bssid: str = "", timeout: Optional[float] = None,
                  on_proc: Optional[ProcSink] = None) -> CrackResult:
-    """Run an aircrack-ng dictionary attack directly on the *capture* (CPU fallback path). *on_proc*
-    receives the spawned child so a UI's Stop can kill it (see :func:`kill_proc_tree`)."""
+    """Run an aircrack-ng dictionary attack directly on the *capture* (CPU fallback path).
+    *on_proc* receives the owned cancellation handle for Stop."""
     validate_capture(capture)
     validate_wordlist(wordlist)
     tools = tools or detect_tools()
@@ -754,12 +750,18 @@ def run_aircrack(capture: str, wordlist: str, on_line: Line,
     argv = build_aircrack_argv(capture, wordlist, ac.path or AIRCRACK, bssid=bssid)
     on_line("[crack] aircrack-ng dictionary attack started")
     try:
-        rc, out, err = _run_tool(argv, timeout, on_proc=on_proc)
+        result = _run_tool(argv, timeout, on_proc=on_proc)
     except subprocess.TimeoutExpired:
         on_line("[crack] aircrack-ng timed out (partial wordlist tried)")
         return CrackResult(cracked=False, detail="timed out before exhausting the wordlist")
 
-    key = parse_aircrack_output(out)
+    rc, out, err = result
+    stopped = _tool_end(result, ac.path or AIRCRACK, timeout)
+    if stopped:
+        on_line(f"[crack] {stopped}")
+        return CrackResult(cracked=False, detail=stopped)
+
+    key = parse_aircrack_output(out) if rc == 0 else None
     if key is not None:
         on_line(f"[crack] KEY RECOVERED: {key}")
         return CrackResult(cracked=True, password=key, bssid=bssid, detail="key recovered")
@@ -769,8 +771,16 @@ def run_aircrack(capture: str, wordlist: str, on_line: Line,
     # nothing (no valid WPA handshake in the capture, wrong BSSID, or a tool error). Reporting the
     # latter as "dictionary exhausted" would be a fabricated honest-negative — the wordlist was NOT
     # tried, so the negative isn't trustworthy. Surface the real problem (mirrors run_hashcat).
-    if "keys tested" in out.lower():
+    if rc in (0, 1) and "keys tested" in out.lower():
         return CrackResult(cracked=False, detail="key not in wordlist (dictionary exhausted)")
+    if rc not in (0, 1):
+        detail = f"aircrack-ng failed (exit {rc}); its result is not known"
+        last = err.strip().splitlines()[-1].strip() if err.strip() else ""
+        if last:
+            on_line(f"[aircrack] {last}")
+            detail += f": {last}"
+        on_line(f"[crack] {detail}")
+        return CrackResult(cracked=False, detail=detail)
     detail = ("aircrack-ng tested no keys — the capture likely holds no valid WPA handshake for "
               "this target; the wordlist was NOT tried, so this is not a real exhaustion")
     if rc:
