@@ -44,6 +44,9 @@ SILENT_AFTER_AN_ANSWER = (
     "The app treats it as an unknown board again and has set its DTR line low, so a command it "
     "was running may have ended. It takes lines from the app again once it answers Identify, or "
     "once you mark it as a Flipper Zero.")
+SILENT_DTR_STILL_HIGH = (
+    SILENT + " The app asked the port to set its DTR line low, but the port reports its last "
+    "accepted DTR setting as high. A command may still be running.")
 OVERTAKEN = "Another identify of this port started after this one and took its place."
 
 DRAWING = [
@@ -657,7 +660,7 @@ def test_a_refused_low_set_does_not_report_a_fall(monkeypatch, unplug):
 
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
 
-    assert not result.identified and result.note == SILENT
+    assert not result.identified and result.note == SILENT_DTR_STILL_HIGH
     assert dm.port_state("COM7") is PortState.UNKNOWN
     assert port.dtr and conn.dtr_taken
 
