@@ -6,9 +6,9 @@ flash it on this computer, and why not.
 and the groups the rows are in, in the order a page shows them. The flash route asks the same
 list before it starts, so a program reads here the words a refused flash answers with.
 
-The route only reads. It writes nothing to the activity log, starts no program, asks nothing of
-the network and gives no path of the computer, so it takes a signed-in session and no request
-token.
+The list route starts no program and asks nothing of the network. Its requirement records can
+name the selected local tool path, so the route takes a signed-in session. The separate
+requirements request starts a bounded version probe only when ``check_versions=1`` is asked.
 """
 from __future__ import annotations
 

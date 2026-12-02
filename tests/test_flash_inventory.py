@@ -241,3 +241,10 @@ def test_recon_requirements_use_the_engine_answer_as_the_nmap_source():
     assert answer["nmap"]["path"] == "/chosen/nmap"
     assert answer["nmap"]["version"] == "7.95"
     assert answer["builtin"]["no_external_tool"]
+
+
+def test_an_unknown_backend_does_not_claim_it_needs_no_external_tool():
+    answer = flash_inventory.for_profile({"id": "custom", "backend": "teleport"})
+    assert answer["requirements"] == []
+    assert answer["no_external_tool"] == ""
+    assert "does not know" in answer["unknown_tool"]
