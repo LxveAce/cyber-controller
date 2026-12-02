@@ -27,7 +27,6 @@ import json
 import logging
 import os
 import re
-import subprocess
 import urllib.parse
 from dataclasses import dataclass
 from shutil import which
@@ -35,8 +34,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
-from src.core import kept_files
-from src.core import tails as _tails
+from src.core import flash_core, kept_files, tails as _tails, tool_process
 from src.core.backends import sd_backend as sd
 from src.core.resources import resource_path
 
@@ -337,10 +335,15 @@ def verify_gpg_detached(target_path: str, sig_path: str, fingerprint: Optional[s
         on_line("[os] gpg not found — skipping signature check (SHA-256 will be used instead).")
         return None
     try:
-        proc = subprocess.run([gpg, "--status-fd", "1", "--verify", sig_path, target_path],
-                              capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.SubprocessError) as exc:
+        proc = tool_process.capture([gpg, "--status-fd", "1", "--verify", sig_path, target_path],
+                                    whole=120)
+    except OSError as exc:
         on_line(f"[os] gpg verify error: {exc}")
+        return None
+    if isinstance(proc.code, tool_process.Cut) or not proc.seen_gone:
+        end = flash_core.tool_ended(proc.code, gpg, seen_gone=proc.seen_gone,
+                                    whole=120, on_port=False, writes_board=False)
+        on_line(f"[os] gpg verify error: {end.message}")
         return None
     status = proc.stdout + proc.stderr
     flat = status.replace(" ", "")
@@ -362,6 +365,11 @@ def verify_gpg_detached(target_path: str, sig_path: str, fingerprint: Optional[s
         on_line("[os] GPG sig from a REVOKED or EXPIRED key/signature -- REFUSING to trust it "
                 "(re-download the image + a current signature).")
         return False
+    if have_good and proc.code != 0:
+        end = flash_core.tool_ended(proc.code, gpg, whole=120,
+                                    on_port=False, writes_board=False)
+        on_line(f"[os] gpg verify error: {end.message}")
+        return None
     if not have_good:
         # No good signature came back. Tell apart "can't establish authenticity" from "the signature is
         # bad". The normal case for a fresh box is that the pinned signing key simply isn't in the keyring
@@ -397,10 +405,15 @@ def verify_gpg_clearsigned(clearsigned_path: str, fingerprint: Optional[str],
         on_line("[os] no pinned key fingerprint — a clearsigned hashes file can't establish authenticity.")
         return None
     try:
-        proc = subprocess.run([gpg, "--status-fd", "1", "--verify", clearsigned_path],
-                              capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.SubprocessError) as exc:
+        proc = tool_process.capture([gpg, "--status-fd", "1", "--verify", clearsigned_path],
+                                    whole=120)
+    except OSError as exc:
         on_line(f"[os] gpg clearsign verify error: {exc}")
+        return None
+    if isinstance(proc.code, tool_process.Cut) or not proc.seen_gone:
+        end = flash_core.tool_ended(proc.code, gpg, seen_gone=proc.seen_gone,
+                                    whole=120, on_port=False, writes_board=False)
+        on_line(f"[os] gpg clearsign verify error: {end.message}")
         return None
     status = proc.stdout + proc.stderr
     flat = status.replace(" ", "")
@@ -411,6 +424,11 @@ def verify_gpg_clearsigned(clearsigned_path: str, fingerprint: Optional[str],
                 "trust them (re-download a current clearsigned hashes file).")
         return False
     have_good = "GOODSIG" in status
+    if have_good and proc.code != 0:
+        end = flash_core.tool_ended(proc.code, gpg, whole=120,
+                                    on_port=False, writes_board=False)
+        on_line(f"[os] gpg clearsign verify error: {end.message}")
+        return None
     if not have_good:
         # Same trichotomy as verify_gpg_detached: a missing pinned key (NO_PUBKEY/ERRSIG) can't establish
         # authenticity and defers to SHA-256 (None); a genuinely bad clearsign hard-refuses (False).

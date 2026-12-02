@@ -8,7 +8,9 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import sys
 
+import psutil
 import pytest
 
 from src.core import os_catalog as oc
@@ -251,12 +253,13 @@ def test_flash_checksums_sig_bad_sig_refuses(img, monkeypatch):
 _PARROT_FPR = "B711822346552E4D92DA02DF7A8286AF0E81EE4A"
 
 
-def _mock_gpg_status(monkeypatch, status, *, code=0, seen_gone=True):
+def _mock_gpg_status(monkeypatch, status, *, code=0, seen_gone=True, stderr=False):
     monkeypatch.setattr(oc, "_gpg", lambda: "gpg")
     monkeypatch.setattr(subprocess, "run", lambda *_a, **_k:
                         (_ for _ in ()).throw(AssertionError("must use owned capture")))
     monkeypatch.setattr(tool_process, "capture", lambda *_a, **_k:
-                        tool_process.CaptureResult(code, status, "", seen_gone))
+                        tool_process.CaptureResult(code, "" if stderr else status,
+                                                   status if stderr else "", seen_gone))
 
 
 @pytest.mark.parametrize("verify,args", [
@@ -277,7 +280,48 @@ def test_gpg_good_status_needs_zero_exit_and_whole_tree(monkeypatch, verify, arg
 
     assert verify(*args, _PARROT_FPR, lines.append) is not True
     if isinstance(code, tool_process.Cut) or not gone:
-        assert any("tool" in line for line in lines)
+        assert any("could not be started" in line or "tool" in line for line in lines)
+
+
+@pytest.mark.parametrize("verify,args,tail", [
+    (oc.verify_gpg_detached, ("img", "sig"), ["sig", "img"]),
+    (oc.verify_gpg_clearsigned, ("hashes.txt",), ["hashes.txt"]),
+])
+def test_gpg_ends_child_that_keeps_good_status_output_open(monkeypatch, verify, args, tail):
+    actual_capture = tool_process.capture
+    child_pid = []
+    child_script = "import threading; threading.Event().wait()"
+    script = ("import subprocess, sys\n"
+              f"child = subprocess.Popen([sys.executable, '-c', {child_script!r}], "
+              "stdout=sys.stdout, stderr=sys.stderr)\n"
+              f"print('[GNUPG:] VALIDSIG {_PARROT_FPR}', flush=True)\n"
+              "print('[GNUPG:] GOODSIG', flush=True)\n"
+              "print('child', child.pid, flush=True)\n")
+
+    def fake_gpg_capture(argv, *, whole):
+        assert argv == ["fake-gpg", "--status-fd", "1", "--verify", *tail]
+        assert whole == 120
+
+        def saw_line(line, is_error):
+            if not is_error and line.startswith("child "):
+                child_pid.append(int(line.split()[1]))
+                monkeypatch.setattr(tool_process, "LEFT_OPEN", 0)
+
+        return actual_capture([sys.executable, "-c", script], whole=whole, on_line=saw_line)
+
+    monkeypatch.setattr(oc, "_gpg", lambda: "fake-gpg")
+    monkeypatch.setattr(tool_process, "capture", fake_gpg_capture)
+    lines = []
+
+    assert verify(*args, _PARROT_FPR, lines.append) is None
+    assert child_pid
+    try:
+        child = psutil.Process(child_pid[0])
+        child.wait(timeout=10)
+        assert not child.is_running() or child.status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        pass
+    assert any("output open" in line for line in lines)
 
 
 def test_verify_gpg_detached_no_fingerprint_defers_not_trusts(monkeypatch):
@@ -292,19 +336,19 @@ def test_verify_gpg_detached_missing_pubkey_defers_to_sha(monkeypatch):
     # emits NO_PUBKEY/ERRSIG with no VALIDSIG. That must return None (defer to SHA-256), NOT False —
     # otherwise a genuine download is hard-refused with a misleading "signature is NOT valid" for every
     # user who never imported the key.
-    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n")
+    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n", code=1)
     assert oc.verify_gpg_detached("img", "sig", _PARROT_FPR, _silent) is None
 
 
 def test_verify_gpg_detached_bad_signature_still_refuses(monkeypatch):
     # A genuinely bad/forged signature (BADSIG, no missing-key marker) must still hard-refuse (False),
     # so the missing-pubkey relaxation does not weaken tamper detection.
-    _mock_gpg_status(monkeypatch, f"[GNUPG:] BADSIG {_PARROT_FPR} signer\n")
+    _mock_gpg_status(monkeypatch, f"[GNUPG:] BADSIG {_PARROT_FPR} signer\n", code=1)
     assert oc.verify_gpg_detached("img", "sig", _PARROT_FPR, _silent) is False
 
 
 def test_verify_clearsigned_missing_pubkey_defers_to_sha(monkeypatch):
-    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n")
+    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n", code=1)
     assert oc.verify_gpg_clearsigned("hashes.txt", _PARROT_FPR, _silent) is None
 
 
@@ -326,7 +370,8 @@ def test_flash_kali_missing_pubkey_falls_to_sha_with_note(img, monkeypatch):
 
 
 def test_verify_clearsigned_good_matching_fingerprint(monkeypatch):
-    _mock_gpg_status(monkeypatch, f"[GNUPG:] VALIDSIG {_PARROT_FPR}\n[GNUPG:] GOODSIG\n")
+    _mock_gpg_status(monkeypatch, f"[GNUPG:] VALIDSIG {_PARROT_FPR}\n[GNUPG:] GOODSIG\n",
+                     stderr=True)
     assert oc.verify_gpg_clearsigned("hashes.txt", _PARROT_FPR, _silent) is True
 
 
