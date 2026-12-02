@@ -63,6 +63,7 @@ KEPT_FILES = 3
 REPEAT_SECONDS = 60.0
 #: The first record of a file that continues the chain of the file before it.
 CONTINUED = "log_continued"
+RESTARTED = "log_chain_restarted"
 CLEARED = "log_cleared"
 #: The record of a clear the system stopped part way, with how many records went before.
 CLEARED_IN_PART = "log_cleared_in_part"
@@ -660,6 +661,13 @@ class AuditTrail:
         if held:
             self._mend_torn_tail(path)
             return
+        with closing(_lines_from_the_end(path)) as lines:
+            last = next(lines, None)
+        if last is not None and _holds_a_whole(last):
+            try:
+                _read(last)
+            except ValueError:
+                return
         log.warning("A torn last line of %s was not mended: the file is in use, and the lock "
                     "other processes share could not be taken. The line is kept.", path.name)
         with open(path, "ab") as fh:
@@ -690,6 +698,45 @@ class AuditTrail:
         entry = AuditEntry(self._now(), CONTINUED, {"file_before": self._older(1).name}, last)
         self._write(self._persist_path, entry)
         return entry.entry_hash
+
+    def _restart_broken_tail(self, held: bool) -> bool:
+        """Set aside a file whose last line has no hash before writing another record."""
+        path = self._persist_path
+        assert path is not None
+        if not path.exists():
+            return True
+        with closing(_lines_from_the_end(path)) as lines:
+            last = next(lines, None)
+        if last is None:
+            return True
+        try:
+            _read(last)
+            return True
+        except ValueError:
+            if not _holds_a_whole(last):
+                return True
+        if not held:
+            raise OSError(errno.EBUSY, "The activity log lock is held")
+        empty = self._empty_place()
+        if empty is None:
+            return False
+        places = [path, *(self._older(number) for number in range(1, empty + 1))]
+        moved = []
+        try:
+            for source, target in reversed(list(zip(places, places[1:]))):
+                os.replace(source, target)
+                moved.append((source, target))
+            entry = AuditEntry(self._now(), RESTARTED, {
+                "file_before": self._older(1).name,
+                "reason": "The previous file ends in a line with no usable record hash. "
+                          "This segment cannot be linked to it.",
+            }, _GENESIS_HASH)
+            self._write(path, entry)
+        except OSError:
+            for source, target in reversed(moved):
+                os.replace(target, source)
+            raise
+        return True
 
     def _room(self) -> bool:
         """Whether the log takes another record. At the limit each file up to the lowest empty
@@ -910,6 +957,8 @@ class AuditTrail:
                 with self._locked() as held:
                     try:
                         self._end_the_last_line(held)
+                        if not self._restart_broken_tail(held):
+                            return self._count(action, details, self.not_written())
                         return self._put(action, details)
                     except OSError as refused:
                         # Each call before the refused one left the files as they were, or
