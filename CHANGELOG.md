@@ -559,7 +559,6 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - An unexpected error during backup, restore, erase or a flash of your own file no longer puts the system's error text, which may contain a private path, in the answer or progress event. The answer says the app cannot tell how far the work got and points to a diagnostic report; the full error stays in the local log.
 - A UF2 bootloader drive is found when its top-level `INFO_UF2.TXT` file uses uppercase, lowercase or mixed-case ASCII letters. The board's Model and Board-ID come from the file that was found.
 - A UF2 drive with two information files whose names differ only by case is refused before the firmware copy. The answer says to keep one information file on that drive.
-- A firmware the flash list refuses gives its reason before the app asks for a port, including when no port was selected.
 
 ## [2.0.1] — 2026-09-04
 
