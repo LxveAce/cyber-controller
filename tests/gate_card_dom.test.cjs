@@ -363,7 +363,7 @@ test('a mark for a drive that is not listed, and marks that are no text, show no
 test('the policy that is chosen is sent with the current password', async () => {
   const p = await page({ state: withBoth(), answers: { '/api/gate/policy': ok(withBoth({ policy: 'either' })) } });
   assert.deepEqual(p.field('gate-policy').children.map(option => [option.value, option.textContent]), [
-    ['both', 'the password and the key'], ['either', 'the password or the key'],
+    ['both', 'the password and the key together'], ['either', 'the password or the key'],
     ['password', 'the password alone'], ['key', 'the key alone']]);
   p.type('gate-policy', 'either');
   p.type('gate-current', 'p0');
