@@ -285,7 +285,8 @@ def test_a_split_row_asks_its_own_question_after_the_danger_yes(ws):
     assert danger.status_code == 403
     assert (doubt.status_code, doubt.get_json().get("label"),
             doubt.get_json().get("number_doubt")) == (403, ROW_QUESTION, True)
-    assert ws.post("/api/targets/action", {**body, "confirm": True}).get_json().get("label") == ROW_QUESTION
+    repeat = ws.post("/api/targets/action", {**body, "confirm": True})
+    assert repeat.get_json().get("label") == ROW_QUESTION
     assert conn.wire == ["scanall\n", "info -a 1\n"]
     neighbour = ws.pool.get("ap:" + B)
     assert neighbour is not None
@@ -330,7 +331,9 @@ def test_a_new_split_row_after_the_acknowledgement_requires_a_new_yes(ws, monkey
                         lambda _seconds: emit(conn, printed(B, "New\ncut", kept=False)))
     again = ws.post("/api/targets/action", {**body, "acknowledge_number_doubt": True})
 
-    assert (again.status_code, again.get_json().get("label")) == (403, ROW_QUESTION), again.get_json()
+    assert (again.status_code, again.get_json().get("label")) == (
+        403, ROW_QUESTION
+    ), again.get_json()
     assert conn.wire == ["scanall\n", "info -a 1\n", "info -a 1\n"]
 
 

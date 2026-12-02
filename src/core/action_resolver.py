@@ -736,7 +736,8 @@ def run_target_action(
                                  offered.danger, pending_words[0], doubt_question=True)
             accepted_doubt = stamp
         words = ask_words(offered) if must_ask else ""
-        if words and not pending_doubt and (confirmed is not True or not asked.take(question, words)):
+        if (words and not pending_doubt
+                and (confirmed is not True or not asked.take(question, words))):
             return ask(words)
         try:
             run = _checked_run(dm, binding, target, offered, port, origin=origin, hear=hear,
