@@ -421,6 +421,27 @@ def test_device_held_text_leaves_leave_a_note_and_record(rig, ring, field, held,
     assert "False" not in made.gather().known.device_names
 
 
+def test_preview_and_download_remove_every_device_held_name_in_the_same_bytes(rig, ring):
+    made = rig()
+    names = ("banner-air-name", "telemetry-air-name", "alert-air-name",
+             "snapshot-air-name", "link-air-name")
+    made.devices.add_device(Device(
+        port="COM7", fw_banner=names[0], telemetry={"target_said": names[1]},
+        last_alert={"vendor": names[2]}, last_snapshot={"nearby": [names[3]]},
+        link={"peer": names[4]}))
+    logged(ring, " ".join(names))
+
+    answer = made.make(note=" ".join(names))
+    body = answer.get_json()
+    downloaded = made.client.get(f"/api/diagnostics/{body['id']}")
+
+    assert answer.status_code == downloaded.status_code == 200
+    assert all(name not in body["text"] for name in names)
+    assert body["text"].count("<device-name>") == 2 * len(names)
+    assert downloaded.data == body["text"].encode("utf-8")
+    assert hashlib.sha256(downloaded.data).hexdigest() == body["sha256"]
+
+
 def test_a_board_s_serial_number_and_its_tags_are_handed_over_as_its_names(rig):
     made = rig()
     made.devices.add_device(Device(port="COM7", name="COM7", serial_number=" A50285BI ",
@@ -1462,6 +1483,20 @@ def test_a_device_manager_that_raises_leaves_its_facts_out(rig, monkeypatch):
     assert facts == {"ui": "web"}
     assert (known.device_names, known.ports) == ((), ())
     assert not_listed == ("device-name", "port")
+
+
+def test_a_device_source_error_keeps_its_text_out_of_the_report(rig, monkeypatch):
+    def raises(_self):
+        raise RuntimeError("private-air-name from a device")
+
+    monkeypatch.setattr(DeviceManager, "list_devices", raises)
+    answer = rig().make(note="ordinary note", logs="none")
+    text = answer.get_json()["text"]
+
+    assert answer.status_code == 200
+    assert "private-air-name" not in text
+    assert "RuntimeError" not in text
+    assert could_not_list("device names or serial numbers", "port names")[0] in text
 
 
 @pytest.mark.parametrize("held", [
