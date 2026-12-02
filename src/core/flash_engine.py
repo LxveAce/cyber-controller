@@ -1682,10 +1682,11 @@ class FlashEngine:
             said.append(line)
             on_line(line)
 
-        code = flash_core._run_stream(argv, capture)
+        result = flash_core.stream_result(flash_core._run_stream(argv, capture, result=True), said)
+        code, seen_gone = result
         if flash_core.cancelled(said) and not flash_core.ended_said(said):
             return self._refused(progress, _cancelled("flash"), stopped=STOPPED_CANCELLED)
-        return self._tool_ended(code, program, progress)
+        return self._tool_ended(code, program, progress, seen_gone=seen_gone)
 
     def _build_for_board(self, core, assets, chip, requested, on_line, progress):
         """The build to write to a board with *chip*, or the refusal that says why none is.
@@ -1812,7 +1813,8 @@ class FlashEngine:
 
         if cancelled := self._cancelled_at_the_write(progress, chip):
             return cancelled
-        rc = run(capture)
+        result = flash_core.stream_result(run(capture), said)
+        rc = result.code
         if rc is tool_process.NOT_STARTED:
             return self._refused(progress, _not_started("esptool"), chip=chip)
         cut = _cut_short(said, "flash")
@@ -1821,6 +1823,8 @@ class FlashEngine:
             if progress:
                 progress(0, message)
             return FlashOutcome(False, message=message, wrote=wrote, chip=chip, stopped=stopped)
+        if not result.seen_gone:
+            return replace(self._tool_ended(rc, "esptool", progress, seen_gone=False), chip=chip)
         needs_mb = flash_core.flash_needed_mb(image, header_kept=header_kept[0])
         warn = flash_core.flash_size_mismatch_warning(needs_mb, detected_mb[0]) if rc == 0 else None
         if warn:
@@ -2246,8 +2250,8 @@ class FlashEngine:
         on_line(f"[nrf_dfu] building DFU package from raw hex {os.path.basename(hex_path)}")
         # Packaging uses local files only. The port stays closed.
         with tool_process.off_the_port():
-            rc = flash_core._run_stream(argv, on_line)
-        if rc != 0:
+            result = flash_core.stream_result(flash_core._run_stream(argv, on_line, result=True))
+        if result.code != 0 or not result.seen_gone:
             on_line("[nrf_dfu] pkg generate failed — cannot build the DFU package from the hex.")
             return None
         return out_zip
@@ -2605,15 +2609,19 @@ class FlashEngine:
             on_line(line)
 
         try:
-            code = flash_core._run_stream(flash_core.esptool_argv(
+            result = flash_core.stream_result(flash_core._run_stream(flash_core.esptool_argv(
                 "--chip", board.chip, "--port", port, "--baud", str(baud),
-                "read_flash", "0x0", size, path), capture)
+                "read_flash", "0x0", size, path), capture, result=True), said)
+            code = result.code
             got = os.path.getsize(path) if os.path.isfile(path) else 0
             if code is tool_process.NOT_STARTED:
                 return ended(_not_started("esptool", "backup"), chip=board.chip)
             cut = _cut_short(said, "backup")
             if cut:
                 return ended(cut[0], chip=board.chip, stopped=cut[2])
+            if not result.seen_gone:
+                return ended(f"No backup was made. {tool_process.NOT_SEEN_GONE}",
+                             chip=board.chip, stopped=STOPPED_NOT_GONE)
             if code != 0:
                 return ended(_esptool_said("Backup failed.", said), chip=board.chip)
             if got != int(size, 16):
@@ -2715,9 +2723,11 @@ class FlashEngine:
             return refused(held, chip=board.chip)
         if not self._writing():
             return refused(_cancelled("restore"), chip=board.chip, stopped=STOPPED_CANCELLED)
-        code = flash_core._run_stream(flash_core.esptool_argv(
+        result = flash_core.stream_result(flash_core._run_stream(flash_core.esptool_argv(
             "--chip", board.chip, "--port", port, "--baud", str(baud),
-            "write_flash", "-z", *flash_core.AS_IT_IS, "0x0", copy), capture)
+            "write_flash", "-z", *flash_core.AS_IT_IS, "0x0", copy), capture,
+            result=True), said)
+        code = result.code
         if code is tool_process.NOT_STARTED:
             return refused(_not_started("esptool", "restore"), chip=board.chip)
         cut = _cut_short(said, "restore")
@@ -2727,6 +2737,10 @@ class FlashEngine:
                 progress(0, message)
             return RestoreOutcome(False, message=message, wrote=wrote, chip=board.chip,
                                   stopped=stopped)
+        if not result.seen_gone:
+            ended = self._tool_ended(code, "esptool", progress, seen_gone=False)
+            return RestoreOutcome(False, message=ended.message, wrote=None, chip=board.chip,
+                                  stopped=ended.stopped)
         if code != 0:
             message = _esptool_said("Restore failed.", said)
             if progress:
@@ -2778,7 +2792,8 @@ class FlashEngine:
             if progress:
                 progress(0, message)
             return EraseOutcome(False, message=message, chip=chip, stopped=STOPPED_CANCELLED)
-        code = flash_core.erase(port, chip, capture)
+        result = flash_core.stream_result(flash_core.erase(port, chip, capture), said)
+        code = result.code
         if code is tool_process.NOT_STARTED:
             message = _not_started("esptool", "erase")
             if progress:
@@ -2791,6 +2806,10 @@ class FlashEngine:
                 progress(0, message)
             return EraseOutcome(False, message=message, started=started, chip=chip,
                                 stopped=stopped)
+        if not result.seen_gone:
+            ended = self._tool_ended(code, "esptool", progress, seen_gone=False)
+            return EraseOutcome(False, message=ended.message, started=None, chip=chip,
+                                stopped=ended.stopped)
         message = "" if code == 0 else _esptool_said("Erase failed.", said)
         if progress:
             progress(100 if code == 0 else 0, message or "Erase complete")
@@ -3025,7 +3044,8 @@ class FlashEngine:
                         detected = self._detect_flash_size(port, chip, capture)
                         if detected is None:
                             if progress_callback:
-                                progress_callback(0, _cut_short(said, "backup")[0])
+                                cut = _cut_short(said, "backup")
+                                progress_callback(0, cut[0] if cut else tool_process.NOT_SEEN_GONE)
                             with self._lock:
                                 self._status = FlashStatus.ERROR
                             return False
@@ -3038,18 +3058,21 @@ class FlashEngine:
                     "--chip", chip, "--port", port, "--baud", str(baud),
                     "read_flash", "0x0", size, str(output_path),
                 )
-                rc = flash_core._run_stream(argv, capture)
-                ok = rc == 0
+                result = flash_core.stream_result(
+                    flash_core._run_stream(argv, capture, result=True), said)
+                cut = _cut_short(said, "backup")
+                ok = result.code == 0 and result.seen_gone and not cut
                 if ok:
                     # Drop a self-documenting sidecar next to the .bin so the image isn't an opaque blob:
                     # it records the chip, the flash size (and whether that was DETECTED or a 4 MB guess),
                     # and a SHA-256 — enough for a listing/restore flow to identify and safely reuse it.
                     self._write_backup_meta(str(output_path), chip=chip, port=port,
                                             flash_size=size, size_detected=size_detected, on_line=on_line)
-                cut = _cut_short(said, "backup")
                 if progress_callback:
                     if cut:
                         progress_callback(0, cut[0])
+                    elif not result.seen_gone:
+                        progress_callback(0, f"No backup was made. {tool_process.NOT_SEEN_GONE}")
                     elif ok and not size_detected:
                         progress_callback(100, "Backup complete — ⚠ flash size not detected (assumed 4 MB, "
                                                "may be truncated on a larger board)")
@@ -3108,8 +3131,11 @@ class FlashEngine:
             on_line(s)
 
         try:
-            flash_core._run_stream(
-                flash_core.esptool_argv("--chip", chip, "--port", port, "flash_id"), cap)
+            result = flash_core.stream_result(flash_core._run_stream(
+                flash_core.esptool_argv("--chip", chip, "--port", port, "flash_id"),
+                cap, result=True), lines)
+            if not result.seen_gone:
+                return None
         except Exception as exc:  # noqa: BLE001 — detection is best-effort; fall back to 4 MB
             on_line(f"[backup] flash-size detection failed ({exc}); assuming 4 MB")
         if _cut_short(lines, "backup"):
