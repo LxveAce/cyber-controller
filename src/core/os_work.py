@@ -298,6 +298,9 @@ class OSWorkService:
                 raise ValueError("image changed after preparation")
         except Exception as exc:
             with self._lock:
+                if job.phase != "checking":
+                    job.scratch.cleanup()
+                    raise ValueError("application is closing") from exc
                 if self._closing:
                     raise ValueError("application is closing") from exc
                 if job.phase == "checking":
@@ -305,6 +308,9 @@ class OSWorkService:
                                  f"confirmation refused: {exc}; nothing was written")
             raise
         with self._lock:
+            if job.phase != "checking":
+                job.scratch.cleanup()
+                raise ValueError("application is closing")
             if self._closing:
                 self._finish(job, "failure", "app closed before writing; nothing was written")
                 raise ValueError("application is closing")
@@ -374,6 +380,21 @@ class OSWorkService:
                     self._event(job)
                 elif job.phase in ("writing", "read-back"):
                     self._event(job, "waiting")
+
+    def stop_checking_for_close(self) -> list[str]:
+        """Spend confirmations being checked without closing admission for other work."""
+        with self._lock:
+            stopped = []
+            for job in self._jobs.values():
+                if job.phase == "checking":
+                    stopped.append(job.disk["name"])
+                    job.confirmation = ""
+                    job.phase = "failure"
+                    job.message = "app close requested before writing; nothing was written"
+                    job.terminal = True
+                    self._busy.discard(job.disk["identity"])
+                    self._event(job)
+            return stopped
 
     def active_writes(self) -> list[str]:
         with self._lock:
