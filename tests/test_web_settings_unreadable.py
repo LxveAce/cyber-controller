@@ -129,7 +129,7 @@ def test_the_notice_can_be_accepted_while_the_settings_cannot_be_opened(client, 
     answer = client.post("/api/first-run", json={}, headers=TOKEN)
 
     assert answer.status_code == 200
-    assert answer.get_json() == {"due": False, "problem": HELD}
+    assert answer.get_json() == {"due": False, "problem": HELD, "run_only": True}
     assert not notice_is_open(client)
     untouched(refused)
 
@@ -140,9 +140,11 @@ def test_what_is_set_while_the_settings_cannot_be_opened_holds_for_the_run(clien
 
     assert answer.status_code == 200
     assert answer.get_json()["problem"] == HELD
+    assert answer.get_json()["run_only"] is True
     assert answer.get_json()["settings"]["serial"]["default_baud"] == 230400
     body = client.get("/api/settings").get_json()
     assert body["settings"]["serial"]["default_baud"] == 230400 and body["problem"] == HELD
+    assert "run_only" not in body
     untouched(refused)
 
 
@@ -152,6 +154,7 @@ def test_a_reset_while_the_settings_cannot_be_opened_holds_for_the_run(client, r
     answer = client.post("/api/settings", json={"reset": True}, headers=TOKEN)
 
     assert answer.status_code == 200 and answer.get_json()["problem"] == HELD
+    assert answer.get_json()["run_only"] is True
     assert client.get("/api/settings").get_json()["settings"]["serial"]["default_baud"] == 115200
     untouched(refused)
 
@@ -169,7 +172,8 @@ def test_the_ruview_address_saved_while_the_file_is_refused_says_it_holds_for_th
     answer = client.post("/api/ruview/config", json={"url": ""}, headers=TOKEN)
 
     assert answer.status_code == 200
-    assert answer.get_json() == {"url": "", "token_set": False, "problem": HELD}
+    assert answer.get_json() == {"url": "", "token_set": False,
+                                 "problem": HELD, "run_only": True}
     untouched(refused)
 
 
@@ -228,7 +232,8 @@ def test_the_nmap_path_of_the_recon_routes_holds_for_the_run_while_the_file_is_r
     answer = local.post("/api/recon/engines/nmap", json={"path": NMAP}, headers=TOKEN)
 
     assert answer.status_code == 200
-    assert answer.get_json() == {**NoRecon().engines(NMAP), "problem": HELD}
+    assert answer.get_json() == {**NoRecon().engines(NMAP), "problem": HELD,
+                                 "run_only": True}
     assert local.get("/api/settings").get_json()["problem"] == HELD
     assert S.load_settings()["recon"]["nmap_path"] == NMAP
     untouched(refused)
@@ -258,6 +263,21 @@ def on_disk(path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def test_edits_after_a_successful_set_aside_are_reported_as_written(client, path):
+    set_aside(client, path)
+
+    notice = client.post("/api/first-run", json={}, headers=TOKEN).get_json()
+    saved = client.post("/api/settings", json={"serial": {"default_baud": 9600}},
+                        headers=TOKEN).get_json()
+    reset = client.post("/api/settings", json={"reset": True}, headers=TOKEN).get_json()
+
+    assert notice["due"] is False and "run_only" not in notice
+    assert saved["ok"] is True and "run_only" not in saved
+    assert reset["ok"] is True and "run_only" not in reset
+    assert on_disk(path)["serial"]["default_baud"] == 115200
+    assert on_disk(path)["_disclaimer_ack"] is True
+
+
 def test_the_nmap_path_saved_after_the_file_was_set_aside_says_nothing_is_wrong(local, path):
     set_aside(local, path)
 
@@ -284,7 +304,8 @@ def test_the_ruview_address_and_token_saved_while_the_file_is_refused_hold_for_t
     answer = client.post("/api/ruview/config", json={"url": URL, "token": "abc"}, headers=TOKEN)
 
     assert answer.status_code == 200
-    assert answer.get_json() == {"url": URL, "token_set": True, "problem": HELD}
+    assert answer.get_json() == {"url": URL, "token_set": True,
+                                 "problem": HELD, "run_only": True}
     assert S.load_settings()["ruview"] == {"url": URL, "token": "abc"}
     untouched(refused)
 
@@ -293,7 +314,8 @@ def test_the_nmap_path_cleared_while_the_file_is_refused_holds_for_the_run(local
     answer = local.post("/api/recon/engines/nmap", json={"path": ""}, headers=TOKEN)
 
     assert answer.status_code == 200
-    assert answer.get_json() == {**NoRecon().engines(""), "problem": HELD}
+    assert answer.get_json() == {**NoRecon().engines(""), "problem": HELD,
+                                 "run_only": True}
     assert S.load_settings()["recon"]["nmap_path"] == ""
     untouched(refused)
 

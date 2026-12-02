@@ -2144,11 +2144,13 @@ def create_app(
             "uploads": {"wigle_token_set": bool(s["uploads"]["wigle_token"])},
         }
 
-    def _with_problem(body: dict) -> dict:
+    def _with_problem(body: dict, *, changed: bool = False) -> dict:
         """*body*, with what a person is told when the settings could not be read or opened."""
         problem = app_settings.problem()
         if problem:
             body["problem"] = problem
+            if changed and not app_settings.last_change_written():
+                body["run_only"] = True
         return body
 
     @app.route("/api/settings")
@@ -2186,7 +2188,7 @@ def create_app(
             _follow_auto_check(committed)
             _audit("web_settings_reset")
             return jsonify(_with_problem({"ok": True, "reset": True,
-                                          "settings": _settings_public(committed)}))
+                                          "settings": _settings_public(committed)}, changed=True))
 
         from src.core.firmware_vault import vault_dir_problem
 
@@ -2296,7 +2298,8 @@ def create_app(
             return jsonify({"ok": False, "errors": ["write_failed"]}), 500
         _follow_auto_check(committed)
         _audit("web_settings_saved")
-        return jsonify(_with_problem({"ok": True, "settings": _settings_public(committed)}))
+        return jsonify(_with_problem({"ok": True, "settings": _settings_public(committed)},
+                                     changed=True))
 
     @app.route("/api/first-run", methods=["POST"])
     @requires_auth
@@ -2305,7 +2308,7 @@ def create_app(
         """Record that the user accepted the notice, in the setting the desktop window used."""
         app_settings.patch_settings({safety.KEY_DISCLAIMER_ACK: True})
         _audit("first_run_acknowledged", user=session.get("user"))
-        return jsonify(_with_problem({"due": False}))
+        return jsonify(_with_problem({"due": False}, changed=True))
 
     @app.route("/api/version")
     @requires_auth

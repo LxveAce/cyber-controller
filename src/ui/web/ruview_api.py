@@ -119,6 +119,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         answer = {"url": url, "token_set": bool(token)}
         if not app_settings.last_change_written():
             answer["problem"] = app_settings.problem()
+            answer["run_only"] = True
         return jsonify(answer)
 
     # ── what it says ──────────────────────────────────────────────────
