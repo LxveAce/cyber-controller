@@ -59,6 +59,8 @@ const VALID = {
     security: { secure_container: false }, vault: { dir: "/data/vault" }, uploads: { wigle_token_set: false },
   },
 };
+const heldProblem = "Your settings could not be opened. What you set now holds until the app closes.";
+const heldStatus = "In use now, but not written to disk. This change will be lost when the app closes. " + heldProblem;
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 
 async function loaded(src) {                 // a harness with the initial /api/settings load already resolved
@@ -131,15 +133,15 @@ test("editing Theme clears the saved confirmation", async () => {
 test("a held save says it only lasts for this run", async () => {
   const f = await loaded(block);
   f.el("set-save").fire("click"); await flush();
-  f.post().res({ ...VALID, run_only: true }); await flush();
-  assert.equal(f.status(), "Changes hold until the app closes. Settings were not written.");
+  f.post().res({ ...VALID, run_only: true, problem: heldProblem }); await flush();
+  assert.equal(f.status(), heldStatus);
 });
 
 test("a held reset also says it only lasts for this run", async () => {
   const f = await loaded(block);
   f.el("set-reset").fire("click"); await flush();
-  f.post().res({ ...VALID, reset: true, run_only: true }); await flush();
-  assert.equal(f.status(), "Changes hold until the app closes. Settings were not written.");
+  f.post().res({ ...VALID, reset: true, run_only: true, problem: heldProblem }); await flush();
+  assert.equal(f.status(), heldStatus);
 });
 
 test("saved shows the confirmation", async () => {
@@ -150,20 +152,18 @@ test("saved shows the confirmation", async () => {
 test("a run-only save says it is not on disk", async () => {
   const f = await loaded(block);
   f.el("set-save").fire("click"); await flush();
-  f.post().res({ ...VALID, run_only: true,
-    problem: "Your settings could not be opened. What you set now holds until the app closes." });
+  f.post().res({ ...VALID, run_only: true, problem: heldProblem });
   await flush();
-  assert.match(f.status(), /until the app closes/);
+  assert.equal(f.status(), heldStatus);
   assert.doesNotMatch(f.status(), /saved/);
 });
 
 test("a run-only reset says it is not on disk", async () => {
   const f = await loaded(block);
   f.el("set-reset").fire("click"); await flush();
-  f.post().res({ ...VALID, reset: true, run_only: true,
-    problem: "Your settings could not be opened. What you set now holds until the app closes." });
+  f.post().res({ ...VALID, reset: true, run_only: true, problem: heldProblem });
   await flush();
-  assert.match(f.status(), /until the app closes/);
+  assert.equal(f.status(), heldStatus);
   assert.doesNotMatch(f.status(), /reset to defaults/);
 });
 

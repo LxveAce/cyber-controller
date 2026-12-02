@@ -5,6 +5,8 @@ const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), vm = require("node:vm"), path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
+const feedback = source.slice(source.indexOf("  function settingsWriteFeedback("),
+  source.indexOf("  (function firstRunNotice()"));
 const page = fs.readFileSync(path.join(__dirname, "../src/ui/web/templates/reform.html"), "utf8");
 const serialOptions = page.match(/id="set-serial-baud"[^>]*>(.*?)<\/select>/s)[1]
   .match(/<option>\d+<\/option>/g).map(function (option) { return option.slice(8, -9); });
@@ -75,6 +77,7 @@ function setup() {
     postJSON(url, body) { return new Promise(function (res, rej) { calls.push({ url, body, type: "post", res, rej }); }); },
     setDepth(mode) { depths.push(mode); },
   });
+  vm.runInContext(feedback, ctx);
   vm.runInContext(helpers, ctx);
   vm.runInContext(block, ctx);
   return {
