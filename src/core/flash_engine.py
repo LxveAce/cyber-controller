@@ -816,11 +816,20 @@ NO_UF2_BOARD = ("Nothing was written. No board in bootloader mode was found. Put
                 "bootloader mode, so that it shows up as a drive, and flash again.")
 
 
-def _uf2_board(drive: str) -> str:
+def _uf2_information_files(drive: str) -> list[str]:
+    try:
+        names = os.listdir(drive)
+    except OSError:
+        return []
+    return [name for name in names if name.isascii() and name.upper() == _UF2_INFO
+            and os.path.isfile(os.path.join(drive, name))]
+
+
+def _uf2_board(drive: str, info_name: str) -> str:
     """*drive*, with the Model and the Board-ID its ``INFO_UF2.TXT`` gives. A board wrote that
     file, so only plain text of it is shown."""
     try:
-        with open(os.path.join(drive, _UF2_INFO), "rb") as info:
+        with open(os.path.join(drive, info_name), "rb") as info:
             lines = info.read(4096).decode("utf-8", "replace").splitlines()
     except OSError:
         lines = []
@@ -835,7 +844,8 @@ def _uf2_board(drive: str) -> str:
 
 def _more_than_one_uf2_board(drives) -> str:
     return ("Nothing was written. More than one board is in bootloader mode: "
-            f"{', '.join(_uf2_board(drive) for drive in drives)}. Leave one plugged in and flash "
+            f"{', '.join(_uf2_board(drive, info) for drive, info in drives)}. "
+            "Leave one plugged in and flash "
             "again.")
 
 
@@ -2495,16 +2505,17 @@ class FlashEngine:
         target = profile.raw.get("uf2_target")
         # By the folder each one is: a mount folder can be a link to another, and list one
         # board twice.
-        found: dict[str, str] = {}
+        found: dict[str, tuple[str, str]] = {}
         for drive in [target] if target else self._uf2_candidate_volumes():
-            if os.path.isfile(os.path.join(drive, _UF2_INFO)):
-                found.setdefault(os.path.realpath(drive), drive)
+            infos = _uf2_information_files(drive)
+            if infos:
+                found.setdefault(os.path.realpath(drive), (drive, infos[0]))
         boards = list(found.values())
         if not boards:
             return self._refused(progress, NO_UF2_BOARD)
         if len(boards) > 1:
             return self._refused(progress, _more_than_one_uf2_board(boards))
-        drive = boards[0]
+        drive, _info = boards[0]
         on_line(f"[uf2] found UF2 bootloader volume: {drive}")
         if cancelled := self._cancelled_at_the_write(progress, stoppable=False):
             return cancelled

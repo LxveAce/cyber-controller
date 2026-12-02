@@ -1227,6 +1227,42 @@ def test_a_board_is_known_by_the_info_name_in_lowercase(rig, monkeypatch):
     assert asked == ["info_uf2.txt"] and copied(folders) == [folders[0].name]
 
 
+@pytest.mark.parametrize("name", ["INFO_UF2.TXT", "info_uf2.txt", "InFo_Uf2.TxT"])
+def test_each_ascii_case_of_the_info_name_shows_its_model_and_board_id(
+        rig, monkeypatch, name):
+    folders = drives(rig, monkeypatch, None, "UF2 Bootloader\n")
+    (folders[0] / name).write_text("Model: Board A\nBoard-ID: A1\n")
+    a_uf2_build(rig)
+    real_isfile = os.path.isfile
+
+    def case_sensitive_isfile(path):
+        return (real_isfile(path) and
+                os.path.basename(path) in os.listdir(os.path.dirname(path)))
+
+    monkeypatch.setattr(os.path, "isfile", case_sensitive_isfile)
+
+    outcome = rig.flash("uf2")
+
+    assert outcome == refused(
+        "Nothing was written. More than one board is in bootloader mode: "
+        f"{folders[0]} (Model: Board A, Board-ID: A1), {folders[1]}. "
+        "Leave one plugged in and flash again.")
+    assert copied(folders) == []
+
+
+def test_similar_names_and_nested_files_do_not_identify_a_board(rig, monkeypatch):
+    folders = drives(rig, monkeypatch, None)
+    (folders[0] / "prefix_INFO_UF2.TXT").write_text("Model: Wrong\n")
+    (folders[0] / "ınfo_uf2.txt").write_text("Model: Unicode\n")
+    nested = folders[0] / "nested"
+    nested.mkdir()
+    (nested / "info_uf2.txt").write_text("Model: Nested\n")
+    a_uf2_build(rig)
+
+    assert rig.flash("uf2") == refused(NO_BOARD)
+    assert copied(folders) == []
+
+
 def test_a_folder_called_as_the_info_file_makes_no_board(rig, monkeypatch):
     folders = drives(rig, monkeypatch, None)
     (folders[0] / "INFO_UF2.TXT").mkdir()
