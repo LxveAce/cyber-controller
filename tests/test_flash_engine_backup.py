@@ -172,7 +172,12 @@ def test_publish_pair_moves_both_files_and_removes_the_prior_pair(tmp_path, prio
         out.write_bytes(b"old image")
         meta.write_bytes(b"old metadata")
 
-    assert flash_engine._publish_backup_pair(str(stage), str(out)) == []
+    try:
+        left = flash_engine._publish_backup_pair(str(stage), str(out))
+    except OSError as exc:
+        pytest.fail(f"A complete pair was refused: {exc.strerror}")
+    assert left == []
+    assert out.is_file() and meta.is_file()
     assert out.read_bytes() == b"new image"
     assert meta.read_bytes() == b"new metadata"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["bk.bin", "bk.bin.meta"]
