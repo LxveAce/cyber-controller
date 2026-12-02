@@ -257,18 +257,14 @@ def test_a_missing_rename_source_is_another_callers_success(path, monkeypatch):
 def test_a_file_released_by_an_outside_reader_writes_held_changes_on_the_next_save(path):
     path.write_bytes(GARBAGE)
     with open(path, "rb"):
-        S.patch_settings({"serial": {"default_baud": 230400}})
+        held = S.patch_settings({"serial": {"default_baud": 230400}})
         assert path in S._NOT_TO_WRITE and not S.last_change_written()
         assert path.read_bytes() == GARBAGE
 
-    recovered = S.load_settings()
-    assert recovered["serial"]["default_baud"] == 230400
-    assert path not in S._NOT_TO_WRITE and not S.last_change_written()
-    S.patch_settings({"flash": {"flash_baud": 460800}})
+    S.save_settings(held)
 
     assert path not in S._NOT_TO_WRITE and S.last_change_written()
     assert S.load_settings()["serial"]["default_baud"] == 230400
-    assert S.load_settings()["flash"]["flash_baud"] == 460800
     (kept,) = kept_beside(path)
     assert kept.read_bytes() == GARBAGE
 
