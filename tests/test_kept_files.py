@@ -417,16 +417,26 @@ def test_a_file_put_in_place_while_its_name_is_asked_for_is_seen(monkeypatch):
         "the marker made for the name that was not free is gone")
 
 
-def test_a_name_held_by_a_program_that_ended_is_free_again_after_a_day():
+def test_a_name_held_by_a_program_that_ended_is_free_again_after_a_day(monkeypatch):
     """A program that is stopped while it holds a name never lets go of it. What it left is no
     file of the folder, and a later taker removes it once it is a day old."""
     path = KEPT.take_name("mine")
     then = time.time() - 25 * 3600
     for name in os.listdir(KEPT.folder()):
         os.utime(os.path.join(KEPT.folder(), name), (then, then))
+    monkeypatch.setattr(kept_files, "_holder_alive", lambda _owner: False)
 
     assert KEPT.take_name("mine") == path
     assert os.listdir(KEPT.folder()) == ["mine.bin" + MARKER]
+
+
+def test_a_name_held_by_a_live_program_stays_reserved_after_a_day():
+    path = KEPT.take_name("mine")
+    then = time.time() - 25 * 3600
+    os.utime(path + MARKER, (then, then))
+
+    assert KEPT.take_name("mine") != path
+    assert os.path.exists(path + MARKER)
 
 
 @pytest.mark.parametrize("seconds, given", [(24 * 3600 + 1, "mine.bin"), (24 * 3600, "mine_2.bin")])
