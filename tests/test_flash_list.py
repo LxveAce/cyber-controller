@@ -267,7 +267,8 @@ def test_a_row_as_data_has_every_field_a_route_sends():
     data = row.as_dict()
 
     assert list(data) == ["id", "name", "cat", "backend", "label", "danger", "reason", "why",
-                          "key", "tool", "tool_found", "port", "file", "boards"]
+                          "key", "tool", "tool_found", "port", "file", "boards",
+                          "requirements"]
     assert data["id"] == "marauder" and data["tool_found"] is None
     assert json.loads(json.dumps(data))["boards"][0] == {"name": row.boards[0]["name"],
                                                          "chip": row.boards[0]["chip"]}
