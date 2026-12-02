@@ -598,8 +598,8 @@ def install_rayhunter(on_line: Line, serial: Optional[str] = None,
 
     Returns 0 on success, non-zero on failure.
     """
-    # M-4: admin_ip flows into a "--admin-ip" argv element and a "http://{admin_ip}:8080" URL.
-    # Validate it as a literal IP so a future caller can't smuggle a host / SSRF target through it.
+    # admin_ip goes into both the installer arguments and the status URL. Only a literal IP may
+    # select the host.
     try:
         ipaddress.ip_address(admin_ip)
     except ValueError:
