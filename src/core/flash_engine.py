@@ -3201,11 +3201,17 @@ class FlashEngine:
                 try:
                     rc = flash_core._run_stream(argv, capture)
                     if rc == 0:
-                        os.replace(stage, output_path)
-                        self._write_backup_meta(output_path, chip=chip, port=port,
-                                                flash_size=size, size_detected=size_detected,
-                                                on_line=on_line)
-                        ok = True
+                        expected = (int(size[:-2]) * 1024 * 1024
+                                    if size.upper().endswith("MB") else int(size, 0))
+                        actual = os.path.getsize(stage)
+                        if actual != expected:
+                            failure = f"Backup failed: read {actual} bytes; expected {expected}."
+                        else:
+                            os.replace(stage, output_path)
+                            self._write_backup_meta(output_path, chip=chip, port=port,
+                                                    flash_size=size, size_detected=size_detected,
+                                                    on_line=on_line)
+                            ok = True
                 except Exception as exc:
                     failure = f"Backup failed: {exc}"
                 finally:

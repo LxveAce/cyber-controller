@@ -123,6 +123,24 @@ def test_failed_stage_that_cannot_be_removed_is_named(monkeypatch, tmp_path):
     assert not out.exists()
 
 
+@pytest.mark.parametrize("length", [0, 4, 8, 9])
+def test_plain_backup_publishes_only_the_requested_length(monkeypatch, tmp_path, length):
+    out = tmp_path / "bk.bin"
+
+    def fake_run_stream(argv, on_line):
+        Path(argv[-1]).write_bytes(b"x" * length)
+        return 0
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+    made = FlashEngine().backup("TEST-PORT", out, chip="esp32", size="0x8")
+
+    assert made is (length == 8)
+    assert out.exists() is (length == 8)
+    assert (tmp_path / "bk.bin.meta").exists() is (length == 8)
+    assert sorted(p.name for p in tmp_path.iterdir()) == (
+        ["bk.bin", "bk.bin.meta"] if length == 8 else [])
+
+
 def test_engine_backup_reads_full_detected_size(monkeypatch, tmp_path):
     monkeypatch.setattr(flash_core, "read_board",
                         lambda port, on_line: flash_core.Board("esp32s3", 8))
