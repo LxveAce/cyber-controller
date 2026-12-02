@@ -856,6 +856,11 @@ def test_the_record_of_a_clear_stopped_part_way_is_not_joined_to_a_torn_line(
     refused_to_go(monkeypatch, older(path, 1).name)
     if lock == "not taken":
         monkeypatch.setattr(audit_trail, "advisory_lock", not_taken)
+        before = path.read_bytes()
+        with pytest.raises(audit_trail.LogBusy):
+            trail.clear()
+        assert path.read_bytes() == before, "a refused lock leaves the torn line alone"
+        return
 
     with pytest.raises(PermissionError):
         trail.clear()
@@ -863,10 +868,7 @@ def test_the_record_of_a_clear_stopped_part_way_is_not_joined_to_a_torn_line(
     assert trail.entries[-1].action == audit_trail.CLEARED_IN_PART
     data = path.read_bytes()
     assert json.loads(data.splitlines()[-1])["action"] == audit_trail.CLEARED_IN_PART
-    if lock == "taken":
-        assert CUT not in data and trail.verify_integrity() == (True, -1)
-    else:
-        assert CUT + b"\n" in data, "the torn line was rewritten without the lock"
+    assert CUT not in data and trail.verify_integrity() == (True, -1)
 
 
 def test_a_clear_stopped_at_a_held_current_file_with_a_torn_end_joins_nothing_to_it(
