@@ -406,7 +406,7 @@ _DATA_LINE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 _HEADER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]*:")
 _DIGITS = re.compile(r"[0-9]+")
 _BLANKS = re.compile(r"[ \t]+")
-#: How many lines in a row without a run of sixteen letters end a key that did not end plainly.
+#: How many lines in a row without a run of sixteen letters end a key with no END yet.
 KEY_REACH = 32
 
 
@@ -466,56 +466,75 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
     sixteen letters or more in every line, whatever else the line holds, each run a mark that
     goes on with the key, and the letters of a line that holds nothing else, after a line that
     held a run, in what that line wears before its first run. Nothing else of those lines goes.
-    The key goes on until ``KEY_REACH`` lines in a row have held no run, and a BEGIN in one of
-    its lines starts the count again: an END line does not end it.
+    Before an END, the key goes on until ``KEY_REACH`` lines in a row have held no run. An END
+    read from device text is provisional: its dress can hold more data through the report's end.
 
     A name from the air can write an END line between the lines of a key written plainly. So
     such a key goes on by its letters from its END on where more of it follows: on one line, a
     BEGIN or a line of data alone in the rest of the line; else, in one of the ``KEY_REACH``
     lines after the END line, a line of data in the BEGIN line's dress, or a BEGIN in another
     dress, before any BEGIN in the key's own dress, which starts a key of its own. A line of
-    data is sixteen letters or more of base64, with its padding at its end only."""
+    data is base64, including a short final line, with its padding at its end only."""
     head, line_end = begin.end("head"), begin.end()
     marks: list[Found] = [(begin.start(), head, "<private-key>", "private-key")]
     plain, read_from = True, head
+    closed: list[Found] | None = None
+    after_end = broad_after_end = False
     if (end := _KEY_END.search(text, head, line_end)) and _plain_on_one_line(
             text[head:end.start()]):
         marks = [(begin.start(), end.end(), "<private-key>", "private-key")]
-        if not _KEY_BEGIN.search(text, end.end(), line_end) and not any(
-                _LONG_RUN.fullmatch(piece) and _DATA_LINE.fullmatch(piece)
-                for piece in _PARTING.split(text[end.end():line_end])):
-            return marks, line_end
+        closed, after_end = marks, True
+        marks = []
         plain, read_from = False, end.end()
     after = _ESCAPE.sub("  ", text[read_from:line_end])
+    if after_end and _KEY_BEGIN.search(after):
+        broad_after_end = True
     line_start = _line_start(text, begin.start(), since)
     dress = (_shape(_ESCAPE.sub("  ", text[line_start:begin.start()])), _shape(after))
     marks += [(read_from + run.start(), read_from + run.end(), "<private-key>", None)
               for run in _LONG_RUN.finditer(after)]
+    if closed and broad_after_end:
+        marks, closed = [*closed, *marks], None
+    if closed and any(_LONG_RUN.fullmatch(piece) and _DATA_LINE.fullmatch(piece)
+                      for piece in _PARTING.split(after)):
+        marks, closed = [*closed, *marks], None
+    if closed:
+        until_end = after[:next_end.start()] if (next_end := _KEY_END.search(after)) else after
+        token = until_end.strip(" \t")
+        if _DATA_LINE.fullmatch(token):
+            at = read_from + until_end.index(token)
+            marks, closed = [*closed, (at, at + len(token), "<private-key>", None)], None
     data, short = 0, 0
     headers = bool(begin["armored"]) or begin["head"].startswith("---- ")
     read, quiet, before = line_end, 0, None
     # The mark of the key its END line closed, while the lines after the END are looked at, and
     # how many of them have been.
-    closed: list[Found] | None = None
-    looked = 0
-    while quiet < KEY_REACH and (line := _KEY_LINE.match(text, read)):
+    while (after_end or quiet < KEY_REACH) and (line := _KEY_LINE.match(text, read)):
         first, read, start = read == line_end, line.end(), line.start("line")
         body = _ESCAPE.sub("  ", line["line"])
         long = list(_LONG_RUN.finditer(body))
-        if plain and (end := _KEY_END.search(body)) and _shape(body[:end.start()]) == dress[0]:
+        end = _KEY_END.search(body)
+        if plain and end and _shape(body[:end.start()]) == dress[0]:
             closed = [(begin.start(), start + end.end(), "<private-key>", "private-key")]
+            after_end = True
             if _KEY_BEGIN.search(body, end.end()):
                 return closed, start + end.end()
             marks = [(start + run.start(), start + run.end(), "<private-key>", None)
                      for run in long if run.start() >= end.end()]
-            plain, quiet, before, looked = False, 0, None, 0
+            plain, quiet, before = False, 0, None
             continue
-        opens = None if long and not closed else _KEY_BEGIN.search(body)
-        if closed and opens and _shape(body[:opens.start()]) == dress[0]:
-            return closed, start
-        if closed and (opens or long and (inside := _inside(_shape(body), dress))
-                       and _DATA_LINE.fullmatch(inside)):
+        if end:
+            after_end = True
+        opens = _KEY_BEGIN.search(body) if after_end or not long or closed else None
+        if after_end and opens and _shape(body[:opens.start()]) == dress[0]:
+            return closed or marks, start
+        inside = _inside(_shape(body), dress)
+        data_after_end = after_end and inside is not None and _DATA_LINE.fullmatch(inside)
+        if closed and (opens or data_after_end):
             marks, closed = [*closed, *marks], None
+            broad_after_end = bool(opens)
+        elif after_end and opens:
+            broad_after_end = True
         elif plain and (inside := _inside(_shape(body), dress)) and _KEY_DATA.fullmatch(inside):
             data, short, plain = _plainly(data, short, bool(long))
         elif plain and inside:
@@ -523,16 +542,19 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
             plain = headers and not data and bool(_HEADER_NAME.match(inside))
         elif plain:
             plain = inside == ""
-        marks += [(start + run.start(), start + run.end(), "<private-key>", None) for run in long]
-        last = None if long or before is None else _LAST_RUN.search(body)
-        if last and _shape(body[:last.start("run")]) == before:
-            marks.append((start + last.start("run"), start + last.end("run"), "<private-key>",
-                          None))
-        before = _shape(body[:long[0].start()]) if long else None
+        if not after_end or opens or broad_after_end:
+            marks += [(start + run.start(), start + run.end(), "<private-key>", None)
+                      for run in long]
+        if data_after_end and (tail := _LAST_RUN.search(body)):
+            marks.append((start + tail.start("run"), start + tail.end("run"),
+                          "<private-key>", None))
+        if not after_end:
+            last = None if long or before is None else _LAST_RUN.search(body)
+            if last and _shape(body[:last.start("run")]) == before:
+                marks.append((start + last.start("run"), start + last.end("run"), "<private-key>",
+                              None))
+            before = _shape(body[:long[0].start()]) if long else None
         quiet = 0 if long or opens else quiet + 1
-        looked += 1
-        if closed and looked == KEY_REACH:
-            return closed, read
     return closed or marks, read
 
 
