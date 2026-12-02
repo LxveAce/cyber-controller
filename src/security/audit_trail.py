@@ -745,7 +745,7 @@ class AuditTrail:
         }, _GENESIS_HASH)
         self._write(self._persist_path, entry)
 
-    def _restart_broken_tail(self, held: bool) -> bool:
+    def _restart_broken_tail(self) -> bool:
         """Set aside a file whose last line has no hash before writing another record."""
         path = self._persist_path
         assert path is not None
@@ -757,8 +757,6 @@ class AuditTrail:
             return True
         if not _broken_whole(last):
             return True
-        if not held:
-            raise OSError(errno.EBUSY, "The activity log lock is held")
         empty = self._empty_place()
         if empty is None:
             return False
@@ -1048,7 +1046,7 @@ class AuditTrail:
                     raise OSError(errno.EBUSY, "The activity log lock is held")
                 if first:
                     self._name_restart()
-                elif not self._restart_broken_tail(held):
+                elif not self._restart_broken_tail():
                     raise OSError(errno.ENOSPC, "No older file place remains for an audit restart")
                 last, first = self._head()
                 assert last is not None
