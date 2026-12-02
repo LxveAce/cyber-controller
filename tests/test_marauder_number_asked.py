@@ -206,6 +206,22 @@ def test_an_unconfirmed_action_writes_no_line_to_a_silent_gate(bench):
     assert board.wire == []
 
 
+def test_a_yes_without_a_prior_question_on_a_disconnected_board_asks_first(bench):
+    board = bench.plug()
+    found = bench.found()
+    board.disconnect()
+
+    run = run_target_action(
+        bench.dm, found, "COM3", "Deauth AP", lines=DEAUTH,
+        origin=Origin.PERSON, confirmed=True, settings=DEFAULTS,
+        asked=bench.asked, hear=bench.ingestor,
+    )
+
+    assert run.outcome == "needs_confirm"
+    assert run.reason == asked_words(" ; ".join(DEAUTH))
+    assert board.wire == []
+
+
 def test_a_stop_takes_the_write_lock_while_the_check_waits(bench, monkeypatch):
     board = bench.plug()
     acquired = []
