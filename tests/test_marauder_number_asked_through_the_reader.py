@@ -28,7 +28,13 @@ from tests.marauder_answers import answer
 from tests.test_bytes_are_heard import _Reads
 from tests.test_marauder_number_asked import no_answer, other_network, said
 from tests.test_target_action_run import (
-    BSSID, DEAUTH, DEFAULTS, NEIGHBOUR, NO_CONFIRM, Bench, Board,
+    BSSID,
+    DEAUTH,
+    DEFAULTS,
+    NEIGHBOUR,
+    NO_CONFIRM,
+    Bench,
+    Board,
 )
 
 PORT = "NO-SUCH-PORT-FOR-A-TEST"
