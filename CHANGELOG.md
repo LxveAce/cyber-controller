@@ -543,6 +543,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A routed command with a known password now shows `[removed]` from the first password onward in the activity echo, including the Qt terminal. The full command still goes to the board, and a command without a known password keeps its echo.
 - With debug logging on, routed actions, AutoRouter rules, recorded macros, and refused missions now show `[removed]` from the first known password onward in command details. The full command still goes to the board or into a recorded macro step where it did before.
 - The firmware card says a write may have happened and asks you to check the board before retrying when the final flash result cannot prove what was written. It says "Flashed and verified" only when success, writing and verification are all confirmed. Its desktop notice gives the same warning.
+- A successful flash whose final event confirms writing but has no verification result now says "Flashed" on the card, not that the write may have happened. It does not claim verification.
 
 ## [2.0.1] — 2026-09-04
 
