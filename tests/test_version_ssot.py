@@ -15,7 +15,7 @@ import pytest
 
 import src
 from src.version import __version__ as VERSION
-from src.version import package_version, release_tag
+from src.version import package_version, parse_release_tag, parse_version, release_tag
 
 
 def _pyproject_version() -> str:
@@ -58,3 +58,14 @@ def test_the_running_version_is_in_a_form_that_has_a_package_form():
 def test_a_release_tag_is_v_and_the_version():
     assert release_tag("2.1.0-beta.1") == "v2.1.0-beta.1"
     assert release_tag() == "v" + VERSION
+
+
+def test_full_version_order_and_tag_boundary():
+    versions = ["2.1.0-alpha.1", "2.1.0-alpha.2", "2.1.0-beta.1",
+                "2.1.0-beta.2", "2.1.0-rc.1", "2.1.0"]
+    assert [parse_version(v) for v in versions] == sorted(parse_version(v) for v in versions)
+    assert parse_release_tag("v2.1.0-beta.2") == parse_version("2.1.0-beta.2")
+    with pytest.raises(ValueError):
+        parse_version("v2.1.0-beta.2")
+    with pytest.raises(ValueError):
+        parse_release_tag("2.1.0-beta.2")

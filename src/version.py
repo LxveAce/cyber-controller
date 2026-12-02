@@ -12,6 +12,24 @@ __version__ = "2.1.0-beta.1"
 
 _FORM = re.compile(r"(\d+\.\d+\.\d+)(?:-(alpha|beta|rc)\.(\d+))?")
 _PACKAGE_STAGE = {"alpha": "a", "beta": "b", "rc": "rc"}
+_STAGE_ORDER = {"alpha": 0, "beta": 1, "rc": 2, None: 3}
+
+
+def parse_version(version: str) -> tuple[int, int, int, int, int]:
+    """Return the ordering key for a declared application version."""
+    match = _FORM.fullmatch(version)
+    if match is None:
+        raise ValueError(f"invalid application version: {version!r}")
+    number, stage, serial = match.groups()
+    major, minor, patch = (int(part) for part in number.split("."))
+    return major, minor, patch, _STAGE_ORDER[stage], int(serial) if serial is not None else 0
+
+
+def parse_release_tag(tag: str) -> tuple[int, int, int, int, int]:
+    """Return the version key of a release tag with one leading v."""
+    if not tag.startswith("v"):
+        raise ValueError(f"invalid release tag: {tag!r}")
+    return parse_version(tag[1:])
 
 
 def package_version(version: str = __version__) -> str:
