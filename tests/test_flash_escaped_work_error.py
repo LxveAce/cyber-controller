@@ -15,7 +15,6 @@ from src.core.target_ingest import TargetIngestor
 from src.ui.web import board_api
 from tests.test_bytes_are_heard import _Reads
 
-
 PORT = "PORT-OF-A-TEST"
 PRIVATE_PATH = r"C:\Users\someone\private\image.bin"
 PRIVATE_TOKEN = "private-token-from-error"

@@ -34,7 +34,6 @@ import pytest
 
 from src.core import crack_pipeline as cp
 
-
 # ── A: run_hashcat timeout is an honest negative, not "dictionary exhausted" ──────────────────────
 
 def test_run_hashcat_timeout_is_not_reported_as_exhausted(monkeypatch, tmp_path):
@@ -186,6 +185,7 @@ def test_convert_capture_passes_child_to_on_proc(monkeypatch, tmp_path):
 
 pytest.importorskip("PyQt5.QtWidgets")
 from PyQt5.QtWidgets import QApplication  # noqa: E402
+
 import src.ui.qt.crack_lab_tab as clt  # noqa: E402
 
 
