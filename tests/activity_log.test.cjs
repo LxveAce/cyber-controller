@@ -307,7 +307,7 @@ async function page({ shown = KEPT, answers = {} } = {}) {
     checked: () => classed('activity-checked').textContent,
     field: () => byId(root, 'activity-current') };
 }
-const CLEARED = removed => ({ status: 200, body: { ok: true, removed, ...KEPT,
+const CLEARED = removed => ({ status: 200, body: { ok: true, removed, recorded: 'written', ...KEPT,
   records: [record('log_cleared', { records_removed: removed })] } });
 
 test('the card shows the records newest first, each with its time and its words', async () => {
@@ -405,7 +405,7 @@ test('with no gate the log is cleared at once, and the one record that is left i
   await p.press('Clear the log');
 
   assert.deepEqual(p.posts()[0].body, {});
-  assert.equal(p.said(), 'The log is cleared. 41 records went.');
+  assert.equal(p.said(), 'The log is cleared. 41 records went. The clear was recorded in the activity log.');
   assert.deepEqual(p.rows().map(row => row[1]), ['The log was cleared. 41 records went.']);
   assert.ok(p.shown('Clear the log…') && !p.shown('Keep it'));
 });
@@ -426,7 +426,7 @@ test('a gate that is set is asked first: its question is shown, and the answer i
 
   assert.deepEqual(p.posts().map(call => call.body), [{}, { current: 'p0' }]);
   assert.equal(p.field().value, '', 'what was typed stayed in the page');
-  assert.equal(p.said(), 'The log is cleared. 7 records went.');
+  assert.equal(p.said(), 'The log is cleared. 7 records went. The clear was recorded in the activity log.');
   assert.ok(!p.field().shown);
 });
 
