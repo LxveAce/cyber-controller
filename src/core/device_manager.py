@@ -623,9 +623,14 @@ class DeviceManager:
         A probe in flight on *port* is then out of date. Call with the lock held, and then
         :meth:`_set_line` when it changed."""
         changed = dev.firmware != firmware or dev.firmware_forced != forced
+        conn = self._connections.get(port)
         wire = self._wire_for(port)
-        drop_proof = wire is not None and (changed or forced) and (
-            wire.proven_at is not None or wire.answered_on is not None)
+        own_wire = wire if wire is not None and wire.conn is conn else None
+        link_proven = conn is not None and own_wire is None and isinstance(
+            getattr(conn, "authenticated_at", None), float)
+        drop_proof = (changed or forced) and (
+            (own_wire is not None and (own_wire.proven_at is not None
+                                       or own_wire.answered_on is not None)) or link_proven)
         if changed or drop_proof:
             self._probe_tokens.pop(port, None)
             self._firmware_generation[port] = self._firmware_generation.get(port, 0) + 1
@@ -636,7 +641,14 @@ class DeviceManager:
         elif not forced:
             self._choice_before.pop(port, None)
         if drop_proof:
-            wire.proven_at = wire.answered_on = None
+            if own_wire is not None:
+                own_wire.proven_at = own_wire.answered_on = None
+            if link_proven:
+                forget = getattr(conn, "forget_authentication", None)
+                if callable(forget):
+                    forget()
+                else:
+                    conn.authenticated_at = None
         dev.firmware = firmware
         dev.firmware_forced = forced
         return changed or drop_proof
@@ -666,7 +678,8 @@ class DeviceManager:
         with self._lock:
             wire = self._wires.get(port)
             dev = self._devices.get(port)
-        if wire is None:
+            conn = self._connections.get(port)
+        if wire is None or wire.conn is not conn:
             return
         with wire.line_lock:
             # Read once the lock is held, so the last of two settings wins.
