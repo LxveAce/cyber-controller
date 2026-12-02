@@ -341,6 +341,19 @@ def test_the_app_alone_is_not_written_where_the_table_would_erase_the_start_of_a
     assert b.writes == [] and b.said[-1] == (0, outcome.message)
 
 
+def test_the_app_alone_is_not_written_when_an_earlier_partition_overlaps_it(bench):
+    table = binary_partition_table(8 * MIB, entries=(
+        VectorPartition("storage", 1, 0x81, 0xF000, 0x2000),
+        VectorPartition("app0", 0, 0x10, 0x10000, 0x330000)))
+    b = bench(table=table)
+
+    outcome = b.flash(flash_mode="app", variant="v8")
+
+    assert outcome.ok is False and outcome.wrote is False
+    assert "partition storage of its table overlaps the erase" in outcome.message
+    assert b.writes == []
+
+
 # -- the app alone and the erase of the whole flash -----------------------------------------------
 
 NO_ERASE = ("Nothing was written. An app alone cannot be flashed with the whole flash erased "

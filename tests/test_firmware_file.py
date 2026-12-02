@@ -918,6 +918,44 @@ def test_a_partition_wholly_inside_the_app_erase_interval_gives_no_place():
         "the partition storage of its table overlaps the erase of the partition factory")
 
 
+@pytest.mark.parametrize("offset, size", [
+    (0xF000, 0x2000), (0x18000, 0x1000), (0x10000, 0x10000),
+], ids=["overlap from the left", "contained inside", "duplicate interval"])
+def test_any_interval_that_overlaps_the_app_erase_gives_no_place(offset, size):
+    listed = table(VectorPartition("storage", 1, 0x81, offset, size),
+                   VectorPartition("factory", 0, 0, 0x10000, 0x10000))
+
+    assert firmware_file.app_place(listed) == firmware_file.NoPlace(
+        "the partition storage of its table overlaps the erase of the partition factory")
+
+
+@pytest.mark.parametrize("offset, size", [(0xE000, 0x2000), (0x20000, 0x1000)])
+def test_a_partition_that_only_touches_the_app_erase_does_not_block_it(offset, size):
+    listed = table(VectorPartition("storage", 1, 0x81, offset, size),
+                   VectorPartition("factory", 0, 0, 0x10000, 0x10000))
+
+    assert firmware_file.app_place(listed) == firmware_file.AppPlace(
+        "factory", 0x10000, 0x10000, None)
+
+
+@pytest.mark.parametrize("offset, size", [(0xE000, 0x1800), (0x10000, 0x1000)])
+def test_an_interval_overlapping_the_slot_data_erase_gives_no_place(offset, size):
+    listed = table(VectorPartition("storage", 1, 0x81, offset, size),
+                   VectorPartition("otadata", 1, 0, 0xF000, 0x2000),
+                   VectorPartition("ota_0", 0, 0x10, 0x20000, 0x10000))
+
+    assert firmware_file.app_place(listed) == firmware_file.NoPlace(
+        "the partition storage of its table overlaps the erase of the partition otadata")
+
+
+def test_a_record_whose_end_wraps_the_flash_address_gives_no_place():
+    listed = table(VectorPartition("storage", 1, 0x81, 0xFFFFFF00, 0x200),
+                   VectorPartition("factory", 0, 0, 0x10000, 0x10000))
+
+    assert firmware_file.app_place(listed) == firmware_file.NoPlace(
+        "the partition storage of its table reaches past the flash address range")
+
+
 def cut_into(name: str, begins: int) -> firmware_file.NoPlace:
     """What a table says that has *name* begin at *begins* in the last sector of the factory."""
     return firmware_file.NoPlace(
