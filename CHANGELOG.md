@@ -541,6 +541,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A whole image whose primary bootloader record crosses into the partition table, or whose table record lies outside its sector, is still listed as a whole image and is refused before any write, including a write at a place named by hand. A zero-length primary record is refused too.
 - An app alone is refused when any other partition overlaps the sectors its write would erase, or the slot data it would erase. A record contained inside the app, one extending into it from before its start, and two records claiming the same factory, slot-data or OTA-slot role stop before the write. Partition names in refusals are quoted as plain escaped text.
 - A routed command with a known password now shows `[removed]` from the first password onward in the activity echo, including the Qt terminal. The full command still goes to the board, and a command without a known password keeps its echo.
+- With debug logging on, a routed action's pre-command and main command now show `[removed]` from the first known password onward in the log. The full command still goes to the board.
 
 ## [2.0.1] — 2026-09-04
 
