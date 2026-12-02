@@ -1306,6 +1306,95 @@ def test_two_spellings_on_one_drive_refuse_even_with_another_valid_drive(
     assert copies == []
 
 
+def test_lowercase_info_on_named_drive_copies_to_the_drive_root(rig, monkeypatch):
+    named = rig.tmp / "named"
+    named.mkdir()
+    (named / "info_uf2.txt").write_text("Model: Board A\n")
+    a_uf2_build(rig)
+    copies = []
+    real_isfile = os.path.isfile
+
+    def no_scan(self):
+        raise AssertionError("a named drive does not start a volume scan")
+
+    def case_sensitive_isfile(path):
+        return (real_isfile(path) and
+                os.path.basename(path) in os.listdir(os.path.dirname(path)))
+
+    def copyfile(src, dst):
+        copies.append((src, dst))
+        return dst
+
+    monkeypatch.setattr(FlashEngine, "_uf2_candidate_volumes", no_scan)
+    monkeypatch.setattr(os.path, "isfile", case_sensitive_isfile)
+    monkeypatch.setattr(flash_engine.shutil, "copyfile", copyfile)
+
+    outcome = rig.flash("uf2", raw={"uf2_target": str(named)})
+
+    assert outcome == FlashOutcome(
+        True, wrote=True,
+        message=f"Copied to {named}. The app cannot see whether the board took the file.")
+    assert len(copies) == 1
+    assert os.path.basename(copies[0][0]) == "fw.uf2"
+    assert copies[0][1] == str(named / "fw.uf2")
+
+
+def test_cancel_before_copy_on_lowercase_info_drive_keeps_the_copy_untried(rig, monkeypatch):
+    named = rig.tmp / "named"
+    named.mkdir()
+    (named / "info_uf2.txt").write_text("Model: Board A\n")
+    a_uf2_build(rig)
+    real_isfile = os.path.isfile
+    calls = []
+
+    def case_sensitive_isfile(path):
+        return (real_isfile(path) and
+                os.path.basename(path) in os.listdir(os.path.dirname(path)))
+
+    def cancelled(self, progress, stoppable):
+        calls.append(stoppable)
+        return refused("Nothing was written. The flash was cancelled.")
+
+    monkeypatch.setattr(FlashEngine, "_uf2_candidate_volumes", lambda self: [str(named)])
+    monkeypatch.setattr(FlashEngine, "_cancelled_at_the_write", cancelled)
+    monkeypatch.setattr(os.path, "isfile", case_sensitive_isfile)
+    monkeypatch.setattr(flash_engine.shutil, "copyfile",
+                        lambda src, dst: pytest.fail("copy began after cancellation"))
+
+    assert rig.flash("uf2") == refused("Nothing was written. The flash was cancelled.")
+    assert calls == [False]
+
+
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n", b"\r"])
+@pytest.mark.parametrize("whole", [False, True], ids=["in-name", "whole-lines"])
+def test_a_network_name_cannot_supply_uf2_information_through_the_serial_reader(
+        rig, monkeypatch, ending, whole):
+    empty = rig.tmp / "empty"
+    empty.mkdir()
+    a_uf2_build(rig)
+    monkeypatch.setattr(FlashEngine, "_uf2_candidate_volumes", lambda self: [str(empty)])
+    monkeypatch.setattr(flash_engine.shutil, "copyfile",
+                        lambda src, dst: pytest.fail("a network name selected a drive"))
+    conn = SerialConnection(PORT)
+    conn._serial = _Reads(conn, [])
+    conn._set_state(ConnectionState.CONNECTED)
+    TargetIngestor(TargetPool(EventBus())).attach(conn, get_protocol("marauder"))
+    heard = []
+    conn.on_line(heard.append)
+    claim = b"INFO_UF2.TXT" + ending + b"Model: Spoof" + ending + b"Board-ID: fake"
+    name = b"Network" + ending + claim + ending + b"Again" if whole else claim
+    row = b"-50 Ch: 6 aa:bb:cc:11:22:33 ESSID: " + name + b" 31 04 " + ending
+    conn._serial._reads.append(row)
+    conn._stop_event.clear()
+    conn._reader_loop()
+
+    outcome = rig.flash("uf2")
+
+    assert any("Model: Spoof" in line for line in heard)
+    assert any("Board-ID: fake" in line for line in heard)
+    assert outcome == refused(NO_BOARD)
+
+
 def test_a_folder_called_as_the_info_file_makes_no_board(rig, monkeypatch):
     folders = drives(rig, monkeypatch, None)
     (folders[0] / "INFO_UF2.TXT").mkdir()
