@@ -933,29 +933,17 @@ def set_policy_cli(policy: str) -> int:
             print("The policy is NOT changed. Nothing was changed.", file=sys.stderr)
             return 2
     password = asked() if "password" in gate_admin.secrets_for_policy(policy) else None
-    while True:
-        try:
-            gate_admin.set_policy(policy, authority, password=password,
-                                  without_code=without_code)
-            break
-        except gate_admin.NeedsAnswer as price:
-            print(str(price))
-            answer = _answer("  Type YES to go on without a recovery code, CODE to make one "
-                             "first, or anything else to stop: ")
-            if answer == "YES":
-                without_code = True
-            elif answer != "CODE" or not _new_recovery_code(authority):
-                print("The policy is NOT changed. Nothing was changed.", file=sys.stderr)
-                return 2
-        except gate_admin.Refused as refused:
-            print(f"The policy is NOT changed. {refused}", file=sys.stderr)
-            return 2
-        except gate_admin.Unfinished as unfinished:
-            print(str(unfinished), file=sys.stderr)
-            return 1
-        except ValueError as exc:
-            print(f"Cannot set policy: {exc}", file=sys.stderr)
-            return 2
+    try:
+        gate_admin.set_policy(policy, authority, password=password, without_code=without_code)
+    except gate_admin.Refused as refused:
+        print(f"The policy is NOT changed. {refused}", file=sys.stderr)
+        return 2
+    except gate_admin.Unfinished as unfinished:
+        print(str(unfinished), file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print(f"Cannot set policy: {exc}", file=sys.stderr)
+        return 2
     print(f"Access-gate policy set to: {policy}")
     _print_policy_hint()
     return 0
