@@ -1,10 +1,14 @@
 """A chosen name cannot borrow proof from the earlier firmware."""
 from __future__ import annotations
 
+import time
+
 import pytest
 
-from src.core.device_manager import NotIdentified, Origin, PortState
+from src.core.device_manager import DeviceManager, NotIdentified, Origin, PortState
+from src.models.device import Device
 from tests.test_handshake import MARAUDER_HELP
+from tests.test_node_link import _pair, pump
 from tests.test_target_action_run import Bench, Board
 
 PORT = "TEST_PORT"
@@ -37,3 +41,45 @@ def test_choice_drops_old_proof_until_its_own_identify_answers(monkeypatch):
     assert result.identified and result.firmware == "marauder"
     assert bench.dm.port_state(PORT) is PortState.IDENTIFIED
     assert bench.dm.get_device(PORT).firmware_forced is True
+
+
+class AuthenticatedLink:
+    is_connected = True
+
+    def __init__(self):
+        self.authenticated_at = time.monotonic()
+
+    def write(self, text):
+        raise AssertionError("a firmware choice wrote to the link")
+
+
+def test_choice_drops_a_links_authentication_proof_too():
+    dm = DeviceManager()
+    device = Device(port="node:9", firmware="marauder")
+    dm.add_device(device)
+    link = AuthenticatedLink()
+    dm.attach_connection(device, link)
+    assert dm.port_state(device.port) is PortState.IDENTIFIED
+
+    assert dm.set_firmware(device.port, "ghost-esp", forced=True, require_live=True)
+
+    assert dm.port_state(device.port) is PortState.UNKNOWN
+    assert link.authenticated_at is None
+
+
+def test_choice_drops_real_nodelink_proof_over_stand_in_gateways():
+    host, host_gateway, node, node_gateway = _pair()
+    node.write("hello")
+    pump(node_gateway, host_gateway)
+    assert host.authenticated_at is not None
+    dm = DeviceManager()
+    device = Device(port=host.port, firmware="marauder")
+    dm.add_device(device)
+    dm.attach_connection(device, host)
+    assert dm.port_state(device.port) is PortState.IDENTIFIED
+
+    assert dm.set_firmware(device.port, "ghost-esp", forced=True, require_live=True)
+
+    assert host.authenticated_at is None
+    assert dm.port_state(device.port) is PortState.UNKNOWN
+    assert host_gateway.sent == []

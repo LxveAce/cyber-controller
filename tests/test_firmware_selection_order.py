@@ -87,6 +87,7 @@ def test_a_chosen_flipper_line_is_high_before_stop_can_select_it(monkeypatch):
 
     monkeypatch.setattr(bench.dm, "_set_line", try_stop_before_line_is_set)
     assert bench.dm.set_firmware(PORT, "flipper", forced=True, require_live=True)
+    assert stopper is not None, "firmware choice must set its line before it returns"
     stopper.join(10)
 
     assert finished.is_set()
