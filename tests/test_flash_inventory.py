@@ -1,7 +1,8 @@
 """External requirements of a selected firmware build, without starting a tool."""
 from __future__ import annotations
 
-from src.core import flash_backends, flash_badges, flash_inventory
+from src.core import flash_backends, flash_badges, flash_inventory, qflipper_tool
+from src.core.backends import rtl8720_backend
 
 
 def test_every_shipped_profile_and_selected_uf2_build_has_its_own_requirement():
@@ -46,3 +47,42 @@ def test_inventory_in_a_row_does_not_change_the_flash_admission_reason(monkeypat
     assert row.requirements["requirements"][0]["state"] == "missing"
     assert row.why == "no tool"
     assert row.tool_found is False
+
+
+def test_selected_paths_match_the_flash_lookup_order(tmp_path, monkeypatch):
+    chosen = tmp_path / "chosen"
+    other = tmp_path / "other"
+    chosen.mkdir()
+    other.mkdir()
+    qcli = chosen / "qFlipper-cli.exe"
+    qgui = chosen / "qFlipper.exe"
+    realtek = chosen / "upload_image_tool.exe"
+    dll = chosen / "cygwin1.dll"
+    for path in (qcli, qgui, realtek, dll):
+        path.touch()
+    monkeypatch.setenv("CC_QFLIPPER", str(qcli))
+    monkeypatch.setenv("CYBERC_AMEBAD_TOOL", str(realtek))
+    monkeypatch.setattr(flash_backends.shutil, "which", lambda _name: str(other / "tool"))
+    q = flash_inventory.for_profile({"id": "f", "backend": "qflipper"})
+    rtl = flash_inventory.for_profile({"id": "r", "backend": "rtl8720"})
+    assert q["requirements"][0]["path"] == qflipper_tool.find_qflipper().cli
+    assert q["requirements"][0]["gui_path"] == str(qgui)
+    assert rtl["requirements"][0]["path"] == rtl8720_backend.find_ambd_tool()
+    assert rtl["requirements"][0]["source"] == "configured"
+    assert rtl["requirements"][0]["windows_dll_present"] is True
+
+
+def test_named_nrf_program_precedes_the_default_and_bad_override_is_named(monkeypatch, tmp_path):
+    own = str(tmp_path / "my-nrfutil")
+    fallback = str(tmp_path / "nrfutil")
+    monkeypatch.setattr(flash_backends.shutil, "which", lambda name: {
+        "my-nrfutil": own, "nrfutil": fallback}.get(name))
+    raw = {"id": "n", "backend": "nrf_dfu", "nrf_dfu_tool": "my-nrfutil"}
+    item = flash_inventory.for_profile(raw)["requirements"][0]
+    assert item["path"] == flash_backends.program("nrf_dfu", "my-nrfutil") == own
+    assert item["source"] == "profile"
+    raw["nrf_dfu_tool"] = "gone"
+    item = flash_inventory.for_profile(raw)["requirements"][0]
+    assert item["path"] == fallback
+    assert item["configured_path_missing"] == "gone"
+    assert "gone" in item["next_step"]
