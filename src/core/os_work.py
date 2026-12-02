@@ -50,8 +50,7 @@ class OSWorkService:
                  clock: Callable[[], float] = time.monotonic):
         self._on_event = on_event
         self._scratch_root = scratch_root
-        self._note_root = ((scratch_root if scratch_root is not None else
-                            Path.home() / ".cyber-controller") / "os-writes")
+        self._note_root = scratch_root / "os-writes" if scratch_root is not None else None
         self._clock = clock
         self._lock = threading.RLock()
         self._choices: dict[str, tuple[str, dict]] = {}
@@ -81,7 +80,10 @@ class OSWorkService:
         digest = hashlib.sha256()
         digest.update((disk["device"] + "\0" + disk["identity"]).encode())
         key = digest.hexdigest()
-        return self._note_root / f"{key}.json"
+        root = self._note_root
+        if root is None:
+            root = Path.home() / ".cyber-controller" / "os-writes"
+        return root / f"{key}.json"
 
     @classmethod
     def _fresh_disk(cls, selected: dict) -> dict:
@@ -320,7 +322,7 @@ class OSWorkService:
 
         try:
             assert job.prepared is not None
-            self._note_root.mkdir(parents=True, exist_ok=True)
+            note_path.parent.mkdir(parents=True, exist_ok=True)
             note_path.write_text(json.dumps({"model": job.disk["name"],
                                              "size": job.disk["size"],
                                              "time": time.time()}), encoding="utf-8")
