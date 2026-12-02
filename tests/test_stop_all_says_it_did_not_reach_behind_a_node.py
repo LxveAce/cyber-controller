@@ -16,6 +16,7 @@ from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 
 NOT_SENT = ("COM9 is an LxveNode, which has nothing of its own to stop. STOP ALL was NOT sent "
             "to the board behind it.")
+SKIPPED = " STOP ALL sent this board nothing. The board may still be transmitting."
 # Typing a stop gives the app no evidence that the board behind the node stopped.
 NOT_TAKEN = (" The app does not take its word that it stopped, so what the app shows of it "
              "stays: check the board itself.")
@@ -38,30 +39,30 @@ def stop_all(bench, behind="", firmware="lxvenode"):
 
 def test_stop_all_says_it_did_not_reach_the_board_behind_a_node(bench):
     node, plan = stop_all(bench)
-    assert (plan.concrete, plan.skipped) == ([], [("COM9", "lxvenode", NOT_SENT)])
+    assert (plan.concrete, plan.skipped) == ([], [("COM9", "lxvenode", NOT_SENT + SKIPPED)])
     assert node.wire == []
 
 
 def test_stop_all_names_the_lines_that_stop_the_firmware_named_behind_a_node(bench):
     _node, plan = stop_all(bench, "lxveos")
-    assert plan.skipped == [("COM9", "lxvenode", NOT_SENT + TYPE_IT)]
+    assert plan.skipped == [("COM9", "lxvenode", NOT_SENT + TYPE_IT + SKIPPED)]
 
 
 def test_a_stop_of_presses_behind_a_node_is_named_by_its_keys(bench):
     # A Flipper's STOP ALL is three presses of Ctrl+C (src/protocols/flipper.py).
     _node, plan = stop_all(bench, "flipper")
     assert plan.skipped == [("COM9", "lxvenode", NOT_SENT + " To stop that board, type "
-                             "Ctrl+C Ctrl+C Ctrl+C in COM9's terminal." + NOT_TAKEN)]
+                             "Ctrl+C Ctrl+C Ctrl+C in COM9's terminal." + NOT_TAKEN + SKIPPED)]
 
 
 def test_a_firmware_named_behind_a_node_with_no_stop_of_its_own_gets_no_line(bench):
     _node, plan = stop_all(bench, "flock-you")
-    assert plan.skipped == [("COM9", "lxvenode", NOT_SENT)]
+    assert plan.skipped == [("COM9", "lxvenode", NOT_SENT + SKIPPED)]
 
 
 def test_a_node_spelled_another_way_is_said_to_be_one(bench):
     _node, plan = stop_all(bench, "lxveos", firmware="LxveNode")
-    assert plan.skipped == [("COM9", "LxveNode", NOT_SENT + TYPE_IT)]
+    assert plan.skipped == [("COM9", "LxveNode", NOT_SENT + TYPE_IT + SKIPPED)]
 
 
 def test_another_intent_finds_a_node_unable_as_before(bench):
@@ -73,7 +74,7 @@ def test_another_intent_finds_a_node_unable_as_before(bench):
 
 def test_a_board_that_is_no_node_and_cannot_stop_is_said_to_be_unable_as_before(bench):
     _node, plan = stop_all(bench, "lxveos", firmware="flock-you")
-    assert plan.skipped == [("COM9", "flock-you", "unsupported by this firmware")]
+    assert plan.skipped == [("COM9", "flock-you", "unsupported by this firmware." + SKIPPED)]
 
 
 def test_the_workspace_s_stop_all_gives_the_words_for_a_node(ws):  # noqa: F811

@@ -45,7 +45,7 @@ def test_new_record_with_same_usb_identity_keeps_warning_not_choice(monkeypatch)
     plan = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.STOP_ALL)
     assert plan.concrete == []
     assert plan.skipped[0][2] == (
-        "firmware unknown. The board may still be transmitting.")
+        "firmware unknown. STOP ALL sent this board nothing. The board may still be transmitting.")
 
 
 def test_replacement_record_does_not_take_choice(monkeypatch):

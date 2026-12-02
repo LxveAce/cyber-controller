@@ -229,7 +229,8 @@ def test_a_flipper_whose_firmware_is_not_known_is_still_left_out(bench):  # noqa
 
     assert (plan.concrete, plan.skipped, results) == (
         [], [("COM4", "(unknown)",
-              "firmware unknown. The board may still be transmitting.")], [])
+              "firmware unknown. STOP ALL sent this board nothing. "
+              "The board may still be transmitting.")], [])
     assert board.wire == []
 
 

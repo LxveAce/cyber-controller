@@ -72,6 +72,23 @@ def test_clear_restores_earlier_name_without_its_proof(monkeypatch, tmp_path):
     assert board.wire == []
 
 
+def test_clear_says_stop_all_has_no_line_for_the_restored_name(monkeypatch, tmp_path):
+    bench, board, client = connected(monkeypatch, tmp_path, firmware="bruce", known=True)
+    assert choose(client, "marauder").status_code == 200
+
+    cleared = choose(client, "")
+    plan = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.STOP_ALL)
+
+    assert cleared.status_code == 200
+    assert cleared.get_json()["firmware"] == "bruce"
+    assert "STOP ALL will send this board nothing" in cleared.get_json()["message"]
+    assert "bruce has no STOP ALL line" in cleared.get_json()["message"]
+    assert plan.concrete == []
+    assert "STOP ALL sent this board nothing" in plan.skipped[0][2]
+    assert "may still be transmitting" in plan.skipped[0][2]
+    assert board.wire == []
+
+
 def test_clear_without_an_earlier_name_says_stop_will_skip(monkeypatch, tmp_path):
     bench, board, client = connected(monkeypatch, tmp_path, firmware="")
     assert choose(client, "ghost-esp").status_code == 200
