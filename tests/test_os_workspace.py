@@ -391,6 +391,31 @@ def test_workspace_refuses_an_incomplete_download(tmp_path, monkeypatch, length)
                          lambda _line: None, require_length=True)
 
 
+def test_cancelled_download_stops_before_its_next_chunk(tmp_path, monkeypatch):
+    stop = [False]
+
+    class Response:
+        is_redirect = False
+        is_permanent_redirect = False
+        headers = {"content-length": "2"}
+
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, chunk_size):
+            yield b"a"
+            stop[0] = True
+            yield b"b"
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(catalog.requests, "get", lambda *_a, **_k: Response())
+    with pytest.raises(RuntimeError, match="cancelled"):
+        catalog.download("https://cdimage.kali.org/image.iso", str(tmp_path),
+                         lambda _line: None, cancelled=lambda: stop[0])
+
+
 def test_device_named_image_never_reaches_network_or_filesystem(tmp_path, monkeypatch):
     import builtins
 

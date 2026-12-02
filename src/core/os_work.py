@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import platform
@@ -10,7 +11,7 @@ import secrets
 import tempfile
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -40,6 +41,8 @@ class _Job:
     terminal: bool = False
     thread: threading.Thread | None = None
     ready_at: float = 0
+    previous_unfinished: bool = False
+    stop: threading.Event = field(default_factory=threading.Event)
 
 
 class OSWorkService:
@@ -47,6 +50,8 @@ class OSWorkService:
                  clock: Callable[[], float] = time.monotonic):
         self._on_event = on_event
         self._scratch_root = scratch_root
+        self._note_root = ((scratch_root if scratch_root is not None else
+                            Path.home() / ".cyber-controller") / "os-writes")
         self._clock = clock
         self._lock = threading.RLock()
         self._choices: dict[str, tuple[str, dict]] = {}
@@ -72,6 +77,12 @@ class OSWorkService:
     def _scan() -> list[dict]:
         return sd.detect_sd_cards(lambda _line: None)
 
+    def _note_path(self, disk: dict) -> Path:
+        digest = hashlib.sha256()
+        digest.update((disk["device"] + "\0" + disk["identity"]).encode())
+        key = digest.hexdigest()
+        return self._note_root / f"{key}.json"
+
     @classmethod
     def _fresh_disk(cls, selected: dict) -> dict:
         disks = cls._scan()
@@ -81,9 +92,9 @@ class OSWorkService:
         current = matches[0]
         if sum(disk.get("identity") == current["identity"] for disk in disks) != 1:
             raise ValueError("drive identity is ambiguous")
-        for field in _DISK_FIELDS:
-            if current.get(field) != selected.get(field):
-                raise ValueError(f"drive {field} changed since selection")
+        for name in _DISK_FIELDS:
+            if current.get(name) != selected.get(name):
+                raise ValueError(f"drive {name} changed since selection")
         return current
 
     def choices(self, owner: str) -> list[dict]:
@@ -110,7 +121,8 @@ class OSWorkService:
                 offered.append({"selection": token, "device": disk["device"],
                                 "name": disk["name"], "size": disk["size"],
                                 "bus": disk["bus"], "fixed": disk["fixed"],
-                                "labels": list(disk["labels"])})
+                                "labels": list(disk["labels"]),
+                                "previous_write_unfinished": self._note_path(disk).exists()})
         return offered
 
     def _event(self, job: _Job, phase: str | None = None) -> None:
@@ -163,6 +175,7 @@ class OSWorkService:
             scratch = tempfile.TemporaryDirectory(prefix="cc-os-", dir=self._scratch_root)
             work_id = secrets.token_urlsafe(18)
             job = _Job(work_id, owner, disk, scratch.name, scratch)
+            job.previous_unfinished = self._note_path(disk).exists()
             self._busy.add(disk["identity"])
             self._jobs[work_id] = job
             job.thread = threading.Thread(target=self._prepare, args=(job, entry), daemon=True)
@@ -173,7 +186,8 @@ class OSWorkService:
         try:
             prepared = os_catalog.prepare_os_image(
                 entry, job.folder, lambda _line: None,
-                on_phase=lambda phase: self._stage(job, phase), require_complete=True)
+                on_phase=lambda phase: self._stage(job, phase), require_complete=True,
+                cancelled=job.stop.is_set)
             image = Path(prepared.image_path).resolve()
             if image.parent != Path(job.folder).resolve():
                 raise ValueError("image is outside its private download directory")
@@ -197,11 +211,21 @@ class OSWorkService:
                 if not job.disk.get("medium_id"):
                     job.question += (" This app cannot tell two blank media of the same size apart."
                                      " Do not change the card or stick after confirming.")
+                if job.previous_unfinished:
+                    job.question += (" A write to this drive was not seen to end."
+                                     " The drive must be written again.")
                 job.phase = "ready"
                 job.ready_at = self._clock()
                 self._event(job)
         except Exception as exc:
             self._finish(job, "failure", str(exc))
+        finally:
+            if self._closing and job.terminal:
+                try:
+                    job.scratch.cleanup()
+                except OSError:
+                    log.warning("temporary OS image folder could not be removed: %s", job.folder,
+                                exc_info=True)
 
     @staticmethod
     def _capacity(prepared: os_catalog.PreparedImage, disk: dict) -> None:
@@ -289,6 +313,7 @@ class OSWorkService:
 
     def _write(self, job: _Job) -> None:
         opened = False
+        note_path = self._note_path(job.disk)
 
         def on_open() -> None:
             nonlocal opened
@@ -296,6 +321,10 @@ class OSWorkService:
 
         try:
             assert job.prepared is not None
+            self._note_root.mkdir(parents=True, exist_ok=True)
+            note_path.write_text(json.dumps({"model": job.disk["name"],
+                                             "size": job.disk["size"],
+                                             "time": time.time()}), encoding="utf-8")
             rc = os_catalog.write_prepared_image(
                 job.prepared, job.disk["device"], lambda _line: None,
                 expected_target=job.disk,
@@ -310,6 +339,9 @@ class OSWorkService:
             message = (f"write stopped: {exc}; drive is incomplete and must be written again"
                        if opened else f"write refused: {exc}; nothing was written")
             self._finish(job, "failure", message, incomplete=opened)
+        finally:
+            if opened or not job.previous_unfinished:
+                note_path.unlink(missing_ok=True)
 
     def begin_close(self) -> None:
         with self._lock:
@@ -318,8 +350,35 @@ class OSWorkService:
             for job in self._jobs.values():
                 if job.phase == "ready":
                     self._finish(job, "failure", "app closed before writing")
+                elif job.phase in ("resolve", "fetch", "check"):
+                    job.stop.set()
+                    job.phase = "failure"
+                    job.message = "app closed during preparation; nothing was written"
+                    job.terminal = True
+                    self._busy.discard(job.disk["identity"])
+                    self._event(job)
                 elif job.phase in ("writing", "read-back"):
                     self._event(job, "waiting")
+
+    def active_writes(self) -> list[str]:
+        with self._lock:
+            return [f"{job.disk['name']} ({job.disk['size']} bytes)"
+                    for job in self._jobs.values() if job.phase in ("writing", "read-back")]
+
+    def wait_for_close(self, timeout: float) -> None:
+        deadline = time.monotonic() + timeout
+        with self._lock:
+            writing = [(job, job.thread) for job in self._jobs.values()
+                       if job.phase in ("writing", "read-back") and job.thread is not None]
+        if writing:
+            log.info("Waiting up to %.0f seconds for OS writes to end: %s", timeout,
+                     ", ".join(job.disk["name"] for job, _thread in writing))
+        for job, thread in writing:
+            thread.join(max(0, deadline - time.monotonic()))
+            if thread.is_alive():
+                raise TimeoutError(f"still writing {job.disk['name']} after the close wait")
+        if writing:
+            log.info("OS writes ended before app close")
 
     def wait(self, work_id: str | None = None) -> None:
         with self._lock:

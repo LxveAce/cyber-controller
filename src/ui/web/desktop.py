@@ -75,6 +75,10 @@ def launch_desktop(
         if not server.wait_ready():
             log.error("Web server did not come up on 127.0.0.1:%d in time", server.port)
             return 1
+        app = getattr(server, "app", None)
+        os_work = app.extensions.get("cc_os_work") if app is not None else None
+        if os_work is not None:
+            return _run_desktop_window(webview, server.port, token, os_work=os_work)
         return _run_desktop_window(webview, server.port, token)
     finally:
         from src.ui.web.server_lifecycle import close_preserving_primary
@@ -106,7 +110,7 @@ def _preferred_backend(*, platform: str | None = None, frozen: bool | None = Non
     return _FROZEN_LINUX_BACKEND
 
 
-def _run_desktop_window(webview, port: int, token: str) -> int:
+def _run_desktop_window(webview, port: int, token: str, *, os_work=None) -> int:
     """Open the window and block until it is closed.
 
     A backend that cannot start raises, and a renderer that cannot run the workspace returns
@@ -141,13 +145,28 @@ def _run_desktop_window(webview, port: int, token: str) -> int:
     url = f"http://127.0.0.1:{port}/desktop-auth?token={quote(token, safe='')}"
 
     log.info("Opening Cyber Controller desktop window (loopback :%d)", port)
-    webview.create_window(
+    window = webview.create_window(
         "Cyber Controller",
         url,
         width=max(width, min_width),
         height=max(height, min_height),
         min_size=(min_width, min_height),
     )
+    if os_work is not None and window is not None:
+        def while_writing():
+            active = os_work.active_writes()
+            if not active:
+                return True
+            named = ", ".join(active)
+            log.warning("Desktop close held while OS image is writing to %s", named)
+            window.create_confirmation_dialog(
+                "OS image write in progress",
+                f"Writing an OS image to {named}. Keep this window open until the write and "
+                "read-back end. Ending the app now would leave the drive incomplete; "
+                "it must be written again.")
+            return False
+
+        window.events.closing += while_writing
     if backend:
         webview.start(gui=backend)  # blocks until the window is closed
     else:

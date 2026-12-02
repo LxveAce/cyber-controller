@@ -4306,7 +4306,10 @@ def create_app(
         # their clients and removing observers; no request or socket callback can start new work.
         # A request still in progress can itself be writing to a device (a qFlipper update runs
         # inside its request), so it gets the same ceiling as a flash.
-        os_work.wait()
+        try:
+            os_work.wait_for_close(server_lifecycle.FLASH_WAIT_SECONDS)
+        except TimeoutError as exc:
+            log.error("OS write close wait ended: %s", exc)
         callbacks.close(timeout=server_lifecycle.FLASH_WAIT_SECONDS)
         # Engine.IO disconnect() waits for queue.join(). A polling client may leave a close
         # sentinel queued, so desktop teardown must not depend on another client request.

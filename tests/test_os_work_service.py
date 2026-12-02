@@ -219,6 +219,71 @@ def test_confirmation_scans_and_hashes_outside_the_service_lock(service, monkeyp
     assert len(writes) == 1
 
 
+def test_active_write_keeps_recovery_note_and_bounded_close_wait(service, tmp_path, monkeypatch):
+    work, disk, _disks, _prepared, _writes, events = service
+    work_id = _ready(service)
+    preview = work.status(work_id, "owner")["preview"]
+    opened, release = threading.Event(), threading.Event()
+
+    def blocked_write(*_args, on_open, **_kwargs):
+        on_open()
+        opened.set()
+        release.wait()
+        return 0
+
+    monkeypatch.setattr(catalog, "write_prepared_image", blocked_write)
+    work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
+    try:
+        assert opened.wait(10)
+        notes = list((tmp_path / "os-writes").glob("*.json"))
+        assert len(notes) == 1
+        assert disk["name"] in notes[0].read_text(encoding="utf-8")
+        work.begin_close()
+        assert any(event["phase"] == "waiting" for event in events)
+        with pytest.raises(TimeoutError, match="still writing"):
+            work.wait_for_close(0)
+    finally:
+        release.set()
+        work.wait()
+    assert not notes[0].exists()
+
+
+def test_close_does_not_wait_for_a_blocked_image_download(service, monkeypatch):
+    work, _disk, _disks, _prepared, _writes, events = service
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked_prepare(*_args, **_kwargs):
+        entered.set()
+        release.wait()
+        raise ValueError("download cancelled")
+
+    monkeypatch.setattr(catalog, "prepare_os_image", blocked_prepare)
+    choice, = work.choices("owner")
+    work_id = work.start("arch", choice["selection"], "owner")
+    try:
+        assert entered.wait(10)
+        work.begin_close()
+        work.wait_for_close(0)
+        assert any(event["phase"] == "failure" for event in events)
+    finally:
+        release.set()
+        work.wait(work_id)
+
+
+def test_previous_unfinished_write_is_named_before_another_confirmation(service):
+    work, disk, _disks, _prepared, _writes, _events = service
+    note = work._note_path(disk)
+    note.parent.mkdir(parents=True)
+    note.write_text('{"model":"External SSD","size":4096}', encoding="utf-8")
+    choice, = work.choices("owner")
+    assert choice["previous_write_unfinished"] is True
+    work_id = work.start("arch", choice["selection"], "owner")
+    work.wait(work_id)
+    question = work.status(work_id, "owner")["preview"]["erase_question"]
+    assert "was not seen to end" in question
+    assert "must be written again" in question
+
+
 @pytest.mark.parametrize("size", [0, 256 * (1 << 30)])
 def test_unknown_or_overfull_capacity_refuses_before_preparation(service, size):
     work, disk, disks, _prepared, writes, _events = service

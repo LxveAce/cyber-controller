@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 from webview_double import fake_webview
@@ -47,6 +48,30 @@ def test_defaults_read_the_process_metadata(monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "platform", "win32")
     assert desktop._preferred_backend() is None, "other platform"
+
+
+def test_window_stays_visible_and_names_an_active_os_write(monkeypatch):
+    view = fake_webview()
+    dialogs = []
+    writing = ["External SSD (4096 bytes)"]
+
+    class Closing:
+        def __iadd__(self, handler):
+            self.handler = handler
+            return self
+
+    closing = Closing()
+    window = SimpleNamespace(events=SimpleNamespace(closing=closing),
+                             create_confirmation_dialog=lambda title, message:
+                             dialogs.append((title, message)))
+    view.create_window = lambda *_a, **_k: window
+    work = SimpleNamespace(active_writes=lambda: writing)
+    assert desktop._run_desktop_window(view, PORT, "token", os_work=work) == 0
+    assert closing.handler() is False
+    assert "External SSD" in dialogs[0][1]
+    assert "must be written again" in dialogs[0][1]
+    writing.clear()
+    assert closing.handler() is True
 
 
 # The window step, with webview doubled.

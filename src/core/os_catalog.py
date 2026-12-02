@@ -432,7 +432,8 @@ verify_sha256 = _tails.verify_sha256
 # ── download (allowlisted, redirect-following) ───────────────────────
 
 def download(url: str, dest_dir: str, on_line: Line, on_progress: Progress = None, *,
-             require_length: bool = False) -> str:
+             require_length: bool = False,
+             cancelled: Optional[Callable[[], bool]] = None) -> str:
     """Download an OS image/sig/checksums file from an allowlisted host (redirects re-validated)."""
     _require_os_url(url)
     name = sd._safe_filename(url.rsplit("/", 1)[-1].split("?")[0]) or "download.bin"
@@ -442,6 +443,8 @@ def download(url: str, dest_dir: str, on_line: Line, on_progress: Progress = Non
     dest = os.path.join(dest_dir, name)
     current = url
     for _ in range(8):
+        if cancelled and cancelled():
+            raise RuntimeError("OS download cancelled before writing")
         resp = requests.get(current, stream=True, timeout=120, allow_redirects=False)
         # try/finally: the streamed socket is released deterministically even when the
         # redirect-allowlist check or raise_for_status raises (mirrors firmware_vault
@@ -457,6 +460,8 @@ def download(url: str, dest_dir: str, on_line: Line, on_progress: Progress = Non
             written = 0
             with open(dest, "wb") as fh:
                 for chunk in resp.iter_content(chunk_size=1 << 20):
+                    if cancelled and cancelled():
+                        raise RuntimeError("OS download cancelled before writing")
                     fh.write(chunk)
                     written += len(chunk)
                     if on_progress and total:
@@ -629,44 +634,55 @@ def prepare_os_image(entry: OSImage, dest_dir: str, on_line: Line, *,
                      local_image: Optional[str] = None, sig_path: Optional[str] = None,
                      online: bool = True,
                      on_phase: Optional[Callable[[str], None]] = None,
-                     require_complete: bool = False) -> PreparedImage:
+                     require_complete: bool = False,
+                     cancelled: Optional[Callable[[], bool]] = None) -> PreparedImage:
     """Resolve, fetch if needed, and check an image without opening a target disk."""
     if on_phase:
         on_phase("resolve")
     resolved = resolve(entry, on_line, online=online)
+    if cancelled and cancelled():
+        raise RuntimeError("OS preparation cancelled before writing")
     image_path = local_image
     checksums_path = checksums_sig_path = None
     if not image_path:
         if on_phase:
             on_phase("fetch")
+        download_options = {"cancelled": cancelled} if cancelled else {}
         image_path = download(resolved.image_url, dest_dir, on_line,
-                              require_length=require_complete)
+                              require_length=require_complete, **download_options)
         if resolved.verify_model == "image_sig" and resolved.sig_url and not sig_path:
             try:
-                sig_path = download(resolved.sig_url, dest_dir, on_line)
+                sig_path = download(resolved.sig_url, dest_dir, on_line, **download_options)
             except (requests.RequestException, ValueError, OSError) as exc:
                 on_line(f"[os] could not fetch signature ({exc}); will fall back to SHA-256.")
         if resolved.verify_model == "image_sig" and resolved.checksums_url:
             try:
-                checksums_path = download(resolved.checksums_url, dest_dir, on_line)
+                checksums_path = download(resolved.checksums_url, dest_dir, on_line,
+                                          **download_options)
             except (requests.RequestException, ValueError, OSError) as exc:
                 on_line(f"[os] could not fetch the signed hashes file ({exc}).")
         if resolved.verify_model == "checksums_sig":
             if resolved.checksums_url:
-                checksums_path = download(resolved.checksums_url, dest_dir, on_line)
+                checksums_path = download(resolved.checksums_url, dest_dir, on_line,
+                                          **download_options)
             if resolved.checksums_sig_url:
                 try:
-                    checksums_sig_path = download(resolved.checksums_sig_url, dest_dir, on_line)
+                    checksums_sig_path = download(resolved.checksums_sig_url, dest_dir, on_line,
+                                                  **download_options)
                 except (requests.RequestException, ValueError, OSError) as exc:
                     on_line(f"[os] could not fetch SHA256SUMS signature ({exc}).")
     if on_phase:
         on_phase("check")
+    if cancelled and cancelled():
+        raise RuntimeError("OS preparation cancelled before writing")
     verification = check_os_image(entry, resolved, image_path, on_line, sig_path=sig_path,
                                   checksums_path=checksums_path,
                                   checksums_sig_path=checksums_sig_path)
     digest = hashlib.sha256()
     with open(image_path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
+            if cancelled and cancelled():
+                raise RuntimeError("OS preparation cancelled before writing")
             digest.update(chunk)
     return PreparedImage(entry, resolved, image_path, digest.hexdigest(),
                          os.path.getsize(image_path), verification)
