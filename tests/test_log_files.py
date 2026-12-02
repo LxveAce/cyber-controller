@@ -211,7 +211,7 @@ def test_a_set_aside_the_system_refuses_loses_the_one_line_and_the_next_goes_on(
     write(handler, 4, 5)
 
     assert lines_of(folder / "cc-1.log") == [line(1), line(2), line(3)]
-    assert lines_of(folder / "cc.log") == ["1 line was not written to a file.", line(5)]
+    assert lines_of(folder / "cc.log") == [CERTAIN_NOT_WRITTEN, line(5)]
 
 
 # -- the limit -------------------------------------------------------------------------------------
@@ -427,7 +427,8 @@ def test_a_line_that_cannot_be_put_together_raises_nothing_into_the_caller(folde
 
 # -- every line that reached no file is counted ----------------------------------------------------
 
-NOT_WRITTEN = "{} lines were not written to a file."
+CERTAIN_NOT_WRITTEN = "1 line was not written to a file."
+MAY_NOT_WRITTEN = "{} lines may not have been written to a file."
 
 
 def _refusing(handler, monkeypatch, refuse) -> None:
@@ -463,7 +464,7 @@ def test_lines_a_full_disk_refused_are_counted_and_said_once_it_takes_lines_agai
     refusing[0] = False
     write(handler, 5, 5)
 
-    assert lines_of(folder / "cc.log") == [line(1), NOT_WRITTEN.format(3), line(5)]
+    assert lines_of(folder / "cc.log") == [line(1), MAY_NOT_WRITTEN.format(3), line(5)]
     assert handler.not_written == 0
 
 
@@ -482,7 +483,7 @@ def test_lines_written_while_the_folder_is_gone_are_counted(folder, handler_in, 
     folder.mkdir()
     write(handler, 4, 4)
 
-    assert lines_of(folder / "cc.log") == [NOT_WRITTEN.format(2), line(4)]
+    assert lines_of(folder / "cc.log") == [MAY_NOT_WRITTEN.format(2), line(4)]
 
 
 def test_a_last_line_the_disk_refused_is_counted_and_written_with_the_next(folder, handler_in,
@@ -500,7 +501,7 @@ def test_a_last_line_the_disk_refused_is_counted_and_written_with_the_next(folde
     assert handler.full and handler.not_written == 2
     os.remove(folder / "cc-1.log")
     write(handler, 9, 9)
-    assert lines_of(folder / "cc.log") == [NOT_WRITTEN.format(2), line(9)]
+    assert lines_of(folder / "cc.log") == [MAY_NOT_WRITTEN.format(2), line(9)]
 
 
 def test_a_count_line_the_disk_refused_is_counted_with_the_others(folder, handler_in,
@@ -514,7 +515,7 @@ def test_a_count_line_the_disk_refused_is_counted_with_the_others(folder, handle
 
     write(handler, 9, 10)
 
-    assert lines_of(folder / "cc.log") == [NOT_WRITTEN.format(3), line(10)]
+    assert lines_of(folder / "cc.log") == [MAY_NOT_WRITTEN.format(3), line(10)]
 
 
 def test_once_a_failure_is_said_lines_later_lost_to_a_full_log_are_said_as_such(
