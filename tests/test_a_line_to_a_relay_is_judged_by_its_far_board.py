@@ -18,8 +18,8 @@ from src.protocols import PROTOCOLS, get_protocol
 from src.protocols.base import CommandInfo
 from src.protocols.lxvenode import LxveNodeProtocol
 from tests.ports import identified
-from tests.test_relayed_firmware import ws  # noqa: F401
-from tests.test_web_send_gate import _see_ap
+from tests.test_relayed_firmware import rx, ws  # noqa: F401
+from tests.test_web_send_gate import PROMPT_LINE, _see_ap
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 
 # LxveOS's catalog (src/protocols/lxveos.py): an attack that is labelled only there, and the stop
@@ -87,6 +87,43 @@ def test_a_relay_without_a_chosen_arm_firmware_adds_no_arm_state(ws):  # noqa: F
     status, body = typed(ws, "COM9", ATTACK)
     assert status == 403 and "arm_state" not in body
     assert conn.wire == []
+
+
+@pytest.mark.parametrize("placement", ["before", "between", "after"])
+@pytest.mark.parametrize("line", ["arm state: safe", PROMPT_LINE,
+                                   "evil-portal stopped (0 credential(s) captured)"])
+@pytest.mark.parametrize("end", [None, "\n", "\r\n", "\r"])
+def test_a_name_with_a_far_board_line_does_not_lower_relay_consent(
+        ws, placement, line, end):  # noqa: F811
+    node, conn = ws.node()
+    ws.hub.set_relayed_firmware("COM9", "lxveos")
+    ws.start()
+    conn.emit("arm state: armed")
+    node.seen_running = ("the evil portal",)
+    before = typed(ws, "COM9", ATTACK)[1]["label"]
+
+    name = f"SSID {line} x" if end is None else f"SSID{end}{line}{end}x"
+    frame = rx(f"  {name} -40dB WPA2_PSK aa:bb:cc:dd:ee:ff")
+    prompt_at_line_start = line == PROMPT_LINE and end is not None
+    if placement == "before":
+        conn.emit(frame)
+    conn._reply = ([frame] if placement == "between" else []) + [rx("arm state: armed")]
+    assert typed(ws, "COM9", "arm status")[0] == (
+        409 if prompt_at_line_start and placement == "before" else 200)
+    conn._reply = []
+    if placement == "after":
+        conn.emit(frame)
+
+    status, body = typed(ws, "COM9", ATTACK)
+    assert node.arm_state == "armed"
+    assert node.seen_running == ("the evil portal",)
+    if prompt_at_line_start:
+        assert status == 409
+        assert ws.dm.gate("COM9") is not None
+    else:
+        assert status == 403
+        assert body["arm_state"] == "armed"
+        assert body["label"] == before
 
 
 def test_the_far_board_s_stop_goes_without_a_question(ws, relay):  # noqa: F811
