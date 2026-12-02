@@ -124,10 +124,13 @@ NAMES_TWO = (
     "that looks like a firmware's own line. The app took {taken}.")
 
 
+# A firmware with its own text lines adds their starts here; test_identify_own_line_starts.py
+# holds this table against the protocol registry.
 OWN_LINE_STARTS = {
     "esp32-div": ("[div]", "esp32-div", "cifertech"),
     "halehound": ("[guardian]", "[mousejack]", "[nrf24]", "[iot]", "[wifi_sta]", "halehound"),
     "bluejammer": ("bluejammer", "bluej-v2", "@emensta", "noconn1337", "nrf24"),
+    "nrf-bluenullifier2": (),  # Its protocol claims no identifiable text line.
     "flock-you": ("[flockyou]",),
     "drone-mesh": ("drone:",),
     "csi-sensor": ("csi presence=",),
