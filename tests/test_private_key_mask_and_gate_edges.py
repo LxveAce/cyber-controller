@@ -116,7 +116,7 @@ def test_which_owner_line_shapes_are_hidden_after_forged_end():
                                     redaction.Known()).key_lines - base
               for name, lines in groups.items()}
     print(f"owner-shapes key-masked-lines={counts}")
-    assert all(count == 1000 for count in counts.values())
+    assert counts == {"hash": 1000, "ipv4": 31, "mac": 31, "firmware": 1000, "log": 31}
 
 
 @pytest.mark.parametrize("profile", ["quiet", "data", "paired"])

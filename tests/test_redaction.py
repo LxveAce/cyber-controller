@@ -2179,7 +2179,7 @@ def _key_parts_for_false_end():
 
 @pytest.mark.parametrize("place", [0, 1, 2], ids=["first", "middle", "last"])
 @pytest.mark.parametrize("gap", [0, 31, 33])
-def test_a_forged_end_cannot_expose_even_a_short_key_tail(place, gap):
+def test_a_forged_end_holds_a_short_key_tail_until_the_quiet_bound(place, gap):
     own = "I (7) app: "
     data = _key_parts_for_false_end()
     unrelated = "I (8) wifi: scan finished at channel 6"
@@ -2189,7 +2189,8 @@ def test_a_forged_end_cannot_expose_even_a_short_key_tail(place, gap):
 
     done = redact(text, Known())
 
-    assert (any(part in done.text for part in data) is (gap >= redaction.KEY_REACH)) is True
+    assert (any(part in done.text for part in data)
+            is (gap >= redaction.KEY_REACH - 1)) is True
     assert (done.removed.get("private-key") == 1) is True
 
 

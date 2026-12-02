@@ -391,6 +391,8 @@ _LONG_RUN = re.compile(r"[A-Za-z0-9+/=]{16,}")
 _LAST_RUN = re.compile(r"(?<![A-Za-z0-9+/=])(?P<run>[A-Za-z0-9+/=]+)[^\w+/=]*\Z")
 #: A line that holds only base64 characters, allowing padding anywhere.
 _KEY_DATA = re.compile(r"[A-Za-z0-9+/=]+")
+# A data-only value at the end of a line whose prefix is a key's log dress.
+_DRESSED_DATA = re.compile(r"[A-Za-z0-9+/=]+[ \t]*\Z")
 _DIGITS = re.compile(r"[0-9]+")
 _BLANKS = re.compile(r"[ \t]+")
 #: How many lines in a row that cannot be key data end a withheld stretch.
@@ -454,10 +456,10 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
         opening = _KEY_BEGIN.search(body)
         if opening:
             dresses.add(_shape(body[:opening.start()]))
-        shape = _shape(body)
+        tail = _DRESSED_DATA.search(body)
         possible = bool(opening or _KEY_DATA.fullmatch(body.strip())
                         or _LONG_RUN.search(body)
-                        or any(dress and shape.startswith(dress) for dress in dresses))
+                        or (tail and _shape(body[:tail.start()]) in dresses))
         quiet = 0 if possible else quiet + 1
         marks.append((line.start("line"), read, "<key>",
                       "private-key" if opening else None))

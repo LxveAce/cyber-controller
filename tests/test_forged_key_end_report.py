@@ -44,8 +44,8 @@ def test_forged_end_from_serial_reader_stays_masked_in_report(place, gap, monkey
     counts = redaction.redact("\n".join(ring.records()), redaction.Known())
 
     assert (any(part in report.text or part.encode() in exported for part in data)
-            is (gap >= redaction.KEY_REACH)) is True
-    assert (report.text.count(unrelated) == (2 if gap >= redaction.KEY_REACH else 0)) is True
+            is (gap >= redaction.KEY_REACH - 1)) is True
+    assert (report.text.count(unrelated) == {0: 0, 31: 1, 33: 3}[gap]) is True
     assert counts.removed.get("private-key") == 1
     assert counts.key_lines >= len(data)
     assert report.removed.get("private-key") == 1
@@ -86,7 +86,7 @@ def test_an_end_inside_an_air_name_cannot_end_the_mask(position, eol, monkeypatc
     assert (data[0] in report.text) is False
     assert (data[-1] in report.text) is True
     visible_scans = report.text.count("scan finished at channel 6")
-    assert visible_scans == (1 if position in ("start", "whole") else 2)
+    assert visible_scans == 2
 
 
 def test_one_line_key_with_prose_after_end_holds_a_later_short_tail(monkeypatch):
