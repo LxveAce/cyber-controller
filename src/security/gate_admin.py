@@ -327,18 +327,20 @@ def enroll_key(target: str | Path, authority: Optional["vault.Vault"], *,
         OSError: the stick could not be written. What was written is removed again.
     """
     target = Path(target)
+    place = pk.place_name(target)
     if not target.is_dir():
-        raise Refused(f"{target} is not a folder. Nothing was changed.")
+        raise Refused(f"{place} is not a folder. Nothing was changed.")
     if not _is_scanned(target, drives):
-        looked = ", ".join(str(folder) for folder in pk.key_folders(drives)) or "none found now"
+        looked = (", ".join(pk.place_name(folder) for folder in pk.key_folders(drives))
+                  or "none found now")
         raise Refused(
-            f"A key in {target} would never be found. The app looks for a key in the top folder "
+            f"A key in {place} would never be found. The app looks for a key in the top folder "
             "of a removable drive, and on Windows of any other drive that neither Windows nor "
             f"the app's own data is on ({looked}). Nothing was changed.")
     if pk.foreign_key_on(target):
         raise Refused(
-            f"{target / pk.KEY_FILENAME} is a key file that does not belong to this gate. It is "
-            "not written over. Move it away or use another stick. Nothing was changed.")
+            f"The {pk.KEY_FILENAME} in {place} is a key file that does not belong to this gate. "
+            "It is not written over. Move it away or use another stick. Nothing was changed.")
     _needs_the_vault_open(authority)
     joint = _joint(authority)
     if joint and not (password and pk.verify_admin_password(password)):
@@ -371,7 +373,7 @@ def enroll_key(target: str | Path, authority: Optional["vault.Vault"], *,
         log.warning("The new key works. Its verifier will be tidied at the next unlock.",
                     exc_info=True)
     _finish(name, slot_secret, authority)
-    log.info("Physical key %s is this gate's key, on %s", kid, target)
+    log.info("Physical key %s is this gate's key, on %s", kid, place)
     return kid
 
 

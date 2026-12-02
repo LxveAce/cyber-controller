@@ -843,8 +843,15 @@ def create_physical_key(usb_dir: str | Path, key_id: Optional[str] = None) -> st
     # Apply under _locked_config_update so this whole-config rewrite can't clobber a concurrent
     # lockout-counter increment with a stale snapshot (SEC lost-update).
     _locked_config_update(lambda cfg: cfg.__setitem__("key", ver))
-    log.info("Physical key %s created on %s", kid, usb)
+    log.info("Physical key %s created on %s", kid, place_name(usb))
     return kid
+
+
+def place_name(folder: str | Path) -> str:
+    """Where a key is, as the owner names it: the folder's own name, or a drive's letter for
+    the top of a drive. Never the whole path, which holds the user's name."""
+    folder = Path(folder)
+    return folder.name or folder.anchor or str(folder)
 
 
 def has_physical_key() -> bool:
