@@ -117,23 +117,31 @@ def test_threads_are_waited_for_where_there_is_no_application(qapp, monkeypatch)
 def test_a_thread_that_does_not_end_in_time_stays_held_and_is_waited_for_once(qapp, monkeypatch):
     monkeypatch.setattr(conftest, "THREAD_WAIT_MS", 50)
     go = threading.Event()
-    Waits(go).start()
+    def wait_until_released(self):
+        self.go.wait()
+        self.ran = True
 
-    conftest.reap_qt_workers()
+    monkeypatch.setattr(Waits, "run", wait_until_released)
+    thread = Waits(go)
+    thread.start()
+    try:
+        conftest.reap_qt_workers()
 
-    (thread,) = held("stuck")
-    assert held("fresh") == [] and thread.isRunning(), "it is not destroyed while it runs"
-    assert the_end_of_a_run(monkeypatch) == ([STILL + "Waits"], 0), (
-        "the run is told, and does not fail by it")
+        assert held("stuck") == [thread] and held("fresh") == []
+        assert thread.isRunning(), "it is not destroyed while it runs"
+        assert the_end_of_a_run(monkeypatch) == ([STILL + "Waits"], 0), (
+            "the run is told, and does not fail by it")
 
-    waited = []
-    monkeypatch.setattr(Waits, "wait", lambda *asked: waited.append(asked) or False)
-    conftest.reap_qt_workers()
-    assert waited == [] and held("stuck") == [thread], "the next test does not wait for it again"
+        waited = []
+        monkeypatch.setattr(Waits, "wait", lambda *asked: waited.append(asked) or False)
+        conftest.reap_qt_workers()
+        assert waited == [] and held("stuck") == [thread], (
+            "the next test does not wait for it again")
+    finally:
+        monkeypatch.undo()
+        go.set()
+        assert thread.wait(10000)
 
-    monkeypatch.undo()
-    go.set()
-    assert thread.wait(10000)
     assert conftest.threads_still_running() == "", "it has ended since, and is not named"
     conftest.reap_qt_workers()
     assert held("stuck") == []
