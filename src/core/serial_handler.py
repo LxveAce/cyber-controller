@@ -334,6 +334,7 @@ class SerialConnection:
         dtr: bool = False,
     ) -> None:
         self.port = port
+        self._report_source = object()
         self.baud = baud
         self.timeout = timeout
         self.encoding = encoding
@@ -2351,7 +2352,8 @@ class SerialConnection:
                     buf = parts.pop()
                     for line in parts:
                         if line:
-                            self._emit_line(_CappedLine(line) if capped_tail else line)
+                            self._emit_line(_CappedLine(line) if capped_tail else line,
+                                            incarnation=incarnation)
                             if not self._reader_incarnation_is_current(
                                 serial_handle,
                                 incarnation,
@@ -2361,7 +2363,7 @@ class SerialConnection:
                 # Cap the un-terminated tail: a device streaming without any CR/LF would grow `buf`
                 # forever. Once it exceeds the cap, flush it as a line and reset so memory is bounded.
                 if len(buf) > _MAX_LINE_CHARS:
-                    self._emit_line(_CappedLine(buf))
+                    self._emit_line(_CappedLine(buf), incarnation=incarnation)
                     if not self._reader_incarnation_is_current(
                         serial_handle,
                         incarnation,
@@ -3307,7 +3309,7 @@ class SerialConnection:
                 and self._write_quarantined
             )
 
-    def _emit_line(self, line: str) -> None:
+    def _emit_line(self, line: str, *, incarnation: int | None = None) -> None:
         for index, cb in enumerate(list(self._line_callbacks)):
             try:
                 passed_on = cb(line)
@@ -3327,6 +3329,15 @@ class SerialConnection:
             else:
                 if index == 0 and isinstance(passed_on, str):
                     line = passed_on
+        try:
+            from src.core import diagnostics
+
+            if ring := diagnostics.get_ring_handler():
+                ring.terminal_line(self._report_source,
+                                   self._serial_incarnation if incarnation is None else incarnation,
+                                   self.port, line)
+        except Exception:
+            pass  # Report capture cannot interrupt the serial reader.
 
     def _emit_bytes(self, data: bytes) -> None:
         # Snapshot the list: a subscriber attaching/detaching mid-fan-out must not skip or stale-fire.

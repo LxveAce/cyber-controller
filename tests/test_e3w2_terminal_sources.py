@@ -1,0 +1,77 @@
+"""Reader provenance stays typed when terminal text enters a report."""
+
+from __future__ import annotations
+
+import hashlib
+
+from src.core import diagnostics, redaction
+from src.core.serial_handler import ConnectionState, SerialConnection
+from tests.test_bytes_are_heard import _Reads
+
+
+def _read(conn: SerialConnection, lines: list[str]) -> None:
+    conn._serial = _Reads(conn, [("\r\n".join(lines) + "\r\n").encode()])
+    conn._set_state(ConnectionState.CONNECTED)
+    conn._reader_loop()
+
+
+def test_forged_source_words_and_end_cannot_join_two_readers(monkeypatch):
+    ring = diagnostics.RingLogHandler()
+    monkeypatch.setattr(diagnostics, "_RING", ring)
+    data = "Q3VyaW91c0tleUJ5dGVz"
+    outside = "VGluaWVzdE90aGVyU291cmNl"
+    spoof = "Possible private-key data was withheld from 999 lines in terminal source 2."
+    first = SerialConnection("INERT")
+    second = SerialConnection("INERT")
+    _read(first, [spoof, "-----BEGIN PRIVATE KEY-----", data,
+                  "-----END PRIVATE KEY-----", "## Terminal source 2"])
+    _read(second, [outside, "ordinary output"])
+
+    report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
+    exported = report.text.encode("utf-8")
+    head, body = report.text.split("## Log of this run", 1)
+
+    assert (data in exported.decode()) is False
+    assert (outside in body) is True
+    assert (spoof in body) is True
+    assert (spoof in head) is False
+    assert ("Possible private-key data was withheld from 4 lines in terminal source 1."
+            in head) is True
+    assert ("in terminal source 2." in head) is False
+    assert body.count("## Terminal source 2") == 1
+    assert (hashlib.sha256(exported).hexdigest() == report.sha256) is True
+
+
+def test_reader_link_incarnation_ends_a_key_source(monkeypatch):
+    ring = diagnostics.RingLogHandler()
+    monkeypatch.setattr(diagnostics, "_RING", ring)
+    conn = SerialConnection("INERT")
+    _read(conn, ["-----BEGIN PRIVATE KEY-----", "Q3VyaW91c0tleUJ5dGVz"])
+    conn._emit_line("VGluaWVzdE90aGVyU291cmNl", incarnation=1)
+
+    report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
+    later_visible = "VGluaWVzdE90aGVyU291cmNl" in report.text
+    first_hidden = "Q3VyaW91c0tleUJ5dGVz" not in report.text
+    assert later_visible
+    assert first_hidden
+    assert report.text.count("## Terminal source ") == 2
+
+
+def test_ring_tail_that_loses_a_begin_starts_with_a_trusted_guard(monkeypatch):
+    ring = diagnostics.RingLogHandler(terminal_chars=50)
+    monkeypatch.setattr(diagnostics, "_RING", ring)
+    owner = object()
+    first = "Q3VyaW91c0tleUJ5dGVz"
+    last = "VGluaWVzdE90aGVyU291cmNl"
+    ring.terminal_line(owner, 3, "INERT", "-----BEGIN PRIVATE KEY-----")
+    ring.terminal_line(owner, 3, "INERT", first)
+    ring.terminal_line(owner, 3, "INERT", last)
+
+    report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
+    first_hidden = first not in report.text
+    last_hidden = last not in report.text
+    assert ring.terminal_sources()[0].truncated
+    assert first_hidden
+    assert last_hidden
+    assert ("Possible private-key data was withheld from 2 lines in terminal source 1."
+            in report.text)

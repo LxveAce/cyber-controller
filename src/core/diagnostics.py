@@ -9,6 +9,7 @@ person reads is the text that is saved.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import platform
@@ -58,13 +59,33 @@ def first_word(command: str) -> str:
     return next(iter(command.split(maxsplit=1)), "")
 
 
-class RingLogHandler(logging.Handler):
-    """A logging handler that keeps the most recent formatted records in a fixed-size ring."""
+@dataclass(frozen=True)
+class _TerminalLine:
+    owner: object
+    incarnation: int
+    port: str
+    text: str
 
-    def __init__(self, capacity: int = 500) -> None:
+
+@dataclass(frozen=True)
+class _TerminalSource:
+    incarnation: int
+    port: str
+    lines: tuple[str, ...]
+    truncated: bool
+
+
+class RingLogHandler(logging.Handler):
+    """Recent log records and a bounded, source-tagged tail of terminal lines."""
+
+    def __init__(self, capacity: int = 500, *, terminal_chars: int = 128 * 1024) -> None:
         super().__init__()
         self.setFormatter(LogLineFormatter(_LOG_FORMAT))
         self._buf: deque[str] = deque(maxlen=capacity)
+        self._terminal: deque[_TerminalLine] = deque()
+        self._terminal_chars = terminal_chars
+        self._terminal_size = 0
+        self._terminal_truncated = False
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
@@ -75,8 +96,32 @@ class RingLogHandler(logging.Handler):
     def records(self) -> list[str]:
         return list(self._buf)
 
+    def terminal_line(self, owner: object, incarnation: int, port: str, line: str) -> None:
+        """Keep a reader line with its app-owned identity, never inferred from its text."""
+        with self.lock:
+            while self._terminal and (self._terminal_size + len(line) > self._terminal_chars
+                                      or len(self._terminal) >= 500):
+                self._terminal_size -= len(self._terminal.popleft().text)
+                self._terminal_truncated = True
+            self._terminal.append(_TerminalLine(owner, incarnation, port, line))
+            self._terminal_size += len(line)
+
+    def terminal_sources(self) -> tuple[_TerminalSource, ...]:
+        with self.lock:
+            groups: dict[tuple[object, int], tuple[str, list[str]]] = {}
+            for line in self._terminal:
+                port, lines = groups.setdefault((line.owner, line.incarnation), (line.port, []))
+                lines.append(line.text)
+            return tuple(_TerminalSource(incarnation, port, tuple(lines),
+                                         self._terminal_truncated)
+                         for (_, incarnation), (port, lines) in groups.items())
+
     def clear(self) -> None:
-        self._buf.clear()
+        with self.lock:
+            self._buf.clear()
+            self._terminal.clear()
+            self._terminal_size = 0
+            self._terminal_truncated = False
 
 
 def install_ring_handler(capacity: int = 500, level: int = logging.INFO) -> RingLogHandler:
@@ -216,6 +261,7 @@ class _Source:
 
     name: str
     text: str
+    truncated: bool = False
 
 
 @dataclass
@@ -233,7 +279,17 @@ class _Pass:
     key_lines_by_source: dict[str, int] = field(default_factory=dict)
 
     def __call__(self, source: _Source) -> str:
-        done = _redacted(source.text, self.known, self.ports)
+        # A ring tail can begin inside a key. An app-owned BEGIN holds its first possible
+        # continuation lines; its own mark and count are removed before the report is written.
+        prefix = "-----BEGIN PRIVATE KEY-----\n" if source.truncated else ""
+        done = _redacted(prefix + source.text, self.known, self.ports)
+        if source.truncated:
+            removed = dict(done.removed)
+            removed["private-key"] -= 1
+            if not removed["private-key"]:
+                del removed["private-key"]
+            done = replace(done, text=done.text[len("<key>"):], removed=removed,
+                           key_lines=done.key_lines - 1)
         self.ports = done.ports
         for kind, count in done.removed.items():
             self.removed[kind] = self.removed.get(kind, 0) + count
@@ -279,6 +335,12 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
             body.append(handed(_Source("the " + log.heading.lower(), "\n".join(kept))))
         elif not (log.records or log.said):
             body.append("Nothing was logged.")
+        for number, terminal in enumerate(log.terminal, 1):
+            source = f"terminal source {number}"
+            body += ["", f"## Terminal source {number}",
+                     f"Port: {json.dumps(handed(_Source(source, terminal.port)))}",
+                     f"Link session: {terminal.incarnation}",
+                     handed(_Source(source, "\n".join(terminal.lines), terminal.truncated))]
     head = ["Cyber Controller diagnostics report",
             f"Made {made_at:%Y-%m-%d %H:%M:%S} UTC by Cyber Controller {__version__}.",
             "The app has not sent this report anywhere. It leaves this computer only if you send "
@@ -355,11 +417,13 @@ class _Log:
     heading: str
     said: tuple[str, ...]
     records: list[str]
+    terminal: tuple[_TerminalSource, ...] = ()
 
 
 def _this_run() -> _Log:
     handler = get_ring_handler()
-    return _Log("Log of this run", (), handler.records()[-LOG_RECORDS:] if handler else [])
+    return _Log("Log of this run", (), handler.records()[-LOG_RECORDS:] if handler else [],
+                handler.terminal_sources() if handler else ())
 
 
 #: The start of a record in the log file: its date and time, then the word that may name its
