@@ -89,12 +89,15 @@ _DECODE = "Sub-GHz decode"
 _NFC = "the nfc shell"
 _LOG = "the system log"
 _FILE = "a file read from storage"
+_STORED = "stored names and labels"
 HEARS = Hears(
     questions={}, stops={},
-    from_air=frozenset({_CHAT, _RECEIVE, _DECODE, _NFC, _LOG, _FILE}),
+    from_air=frozenset({_CHAT, _RECEIVE, _DECODE, _NFC, _LOG, _FILE, _STORED}),
     starts={("subghz", "chat"): _CHAT, ("subghz", "rx"): _RECEIVE,
             ("subghz", "decode_raw"): _DECODE, ("nfc",): _NFC, ("log",): _LOG,
-            ("storage", "read"): _FILE, ("storage", "read_chunks"): _FILE},
+            ("storage", "read"): _FILE, ("storage", "read_chunks"): _FILE,
+            ("storage", "list"): _STORED, ("storage", "tree"): _STORED,
+            ("storage", "info"): _STORED, ("storage", "extract"): _STORED},
     at_connect="", quiet_s=0, wait_s=0,
     # A chat's line is the Flipper's answer on the same console, so a name from the air can
     # write any line of its own.

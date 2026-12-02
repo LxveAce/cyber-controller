@@ -5,7 +5,8 @@ on the shell starts when DTR goes high and ends when it falls. A Sub-GHz chat pr
 receives as it came (subghz_cli.c:1050-1065), a line end among it, so a Flipper answers on a line
 a device nearby can write. The other commands the table names print text that was not read:
 Sub-GHz receive and decode print each decoder's text, the nfc shell has commands of its own,
-``log`` prints the system log and ``storage read`` a file's bytes.
+``log`` prints the system log, ``storage read`` a file's bytes, and other storage commands
+print stored names and labels.
 """
 from __future__ import annotations
 
@@ -33,23 +34,27 @@ STARTS = {
     "log debug": "the system log",
     "storage read /ext/a.txt": "a file read from storage",
     "storage read_chunks /ext/a.txt 64": "a file read from storage",
+    "storage list /ext": "stored names and labels",
+    "storage tree /ext": "stored names and labels",
+    "storage info /ext": "stored names and labels",
+    "storage extract /ext/a.tar /ext/out": "stored names and labels",
 }
 
 #: What the app writes that prints nothing a device nearby chose, as the table reads it.
 NOT_STARTS = ["subghz tx", "subghz tx 0074BADE 433920000 403 10 0", "subghz tx_from_file a.sub",
               "subghz", "rfid read", "rfid emulate EM4100 0102030405", "ir rx", "ir tx NEC 04 08",
-              "device_info", "help", "storage list /ext", "storage write /ext/a.txt", "nfcx",
+              "device_info", "help", "storage write /ext/a.txt", "nfcx",
               "lognormal", "loader list", "info power", "gpio read pc0", "bt hci_info",
               "\x03\x03\x03", ""]
 
 PORT = "COM8"
 
 
-def test_the_table_names_six_things_that_print_from_the_air_with_no_question_and_no_stop():
+def test_the_table_names_seven_things_that_print_from_the_air_with_no_question_and_no_stop():
     table = flipper.HEARS
     assert table.questions == {} and table.stops == {} and table.restarts == frozenset()
     assert table.from_air == frozenset(set(STARTS.values()))
-    assert len(table.from_air) == 6
+    assert len(table.from_air) == 7
     assert table.at_connect == "" and (table.quiet_s, table.wait_s) == (0, 0)
     assert table.air_writes is True
 
@@ -59,7 +64,9 @@ def test_each_command_that_starts_one_is_known_by_its_first_words():
         "subghz chat": "a Sub-GHz chat", "subghz rx": "Sub-GHz receive",
         "subghz decode_raw": "Sub-GHz decode", "nfc": "the nfc shell", "log": "the system log",
         "storage read": "a file read from storage",
-        "storage read_chunks": "a file read from storage"}
+        "storage read_chunks": "a file read from storage",
+        "storage list": "stored names and labels", "storage tree": "stored names and labels",
+        "storage info": "stored names and labels", "storage extract": "stored names and labels"}
 
 
 def test_the_flipper_s_parser_is_handed_its_table_and_nothing_else_of_its_own():
@@ -156,10 +163,10 @@ def test_the_firmwares_whose_line_the_air_can_write_now_hold_the_flipper():
     assert arm_gate.AIR_WRITES == {"lxveos", "flipper"}
 
 
-def test_what_prints_from_the_air_in_the_gate_s_view_holds_the_flipper_s_six():
+def test_what_prints_from_the_air_in_the_gate_s_view_holds_the_flipper_s_seven():
     assert flipper.HEARS.from_air <= arm_gate.PRINTS_FROM_AIR
     assert arm_gate.PRINTS_FROM_AIR == lxveos.HEARS.from_air | flipper.HEARS.from_air
-    assert len(flipper.HEARS.from_air) == 6
+    assert len(flipper.HEARS.from_air) == 7
     assert not flipper.HEARS.from_air & set(arm_gate.STOP_LINE)
 
 
