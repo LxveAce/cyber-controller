@@ -454,6 +454,7 @@ def test_close_probe_stops_checking_before_a_write_and_keeps_service_open(servic
         assert checking.wait(5)
         stopped = work.stop_checking_for_close()
         assert stopped == [disk["name"]]
+        assert work._jobs[work_id].confirmation == ""
     finally:
         release.set()
         thread.join(5)
