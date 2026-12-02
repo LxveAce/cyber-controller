@@ -1868,6 +1868,37 @@ def test_a_named_build_rejected_by_every_matching_board_starts_no_tool(rig, vari
     assert rig.nothing_happened()
 
 
+@pytest.mark.parametrize("backend", EVERY_ONE_FILE_BACKEND)
+@pytest.mark.parametrize("named", [False, True], ids=["unnamed", "named"])
+@pytest.mark.parametrize("board_rules", ["none", "takes", "rejects", "mixed"])
+def test_every_one_file_backend_keeps_the_four_board_rule_shapes(
+        rig, backend, named, board_rules):
+    build = rig.build("fw.dfu", dfuse_file())
+    boards = {
+        "none": [],
+        "takes": [{"name": "Pico", "chip": "rp2040"}],
+        "rejects": [{"name": "Pico", "chip": "rp2040", "backend": "other"}],
+        "mixed": [{"name": "Pico", "chip": "rp2040"},
+                  {"name": "Tiny", "chip": "rp2040", "backend": "other"}],
+    }[board_rules]
+    profile = FirmwareProfile(backend=backend, chip="rp2040", boards=boards,
+                              variant="fw.dfu" if named else "")
+
+    selected = FlashEngine()._build_named_for(rig.release, [build], profile, lambda _line: None,
+                                               None)
+
+    if board_rules == "rejects":
+        assert isinstance(selected, FlashOutcome)
+        assert selected.wrote is False and selected.choose_from == ()
+        assert "board rules do not accept fw.dfu" in selected.message
+    elif board_rules == "mixed" and not named:
+        assert isinstance(selected, FlashOutcome)
+        assert selected.wrote is False
+        assert [item["name"] for item in selected.choose_from] == ["fw.dfu"]
+    else:
+        assert selected is build
+
+
 def test_a_name_that_fits_several_builds_of_the_profiles_chip_names_the_chip(rig):
     builds = three_builds(rig)
 
