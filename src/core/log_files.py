@@ -40,7 +40,10 @@ def full_words(files: int, file_bytes: int) -> str:
             "to a file until one is deleted.")
 
 
-def _not_written_words(count: int, failed: bool) -> str:
+def _not_written_words(count: int, failed: bool, uncertain: bool) -> str:
+    if uncertain:
+        lines = "1 line may" if count == 1 else f"{count} lines may"
+        return f"{lines} not have been written to a file."
     lines = "1 line was" if count == 1 else f"{count} lines were"
     return f"{lines} not written to a file{'' if failed else ' while the log was full'}."
 
@@ -72,8 +75,8 @@ class KeptLogHandler(logging.FileHandler):
     set aside, and a new one is begun, while fewer than *files* files are there. A file that
     holds nothing yet takes any line.
 
-    ``full`` is True while no file takes a line. ``not_written`` counts every line that reached
-    no file, because the log was full or because writing failed."""
+    ``full`` is True while no file takes a line. ``not_written`` counts lines refused by a full
+    log and lines that may not have reached a file after a write error."""
 
     def __init__(self, filename: str, file_bytes: int, files: int,
                  encoding: Optional[str] = None):
@@ -82,6 +85,7 @@ class KeptLogHandler(logging.FileHandler):
         self.full = self.stream.tell() >= file_bytes and self._at_limit(self._names())
         self.not_written = 0
         self._failed = False
+        self._uncertain = False
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
@@ -96,8 +100,9 @@ class KeptLogHandler(logging.FileHandler):
                 return
             self.full = False
             if self.not_written:
-                self._put(self._said(_not_written_words(self.not_written, self._failed)))
-                self.not_written, self._failed = 0, False
+                self._put(self._said(_not_written_words(
+                    self.not_written, self._failed, self._uncertain)))
+                self.not_written, self._failed, self._uncertain = 0, False, False
             self._put(text)
         except Exception as error:
             self.not_written += 1
@@ -121,8 +126,12 @@ class KeptLogHandler(logging.FileHandler):
                                              None, None)) + self.terminator
 
     def _put(self, text: str) -> None:
-        self.stream.write(text)
-        self.flush()
+        try:
+            self.stream.write(text)
+            self.flush()
+        except Exception:
+            self._uncertain = True
+            raise
 
     def _room_for(self, text: str) -> bool:
         """Whether *text* is written, after the full file was set aside when it has to be."""
