@@ -597,11 +597,13 @@ class DeviceManager:
         with self._lock:
             return [d for d in self._devices.values() if d.connected]
 
-    def set_firmware(self, port: str, firmware: str, *, forced: bool = False) -> bool:
+    def set_firmware(self, port: str, firmware: str, *, forced: bool = False,
+                     require_live: bool = False) -> bool:
         """The single authoritative way to set a device's firmware. Updates ``Device.firmware`` + the
         ``firmware_forced`` flag and fires :meth:`on_device_changed`. ``forced=True`` marks a manual
         user choice (Broadcast/Devices) that re-autodetect must not clobber. Returns True if a device
-        exists at *port*. Centralizes what used to be set in three scattered places, so the Devices tab,
+        exists at *port*, and when *require_live* its connection is still open. Centralizes what used
+        to be set in three scattered places, so the Devices tab,
         Broadcast panel and the terminal all stay in sync from one call + one notification.
 
         Return False if the port is missing or *require_live* finds no open connection.
@@ -612,7 +614,8 @@ class DeviceManager:
         with self.firmware_choice(port):
             with self._lock:
                 dev = self._devices.get(port)
-                if dev is None:
+                conn = self._connections.get(port)
+                if dev is None or (require_live and (conn is None or not conn.is_connected)):
                     return False
                 changed = self._choose_firmware(port, dev, firmware, forced)
         if changed:

@@ -85,6 +85,22 @@ def test_missing_or_dead_port_is_refused(workspace):
     assert dm.get_device("TEST_PORT").firmware == ""
 
 
+def test_port_that_dies_after_the_route_check_is_not_changed(workspace, monkeypatch):
+    dm, connection, client = workspace
+    state = dm.port_state
+
+    def dies_after_check(port):
+        observed = state(port)
+        connection.is_connected = False
+        return observed
+
+    monkeypatch.setattr(dm, "port_state", dies_after_check)
+    response = post(client, "bruce")
+
+    assert response.status_code == 400
+    assert dm.get_device("TEST_PORT").firmware == ""
+
+
 def test_route_requires_session_and_request_token(workspace):
     _, connection, client = workspace
     assert post(client, "bruce", token=False).status_code == 403
