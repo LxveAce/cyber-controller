@@ -500,6 +500,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - LxveNode: a line that looks like the node's own no longer sets an arm state or picks the parser of the board it relays. The base prints the far board's bytes as they came and its radio carries no key, so a name the far board prints, or a device nearby that speaks the node's radio, could write `LXNODE/0 node arm=armed` or `target=generic`. The arm word is kept as `node_arm` and applied to nothing, and the named firmware is only shown, as `target_said` in the node's telemetry. The text of an `rx` line is cut at its line ends, as the reader cuts a board's output, and each part is read as a line of the far board's own.
 - LxveNode: a line typed to a node, in the terminal, a broadcast, a rule and a macro, is judged as the firmware named for the board behind it judges it when that firmware has the line, and otherwise by the most dangerous reading of every firmware the app knows, the node's own among them. An attack of the far board went out with no question, with a firmware named or none, and its stop was asked about as dangerous. A node with nothing named now asks before any line that some firmware calls dangerous. Nothing is refused that went before.
 - LxveNode: a line the base passes on keeps its leading blanks when the far board's parser reads it, as it does from that board connected directly. Two requests that name the far board's firmware at once leave the last one named and reading the lines.
+- A folder ending in `.bin` is no longer listed as a backup. Only backup files appear in the backup list.
+- When the firmware-files folder cannot be listed, its list says why and asks you to check read access. No file is removed.
+- On Linux and macOS, a missing qFlipper-cli badge says to install qFlipper for that system and put qFlipper-cli on PATH. The Flipper Zero card can fetch it only on Windows.
 
 ## [2.0.1] — 2026-09-04
 
