@@ -11,8 +11,9 @@ from src.security import access_gate, gate_admin, vault
 from src.security import physical_key as pk
 from tests.support.gate_home import NOTE, GateHome, holds_the_note
 
-# Taken before the suite's own fixture puts a machine with no drives in their place.
-REAL_SCAN, REAL_DEVICE, REAL_REMOVABLE = pk._windows_drives, pk._device, pk.list_removable_drives
+# Taken before the suite's own fixture puts a machine with no drives in their place. The
+# system's own list of drives is never kept: tests/test_gate_home_reaches_no_drive.py.
+REAL_DEVICE, REAL_REMOVABLE = pk._device, pk.list_removable_drives
 REAL_FIXED = pk.list_fixed_key_drives
 REMOVABLE, FIXED, REMOTE, CDROM, RAMDISK, UNKNOWN, NO_ROOT = 2, 3, 4, 5, 6, 0, 1
 SYSTEM = 1      # the volume Windows and the app's data are on
@@ -150,12 +151,6 @@ def test_removable_drives_are_the_removable_letters_and_the_mounted_media(
 
 def test_the_suite_gives_the_gate_no_drive_of_the_machine_it_runs_on():
     assert pk._windows_drives() == [] and pk._mounted_media() == [] and pk.key_drives() == []
-
-
-@pytest.mark.skipif(os.name != "nt", reason="drive letters are a thing of Windows")
-def test_the_scan_of_a_real_windows_gives_its_own_drive_as_fixed():
-    # Asks for the letters and their types. No file on any drive is opened.
-    assert (Path(os.environ["SystemDrive"] + "\\"), FIXED) in REAL_SCAN()
 
 
 def test_the_device_of_a_folder_that_is_not_there_yet_is_that_of_the_folder_above(tmp_path):
