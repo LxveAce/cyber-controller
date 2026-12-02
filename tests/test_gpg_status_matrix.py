@@ -36,8 +36,9 @@ RUN = (("completed", 0), ("completed", 1),
 @pytest.mark.parametrize("pinned", (FINGERPRINT, OTHER_FINGERPRINT))
 def test_signature_outcome_matrix(monkeypatch, verify, args, kind, exit_code,
                                   sign, status, pinned):
-    code = (tool_process.OUTPUT_HELD if exit_code == 0 else tool_process.TIMED_OUT
-            ) if kind == "cut" else exit_code
+    code = exit_code
+    if kind == "cut":
+        code = tool_process.OUTPUT_HELD if exit_code == 0 else tool_process.TIMED_OUT
     gone = kind != "unseen"
     monkeypatch.setattr(os_catalog, "_gpg", lambda: "fake-gpg")
     monkeypatch.setattr(subprocess, "run", lambda *_a, **_k:
@@ -48,9 +49,12 @@ def test_signature_outcome_matrix(monkeypatch, verify, args, kind, exit_code,
 
     outcome = verify(*args, pinned, lines.append)
 
-    expected = (False if sign in BAD else
-                pinned == FINGERPRINT if sign == "good" and kind == "completed"
-                and exit_code == 0 else None)
+    if sign in BAD:
+        expected = False
+    elif sign == "good" and kind == "completed" and exit_code == 0:
+        expected = pinned == FINGERPRINT
+    else:
+        expected = None
     assert outcome is expected
     if sign in BAD:
         assert any("NOT valid" in line or "REVOKED or EXPIRED" in line for line in lines)
@@ -58,3 +62,11 @@ def test_signature_outcome_matrix(monkeypatch, verify, args, kind, exit_code,
         end = flash_core.tool_ended(code, "fake-gpg", seen_gone=gone, whole=120,
                                     on_port=False, writes_board=False)
         assert any(end.message in line for line in lines)
+
+
+def test_detached_revoked_status_refuses_without_a_pin(monkeypatch):
+    monkeypatch.setattr(os_catalog, "_gpg", lambda: "fake-gpg")
+    monkeypatch.setattr(tool_process, "capture", lambda *_a, **_k:
+                        tool_process.CaptureResult(0, STATUS["revoked"], "", True))
+
+    assert os_catalog.verify_gpg_detached("image", "signature", None, lambda _line: None) is False

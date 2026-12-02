@@ -328,8 +328,8 @@ def verify_gpg_detached(target_path: str, sig_path: str, fingerprint: Optional[s
                         on_line: Line) -> Optional[bool]:
     """Verify a detached OpenPGP *sig_path* over *target_path* against *fingerprint*.
 
-    Returns True (good sig from the pinned key), False (bad/foreign sig), or None if gpg is not
-    available (caller falls back to SHA-256). Assumes the signing key is already in the keyring.
+    Returns True (good sig from the pinned key), False (bad/foreign sig), or None when the
+    signature cannot be established (caller may fall back to SHA-256).
     """
     gpg = _gpg()
     if not gpg:
@@ -341,17 +341,31 @@ def verify_gpg_detached(target_path: str, sig_path: str, fingerprint: Optional[s
     except OSError as exc:
         on_line(f"[os] gpg verify error: {exc}")
         return None
-    if isinstance(proc.code, tool_process.Cut) or not proc.seen_gone:
-        end = flash_core.tool_ended(proc.code, gpg, seen_gone=proc.seen_gone,
-                                    whole=120, on_port=False, writes_board=False)
-        on_line(f"[os] gpg verify error: {end.message}")
-        return None
     status = proc.stdout + proc.stderr
     flat = status.replace(" ", "")
+    ended = (flash_core.tool_ended(proc.code, gpg, seen_gone=proc.seen_gone,
+                                   whole=120, on_port=False, writes_board=False)
+             if isinstance(proc.code, tool_process.Cut) or not proc.seen_gone else None)
+    if "BADSIG" in flat:
+        on_line("[os] GPG signature NOT valid for the expected key")
+        if ended:
+            on_line(f"[os] gpg verify error: {ended.message}")
+        return False
     # GOODSIG only, not VALIDSIG: a revoked/expired key still emits VALIDSIG (with the fingerprint),
     # so keying off VALIDSIG would accept a sig that revocation invalidated. (Twin of tails; the
     # explicit revoked/expired refuse is below.)
     have_good = "GOODSIG" in status
+    # A signature from a REVOKED/EXPIRED key is worthless — revocation is how a compromised
+    # key is killed. gpg emits REVKEYSIG/EXPKEYSIG/EXPSIG (not GOODSIG) for these, so hard-REFUSE.
+    if any(m in flat for m in ("REVKEYSIG", "EXPKEYSIG", "EXPSIG")):
+        on_line("[os] GPG sig from a REVOKED or EXPIRED key/signature -- REFUSING to trust it "
+                "(re-download the image + a current signature).")
+        if ended:
+            on_line(f"[os] gpg verify error: {ended.message}")
+        return False
+    if ended:
+        on_line(f"[os] gpg verify error: {ended.message}")
+        return None
     if not fingerprint:
         # A good signature from an UNPINNED key proves nothing about authenticity — ANY key in the local
         # keyring (including one an attacker planted) satisfies VALIDSIG. Don't rubber-stamp it as trusted:
@@ -360,29 +374,18 @@ def verify_gpg_detached(target_path: str, sig_path: str, fingerprint: Optional[s
         on_line("[os] no pinned key fingerprint for this image — a GPG signature alone can't prove "
                 "authenticity; deferring to the SHA-256 check.")
         return None
-    # A pinned key whose signature is REVOKED/EXPIRED is worthless — revocation is how a compromised
-    # key is killed. gpg emits REVKEYSIG/EXPKEYSIG/EXPSIG (not GOODSIG) for these, so hard-REFUSE.
-    if any(m in flat for m in ("REVKEYSIG", "EXPKEYSIG", "EXPSIG")):
-        on_line("[os] GPG sig from a REVOKED or EXPIRED key/signature -- REFUSING to trust it "
-                "(re-download the image + a current signature).")
-        return False
     if have_good and proc.code != 0:
         end = flash_core.tool_ended(proc.code, gpg, whole=120,
                                     on_port=False, writes_board=False)
         on_line(f"[os] gpg verify error: {end.message}")
         return None
     if not have_good:
-        # No good signature came back. Tell apart "can't establish authenticity" from "the signature is
-        # bad". The normal case for a fresh box is that the pinned signing key simply isn't in the keyring
-        # (we never auto-import one), so gpg emits NO_PUBKEY/ERRSIG with no VALIDSIG. That is NOT a forged
-        # signature — treat it like a missing gpg and defer to the SHA-256 anchor (None) so a genuine image
-        # still flashes. Only a real bad/forged signature (BADSIG, no missing-key marker) hard-refuses.
         if "NO_PUBKEY" in flat or "ERRSIG" in flat:
             on_line("[os] the pinned signing key isn't in your keyring — can't verify the GPG signature; "
                     "deferring to the SHA-256 check (import the pinned key for full PGP assurance).")
             return None
-        on_line("[os] GPG signature NOT valid for the expected key")
-        return False
+        on_line("[os] GPG signature could not be verified")
+        return None
     good = fingerprint.replace(" ", "") in flat
     on_line("[os] GPG signature " + ("VALID" if good else "NOT valid for the expected key"))
     return good
@@ -411,19 +414,27 @@ def verify_gpg_clearsigned(clearsigned_path: str, fingerprint: Optional[str],
     except OSError as exc:
         on_line(f"[os] gpg clearsign verify error: {exc}")
         return None
-    if isinstance(proc.code, tool_process.Cut) or not proc.seen_gone:
-        end = flash_core.tool_ended(proc.code, gpg, seen_gone=proc.seen_gone,
-                                    whole=120, on_port=False, writes_board=False)
-        on_line(f"[os] gpg clearsign verify error: {end.message}")
-        return None
     status = proc.stdout + proc.stderr
     flat = status.replace(" ", "")
+    ended = (flash_core.tool_ended(proc.code, gpg, seen_gone=proc.seen_gone,
+                                   whole=120, on_port=False, writes_board=False)
+             if isinstance(proc.code, tool_process.Cut) or not proc.seen_gone else None)
     # GOODSIG only, not VALIDSIG -- and hard-refuse a revoked/expired key or expired sig, which are
     # still cryptographically valid (VALIDSIG) but must never be trusted. (Twin of tails.)
     if any(m in flat for m in ("REVKEYSIG", "EXPKEYSIG", "EXPSIG")):
         on_line("[os] clearsigned hashes from a REVOKED or EXPIRED key/signature -- REFUSING to "
                 "trust them (re-download a current clearsigned hashes file).")
+        if ended:
+            on_line(f"[os] gpg clearsign verify error: {ended.message}")
         return False
+    if "BADSIG" in flat:
+        on_line("[os] clearsigned hashes NOT valid for the expected key")
+        if ended:
+            on_line(f"[os] gpg clearsign verify error: {ended.message}")
+        return False
+    if ended:
+        on_line(f"[os] gpg clearsign verify error: {ended.message}")
+        return None
     have_good = "GOODSIG" in status
     if have_good and proc.code != 0:
         end = flash_core.tool_ended(proc.code, gpg, whole=120,
@@ -431,14 +442,12 @@ def verify_gpg_clearsigned(clearsigned_path: str, fingerprint: Optional[str],
         on_line(f"[os] gpg clearsign verify error: {end.message}")
         return None
     if not have_good:
-        # Same trichotomy as verify_gpg_detached: a missing pinned key (NO_PUBKEY/ERRSIG) can't establish
-        # authenticity and defers to SHA-256 (None); a genuinely bad clearsign hard-refuses (False).
         if "NO_PUBKEY" in flat or "ERRSIG" in flat:
             on_line("[os] the pinned signing key isn't in your keyring — can't verify the clearsigned "
                     "hashes; deferring to the SHA-256 check (import the pinned key for full assurance).")
             return None
-        on_line("[os] clearsigned hashes NOT valid for the expected key")
-        return False
+        on_line("[os] clearsigned hashes could not be verified")
+        return None
     good = fingerprint.replace(" ", "") in flat
     on_line("[os] clearsigned hashes " + ("VALID" if good else "NOT valid for the expected key"))
     return good
