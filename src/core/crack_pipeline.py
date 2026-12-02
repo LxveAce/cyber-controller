@@ -397,6 +397,10 @@ def recovered_key_text(password: str, password_hex: str = "") -> str:
 #: "WPA (n handshake)", so the anchors reject the table row but keep the banner. ``.`` never crosses
 #: newlines (no DOTALL), so the greedy capture stays on the banner line.
 _AIRCRACK_KEY_RE = re.compile(r"^[ \t]*KEY FOUND!\s*\[ (?P<key>.*) \][ \t]*$", re.MULTILINE)
+_AIRCRACK_PROGRESS_RE = re.compile(
+    r"[ \t]*(?:\[\d{2}:\d{2}:\d{2}\][ \t]+)?\d+/\d+[ \t]+keys tested"
+    r"(?:[ \t]+\([^\r\n]*\))?[ \t]*")
+_AIRCRACK_TABLE_RE = re.compile(r"[ \t]*#[ \t]+BSSID[ \t]+ESSID\b")
 
 
 def parse_aircrack_output(text: str) -> Optional[str]:
@@ -405,6 +409,18 @@ def parse_aircrack_output(text: str) -> Optional[str]:
     an internal ``]`` or an edge space in the passphrase is preserved)."""
     m = _AIRCRACK_KEY_RE.search(text or "")
     return m.group("key") if m else None
+
+
+def _aircrack_exhausted(stdout: str) -> bool:
+    """Read progress after network selection, outside names printed in its table."""
+    lines = stdout.splitlines()
+    chosen = [i for i, line in enumerate(lines)
+              if line.strip() == "Choosing first network as target."]
+    if chosen:
+        lines = lines[chosen[-1] + 1:]
+    elif any(_AIRCRACK_TABLE_RE.fullmatch(line) for line in lines):
+        return False
+    return any(_AIRCRACK_PROGRESS_RE.fullmatch(line) for line in lines)
 
 
 # -- inline hashline -> crackable material (pure) ---------------------
@@ -771,7 +787,7 @@ def run_aircrack(capture: str, wordlist: str, on_line: Line,
     # nothing (no valid WPA handshake in the capture, wrong BSSID, or a tool error). Reporting the
     # latter as "dictionary exhausted" would be a fabricated honest-negative — the wordlist was NOT
     # tried, so the negative isn't trustworthy. Surface the real problem (mirrors run_hashcat).
-    if rc in (0, 1) and "keys tested" in out.lower():
+    if rc in (0, 1) and _aircrack_exhausted(out):
         return CrackResult(cracked=False, detail="key not in wordlist (dictionary exhausted)")
     if rc not in (0, 1):
         detail = f"aircrack-ng failed (exit {rc}); its result is not known"
