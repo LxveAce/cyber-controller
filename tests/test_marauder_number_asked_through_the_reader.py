@@ -8,12 +8,10 @@ lines of the answer, or after it (WiFiScan.cpp:7580-7678). A row prints the netw
 for byte. A name writes a line of the answer in two forms: inside its row, with the rest of the
 row after it, or whole, cut out by a line end before and after it.
 
-Before this, the app asked no question, so no such line could do anything to one. Here a name
-of 32 bytes or less can only break the answer or make it not count, and the run is refused,
-which is more careful. A name longer than a network name may be (if the radio passes one, bench
-B1) can write a whole answer that names the chosen network before the board's own, and the run
-then goes as the settings say, with words that say the app is not sure. That is held at the
-end.
+A whole line in a name leaves a scan-row prefix with no kept tail. That row vetoes the number
+check even when a matching answer follows. A name longer than 32 bytes can write the whole
+answer before the board's own different-address answer; the action still stops. Whether a
+radio passes such a long name remains for bench B1.
 """
 from __future__ import annotations
 
@@ -101,8 +99,7 @@ def printed(holds: str, name: str, place: str) -> bytes:
 
 
 def breaks(line: int, form: str, place: str) -> bool:
-    """Whether the name's line keeps the board's answer from counting: any row between two of
-    its lines, and an echo of the question that stands whole before or after it."""
+    """A whole-line name vetoes the check; an inside row breaks an answer at its middle."""
     return place == "middle" or form == "whole"
 
 
@@ -162,7 +159,7 @@ def test_a_name_that_writes_a_line_naming_the_target_never_turns_another_network
 def test_a_split_row_cannot_write_the_answer_for_another_network(bench, ending):
     # The name begins its row's line end, the board's echo comes between it and the rest of the
     # name, and the rest writes the whole answer for the target before the board's own for
-    # another network. The board's own is then plain output. The match is said not to be sure.
+    # another network. The board's own is then plain output. The split prefix vetoes the match.
     forged = "".join(text + ending for text in WRITTEN[1:])
     assert len(forged.encode()) > 32
     printed_by_both = (f"-50 Ch: 6 {NEIGHBOUR} ESSID: \n".encode() + crlf(WRITTEN[0])
