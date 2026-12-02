@@ -671,3 +671,84 @@ test('a disarm says what the board then said, and never that it is disarmed', ()
   assert.equal(says('arm_step', { ...at, step: 'disarm', said: 'constructor' }),
     'Sent disarm to COM7. The board then said a state the app does not know.');
 });
+
+test('a full or unwritten trail keeps its warning through refresh and a view read', async () => {
+  const message = 'The activity log is full. 3 records were not written.';
+  const p = await page({ shown: { ...KEPT, full: true, not_written: { records: 3 }, message } });
+  assert.equal(p.said(), message);
+  await p.press('Refresh');
+  assert.equal(p.said(), message);
+  await p.card.refresh();
+  assert.equal(p.said(), message);
+  p.world.log = { ...KEPT, full: false, not_written: null, message: null };
+  await p.card.refresh();
+  assert.equal(p.said(), '');
+});
+
+test('a gap warning uses server fields and survives failed reads and other card messages', async () => {
+  const p = await page({ shown: { ...KEPT, unread: 2, message: null,
+    records: [record('flash', { command: 'The activity log is full' })] },
+  answers: { '/api/activity-log/check': { status: 500, body: { message: 'The check was refused.' } } } });
+  assert.match(p.said(), /2 records could not be read/);
+  await p.press('Check the chain');
+  assert.match(p.said(), /2 records could not be read/);
+  assert.equal(p.checked(), 'The check was refused.');
+  p.world.log = null;
+  await p.press('Refresh');
+  assert.match(p.said(), /2 records could not be read/);
+  p.world.log = { ...KEPT, records: [record('flash', { command: 'The activity log is full' })] };
+  await p.press('Refresh');
+  assert.equal(p.said(), '');
+});
+
+test('a whole readable segment is not called a whole trail with unread or unchecked records', () => {
+  for (const [unread, unchecked] of [[2, 0], [0, 3], [2, 3]]) {
+    const said = log.verdict({ whole: true, records: 5, unread, unchecked, first_bad: -1 });
+    assert.match(said, /readable links check out/);
+    assert.match(said, /whole trail could not be confirmed/);
+    assert.doesNotMatch(said, /The chain is whole/);
+  }
+  assert.match(log.verdict({ whole: true, records: 5, unread: 0, unchecked: 0, first_bad: -1 }),
+    /^The chain is whole over 5 records:/);
+});
+
+test('malformed check counts and a failed check never become a clean verdict', async () => {
+  for (const bad of [-1, '0', NaN, undefined]) {
+    assert.equal(log.verdict({ whole: true, records: 5, unread: bad, unchecked: 0 }),
+      'The check gave no answer that can be read.');
+    assert.equal(log.verdict({ whole: true, records: 5, unread: 0, unchecked: bad }),
+      'The check gave no answer that can be read.');
+  }
+  assert.match(log.verdict({ whole: false, records: 9, first_bad: 4, unread: 1, unchecked: 1 }),
+    /^The chain breaks at record 5/);
+  const p = await page({ answers: { '/api/activity-log/check': { status: 500,
+    body: { whole: true, records: 1, unread: 0, unchecked: 0, message: 'The check failed.' } } } });
+  await p.press('Check the chain');
+  assert.equal(p.checked(), 'The check failed.');
+});
+
+test('a clear reports whether its own record was written or unconfirmed', async () => {
+  for (const [recorded, expected] of [
+    ['written', 'The clear was recorded in the activity log.'],
+    ['not_written', 'The clear was not recorded in the activity log.'],
+    ['unconfirmed', 'The system did not confirm that the clear record is on disk.'],
+  ]) {
+    const p = await page({ answers: { '/api/activity-log/clear': { status: 200,
+      body: { ...CLEARED(2).body, recorded, not_written: recorded === 'not_written' ? { records: 1 } : null,
+        unconfirmed: recorded === 'unconfirmed' ? 'disk error' : null } } } });
+    await p.press('Clear the log…');
+    await p.press('Clear the log');
+    assert.match(p.said(), new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    if (recorded === 'not_written') assert.match(p.said(), /record was not written/);
+  }
+});
+
+test('an unreadable success answer leaves the clear outcome unknown until a server read', async () => {
+  const p = await page({ shown: { ...KEPT, full: true, message: 'The activity log is full.' },
+    answers: { '/api/activity-log/clear': { status: 200 } } });
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.match(p.said(), /may have cleared/);
+  assert.match(p.said(), /The activity log is full/);
+  assert.ok(p.calls.some(call => call.method === 'GET' && call.url === '/api/activity-log'));
+});
