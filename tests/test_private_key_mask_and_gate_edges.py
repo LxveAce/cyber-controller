@@ -1,4 +1,4 @@
-"""Focused adversarial probes for provisional key ends and uncertain gate masks."""
+"""Private-key boundaries and uncertain gate masks."""
 
 from __future__ import annotations
 

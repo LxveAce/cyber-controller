@@ -1,12 +1,11 @@
-"""Additional generated reports against the unchanged review assertion."""
+"""Key masking must hold across report seeds."""
 
 import pytest
 
-from tests import test_p0113_review
+from tests import test_private_key_reports_and_link_recovery
 
 
-@pytest.mark.parametrize("seed", (11320261203, 11320261204, 11320261205,
-                                  11320261206, 11320261207))
+@pytest.mark.parametrize("seed", (11320261202, 772026120299, 4242, 90210, 31337))
 def test_random_keys_with_more_seeds(monkeypatch, seed):
-    monkeypatch.setattr(test_p0113_review, "SEED", seed)
-    test_p0113_review.test_random_keys_dresses_and_interference()
+    monkeypatch.setattr(test_private_key_reports_and_link_recovery, "SEED", seed)
+    test_private_key_reports_and_link_recovery.test_random_keys_dresses_and_interference()

@@ -1,4 +1,4 @@
-"""Adversarial review probes for the provisional private-key mask."""
+"""Private-key masking across reports and link recovery."""
 
 from __future__ import annotations
 

@@ -3,7 +3,7 @@
 import pytest
 
 from src.core.device_manager import Origin, PortGated
-from tests.test_p0113_review import _manager_with_fake_link
+from tests.test_private_key_reports_and_link_recovery import _manager_with_fake_link
 
 
 def test_changed_link_names_reconnect_for_a_silent_board():
