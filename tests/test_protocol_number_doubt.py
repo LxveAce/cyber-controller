@@ -5,4 +5,6 @@ from src.protocols import get_protocol, list_protocols
 
 def test_every_registered_protocol_answers_the_number_doubt_question():
     for name in list_protocols():
-        assert get_protocol(name).number_check_doubt() == (False, 0), name
+        protocol = get_protocol(name)
+        assert hasattr(protocol, "number_check_doubt"), name
+        assert protocol.number_check_doubt() == (False, 0), name

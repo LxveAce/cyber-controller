@@ -550,7 +550,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A successful flash whose final event confirms writing but has no verification result now says "Flashed" on the card, not that the write may have happened. It does not claim verification.
 - The Settings activity card keeps a warning for a full log, records not written or records it cannot read. The warning stays through view changes and failed reads until a successful read reports no gap. A chain check with unread or unchecked records says that the readable links check out but the whole trail could not be confirmed.
 - After Clear, the activity card says whether the clear record was written, not written or unconfirmed. When the clear answer cannot be read, it says the result is unknown until Refresh.
-- A Marauder action that uses a network number now stops if a scan row was incomplete before or during the board's answer, even when the answer names the chosen address. The app sends only `info -a <number>` and asks you to stop the scan and scan again.
+- A Marauder action that uses a network number asks for a separate yes if a scan row was incomplete before or during a matching board answer. The yes repeats `info -a <number>` and sends if the address still matches and no new row is incomplete. Turning questions off in Safety skips the yes. A sent result and its audit record say that the number was sent under doubt. A contradictory address still refuses the action.
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 
 ## [2.0.1] — 2026-09-04
