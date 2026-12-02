@@ -115,6 +115,18 @@ test('a tool error leaves the board contents unknown on the card', () => {
     ['✖ Tool ended with an error', 'Tool ended with an error']);
 });
 
+test('a partition name with markup reaches the flash card as text', () => {
+  const p = page();
+  const message = 'Nothing was written. The partition "<svg onload=1>" overlaps the app.';
+  p.ends({ port: 'COM9', percent: 0, done: true, success: false, wrote: false,
+    verified: false, choose_from: [], message });
+
+  assert.deepEqual(p.log().at(-1), ['er', message]);
+  const line = p.byId['fw-log'].lastChild;
+  assert.equal(line.textContent, message);
+  assert.equal(line.innerHTML, '');
+});
+
 test('builds that come with a flash that did write are not a question', () => {
   const { context } = page();
   const ending = context.flashEnding({ success: false, wrote: true, choose_from: ESP32_BUILDS });

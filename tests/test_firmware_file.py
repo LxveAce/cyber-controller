@@ -694,11 +694,13 @@ def test_a_name_that_fills_its_sixteen_bytes_is_read_whole():
     assert firmware_file.partitions(full)[0].name == "abcdefghijklmnop"
 
 
-def test_a_name_in_a_table_is_shown_as_plain_text():
+def test_a_name_in_a_table_keeps_its_bytes_for_visible_escaping():
     raw = bytearray(FACTORY_ONLY)
     raw[12:28] = b"n\x1b[2Jvs\xff".ljust(16, b"\x00")
 
-    assert firmware_file.partitions(bytes(raw))[0].name == "n[2Jvs"
+    assert firmware_file.partitions(bytes(raw))[0].name == "n\x1b[2Jvs\udcff"
+    assert firmware_file.shown_partition(firmware_file.partitions(bytes(raw))[0].name) == (
+        '"n\\x1b[2Jvs\\xff"')
 
 
 def test_an_app_goes_into_the_factory_partition_where_the_table_has_one():
@@ -739,21 +741,34 @@ def test_two_partitions_claiming_one_boot_role_give_no_app_place(entries, first,
     assert first in answer.why and second in answer.why
 
 
-@pytest.mark.parametrize("name", ["<svg onload=1>", "raw\n\x1b[2J name"],
-                         ids=["markup", "controls"])
-def test_a_partition_name_in_a_refusal_is_quoted_plain_text(name):
+@pytest.mark.parametrize("name,shown", [
+    ("<svg onload=1>", '"<svg onload=1>"'),
+    ('say"\\', '"say\\"\\\\"'),
+    ("raw\n\x1b[2J name", '"raw\\x0a\\x1b[2J name"'),
+], ids=["markup", "quotation mark and backslash", "controls"])
+def test_a_partition_name_in_a_refusal_is_quoted_plain_text(name, shown):
     listed = table(VectorPartition("factory", 0, 0, 0x10000, 0x100000),
                    VectorPartition(name, 1, 0x81, 0x20000, 0x1000))
 
     answer = firmware_file.app_place(listed)
 
     assert isinstance(answer, firmware_file.NoPlace)
-    assert '"' in answer.why
-    assert "<" not in answer.why and "\n" not in answer.why and "\x1b" not in answer.why
-    if name.startswith("<"):
-        assert '"&lt;svg onload=1&gt;"' in answer.why
-    else:
-        assert '"raw[2J name"' in answer.why
+    assert shown in answer.why
+    assert "\n" not in answer.why and "\x1b" not in answer.why
+
+
+def test_a_partition_name_with_a_paragraph_separator_stays_inside_its_quotes():
+    listed = bytearray(table(VectorPartition("factory", 0, 0, 0x10000, 0x100000),
+                             VectorPartition("other", 1, 0x81, 0x20000, 0x1000)))
+    listed[32 + 12:32 + 28] = "a\u2029b".encode().ljust(16, b"\x00")
+    listed[64:96] = b"\xeb\xeb" + b"\xff" * 14 + hashlib.md5(
+        listed[:64], usedforsecurity=False).digest()
+
+    answer = firmware_file.app_place(bytes(listed))
+
+    assert isinstance(answer, firmware_file.NoPlace)
+    assert '"a\\u2029b"' in answer.why
+    assert "\u2029" not in answer.why
 
 
 def test_the_first_slot_is_the_one_with_the_lowest_number_wherever_it_stands_in_the_table():
