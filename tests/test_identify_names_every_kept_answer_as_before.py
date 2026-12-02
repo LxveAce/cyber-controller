@@ -76,9 +76,9 @@ def test_every_kept_answer_names_what_it_named_before():
     held, kinds = set(), {"cli": 0, "kept": 0}
     for lines in kept_texts():
         entry = TABLE.get(digest(lines))
-        if entry is None or entry["where"] in held:
+        if entry is None or digest(lines) in held:
             continue
-        held.add(entry["where"])
+        held.add(digest(lines))
         for board, had in BOARDS.items():
             if board not in entry:
                 continue
@@ -100,5 +100,5 @@ def test_every_kept_answer_names_what_it_named_before():
                     False, "", "no-cli"), where
                 assert result.note.endswith(" The app kept ESP32 Marauder."), where
                 assert (device.firmware, device.driver_type) == ("marauder", "text-cli"), where
-    assert len(held) >= 160
+    assert len(held) == len(TABLE) == 172
     assert kinds["kept"] >= 30

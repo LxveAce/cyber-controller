@@ -32,8 +32,7 @@ MARAUDER = "ESP32 Marauder"
 
 def two(taken: str, other: str) -> str:
     return (f"{PORT} printed lines that name both {taken} and {other}. A device nearby can send "
-            f"a name that looks like a firmware's own line. The app took {taken}, which most of "
-            "the lines name.")
+            f"a name that looks like a firmware's own line. The app took {taken}.")
 
 
 @pytest.mark.parametrize("line, firmware, display", OTHERS, ids=IDS)
@@ -87,8 +86,7 @@ def test_one_firmware_with_a_command_line_and_a_name_of_none_is_said():
     assert (result.firmware, result.not_sure) == ("marauder", "no-cli")
     assert result.note == (
         f"{PORT} printed a line that names ESP32-DIV, which has no command line. A device nearby "
-        f"can send a name that looks like such a line. The app took {MARAUDER}, whose own lines "
-        "are in the answer.")
+        f"can send a name that looks like such a line. The app took {MARAUDER}.")
 
 
 def test_two_firmwares_with_a_command_line_are_said_before_a_name_of_none():

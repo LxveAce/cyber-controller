@@ -166,6 +166,31 @@ def test_marauder_s_answer_after_a_line_just_before_help_still_names_it(monkeypa
     assert device.firmware == "marauder"
 
 
+def test_flock_you_s_own_line_does_not_give_its_network_name_to_marauder(monkeypatch):
+    output = crlf(
+        "[flockyou] scanning (ch=6 mode=wifi det=1)",
+        '[flockyou] DETECT-SSID type=beacon mac=aa:bb:cc:11:22:33 '
+        'ssid="flock scanall" rssi=-50 ch=6 count=1',
+    )
+    result, device, _ = identify(monkeypatch, output, b"")
+    assert (result.firmware, result.not_sure, device.firmware) == (
+        "flock-you", "", "flock-you")
+
+
+def test_a_known_marauder_cannot_claim_scanall_inside_a_flock_you_line(monkeypatch):
+    result, device, _ = identify(
+        monkeypatch, crlf('[flockyou] ssid="flock scanall"'), b"",
+        device=Device(port=PORT, firmware="marauder"),
+    )
+    assert (result.firmware, result.not_sure, device.firmware) == (
+        "", "no-cli", "marauder")
+
+
+def test_limit_air_supplied_at_lines_still_name_a_first_time_marauder_bw16(monkeypatch):
+    result, device, _ = identify(monkeypatch, *answer(b"\nAT+\n", "in all three"))
+    assert (result.firmware, device.firmware) == ("bw16", "bw16")
+
+
 # GhostESP v2.2.2 answers a bare `help` with its categories (cmd_help.c:893-927), a build with
 # none of the optional parts.
 GHOST_HELP = b"".join(line.encode() + b"\n" for line in (
