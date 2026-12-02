@@ -437,9 +437,9 @@ def classify_releases(current_version: str, releases: Sequence[dict]) -> "tuple[
 def _classify_releases_with_count(current_version: str, releases: Sequence[dict]) -> tuple:
     """Shared classification pass; the public classifier keeps its original three-item shape."""
     rels = list(releases)
-    tags = updater.release_tags(rels)
+    tags = updater.release_tags(rels, current_version)
     behind = updater.behind_count(current_version, tags)
-    tag, url = updater._newest(rels)
+    tag, url = updater._newest(rels, current_version)
     tag_out = _cap(tag, MAX_TAG_CHARS) if tag else None
     # UC-5: publish a link ONLY if it validates as this repository's HTTPS release URL; otherwise fall back
     # to the known releases page. Truncation is never a substitute for validation. (Validate first, then cap.)

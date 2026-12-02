@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from src.core import flash_core
+from src.version import parse_version
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +44,8 @@ RELEASES_PAGE = "https://github.com/LxveAce/cyber-controller/releases"
 _RELEASES_HOST = "github.com"
 _RELEASES_PATH = "/LxveAce/cyber-controller/releases"
 _RELEASE_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
-_VERSION_NUMBERS = re.compile(r"\d+(?:\.\d+)*")
+_HISTORICAL_VERSION = re.compile(
+    r"(\d+\.\d+(?:\.\d+)?)(?:-(alpha|beta|rc)(?:\.?([0-9]+))?)?(?:\+[A-Za-z0-9.-]+)?\Z")
 _LINK_CHARS = re.compile(r"[A-Za-z0-9:/._-]+\Z")     # every canonical release link, nothing else
 
 # Hard, short default timeout so the check never lingers (it also runs off the UI thread).
@@ -104,40 +106,50 @@ def latest_releases(timeout: float = DEFAULT_TIMEOUT) -> list[dict]:
     return data
 
 
-def _published_releases(releases: list[dict]) -> list[dict]:
-    """Filter out drafts (never public) and prereleases (not an offered stable update)."""
+def _published_releases(releases: list[dict], installed: str = "0.0.0") -> list[dict]:
+    """Keep releases on the channel this build can be offered."""
+    current = _version_key(installed)
     out: list[dict] = []
     for rel in releases:
         if not isinstance(rel, dict):
             continue
-        if rel.get("draft") or rel.get("prerelease"):
+        if rel.get("draft") or not rel.get("tag_name"):
             continue
-        if rel.get("tag_name"):
-            out.append(rel)
+        tag = str(rel["tag_name"])
+        key = _version_key(tag)
+        prerelease = bool(rel.get("prerelease")) or key[3] < 3
+        if prerelease and (current[3] == 3 or key[:3] != current[:3] or key[3] == 3):
+            continue
+        out.append(rel)
     return out
 
 
-def release_tags(releases: list[dict]) -> list[str]:
-    """Tag strings of the published (non-draft, non-prerelease) releases."""
-    return [str(r["tag_name"]) for r in _published_releases(releases)]
+def release_tags(releases: list[dict], installed: str = "0.0.0") -> list[str]:
+    """Tags of published releases eligible for the running build."""
+    return [str(r["tag_name"]) for r in _published_releases(releases, installed)]
 
 
-def _version_key(version: str) -> tuple[int, int, int, int]:
-    """Sort key for a version or tag: major, minor, patch, then 1 for a final release and 0 for a
-    prerelease. Anything after the numbers marks a prerelease (``-beta``, ``rc1``), except build
-    metadata after ``+``. Text with no number sorts below every real version."""
-    numbers = _VERSION_NUMBERS.search(version)
-    if numbers is None:
-        return (0, 0, 0, 0)
-    major, minor, patch = ([int(part) for part in numbers.group().split(".")] + [0, 0])[:3]
-    suffix = version[numbers.end():].split("+", 1)[0].strip()
-    return (major, minor, patch, 0 if suffix else 1)
+def _version_key(version: str) -> tuple[int, int, int, int, int]:
+    """Parse a release input, including the short forms kept for older callers."""
+    bare = version.removeprefix("v")
+    try:
+        return parse_version(bare)
+    except ValueError:
+        match = _HISTORICAL_VERSION.fullmatch(bare)
+        if match is None:
+            raise
+        number, stage, serial = match.groups()
+        if number.count(".") == 1:
+            number += ".0"
+        canonical = number if stage is None else f"{number}-{stage}.{serial or '0'}"
+        return parse_version(canonical)
 
 
 def behind_count(installed: str, tags: list[str]) -> int:
     """Number of tags strictly newer than *installed* (see :func:`_version_key`)."""
     current = _version_key(installed)
-    return sum(1 for tag in tags if _version_key(tag) > current)
+    return sum(1 for tag in tags if (key := _version_key(tag)) > current
+               and (key[3] == 3 or (current[3] < 3 and key[:3] == current[:3])))
 
 
 def release_page_url(html_url: object) -> str:
@@ -172,11 +184,11 @@ def release_page_url(html_url: object) -> str:
     return RELEASES_PAGE
 
 
-def _newest(releases: list[dict]) -> tuple[str, str]:
+def _newest(releases: list[dict], installed: str = "0.0.0") -> tuple[str, str]:
     """Return (tag, html_url) of the newest published release, or ('', '') if none."""
     best_rel: dict | None = None
     best_ver: tuple[int, ...] | None = None
-    for rel in _published_releases(releases):
+    for rel in _published_releases(releases, installed):
         ver = _version_key(str(rel.get("tag_name")))
         if best_ver is None or ver > best_ver:
             best_ver, best_rel = ver, rel
@@ -199,9 +211,9 @@ def check(installed: str, settings_updates: Mapping[str, Any] | None = None,
     except UpdaterOffline as exc:
         log.debug("update check offline: %s", exc)
         return CheckResult(status=OFFLINE)
-    tags = release_tags(releases)
+    tags = release_tags(releases, installed)
     behind = behind_count(installed, tags)
-    latest_tag, latest_url = _newest(releases)
+    latest_tag, latest_url = _newest(releases, installed)
     status = NEWER if behind >= 1 else UP_TO_DATE
     return CheckResult(status=status, latest_tag=latest_tag, latest_url=latest_url,
                        behind=behind, tags=tags)

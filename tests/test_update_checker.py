@@ -127,6 +127,14 @@ def test_a_running_beta_is_offered_its_published_final():
     assert uc.classify_releases("2.0.0", [_release("v2.0.0")])[0] == uc.UP_TO_DATE
 
 
+def test_a_running_beta_is_offered_its_later_beta():
+    releases = [_release("v2.1.0-beta.2", prerelease=True)]
+    assert uc.classify_releases("2.1.0-beta.1", releases)[:2] == (
+        uc.AVAILABLE, "v2.1.0-beta.2")
+    assert uc.classify_releases("2.1.0-beta.2", releases)[0] == uc.UP_TO_DATE
+    assert uc.classify_releases("2.1.0", releases)[0] == uc.UP_TO_DATE
+
+
 def test_prerelease_and_draft_are_not_offered():
     fetch = _FakeFetch(result=[_release("v9.9.9", prerelease=True), _release("v9.9.8", draft=True)])
     c = uc.UpdateChecker("2.0.1", fetch=fetch)

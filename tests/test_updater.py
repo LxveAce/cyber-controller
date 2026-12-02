@@ -65,6 +65,21 @@ def test_newest_prefers_the_final_over_its_prerelease_tag():
     assert updater._newest(list(reversed(releases)))[0] == "v2.0.0"
 
 
+@pytest.mark.parametrize("running, releases, status, tag", [
+    ("2.1.0-beta.1", [_rel("v2.1.0-beta.2", prerelease=True)], updater.NEWER,
+     "v2.1.0-beta.2"),
+    ("2.1.0-beta.2", [_rel("v2.1.0-beta.1", prerelease=True)], updater.UP_TO_DATE,
+     "v2.1.0-beta.1"),
+    ("2.1.0-beta.1", [_rel("v2.1.0")], updater.NEWER, "v2.1.0"),
+    ("2.1.0", [_rel("v2.2.0-beta.1", prerelease=True)], updater.UP_TO_DATE, ""),
+])
+def test_check_respects_the_running_release_channel(monkeypatch, running, releases, status, tag):
+    _patch_releases(monkeypatch, releases)
+    result = updater.check(running)
+    assert result.status == status
+    assert result.latest_tag == tag
+
+
 # ── should_prompt truth table ────────────────────────────────────────
 # state = (suppressed, suppressed_at_behind)
 @pytest.mark.parametrize("suppressed, at_behind, behind, expected", [
