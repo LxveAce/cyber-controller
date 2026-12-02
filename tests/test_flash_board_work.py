@@ -28,6 +28,8 @@ from src.security import win_acl
 
 PORT = "PORT-OF-A-TEST"
 OTHER_PORT = "ANOTHER-PORT-OF-A-TEST"
+ESCAPED_WORD = ("The app cannot tell how far the work got. Check the diagnostic report "
+                "for details.")
 MB = 1024 * 1024
 READ_5 = "Read 1048576 bytes from 0x00000000 in 12.3 seconds (682.0 kbit/s) to 'a.bin'."
 WROTE_5 = ["Wrote 1048576 bytes (4096 compressed) at 0x00000000 in 9.6 seconds (873.8 kbit/s).",
@@ -268,7 +270,7 @@ def test_a_backup_that_raises_is_a_backup_that_failed(bench, monkeypatch):
 
     outcome = b.engine.backup_outcome(PORT, b.progress)
 
-    assert outcome == BackupOutcome(False, message="Backup failed. division by zero")
+    assert outcome == BackupOutcome(False, message=f"Backup failed. {ESCAPED_WORD}")
     assert b.said[-1] == (0, outcome.message) and b.engine.status == FlashStatus.ERROR
     assert b.engine.is_port_busy(PORT) is False, "the port is let go"
 
@@ -371,7 +373,7 @@ def test_a_backup_that_raises_once_its_name_is_taken_leaves_nothing(bench, monke
 
     outcome = b.engine.backup_outcome(PORT, b.progress)
 
-    assert outcome == BackupOutcome(False, message="Backup failed. division by zero")
+    assert outcome == BackupOutcome(False, message=f"Backup failed. {ESCAPED_WORD}")
     assert os.listdir(backup.folder()) == [], "the empty file that held its name is gone too"
 
 
@@ -548,7 +550,7 @@ def test_a_restore_that_raises_does_not_say_that_nothing_was_written(bench, monk
 
     outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress)
 
-    assert outcome == RestoreOutcome(False, wrote=None, message="Restore failed. division by zero")
+    assert outcome == RestoreOutcome(False, wrote=None, message=f"Restore failed. {ESCAPED_WORD}")
 
 
 # -- an erase -------------------------------------------------------------------------------------
@@ -627,7 +629,7 @@ def test_an_erase_that_raises_does_not_say_whether_it_was_started(bench, monkeyp
     monkeypatch.setattr(flash_core, "erase", lambda port, chip, on_line: 1 / 0)
 
     assert b.engine.erase_outcome(PORT) == EraseOutcome(
-        False, started=None, message="Erase failed. division by zero")
+        False, started=None, message=f"Erase failed. {ESCAPED_WORD}")
 
 
 # -- esptool's own word ---------------------------------------------------------------------------
