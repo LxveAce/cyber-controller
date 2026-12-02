@@ -855,6 +855,13 @@ def _joint(authority: Optional["vault.Vault"]) -> bool:
     return authority is not None and vault.JOINT in vault.factors()
 
 
+#: What a session opened by the recovery code is told of a new password that alone opens the
+#: app. The Settings card says it in the same words.
+ALONE_WORDS = ("Or make the new password the one thing the app asks for: the policy becomes "
+               "'password', and the encrypted vault then opens with that password alone, or with "
+               "the recovery code. The key no longer opens it.")
+
+
 def set_password_cli() -> int:
     print("=== Set Cyber Controller admin password ===")
     # Everything is asked for before anything is written.
@@ -862,9 +869,7 @@ def set_password_cli() -> int:
     alone = False
     if _joint(authority) and pk.present_key_secret() is None:
         print("The encrypted vault opens only with the admin password and the key together, and "
-              "the key is not in. Put the key in and run this again. Or make the new password "
-              "the one thing the app asks for: the policy becomes 'password', and the vault "
-              "opens with that password alone.")
+              "the key is not in. Put the key in and run this again. " + ALONE_WORDS)
         alone = _answer("  Type ALONE to do that, or anything else to stop: ") == "ALONE"
         if not alone:
             print("Admin password NOT changed. Nothing was changed.", file=sys.stderr)
