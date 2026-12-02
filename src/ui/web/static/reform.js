@@ -393,10 +393,12 @@
     if (showing !== gateShown) document.getElementById("gate-status").textContent = "";
     gateShown = showing;
     if (!gate) return;
-    document.getElementById("gate-title-text").textContent = asked ?
+    document.getElementById("gate-title-text").textContent = gate.relay ?
+      "This node's port printed a Dead Man's Switch gate line." : asked ?
       "This board is asking for its password to confirm an erase." :
       "This board is waiting at its Dead Man's Switch prompt.";
-    document.getElementById("gate-lead").textContent = asked ?
+    document.getElementById("gate-lead").textContent = gate.relay ?
+      gate.why + " The port printed:" : asked ?
       "The password would erase it now, so nothing is sent to it. The board printed:" :
       "Nothing is sent to it until it is unlocked. The board printed:";
     document.getElementById("gate-entry").hidden = asked;
@@ -405,7 +407,8 @@
     document.getElementById("gate-prompt").textContent =
       [gate.prompt, gate.notice].filter(Boolean).join("\n") || "(the board printed no prompt text)";
     document.getElementById("gate-attempts").textContent = Number.isSafeInteger(gate.attempts_left) ?
-      "The firmware reports " + gate.attempts_left + (gate.attempts_left === 1 ? " attempt" : " attempts") + " left." : "";
+      (gate.relay ? "The port printed " : "The firmware reports ") + gate.attempts_left +
+      (gate.attempts_left === 1 ? " attempt" : " attempts") + " left." : "";
   }
   function refreshSafetyState() {
     var request = ++safetyRequest;
@@ -433,6 +436,8 @@
         unlocked ? "" :
         answer.status === "refused" ? "The board refused that password." :
         answer.status === "erase-asked" ? "The board took that line for a request to erase. Nothing more is sent to it." :
+        answer.status === "not-sure" ?
+          "The port printed an answer, but a nearby device could have written it. The app keeps the guard. Check the board itself; if it shows it is unlocked, disconnect the node and connect it again." :
         "The board did not answer. It may still be waiting at its prompt.";
       if (unlocked) setDevMsg("unlocked " + port + ". Press Identify to find out what it runs.");
       // The outcome is written now, and again once the panel took the board's new state, which

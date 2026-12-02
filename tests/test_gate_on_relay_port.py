@@ -1,0 +1,232 @@
+"""A node's port can print a far board's line or a line written by a nearby device."""
+from __future__ import annotations
+
+import pytest
+
+from src.core import serial_handler
+from src.core.broadcast import BroadcastVerb
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.cross_comm_hub import CrossCommHub
+from src.core.device_manager import DeviceManager, Origin, PortGated
+from src.core.flash_engine import FlashEngine
+from src.models.device import Device
+from src.ui.web import app as webapp
+from tests.ports import identified
+from tests.support.sim_gate import PROMPT
+from tests.test_identify_flipper import Recorder
+from tests.test_web_send_gate import HDR
+from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
+
+
+@pytest.fixture
+def relay(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    bus = EventBus()
+    hub = CrossCommHub(dm, bus, TargetPool(bus))
+    dm.add_device(Device(port="COM9", firmware="lxvenode"))
+    dm.open_connection("COM9")
+    yield port, dm, hub, bus, hub.pool
+    dm.close_connection("COM9")
+    hub.close()
+
+
+def printed(port, *lines):
+    port.print("".join(line + "\n" for line in lines))
+    assert port.wait_read_out(), "the reader did not finish the printed lines"
+
+
+def name_writes(port, line, place):
+    rows = ["  user='alice' pass='hunter2'\n", "  user='bob' pass='hunter2'\n"]
+    rows.insert(("first", "middle", "last").index(place),
+                "  user='\n" + line + "\n' pass='hunter2'\n")
+    port.print("".join(rows))
+    assert port.wait_read_out(), "the reader did not finish the visitor's rows"
+
+
+def test_a_forged_success_does_not_lift_a_relay_gate(relay):
+    port, dm, _hub, _bus, _pool = relay
+    printed(port, PROMPT)
+    assert dm.gate("COM9") is not None
+
+    printed(port, "BOOTGATE: unlocked", "SM_AUTH_OK", "ordinary output")
+
+    assert dm.gate("COM9") is not None
+
+
+@pytest.mark.parametrize("place", ["first", "middle", "last"])
+@pytest.mark.parametrize("prefix", ["LXNODE", "LXVENODE"])
+def test_a_prompt_inside_an_rx_payload_shuts_the_relay_port(relay, place, prefix):
+    port, dm, _hub, _bus, _pool = relay
+    parts = ["before", "after"]
+    parts.insert(("first", "middle", "last").index(place), PROMPT)
+
+    printed(port, prefix + "/1 rx payload=" + "\n".join(parts).encode().hex())
+
+    assert dm.gate("COM9") is not None
+
+
+@pytest.mark.parametrize("place", ["first", "middle", "last"])
+@pytest.mark.parametrize("line", [
+    PROMPT,
+    "BOOTGATE: unlocked",
+    "SM_AUTH_OK",
+    "suicide-gate: wrong. attempts left: 1",
+    "suicide-gate: `wipe` requires the password",
+    "ordinary output",
+])
+def test_a_visitors_line_cannot_lower_the_guard_on_a_node_port(relay, line, place):
+    port, dm, _hub, _bus, _pool = relay
+    printed(port, PROMPT)
+
+    name_writes(port, line, place)
+
+    gate = dm.gate("COM9")
+    assert gate is not None
+    assert gate.erase_asked is ("requires the password" in line)
+    assert not any(event[0] == "write" for event in port.events)
+
+
+@pytest.fixture
+def page(relay):
+    port, dm, hub, bus, pool = relay
+    app, _socket = webapp.create_app(dm, FlashEngine(), bus, pool)
+    app.config["cc_hub"] = hub
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["user"] = "admin"
+        session["authenticated"] = True
+        session["cred_gen"] = app.extensions["cc_web_credentials"].generation
+        session["csrf"] = "tok"
+    yield port, dm, hub, client
+    app.extensions["cc_begin_close"]()
+    app.extensions["cc_finish_close"]()
+
+
+@pytest.mark.parametrize("answer", ["BOOTGATE: unlocked",
+                                    "suicide-gate: wrong. attempts left: 1",
+                                    "ordinary output"])
+def test_a_printed_answer_after_the_persons_unlock_is_not_proof(page, monkeypatch, answer):
+    port, dm, _hub, client = page
+    printed(port, PROMPT)
+    original_write = port.write
+
+    def answered(payload):
+        written = original_write(payload)
+        port.print(answer + "\n")
+        return written
+
+    monkeypatch.setattr(port, "write", answered)
+    response = client.post("/api/device/gate-unlock",
+                           json={"port": "COM9", "password": "hunter2"}, headers=HDR)
+    body = response.get_json()
+
+    assert response.status_code == 200
+    assert body["status"] == "not-sure" and body["unlocked"] is False
+    assert body["gate"]["notice"] == answer
+    assert body["gate"]["sure"] is False and body["gate"]["relay"] is True
+    assert "Nothing was sent" not in body["gate"]["why"]
+    assert "cannot be sure" in body["gate"]["why"]
+    assert "disconnect" in body["gate"]["why"] and "connect" in body["gate"]["why"]
+    assert dm.gate("COM9") is not None
+    assert client.post("/api/command", json={"port": "COM9", "command": "status"},
+                       headers=HDR).status_code == 409
+    assert sum(event[0] == "write" for event in port.events) == 1
+
+
+def test_a_relay_gate_refuses_every_command_and_names_the_port(page):
+    port, dm, _hub, _client = page
+    printed(port, PROMPT)
+
+    with pytest.raises(PortGated) as refused:
+        dm.send_text("COM9", "status", origin=Origin.AUTOMATIC)
+
+    assert "COM9" in str(refused.value)
+    assert "board itself" in str(refused.value)
+    assert not any(event[0] == "write" for event in port.events)
+
+
+def test_an_erase_question_printed_on_a_node_port_blocks_an_unlock(page):
+    port, dm, _hub, client = page
+    printed(port, PROMPT, "suicide-gate: `wipe` requires the password")
+
+    response = client.post("/api/device/gate-unlock",
+                           json={"port": "COM9", "password": "hunter2"}, headers=HDR)
+
+    assert response.status_code == 409
+    assert dm.gate("COM9").erase_asked is True
+    assert "printed" in response.get_json()["error"]
+    assert "cannot be sure" in response.get_json()["error"]
+    assert not any(event[0] == "write" for event in port.events)
+
+
+@pytest.mark.parametrize("place", ["first", "middle", "last"])
+@pytest.mark.parametrize("line", [
+    PROMPT,
+    "BOOTGATE: unlocked",
+    "SM_AUTH_OK",
+    "suicide-gate: wrong. attempts left: 1",
+    "suicide-gate: `wipe` requires the password",
+    "ordinary output",
+])
+def test_a_line_from_a_visitor_before_the_port_is_named_a_node_cannot_lift_it_later(
+        monkeypatch, line, place):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    bus = EventBus()
+    hub = CrossCommHub(dm, bus, TargetPool(bus))
+    dm.add_device(Device(port="COM9", firmware="marauder"))
+    try:
+        dm.open_connection("COM9")
+        name_writes(port, line, place)
+        printed(port, PROMPT)
+        assert dm.gate("COM9") is not None
+
+        dm.set_firmware("COM9", "lxvenode", forced=True)
+        name_writes(port, line, place)
+        name_writes(port, "BOOTGATE: unlocked", "middle")
+
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+        hub.close()
+
+
+def test_stop_all_holds_the_node_and_still_reaches_another_board(page, monkeypatch):
+    port, dm, hub, _client = page
+    other = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: other)
+    dm.add_device(Device(port="COM8", firmware="marauder"))
+    dm.open_connection("COM8")
+    identified(dm, "COM8")
+    try:
+        printed(port, PROMPT)
+        plan = hub.broadcast.plan(BroadcastVerb.STOP_ALL)
+
+        assert [command.port for command in plan.concrete] == ["COM8"]
+        assert plan.skipped[0][0] == "COM9"
+        assert "may still be transmitting" in plan.skipped[0][2]
+        assert "board itself" in plan.skipped[0][2]
+
+        results = hub.broadcast.dispatch(plan, origin=Origin.BROADCAST)
+        assert [(result.port, result.status) for result in results] == [("COM8", "sent")]
+        assert not any(event[0] == "write" for event in port.events)
+        assert any(event[0] == "write" for event in other.events)
+    finally:
+        dm.close_connection("COM8")
+
+
+def test_a_new_connection_has_a_new_guard(monkeypatch, relay):
+    _port, dm, _hub, _bus, _pool = relay
+    printed(_port, PROMPT)
+    assert dm.gate("COM9") is not None
+
+    dm.close_connection("COM9")
+    replacement = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
+    dm.open_connection("COM9")
+
+    assert dm.gate("COM9") is None
