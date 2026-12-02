@@ -848,7 +848,7 @@ class WrittenRegions:
     def line(self, text: str) -> None:
         if isinstance(text, tool_process.CommandEcho):
             return
-        text = _plain(text or "")
+        text = _plain(text or "").lstrip("\r")
         wrote = _WROTE_RE.fullmatch(text)
         if wrote:
             self._last = int(wrote.group(1), 16)
