@@ -331,6 +331,7 @@ def test_version_endpoint_reports_downgrade_only_to_signed_in_reader(monkeypatch
     assert _client(authed=False).get("/api/version").status_code == 401
     response = _client().get("/api/version")
     assert response.status_code == 200
+    assert "installation" in response.get_json()
     state = response.get_json()["installation"]
     assert state["current"] == __version__
     assert state["recorded"] == "2.1.0-beta.2"
