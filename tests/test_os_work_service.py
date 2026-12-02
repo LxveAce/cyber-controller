@@ -1,0 +1,202 @@
+"""Workspace imaging tests replace every detector, downloader, raw writer, and read-back."""
+
+from __future__ import annotations
+
+import hashlib
+import threading
+from pathlib import Path
+
+import pytest
+
+from src.core import os_catalog as catalog
+from src.core.backends import sd_backend as sd
+from src.core.os_work import OSWorkService
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    disk = {"device": "fake-disk", "name": "External SSD", "size": 4096, "bus": "USB",
+            "removable": True, "identity": "disk-identity", "system": False, "boot": False,
+            "fixed": True, "labels": ["DATA", "BACKUP"], "labels_known": True}
+    disks = [disk]
+    image = tmp_path / "arch.iso"
+    image.write_bytes(b"image bytes")
+    digest = hashlib.sha256(image.read_bytes()).hexdigest()
+    resolved = catalog.Resolved("arch", "v1", "https://example.invalid/arch.iso", "iso",
+                                "image_sig", source="pinned")
+    prepared = catalog.PreparedImage(catalog.get_image("arch"), resolved, str(image), digest,
+                                     image.stat().st_size, "unverified")
+    events = []
+    writes = []
+    monkeypatch.setattr(sd, "detect_sd_cards", lambda _line: list(disks))
+    def fake_prepare(_entry, dest_dir, _line, **kwargs):
+        copied = Path(dest_dir) / image.name
+        copied.write_bytes(image.read_bytes())
+        prepared.image_path = str(copied)
+        for phase in ("fetch", "check"):
+            kwargs["on_phase"](phase)
+        return prepared
+
+    monkeypatch.setattr(catalog, "prepare_os_image", fake_prepare)
+    monkeypatch.setattr(catalog, "write_prepared_image",
+                        lambda *_a, **_k: writes.append(_a) or 0)
+    work = OSWorkService(events.append, scratch_root=tmp_path)
+    yield work, disk, disks, prepared, writes, events
+    work.begin_close()
+    work.wait()
+
+
+def _ready(service):
+    work, *_ = service
+    choice, = work.choices("owner")
+    work_id = work.start("arch", choice["selection"], "owner")
+    work.wait(work_id)
+    assert work.status(work_id, "owner")["phase"] == "ready"
+    return work_id
+
+
+def test_exact_preview_and_explicit_unverified_acknowledgement(service):
+    work, disk, _disks, prepared, writes, events = service
+    work_id = _ready(service)
+    preview = work.status(work_id, "owner")["preview"]
+    assert preview["os"] == "Arch Linux"
+    assert preview["version"] == "v1" and preview["source"] == "pinned"
+    assert preview["image"] == "arch.iso" and preview["size"] == prepared.size
+    assert preview["verification"] == "unverified" and preview["digest"] == prepared.digest
+    assert preview["disk"]["fixed"] is True
+    assert preview["disk"]["labels"] == ["DATA", "BACKUP"]
+    assert "ERASE" in preview["erase_question"]
+    assert all(word in preview["erase_question"]
+               for word in ("External SSD", "4096", "DATA", "BACKUP"))
+
+    with pytest.raises(ValueError, match="acknowledge"):
+        work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], False)
+    assert writes == []
+    work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
+    work.wait(work_id)
+    assert work.status(work_id, "owner")["phase"] == "success"
+    assert len(writes) == 1 and writes[0][1] == disk["device"]
+    assert sum(event["terminal"] for event in events if event["work_id"] == work_id) == 1
+
+
+def test_swapped_disk_and_changed_image_refuse_before_raw_write(service):
+    work, disk, disks, prepared, writes, _events = service
+    work_id = _ready(service)
+    preview = work.status(work_id, "owner")["preview"]
+    disks[0] = dict(disk, identity="replacement")
+    with pytest.raises(ValueError, match="identity"):
+        work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
+    assert writes == []
+    disks[0] = disk
+    with open(prepared.image_path, "ab") as fh:
+        fh.write(b"changed")
+    with pytest.raises(ValueError, match="image changed"):
+        work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
+    assert writes == []
+
+
+@pytest.mark.parametrize("size", [0, 256 * (1 << 30)])
+def test_unknown_or_overfull_capacity_refuses_before_preparation(service, size):
+    work, disk, disks, _prepared, writes, _events = service
+    disks[0] = dict(disk, size=size)
+    assert work.choices("owner") == []
+    assert writes == []
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("identity", ""), ("bus", "SATA"), ("system", True), ("boot", True),
+    ("labels_known", False),
+])
+def test_unidentifiable_or_unsafe_disk_is_not_offered(service, field, value):
+    work, disk, disks, _prepared, writes, _events = service
+    disks[0] = dict(disk, **{field: value})
+    assert work.choices("owner") == []
+    assert writes == []
+
+
+def test_sector_padding_must_fit_before_confirmation(service):
+    work, disk, disks, _prepared, writes, _events = service
+    disks[0] = dict(disk, size=511)
+    choice, = work.choices("owner")
+    work_id = work.start("arch", choice["selection"], "owner")
+    work.wait(work_id)
+    assert work.status(work_id, "owner")["phase"] == "failure"
+    assert writes == []
+
+
+def test_second_write_refused_and_close_waits_for_active_writer(service, monkeypatch):
+    work, _disk, _disks, _prepared, writes, events = service
+    work_id = _ready(service)
+    preview = work.status(work_id, "owner")["preview"]
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocked_writer(*args, **kwargs):
+        entered.set()
+        release.wait()
+        writes.append(args)
+        return 0
+
+    monkeypatch.setattr(catalog, "write_prepared_image", blocked_writer)
+    work.confirm(work_id, "owner", preview["confirmation"], preview["erase_question"], True)
+    entered.wait()
+    choice, = work.choices("owner")
+    with pytest.raises(ValueError, match="busy"):
+        work.start("arch", choice["selection"], "owner")
+    work.begin_close()
+    assert any(event["phase"] == "waiting" for event in events)
+    at_join = threading.Event()
+    joined = threading.Event()
+    active = work._jobs[work_id].thread
+    real_join = active.join
+
+    def observed_join():
+        at_join.set()
+        real_join()
+
+    active.join = observed_join
+    closer = threading.Thread(target=lambda: (work.wait(), joined.set()))
+    closer.start()
+    at_join.wait()
+    assert not joined.is_set()
+    release.set()
+    closer.join()
+    assert len(writes) == 1
+    assert sum(event["terminal"] for event in events if event["work_id"] == work_id) == 1
+
+
+def test_same_image_name_is_private_to_each_work(service, monkeypatch):
+    work, disk, disks, prepared, writes, _events = service
+    disks.append(dict(disk, device="second-disk", identity="second-identity"))
+    paths = []
+
+    def fake_prepare(_entry, dest_dir, _line, **kwargs):
+        path = Path(dest_dir) / "same.iso"
+        path.write_bytes(b"image bytes")
+        paths.append(path)
+        kwargs["on_phase"]("fetch")
+        kwargs["on_phase"]("check")
+        return catalog.PreparedImage(prepared.entry, prepared.resolved, str(path),
+                                     prepared.digest, prepared.size, prepared.verification)
+
+    monkeypatch.setattr(catalog, "prepare_os_image", fake_prepare)
+    choices = work.choices("owner")
+    ids = [work.start("arch", choice["selection"], "owner") for choice in choices]
+    for work_id in ids:
+        work.wait(work_id)
+        assert work.status(work_id, "owner")["phase"] == "ready"
+    assert len(paths) == 2 and paths[0] != paths[1]
+    assert all(path.read_bytes() == b"image bytes" for path in paths)
+    assert writes == []
+
+
+def test_disconnected_event_listener_does_not_abort_preparation(service, monkeypatch):
+    work, _disk, _disks, _prepared, writes, _events = service
+
+    def lost_listener(_event):
+        raise RuntimeError("client disconnected")
+
+    monkeypatch.setattr(work, "_on_event", lost_listener)
+    work_id = _ready(service)
+    assert work.status(work_id, "owner")["phase"] == "ready"
+    assert writes == []
