@@ -1161,9 +1161,7 @@ def create_app(
     @app.route("/api/analyzers")
     @requires_auth
     def api_analyzers():
-        response = jsonify(analyzers.snapshot())
-        response.headers["Cache-Control"] = "no-store"
-        return response
+        return jsonify(analyzers.snapshot())
 
     @app.route("/api/ble-history")
     @requires_auth
