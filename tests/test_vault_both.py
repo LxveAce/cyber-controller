@@ -48,6 +48,7 @@ def copied_elsewhere(home, monkeypatch) -> None:
 def a_joint_vault(home) -> None:
     vault.set_factor(vault.JOINT, vault.joint_secret(P, K))
     opened = vault.open_vault({"password": P, "key": K})
+    assert opened is not None, "the pair does not open the joint slot"
     for name, value in STORED.items():
         opened.set(name, value)
     opened.stage("recovery", R)
@@ -1339,7 +1340,10 @@ def test_a_change_of_policy_whose_replace_failed_after_it_was_made_is_not_called
     with fault_in_the_change_over(
             monkeypatch, lambda patch: patch.setattr(
                 vault.os, "replace", after_the_real(os.replace, OSError))):
-        gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+        try:
+            gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+        except gate_admin.Unfinished:
+            pytest.fail("a change-over that was made is reported unfinished")
 
     assert pk.get_policy() == "both" and gate_admin.vault_both() == "done"
     opens_as("both", home, code)
