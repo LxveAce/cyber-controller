@@ -318,6 +318,20 @@
     return lines;
   }
 
+  function trailWarning(log) {
+    if (!log || typeof log !== "object") return "";
+    if (said(log.message)) return said(log.message);
+    const gaps = [];
+    if (log.full === true) gaps.push("The activity log is full. New activity may not be written.");
+    if (log.not_written !== null && log.not_written !== undefined) {
+      const missed = count(log.not_written.records);
+      gaps.push(missed === null ? "Some activity was not written to the log." :
+        many(missed, "record") + (missed === 1 ? " was" : " were") + " not written to the log.");
+    }
+    if (count(log.unread) > 0) gaps.push(many(log.unread, "record") + " could not be read.");
+    return gaps.join(" ");
+  }
+
   /* What a check of the chain found. */
   function verdict(check) {
     if (check === null || typeof check !== "object" || typeof check.whole !== "boolean") {
@@ -348,6 +362,7 @@
     };
 
     let log = null, read = false, busy = false, clearing = false, elsewhere = false;
+    let warningText = "", saidText = "";
     let asks = "";      // what the gate asked for before it lets the log be cleared
 
     const words = el("div", "kv activity-summary");
@@ -407,7 +422,10 @@
     [words, row(refreshButton, checkButton, clearButton), checked, warning, elsewhereNote, note, scroller]
       .forEach(part => root.appendChild(part));
 
-    function say(message) { note.textContent = message || ""; }
+    function say(message) {
+      saidText = message || "";
+      note.textContent = [warningText, saidText].filter(Boolean).join(" ");
+    }
 
     function render() {
       const kept = !!log && log.kept === true;
@@ -425,6 +443,7 @@
       checkButton.hidden = !kept;
       clearButton.hidden = !kept || clearing || elsewhere;
       warning.hidden = !clearing;
+      note.textContent = [warningText, saidText].filter(Boolean).join(" ");
       currentBox.hidden = !asks;
       asked.textContent = asks;
       elsewhereNote.hidden = !elsewhere;
@@ -461,6 +480,7 @@
     function refresh() {
       return doing(() => ask("/api/activity-log").then(answer => {
         log = answer.ok ? answer.data : null;
+        if (answer.ok) warningText = trailWarning(answer.data);
         read = true;
       }));
     }
