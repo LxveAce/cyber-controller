@@ -195,6 +195,8 @@ class MarauderProtocol(BaseProtocol):
         self._numbering = False
         # Why the numbers of the list went, until the next scanall start (see numbers_not_sure).
         self._doubt = ""
+        self._row_doubt = False
+        self._row_doubt_count = 0
         # Commands the host sent and has not yet seen echoed, each with the count of lines
         # read when it was sent and the text as written, and the command whose echo was the
         # last line but one.
@@ -261,6 +263,7 @@ class MarauderProtocol(BaseProtocol):
         self._numbering = numbering
         if numbering:
             self._doubt = ""
+            self._row_doubt = False
         return ParsedEvent(event_type="ap_list_restarted", data={"cause": cause}, raw=raw)
 
     def _not_sure(self, why: str, raw: str) -> ParsedEvent:
@@ -278,6 +281,10 @@ class MarauderProtocol(BaseProtocol):
         "listed_twice" or "added", the last sign seen. "" while numbers are given, and until
         a sign is seen. It stays until the next scanall start."""
         return self._doubt
+
+    def number_check_doubt(self) -> tuple[bool, int]:
+        """An unkept row in this scan, and how many this parser has seen in its lifetime."""
+        return self._row_doubt, self._row_doubt_count
 
     def _numbers_stand(self) -> bool:
         """Numbers are given, or some given ones may still be in use."""
@@ -634,6 +641,9 @@ class MarauderProtocol(BaseProtocol):
             if row["kept"] and bssid in self._ap_indices:
                 # The board prints a network once a list (WiFiScan.cpp:7567, 7580).
                 return self._not_sure("listed_twice", line)
+            if not row["kept"]:
+                self._row_doubt = True
+                self._row_doubt_count += 1
             if self._numbering and not (row["kept"] or self._beacon_rows):
                 # Its name held a line end, or the board did not keep it (:7631). The numbers
                 # given so far are still the board's own: it printed this row after theirs.
@@ -642,7 +652,7 @@ class MarauderProtocol(BaseProtocol):
             ssid = str(row["ssid"])
             index = self._assign_index(bssid, listed=bool(row["kept"]), name=ssid)
             return self._ap_event(line, bssid, ssid, index, rssi=row["rssi"],
-                                  channel=row["channel"])
+                                  channel=row["channel"], name_incomplete=not row["kept"])
         if _RE_LABEL_ROW.match(line):
             return ParsedEvent(event_type="info", data={"message": line}, raw=line)
         return None

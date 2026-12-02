@@ -682,7 +682,8 @@ class TargetIngestor:
                     return None
                 mac = f"idx:{port}:{idx}"
             t = Target(
-                mac=mac, target_type=TargetType.AP, ssid=str(d.get("ssid", "")),
+                mac=mac, target_type=TargetType.AP,
+                ssid="" if d.get("name_incomplete") else str(d.get("ssid", "")),
                 rssi=int(d.get("rssi", 0) or 0), channel=int(d.get("channel", 0) or 0),
                 # Firmwares spell it differently (encryption / enc / auth); a missing value stays "" (honest,
                 # never invented) — without this the Hunt Enc column and the "Open" security tile were dead.
@@ -695,6 +696,8 @@ class TargetIngestor:
                 # emit an index leave this unset, so their index actions are dropped rather than guessed.
                 t.extra["index"] = idx
                 t.extra.update((fact, d[fact]) for fact in ROW_FACTS if fact in d)
+            if d.get("name_incomplete"):
+                t.extra["name_incomplete"] = True
             if et == "rogue_ap":
                 t.extra["rogue"] = True  # HaleHound Guardian flagged this as a rogue/evil-twin
             return t

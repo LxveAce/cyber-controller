@@ -430,6 +430,9 @@ OTHER_WRITE = ("Something else was written to {port} while the app waited for {c
                "The app sent nothing of the action. Run the action again.")
 HELD_AFTER_CHECK = ("Another action holds {port} after the app wrote the question {check}. "
                     "The app sent only that question. Run the action again.")
+ROW_NOT_SURE = ("A scan row on {port} was incomplete. "
+                "The app cannot tell which network that number stands for. It sent only the "
+                "question {check}. Stop the scan and scan again before running the action.")
 
 
 def answered(heard: Sequence[tuple[str, dict]], index: int) -> str:
@@ -751,6 +754,8 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
     heard: list[tuple[str, dict]] = []
     watching = False
     other_wrote = False
+    parser = hear.parser_for(port) if hear is not None else None
+    row_doubt = parser.number_check_doubt() if parser is not None else None
 
     def on_event(event: Any, from_port: str) -> None:
         if from_port == port:
@@ -779,6 +784,13 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
             with dm.hold(port, binding):
                 if other_wrote:
                     return run("not_sure", OTHER_WRITE.format(port=port, check=offered.check))
+                current = hear.parser_for(port) if hear is not None else None
+                now = current.number_check_doubt() if current is not None else None
+                if (hear is not None
+                        and (parser is None or current is not parser or row_doubt is None
+                             or now is None or row_doubt[0] or now[1] != row_doubt[1]
+                             or now[0])):
+                    return run("not_sure", ROW_NOT_SURE.format(port=port, check=offered.check))
                 found = answered(heard, index)
                 if not found:
                     return run("not_sure", NO_ANSWER.format(port=port, check=offered.check))

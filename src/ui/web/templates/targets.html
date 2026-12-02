@@ -89,7 +89,7 @@
                 targets.forEach(t => {
                     const tr = document.createElement('tr');
                     addCell(tr, t.mac || '', 'mono');
-                    addCell(tr, t.ssid || '--', null);
+                    addCell(tr, t.extra && t.extra.name_incomplete ? '(name incomplete)' : (t.ssid || '--'), null);
                     addCell(tr, t.vendor || '--', null);
                     addCell(tr, (t.rssi ?? 0), 'mono');
                     addCell(tr, (t.channel ?? 0), 'mono');
