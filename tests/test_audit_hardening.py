@@ -75,6 +75,21 @@ def test_restrict_to_current_user_strips_inherited_aces():
         assert "SYSTEM" in acl
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS ACLs are Windows-only")
+def test_restrict_to_current_user_removes_explicit_world_grant(tmp_path):
+    file = tmp_path / "dummy.key"
+    file.write_bytes(b"dummy")
+    icacls = win_acl._icacls_program()
+    subprocess.run([icacls, str(file), "/grant", "*S-1-1-0:R"], check=True, capture_output=True)
+
+    assert win_acl.restrict_to_current_user(file) is True
+    found = subprocess.run(
+        [icacls, str(file), "/findsid", "*S-1-1-0"],
+        capture_output=True, text=True, check=True,
+    )
+    assert str(file) not in found.stdout
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="token SIDs are Windows-only")
 def test_current_user_sid_is_env_spoof_proof(monkeypatch):
     """SEC-D1: the granted principal comes from the process token SID, not getpass.getuser()'s

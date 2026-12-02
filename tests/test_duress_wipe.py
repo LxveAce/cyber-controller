@@ -301,6 +301,18 @@ def test_a_reset_that_cannot_destroy_what_is_left_keeps_the_marker(home, monkeyp
     assert "could not be destroyed" in capsys.readouterr().err
 
 
+def test_reset_keeps_wipe_mark_when_container_cannot_be_listed_or_removed(home, monkeypatch):
+    home.with_password("p0")
+    ciphertext = container(home, "private.enc")[0]
+    pk.mark_wiped()
+    monkeypatch.setattr(pk, "_files_under", lambda _folder: [])
+    monkeypatch.setattr(duress_wipe.shutil, "rmtree", lambda *_args, **_kwargs: None)
+
+    assert duress_wipe.reset() == [home.state / "secure"]
+    assert ciphertext.exists()
+    assert pk.config_state() == "wiped"
+
+
 @pytest.mark.parametrize("state", ["no gate", "a gate"])
 def test_a_copy_that_was_not_wiped_is_not_reset(home, state, capsys):
     if state == "a gate":

@@ -215,8 +215,8 @@ test('an app that does not answer, or answers with nothing readable, is said to 
   await gone.press('Set a password');
   assert.equal(gone.said(), 'The app did not answer. Nothing is known to have changed.');
 
-  for (const answer of [{ status: 500, body: undefined }, { status: 200, body: undefined }, { status: 409, body: {} },
-    { status: 200, body: [] }, { status: 200, body: 'ok' }, { status: 200, body: { state: withPassword() } },
+  for (const answer of [{ status: 500, body: undefined }, { status: 409, body: {} },
+    { status: 200, body: { state: withPassword() } },
     { status: 409, body: { message: 7 } }]) {
     const p = await page({ answers: { '/api/gate/password': answer } });
     p.type('gate-new-password', 'p');
@@ -225,6 +225,29 @@ test('an app that does not answer, or answers with nothing readable, is said to 
     assert.equal(p.said(), 'The app refused the change and gave no reason.', JSON.stringify(answer));
     assert.equal(p.words(), 'No access gate is set. Cyber Controller starts without asking.');
   }
+  for (const body of [undefined, [], 'ok']) {
+    const p = await page({ answers: { '/api/gate/password': { status: 200, body } } });
+    p.type('gate-new-password', 'p');
+    p.type('gate-new-password-again', 'p');
+    await p.press('Set a password');
+    assert.match(p.said(), /may have been made/);
+  }
+});
+
+test('an unreadable successful change says it may have happened and reloads the gate', async () => {
+  const p = await page({ answers: {
+    '/api/gate/password': (_sent, world) => {
+      world.state = withPassword();
+      return { status: 200, body: undefined };
+    },
+  } });
+  p.type('gate-new-password', 'p');
+  p.type('gate-new-password-again', 'p');
+  await p.press('Set a password');
+
+  assert.match(p.said(), /may have been made/);
+  assert.equal(p.words(), 'On. A start asks for the admin password.');
+  assert.equal(p.calls.filter(call => call.url === '/api/gate-status').length, 2);
 });
 
 test('one change at a time: the buttons are off until the answer is in', async () => {
