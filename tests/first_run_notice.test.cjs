@@ -32,7 +32,7 @@ function setup(due) {
   const els = {
     "first-run": makeEl("overlay"), "first-run-text": makeEl("text"), "first-run-accept": makeEl("accept"),
     "first-run-status": makeEl("status"), app: makeEl("app"),
-    rail: makeEl("rail"), "rail-menu": makeEl("menu"),
+    rail: makeEl("rail"), "rail-menu": makeEl("menu"), "set-status": makeEl("settings-status"),
   };
   els["first-run"].hidden = !due;
   if (due) els.app.setAttribute("aria-hidden", "true");   // as the template renders it
@@ -113,6 +113,20 @@ test("Accept stores the acknowledgement, closes the dialog and gives focus to th
   assert.equal(f.els.app.hasAttribute("aria-hidden"), false);
   assert.equal(f.keyHandlers.length, 0);
   assert.equal(f.document.activeElement, f.railTab);
+});
+
+test("a run-only acceptance closes the notice and warns in Settings as text", async () => {
+  const f = setup(true);
+  const problem = "Could not write <img src=x> in settings.json.";
+  f.els["set-status"].innerHTML = "untouched";
+  f.els["first-run-accept"].fire("click");
+  f.calls[0].res({ due: false, run_only: true, problem });
+  await flush();
+  assert.equal(f.els["first-run"].hidden, true);
+  assert.equal(f.els["set-status"].textContent,
+    "In use now, but not written to disk. This change will be lost when the app closes. " + problem);
+  assert.equal(f.els["set-status"].style.color, "var(--red)");
+  assert.equal(f.els["set-status"].innerHTML, "untouched");
 });
 
 test("a failed save keeps the dialog open, says so and lets the user try again", async () => {
