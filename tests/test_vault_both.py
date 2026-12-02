@@ -1961,3 +1961,29 @@ def test_a_windowed_unlock_with_a_proven_code_asks_before_taking_the_slot(
     assert asked == [(ONE_FACTOR_WORDS + " The recovery code that was seen to open this vault "
                       "stays the other way in.", "Yes, take it away now")]
     assert reads_what_was_stored({"key": home.key()}) is not gone
+
+
+@pytest.mark.parametrize("answer", ["", "YES"])
+def test_the_command_asks_the_price_before_it_asks_for_a_secret(home, monkeypatch, capsys,
+                                                                answer):
+    a_gate_with_both(home, code=False)
+    monkeypatch.setattr(access_gate, "_CURRENT_VAULT", home.unlock("p0")[1])
+    asked = []
+
+    def typed_secret(prompt=""):
+        asked.append(("secret", prompt))
+        return "p0"
+
+    def typed_answer(prompt=""):
+        asked.append(("answer", prompt))
+        return answer
+    monkeypatch.setattr(access_gate.getpass, "getpass", typed_secret)
+    monkeypatch.setattr("builtins.input", typed_answer)
+
+    access_gate.set_policy_cli("both")
+
+    assert asked[0][0] == "answer", asked
+    assert [kind for kind, _prompt in asked] == (["answer"] if answer == "" else
+                                                 ["answer", "secret"])
+    assert (gate_admin.vault_both() == "done") is (answer == "YES")
+    capsys.readouterr()
