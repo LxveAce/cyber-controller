@@ -282,6 +282,8 @@ class OSWorkService:
                 raise ValueError("image changed after preparation")
         except Exception as exc:
             with self._lock:
+                if self._closing:
+                    raise ValueError("application is closing") from exc
                 if job.phase == "checking":
                     self._finish(job, "failure",
                                  f"confirmation refused: {exc}; nothing was written")
@@ -340,8 +342,9 @@ class OSWorkService:
             self._closing = True
             self._choices.clear()
             for job in self._jobs.values():
-                if job.phase == "ready":
-                    self._finish(job, "failure", "app closed before writing")
+                if job.phase in ("ready", "checking"):
+                    job.confirmation = ""
+                    self._finish(job, "failure", "app closed before writing; nothing was written")
                 elif job.phase in ("resolve", "fetch", "check"):
                     job.stop.set()
                     job.phase = "failure"
