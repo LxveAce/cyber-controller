@@ -26,7 +26,7 @@ def test_unlock_rejects_a_handle_whose_data_cannot_be_read(home, monkeypatch, ca
     with pytest.raises(gate_admin.NeedsOpenVault) as caught:
         gate_admin.remove_recovery_code(None)
     refusal = str(caught.value)
-    assert "matching backup" in refusal
+    assert "Use your own matching backup of the vault header and data if you have one." in refusal
     assert "remove it from the gate" in refusal
     assert passes_the_gate(code)
 
