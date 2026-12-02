@@ -1,21 +1,9 @@
-"""No log call at DEBUG or above hands the log a name that holds something private: a network's
-name, a password, a key, a token, a command or a line sent to or read from a board, a payload, a
-place, a device's address, a URL, a path, a host or a user. What is written at INFO goes into the
-log file and the recent-log buffer that a report is made from.
-
-Every file under src is read, but the Qt and Tk windows, which nothing starts. A call is a log
-call when it calls debug, info, warning, warn, error, exception or critical on a logger; log on a logger
-with any level; or a helper of the app's own that hands a level it was given on
-to a logger's log. Every argument of such a call is read, the format among them, and every
-keyword's value. A name, an attribute and a key read with ["..."] or .get("...") are looked at.
-
-What a reader of calls cannot see: a message put together before the call and handed over
-under a name. One case of it is checked: a plain name handed to a log call that the same
-function set from a value with a private name in it. A message built in another function, or
-handed through a value that is not a plain name, is not seen.
-
-A call found here that is right as it is goes into ALLOWED with why. An entry that matches no
-call fails too, so the list only shrinks."""
+"""INFO messages reach both the log file and the buffer used for reports. Check calls from DEBUG
+up, including format strings and keyword values, for names that could expose private data. The
+scan skips the unused Qt and Tk windows. It follows simple assignments within a function, but
+misses messages built elsewhere or passed through a more complex expression. Each exception in
+ALLOWED needs a reason and a matching call.
+"""
 from __future__ import annotations
 
 import ast
