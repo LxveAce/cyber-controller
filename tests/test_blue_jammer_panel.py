@@ -162,12 +162,17 @@ def test_stop_runs_off_the_gui_thread(qapp, monkeypatch):
     otherwise the safety STOP button froze the whole app for up to 4s."""
     import threading
 
+    from PyQt5.QtCore import Qt
+
     from src.core.bluejammer_control import ControlMap, Mode
     gui_ident = threading.get_ident()
     seen: dict = {}
+    done = threading.Event()
+    release = threading.Event()
 
     def _fake_req(method, url, body):
         seen.setdefault("ident", threading.get_ident())
+        release.wait()
         return 200
 
     monkeypatch.setattr(BlueJammerPanel, "_bj_http_request", staticmethod(_fake_req))
@@ -175,9 +180,14 @@ def test_stop_runs_off_the_gui_thread(qapp, monkeypatch):
     p._bj_map = ControlMap(http_calls={Mode.IDLE: ("POST", "/mode", "idle")}, validated=True)
     p._bj_build_controller()
     p._bj_stop()
-    assert p._bj_queue is not None, "STOP should have started the serializing worker"
-    assert "stop…" in p._bj_status.text().lower()  # immediate pending status, UI stays live
-    _drain(p, qapp)
+    try:
+        assert p._bj_queue is not None, "STOP should have started the serializing worker"
+        assert "stop…" in p._bj_status.text().lower()  # immediate pending status, UI stays live
+        p._bj_queue.done.connect(lambda *_: done.set(), Qt.DirectConnection)
+    finally:
+        release.set()
+    assert done.wait(60), "STOP worker did not finish"
+    qapp.processEvents()
     assert seen.get("ident") is not None
     assert seen["ident"] != gui_ident              # the blocking call ran off the GUI thread
     assert "stop sent" in p._bj_status.text().lower()
