@@ -98,3 +98,13 @@ def test_a_split_secret_leaves_neither_the_note_nor_a_log_record(ring):
     assert "visible note" in made.text
     assert "record after it" in made.text
     assert made.removed["secret"] == 2
+
+
+def test_a_literal_line_end_after_a_signed_link_keeps_the_next_report_field(ring):
+    signed = "https://example.invalid/firmware?sig=sample"
+    said(ring, f"log_url={signed}\\nlog_status=failed")
+    made = report(f"note_url={signed}\\nnote_status=failed", logs="this_run")
+    assert "sample" not in made.text
+    assert "note_url=https://example.invalid/firmware<secret>\\nnote_status=failed" in made.text
+    assert "log_url=https://example.invalid/firmware<secret>\\nlog_status=failed" in made.text
+    assert made.removed["secret"] == 2

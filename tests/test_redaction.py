@@ -2456,6 +2456,16 @@ AMZ = "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261124T000000Z"
 
 
 @pytest.mark.parametrize("text, out", [
+    (f"{ASSET}?sig=sample\\nstatus=failed", f"{ASSET}<secret>\\nstatus=failed"),
+    (f"{ASSET}%3FX-Amz-Credential%3Dsample\\n"
+     "status=https://example.invalid/path?state=failed",
+     f"{ASSET}<secret>\\nstatus=https://example.invalid/path?state=failed"),
+])
+def test_a_literal_line_end_stops_a_signed_query_before_the_next_field(text, out):
+    check(text, Known(), out, {"secret": 1})
+
+
+@pytest.mark.parametrize("text, out", [
     (f"{ASSET}?sp=r&sv=2018-11-09&sig=AbC%2Bd%3D&jwt=eyJ0.eyJz.c2ln&rscd=attachment",
      f"{ASSET}<secret>"),
     (f"{ASSET}?sp=r&jwt=eyJ0.eyJz.c2ln", f"{ASSET}<secret>"),
