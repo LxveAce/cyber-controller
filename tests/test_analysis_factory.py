@@ -1,0 +1,42 @@
+from src.core import cross_comm_hub, update_checker
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
+from src.ui.web.app import _build_web_runtime
+from tests.test_analysis_runtime import Stream
+
+
+class Hub:
+    captures = router = sensing = None
+
+    def __init__(self, *_args, **_kwargs):
+        self.ingestor = Stream()
+
+    def initialize(self, *, journal=None):
+        pass
+
+    def fence(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def test_factory_attaches_to_its_hub_and_detaches_on_close(monkeypatch, tmp_path):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    monkeypatch.setattr(cross_comm_hub, "CrossCommHub", Hub)
+    monkeypatch.setattr(update_checker.UpdateChecker, "start", lambda self: True)
+    app, _, begin, finish = _build_web_runtime(
+        DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+        host="127.0.0.1", port=12345, audit=None, desktop_token=None)
+    hub = app.config["cc_hub"]
+    try:
+        assert len(hub.ingestor.observers) == 1
+        hub.ingestor.emit("ble_found", {"addr": "aa:bb:cc:dd:ee:ff", "rssi": -40})
+        assert app.extensions["cc_analyzers"].ble.device_count == 1
+    finally:
+        begin()
+        finish()
+    assert hub.ingestor.observers == []

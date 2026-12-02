@@ -4474,7 +4474,7 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
             host_shell_loopback=host in ("127.0.0.1", "localhost", "::1"),
             auto_router=hub.router, sensing_model=hub.sensing, lifecycle=callbacks,
             availability=UpdateAvailability(owner.checker), ble_history=history,
-            analyzer_ingestor=hub.ingestor,
+            analyzer_ingestor=getattr(hub, "ingestor", None),
         )
         app.config["cc_hub"] = hub
         owner.attach_app(app)
