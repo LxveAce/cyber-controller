@@ -8,7 +8,7 @@ import sys
 
 import psutil
 
-from src.core import tool_process
+from src.core import flash_core, tool_process
 from src.core.backends import adb_backend
 
 
@@ -59,7 +59,8 @@ def test_limit_network_installer_exit_zero_with_held_child_reports_failure(
         assert "installer finished" in lines
         assert any(line.startswith("[ended] ") and "kept its output open" in line
                    for line in lines)
-        assert lines[-1] == "[error] rayhunter installer exited -4 - not installed"
+        assert lines[-1] == ("[error] " + flash_core.tool_ended(
+            tool_process.OUTPUT_HELD, sys.executable).message)
         assert "stand-in-password" not in str(body)
         try:
             child = psutil.Process(int(pidfile.read_text()))
