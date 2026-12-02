@@ -5,27 +5,9 @@ app's own markup. Follow direct forwarding functions and signal connections back
 No exception in qt_text_known_values.py may occur in a file reachable at launch. Follow imports
 and module names in strings from each entry point. Stale exceptions fail too.
 
-- a literal, or a line built from literals,
-- ``as_text(...)``,
-- a line that starts with the app's own tag and in which every value is ``escaped(...)``,
-- handed to a label made plain (``plain(...)`` or ``setTextFormat(Qt.PlainText)``) earlier in
-  the same class, for ``self.label``, or in the same function, and not assigned again since,
-- or an entry of ``tests/qt_text_known_values.py``, which says why.
-
-No file a launch reaches holds an entry, whatever reason the entry gives: the reasons are a
-guide for whoever mends a call, and are not what keeps text from outside off a window a person
-can open. The files are found by following every import and every module named in a string,
-from each module the packaging or the source starts.
-
-The list can only shrink: an entry that matches no call fails too. A function that hands its
-own parameter to such a call passes its text on, so each call of it, and each signal it is
-connected to, is checked as a call of the widget it feeds, and so on up. Nobody has to name it.
-
-What this cannot see, and is left to whoever reads a change: a value that reaches the call by
-``getattr``, by a widget built in another file and set there, by a ``setTextFormat`` that runs
-after the text was set, by an ``append`` on a receiver whose type it cannot tell, by a function
-that passes on a value it made from its parameter, or by a function that passes text on and is
-connected to a signal through ``functools.partial`` or a lambda.
+Review dynamic lookups, widgets configured across files, late format changes and append calls on
+unknown types by hand. This check also misses transformed parameters and signals connected
+through lambdas or partials.
 """
 from __future__ import annotations
 
@@ -153,7 +135,7 @@ def _is_escaped_line(node: ast.AST) -> bool:
 
 
 def _is_text(node: ast.AST) -> bool:
-    return _is_literal(node) or _called(node, "as_text") or _is_escaped_line(node)
+    return _is_literal(node) or _is_escaped_line(node)
 
 
 class _Module:
@@ -406,7 +388,7 @@ def test_every_value_shown_by_qt_is_text_or_listed_with_its_reason(tree):
 
     assert new == [], (
         "A value reaches a Qt call that reads markup. Show it with src.ui.qt.plain_text "
-        "(as_text, escaped in a line of the app's own tags, plain, or warn, inform, ask and "
+        "(escaped in a line of the app's own tags, plain, or warn, inform, ask and "
         "critical), or, for words the app wrote itself, add it to tests/qt_text_known_values.py "
         "with its reason:\n" + "\n".join(f"{v.file}:{v.line} {v.function} {v.call}({v.text})"
                                          for v in new))
@@ -636,7 +618,6 @@ def test_the_guard_finds_a_value_appended_to_a_text_edit():
 
 @pytest.mark.parametrize("lines", [
     ["QLabel('words')", "QLabel('a' + 'b' if w else 'c')"],
-    ["QLabel(as_text(name))"],
     ["self._out = QTextEdit()",
      "self._out.append(f\"<span style='color:red'>[x]</span> {escaped(name)}\")"],
     ["self._out = QTextEdit()", "self._out.append('<b>' + escaped(name) + '</b>')"],

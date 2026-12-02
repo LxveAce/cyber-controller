@@ -2,9 +2,9 @@
 
 A QLabel, a QMessageBox, ``QTextEdit.append`` and a tooltip read their text as HTML when Qt
 guesses that it is HTML, and HTML can make Qt open the files it names. A name a board printed
-or a network sent is text, so it goes through here: as a string that is always read as HTML
-and holds no element (``as_text``), as a piece of a line the app builds with its own tags
-(``escaped``), or into a label or box that never reads markup (``plain`` and the boxes).
+or a network sent is text, so it goes through here as a piece of a line the app builds with
+its own tags (``escaped``), or into a label or box that never reads markup (``plain`` and
+the boxes).
 """
 
 from __future__ import annotations
@@ -16,16 +16,6 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QLabel, QMessageBox
 
 _LINE_END = re.compile("\r\n|[\r\n\u2028\u2029]")
-
-
-def as_text(value: object) -> str:
-    """``str(value)`` for any Qt call that reads markup, shown as exactly its characters.
-
-    ``<qt>`` makes Qt read the string as HTML every time, so its guess never decides, and the
-    span keeps runs of spaces and tabs as they are.
-    """
-    escaped_text = _LINE_END.sub("<br>", html.escape(str(value)))
-    return f'<qt><span style="white-space:pre-wrap">{escaped_text}</span></qt>'
 
 
 def escaped(value: object) -> str:
