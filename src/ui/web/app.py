@@ -574,7 +574,7 @@ def create_app(
     from src.ui.web import firmware_choice_api
     firmware_choice_api.register(
         app, dm=device_manager, requires_auth=requires_auth,
-        requires_csrf=requires_csrf, body=lambda: _json_body())
+        requires_csrf=requires_csrf, body=lambda: _json_body(), audit=_audit)
 
     from src.ui.web import broadcast_api
     broadcast_api.register(
