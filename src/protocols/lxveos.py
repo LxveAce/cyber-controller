@@ -57,7 +57,7 @@ _RE_INFO_CHIP = re.compile(r"^chip\s*:\s*(\S+)\s*$")
 _RE_INFO_UI = re.compile(r"^ui\s*:\s*(\S+)\s*$")
 
 # The linenoise REPL prompt.
-_RE_PROMPT = re.compile(r"^lxveos>\s*$")
+_RE_PROMPT = re.compile(r"(?:lxveos> ?|\x1b\[0;32mlxveos> \x1b\[0m)")
 
 # Arm gate (LXVEOS-CC-CONTROL-SPEC §4) — the human-prose replies of the `arm`/`disarm` commands, parsed to
 # arm_state events for the ARM/SAFE UI. (The firmware ALSO emits a structured `LXVEOS/1 arm state=..` event
@@ -350,7 +350,7 @@ class LxveOSProtocol(BaseProtocol):
             return ParsedEvent(event_type="device_info", data=rec, raw=line)
 
         # The REPL prompt — a readiness signal, not noise.
-        if _RE_PROMPT.match(line):
+        if _RE_PROMPT.fullmatch(given):
             return ParsedEvent(event_type="status", data={"prompt": True}, raw=line)
 
         # Arm-gate prose (spec §4) -> arm_state, so the ARM/SAFE UI tracks state even without `bridge on`.
