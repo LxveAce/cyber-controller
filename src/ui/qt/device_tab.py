@@ -50,6 +50,7 @@ from src.protocols import (
 from src.ui.qt.arm_lamp import arm_lamp_render
 from src.ui.qt.layout_profile import device_layout, layout_profile
 from src.ui.qt.meshtastic_panel import MeshtasticPanel
+from src.ui.qt.plain_text import escaped
 from src.ui.qt.theme import colors as C
 
 log = logging.getLogger(__name__)
@@ -1483,7 +1484,7 @@ class DeviceTab(QWidget):
             self._terminal.append(f"[Send error: {exc}]")
 
     def _on_notice_received(self, port: str, message: str) -> None:
-        self._terminal.append(f'<span style="color:#d29922;">{html.escape(message)}</span>')
+        self._terminal.append(f'<span style="color:#d29922;">{escaped(message)}</span>')
 
     def _on_line_received(self, port: str, line: str) -> None:
         # Only the port that issued the unlock prompt may receive the password. Replying on the

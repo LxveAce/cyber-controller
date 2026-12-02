@@ -53,6 +53,7 @@ from src.ui.qt.health_tab import HealthTab
 from src.ui.qt.icons import label_icon
 from src.ui.qt.macro_tab import MacroTab
 from src.ui.qt.nodes_tab import NodesTab
+from src.ui.qt.plain_text import escaped
 from src.ui.qt.screen import (
     adaptive_launch_size,
     adaptive_minimum_size,
@@ -1518,8 +1519,8 @@ class CyberControllerWindow(QMainWindow):
     @pyqtSlot(str, str)
     def _pterm_on_notice(self, port: str, message: str) -> None:
         self._pterm_output.append(
-            f'<span style="color:#d29922;">[{html.escape(port)}] '
-            f'{html.escape(message)}</span>'
+            f'<span style="color:#d29922;">[{escaped(port)}] '
+            f'{escaped(message)}</span>'
         )
 
     @pyqtSlot(str, str)
