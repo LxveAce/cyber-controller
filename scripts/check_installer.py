@@ -202,10 +202,11 @@ class Check:
 
     def opens_its_window(self) -> bool:
         found = smoke_window.smoke([str(self.directory / EXE)], visible=self.visible)
-        name = ("the installed app opens its window" if not found["cannot_tell"] else
-                f"the installed app's window was not checked: {found['cannot_tell']}")
-        return self.step(name, found["problems"], windows=found["windows"],
-                         seconds=found.get("seconds"))
+        outcome = ("inconclusive" if found["cannot_tell"] else
+                   "passed" if found["ok"] and not found["problems"] else "failed")
+        return self.step("the installed app opens its window", found["problems"],
+                         outcome=outcome, cannot_tell=found["cannot_tell"],
+                         windows=found["windows"], seconds=found.get("seconds"))
 
     def upgrade(self) -> bool:
         inner = self.directory / "_internal"
