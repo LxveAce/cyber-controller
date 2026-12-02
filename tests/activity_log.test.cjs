@@ -740,7 +740,9 @@ test('a clear reports whether its own record was written or unconfirmed', async 
   ]) {
     const p = await page({ answers: { '/api/activity-log/clear': { status: 200,
       body: { ...CLEARED(2).body, recorded, not_written: recorded === 'not_written' ? { records: 1 } : null,
-        unconfirmed: recorded === 'unconfirmed' ? 'disk error' : null } } } });
+        unconfirmed: recorded === 'unconfirmed' ? 'disk error' : null,
+        message: recorded === 'not_written' ? 'The clear was not recorded in the activity log. 1 record was not written.' :
+          recorded === 'unconfirmed' ? 'The system did not confirm that the clear record is on disk.' : null } } } });
     await p.press('Clear the log…');
     await p.press('Clear the log');
     assert.match(p.said(), new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));

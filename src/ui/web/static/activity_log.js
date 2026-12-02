@@ -38,8 +38,8 @@
     "kept the passwords that were typed in commands. Clearing the log removes them.";
   const ELSEWHERE = "The activity log is cleared only at this computer: in the app's own window, " +
     "or in a browser on it while the app is open to this computer alone.";
-  const CLEAR_WARNING = "Every record is removed. One is left, which says that the log was " +
-    "cleared and how many records went.";
+  const CLEAR_WARNING = "Every record is removed. The app tries to leave one that says the log " +
+    "was cleared and how many records went. The answer says if it could not.";
   const NO_ANSWER = "The app did not answer. Nothing is known to have changed.";
   const WHOLE = "none was damaged, cut off or moved. That does not prove that nobody rewrote " +
     "the file: someone who can write to it can rebuild the chain.";
@@ -513,8 +513,18 @@
           clearing = false;
           asks = "";
           checked.textContent = "";
+          const recorded = answer.data.recorded;
+          const statusWarning = recorded === "not_written" ?
+            "The clear was not recorded in the activity log." : recorded === "unconfirmed" ?
+              "The system did not confirm that the clear record is on disk." : "";
+          const nextWarning = said(answer.data.message) || statusWarning || trailWarning(answer.data);
+          if (nextWarning) warningText = nextWarning;
           say("The log is cleared." + (count(answer.data.removed) === null ? "" :
-            " " + many(answer.data.removed, "record") + " went."));
+            " " + many(answer.data.removed, "record") + " went.") +
+            (recorded === "written" ? " The clear was recorded in the activity log." :
+              statusWarning ? "" : " The app cannot tell whether the clear was recorded."));
+        } else if (answer.status === 200) {
+          say("The app may have cleared the log, but its answer could not be read. Refresh to see what remains.");
         } else if (answer.data && answer.data.error === "not_here") {
           elsewhere = true;
           clearing = false;
