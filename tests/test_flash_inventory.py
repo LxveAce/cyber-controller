@@ -1,10 +1,13 @@
 """External requirements of a selected firmware build, without starting a tool."""
 from __future__ import annotations
 
-import subprocess
+import sys
 
-from src.core import flash_backends, flash_badges, flash_inventory, qflipper_tool
+import psutil
+
+from src.core import flash_backends, flash_badges, flash_inventory, qflipper_tool, tool_process
 from src.core.backends import adb_backend, rtl8720_backend
+from src.core.flash_engine import FirmwareProfile, FlashEngine
 
 
 def test_every_shipped_profile_and_selected_uf2_build_has_its_own_requirement():
@@ -27,6 +30,80 @@ def test_every_shipped_profile_and_selected_uf2_build_has_its_own_requirement():
     assert flash_backends.backend_of(meshtastic, "rak4631")[0] == "uf2"
     answer = flash_inventory.for_profile(meshtastic, "rak4631")
     assert [item["id"] for item in answer["requirements"]] == ["uf2_drive"]
+
+
+def test_inventory_and_engine_select_the_same_tool_for_every_profile_build():
+    for name, path in flash_badges.profiles().items():
+        profile = FirmwareProfile.from_file(path)
+        raw = profile.raw
+        builds = {""}
+        builds.update(board.get("name", "") for board in profile.boards
+                      if isinstance(board, dict))
+        family = (raw.get("resolver_params") or {}).get("chip_uf2_boards") or {}
+        for chip, boards in (family.get("boards_by_chip") or {}).items():
+            builds.add(chip)
+            builds.update(board for board in boards if isinstance(board, str))
+        for build in builds:
+            selected, chip = flash_backends.backend_of(raw, build)
+            profile.variant = build
+            if chip:
+                profile.chip = chip
+            else:
+                profile.chip = raw.get("chip") or "auto"
+            answer = flash_inventory.for_profile(raw, build)
+            assert answer["backend"] == selected == FlashEngine._backend_for(profile), (name, build)
+            expected = (["uf2_drive"] if selected == "uf2" else
+                        [selected] if flash_backends.BACKENDS[selected].tool and
+                        raw["id"] != "rayhunter" else [])
+            assert [item["id"] for item in answer["requirements"]] == expected, (name, build)
+
+
+def test_a_windowed_qflipper_is_never_started_for_a_version(monkeypatch, tmp_path):
+    gui = tmp_path / "qFlipper.exe"
+    gui.touch()
+    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda directory=None:
+                        qflipper_tool.QFlipperTools(str(gui), str(gui), "configured"))
+    monkeypatch.setattr(tool_process, "run", lambda *_a, **_k:
+                        (_ for _ in ()).throw(AssertionError("windowed program started")))
+    item = flash_inventory.for_profile({"id": "f", "backend": "qflipper"},
+                                       check_versions=True)["requirements"][0]
+    assert item["version"] == "unknown"
+    assert "windowed" in item["version_reason"].lower()
+
+
+def test_a_hanging_version_program_and_its_child_are_ended(monkeypatch, tmp_path):
+    program = str(tmp_path / "nrfutil")
+    monkeypatch.setattr(flash_backends.shutil, "which", lambda name: program
+                        if name == "nrfutil" else None)
+    original_tree = tool_process._Tree
+    trees = []
+    ended = []
+
+    class HangingTree(original_tree):
+        def __init__(self, argv, env):
+            script = ("import subprocess, sys, time\n"
+                      "subprocess.Popen([sys.executable, '-c', "
+                      "'import time; time.sleep(600)'], stdout=subprocess.DEVNULL)\n"
+                      "print('started', flush=True)\n"
+                      "time.sleep(600)\n")
+            super().__init__([sys.executable, "-c", script], env)
+            trees.append(self)
+
+        def end(self):
+            children = psutil.Process(self.process.pid).children(recursive=True)
+            gone = super().end()
+            ended.append((gone, [child.pid for child in children]))
+            return gone
+
+    monkeypatch.setattr(tool_process, "_Tree", HangingTree)
+    item = flash_inventory.for_profile({"id": "n", "backend": "nrf_dfu"},
+                                       check_versions=True)["requirements"][0]
+    assert item["version"] == "unknown"
+    assert "timed out" in item["version_reason"]
+    assert len(trees) == 1
+    assert ended and ended[0][0]
+    assert ended[0][1]
+    assert not any(psutil.pid_exists(pid) for pid in ended[0][1])
 
 
 def test_a_found_program_is_only_found_and_a_missing_one_has_a_next_step(monkeypatch, tmp_path):
