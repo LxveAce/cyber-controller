@@ -7,6 +7,7 @@ taken. Each route is held to a signed-in session, and the delete to the request 
 """
 from __future__ import annotations
 
+import os
 from typing import Callable
 
 from flask import jsonify, session
@@ -30,9 +31,26 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None]) -
     @requires_auth
     def api_downloads():
         """The kept downloads, the newest first."""
-        rows = [_row(name, record) for name, record in downloads.kept()]
-        return jsonify({"downloads": sorted(rows, key=lambda row: (row["when"], row["name"]),
-                                            reverse=True)})
+        warnings = []
+        try:
+            rows = [_row(name, record) for name, record in downloads.kept()]
+        except downloads.Refused:
+            rows = []
+            for name in os.listdir(downloads.folder()):
+                try:
+                    record = downloads.kept_as(name)
+                except downloads.Refused as why:
+                    warnings.append(str(why))
+                else:
+                    if record is not None:
+                        rows.append(_row(name, record))
+        answer = {"downloads": sorted(rows, key=lambda row: (row["when"], row["name"]),
+                                      reverse=True)}
+        if warnings:
+            answer["storage_warning"] = " ".join(
+                f"{why} Check this computer's storage, then refresh this list. Keep the saved "
+                "copy and record if the problem remains." for why in warnings)
+        return jsonify(answer)
 
     @app.route("/api/downloads/<name>", methods=["DELETE"])
     @requires_auth

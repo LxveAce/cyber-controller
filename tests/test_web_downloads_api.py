@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import errno
+import hashlib
 import io
 import os
 import posixpath
@@ -133,6 +134,35 @@ def test_what_is_no_kept_download_is_not_listed():
 
     assert [(row["name"], row["when"]) for row in listed] == [
         ("fw.bin", utc("20261120_140300")), ("a-time-that-is-none.bin", "")]
+
+
+def test_a_waiting_older_copy_is_named_without_hiding_other_downloads(monkeypatch):
+    old = b"THE OLDER BUILD"
+    path = kept("fw.bin", body=b"UNVERIFIED NEW BYTES")
+    downloads._write_record(str(path), downloads.Record(
+        address_of("fw.bin"), hashlib.sha256(old).hexdigest(), len(old), "20261120_140300"))
+    recovery = path.parent / ".recovery" / path.name
+    recovery.parent.mkdir()
+    recovery.write_bytes(old)
+    kept("other.bin")
+    replace = os.replace
+
+    def cannot_restore(source, target):
+        if str(source) == str(recovery) and str(target) == str(path):
+            raise PermissionError(errno.EACCES, "Access is denied", source, None, target)
+        replace(source, target)
+
+    monkeypatch.setattr(downloads.os, "replace", cannot_restore)
+    answer = Rig().client.get(KEPT)
+
+    assert answer.status_code == 200
+    body = answer.get_json()
+    assert [row["name"] for row in body["downloads"]] == ["other.bin"]
+    warning = body["storage_warning"]
+    assert "fw.bin" in warning and "older copy" in warning and "restore" in warning
+    assert "Check this computer's storage" in warning
+    assert str(path.parent) not in warning
+    assert recovery.read_bytes() == old
 
 
 def test_a_kept_download_is_deleted_with_its_record_and_in_the_log():
