@@ -550,6 +550,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A successful flash whose final event confirms writing but has no verification result now says "Flashed" on the card, not that the write may have happened. It does not claim verification.
 - The Settings activity card keeps a warning for a full log, records not written or records it cannot read. The warning stays through view changes and failed reads until a successful read reports no gap. A chain check with unread or unchecked records says that the readable links check out but the whole trail could not be confirmed.
 - After Clear, the activity card says whether the clear record was written, not written or unconfirmed. When the clear answer cannot be read, it says the result is unknown until Refresh.
+- A UF2 bootloader drive is found when its top-level `INFO_UF2.TXT` file uses uppercase, lowercase or mixed-case ASCII letters. The board's Model and Board-ID come from the file that was found.
+- A UF2 drive with two information files whose names differ only by case is refused before the firmware copy. The answer says to keep one information file on that drive.
 
 ## [2.0.1] — 2026-09-04
 
