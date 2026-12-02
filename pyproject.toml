@@ -131,7 +131,7 @@ src = [
 # src.core.resources checks this documented fallback after the source/PyInstaller layout.
 "share/cyber-controller/assets" = ["assets/*.ico", "assets/*.png"]
 "share/cyber-controller/assets/icons" = ["assets/icons/*.svg"]
-"share/cyber-controller/docs" = ["docs/HOWTO.md", "docs/USER_GUIDE.md"]
+"share/cyber-controller/docs" = ["docs/HOWTO.md", "docs/USER_GUIDE.md", "docs/WORKSPACE_GUIDE.md"]
 "share/cyber-controller/data/recon" = [
     "data/recon/device_catalog.json",
     "data/recon/device_catalog.schema.json",

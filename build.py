@@ -273,6 +273,9 @@ def _assemble_command(onedir: bool, *, available=_module_available,
     guide = _ROOT / "docs" / "USER_GUIDE.md"
     if guide.is_file():
         cmd.extend(["--add-data", f"{guide}{sep}docs"])
+    workspace_guide = _ROOT / "docs" / "WORKSPACE_GUIDE.md"
+    if workspace_guide.is_file():
+        cmd.extend(["--add-data", f"{workspace_guide}{sep}docs"])
 
     # PyInstaller skips the JSON files that MacroRecorder.seed_default_macros() copies on first
     # run.
