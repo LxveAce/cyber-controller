@@ -99,6 +99,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `GET /api/recon/requirements` gives the Nmap path and version Recon found and says that its built-in scanner needs no outside tool. The active Orbic install says it needs no adb, while the retained legacy install still does.
 
 - Local OS workspace routes can prepare Tails, Kali Live, Arch, and Parrot images, show their source and check state, and write one after an erase question names the selected disk and its volumes. Work status reports the write and read-back. The Software OS page does not offer these controls yet.
+- Local OS workspace routes can prepare Tails, Kali Live, Arch, and Parrot images, show their source and check state, and write one after an erase question names the selected disk and its volumes. The selected drive and checked image are compared again before writing; the raw write handle also checks the disk signature. The question warns when blank media of one size cannot be told apart. Work status reports the write and read-back, and an unfinished write is named at the next start. A ready job can be cancelled and expires after 15 minutes. The Software OS page does not offer these controls yet.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
@@ -205,6 +206,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A beta or alpha build now offers later published prereleases of its own numeric version and later final releases. A final build is offered only final releases.
 
 - The interactive `--flash-os` erase question names the drive model, capacity, volume labels, and whether the disk reports as fixed. The existing OS drive list also marks fixed disks.
+- The interactive `--flash-os` erase question names the drive model, capacity, volume labels, and whether the disk reports as fixed or its kind is unknown. The drive named in that question is checked again at the write boundary. The existing OS drive list also marks fixed and unknown disks.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
