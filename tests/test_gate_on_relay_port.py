@@ -245,6 +245,31 @@ def test_replacing_a_live_record_with_a_node_keeps_an_earlier_guard(monkeypatch)
         hub.close()
 
 
+def test_a_node_record_replaced_while_opening_is_read_on_the_first_line(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    bus = EventBus()
+    hub = CrossCommHub(dm, bus, TargetPool(bus))
+    dm.add_device(Device(port="COM9", firmware="marauder"))
+
+    class ChangedWhileOpening(dm_module.SerialConnection):
+        def connect(self):
+            dm.add_device(Device(port="COM9", firmware="lxvenode"))
+            super().connect()
+            printed(port, PROMPT, "BOOTGATE: unlocked")
+
+    monkeypatch.setattr(dm_module, "SerialConnection", ChangedWhileOpening)
+    try:
+        dm.open_connection("COM9")
+
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+        hub.close()
+
+
 def test_a_plain_port_still_lifts_its_guard_on_ordinary_output(monkeypatch):
     port = Recorder()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
