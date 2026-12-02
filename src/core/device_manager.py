@@ -502,7 +502,16 @@ class DeviceManager:
                     device.given_back(old, True)
             self._devices[device.port] = device
             self._give_back(device)
+            wire = self._wires.get(device.port)
+            if wire is not None and self._relay_on_port(device.port):
+                wire.watch.relay = True
         log.info("Device added: %s", device.display_name)
+
+    def _relay_on_port(self, port: str) -> bool:
+        """Read the current record without waiting for the registry on the reader thread."""
+        from src.protocols import resolve_protocol_name
+        device = self._devices.get(port)
+        return device is not None and resolve_protocol_name(device.firmware) == "lxvenode"
 
     def _give_back(self, device: Device) -> None:
         """Give *device*, the record of the board on a port that is there again, what was kept
@@ -712,7 +721,6 @@ class DeviceManager:
                     self._connections.pop(port, None)
                 fw = self._devices[port].firmware or ""
                 forced = self._devices[port].firmware_forced
-                device = self._devices[port]
                 # Only a person's choice holds the line from the open. A Flipper a probe named
                 # answers again on this connection first: its port can be its USB-UART bridge
                 # by now, which hands DTR on to a pin that pulls the boot pin of an ESP32.
@@ -741,7 +749,7 @@ class DeviceManager:
             watch = GateWatch(
                 port, barrier=wire_lock, air=self._prints_from_air,
                 relay=resolve_protocol_name(fw) == "lxvenode",
-                relay_now=lambda: resolve_protocol_name(device.firmware) == "lxvenode")
+                relay_now=lambda: self._relay_on_port(port))
             conn.on_line(watch.feed)
 
             def _reconcile(_state, _conn=conn, _port=port):
