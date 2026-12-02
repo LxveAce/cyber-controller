@@ -21,6 +21,7 @@ from typing import Optional
 from src.core.oui import lookup_vendor
 from src.core.wifi_analyzer import WifiAnalyzerModel, channel_bars, security_grade
 
+
 # ── pure pixel mapping (Qt-free, unit-testable) ──
 def _rssi_color(rssi: "Optional[float]") -> str:
     """Color-grade an RSSI: green strong → orange medium → red weak; muted if none."""

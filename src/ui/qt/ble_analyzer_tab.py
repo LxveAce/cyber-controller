@@ -155,7 +155,6 @@ try:
     )
 
     from src.ui.qt.biscuit import HelpSheet, StartStopButton, StatGrid
-
     from src.ui.qt.widgets.signal_bars import SignalBarsDelegate
 
     _BG = QColor("#0d1117")

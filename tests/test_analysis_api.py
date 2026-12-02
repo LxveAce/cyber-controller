@@ -2,8 +2,8 @@ import pytest
 
 pytest.importorskip("flask")
 
-from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.ble_analyzer import BleAnalyzerModel  # noqa: E402
+from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
 from src.core.wifi_analyzer import WifiAnalyzerModel  # noqa: E402
