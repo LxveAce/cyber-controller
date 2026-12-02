@@ -110,13 +110,13 @@ class _GateDialog(QDialog):
             self.reject()
 
 
-def ask_after_unlock(words: str) -> bool:
+def ask_after_unlock(words: str, yes_words: str = "Yes, go on without a recovery code") -> bool:
     """The question once the gate is passed (src.ui.dialogs.ask_after_unlock). True for yes."""
     from PyQt5.QtWidgets import QMessageBox
 
     from src.ui.qt.plain_text import box
     asked = box(QMessageBox.Warning, None, "Cyber Controller", words, QMessageBox.NoButton)
-    yes = asked.addButton("Yes, go on without a recovery code", QMessageBox.AcceptRole)
+    yes = asked.addButton(yes_words, QMessageBox.AcceptRole)
     asked.setDefaultButton(asked.addButton("Not now", QMessageBox.RejectRole))
     asked.exec_()
     return asked.clickedButton() is yes

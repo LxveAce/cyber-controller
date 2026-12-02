@@ -1790,7 +1790,7 @@ def test_a_key_s_place_is_told_by_its_name_and_never_by_its_path(home, caplog):
         assert str(home.root) not in words, words
 
 
-# -- a limit: a copy made before the change-over ----------------------------------------------------
+# -- a limit: a copy made before the change-over --------------------------------------------
 
 def test_the_limit_an_old_slot_grafted_back_opens_with_one_factor_and_is_not_called_done(home):
     # The change-over keeps the vault's key, so it cannot make a copy of the old header useless:
@@ -1896,3 +1896,67 @@ def test_the_proof_survives_json_key_order_and_the_checked_header_replace(home):
 
     assert gate_admin.vault_both() == "done"
     assert json.loads(home.header.read_text("utf-8"))["recovery_proof"] == proof
+
+
+# -- an unlock takes a kept slot away only on the answer given at it ------------------------
+
+def test_an_automatic_key_unlock_keeps_the_password_slot_without_an_answer(home, monkeypatch):
+    an_old_password_policy_gate(home, code=True)
+    pk.set_policy("key")
+    assert pk.key_alone_suffices(home.drives)
+
+    assert access_gate.enforce("console") is True
+
+    assert reads_what_was_stored({"password": b"p0"})
+    assert access_gate.gate_state()["vault_opens_alone"] == ["password"]
+
+
+def test_a_console_unlock_with_a_proven_code_and_nobody_to_answer_keeps_the_slot(
+        home, monkeypatch, capsys):
+    an_old_password_policy_gate(home, code=True)
+    monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": "p0")
+
+    assert access_gate.enforce("console") is True
+
+    assert reads_what_was_stored({"key": home.key()})
+    assert ONE_FACTOR_WORDS in capsys.readouterr().err
+
+
+PROVEN_QUESTION = ("  Type YES to take that way in away now, or press Enter to leave it for now: ")
+
+
+@pytest.mark.parametrize("answer, gone", [("YES", True), ("", False)])
+def test_a_console_unlock_with_a_proven_code_says_the_slot_and_takes_it_only_on_yes(
+        home, monkeypatch, capsys, answer, gone):
+    an_old_password_policy_gate(home, code=True)
+    asked = at_the_console(monkeypatch, "p0", answer)
+
+    assert access_gate.enforce("console") is True
+
+    assert asked == [PROVEN_QUESTION]
+    said = capsys.readouterr().err
+    assert (ONE_FACTOR_WORDS + " The recovery code that was seen to open this vault stays the "
+            "other way in.") in said
+    assert reads_what_was_stored({"key": home.key()}) is not gone
+
+
+@pytest.mark.parametrize("answer, gone", [(True, True), (False, False)])
+def test_a_windowed_unlock_with_a_proven_code_asks_before_taking_the_slot(
+        home, monkeypatch, answer, gone):
+    an_old_password_policy_gate(home, code=True)
+    asked = []
+
+    def ask_after_unlock(words, yes="Yes, go on without a recovery code"):
+        asked.append((words, yes))
+        return answer
+    import sys
+    import types
+    monkeypatch.setitem(sys.modules, "src.ui.dialogs", types.SimpleNamespace(
+        unlock_gui=lambda: (True, "p0"), ask_after_unlock=ask_after_unlock))
+    monkeypatch.setattr(access_gate, "_uses_gui_unlock", lambda ui: True)
+
+    assert access_gate.enforce("desktop") is True
+
+    assert asked == [(ONE_FACTOR_WORDS + " The recovery code that was seen to open this vault "
+                      "stays the other way in.", "Yes, take it away now")]
+    assert reads_what_was_stored({"key": home.key()}) is not gone

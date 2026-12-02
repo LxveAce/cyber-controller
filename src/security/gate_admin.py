@@ -322,7 +322,7 @@ def change_password(new: str, authority: Optional["vault.Vault"], *,
     if alone:
         audit_trail.note("access_gate_policy_set", {"policy": "password"})
     # A password alone was asked for with its warning that the key no longer opens the vault.
-    _finish(name, secret, authority, told=alone)
+    _finish(name, secret, authority, ordered=alone)
 
 
 def _is_scanned(target: Path, drives: Optional[list[Path]]) -> bool:
@@ -397,14 +397,14 @@ def enroll_key(target: str | Path, authority: Optional["vault.Vault"], *,
 
 
 def _finish(name: str, secret: bytes, authority: Optional["vault.Vault"], *,
-            told: bool = False) -> None:
+            ordered: bool = False) -> None:
     """The last step of a change that has taken effect: the vault's side. A failure here leaves
     both slots, which every reader accepts, and :func:`settle` tidies it at the next unlock.
-    *told* is :func:`_follow_the_gate`'s."""
+    *ordered* is :func:`_follow_the_gate`'s."""
     try:
         if authority is not None:
             authority.promote(name)
-            _follow_the_gate(authority, told=told)
+            _follow_the_gate(authority, ordered=ordered)
         elif not vault.exists():
             vault.set_factor(name, secret)
     except Exception:  # noqa: BLE001
@@ -633,7 +633,7 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
     _write_policy(policy)
     if authority is not None:
         try:
-            _follow_the_gate(authority, told=True)
+            _follow_the_gate(authority, ordered=True)
         except Exception as failed:  # noqa: BLE001 (the gate has the policy: say what is true)
             raise Unfinished(_UNFINISHED.format(policy=policy)) from failed
 
@@ -804,9 +804,9 @@ def settle(password: Optional[str] = None,
             prove_code(handle, code[1])
         if joint is not None:
             _change_over(handle, joint)
-        # Every unlock prompt names a slot that is kept beside the policy, and asks once the
-        # owner is in. With a code that was seen to open the vault it goes here.
-        _follow_the_gate(handle, told=way_out(handle))
+        # A slot kept beside the policy stays at an unlock: it goes only on the owner's answer
+        # to the question asked once he is in (access_gate._ask_about_what_still_opens).
+        _follow_the_gate(handle)
         return handle
 
 
@@ -843,7 +843,7 @@ def _change_over(handle: "vault.Vault", joint: bytes) -> None:
         return
 
 
-def _follow_the_gate(handle: "vault.Vault", *, told: bool = False) -> None:
+def _follow_the_gate(handle: "vault.Vault", *, ordered: bool = False) -> None:
     """Bring the vault's slots in line with the gate where no secret is needed to tell how.
 
     A factor the gate does not have keeps no slot: a password or a key that was not presented
@@ -851,8 +851,10 @@ def _follow_the_gate(handle: "vault.Vault", *, told: bool = False) -> None:
     open the vault's file for whoever holds that secret. And a change of the recovery code that
     was cut short is finished or undone, by the rule at the top of this module.
 
-    A slot of a factor the gate still has goes only when *told*: a change of policy that asked
-    first, or had a proven recovery code. At an ordinary unlock it stays, and the state says
+    A slot of a factor the gate still has goes only when the owner *ordered* this change
+    himself: a change of policy, past its price question or with a proven recovery code that
+    made the question needless, or a password he asked to be the only thing asked. A proven
+    code is not the owner having been told. At an unlock the slot stays, and the state says
     that it still opens the vault (:func:`opens_beyond_policy`).
     """
     cfg = pk.load_config()
@@ -868,7 +870,7 @@ def _follow_the_gate(handle: "vault.Vault", *, told: bool = False) -> None:
             handle.discard("key")
     elif wanted <= have:
         for name in sorted({"password", "key", vault.JOINT} - wanted):
-            if name == vault.JOINT or told:
+            if name == vault.JOINT or ordered:
                 handle.drop(name)
     waiting, staged = "recovery_next" in cfg, "recovery" in vault.staged()
     if staged and not waiting:
