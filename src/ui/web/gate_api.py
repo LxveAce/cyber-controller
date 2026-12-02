@@ -22,7 +22,7 @@ from typing import Any, Callable
 
 from flask import jsonify, request
 
-from src.security import access_gate, duress_wipe, gate_admin
+from src.security import access_gate, duress_wipe, gate_admin, vault
 from src.security import physical_key as pk
 
 _FORWARDED = ("X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Forwarded")
@@ -270,9 +270,10 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
         data = sent("current", "without_code", "gate_only")
         current = proved(data)
         gate_only = yes(data, "gate_only")
+        authority = vault_for(current)
         change(lambda: gate_admin.remove_recovery_code(
-            vault_for(current), without_code=yes(data, "without_code"), gate_only=gate_only))
-        return done(gate_only=gate_only)
+            authority, without_code=yes(data, "without_code"), gate_only=gate_only))
+        return done(gate_only=gate_only and authority is None and vault.exists())
 
     @app.route("/api/gate/remove", methods=["POST"])
     @requires_auth
