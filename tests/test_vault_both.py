@@ -1354,3 +1354,23 @@ def test_a_joint_slot_beside_the_slots_of_one_factor_is_not_called_done(home, mo
     assert pk.get_policy() == "both" and slots() == {"both", "password", "key", "recovery"}
     assert gate_admin.vault_both() == "waiting"
     assert access_gate.gate_state()["both_needs_answer"] is False
+
+
+def test_a_replace_that_failed_and_left_no_header_to_read_is_said_to_be_in_doubt(
+        home, monkeypatch):
+    a_gate_with_both(home)
+    opened = vault.open_vault({"password": b"p0", "key": home.key()})
+
+    def failed_and_damaged(_source, target):
+        Path(target).write_bytes(b"{")
+        raise OSError("the disk went away")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(vault.os, "replace", failed_and_damaged)
+        with pytest.raises(Exception) as raised:
+            opened.join(vault.joint_secret(b"p0", home.key()))
+
+    assert type(raised.value) is vault.JoinInDoubt, "an unreadable header is not the old one"
+    assert candidates(home) == []
+    assert vault.header_state() == "corrupt" and gate_admin.vault_both() is None
+    assert access_gate.gate_state()["vault"] == "corrupt"
