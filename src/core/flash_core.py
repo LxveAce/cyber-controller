@@ -920,7 +920,7 @@ class WrittenRegions:
         """Take one line of esptool's output."""
         if isinstance(text, tool_process.CommandEcho):
             return
-        text = _plain(text or "")
+        text = _plain(text or "").lstrip("\r")
         wrote = _WROTE_RE.fullmatch(text)
         if wrote:
             self._last = int(wrote.group(1), 16)
