@@ -79,6 +79,7 @@ DEFAULTS: dict[str, Any] = {
     # status-bar badge. A first-run prompt lets new users pick Simple. Pro has ZERO feature penalty.
     "interface": {
         "mode": "pro",
+        "theme": "dark",
         # Touch mode for the responsive layout (src/ui/qt/touch_mode.py): "auto" detects a touch
         # device (QTouchDevice), "on"/"off" force touch-sized chrome (bigger hit targets, stacking).
         # auto-detection is unverified on real touch hardware — "on" is the reliable manual path.

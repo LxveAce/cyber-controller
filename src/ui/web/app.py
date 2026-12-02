@@ -2183,7 +2183,8 @@ def create_app(
         return {
             "serial": {"default_baud": s["serial"]["default_baud"]},
             "flash": {"flash_baud": s["flash"]["flash_baud"]},
-            "interface": {"mode": s["interface"]["mode"]},
+            "interface": {"mode": s["interface"]["mode"],
+                          "theme": s["interface"]["theme"]},
             "updates": {"enabled": s["updates"]["enabled"]},
             "safety": {
                 "confirm_dangerous": s["safety"]["confirm_dangerous"],
@@ -2304,11 +2305,17 @@ def create_app(
 
         _apply_int("serial", "default_baud", (*_SETTINGS_BAUDS, stored["serial"]["default_baud"]))
         _apply_flash_baud()
-        mode = _sec("interface").get("mode")
+        interface = _sec("interface")
+        mode = interface.get("mode")
         if mode in ("pro", "simple"):
             _put("interface", "mode", mode)
         elif mode is not None:
             errors.append("interface.mode")
+        if "theme" in interface:
+            if interface["theme"] == "dark":
+                _put("interface", "theme", "dark")
+            else:
+                errors.append("interface.theme")
         _apply_bool("updates", "enabled")
         _apply_bool("safety", "confirm_dangerous")
         _apply_bool("safety", "suppress_all_warnings")
@@ -2341,6 +2348,8 @@ def create_app(
             body = {"ok": False, "errors": errors}
             if vault_problem is not None:
                 body["error"] = vault_problem
+            elif "interface.theme" in errors:
+                body["error"] = "Only Dark is available as a theme."
             return jsonify(body), 400
 
         try:
