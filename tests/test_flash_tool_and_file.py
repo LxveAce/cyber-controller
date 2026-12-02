@@ -1622,7 +1622,7 @@ def test_the_runner_says_with_127_that_it_could_not_start_a_program(rig, monkeyp
         raise FileNotFoundError(2, "No such file or directory", argv[0])
 
     monkeypatch.setattr(flash_core, "_run_stream", REAL_RUN_STREAM)
-    monkeypatch.setattr(flash_core.subprocess, "Popen", no_such_program)
+    monkeypatch.setattr(tool_process.subprocess, "Popen", no_such_program)
 
     assert rig.flash("cc2538_bsl") == refused(
         "Nothing was written. The program /usr/bin/cc2538-bsl could not be started.")
