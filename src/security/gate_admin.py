@@ -195,6 +195,10 @@ class Unfinished(Exception):
     the user and says what is still true."""
 
 
+class UnreadableVaultData(Exception):
+    """A vault header opened, but the protected data did not."""
+
+
 #: Under each policy that takes a way into the vault away: what then opens it, and what losing
 #: costs everything.
 _LEFT = {
@@ -560,9 +564,13 @@ def remove_recovery_code(authority: Optional["vault.Vault"] = None, *,
     if authority is None and vault.exists() and not gate_only:
         raise NeedsOpenVault(
             "The encrypted vault is not open, so the recovery code was not removed. Open the "
-            "vault with a password or key, then remove the code. You can choose to remove it "
-            "from the gate anyway, but it may still open the vault's file as it stands until "
-            "the vault is next opened and settled. Nothing was changed.")
+            "vault with a password or key if it is only closed, then try again. If its "
+            "protected data cannot be read, opening it again will not repair it. The app "
+            "keeps no repair copy. Use your own matching backup of the vault header and data "
+            "if you have one. "
+            "You can choose to remove it from the gate anyway, but it may still open "
+            "the vault's file as it stands until the vault is next opened and settled. "
+            "Nothing was changed.")
     if authority is not None and vault.exists():
         try:
             if not authority.is_current():
@@ -854,6 +862,10 @@ def settle(password: Optional[str] = None,
         handle = vault.open_vault(presented) if presented else None
         if handle is None:
             return None
+        try:
+            handle.load()
+        except (OSError, ValueError) as failed:
+            raise UnreadableVaultData("protected vault data cannot be read") from failed
         if code is not None and code[0] == "recovery_next" and pk.promote_recovery():
             audit_trail.note("access_gate_recovery_code_confirmed", {"by": "use"})
         cfg = pk.load_config()
