@@ -7,6 +7,7 @@ const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), vm = require("node:vm"), path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
+const markup = fs.readFileSync(path.join(__dirname, "../src/ui/web/templates/reform.html"), "utf8");
 // The contiguous general-settings block: the chip (switch) wiring through the end of the Reset handler.
 const start = source.indexOf("// Every chip is a keyboard-operable switch");
 const endAnchor = source.indexOf('setStatus("reset failed"', start);
@@ -30,6 +31,7 @@ function setup(src) {
   const document = { getElementById(id) { return els[id] || (els[id] = makeEl()); } };
   const ctx = vm.createContext({
     document,
+    window: { confirm() { return true; } },
     getJSON(url) { return new Promise(function (res, rej) { calls.push({ url, type: "get", res, rej }); }); },
     postJSON(url, body) { return new Promise(function (res, rej) { calls.push({ url, body, type: "post", res, rej }); }); },
     chipOn(el) { return !!(el && el._on); },
@@ -49,7 +51,7 @@ function setup(src) {
 const VALID = {
   ok: true,
   settings: {
-    serial: { default_baud: 115200 }, flash: { flash_baud: null }, interface: { mode: "pro" },
+    serial: { default_baud: 115200 }, flash: { flash_baud: null }, interface: { mode: "pro", theme: "dark" },
     updates: { enabled: true }, safety: { confirm_dangerous: true, suppress_all_warnings: false, identify_on_connect: false },
     security: { secure_container: false }, vault: { dir: "/data/vault" }, uploads: { wigle_token_set: false },
   },
@@ -79,6 +81,45 @@ test("initial load clears the status and marks the form ready", async () => {
   assert.equal(f.status(), "");
   f.el("set-save").fire("click"); await flush();
   assert.ok(f.post(), "a ready form allows a save POST");
+});
+
+test("the Settings card offers one Dark theme choice and explains it", () => {
+  const card = markup.match(/<div class="card"><h3><span class="t">Theme<\/span>.*?<\/div>/s);
+  assert.ok(card);
+  assert.match(card[0], /<label[^>]*for="set-theme"[^>]*>Theme<\/label>/);
+  const select = card[0].match(/<select[^>]*id="set-theme"[^>]*>(.*?)<\/select>/s);
+  assert.ok(select);
+  assert.deepEqual([...select[1].matchAll(/<option\b[^>]*value="([^"]+)"[^>]*>([^<]+)<\/option>/g)]
+    .map(m => [m[1], m[2]]), [["dark", "Dark"]]);
+  assert.match(card[0], /Dark is the only available theme/);
+});
+
+test("the theme loads, saves, and returns on reset", async () => {
+  const f = await loaded(block);
+  assert.equal(f.el("set-theme").value, "dark");
+  f.el("set-save").fire("click"); await flush();
+  assert.equal(f.post().body.interface.theme, "dark");
+  f.post().res(VALID); await flush();
+  assert.equal(f.el("set-theme").value, "dark");
+  f.el("set-reset").fire("click"); await flush();
+  const reset = f.calls.find(c => c.type === "post" && c !== f.post());
+  assert.deepEqual(JSON.parse(JSON.stringify(reset.body)), { reset: true });
+  reset.res({ ...VALID, reset: true }); await flush();
+  assert.equal(f.el("set-theme").value, "dark");
+});
+
+test("a held save says it only lasts for this run", async () => {
+  const f = await loaded(block);
+  f.el("set-save").fire("click"); await flush();
+  f.post().res({ ...VALID, run_only: true }); await flush();
+  assert.equal(f.status(), "Changes hold until the app closes. Settings were not written.");
+});
+
+test("a held reset also says it only lasts for this run", async () => {
+  const f = await loaded(block);
+  f.el("set-reset").fire("click"); await flush();
+  f.post().res({ ...VALID, reset: true, run_only: true }); await flush();
+  assert.equal(f.status(), "Changes hold until the app closes. Settings were not written.");
 });
 
 test("saved shows the confirmation", async () => {
@@ -113,6 +154,8 @@ const UNUSABLE = [
   ["a baud that is text", s => { s.serial.default_baud = "115200"; }],
   ["a flash baud that is text", s => { s.flash.flash_baud = "auto"; }],
   ["a depth the page does not have", s => { s.interface.mode = "expert"; }],
+  ["a theme the page does not have", s => { s.interface.theme = "light"; }],
+  ["a missing theme", s => { delete s.interface.theme; }],
   ["a switch that is not a boolean", s => { s.updates.enabled = "yes"; }],
   ["a missing safety switch", s => { delete s.safety.suppress_all_warnings; }],
   ["an identify switch that is not a boolean", s => { s.safety.identify_on_connect = "no"; }],
