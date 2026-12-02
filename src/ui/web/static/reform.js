@@ -1608,6 +1608,9 @@
                choose: true };
     }
     if (d.wrote === false) return { text: "✖ Nothing was written", cls: "er", note: "Nothing was written" };
+    if (d.message && d.message.includes(" tool ended with an error ")) {
+      return { text: "✖ Tool ended with an error", cls: "er", note: "Tool ended with an error" };
+    }
     return { text: "✖ Flash failed", cls: "er", note: "Flash failed" };
   }
   // Put the builds the server sent back into a firmware's picker, in the place of what it held, and

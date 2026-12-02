@@ -1733,8 +1733,9 @@ class FlashEngine:
     def _tool_ended(cls, code: int, program: str,
                     progress: ProgressCallback | None) -> FlashOutcome:
         """End a flash whose tool *program* was to be started on the board. Once it was,
-        something was written, and the flash went well by the tool's exit code. No tool's own
-        word that the board holds what it was handed is read, so nothing is verified. A
+        ``wrote`` means a tool that can write was started. The flash went well by its exit code.
+        No tool's own word that the board holds what it was handed is read, so nothing is
+        verified. A
         program that could not be started wrote nothing. What one that the app ended, for its
         silence or because its flash was cancelled, wrote is not known.
 
@@ -1751,9 +1752,12 @@ class FlashEngine:
             if progress:
                 progress(0, message)
             return FlashOutcome(False, message=message, wrote=None, stopped=stopped)
+        message = ("" if code == 0 else f"The {os.path.basename(program)} tool ended with an error "
+                   f"(exit {code}). "
+                   "What is on the board now is not known.")
         if progress:
-            progress(100 if code == 0 else 0, "Flash complete" if code == 0 else "Flash failed")
-        return FlashOutcome(code == 0, wrote=True)
+            progress(100 if code == 0 else 0, "Flash complete" if code == 0 else message)
+        return FlashOutcome(code == 0, message=message, wrote=True)
 
     def _tool_writes(self, program: str, argv: list, on_line: Callable[[str], None],
                      progress: ProgressCallback | None) -> FlashOutcome:

@@ -33,6 +33,15 @@ from src.core.flash_engine import (
 from tests.esp_image_vectors import MIB, esp_image_bytes, merged_image_bytes
 
 PORT = "PORT-OF-A-TEST"
+
+
+def test_a_started_tool_error_leaves_the_board_contents_unknown():
+    words = []
+    outcome = FlashEngine._tool_ended(1, "dfu-util", lambda _percent, line: words.append(line))
+    assert outcome.wrote is True
+    assert "Flash failed" not in words
+    assert "error" in words[-1].lower()
+    assert "not known" in words[-1].lower()
 SILENT = "esptool printed nothing for 5 minutes, so the app ended it."
 RESET = "Press the board's reset button before you use it again."
 WRITE_BEGUN = ("The write had begun, so the board may not start until it is flashed again, and "
