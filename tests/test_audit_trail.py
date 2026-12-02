@@ -511,10 +511,10 @@ def shared(monkeypatch):
 
     @contextlib.contextmanager
     def noted(lock_path):
-        with real(lock_path):
+        with real(lock_path) as locked:
             held.append(lock_path)
             try:
-                yield
+                yield locked
             finally:
                 held.pop()
 
