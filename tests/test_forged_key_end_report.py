@@ -10,6 +10,7 @@ import pytest
 from src.core import diagnostics, redaction
 from src.core.serial_handler import ConnectionState, SerialConnection
 from tests.test_bytes_are_heard import _Reads
+from tests.test_redaction import _AtMost, _Handed
 
 
 def _key_parts():
@@ -46,6 +47,8 @@ def test_forged_end_from_serial_reader_stays_masked_in_report(place, gap, monkey
     assert report.text.count(unrelated) == gap + 1
     assert counts.removed.get("private-key") == 1
     assert counts.key_lines >= len(data)
+    assert report.removed.get("private-key") == 1
+    assert "The private key took" in report.text
     assert hashlib.sha256(exported).hexdigest() == report.sha256
 
 
@@ -79,3 +82,23 @@ def test_an_end_inside_an_air_name_cannot_end_the_mask(position, monkeypatch):
 
     assert not any(part in report.text for part in data)
     assert report.text.count("scan finished at channel 6") == 33
+
+
+def test_a_long_report_after_forged_end_reads_each_key_line_once(monkeypatch):
+    data = _key_parts()
+    ring = diagnostics.RingLogHandler()
+    monkeypatch.setattr(diagnostics, "_RING", ring)
+    lines = ["I (7) app: -----BEGIN PRIVATE KEY-----", "I (7) app: " + data[0],
+             "I (7) app: -----END PRIVATE KEY-----",
+             *["I (8) wifi: scan finished at channel 6"] * 240,
+             "I (7) app: " + data[-1]]
+    for line in lines:
+        ring.emit(logging.LogRecord("cc.board", logging.INFO, __file__, 1, line, None, None))
+    raw = "\n".join(ring.records())
+    handed = _AtMost("_KEY_LINE", len(raw))
+    monkeypatch.setattr(redaction, "_KEY_LINE", _Handed(redaction._KEY_LINE, handed))
+
+    report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
+
+    assert not any(part in report.text for part in data)
+    assert handed.total <= len(raw)
