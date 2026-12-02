@@ -1,5 +1,7 @@
 """The desktop runtime wires its close hold to the live web work tracker."""
 
+import threading
+
 from test_web_close_path import desktop as desktop_fixture  # noqa: F401
 from test_web_close_path import isolated_auth  # noqa: F401
 
@@ -9,6 +11,8 @@ from src.core.os_work import _Job
 def test_desktop_close_route_holds_board_work_then_fences_on_choice(request):
     live = request.getfixturevalue("desktop_fixture")()
     hold = live.app.extensions["cc_close_hold"]
+    closed = threading.Event()
+    hold.on_safe(closed.set)
     tracker = live.app.extensions["cc_runtime_work"]
     release = tracker.reserve("erase on board A", must_finish=True)
     try:
@@ -21,8 +25,10 @@ def test_desktop_close_route_holds_board_work_then_fences_on_choice(request):
         assert response.status_code == 200
         assert not response.get_json()["may_close"]
         assert live.post("/api/backup", {}).status_code == 503
+        assert not closed.is_set()
     finally:
         release()
+    assert closed.wait(5)
     assert hold.status().may_close
 
 
@@ -66,3 +72,16 @@ def test_one_live_answer_names_board_erase_and_os_write(request):
     finally:
         release()
         del os_work._jobs[job.work_id]
+
+
+def test_untracked_board_write_still_holds_the_chosen_close(request):
+    live = request.getfixturevalue("desktop_fixture")()
+    hold = live.app.extensions["cc_close_hold"]
+    closed = threading.Event()
+    hold.on_safe(closed.set)
+    with live.engine._port_guard("board C", "restore"):
+        assert live.engine._writing()
+        assert not hold.request().may_close
+        assert live.post("/api/desktop-close/when-safe", {}).status_code == 200
+        assert not closed.is_set()
+    assert closed.wait(5)
