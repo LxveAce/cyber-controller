@@ -1,10 +1,13 @@
 """A whole damaged tail remains evidence when the audit chain starts again."""
 
+import errno
 import json
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
+from src.security import audit_trail
 from src.security.audit_trail import AuditTrail
 
 
@@ -42,4 +45,80 @@ def test_whole_invalid_tail_starts_a_named_segment(path, after_start):
     assert AuditTrail(path).verify_integrity() == (False, 1)
     assert AuditTrail(path).tail(2)[-1].action == "next"
     assert AuditTrail(path).described_files()[0]["name"] == older.name
+
+
+@contextmanager
+def _refused_lock():
+    yield False
+
+
+def test_busy_lock_refuses_restart_without_changing_either_file(path, monkeypatch):
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+    damaged = path.read_bytes() + b'{"action":"broken"}\n'
+    path.write_bytes(damaged)
+    monkeypatch.setattr(trail, "_locked", lambda: _refused_lock())
+
+    trail.record("next")
+
+    assert path.read_bytes() == damaged
+    assert not path.with_name("audit-trail.1.jsonl").exists()
+    assert trail.not_written()["records"] == 1
+    assert trail.refusal is not None and trail.refusal.held
+
+
+def test_failed_move_keeps_the_damaged_file_and_counts_the_event(path, monkeypatch):
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+    damaged = path.read_bytes() + b'{"action":"broken"}\n'
+    path.write_bytes(damaged)
+    real = audit_trail.os.replace
+
+    def refuse(source, target):
+        if Path(source) == path:
+            raise OSError(errno.EACCES, "move refused")
+        return real(source, target)
+
+    monkeypatch.setattr(audit_trail.os, "replace", refuse)
+    trail.record("next")
+
+    assert path.read_bytes() == damaged
+    assert not path.with_name("audit-trail.1.jsonl").exists()
+    assert trail.not_written()["records"] == 1
+    assert trail.refusal is not None
+
+
+def test_an_appender_that_wins_the_lock_is_not_overwritten(path, monkeypatch):
+    first = AuditTrail(path, max_bytes=4096)
+    second = AuditTrail(path, max_bytes=4096)
+    first.record("first")
+    damaged = path.read_bytes() + b'{"action":"broken"}\n'
+    path.write_bytes(damaged)
+    locked = first._locked
+
+    @contextmanager
+    def after_second():
+        second.record("other")
+        with locked() as held:
+            yield held
+
+    monkeypatch.setattr(first, "_locked", after_second)
+    first.record("next")
+
+    assert path.with_name("audit-trail.1.jsonl").read_bytes() == damaged
+    assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "other", "next"]
+    assert lines(path)[-1]["prev_hash"] == lines(path)[-2]["entry_hash"]
+
+
+def test_a_full_set_of_older_files_keeps_the_broken_tail(path):
+    trail = AuditTrail(path, max_bytes=4096, kept_files=0)
+    trail.record("first")
+    damaged = path.read_bytes() + b'{"action":"broken"}\n'
+    path.write_bytes(damaged)
+
+    trail.record("next")
+
+    assert path.read_bytes() == damaged
+    assert trail.not_written()["records"] == 1
+    assert trail.full
 
