@@ -745,7 +745,8 @@ def test_a_file_that_cannot_be_copied_is_refused_with_the_systems_reason(
     flash, chip = COPIED[copied]
     firmwares, profile, name = flash(monkeypatch)
     started = []
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: started.append(argv))
+    monkeypatch.setattr(flash_core, "_run_stream",
+                        lambda argv, on_line, **_kwargs: started.append(argv))
     reason = met_once_it_is_kept(monkeypatch, name, FAULTS[fault])
 
     outcome = firmwares.flash("first", **profile)
@@ -768,7 +769,8 @@ def test_a_file_of_ones_own_that_cannot_be_copied_is_refused_with_the_systems_re
                                                       io.BytesIO(APP_FOR_AN_ESP32).read))
     reason = FAULTS[fault](monkeypatch, path)
     started = []
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: started.append(argv))
+    monkeypatch.setattr(flash_core, "_run_stream",
+                        lambda argv, on_line, **_kwargs: started.append(argv))
 
     outcome = FlashEngine().flash_file_outcome("PORT-OF-A-TEST", "mine.bin")
 
@@ -809,7 +811,8 @@ def test_a_folder_that_cannot_be_made_is_refused_with_the_systems_reason(
     """A full disk, or a temp folder this account may not write to."""
     said, flashing = EACH_FLASH[flash](monkeypatch)
     started = []
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: started.append(argv))
+    monkeypatch.setattr(flash_core, "_run_stream",
+                        lambda argv, on_line, **_kwargs: started.append(argv))
     monkeypatch.setattr(flash_core, "read_board", lambda port, on_line: pytest.fail("read"))
 
     def no_room(suffix=None, prefix=None, dir=None):

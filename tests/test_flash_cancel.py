@@ -965,7 +965,7 @@ def test_a_plain_backup_to_a_file_that_was_cancelled_says_so(monkeypatch, tmp_pa
 def test_a_cancelled_plain_read_leaves_no_partial_file(monkeypatch, tmp_path):
     out = tmp_path / "the backup.bin"
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         Path(argv[-1]).write_bytes(b"part of a backup")
         return tool_process.ended_cancelled(on_line, "esptool")
 

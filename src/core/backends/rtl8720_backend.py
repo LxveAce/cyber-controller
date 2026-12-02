@@ -409,7 +409,7 @@ def read_flash(port: str, out: str, size: str = DEFAULT_SIZE,
     tee = _Tee(on_line)
     run = _run_stream(argv, tee, timeout)
     outcome = flash_core.tool_ended(run.code, resolved, seen_gone=run.seen_gone,
-                                    whole=timeout, on_port=False)
+                                    whole=timeout, writes_board=False)
     rc = run.code if run.code != 0 else (0 if outcome.ok else 1)
     if rc != 0 and _looks_like_no_sync(tee.text):
         on_line("[rtl8720] no ROM-loader response — the board is probably NOT in "

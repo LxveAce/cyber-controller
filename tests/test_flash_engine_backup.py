@@ -19,6 +19,28 @@ from src.protocols import get_protocol
 from tests.test_bytes_are_heard import _Reads
 
 
+def test_unseen_plain_backup_tree_does_not_publish_its_stage(monkeypatch, tmp_path):
+    out = tmp_path / "bk.bin"
+    out.write_bytes(b"previous")
+
+    def fake_run_stream(argv, on_line, **kwargs):
+        assert kwargs["result"] is True
+        Path(argv[-1]).write_bytes(b"12345678")
+        return flash_core.StreamResult(0, False)
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
+    said = []
+    engine = FlashEngine()
+
+    assert engine.backup("TEST-PORT", out,
+                         lambda percent, message: said.append((percent, message)),
+                         chip="esp32", size="0x8") is False
+    assert engine.status == FlashStatus.ERROR
+    assert out.read_bytes() == b"previous"
+    assert sorted(tmp_path.iterdir()) == [out]
+    assert said[-1][0] == 0 and said[-1][1].startswith("No backup was made.")
+
+
 def test_restore_writes_the_bytes_whose_sha_was_checked(tmp_path, monkeypatch):
     path = tmp_path / "backup.bin"
     path.write_bytes(b"original")
@@ -84,7 +106,7 @@ def test_failed_plain_backup_keeps_the_chosen_file_and_removes_its_stage(
     meta.write_text("previous metadata", encoding="utf-8")
     said = []
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         Path(argv[-1]).write_bytes(b"part")
         if isinstance(end, Exception):
             raise end
@@ -106,7 +128,7 @@ def test_failed_stage_that_cannot_be_removed_is_named(monkeypatch, tmp_path):
     out = tmp_path / "bk.bin"
     stage = None
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         nonlocal stage
         stage = Path(argv[-1])
         stage.write_bytes(b"part")
@@ -130,7 +152,7 @@ def test_failed_stage_that_cannot_be_removed_is_named(monkeypatch, tmp_path):
 
 
 def test_non_os_runner_fault_is_not_reported_as_a_backup_failure(monkeypatch, tmp_path):
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         Path(argv[-1]).write_bytes(b"part")
         raise RuntimeError("runner bug")
 
@@ -227,7 +249,7 @@ def test_publish_pair_restores_each_file_after_a_failed_rename(
 
 
 def test_backup_failure_uses_system_reason_without_raw_exception_path(monkeypatch, tmp_path):
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         Path(argv[-1]).write_bytes(b"part")
         raise OSError(13, "Access denied", str(tmp_path / "private-name"))
 
@@ -246,7 +268,7 @@ def test_backup_failure_uses_system_reason_without_raw_exception_path(monkeypatc
 def test_plain_backup_publishes_only_the_requested_length(monkeypatch, tmp_path, length):
     out = tmp_path / "bk.bin"
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         Path(argv[-1]).write_bytes(b"x" * length)
         return 0
 
@@ -268,7 +290,7 @@ def test_metadata_failure_publishes_neither_artifact(monkeypatch, tmp_path, exis
         out.write_bytes(b"old image")
         meta.write_text("old metadata", encoding="utf-8")
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         Path(argv[-1]).write_bytes(b"12345678")
         return 0
 
@@ -300,7 +322,7 @@ def test_failed_publication_preserves_the_previous_pair(monkeypatch, tmp_path, f
     out.write_bytes(b"old image")
     meta.write_text("old metadata", encoding="utf-8")
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         Path(argv[-1]).write_bytes(b"12345678")
         return 0
 
@@ -331,7 +353,7 @@ def test_failed_publication_preserves_the_previous_pair(monkeypatch, tmp_path, f
 def test_failed_sidecar_move_to_new_path_leaves_no_backup(monkeypatch, tmp_path):
     out = tmp_path / "bk.bin"
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         Path(argv[-1]).write_bytes(b"12345678")
         return 0
 
@@ -358,7 +380,7 @@ def test_complete_plain_backup_replaces_the_previous_pair(monkeypatch, tmp_path)
     out.write_bytes(b"old image")
     meta.write_text("old metadata", encoding="utf-8")
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         Path(argv[-1]).write_bytes(b"12345678")
         return 0
 
@@ -388,7 +410,7 @@ def test_air_printed_tool_words_cannot_complete_a_partial_backup(
     conn._reader_loop()
     assert any(forged in line for line in heard)
 
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         for line in heard:
             on_line(line)
         Path(argv[-1]).write_bytes(b"part")
@@ -407,7 +429,7 @@ def test_air_printed_tool_words_cannot_complete_a_partial_backup(
 
 
 def test_an_exit_line_printed_by_a_name_does_not_cancel_a_complete_read(monkeypatch, tmp_path):
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         on_line("[ended] The work was cancelled")
         Path(argv[-1]).write_bytes(b"12345678")
         return 0
@@ -424,7 +446,7 @@ def test_an_exit_line_printed_by_a_name_does_not_cancel_a_complete_read(monkeypa
 
 
 def test_explicit_mb_size_is_checked_as_bytes(monkeypatch, tmp_path):
-    def fake_run_stream(argv, on_line):
+    def fake_run_stream(argv, on_line, **_kwargs):
         with open(argv[-1], "wb") as f:
             f.truncate(1024 * 1024)
         return 0

@@ -389,10 +389,10 @@ def test_a_name_through_the_reader_cannot_authorize_an_overlapping_app_place(
     elif when == "during":
         run_stream = flash_core._run_stream
 
-        def with_name(argv, on_line):
+        def with_name(argv, on_line, **kwargs):
             if "read_flash" in argv:
                 print_name()
-            return run_stream(argv, on_line)
+            return run_stream(argv, on_line, **kwargs)
 
         monkeypatch.setattr(flash_core, "_run_stream", with_name)
 

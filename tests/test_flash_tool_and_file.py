@@ -646,7 +646,8 @@ def test_once_a_tool_was_started_something_was_written_and_nothing_is_verified(
         rig, monkeypatch, backend, code):
     all_tools(rig)
     rig.build(named_as(TAKEN[backend]), file_of(TAKEN[backend], rig.tmp))
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: rig.run(argv, on_line)
+    monkeypatch.setattr(flash_core, "_run_stream",
+                        lambda argv, on_line, **_kwargs: rig.run(argv, on_line)
                         or code)
 
     outcome = rig.flash(backend)
@@ -671,7 +672,8 @@ def test_a_transport_nrfutil_is_not_driven_over_ends_before_anything(rig):
 def test_a_package_that_could_not_be_made_from_intel_hex_wrote_nothing(rig, monkeypatch):
     all_tools(rig)
     rig.build("sniffer.hex", INTEL_HEX)
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: rig.run(argv, on_line)
+    monkeypatch.setattr(flash_core, "_run_stream",
+                        lambda argv, on_line, **_kwargs: rig.run(argv, on_line)
                         or 2)
 
     outcome = rig.flash("nrf_dfu", raw={"nrf_dfu_pkg_generate": {"hw_version": 52}})
@@ -1402,7 +1404,8 @@ def test_a_program_that_could_not_be_started_wrote_nothing(rig, monkeypatch, bac
     """The runner gives 127 for a program it could not start, as a shell does."""
     all_tools(rig)
     rig.build(named_as(TAKEN[backend]), file_of(TAKEN[backend], rig.tmp))
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: rig.run(argv, on_line)
+    monkeypatch.setattr(flash_core, "_run_stream",
+                        lambda argv, on_line, **_kwargs: rig.run(argv, on_line)
                         or tool_process.NOT_STARTED)
 
     outcome, heard = flash_seen(rig, backend)
@@ -1418,7 +1421,8 @@ def test_a_tool_the_app_ended_for_its_silence_wrote_what_nobody_knows(rig, monke
     written."""
     all_tools(rig)
     rig.build(named_as(TAKEN[backend]), file_of(TAKEN[backend], rig.tmp))
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: tool_process.ended_silent(
+    monkeypatch.setattr(flash_core, "_run_stream",
+                        lambda argv, on_line, **_kwargs: tool_process.ended_silent(
         on_line, os.path.basename(argv[0]), tool_process.TOOL_SILENCE))
 
     outcome, heard = flash_seen(rig, backend)
@@ -1524,7 +1528,8 @@ def a_hex_build_for_nrfutil(rig) -> None:
 
 
 def ended_by(rig, monkeypatch, code) -> None:
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: rig.run(argv, on_line)
+    monkeypatch.setattr(flash_core, "_run_stream",
+                        lambda argv, on_line, **_kwargs: rig.run(argv, on_line)
                         or code)
 
 
