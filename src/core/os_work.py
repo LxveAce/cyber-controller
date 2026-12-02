@@ -9,6 +9,7 @@ import platform
 import secrets
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -19,6 +20,7 @@ from src.core.backends import sd_backend as sd
 _DISK_FIELDS = ("identity", "medium_id", "device", "name", "size", "bus", "system", "boot",
                 "fixed", "labels", "labels_known")
 _BUSES = {"USB", "SD", "MMC"}
+_READY_SECONDS = 900
 log = logging.getLogger(__name__)
 
 
@@ -37,12 +39,15 @@ class _Job:
     may_be_incomplete: bool = False
     terminal: bool = False
     thread: threading.Thread | None = None
+    ready_at: float = 0
 
 
 class OSWorkService:
-    def __init__(self, on_event: Callable[[dict], None], *, scratch_root: Path | None = None):
+    def __init__(self, on_event: Callable[[dict], None], *, scratch_root: Path | None = None,
+                 clock: Callable[[], float] = time.monotonic):
         self._on_event = on_event
         self._scratch_root = scratch_root
+        self._clock = clock
         self._lock = threading.RLock()
         self._choices: dict[str, tuple[str, dict]] = {}
         self._jobs: dict[str, _Job] = {}
@@ -85,6 +90,7 @@ class OSWorkService:
         disks = self._scan()
         offered = []
         with self._lock:
+            self._expire_ready()
             if self._closing:
                 raise ValueError("application is closing")
             self._choices = {key: value for key, value in self._choices.items()
@@ -136,9 +142,16 @@ class OSWorkService:
             log.warning("temporary OS image folder could not be removed: %s", job.folder,
                         exc_info=True)
 
+    def _expire_ready(self) -> None:
+        now = self._clock()
+        for job in self._jobs.values():
+            if job.phase == "ready" and now - job.ready_at >= _READY_SECONDS:
+                self._finish(job, "failure", "erase question expired; nothing was written")
+
     def start(self, image_id: str, selection: str, owner: str) -> str:
         entry = os_catalog.get_image(image_id)
         with self._lock:
+            self._expire_ready()
             if self._closing:
                 raise ValueError("application is closing")
             choice = self._choices.pop(selection, None)
@@ -185,6 +198,7 @@ class OSWorkService:
                     job.question += (" This app cannot tell two blank media of the same size apart."
                                      " Do not change the card or stick after confirming.")
                 job.phase = "ready"
+                job.ready_at = self._clock()
                 self._event(job)
         except Exception as exc:
             self._finish(job, "failure", str(exc))
@@ -206,6 +220,7 @@ class OSWorkService:
 
     def status(self, work_id: str, owner: str) -> dict:
         with self._lock:
+            self._expire_ready()
             job = self._owned(work_id, owner)
             result = {"work_id": work_id, "phase": job.phase, "terminal": job.terminal,
                       "message": job.message, "may_be_incomplete": job.may_be_incomplete}
@@ -225,6 +240,7 @@ class OSWorkService:
     def confirm(self, work_id: str, owner: str, confirmation: str, question: str,
                 acknowledge_unverified: bool) -> None:
         with self._lock:
+            self._expire_ready()
             job = self._owned(work_id, owner)
             if self._closing:
                 raise ValueError("application is closing")
@@ -249,6 +265,13 @@ class OSWorkService:
             self._event(job)
             job.thread = threading.Thread(target=self._write, args=(job,), daemon=True)
             job.thread.start()
+
+    def cancel(self, work_id: str, owner: str) -> None:
+        with self._lock:
+            job = self._owned(work_id, owner)
+            if job.phase != "ready":
+                raise ValueError("only an unconfirmed image can be cancelled")
+            self._finish(job, "failure", "erase question cancelled; nothing was written")
 
     def _write(self, job: _Job) -> None:
         opened = False
