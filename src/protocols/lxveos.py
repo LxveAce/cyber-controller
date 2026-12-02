@@ -38,7 +38,7 @@ _RE_INFO_CHIP = re.compile(r"^chip\s*:\s*(\S+)\s*$")
 _RE_INFO_UI = re.compile(r"^ui\s*:\s*(\S+)\s*$")
 
 # The linenoise REPL prompt.
-_RE_PROMPT = re.compile(r"^lxveos>\s*$")
+_RE_PROMPT = re.compile(r"(?:lxveos> ?|\x1b\[0;32mlxveos> \x1b\[0m)")
 
 # Without the bridge, the UI relies on the firmware's plain text arm replies. Match complete
 # lines from lxveos_cli.c and lxveos_arm.c. Names and visitor input can contain the same words.
@@ -316,7 +316,7 @@ class LxveOSProtocol(BaseProtocol):
             return ParsedEvent(event_type="device_info", data=rec, raw=line)
 
         # The shell prompt signals readiness.
-        if _RE_PROMPT.match(line):
+        if _RE_PROMPT.fullmatch(given):
             return ParsedEvent(event_type="status", data={"prompt": True}, raw=line)
 
         # Plain replies keep the indicator current when the bridge is off.
