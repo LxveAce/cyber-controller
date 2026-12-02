@@ -2150,7 +2150,7 @@
 
     var statusEl = document.getElementById("set-status");
     var settingsReady = false, settingsWriting = false, settingsLoading = false, savedShown = false;
-    var settingIds = ["set-serial-baud", "set-flash-baud", "set-wigle-token",
+    var settingIds = ["set-serial-baud", "set-flash-baud", "set-theme", "set-wigle-token",
       "set-vault-dir", "set-updates-enabled", "set-confirm-dangerous", "set-suppress-warnings",
       "set-identify-on-connect", "set-secure-container", "set-save", "set-reset"];
     function updateSettingControls() {
@@ -2174,7 +2174,7 @@
     // A "saved ✓" / "reset to defaults ✓" confirmation is only truthful until the form changes again. Clear it
     // on the first edit so the status never shows a saved-state that no longer matches the visible form.
     function markEdited() { if (savedShown) { savedShown = false; setStatus(""); } }
-    ["set-serial-baud", "set-flash-baud", "set-vault-dir", "set-wigle-token"].forEach(function (id) {
+    ["set-serial-baud", "set-flash-baud", "set-theme", "set-vault-dir", "set-wigle-token"].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) { el.addEventListener("change", markEdited); el.addEventListener("input", markEdited); }
     });
@@ -2193,6 +2193,7 @@
       if (!Number.isInteger(s.serial.default_baud) ||
           (s.flash.flash_baud !== null && !Number.isInteger(s.flash.flash_baud)) ||
           ["pro", "simple"].indexOf(s.interface.mode) < 0 ||
+          s.interface.theme !== "dark" ||
           typeof s.updates.enabled !== "boolean" ||
           typeof s.safety.confirm_dangerous !== "boolean" ||
           typeof s.safety.suppress_all_warnings !== "boolean" ||
@@ -2209,6 +2210,7 @@
       setSelect(document.getElementById("set-serial-baud"), s.serial.default_baud);
       // null/absent flash_baud == "Auto" (use the firmware's own baud); a number is an explicit override.
       setSelect(document.getElementById("set-flash-baud"), s.flash.flash_baud == null ? "auto" : s.flash.flash_baud);
+      document.getElementById("set-theme").value = s.interface.theme;
       setDepth(s.interface.mode);   // a reset or a save from another window changes the stored depth
       setChip(document.getElementById("set-updates-enabled"), s.updates.enabled);
       setChip(document.getElementById("set-confirm-dangerous"), s.safety.confirm_dangerous);
@@ -2257,6 +2259,7 @@
           // "auto" -> null (use the firmware's own baud); a number -> explicit override.
           flash_baud: valOf("set-flash-baud") === "auto" ? null : parseInt(valOf("set-flash-baud"), 10),
         },
+        interface: { theme: valOf("set-theme") },
         updates: { enabled: chipOn(document.getElementById("set-updates-enabled")) },
         safety: {
           confirm_dangerous: chipOn(document.getElementById("set-confirm-dangerous")),
@@ -2287,7 +2290,8 @@
           return;
         }
         hydrate(confirmed);
-        setStatus("saved ✓");
+        setStatus(r.run_only ? "Changes hold until the app closes. Settings were not written." : "saved ✓",
+          r.run_only);
         savedShown = true;
       }).catch(function (err) {
         // The server explains a rejected folder. Any other failure has no detail to show.
@@ -2313,7 +2317,8 @@
           return;
         }
         hydrate(confirmed);
-        setStatus("reset to defaults ✓");
+        setStatus(r.run_only ? "Changes hold until the app closes. Settings were not written." :
+          "reset to defaults ✓", r.run_only);
         savedShown = true;
       }).catch(function () { setStatus("reset failed", true); })
         .then(function () { settingsWriting = false; updateSettingControls(); });
