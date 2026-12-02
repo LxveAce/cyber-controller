@@ -8,7 +8,7 @@ from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.models.device import Device
 from tests.ports import identified
-from tests.test_meshtastic_fidelity import InertConnection
+from tests.test_meshtastic_fidelity import InertConnection, text
 
 
 def _password():
@@ -33,6 +33,10 @@ def test_stream_debug_text_is_masked_and_dropped_when_the_view_fails(tmp_path, m
         conn.feed((password + "\n").encode())
         assert not any(password in line for line in heard)
         assert heard == ["[removed]"]
+        decoded = []
+        hub.bus.subscribe("mesh.text", lambda _topic, data: decoded.append(data["text"]))
+        conn.feed(text())
+        assert decoded == ["Inert"]
 
         def fails(_line):
             raise RuntimeError("private view failed: " + password)
@@ -43,5 +47,13 @@ def test_stream_debug_text_is_masked_and_dropped_when_the_view_fails(tmp_path, m
         assert not any(password in line for line in heard)
         assert heard == ["[removed]"]
         assert not any(password in place for place in (str(heard), caplog.text))
+
+        old_callback = conn.bytes[0]
+        replacement = InertConnection(conn.port)
+        identified(dm, replacement.port, replacement)
+        dm.attach_connection(Device(replacement.port, firmware="meshtastic"), replacement,
+                             owner="inert")
+        old_callback((password + "\n").encode())
+        assert heard == ["[removed]"]
     finally:
         hub.close()
