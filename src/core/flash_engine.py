@@ -666,6 +666,10 @@ def _no_board_takes(build: dict, boards: list[str]) -> str:
             f"{' or '.join(boards)}. Choose a build accepted by this profile.")
 
 
+_NO_PROFILE_BUILDS = ("This profile's board rules do not accept any build in this release. "
+                      "Nothing is offered for flashing.")
+
+
 #: The keys of a board that name the file of the release it takes.
 _BOARD_FILES = ("dfu_package", "uf2_asset")
 
@@ -682,6 +686,11 @@ def _boards_of(build: dict, profile: "FirmwareProfile") -> tuple[list[str], list
                and all(board.get(key) in (None, build["name"]) for key in _BOARD_FILES))
         (takes if its else others).append(board.get("name", ""))
     return takes, others
+
+
+def _board_rules_allow(build: dict, profile: "FirmwareProfile") -> bool:
+    takes, others = _boards_of(build, profile)
+    return bool(takes) or not others
 
 
 def _choose_one_of(count: int, chip: str) -> str:
@@ -2039,20 +2048,27 @@ class FlashEngine:
         """
         chip = profile.chip if profile.chip not in ("", "auto") else ""
         builds = core.variants_for_chip(assets, chip) if chip else list(assets)
+        selectable = [build for build in builds if _board_rules_allow(build, profile)]
+        if len(builds) > 1 and not selectable:
+            on_line("[variant] no build is accepted by this profile's board rules")
+            return self._refused(progress, f"Nothing was written. {_NO_PROFILE_BUILDS}", chip=chip)
         if profile.variant:
             named = self._named_build(builds, profile.variant, on_line, progress, chip)
             if named:
-                if not isinstance(named, FlashOutcome):
-                    takes, others = _boards_of(named, profile)
-                    if not takes and others:
-                        on_line(f"[variant] {named['name']} is not accepted for "
-                                f"{', '.join(others)}")
-                        return self._refused(progress, _no_board_takes(named, others), chip=chip)
+                if isinstance(named, FlashOutcome):
+                    allowed = {build["name"] for build in selectable}
+                    return replace(named, choose_from=tuple(
+                        build for build in named.choose_from if build["name"] in allowed))
+                if not _board_rules_allow(named, profile):
+                    _takes, others = _boards_of(named, profile)
+                    on_line(f"[variant] {named['name']} is not accepted for "
+                            f"{', '.join(others)}")
+                    return self._refused(progress, _no_board_takes(named, others), chip=chip)
                 return named
             if builds:
                 on_line(f"[variant] {profile.variant} is not among the {len(builds)} builds")
                 return self._refused(progress, _not_a_build_of_this_firmware(profile.variant),
-                                     choose_from=builds)
+                                     choose_from=selectable)
         elif len(builds) == 1:
             takes, others = _boards_of(builds[0], profile)
             if not takes and others:
@@ -2068,7 +2084,8 @@ class FlashEngine:
             return builds[0]
         elif builds:
             on_line(f"[variant] {len(builds)} builds and none chosen")
-            return self._refused(progress, _choose_one_of(len(builds), chip), choose_from=builds)
+            return self._refused(progress, _choose_one_of(len(builds), chip),
+                                 choose_from=selectable)
         return self._refused(progress, _no_build_in_the_release(chip))
 
     def _tool_and_file(self, backend: str, profile: "FirmwareProfile",
@@ -2220,14 +2237,8 @@ class FlashEngine:
                         out.append(v)
             except Exception as exc:  # noqa: BLE001
                 log.debug("list_variants(%s,%s) failed: %s", core_id, c, exc)
-        selectable = []
-        for build in out:
-            takes, others = _boards_of(build, profile)
-            if takes or not others:
-                selectable.append(build)
-        compatibility_problem = (
-            "This profile's board rules do not accept any build in this release. Nothing is "
-            "offered for flashing." if out and not selectable else "")
+        selectable = [build for build in out if _board_rules_allow(build, profile)]
+        compatibility_problem = _NO_PROFILE_BUILDS if out and not selectable else ""
         out = selectable
         # Only esptool's path writes a kept copy where GitHub cannot be asked, so a build that a
         # flash takes to another tool has none, whatever is kept of it.

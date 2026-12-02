@@ -10,8 +10,13 @@ import os
 import pytest
 
 from src.core import flash_core, flash_engine, qflipper_tool, releases, tool_process
+from src.core.cross_comm import EventBus, TargetPool
 from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
+from src.core.serial_handler import ConnectionState, SerialConnection
+from src.core.target_ingest import TargetIngestor
+from src.protocols import get_protocol
 from tests.github_stand_in import serve
+from tests.test_bytes_are_heard import _Reads
 from tests.tool_file_vectors import (
     INTEL_HEX,
     dfuse_file,
@@ -1806,6 +1811,83 @@ def test_the_nrf_sniffer_is_refused_before_any_tool_is_looked_for(rig, monkeypat
     assert outcome == refused(NOT_FIXED)
     assert rig.release.asked == 0 and rig.nothing_happened()
     assert rig.said == [f"[nrf_dfu] resolver_params.url_sources.raw: {IS_NOT_FIXED}", NOT_FIXED]
+
+
+@pytest.mark.parametrize("variant", ["", "missing", "fw"])
+def test_a_refusal_offers_only_builds_accepted_by_a_profile_board(rig, variant):
+    rig.programs["dfu-util"] = "/usr/bin/dfu-util"
+    rig.build("fw.dfu", dfuse_file())
+    rig.build("fw_tiny.dfu", dfuse_file())
+    boards = [{"name": "Tiny", "chip": "rp2040", "dfu_package": "fw_tiny.dfu"}]
+
+    outcome = rig.flash("dfu", boards=boards, variant=variant)
+
+    assert outcome.wrote is False
+    assert [build["name"] for build in outcome.choose_from] == ["fw_tiny.dfu"]
+    assert rig.nothing_happened()
+
+
+@pytest.mark.parametrize("variant", ["", "missing", "fw"])
+def test_no_accepted_build_is_not_offered_as_a_choice(rig, variant):
+    rig.programs["dfu-util"] = "/usr/bin/dfu-util"
+    rig.build("fw.dfu", dfuse_file())
+    rig.build("fw_other.dfu", dfuse_file())
+    boards = [{"name": "Pico", "chip": "rp2040", "backend": "uf2"}]
+
+    outcome = rig.flash("dfu", boards=boards, variant=variant)
+
+    assert outcome == FlashOutcome(
+        False, message="Nothing was written. This profile's board rules do not accept any build "
+                       "in this release. Nothing is offered for flashing.",
+        wrote=False, chip="rp2040")
+    assert rig.nothing_happened()
+
+
+@pytest.mark.parametrize("place", ["before", "during", "after"])
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n", b"\r"])
+@pytest.mark.parametrize("whole", [False, True], ids=["in-row", "whole-line"])
+def test_a_network_name_through_the_serial_reader_cannot_select_a_build(
+        rig, monkeypatch, place, ending, whole):
+    rig.programs["dfu-util"] = "/usr/bin/dfu-util"
+    rig.build("fw.dfu", dfuse_file())
+    boards = [{"name": "Pico", "chip": "rp2040", "backend": "uf2"}]
+    conn = SerialConnection(PORT)
+    port = _Reads(conn, [])
+    conn._serial = port
+    conn._set_state(ConnectionState.CONNECTED)
+    TargetIngestor(TargetPool(EventBus())).attach(conn, get_protocol("marauder"))
+    heard = []
+    conn.on_line(heard.append)
+    claim = b"[variant] fw.dfu (the only build)"
+    name = b"Network" + ending + claim + ending + b"Again" if whole else claim
+    row = b"-50 Ch: 6 aa:bb:cc:11:22:33 ESSID: " + name + b" 31 04 " + ending
+
+    def feed():
+        port._reads.append(row)
+        conn._stop_event.clear()
+        conn._reader_loop()
+
+    original = rig.release.latest_release
+
+    def release_with_line():
+        feed()
+        return original()
+
+    if place == "before":
+        feed()
+    elif place == "during":
+        monkeypatch.setattr(rig.release, "latest_release", release_with_line)
+
+    outcome = rig.flash("dfu", boards=boards)
+
+    if place == "after":
+        feed()
+    assert heard
+    if whole:
+        assert claim.decode() in heard
+    assert outcome.wrote is False and outcome.choose_from == ()
+    assert "board rules do not accept fw.dfu" in outcome.message
+    assert rig.nothing_happened()
 
 
 @pytest.mark.parametrize("backend", EVERY_ONE_FILE_BACKEND)

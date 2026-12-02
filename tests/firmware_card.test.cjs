@@ -184,6 +184,18 @@ test('the picker says why the profile has no compatible release build', async ()
   assert.deepEqual(p.picker.options, [['', reason]]);
 });
 
+test('a board-rule refusal names no physical board and offers no rejected build', () => {
+  const p = page();
+  const message = 'Nothing was written. This profile\'s board rules do not accept fw.dfu for Pico or Tiny. Choose a build accepted by this profile.';
+
+  p.ends({ port: 'COM9', percent: 0, done: true, success: false, wrote: false,
+    chip: 'rp2040', choose_from: [], message });
+
+  assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
+  assert.deepEqual(p.status(), ['✖ Nothing was written', 'var(--red)']);
+  assert.deepEqual(p.log().at(-1), ['er', message]);
+});
+
 // -- a flash that has to ask --------------------------------------------------------------------
 
 test('with no build chosen the card flashes, is asked, offers the builds and flashes the one chosen', async () => {
