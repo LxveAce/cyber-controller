@@ -538,7 +538,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A change of policy that removes a way into the encrypted vault first opens the vault with every way in the new policy relies on. A keyslot its factor cannot open stops the change, and nothing is changed.
 - A refusal of a new key and the log name the key's folder by its name, not by its whole path.
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
-- If a gate settings save raises after replacing the file, recovery-code removal and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
+- If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
 
 ## [2.0.1] — 2026-09-04
 
