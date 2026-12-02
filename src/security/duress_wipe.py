@@ -99,7 +99,17 @@ def _destroy(file: Path) -> bool:
 def _remove_container() -> bool:
     # rmtree removes a link or a junction itself and does not go through it.
     shutil.rmtree(_container(), ignore_errors=True)
-    return not os.path.lexists(_container())
+    return not _exists_or_unknown(_container())
+
+
+def _exists_or_unknown(path: Path) -> bool:
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def _targets() -> list[Path]:
@@ -110,12 +120,12 @@ def _targets() -> list[Path]:
 
 
 def left() -> list[Path]:
-    """The protected files that are still there: the old gate settings under their second name,
-    the vault's files and the container's. On a copy that was wiped and has none, the wipe is
-    complete."""
-    remaining = [file for file in _targets() if os.path.lexists(file)]
+    """Protected paths that remain or cannot be checked. A wiped copy with none is complete."""
+    remaining = [file for file in _targets() if _exists_or_unknown(file)]
     container = _container()
-    if os.path.lexists(container) and not any(container in file.parents for file in remaining):
+    if _exists_or_unknown(container) and not any(
+        file == container or container in file.parents for file in remaining
+    ):
         remaining.append(container)
     return remaining
 
@@ -155,7 +165,8 @@ def reset() -> list[Path]:
     if pk.wiped() is None:
         raise ValueError("this copy was not wiped, so there is nothing to reset")
     for file in left():
-        _destroy(file)
+        if file != _container():
+            _destroy(file)
     _remove_container()
     remaining = left()
     if not remaining:
