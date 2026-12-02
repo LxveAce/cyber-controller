@@ -26,14 +26,11 @@ _FPR = "1234567890ABCDEF1234567890ABCDEF12345678"
 
 def _patch_gpg(monkeypatch, status_out: str):
     import src.core.os_catalog as oc
+    from src.core import tool_process
 
     monkeypatch.setattr(oc, "which", lambda cand: "/usr/bin/gpg")
-
-    class _Proc:
-        stdout = status_out
-        stderr = ""
-
-    monkeypatch.setattr(oc.subprocess, "run", lambda *a, **k: _Proc())
+    monkeypatch.setattr(tool_process, "capture", lambda *_a, **_k:
+                        tool_process.CaptureResult(0, status_out, "", True))
     return oc
 
 
