@@ -90,8 +90,9 @@ _SECRET_NAME = re.compile(r"(?<![\w-])(?P<q>[\"']?)(?P<flag>-{0,2})(?P<name>\w[\
 #: in ``accessToken`` and ``SSIDPassword``.
 _NAME_PARTS = re.compile(r"[_-]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 #: The value after a secret's name: in quotes to the closing quote, or else to the end of the
-#: line, since a password may hold spaces and signs and where it ends cannot be told.
-_SECRET_VALUE = re.compile(r"\"(?P<a>(?:[^\"\\\n]|\\.)+)|'(?P<b>[^'\n]+)|(?P<c>[^\r\n]+)")
+#: LF or CRLF; a lone CR can split a value, so its following text goes with the value.
+_SECRET_VALUE = re.compile(r"\"(?P<a>(?:[^\"\\\n]|\\.)+)|'(?P<b>[^'\n]+)|"
+                           r"(?P<c>(?:[^\r\n]|\r(?!\n))*[^\r\n])")
 
 
 def _secret_words(text: str) -> Iterator[Found]:

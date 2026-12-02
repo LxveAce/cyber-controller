@@ -26,7 +26,13 @@ from types import SimpleNamespace
 import pytest
 
 from src.core import command_secrets, redaction
+from src.core.cross_comm import AutoRouter, EventBus, RoutingRule, TargetPool
 from src.core.redaction import Known, Redacted, redact
+from src.core.serial_handler import ConnectionState, SerialConnection
+from src.core.target_ingest import TargetIngestor
+from src.models.target import TargetType
+from src.protocols import get_protocol
+from tests.test_bytes_are_heard import _Reads
 from tests.test_command_secrets import WITH_A_PASSWORD, typed
 
 
@@ -365,6 +371,67 @@ def test_what_a_reading_of_the_rules_found_left_in(text, out, counts):
 ])
 def test_what_breaking_the_rules_on_purpose_asked_for(text, out, counts):
     check(text, Known(), out, counts)
+
+
+@pytest.mark.parametrize("text, out, count", [
+    ("password=part1\rpart2", "password=<secret>", 1),
+    ("password=part1\rpart2\rpart3", "password=<secret>", 1),
+    ("password=part1\r\rpart2", "password=<secret>", 1),
+    ("password=part1\rBOARD READY\r\nnext", "password=<secret>\r\nnext", 1),
+    ("password=part1\rpart2\r\nnext", "password=<secret>\r\nnext", 1),
+    ("password=part1\r\nnext", "password=<secret>\r\nnext", 1),
+    ("password=part1\rpart2\napi_key=second\nnext",
+     "password=<secret>\napi_key=<secret>\nnext", 2),
+    ('password="part1\rpart2"\nnext', 'password="<secret>"\nnext', 1),
+])
+def test_a_lone_carriage_return_in_an_unquoted_secret(text, out, count):
+    check(text, Known(), out, {"secret": count})
+
+
+@pytest.mark.parametrize("shape, out", [
+    ("password=part1\rpart2", "password=<secret>"),
+    ("password=part1\rBoard ready", "password=<secret>"),
+    ("password=part1\r\nnext", "password=<secret>\r\nnext"),
+])
+@pytest.mark.parametrize("placement", ["row", "whole-line"])
+@pytest.mark.parametrize("position", [0, 1, 2], ids=["first", "middle", "last"])
+def test_a_network_name_with_a_secret_line_shape_changes_no_board_decision(
+        shape, out, placement, position):
+    check(shape, Known(), out, {"secret": 1})
+    bus = EventBus()
+    pool = TargetPool(bus)
+    sent: list[tuple[str, str]] = []
+    decisions: list[str] = []
+    confirmations: list[tuple[str, str]] = []
+    for topic in ("route.fired", "route.refused", "route.uncertain"):
+        bus.subscribe(topic, lambda named, _payload: decisions.append(named))
+
+    def needs_confirm(port, command):
+        confirmations.append((port, command))
+        return False
+
+    router = AutoRouter(bus, lambda port, command: sent.append((port, command)),
+                        needs_confirm=needs_confirm)
+    router.add_rule(RoutingRule(name="safe-only", target_type=TargetType.AP,
+                                ssid_pattern="safe", device_port="INERT",
+                                command_template="observe", cooldown=0.0))
+    safe = "AP: safe BSSID: DE:AD:BE:EF:00:11 Ch: 6 RSSI: -42"
+    suspect = (f"AP: {shape} BSSID: AA:BB:CC:DD:EE:FF Ch: 6 RSSI: -42"
+               if placement == "row" else shape)
+    lines = [safe, safe]
+    lines.insert(position, suspect)
+    conn = SerialConnection("NO-SUCH-PORT-FOR-A-TEST")
+    TargetIngestor(pool).attach(conn, get_protocol("marauder"))
+    conn._serial = _Reads(conn, [("\n".join(lines) + "\n").encode()])
+    conn._set_state(ConnectionState.CONNECTED)
+    try:
+        conn._reader_loop()
+        assert pool.count == 1
+        assert sent == [("INERT", "observe")], (pool.count, decisions)
+        assert decisions == ["route.fired"]
+        assert confirmations == [("INERT", "observe")]
+    finally:
+        router.close()
 
 
 #: Each way an IPv6 address may end in an IPv4 address: all groups written, ``::`` anywhere

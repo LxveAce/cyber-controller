@@ -89,3 +89,12 @@ def test_the_short_form_of_the_home_leaves_the_note_and_a_log_record(ring, monke
     assert "ROBINQ~1" not in made.text
     assert "unpacked into ~\\AppData\\Local\\Temp\\fw" in made.text
     assert "temp is ~\\AppData\\Local\\Temp" in made.text
+
+
+def test_a_split_secret_leaves_neither_the_note_nor_a_log_record(ring):
+    said(ring, "password=logfirst\rloglast\r\nrecord after it")
+    made = report("password=notefirst\rnotelast\r\nvisible note", logs="this_run")
+    assert all(part not in made.text for part in ("logfirst", "loglast", "notefirst", "notelast"))
+    assert "visible note" in made.text
+    assert "record after it" in made.text
+    assert made.removed["secret"] == 2
