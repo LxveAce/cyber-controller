@@ -7,6 +7,7 @@ started and no board is asked.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import struct
 import tarfile
@@ -120,6 +121,39 @@ END_OF_THE_PARTITIONS = 0x3F0000
 def listing(*before: VectorPartition) -> bytes:
     """A whole image for an ESP32-S3 whose table has *before* in front of its partitions."""
     return whole(9, 0, table=binary_partition_table(4 * MIB, entries=(*before, *PARTITIONS_4MB)))
+
+
+def current_idf_table(bootloader_at: int) -> bytes:
+    """ESP-IDF 5.5+ binary records: AA50, type, subtype, offset, size, name, flags.
+
+    The two primary records list the bootloader and table themselves. The records are
+    followed by the EBEB MD5 record and FF end mark, as gen_esp32part.py writes them.
+    """
+    def record(kind, subtype, offset, size, name):
+        return struct.pack("<2sBBII16sI", b"\xaa\x50", kind, subtype, offset, size,
+                           name.ljust(16, b"\x00"), 0)
+
+    rows = (record(2, 0, bootloader_at, 0x8000 - bootloader_at, b"bootloader")
+            + record(3, 0, 0x8000, 0x1000, b"partition_table")
+            + record(0, 0, 0x10000, 0x100000, b"factory"))
+    digest = hashlib.md5(rows, usedforsecurity=False).digest()
+    checksum = b"\xeb\xeb" + b"\xff" * 14 + digest
+    return (rows + checksum).ljust(0xC00, b"\xff")
+
+
+@pytest.mark.parametrize("number,bootloader_at,chip", [
+    (0, 0x1000, "esp32"), (9, 0, "esp32s3"),
+])
+def test_current_idf_primary_records_keep_a_whole_image_and_an_app_place(
+        number, bootloader_at, chip):
+    listed = current_idf_table(bootloader_at)
+    image = whole(number, bootloader_at, listed)
+
+    assert read(image) == FirmwareFile(WHOLE, chip)
+    assert flash_core.read_merged_image(image, chip).invalid_table is False
+    assert flash_core.partitions_end(image) == 0x110000
+    assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.AppPlace(
+        "factory", 0x10000, 0x100000, None)
 
 
 @pytest.mark.parametrize("number, chip", FAMILY)
