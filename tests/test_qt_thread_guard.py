@@ -7,6 +7,7 @@ not fail when the guard is gone: it takes the run down with it.
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 import conftest
 import pytest
@@ -143,6 +144,7 @@ def test_a_run_with_no_thread_left_has_nothing_to_say_of_threads(qapp, monkeypat
 
     assert conftest.threads_still_running() == ""
     assert the_end_of_a_run(monkeypatch) == ([], 0)
+    assert Path(conftest._temp_folder_of_the_run()["run"]).is_dir()
 
 
 def test_a_thread_that_qt_destroyed_with_its_parent_is_forgotten(qapp):
