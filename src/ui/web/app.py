@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import socket
 import sys
 import tempfile
@@ -57,7 +58,7 @@ from src.core.channel_survey import survey_channels
 from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
-from src.core.flash_engine import FlashEngine
+from src.core.flash_engine import CRACK_SCRATCH_FOLDER, FlashEngine
 from src.core.lifecycle import CallbackScope, ScopeClosedError, dispatch_owned
 from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, MacroNotFound
 from src.core.nodes_controller import NodesController
@@ -2018,14 +2019,21 @@ def create_app(
                                      "has only its hash line. Choose the "
                                      f"{' or '.join(engines)} engine: {cracks} from the "
                                      "line."}), 400
-        fd, hash_file = tempfile.mkstemp(prefix="cc-crack-", suffix=crack_pipeline.HASHFILE_EXT)
-        os.close(fd)
+        scratch_folder = tempfile.mkdtemp(prefix=CRACK_SCRATCH_FOLDER)
 
         def _remove_hash_file() -> None:
             try:
-                os.remove(hash_file)
+                shutil.rmtree(scratch_folder)
             except OSError as exc:
-                log.warning("The crack's line file could not be removed: %s", exc.strerror)
+                log.warning("The crack's scratch folder could not be removed: %s", exc.strerror)
+
+        try:
+            fd, hash_file = tempfile.mkstemp(dir=scratch_folder,
+                                             suffix=crack_pipeline.HASHFILE_EXT)
+            os.close(fd)
+        except OSError:
+            _remove_hash_file()
+            return jsonify({"error": "A temporary file for the crack could not be made."}), 500
 
         try:
             crack_pipeline.write_hc22000(hashline, hash_file)
@@ -2062,7 +2070,10 @@ def create_app(
             if stopped:
                 _cancel_crack_handle(handle)
 
+        tree_seen_gone = True
+
         def _worker() -> None:
+            nonlocal tree_seen_gone
             try:
                 _emit(f"[consent affirmed] {rec.ssid or rec.bssid} · {os.path.basename(wordlist)} · engine={engine}")
                 # Dispatch on the chosen backend. native = CC's pure-Python cracker (cooperative
@@ -2075,6 +2086,9 @@ def create_app(
                     res = crack_pipeline.run_native(
                         hash_file, wordlist, _emit, bssid=rec.bssid,
                         should_stop=lambda: _crack_run["stop"])
+                tree_seen_gone = res.tree_seen_gone
+                if not tree_seen_gone:
+                    res = crack_pipeline.with_retained_hash_file(res, hash_file)
                 if res.cracked:
                     capture_store.mark_cracked(key, res.password, res.detail, wordlist,
                                                password_hex=res.password_hex, ssid=res.ssid)
@@ -2095,8 +2109,9 @@ def create_app(
 
         def _end_crack() -> None:
             # Once when the worker ends, or when it could not be started: either way the next
-            # crack can start and the line's file is gone.
-            _remove_hash_file()
+            # crack can start. An unseen tool tree may still be reading the line's file.
+            if tree_seen_gone:
+                _remove_hash_file()
             with _crack_lock:
                 _crack_run["busy"] = False
                 _crack_run["handle"] = None

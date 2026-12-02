@@ -43,7 +43,7 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Optional
 
 from . import flash_core, tool_process
@@ -98,6 +98,18 @@ class CrackResult:
     #: Extra creds if a multi-network capture cracked more than one (dicts of ssid/bssid/password,
     #: with password_hex in place of a password that is not text).
     extra: list[dict] = field(default_factory=list)
+    tree_seen_gone: bool = True
+
+
+class ToolTreeUnseen(RuntimeError):
+    """A tool ended for the runner, but its process tree was not seen gone."""
+
+
+def with_retained_hash_file(result: CrackResult, path: str) -> CrackResult:
+    """Tell the operator which scratch file may still be read, without exposing its path."""
+    return replace(result, detail=(f"{result.detail} " if result.detail else "") +
+                   f"Temporary file {os.path.basename(path)} was left because the tool tree "
+                   "was not seen gone.")
 
 
 # -- Tool detection (thin: shutil.which + `--version`) ----------------
@@ -600,6 +612,8 @@ def convert_capture(capture: str, out_hc22000: str, on_line: Line,
             on_line(f"[hcx] {ln.strip()}")
     stopped = _tool_end(result, conv.path or CONVERTER, 120)
     if stopped:
+        if not result.seen_gone:
+            raise ToolTreeUnseen(stopped)
         raise RuntimeError(stopped)
     # A NONZERO exit means the converter itself FAILED (corrupt/truncated/unreadable capture,
     # a crash), NOT that the capture holds no handshake. hcxpcapngtool exits 0 even when it
@@ -642,6 +656,8 @@ def _read_show_results(hash_file: str, wordlist: str, hashcat_path: str,
         raise RuntimeError("hashcat result readback timed out") from None
     stopped = _tool_end(result, hashcat_path, 60)
     if stopped:
+        if not result.seen_gone:
+            raise ToolTreeUnseen(stopped)
         raise RuntimeError(stopped)
     if result.code not in (0, 1):
         raise RuntimeError(f"hashcat result readback ended with exit {result.code}")
@@ -707,7 +723,7 @@ def run_hashcat(hash_file: str, wordlist: str, on_line: Line,
     stopped = _tool_end(result, hc.path or HASHCAT, timeout)
     if stopped:
         on_line(f"[crack] {stopped}")
-        return CrackResult(cracked=False, detail=stopped)
+        return CrackResult(cracked=False, detail=stopped, tree_seen_gone=result.seen_gone)
 
     if rc not in (0, 1):
         detail = (f"hashcat failed (exit {rc}) — the wordlist was NOT tested; "
@@ -722,6 +738,10 @@ def run_hashcat(hash_file: str, wordlist: str, on_line: Line,
     try:
         creds = _read_show_results(hash_file, wordlist, hc.path or HASHCAT, on_line,
                                    on_proc=on_proc)
+    except ToolTreeUnseen as exc:
+        detail = f"could not read hashcat results: {exc}"
+        on_line(f"[crack] {detail}")
+        return CrackResult(cracked=False, detail=detail, tree_seen_gone=False)
     except RuntimeError as exc:
         detail = f"could not read hashcat results: {exc}"
         on_line(f"[crack] {detail}")
@@ -773,7 +793,7 @@ def run_aircrack(capture: str, wordlist: str, on_line: Line,
     stopped = _tool_end(result, ac.path or AIRCRACK, timeout)
     if stopped:
         on_line(f"[crack] {stopped}")
-        return CrackResult(cracked=False, detail=stopped)
+        return CrackResult(cracked=False, detail=stopped, tree_seen_gone=result.seen_gone)
 
     key = parse_aircrack_output(result.stdout) if rc == 0 else None
     if key is not None:

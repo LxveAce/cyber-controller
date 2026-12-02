@@ -71,6 +71,11 @@ class Removal(NamedTuple):
 # -- the list -------------------------------------------------------------------------------------
 
 REMOVALS = {
+    "src/core/crack_pipeline.py": {
+        "_aircrack_exhausted": Removal(NOT_DATA, {"a slice kept": 1},
+                                       "The tool's text lines after its network choice, "
+                                       "used to check whether it tried the wordlist."),
+    },
     "src/config/settings.py": {
         "_set_aside": Removal(WRITES_ITS_NEW_COPY, {"rename": 1},
                               "Settings that cannot be read, moved to a name no file has and "
@@ -567,9 +572,11 @@ REMOVALS = {
         "create_app.api_crack_job_status": Removal(NOT_DATA, {"a slice kept": 1},
                                                    "The last lines of a job's log in one "
                                                    "answer. The job keeps its own."),
-        "create_app.api_crack_run._remove_hash_file": Removal(NEVER_FINISHED, {"os.remove": 1},
-                                                              "The temp file of one crack's "
-                                                              "hash line."),
+        "create_app.api_crack_run._remove_hash_file": Removal(NEVER_FINISHED, {"rmtree": 1},
+                                                              "The scratch folder of one "
+                                                              "crack's hash line, removed "
+                                                              "only when its tool tree was "
+                                                              "seen gone."),
     },
     "src/ui/web/diagnostics_api.py": {
         "_Held.put": Removal(WORKING_STATE, {"popitem(last=False)": 1},

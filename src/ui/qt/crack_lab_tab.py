@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import shutil
 import tempfile
 import threading
 from pathlib import Path
@@ -47,6 +48,7 @@ from src.core.capture_export import (
     export_captures_csv,
     export_captures_json,
 )
+from src.core.flash_engine import CRACK_SCRATCH_FOLDER
 from src.ui.qt.plain_text import inform
 
 log = logging.getLogger(__name__)
@@ -92,6 +94,7 @@ class _CrackWorker(QThread):
     def run(self) -> None:  # noqa: D401 - QThread entry point
         emit = self.line.emit
         tmp_hash = None
+        scratch_folder = None
         try:
             tools = cp.detect_tools()
             if self._backend == "native":
@@ -108,7 +111,8 @@ class _CrackWorker(QThread):
                 if os.path.splitext(self._capture)[1].lower() == ".hc22000":
                     hash_file = self._capture
                 else:
-                    fd, hash_file = tempfile.mkstemp(suffix=".hc22000", prefix="cc_wifi_")
+                    scratch_folder = tempfile.mkdtemp(prefix=CRACK_SCRATCH_FOLDER)
+                    fd, hash_file = tempfile.mkstemp(suffix=".hc22000", dir=scratch_folder)
                     os.close(fd)
                     tmp_hash = hash_file  # ours to clean up (never the user's own .hc22000)
                     # Pass on_proc so Stop can kill hcxpcapngtool mid-convert (a large capture is slow).
@@ -123,16 +127,20 @@ class _CrackWorker(QThread):
                 if result is None:
                     result = cp.run_hashcat(hash_file, self._wordlist, emit, tools=tools,
                                             on_proc=self._register_proc)
+        except cp.ToolTreeUnseen as exc:
+            result = cp.CrackResult(detail=f"error: {exc}", tree_seen_gone=False)
         except Exception as exc:  # never let a worker exception kill the thread silently
             log.exception("wifi-audit crack worker failed")
             result = cp.CrackResult(detail=f"error: {exc}")
         finally:
-            if tmp_hash is not None:  # delete the temp .hc22000 we created (leak-free on any exit)
+            if tmp_hash is not None and not result.tree_seen_gone:
+                result = cp.with_retained_hash_file(result, tmp_hash)
+            if scratch_folder is not None and result.tree_seen_gone:
                 try:
-                    os.remove(tmp_hash)
+                    shutil.rmtree(scratch_folder)
                 except OSError:
                     pass
-        if self._stop and not result.cracked:
+        if self._stop and not result.cracked and result.tree_seen_gone:
             # The user cancelled: the killed child's nonzero exit would otherwise read as a tool error,
             # so report an honest "stopped" instead. But a crack that ALREADY succeeded (the key verified
             # in the race window between the crack returning and this stop check) must NOT be thrown away

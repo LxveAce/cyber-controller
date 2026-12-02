@@ -22,6 +22,8 @@ CHOSEN = "Choosing first network as target.\n"
      + "No valid handshakes\n", "", False),
     (TABLE + ROW.format(name="Cafe\n" + CHOSEN.rstrip("\n") + "\n" + PROGRESS)
      + CHOSEN + "No valid handshakes\n", "", False),
+    (TABLE + ROW.format(name="Ordinary") + CHOSEN
+     + "ESSID: Cafe 2/2 keys tested\nNo valid handshakes\n", "", False),
     (TABLE + ROW.format(name="Ordinary") + CHOSEN + "No valid handshakes\n",
      PROGRESS, False),
 ])
