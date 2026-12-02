@@ -1757,3 +1757,33 @@ def test_the_card_and_the_command_line_give_the_same_warning_for_a_password_alon
         "'password', and the encrypted vault then opens with that password alone, or with the "
         "recovery code. The key no longer opens it.")
     assert f'"{access_gate.ALONE_WORDS}"' in card
+
+
+# -- where a key is, is told by name -------------------------------------------------------------
+
+def test_a_key_s_place_is_told_by_its_name_and_never_by_its_path(home, caplog):
+    import logging
+    caplog.set_level(logging.INFO)
+    elsewhere, theirs = home.root / "mnt-usb", home.root / "their-stick"
+    elsewhere.mkdir()
+    theirs.mkdir()
+    (theirs / pk.KEY_FILENAME).write_text('{"version": 1, "key_id": "CCK-SOMEONE1", "secret": "'
+                                          + "ab" * 32 + '"}', encoding="utf-8")
+    said = []
+    for target, drives in ((elsewhere, home.drives), (home.root / "absent", home.drives),
+                           (theirs, [home.stick, theirs])):
+        with pytest.raises(gate_admin.Refused) as refused:
+            gate_admin.enroll_key(target, None, drives=drives)
+        said.append(str(refused.value))
+    gate_admin.enroll_key(home.stick, None, drives=home.drives)
+    made = home.root / "first-stick"
+    made.mkdir()
+    pk.create_physical_key(made)
+
+    assert "mnt-usb" in said[0] and "stick" in said[0]
+    assert "absent" in said[1]
+    assert pk.KEY_FILENAME in said[2] and "their-stick" in said[2]
+    logged = caplog.text
+    assert "stick" in logged and "first-stick" in logged
+    for words in (*said, logged):
+        assert str(home.root) not in words, words
