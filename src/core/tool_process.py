@@ -22,6 +22,7 @@ import subprocess
 import threading
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Callable, Optional
 
 #: How long esptool may print nothing before the app ends it, in seconds. esptool gives up
@@ -245,10 +246,11 @@ def _resume_process(process: subprocess.Popen) -> None:
 class _Tree:
     """A tool and every process it starts, held so that they can be ended together."""
 
-    def __init__(self, argv, env) -> None:
+    def __init__(self, argv, env, *, split: bool = False) -> None:
         flags = 0x4 if os.name == "nt" else 0  # CREATE_SUSPENDED
         self.process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT, bufsize=0, env=env,
+                                        stderr=subprocess.PIPE if split else subprocess.STDOUT,
+                                        bufsize=0, env=env,
                                         start_new_session=True, creationflags=flags)
         self._job: Optional[int] = None
         try:
@@ -256,6 +258,9 @@ class _Tree:
                 self._job = _job_holding(self.process.pid)
             self.output = self.process.stdout.fileno()
             os.set_blocking(self.output, False)
+            self.error = self.process.stderr.fileno() if split else None
+            if self.error is not None:
+                os.set_blocking(self.error, False)
             if os.name == "nt":
                 _resume_process(self.process)
         except BaseException:
@@ -308,6 +313,8 @@ class _Tree:
             _kernel32.CloseHandle(self._job)
             self._job = None
         self.process.stdout.close()
+        if self.process.stderr is not None:
+            self.process.stderr.close()
 
 
 def _bytes_from(output: int) -> Optional[bytes]:
@@ -320,7 +327,9 @@ def _bytes_from(output: int) -> Optional[bytes]:
 
 
 def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
-             *, whole: Optional[float] = None) -> "tuple[Optional[Cut], bool]":
+             *, whole: Optional[float] = None,
+             say_error: Optional[Callable[[str], None]] = None,
+             cancelled: Optional[threading.Event] = None) -> "tuple[Optional[Cut], bool]":
     """Pass each line the tool prints on to *say*, until the tool has ended and its output is
     closed, or until ``LEFT_OPEN`` seconds after it ended, when something it started still
     holds its output open. A last line with no line end is passed on too. Then end what is
@@ -331,19 +340,25 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
     tree there, and what the tool printed before it was ended is then read and passed on to
     its last line. None otherwise. And whether the tree was seen gone: only then is all that
     the tool printed known to have been read."""
-    decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), True)
-    text, heard, ended_at, output_open, cut = "", time.monotonic(), None, True, None
+    streams = []
+    outputs = [(tree.output, say)]
+    if getattr(tree, "error", None) is not None:
+        outputs.append((tree.error, say_error))
+    for output, callback in outputs:
+        streams.append({"output": output, "say": callback, "open": True, "text": "",
+                        "decoder": io.IncrementalNewlineDecoder(
+                            codecs.getincrementaldecoder("utf-8")("replace"), True)})
+    heard, ended_at, cut = time.monotonic(), None, None
     started_at = heard
 
-    def take(chunk: bytes) -> None:
-        nonlocal text
-        text += decoder.decode(chunk)
-        *lines, text = text.split("\n")
+    def take(stream: dict, chunk: bytes) -> None:
+        stream["text"] += stream["decoder"].decode(chunk)
+        *lines, stream["text"] = stream["text"].split("\n")
         for line in lines:
-            say(line)
+            stream["say"](line + "\n" if say_error is not None else line)
 
     while True:
-        if stop_asked() and not tree.gone():
+        if (stop_asked() or cancelled is not None and cancelled.is_set()) and not tree.gone():
             cut = CANCELLED
             break
         now = time.monotonic()
@@ -355,18 +370,23 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
             break
         if tree.process.poll() is not None:
             ended_at = ended_at or now
-            if output_open and now - ended_at >= LEFT_OPEN:
+            if any(stream["open"] for stream in streams) and now - ended_at >= LEFT_OPEN:
                 cut = OUTPUT_HELD
                 break
-        chunk = _bytes_from(tree.output) if output_open else None
-        if chunk:
+        chunks = [(stream, _bytes_from(stream["output"])) for stream in streams if stream["open"]]
+        if any(chunk for _, chunk in chunks):
+            for stream, chunk in chunks:
+                if chunk:
+                    take(stream, chunk)
+                elif chunk == b"":
+                    stream["open"] = False
             heard = time.monotonic()
-            take(chunk)
             continue
-        if chunk == b"":
-            output_open = False
+        for stream, chunk in chunks:
+            if chunk == b"":
+                stream["open"] = False
         if tree.process.poll() is not None:
-            if not output_open:
+            if not any(stream["open"] for stream in streams):
                 break
         time.sleep(_TICK)
     gone = tree.gone() or tree.end()
@@ -374,11 +394,18 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
         # The words of the work go by every line the tool printed before it was ended. A tree
         # that is gone has all it printed in the pipe; one that is not may go on printing.
         until = time.monotonic() + LEFT_OPEN
-        while output_open and time.monotonic() < until and (chunk := _bytes_from(tree.output)):
-            take(chunk)
-    text += decoder.decode(b"", final=True)
-    if text:
-        say(text)
+        while time.monotonic() < until:
+            chunks = [(stream, _bytes_from(stream["output"])) for stream in streams
+                      if stream["open"]]
+            if not any(chunk for _, chunk in chunks):
+                break
+            for stream, chunk in chunks:
+                if chunk:
+                    take(stream, chunk)
+    for stream in streams:
+        stream["text"] += stream["decoder"].decode(b"", final=True)
+        if stream["text"]:
+            stream["say"](stream["text"])
     return cut, gone
 
 
@@ -396,6 +423,65 @@ class CommandEcho(str):
 
 class RunnerNotice(str):
     """A status line from the runner, rather than a line printed by the tool."""
+
+
+class CaptureHandle:
+    """A thread-safe request to end an owned capture and anything it started."""
+
+    def __init__(self) -> None:
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def is_cancelled(self) -> bool:
+        return self._cancelled.is_set()
+
+
+@dataclass(frozen=True)
+class CaptureResult:
+    code: int
+    stdout: str
+    stderr: str
+    seen_gone: bool
+
+
+def capture(argv, *, whole: Optional[float], handle: Optional[CaptureHandle] = None,
+            on_line: Optional[Callable[[str, bool], None]] = None) -> CaptureResult:
+    """Capture both output streams while owning the tool's whole process tree.
+
+    *on_line* receives each line and whether it came from stderr. A cancelled handle starts
+    no next tool. A callback failure ends the tree before the exception reaches the caller.
+    """
+    if stop_asked() or handle is not None and handle.is_cancelled():
+        return CaptureResult(CANCELLED, "", "", True)
+    try:
+        tree = _Tree(argv, None, split=True)
+    except OSError:
+        return CaptureResult(NOT_STARTED, "", "", True)
+
+    stdout: list[str] = []
+    stderr: list[str] = []
+
+    def collect(parts: list[str], is_error: bool):
+        def say(line: str) -> None:
+            parts.append(line)
+            if on_line is not None:
+                on_line(line, is_error)
+        return say
+
+    gone = False
+    try:
+        cut, gone = _pass_on(tree, collect(stdout, False), TOOL_SILENCE, whole=whole,
+                             say_error=collect(stderr, True),
+                             cancelled=handle._cancelled if handle is not None else None)
+    except BaseException:
+        gone = tree.end()
+        raise
+    finally:
+        tree.close()
+    return CaptureResult(cut if cut is not None else tree.process.returncode,
+                         "".join(stdout), "".join(stderr), gone)
 
 
 def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: float,
