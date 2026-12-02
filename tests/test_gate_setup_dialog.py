@@ -344,6 +344,19 @@ def test_the_dialog_names_the_closed_vault_and_offers_gate_only_removal(
     assert not told or all("wrong" not in message for message in told)
 
 
+def test_the_dialog_opens_the_vault_before_removing_the_code(qapp, monkeypatch, tmp_path):
+    gsd, d, _asked, _told = _dialog_on_a_gate_with_a_password(monkeypatch, tmp_path)
+    from src.security import physical_key as pk
+    from src.security import vault
+
+    monkeypatch.setattr(d, "_written_down", lambda _code: True)
+    d._make_recovery_code()
+    monkeypatch.setattr(gsd, "warn", lambda *args: pytest.fail("no price question expected"))
+    d._remove_recovery_code()
+
+    assert not pk.has_recovery() and "recovery" not in vault.factors()
+
+
 def test_settings_tab_has_gate_button(qapp, monkeypatch, tmp_path):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
     from src.ui.qt.settings_tab import SettingsTab
