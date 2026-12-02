@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import hashlib
 import os
+import subprocess
 
 import pytest
 
 from src.core import os_catalog as oc
+from src.core import tool_process
 
 
 def _silent(_):  # on_line sink
@@ -249,14 +251,33 @@ def test_flash_checksums_sig_bad_sig_refuses(img, monkeypatch):
 _PARROT_FPR = "B711822346552E4D92DA02DF7A8286AF0E81EE4A"
 
 
-def _mock_gpg_status(monkeypatch, status):
+def _mock_gpg_status(monkeypatch, status, *, code=0, seen_gone=True):
     monkeypatch.setattr(oc, "_gpg", lambda: "gpg")
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_k:
+                        (_ for _ in ()).throw(AssertionError("must use owned capture")))
+    monkeypatch.setattr(tool_process, "capture", lambda *_a, **_k:
+                        tool_process.CaptureResult(code, status, "", seen_gone))
 
-    class _P:
-        def __init__(self):
-            self.stdout, self.stderr = status, ""
 
-    monkeypatch.setattr(oc.subprocess, "run", lambda *a, **k: _P())
+@pytest.mark.parametrize("verify,args", [
+    (oc.verify_gpg_detached, ("img", "sig")),
+    (oc.verify_gpg_clearsigned, ("hashes.txt",)),
+])
+@pytest.mark.parametrize("code,gone", [
+    (tool_process.NOT_STARTED, True),
+    (tool_process.TIMED_OUT, True),
+    (tool_process.OUTPUT_HELD, True),
+    (0, False),
+    (1, True),
+])
+def test_gpg_good_status_needs_zero_exit_and_whole_tree(monkeypatch, verify, args, code, gone):
+    status = f"[GNUPG:] VALIDSIG {_PARROT_FPR}\n[GNUPG:] GOODSIG\n"
+    _mock_gpg_status(monkeypatch, status, code=code, seen_gone=gone)
+    lines = []
+
+    assert verify(*args, _PARROT_FPR, lines.append) is not True
+    if isinstance(code, tool_process.Cut) or not gone:
+        assert any("tool" in line for line in lines)
 
 
 def test_verify_gpg_detached_no_fingerprint_defers_not_trusts(monkeypatch):
