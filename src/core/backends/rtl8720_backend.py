@@ -323,7 +323,8 @@ def _run_stream(argv: List[str], on_line: Line, timeout: int) -> RunResult:
             held = True
         on_line(line)
 
-    name = os.path.basename(argv[0])
+    name = (os.path.basename(argv[1]) if len(argv) > 1 and argv[1].lower().endswith(".py")
+            else os.path.basename(argv[0]))
     code = tool_process.run(argv, capture, echo="$ " + " ".join(argv),
                             name=name, silence=tool_process.TOOL_SILENCE,
                             whole=timeout)

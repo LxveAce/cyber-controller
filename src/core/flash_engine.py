@@ -1181,8 +1181,9 @@ class _Work:
     since: float
     #: A tool has the board to write to it or to erase it, or is about to have it.
     writing: bool = False
-    #: Something the app can stop has the board, or none has it yet. The Realtek tool, the
-    #: Rayhunter install and a copy to a UF2 drive are not on the runner.
+    #: Something the app can stop has the board, or none has it yet. The Realtek tool runs
+    #: under the runner but a user's cancel does not stop its write. The Rayhunter install
+    #: and a copy to a UF2 drive are outside the runner.
     can_stop: bool = True
     #: Set once the work is asked to stop. The runner of its tools looks at it.
     stop: threading.Event = field(default_factory=threading.Event)
@@ -1369,8 +1370,7 @@ class FlashEngine:
         """Mark the work of this thread as writing, just before a tool gets the board, in one
         step with a look at whether it was asked to stop. So a cancel finds the work writing, or
         stops it before the tool is started, and never both. False when it was asked to stop.
-        A tool that is not *stoppable* is not on the runner, and nothing the app has can stop
-        it once it has the board.
+        A tool that is not *stoppable* cannot be cut by a user's cancel once it has the board.
 
         Work that holds no port has no mark, and nothing can ask it to stop."""
         work = getattr(self._here, "work", None)
