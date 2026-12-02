@@ -181,6 +181,7 @@ CHOSEN_STOP = ("The firmware was chosen by you and is unverified. The app cannot
                "the board stopped transmitting.")
 CHOSEN_STOP_IDENTIFIED = ("The firmware was chosen by you. The app cannot tell whether the "
                           "board stopped transmitting.")
+STOP_ALL_NOT_SENT = ("STOP ALL sent this board nothing. The board may still be transmitting.")
 #: Why STOP ALL leaves out an LxveNode. Whether the base passes a typed line on to the board
 #: behind it is not read, so the far board's stop is not sent through it: a person types it.
 NODE_NOT_STOPPED = ("{port} is an LxveNode, which has nothing of its own to stop. STOP ALL was "
@@ -316,8 +317,7 @@ class BroadcastEngine:
                     note = (CHOSEN_STOP_IDENTIFIED if self._dm.port_state(port) is PortState.IDENTIFIED
                             else CHOSEN_STOP)
                     reason += f" {note}"
-                reason = (reason.rstrip(".") + ". STOP ALL sent this board nothing. "
-                          "The board may still be transmitting.")
+                reason = reason.rstrip(".") + ". " + STOP_ALL_NOT_SENT
             plan.skipped.append((port, fw or "(unknown)", reason))
 
         binding, number = self._bound(port)
@@ -472,12 +472,12 @@ class BroadcastEngine:
                                 nonlocal module, listen
                                 if not fw:
                                     return (), (f"STOP ALL was skipped for {cc.port}: its firmware is "
-                                                "unknown. The board may still be transmitting.")
+                                                "unknown.")
                                 module = get_protocol_module(fw)
                                 _, row = broadcast_capability(fw, BroadcastVerb.STOP_ALL)
                                 if row is None:
                                     return (), (f"STOP ALL was skipped for {cc.port}: {fw} has no "
-                                                "STOP ALL line. The board may still be transmitting.")
+                                                "STOP ALL line.")
                                 pre, command = row
                                 listen = (callable(getattr(module, "stop_answer", None))
                                           and cc.binding.wire is not None
@@ -540,6 +540,8 @@ class BroadcastEngine:
                         detail = "running another action"
                     if stop and forced:
                         detail += " " + (CHOSEN_STOP_IDENTIFIED if identified else CHOSEN_STOP)
+                    if stop and status == "skipped":
+                        detail = (detail.rstrip() + " " if detail else "") + STOP_ALL_NOT_SENT
             except Exception as failure:  # noqa: BLE001 - every board gives its own account
                 reason = str(failure).rstrip(".")
                 if sending:
