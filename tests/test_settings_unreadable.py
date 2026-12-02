@@ -487,6 +487,21 @@ def test_a_file_that_opens_again_keeps_its_saved_values_and_writes_the_held_edit
     assert path not in S._NOT_TO_WRITE and S.last_change_written()
 
 
+def test_a_second_refusal_still_holds_values_read_between_the_refusals(path, monkeypatch):
+    path.write_bytes(SAVED)
+    with monkeypatch.context() as stand_in:
+        refuse_to_open(stand_in, path)
+        S.patch_settings({"serial": {"default_baud": 230400}})
+
+    assert S.load_settings()["uploads"]["wigle_token"] == "secret"
+    with monkeypatch.context() as stand_in:
+        refuse_to_open(stand_in, path)
+        held = S.load_settings()
+        assert held["serial"]["default_baud"] == 230400
+        assert held["uploads"]["wigle_token"] == "secret"
+        assert not S.last_change_written()
+
+
 def test_a_refusal_to_open_is_no_unreadable_file_and_sets_nothing_aside(path, monkeypatch):
     path.write_bytes(SAVED)
     refuse_to_open(monkeypatch, path)
