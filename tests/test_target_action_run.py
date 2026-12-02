@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import logging
 import queue
 import sys
 import threading
@@ -383,6 +384,22 @@ def test_a_qt_activity_receiver_gets_the_clean_routed_echo(bench):
 
     assert board.wire == [command]
     assert seen == [("route", "info", "[COM3] > unlock [removed]")]
+
+
+def test_debug_log_holds_no_routed_password(bench, caplog):
+    board = bench.plug()
+    action = TargetAction("Join", "unlock hunter2", "Join a network", ActionCategory.UTILITY,
+                          pre_commands=["join -a 3 -p hunter2 and more"])
+
+    with caplog.at_level(logging.DEBUG, logger=action_resolver.__name__):
+        assert execute_action(action, "COM3", bench.dm, origin=Origin.PERSON)
+
+    assert board.wire == ["join -a 3 -p hunter2 and more", "unlock hunter2"]
+    assert [record.getMessage() for record in caplog.records
+            if record.name == action_resolver.__name__ and record.levelno == logging.DEBUG] == [
+        "Pre-command sent to COM3 with details: join -a 3 -p [removed]",
+        "Action sent to COM3 with details: unlock [removed]",
+    ]
 
 
 def test_a_nonsecret_route_keeps_its_echo_and_strips_a_name_line_end(bench, echoed,

@@ -397,9 +397,9 @@ def _echo_routed(device_port: str, cmd: str) -> None:
 
 def _log_sent(what: str, port: str, line: str) -> None:
     """Write that *line* went to *port*. The line carries the target's values, a network's name
-    among them, and INFO reaches the log file and the recent-log buffer: it gets the first word."""
+    among them. INFO gets the first word; DEBUG stops at the first known secret."""
     log.info("%s sent to %s: %s", what, port, first_word(line))
-    log.debug("%s sent to %s in full: %s", what, port, line)
+    log.debug("%s sent to %s with details: %s", what, port, without_secrets(line)[0])
 
 
 def _not_written(failure: Exception) -> bool:
