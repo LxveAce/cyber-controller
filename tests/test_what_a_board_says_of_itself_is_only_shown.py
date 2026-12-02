@@ -26,6 +26,9 @@ READERS = {
     "src/core/arm_gate.py",
     # The selected device's capability chips and detail line.
     "src/ui/web/app.py",
+    # Hands reported text to the redactor to take it out of a report.
+    # It makes no decision about the board.
+    "src/ui/web/diagnostics_api.py",
     "src/ui/web/static/reform.js",
     # The Qt windows' chips, detail line and lamp, which are being retired.
     "src/ui/qt/device_dashboard.py",
