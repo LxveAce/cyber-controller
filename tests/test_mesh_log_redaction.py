@@ -26,6 +26,19 @@ def test_an_uncertain_gate_refuses_a_redaction_only_view():
         watch.redact_text(_password())
 
 
+def test_manager_view_requires_the_same_live_connection():
+    dm = DeviceManager()
+    conn = InertConnection()
+    identified(dm, conn.port, conn)
+    dm.attach_connection(Device(conn.port, firmware="meshtastic"), conn, owner="inert")
+    watch = dm._wires[conn.port].watch
+    watch.feed("BOOTGATE enter password")
+    watch.unlock(_password(), lambda _line: watch.feed("ordinary output"), timeout=0)
+
+    old = InertConnection(conn.port)
+    assert dm.redacted_text_for(conn.port, old, _password()) is None
+
+
 def test_stream_debug_text_is_masked_and_dropped_when_the_view_fails(tmp_path, monkeypatch,
                                                                      caplog):
     dm = DeviceManager()
@@ -55,6 +68,7 @@ def test_stream_debug_text_is_masked_and_dropped_when_the_view_fails(tmp_path, m
         monkeypatch.setattr(watch, "redact_text", fails, raising=False)
         with caplog.at_level(logging.DEBUG):
             conn.feed((password + "\n").encode())
+        assert len(heard) == 1
         assert not any(password in line for line in heard)
         assert heard == ["[removed]"]
         assert not any(password in place for place in (str(heard), caplog.text))
