@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import types
 
@@ -65,6 +66,26 @@ def test_the_settings_say_where_the_unreadable_file_was_kept(client, path):
     assert body["problem"] == (
         f"Your settings could not be read. They were kept as {kept_name(path)}, "
         "and the defaults are in use.")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows holds open files against rename")
+def test_a_file_still_held_by_an_outside_reader_stays_run_only(client, path, monkeypatch):
+    path.write_bytes(GARBAGE)
+    real_rename = S.os.rename
+    attempts = []
+
+    def rename(source, target):
+        attempts.append(1)
+        return real_rename(source, target)
+
+    monkeypatch.setattr(S.os, "rename", rename)
+    with open(path, "rb"):
+        answer = client.post("/api/settings", json={"serial": {"default_baud": 230400}},
+                             headers={"X-CSRF-Token": "tok"})
+        assert answer.status_code == 200 and answer.get_json()["run_only"] is True
+        assert client.get("/api/settings").get_json()["settings"]["serial"]["default_baud"] == 230400
+        assert len(attempts) >= 2
+        assert path.read_bytes() == GARBAGE and path in S._NOT_TO_WRITE
 
 
 def test_the_problem_is_said_for_as_long_as_the_run_lasts(client, path):
