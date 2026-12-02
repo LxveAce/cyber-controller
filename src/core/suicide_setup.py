@@ -18,6 +18,7 @@ import argparse
 import importlib.util
 import inspect
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -259,7 +260,9 @@ def _nvs_generator_interface_error(selection) -> str | None:
         if probe.code == 0:
             return None
         output = "".join(output_parts)
-        detail = " ".join(str(output or "").split())[:240]
+        output = re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|"
+                        r"[PX^_][\s\S]*?(?:\x07|\x1b\\|$)|[ -/]*[0-~])", "", output)
+        detail = " ".join("".join(c for c in output if c.isprintable() or c.isspace()).split())[:240]
         suffix = f": {detail}" if detail else ""
         return f"the selected CLI-only generator rejected its generate interface ({label}){suffix}"
     except Exception as exc:  # noqa: BLE001 - readiness is a fail-closed UI boundary
