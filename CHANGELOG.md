@@ -523,6 +523,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The coloured LxveOS console prompt now produces the same prompt event as the plain one. A prompt event changes no arm gate state, and a nearby name can still write a whole prompt line.
 - A direct settings save reads the existing file before replacing it. If its contents cannot be read as settings, the original bytes are kept beside the file before the new settings are written. If the system refuses to open it, the file is left alone and the edit holds only until the app closes.
 - Settings save and reset, first-run acknowledgement, Recon Nmap, and RuView configuration responses include `run_only: true` when an edit holds only until the app closes. A written edit has no `run_only` field.
+- The Settings tab opens when an update has been checked and shows whether a beta, release candidate or final release is newer than the running version.
 
 ## [2.0.1] — 2026-09-04
 
