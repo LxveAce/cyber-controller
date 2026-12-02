@@ -215,6 +215,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Settings, Access Gate offers, after an unlock by the recovery code, a new password that alone opens the app, as `--set-admin-password` does.
 
 - The interactive `--flash-os` and `--flash-tails` erase questions name the drive model, capacity, volume labels, and kind, and warn about indistinguishable blank or copied media. The selected drive is checked again at the write boundary even with `--yes`, which skips only the question. On Linux and macOS, these bound writes require the app to run with administrator rights and refuse before the question otherwise. The existing OS drive list also marks fixed and unknown disks.
+- Closing a desktop webview or Qt window while board work or an OS image is active keeps the window open and names the work in one page notice. You can keep the app open or ask it to close after the work is safe to leave. A bounded wait error leaves the window open and names what is still running. An OS image still being checked stops before writing.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
