@@ -48,6 +48,26 @@ def test_run_stream_uses_the_owned_runner(monkeypatch):
     assert "progress" in log
 
 
+@pytest.mark.parametrize("answer, expected", [
+    (7, 7), (rtl.tool_process.NOT_STARTED, 127),
+    (rtl.tool_process.CANCELLED, -2), (rtl.tool_process.TIMED_OUT, -1),
+])
+def test_run_stream_keeps_failure_outcomes(monkeypatch, answer, expected):
+    monkeypatch.setattr(rtl.tool_process, "run", lambda *args, **kwargs: answer)
+    assert rtl._run_stream([sys.executable, "-c", "pass"], lambda _line: None, 7) == expected
+
+
+def test_run_stream_does_not_accept_a_tree_not_seen_gone(monkeypatch):
+    def run(argv, on_line, **options):
+        on_line(rtl.tool_process.RunnerNotice(f"[note] {rtl.tool_process.NOT_SEEN_GONE}"))
+        return 0
+
+    monkeypatch.setattr(rtl.tool_process, "run", run)
+    log = _Collector()
+    assert rtl._run_stream([sys.executable, "-c", "pass"], log, 7) == -1
+    assert rtl.tool_process.NOT_SEEN_GONE in log.text
+
+
 # --------------------------------------------------------------------------- #
 # Fakes / helpers
 # --------------------------------------------------------------------------- #

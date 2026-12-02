@@ -66,12 +66,11 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import sys
-import threading
 import time
 from typing import Callable, List, Optional
 
+from src.core import tool_process
 from src.core.tool_process import CommandEcho
 
 Line = Callable[[str], None]
@@ -308,69 +307,28 @@ def _tool_argv(tool: str, *args: str) -> List[str]:
 
 
 def _run_stream(argv: List[str], on_line: Line, timeout: int) -> int:
-    """Run *argv*, stream combined stdout/stderr line-by-line through *on_line*, return rc.
+    """Run rtltool in an owned tree and report its lines and result."""
+    held = False
 
-    On timeout — or any error from :meth:`subprocess.Popen.wait` — the child is killed and
-    reaped so it cannot keep holding the serial port (otherwise the next op fails with 'port
-    busy'). stdout is drained on a **separate daemon thread** so the wall-clock *timeout* is
-    enforced independently of the read loop; a child that stalls without emitting output or
-    exiting therefore cannot silently defeat it. Mirrors :func:`adb_backend._run_adb`.
-    Returns 127 if the executable itself is missing.
-    """
-    on_line(CommandEcho("$ " + " ".join(argv)))
-    try:
-        proc = subprocess.Popen(
-            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, text=True, bufsize=1,
-        )
-    except FileNotFoundError as e:
-        on_line(f"[error] {e}")
-        return 127
+    def capture(line: str) -> None:
+        nonlocal held
+        if isinstance(line, tool_process.RunnerNotice) and line == (
+                f"[note] {tool_process.NOT_SEEN_GONE}"):
+            held = True
+        on_line(line)
 
-    # Drain stdout on a side thread so proc.wait(timeout=...) below can fire while the child is
-    # stalled. A hung flasher — e.g. rtltool/ImageTool opened the COM port and is blocked waiting
-    # for a ROM-loader handshake that never comes because the BW16 is NOT in download mode —
-    # emits no further output and never reaches EOF. If we read inline, `for line in proc.stdout`
-    # blocks in readline() forever, proc.wait(timeout=...) is never reached, TimeoutExpired can
-    # never be raised, and the child is leaked holding the serial port.
-    def _reader() -> None:
-        try:
-            for line in proc.stdout:  # type: ignore[union-attr]
-                on_line(line.rstrip("\n"))
-        except Exception:
-            pass
-
-    reader = threading.Thread(target=_reader, daemon=True)
-    reader.start()
-    try:
-        proc.wait(timeout=timeout)
-        reader.join(timeout=5)
-    except subprocess.TimeoutExpired:
-        try:
-            proc.kill()
-            proc.wait(timeout=5)
-        except Exception:
-            pass
-        reader.join(timeout=5)
+    code = tool_process.run(argv, capture, echo="$ " + " ".join(argv),
+                            name=os.path.basename(argv[0]), silence=tool_process.TOOL_SILENCE,
+                            whole=timeout)
+    if code == tool_process.TIMED_OUT:
         on_line("[error] rtltool timed out")
         return -1
-    except Exception as e:
-        try:
-            proc.kill()
-            proc.wait(timeout=5)
-        except Exception:
-            pass
-        reader.join(timeout=5)
-        on_line(f"[error] {e}")
+    if held and code == 0:
+        on_line(f"[error] {tool_process.NOT_SEEN_GONE}")
         return -1
-    finally:
-        try:
-            if proc.stdout:
-                proc.stdout.close()
-        except Exception:
-            pass
-    on_line(f"[exit {proc.returncode}]")
-    return proc.returncode
+    if not isinstance(code, tool_process.Cut):
+        on_line(f"[exit {code}]")
+    return code
 
 
 class _Tee:
