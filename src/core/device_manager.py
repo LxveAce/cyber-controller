@@ -526,15 +526,17 @@ class DeviceManager:
                 else:
                     self._held_relay_gates.pop(device.port, None)
             wire = self._wires.get(device.port)
-            if wire is not None and self._relay_on_port(device.port):
-                wire.watch.relay = True
+            if wire is not None:
+                wire.watch.use_record(self._relay_on_port(device.port))
         log.info("Device added: %s", device.display_name)
 
-    def _relay_on_port(self, port: str) -> bool:
-        """Read the current record without waiting for the registry on the reader thread."""
+    def _relay_on_port(self, port: str) -> bool | None:
+        """Read node, named plain, or unnamed without waiting on the reader thread."""
         from src.protocols import resolve_protocol_name
         device = self._devices.get(port)
-        return device is not None and resolve_protocol_name(device.firmware) == "lxvenode"
+        if device is None or not device.firmware.strip():
+            return None
+        return resolve_protocol_name(device.firmware) == "lxvenode"
 
     def _give_back(self, device: Device) -> None:
         """Give *device*, the record of the board on a port that is there again, what was kept
@@ -641,8 +643,9 @@ class DeviceManager:
         dev.firmware_forced = forced
         from src.protocols import resolve_protocol_name
         wire = self._wires.get(port)
-        if wire is not None and resolve_protocol_name(firmware) == "lxvenode":
-            wire.watch.relay = True
+        if wire is not None:
+            wire.watch.use_record(
+                None if not firmware.strip() else resolve_protocol_name(firmware) == "lxvenode")
         return changed
 
     def _set_line(self, port: str) -> None:
@@ -787,6 +790,10 @@ class DeviceManager:
                 held = self._held_relay_gates.get(port)
                 if held is not None and held[0] is self._devices.get(port):
                     watch.restore_relay_gate(held[1])
+                record = self._relay_on_port(port)
+                watch.use_record(record)
+                if record is False:
+                    self._held_relay_gates.pop(port, None)
             conn.on_line(watch.feed)
 
             def _reconcile(_state, _conn=conn, _port=port):
@@ -838,8 +845,7 @@ class DeviceManager:
                     self._probe_tokens.pop(port, None)
                     self._connections[port] = conn
                     self._wires[port] = _Wire(conn, watch, time.monotonic(), wire_lock)
-                    if resolve_protocol_name(dev.firmware) == "lxvenode":
-                        watch.relay = True
+                    watch.use_record(self._relay_on_port(port))
                     dev.connected = True
                     if owner:
                         self._conn_owners.setdefault(port, set()).add(owner)
