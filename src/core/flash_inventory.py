@@ -88,7 +88,8 @@ def _selected(backend: str, raw: Mapping[str, Any]) -> tuple[str, str, str, str]
         if found and found == configured:
             source = "configured"
         elif found and os.path.dirname(found) in rtl8720_backend._realtek_tool_dirs():
-            source = "tools/realtek" if os.path.basename(os.path.dirname(found)) == "realtek" else "tools"
+            source = ("tools/realtek"
+                      if os.path.basename(os.path.dirname(found)) == "realtek" else "tools")
         else:
             source = "PATH" if found else ""
         return found, source, "", bad
@@ -160,9 +161,10 @@ def for_profile(raw: Mapping[str, Any], build: str = "",
                      "on PATH or name it with nrf_dfu_tool, then retry inspection.")
     if bad:
         next_step = f"The configured path {bad} was not found. Correct it, then retry inspection."
-    version, version_reason = (_version(path, backend) if check_versions and path else
-                               ("unknown", "Run a version check to inspect this program." if path else
-                                "The program was not found."))
+    version, version_reason = (
+        _version(path, backend) if check_versions and path else
+        ("unknown", "Run a version check to inspect this program." if path else
+         "The program was not found."))
     compatibility, compatibility_reason = _compatibility(backend, path, version)
     if compatibility == "incompatible":
         next_step = "Install adafruit-nrfutil or legacy nrfutil 6.x, then retry inspection."
