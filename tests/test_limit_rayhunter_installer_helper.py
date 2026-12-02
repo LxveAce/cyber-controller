@@ -7,6 +7,7 @@ adb or any other long-lived helper. The Python stand-in opens no device or port.
 import sys
 
 import psutil
+from process_completion import has_exited
 
 from src.core import flash_core, tool_process
 from src.core.backends import adb_backend
@@ -62,16 +63,12 @@ def test_limit_network_installer_exit_zero_with_held_child_reports_failure(
         assert lines[-1] == ("[error] " + flash_core.tool_ended(
             tool_process.OUTPUT_HELD, sys.executable).message)
         assert "stand-in-password" not in str(body)
-        try:
-            child = psutil.Process(int(pidfile.read_text()))
-            assert not child.is_running() or child.status() == psutil.STATUS_ZOMBIE
-        except psutil.NoSuchProcess:
-            pass
+        assert has_exited(int(pidfile.read_text()))
     finally:
         if pidfile.exists():
             try:
                 child = psutil.Process(int(pidfile.read_text()))
-                if child.is_running():
+                if not has_exited(child.pid):
                     child.kill()
                     child.wait(timeout=5)
             except psutil.NoSuchProcess:
