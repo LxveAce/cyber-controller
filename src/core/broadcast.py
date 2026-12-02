@@ -47,6 +47,14 @@ class BroadcastVerb(Enum):
     CUSTOM = "custom"  # raw firmware commands have no broadcast button
 
 
+def broadcast_capability(firmware: str, verb: BroadcastVerb):
+    """The registered firmware's row for one verb, with its module for unknown-name reporting."""
+    from src.protocols import get_protocol_module
+
+    module = get_protocol_module(firmware)
+    return module, getattr(module, "BROADCAST_CAPABILITIES", {}).get(verb) if module else None
+
+
 @dataclass(frozen=True)
 class BroadcastAction:
     """A high-level verb shown as one button; firmware-agnostic."""
@@ -290,13 +298,15 @@ class BroadcastEngine:
         board whose gate is in doubt is skipped as one at its gate is, but for STOP ALL: that
         is planned and held back at the send, so that its account says why that board got
         nothing."""
-        from src.protocols import get_protocol_module
         fw = (getattr(device, "firmware", "") or "").strip()
         port = getattr(device, "port", "?")
 
         def skipped(reason: str) -> None:
-            if verb is BroadcastVerb.STOP_ALL and getattr(device, "firmware_forced", False):
-                reason += f" {CHOSEN_STOP} The board may still be transmitting."
+            if verb is BroadcastVerb.STOP_ALL:
+                if getattr(device, "firmware_forced", False):
+                    reason += f" {CHOSEN_STOP}"
+                reason = (reason.rstrip(".") + ". STOP ALL sent this board nothing. "
+                          "The board may still be transmitting.")
             plan.skipped.append((port, fw or "(unknown)", reason))
 
         binding, number = self._bound(port)
@@ -308,20 +318,16 @@ class BroadcastEngine:
             skipped(why)
             return
         if not fw:
-            reason = "firmware unknown"
-            if verb is BroadcastVerb.STOP_ALL:
-                reason += ". The board may still be transmitting."
-            skipped(reason)
+            skipped("firmware unknown")
             return
-        mod = get_protocol_module(fw)
-        caps = getattr(mod, "BROADCAST_CAPABILITIES", {}) if mod else {}
+        mod, row = broadcast_capability(fw, verb)
         if not mod:
             skipped("firmware unknown")
             return
-        if verb not in caps:
+        if row is None:
             skipped(_unsupported(device, verb))
             return
-        pre, cmd = caps[verb]
+        pre, cmd = row
         plan.concrete.append(_concrete(plan.action, port, fw, tuple(pre), cmd, binding, number,
                                        doubt))
 
@@ -428,9 +434,7 @@ class BroadcastEngine:
                             if not fw:
                                 return (), (f"STOP ALL was skipped for {cc.port}: its firmware is "
                                             "unknown. The board may still be transmitting.")
-                            mod = get_protocol_module(fw)
-                            caps = getattr(mod, "BROADCAST_CAPABILITIES", {}) if mod else {}
-                            row = caps.get(BroadcastVerb.STOP_ALL)
+                            _, row = broadcast_capability(fw, BroadcastVerb.STOP_ALL)
                             if row is None:
                                 return (), (f"STOP ALL was skipped for {cc.port}: {fw} has no "
                                             "STOP ALL line. The board may still be transmitting.")

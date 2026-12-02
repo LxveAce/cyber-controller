@@ -5,6 +5,7 @@ from typing import Callable
 
 from flask import jsonify, session
 
+from src.core.broadcast import BroadcastVerb, broadcast_capability
 from src.core.device_manager import DeviceManager, PortState, can_choose_firmware
 from src.protocols import resolve_protocol_name
 
@@ -64,12 +65,18 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
                        "at a Dead Man's Switch gate the app has not seen.")
         else:
             if name:
+                _, stop_row = broadcast_capability(name, BroadcastVerb.STOP_ALL)
+                stop_words = (f"STOP ALL will send {name}'s stop lines to this board."
+                              if stop_row is not None else
+                              f"STOP ALL will send this board nothing because {name} has no "
+                              "STOP ALL line. The board may still be transmitting.")
                 message = (f"Firmware choice cleared for {port}. The earlier name {name} is back, "
-                           "unproven. STOP ALL will reach this board as that firmware. Press Identify "
-                           "to check what it runs. The app has not proved what this board runs.")
+                           f"unproven. {stop_words} Press Identify to check what it runs. "
+                           "The app has not proved what this board runs.")
             else:
                 message = (f"Firmware choice cleared for {port}. STOP ALL will skip this board "
-                           "until Identify names it. The board may still be transmitting. "
+                           "and send it nothing until Identify names it. "
+                           "The board may still be transmitting. "
                            "The app has not proved what this board runs.")
         details = {"user": session.get("user"), "port": port,
                    "from_firmware": transition["from"], "to_firmware": transition["to"]}
