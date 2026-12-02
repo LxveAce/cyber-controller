@@ -60,6 +60,18 @@ def test_adb_does_not_accept_a_tree_not_seen_gone(monkeypatch):
     assert adb.tool_process.NOT_SEEN_GONE in lines[-1]
 
 
+def test_adb_captured_output_excludes_runner_notices(monkeypatch):
+    def run(argv, on_line, **options):
+        on_line("adb row")
+        on_line(adb.tool_process.RunnerNotice(
+            "[ended] adb ran for 30 seconds, so the app ended it."))
+        return adb.tool_process.TIMED_OUT
+
+    monkeypatch.setattr(adb.tool_process, "run", run)
+    code, output = adb._run_adb([sys.executable, "-c", "pass"], lambda _line: None)
+    assert code == -1 and output == "adb row"
+
+
 # ── _host_allowed (narrower than sd_backend — github only, no kali) ────────
 @pytest.mark.parametrize("host,ok", [
     ("github.com", True),
