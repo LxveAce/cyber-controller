@@ -387,6 +387,22 @@ def test_writer_refuses_a_reused_disk_path_before_raw_open(tmp_path, monkeypatch
                        expected_target=selected)
 
 
+def test_writer_refuses_same_reader_with_changed_medium_before_raw_open(tmp_path, monkeypatch):
+    image = tmp_path / "image.iso"
+    image.write_bytes(b"image bytes")
+    selected = {"device": "fake-disk", "name": "Reader", "size": 100, "bus": "USB",
+                "removable": True, "identity": "reader-serial", "medium_id": "card-a",
+                "disk_id": "", "system": False, "boot": False, "fixed": False,
+                "labels": ["BOOT"], "labels_known": True}
+    monkeypatch.setattr(sd, "detect_sd_cards", lambda _line: [dict(selected, medium_id="card-b")])
+    monkeypatch.setattr(sd.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(sd, "_write_windows", lambda *_a, **_k: pytest.fail("raw open"))
+
+    with pytest.raises(ValueError, match="medium_id"):
+        sd.write_image(str(image), "fake-disk", lambda _line: None, confirmed=True,
+                       expected_target=selected)
+
+
 def test_windows_locks_volume_before_opening_its_disk(tmp_path, monkeypatch):
     image = tmp_path / "image.iso"
     image.write_bytes(b"image bytes")
