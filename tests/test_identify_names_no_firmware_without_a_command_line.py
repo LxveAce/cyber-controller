@@ -126,7 +126,7 @@ def kept(display: str, known: str) -> str:
 
 
 def took(display: str, taken: str) -> str:
-    return such_a_line(display) + f"The app took {taken}, whose own lines are in the answer."
+    return such_a_line(display) + f"The app took {taken}."
 
 
 def test_the_words_name_the_firmware_of_most_lines_and_promise_no_hand():
@@ -216,6 +216,14 @@ def test_the_count_takes_such_a_firmware_only_when_none_with_a_command_line_answ
     assert detect_firmware([line] * 3 + ["scanall"]) == "marauder"
     assert firmware_proof([line] * 3, Device(port=PORT)) == (firmware, line.strip())
     assert firmware_proof([line] * 3, Device(port=PORT, firmware="marauder")) == ("", "")
+
+
+def test_a_firmware_tag_at_the_start_owns_the_whole_line():
+    assert detect_firmware(["[DIV] scanall"]) == "esp32-div"
+    assert detect_firmware(['[flockyou] ssid="flock scanall"']) == "flock-you"
+    assert firmware_proof(
+        ['[flockyou] ssid="flock scanall"'], Device(port=PORT, firmware="marauder")
+    ) == ("", "")
 
 
 def test_a_tie_between_such_firmwares_goes_to_the_first_as_before():

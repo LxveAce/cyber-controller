@@ -68,7 +68,7 @@ class HandshakeResult:
     for a person when there is more to say than these. ``not_sure`` says why the answer is
     doubtful: ``"no-cli"``, a line of it names a firmware with no command line, and the board
     has one with a command line all the same; ``"two"``, it named two firmwares with a command
-    line and ``firmware`` is the one most of its lines name; else ``""``."""
+    line; else ``""``."""
 
     health: str
     banner: str = ""
@@ -112,17 +112,39 @@ def probe_commands_for(device) -> list[str]:
 
 
 #: Said when an answer has a line of a firmware with no command line, and the app kept the
-#: firmware with a command line the board was known to run (``KEPT``), or took one whose own
-#: lines are in the answer (``TOOK``).
+#: firmware with a command line the board was known to run (``KEPT``), or took one (``TOOK``).
 NAMES_NO_COMMAND_LINE = (
     "{port} printed a line that names {firmware}, which has no command line. A device nearby "
     "can send a name that looks like such a line. The app {did}.")
 KEPT = "kept {firmware}"
-TOOK = "took {firmware}, whose own lines are in the answer"
+TOOK = "took {firmware}"
 #: Said when an answer has lines of two firmwares with a command line.
 NAMES_TWO = (
     "{port} printed lines that name both {taken} and {other}. A device nearby can send a name "
-    "that looks like a firmware's own line. The app took {taken}, which most of the lines name.")
+    "that looks like a firmware's own line. The app took {taken}.")
+
+
+OWN_LINE_STARTS = {
+    "esp32-div": ("[div]", "esp32-div", "cifertech"),
+    "halehound": ("[guardian]", "[mousejack]", "[nrf24]", "[iot]", "[wifi_sta]", "halehound"),
+    "bluejammer": ("bluejammer", "bluej-v2", "@emensta", "noconn1337", "nrf24"),
+    "flock-you": ("[flockyou]",),
+    "drone-mesh": ("drone:",),
+    "csi-sensor": ("csi presence=",),
+    "meshtastic": ("meshtastic", "toradio", "fromradio"),
+    "lxvenode": ("lxvenode/", "lxnode/"),
+    "lxveos": ("lxveos/",),
+    "ghost-esp": ("ghostesp", "[ghost]", "ghost esp"),
+    "bw16": ("[vampire deauther ready]", "rtl_halblemacinit", "rltk_wlan", "amebad"),
+}
+
+
+def _own_line(line: str) -> str:
+    start = line.strip().lower()
+    for firmware, prefixes in OWN_LINE_STARTS.items():
+        if start.startswith(prefixes):
+            return firmware
+    return ""
 
 
 def _said(lines, sent) -> "list[str]":
@@ -145,10 +167,10 @@ def firmware_proof(lines, device, sent=()) -> "tuple[str, str]":
     if not said:
         return ("", "")
 
-    def claimed_by(proto) -> str:
+    def claimed_by(proto, name: str) -> str:
         for ln in said:
             try:
-                if proto.identify(ln):
+                if _own_line(ln) in ("", name) and proto.identify(ln):
                     return ln[:120]
             except Exception:  # noqa: BLE001
                 pass
@@ -157,7 +179,7 @@ def firmware_proof(lines, device, sent=()) -> "tuple[str, str]":
     known = (getattr(device, "firmware", "") or "") if _has_known_firmware(device) else ""
     if known:
         proto = _protocol_for(device)
-        banner = claimed_by(proto) if proto is not None else ""
+        banner = claimed_by(proto, known) if proto is not None else ""
         if banner:
             return (known, banner)
         if getattr(device, "firmware_forced", False):
@@ -168,7 +190,7 @@ def firmware_proof(lines, device, sent=()) -> "tuple[str, str]":
         return ("", "")
     try:
         from src.protocols import get_protocol
-        return (detected, claimed_by(get_protocol(detected)))
+        return (detected, claimed_by(get_protocol(detected), detected))
     except Exception:  # noqa: BLE001
         return ("", "")
 
@@ -189,7 +211,7 @@ def _claims(lines) -> "dict[str, int]":
         score = 0
         for ln in lines:
             try:
-                if ln and proto.identify(ln):
+                if ln and _own_line(ln) in ("", name) and proto.identify(ln):
                     score += 1
             except Exception:  # noqa: BLE001 -- a parser that chokes on a line claims nothing
                 pass
