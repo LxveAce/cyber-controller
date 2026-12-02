@@ -635,7 +635,7 @@ def test_a_full_survey_that_is_kept_says_how_many_rows_it_could_not_keep(
         ("02:00:00:aa:bb:03", 1)] and service.sightings(started.id)[1] == 2
     found, unreadable = service.kept()
     assert unreadable == [] and [[one.address for one in rows] for _scan, rows in found] == [
-        ["02:00:00:aa:bb:01"]], "the inventory has what the survey heard"
+        ["02:00:00:aa:bb:03"]], "the inventory has the newest sighting"
     assert [listed.hosts for listed in service.list()] == [[]]
 
     sightings.refuse = scans.refuse = ()
