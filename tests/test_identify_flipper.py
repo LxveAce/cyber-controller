@@ -218,6 +218,13 @@ class SilentPort(Recorder):
     board answering behind it, or a command line that qFlipper holds."""
 
 
+class RefusingHigh(SilentPort):
+    def _set(self, line: str, value: bool) -> None:
+        if self.is_open and line == "dtr" and value:
+            raise OSError("the port refused high DTR")
+        super()._set(line, value)
+
+
 class Printing(Recorder):
     """A board that prints *text* each time a line is written to it, as a board behind a
     Flipper's USB-UART bridge prints the names it hears while it scans."""
@@ -577,6 +584,43 @@ def test_a_flipper_that_answered_and_then_does_not_is_unknown_again_with_its_lin
     assert not result.identified and result.note == SILENT_AFTER_AN_ANSWER
 
 
+def test_a_refused_high_set_does_not_report_a_fall(monkeypatch, unplug):
+    port = RefusingHigh()
+    dm, conn = plug(monkeypatch, port)
+    unplug(dm)
+    conn.set_dtr(True)
+    assert conn.dtr and not conn.dtr_taken
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert not result.identified and result.note == SILENT
+    assert dm.port_state("COM7") is PortState.UNKNOWN
+    assert not port.dtr and not conn.dtr_taken
+
+
+def test_a_refused_low_set_does_not_report_a_fall(monkeypatch, unplug):
+    class RefusingLow(Bridging):
+        refuse_low = False
+
+        def _set(self, line: str, value: bool) -> None:
+            if self.is_open and line == "dtr" and not value and self.refuse_low:
+                raise OSError("the port refused low DTR")
+            super()._set(line, value)
+
+    port = RefusingLow()
+    dm, conn = plug(monkeypatch, port)
+    unplug(dm)
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0).identified
+    assert conn.dtr_taken
+    port.bridge = port.refuse_low = True
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert not result.identified and result.note == SILENT
+    assert dm.port_state("COM7") is PortState.UNKNOWN
+    assert port.dtr and conn.dtr_taken
+
+
 def test_a_firmware_that_holds_no_line_set_after_a_flippers_answer_lowers_it(
         monkeypatch, unplug):
     # The app's own guess of a firmware, as the desktop window makes one for a board it detects.
@@ -674,6 +718,10 @@ class Opened:
         answered = self.answered
 
         class Answering(Board):
+            @property
+            def dtr_taken(self):
+                return self.is_connected and self.dtr
+
             def write(self, text):
                 super().write(text)
                 if self.answers.get(text):
@@ -1035,6 +1083,10 @@ class Ending(Board):
         self.dtr = dtr
 
     @property
+    def dtr_taken(self):
+        return self.is_connected and self.dtr
+
+    @property
     def line_ending(self) -> str:
         return self._end
 
@@ -1115,6 +1167,10 @@ class Noted(Board):
         self.events: list = []
         self.on_set = lambda value: None
         self.on_listen = lambda: None
+
+    @property
+    def dtr_taken(self):
+        return self.is_connected and self.dtr
 
     def on_line(self, cb):
         super().on_line(cb)

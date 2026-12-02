@@ -54,8 +54,8 @@ FLIPPER_SILENT = (
     "This port has a Flipper Zero's USB identity, but its command line did not answer. It may "
     "be in USB-UART bridge mode, or in use by qFlipper.")
 
-#: What identify says when such a port did not answer and its DTR line, high as it was asked,
-#: is low again: what may have happened, and how the person gets the board back.
+#: What identify says when such a port did not answer and its DTR line went from high to low:
+#: what may have happened, and how the person gets the board back.
 FLIPPER_SILENT_AFTER_AN_ANSWER = (
     "This Flipper Zero answered earlier on this connection, but its command line did not answer "
     "now. It may be busy with a command, in USB-UART bridge mode, or in use by another program. "
@@ -1458,12 +1458,12 @@ class DeviceManager:
         for the command line's own sentence for a line that is no command, whole, with that
         word in it. That alone makes the port a Flipper's, and the line stays high on this
         connection until a later question goes unanswered: a name a board prints from the air
-        cannot hold a word made a moment ago here. Otherwise DTR is low again before this
+        cannot hold a word made a moment ago here. Otherwise DTR is asked low again before this
         returns, also when the port answered an earlier question: the same silence is what an
         ESP32 behind the bridge looks like. The port is then unknown again, and the result's
         ``note`` is :data:`FLIPPER_SILENT`, or :data:`FLIPPER_SILENT_AFTER_AN_ANSWER` where the
-        line was high as the question went out and is low at its end. The word goes to the
-        board and into no log, record or error.
+        port took a high line as the question went out and took a low line by its end. The word
+        goes to the board and into no log, record or error.
         RTS is never raised. A port a person marked a Flipper is asked the same word, its line
         high on their word, since no line a board prints by itself names a Flipper. A probe holds
         the line from the write that raises it to its end. The end of an older probe leaves the
@@ -1527,7 +1527,7 @@ class DeviceManager:
         if ask_flipper:
             word = (self._probe_word or new_word)()
             expect = ("flipper", word, answers(word))
-        # Whether the line was high as the question went out, before it was asked.
+        # Whether the port took a high line before the question, not just what was asked for.
         was_high = False
 
         def admitted(put: Callable[[], Any]) -> Any:
@@ -1543,7 +1543,7 @@ class DeviceManager:
                         if self._probe_tokens.get(port) is not token:
                             raise SendRefused(IDENTIFY_OVERTAKEN)
                     if ask_flipper:
-                        was_high = conn.dtr
+                        was_high = conn.dtr_taken
                         own.asker = token
                         own.answered_on = own.proven_at = None
                         conn.set_dtr(True)
@@ -1600,9 +1600,8 @@ class DeviceManager:
             if changed or moved or proven:
                 self._fire_changed(dev)
         if ask_flipper and flipper_identity and not result.identified:
-            # What the line did, as the connection was told: high as the question went out,
-            # and low now that the probe has ended.
-            fell = was_high and not conn.dtr
+            # The port took high before the question and took low by the probe's end.
+            fell = was_high and not conn.dtr_taken
             return replace(result, note=FLIPPER_SILENT_AFTER_AN_ANSWER if fell
                            else FLIPPER_SILENT)
         return result
