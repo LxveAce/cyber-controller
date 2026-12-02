@@ -694,18 +694,18 @@ class DeviceManager:
         """Set *dev*'s firmware and whether a person chose it, and say whether either changed.
         A probe in flight on *port* is then out of date. Call with the lock held, and then
         :meth:`_set_line` when it changed."""
-        changed = dev.firmware != firmware or dev.firmware_forced != forced
+        name_changed = dev.firmware != firmware
+        changed = name_changed or dev.firmware_forced != forced
         conn = self._connections.get(port)
         wire = self._wire_for(port)
         own_wire = wire if wire is not None and wire.conn is conn else None
         link_proven = conn is not None and own_wire is None and isinstance(
             getattr(conn, "authenticated_at", None), float)
-        drop_proof = (changed or forced) and not proved_by_identify and (
+        drop_proof = name_changed and not proved_by_identify and (
             (own_wire is not None and (own_wire.proven_at is not None
                                        or own_wire.answered_on is not None)) or link_proven)
-        if changed or drop_proof:
-            self._probe_tokens.pop(port, None)
-            self._firmware_generation[port] = self._firmware_generation.get(port, 0) + 1
+        self._probe_tokens.pop(port, None)
+        self._firmware_generation[port] = self._firmware_generation.get(port, 0) + 1
         if forced and not dev.firmware_forced:
             conn = self._connections.get(port)
             self._choice_before[port] = (dev, conn, wire.epoch if wire is not None else 0,
@@ -1583,9 +1583,6 @@ class DeviceManager:
                             proven = True
                             if ask_flipper:
                                 wire.answered_on = wire.epoch
-                            if not moved:
-                                self._firmware_generation[port] = (
-                                    self._firmware_generation.get(port, 0) + 1)
                 if moved or (ask_flipper and own.asker is token):
                     self._set_line(port)
         finally:

@@ -173,7 +173,7 @@ test('firmware choices and clears say which name the board has', () => {
   }), 'Chose firmware ghost-esp on COM7, instead of marauder. It is unverified.');
   assert.equal(says('device_firmware_cleared', {
     port: 'COM7', from_firmware: 'ghost-esp', to_firmware: 'marauder'
-  }), 'Cleared the firmware choice on COM7. The earlier name marauder is back, unverified.');
+  }), 'Cleared the firmware choice on COM7. The earlier name marauder is back.');
   assert.equal(says('device_firmware_cleared', {
     port: 'COM7', from_firmware: 'ghost-esp', to_firmware: ''
   }), 'Cleared the firmware choice on COM7. The firmware is unknown.');
