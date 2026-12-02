@@ -540,6 +540,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - ADB, Realtek and the CYD flash probe now ask the system to end the tool and its children on a whole-run timeout or cancellation. A child that keeps printing after its parent exits no longer bypasses the limit or a stop. A Realtek flash says when the app ended its tool and that the board's state is unknown; if the tree was not seen gone, it warns that the port may still be held. Closing does not cut a CYD probe write, and an unconfirmed cancel is refused while it writes.
 - A whole image whose primary bootloader record crosses into the partition table, or whose table record lies outside its sector, is still listed as a whole image and is refused before any write, including a write at a place named by hand. A zero-length primary record is refused too.
 - An app alone is refused when any other partition overlaps the sectors its write would erase, or the slot data it would erase. A record contained inside the app, one extending into it from before its start, and two records claiming the same factory, slot-data or OTA-slot role stop before the write. Partition names in refusals are quoted as plain escaped text.
+- A routed command with a known password now shows `[removed]` from the first password onward in the activity echo, including the Qt terminal. The full command still goes to the board, and a command without a known password keeps its echo.
 
 ## [2.0.1] — 2026-09-04
 
