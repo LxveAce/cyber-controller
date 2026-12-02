@@ -91,6 +91,15 @@ def test_serial_card_has_eight_rates_and_flash_card_is_unchanged(workspace):
 
 
 @pytest.mark.parametrize("rate", RATES)
+def test_serial_choice_is_not_new_flash_choice(workspace, rate):
+    client, _, path = workspace
+    answer = client.post("/api/settings", json={"flash": {"flash_baud": rate}}, headers=TOKEN)
+    assert answer.status_code == 400
+    assert answer.get_json()["errors"] == ["flash.flash_baud"]
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("rate", RATES)
 def test_refused_file_keeps_rate_for_run_then_writes_pending_edits(workspace, monkeypatch, rate):
     client, _, path = workspace
     path.write_text('{"serial": {"default_baud": 9600}}', encoding="utf-8")
