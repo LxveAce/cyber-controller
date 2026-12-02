@@ -34,10 +34,14 @@ def test_is_windows_is_bool():
     assert isinstance(defender.is_windows(), bool)
 
 
-def test_status_queries_never_crash():
-    # Off Windows -> None; on Windows -> True/False. Either way, never raises.
-    assert defender.pua_protection_on() in (True, False, None)
-    assert defender.realtime_on() in (True, False, None)
+def test_status_queries_read_completed_probe_output(monkeypatch):
+    answers = iter((tool_process.CaptureResult(0, "1\n", "", True),
+                    tool_process.CaptureResult(0, "True\n", "", True)))
+    monkeypatch.setattr(defender, "is_windows", lambda: True)
+    monkeypatch.setattr(tool_process, "capture", lambda *_a, **_k: next(answers))
+
+    assert defender.pua_protection_on() is True
+    assert defender.realtime_on() is True
 
 
 def test_status_probe_requires_a_completed_owned_tree(monkeypatch):
