@@ -314,7 +314,7 @@ def test_runtime_rejects_zero_exit_with_unseen_child(monkeypatch, tmp_path):
     available, reason = suicide_setup.dms_runtime_status()
 
     assert not available
-    assert "not seen to end" in reason
+    assert "could not see the tool end" in reason
 
 
 def test_runtime_rejects_incompatible_build_bundle_before_prompt(monkeypatch, tmp_path):
