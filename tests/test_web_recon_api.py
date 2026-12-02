@@ -245,6 +245,23 @@ def test_the_nmap_path_is_saved_only_after_it_answers_as_nmap(rig, settings):
     assert settings["recon"] == {"nmap_path": ""}
 
 
+def test_nmap_path_with_unseen_version_tree_is_refused(rig, settings, tmp_path, monkeypatch):
+    from src.core import tool_process
+    from src.core.recon import nmap_runner
+
+    executable = tmp_path / "nmap.exe"
+    executable.touch()
+    rig.service._find_nmap = lambda configured: nmap_runner.find_nmap(
+        configured, which=lambda name: None, environ={})
+    monkeypatch.setattr(tool_process, "capture", lambda *args, **kwargs:
+                        tool_process.CaptureResult(0, "Nmap version 7.95\n", "", False))
+
+    response = rig.post("/api/recon/engines/nmap", {"path": str(executable)})
+    assert response.status_code == 400
+    assert "did not answer" in response.get_json()["message"]
+    assert "recon" not in settings
+
+
 def test_the_nmap_path_cannot_be_set_while_the_app_is_open_to_other_devices(tmp_path, settings):
     """Whoever sets this path chooses a program this computer will run."""
     lan = Rig(tmp_path, local=False)
