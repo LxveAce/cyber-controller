@@ -2477,6 +2477,27 @@ def test_literal_and_actual_line_ends_keep_their_query_boundaries(text, out, cou
     check(text, Known(), out, {"secret": count} if count else {})
 
 
+def test_a_literal_line_end_keeps_other_known_values_visible_to_the_redactor():
+    known = Known(secrets=("other-secret",), network_names=("NearbyNet",))
+    check(f"{ASSET}?sig=sample\\nstatus=failed other-secret NearbyNet", known,
+          f"{ASSET}<secret>\\nstatus=failed <secret> <network-name>",
+          {"secret": 2, "network-name": 1})
+    assert known.secrets == ("other-secret",)
+    assert known.network_names == ("NearbyNet",)
+
+
+def test_many_literal_line_ends_and_signed_fields_are_read_once(monkeypatch):
+    shape = "?sig=sample\\n&jwt=second\\nstatus=failed " * 20000
+    signed: list[int] = []
+    queries: list[int] = []
+    monkeypatch.setattr(redaction, "_SIGNED", _Handed(redaction._SIGNED, signed))
+    monkeypatch.setattr(redaction, "_QUERY", _ReadTo(redaction._QUERY, queries))
+    found = list(redaction._signed_queries(shape))
+    assert len(found) == 40000
+    assert sum(signed) <= len(shape)
+    assert sum(queries) <= len(shape)
+
+
 @pytest.mark.parametrize("text, out", [
     (f"{ASSET}?sp=r&sv=2018-11-09&sig=AbC%2Bd%3D&jwt=eyJ0.eyJz.c2ln&rscd=attachment",
      f"{ASSET}<secret>"),

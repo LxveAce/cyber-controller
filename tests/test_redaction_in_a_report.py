@@ -10,6 +10,12 @@ from __future__ import annotations
 import pytest
 
 from src.core import diagnostics
+from src.core.cross_comm import AutoRouter, EventBus, RoutingRule, TargetPool
+from src.core.serial_handler import ConnectionState, SerialConnection
+from src.core.target_ingest import TargetIngestor
+from src.models.target import TargetType
+from src.protocols import get_protocol
+from tests.test_bytes_are_heard import _Reads
 from tests.test_diagnostics_report import report, said
 from tests.test_redaction import _here, _short_names
 
@@ -108,3 +114,45 @@ def test_a_literal_line_end_after_a_signed_link_keeps_the_next_report_field(ring
     assert "note_url=https://example.invalid/firmware<secret>\\nnote_status=failed" in made.text
     assert "log_url=https://example.invalid/firmware<secret>\\nlog_status=failed" in made.text
     assert made.removed["secret"] == 2
+
+
+@pytest.mark.parametrize("end", ("", "\n", "\r\n", "\r"),
+                         ids=("whole", "lf-cut", "crlf-cut", "cr-cut"))
+@pytest.mark.parametrize("position", (0, 1, 2), ids=("first", "middle", "last"))
+def test_a_network_name_with_signed_links_stays_data_and_keeps_report_fields(end, position):
+    bus = EventBus()
+    pool = TargetPool(bus)
+    sent: list[tuple[str, str]] = []
+    decisions: list[str] = []
+    bus.subscribe("route.fired", lambda topic, _payload: decisions.append(topic))
+    bus.subscribe("route.refused", lambda topic, _payload: decisions.append(topic))
+    bus.subscribe("route.uncertain", lambda topic, _payload: decisions.append(topic))
+    router = AutoRouter(bus, lambda port, command: sent.append((port, command)),
+                        needs_confirm=lambda _port, _command: False)
+    router.add_rule(RoutingRule(name="safe-only", target_type=TargetType.AP,
+                                ssid_pattern="safe", device_port="INERT",
+                                command_template="observe", cooldown=0.0))
+    safe = "AP: safe BSSID: DE:AD:BE:EF:00:11 Ch: 6 RSSI: -42"
+    signed = "https://example.invalid/fw?sig=airsecret\\nstatus=failed"
+    suspect = f"AP: nearby{end}{signed} BSSID: AA:BB:CC:DD:EE:FF Ch: 6 RSSI: -42"
+    lines = [safe, safe]
+    lines.insert(position, suspect)
+    conn = SerialConnection("NO-SUCH-PORT-FOR-A-TEST")
+    TargetIngestor(pool).attach(conn, get_protocol("marauder"))
+    conn._serial = _Reads(conn, [("\n".join(lines) + "\n").encode()])
+    conn._set_state(ConnectionState.CONNECTED)
+    try:
+        conn._reader_loop()
+        assert sent == [("INERT", "observe")]
+        assert decisions == ["route.fired"]
+    finally:
+        router.close()
+
+    before = "https://example.invalid/before?sig=beforesecret\\nstate=before"
+    after = "https://example.invalid/after?sig=aftersecret\\nstate=after"
+    made = report(f"{before}\n{suspect}\n{after}", logs="none")
+    assert all(value not in made.text for value in ("beforesecret", "airsecret", "aftersecret"))
+    assert "https://example.invalid/before<secret>\\nstate=before" in made.text
+    assert "https://example.invalid/fw<secret>\\nstatus=failed" in made.text
+    assert "https://example.invalid/after<secret>\\nstate=after" in made.text
+    assert made.removed["secret"] == 3
