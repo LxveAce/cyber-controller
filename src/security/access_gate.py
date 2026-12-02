@@ -35,6 +35,11 @@ _VAULT_SESSION_LOCK = threading.RLock()
 _UNLOCKED_WITH_RECOVERY = False
 _REFUSED = ""
 
+UNREADABLE_VAULT_DATA = (
+    "The access gate is passed, but the encrypted vault's protected data cannot be read. "
+    "Encrypted macros and node keys stay locked. The app keeps no repair copy of the data. "
+    "Use your own matching backup of the vault header and data if you have one.")
+
 
 def why_refused() -> str:
     """Why the last :func:`enforce` did not let the app start, with the way out that exists.
@@ -263,6 +268,9 @@ def enforce(ui: str | None) -> bool:
         try:
             with vault_session():
                 _CURRENT_VAULT = gate_admin.settle()
+        except gate_admin.UnreadableVaultData:
+            revoke_current_vault()
+            return _refuse("vault data unreadable", UNREADABLE_VAULT_DATA)
         except Exception:  # noqa: BLE001 (whatever went wrong, nothing proved the owner)
             log.warning("The encrypted vault could not be opened", exc_info=True)
             revoke_current_vault()
@@ -318,13 +326,18 @@ def enforce(ui: str | None) -> bool:
     # Open the gate-keyed vault with the factor(s) actually provided. Until this point the data is
     # ciphertext on disk and the key material does not exist in memory. A factor change that was
     # cut short is finished or undone here first (src/security/gate_admin.py).
+    unreadable_data = False
     try:
         with vault_session():
             _CURRENT_VAULT = gate_admin.settle(pw)
+    except gate_admin.UnreadableVaultData:
+        unreadable_data = True
+        print(UNREADABLE_VAULT_DATA, file=sys.stderr)
+        revoke_current_vault()
     except Exception:  # noqa: BLE001 (the gate is passed: a vault fault must not undo that)
         log.warning("The encrypted vault could not be opened", exc_info=True)
         revoke_current_vault()
-    if _CURRENT_VAULT is None and vault.exists():
+    if _CURRENT_VAULT is None and vault.exists() and not unreadable_data:
         log.warning("Gate satisfied but the encrypted vault could not be opened with the "
                     "supplied factor(s); protected data stays locked this session.")
         print("The access gate is passed, but the encrypted vault could not be opened with "
