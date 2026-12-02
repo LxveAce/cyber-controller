@@ -454,16 +454,8 @@ class BroadcastEngine:
                         if stop:
                             from src.core.action_resolver import send_chosen_stop
 
-                            selected_device = None
-
-                            def select() -> tuple[tuple[str, ...], str]:
-                                nonlocal actual, selected_lines, forced, selected_device
+                            def lines_for(fw: str) -> tuple[tuple[str, ...], str]:
                                 nonlocal module, listen
-                                selected_device = self._dm.get_device(cc.port)
-                                fw = (getattr(selected_device, "firmware", "") or "").strip()
-                                forced = bool(getattr(selected_device, "firmware_forced", False))
-                                actual = replace(cc, firmware=fw, pre_commands=(), command="")
-                                selected_lines = ()
                                 if not fw:
                                     return (), (f"STOP ALL was skipped for {cc.port}: its firmware is "
                                                 "unknown. The board may still be transmitting.")
@@ -474,9 +466,6 @@ class BroadcastEngine:
                                     return (), (f"STOP ALL was skipped for {cc.port}: {fw} has no "
                                                 "STOP ALL line. The board may still be transmitting.")
                                 pre, command = row
-                                actual = _concrete(plan.action, cc.port, fw, tuple(pre), command,
-                                                   cc.binding, cc.connection, cc.doubt)
-                                selected_lines = actual.lines
                                 listen = (callable(getattr(module, "stop_answer", None))
                                           and cc.binding.wire is not None
                                           and cc.binding.wire.conn is conn
@@ -484,15 +473,19 @@ class BroadcastEngine:
                                           and callable(getattr(conn, "remove_line_callback", None)))
                                 if listen:
                                     conn.on_line(on_line)
-                                return selected_lines, ""
+                                return (*pre, command), ""
 
-                            def still_chosen() -> bool:
-                                device = self._dm.get_device(cc.port)
-                                return device is selected_device and device.firmware == actual.firmware
-
-                            outcome, written, detail = send_chosen_stop(
-                                self._dm, cc.port, cc.binding, select, still_chosen, origin,
-                                wait=wait, stopping=stopping)
+                            stop_run = send_chosen_stop(self._dm, cc.port, cc.binding, lines_for,
+                                                        origin, wait=wait, stopping=stopping)
+                            outcome, written, detail = (stop_run.outcome, stop_run.written,
+                                                        stop_run.detail)
+                            if stop_run.selection is not None:
+                                fw = stop_run.selection.firmware
+                                forced = stop_run.selection.forced
+                                selected_lines = stop_run.lines
+                                actual = replace(cc, firmware=fw,
+                                                 pre_commands=selected_lines[:-1],
+                                                 command=selected_lines[-1] if selected_lines else "")
                         else:
                             outcome, written, detail = send_held(self._dm, cc.port, cc.binding,
                                                                  cc.lines, origin, wait=wait)

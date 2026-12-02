@@ -633,7 +633,7 @@ class DeviceTab(QWidget):
             dev = self._dm.get_device(port)
             if dev is not None:
                 try:
-                    dev.firmware = self._selected_protocol().protocol_name
+                    self._dm.set_firmware(port, self._selected_protocol().protocol_name)
                 except Exception:
                     pass
             conn = self._dm.open_connection(port, baud=baud, owner="devices_tab")

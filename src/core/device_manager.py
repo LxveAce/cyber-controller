@@ -322,6 +322,13 @@ class ConnectionBinding:
     epoch: int
 
 
+@dataclass(frozen=True)
+class FirmwareSelection:
+    firmware: str
+    forced: bool
+    generation: int
+
+
 def _guess_board_type(info: ListPortInfo) -> BoardType:
     """Heuristic board-type guess from USB VID/PID and description."""
     vid = info.vid or 0
@@ -383,6 +390,8 @@ class DeviceManager:
         # first one. Other ports can open independently.
         self._build_locks: dict[str, threading.Lock] = {}
         self._firmware_locks: dict[str, threading.RLock] = {}
+        self._firmware_generation: dict[str, int] = {}
+        self._choice_before: dict[str, tuple[Device, str]] = {}
         self._probe_tokens: dict[str, _Probe] = {}
         # port -> the serial connection this manager opened, with its gate watch and write lock.
         # A link injected through attach_connection is not a serial port and has no entry of its
@@ -498,6 +507,9 @@ class DeviceManager:
             old = self._devices.get(device.port)
             if old is not device:
                 self._probe_tokens.pop(device.port, None)
+                self._choice_before.pop(device.port, None)
+                self._firmware_generation[device.port] = (
+                    self._firmware_generation.get(device.port, 0) + 1)
                 if old is not None:
                     old.connection_ended()
                     device.given_back(old, True)
@@ -539,6 +551,8 @@ class DeviceManager:
         removing a board takes that with it."""
         with self._lock:
             self._probe_tokens.pop(port, None)
+            self._choice_before.pop(port, None)
+            self._firmware_generation[port] = self._firmware_generation.get(port, 0) + 1
             device = self._devices.pop(port, None)
             conn = self._connections.pop(port, None)
             wire = self._wires.pop(port, None)
@@ -618,8 +632,9 @@ class DeviceManager:
                 if dev is None or (require_live and (conn is None or not conn.is_connected)):
                     return False
                 changed = self._choose_firmware(port, dev, firmware, forced)
+            if changed:
+                self._set_line(port)
         if changed:
-            self._set_line(port)
             self._fire_changed(dev)
         return True
 
@@ -636,8 +651,18 @@ class DeviceManager:
         A probe in flight on *port* is then out of date. Call with the lock held, and then
         :meth:`_set_line` when it changed."""
         changed = dev.firmware != firmware or dev.firmware_forced != forced
-        if changed:
+        wire = self._wire_for(port)
+        drop_proof = wire is not None and (changed or forced) and (
+            wire.proven_at is not None or wire.answered_on is not None)
+        if changed or drop_proof:
             self._probe_tokens.pop(port, None)
+            self._firmware_generation[port] = self._firmware_generation.get(port, 0) + 1
+        if forced and not dev.firmware_forced:
+            self._choice_before[port] = (dev, dev.firmware)
+        elif not forced:
+            self._choice_before.pop(port, None)
+        if drop_proof:
+            wire.proven_at = wire.answered_on = None
         dev.firmware = firmware
         dev.firmware_forced = forced
         from src.protocols import resolve_protocol_name
@@ -645,7 +670,19 @@ class DeviceManager:
         if wire is not None:
             wire.watch.use_record(
                 None if not firmware.strip() else resolve_protocol_name(firmware) == "lxvenode")
-        return changed
+        return changed or drop_proof
+
+    def stop_selection(self, port: str) -> FirmwareSelection:
+        with self.firmware_choice(port):
+            with self._lock:
+                dev = self._devices[port]
+                return FirmwareSelection(dev.firmware, dev.firmware_forced,
+                                         self._firmware_generation.get(port, 0))
+
+    def selection_is_current(self, port: str, generation: int) -> bool:
+        with self.firmware_choice(port):
+            with self._lock:
+                return self._firmware_generation.get(port, 0) == generation
 
     def _set_line(self, port: str) -> None:
         """Set the DTR line and the line end of *port*'s serial connection to what its device
@@ -1450,43 +1487,44 @@ class DeviceManager:
         try:
             result = probe_device(conn, candidate, admitted=admitted, timeout=timeout,
                                   expect=expect)
-            with self._lock:
-                if (self._probe_tokens.get(port) is not token
-                        or self._devices.get(port) is not dev
-                        or self._connections.get(port) is not conn
-                        or not conn.is_connected
-                        or (wire is not None and wire.epoch != started_on.epoch)
-                        or (dev.firmware, dev.firmware_forced) != selection):
-                    # Superseded: neither publish it nor notify consumers. What it wrote is
-                    # still a fact the caller may have to tell a person.
-                    dropped = result.dropped()
-                    return (replace(dropped, note=IDENTIFY_OVERTAKEN) if token.overtaken
-                            else dropped)
-                wire = self._wire_for(port)
-                if self._state(conn, wire) is PortState.GATED:
-                    # The gate answered the probe. Nothing the board said counts as a banner.
-                    return result.at_gate()
-                fields = ["health", "fw_banner"] + (["protocol"] if result.identified else [])
-                changed = any(getattr(dev, name) != getattr(candidate, name) for name in fields)
-                for name in fields:
-                    setattr(dev, name, getattr(candidate, name))
-                if result.identified:
-                    moved = self._choose_firmware(
-                        port, dev, candidate.firmware, dev.firmware_forced)
-                    if wire is not None and wire.conn is conn and wire.watch.gatings == gatings:
-                        wire.proven_at = gatings
-                        proven = True
-                        if ask_flipper:
-                            wire.answered_on = wire.epoch
+            with self.firmware_choice(port):
+                with self._lock:
+                    if (self._probe_tokens.get(port) is not token
+                            or self._devices.get(port) is not dev
+                            or self._connections.get(port) is not conn
+                            or not conn.is_connected
+                            or (wire is not None and wire.epoch != started_on.epoch)
+                            or (dev.firmware, dev.firmware_forced) != selection):
+                        # Superseded: neither publish it nor notify consumers. What it wrote is
+                        # still a fact the caller may have to tell a person.
+                        dropped = result.dropped()
+                        return (replace(dropped, note=IDENTIFY_OVERTAKEN) if token.overtaken
+                                else dropped)
+                    wire = self._wire_for(port)
+                    if self._state(conn, wire) is PortState.GATED:
+                        # The gate answered the probe. Nothing the board said counts as a banner.
+                        return result.at_gate()
+                    fields = ["health", "fw_banner"] + (["protocol"] if result.identified else [])
+                    changed = any(getattr(dev, name) != getattr(candidate, name) for name in fields)
+                    for name in fields:
+                        setattr(dev, name, getattr(candidate, name))
+                    if result.identified:
+                        moved = self._choose_firmware(
+                            port, dev, candidate.firmware, dev.firmware_forced)
+                        if wire is not None and wire.conn is conn and wire.watch.gatings == gatings:
+                            wire.proven_at = gatings
+                            proven = True
+                            if ask_flipper:
+                                wire.answered_on = wire.epoch
+                            self._firmware_generation[port] = (
+                                self._firmware_generation.get(port, 0) + 1)
+                if moved or (ask_flipper and own.asker is token):
+                    self._set_line(port)
         finally:
             with self._lock:
                 if self._probe_tokens.get(port) is token:
                     self._probe_tokens.pop(port, None)
-            if moved or (ask_flipper and own.asker is token):
-                # At once, behind no write or run that took the port meanwhile: for a Flipper
-                # the line was high for the probe's wait and no longer, unless its word was
-                # answered on this link. A probe that was overtaken holds the line no more, and
-                # leaves it alone.
+            if ask_flipper and own.asker is token:
                 self._set_line(port)
             if changed or moved or proven:
                 self._fire_changed(dev)
