@@ -179,7 +179,7 @@ def _confirm(work, work_id, preview, errors):
         errors.append(exc)
 
 
-def test_window_close_marks_pending_os_check_closed_before_return():
+def test_window_close_asks_the_shared_hold_before_return():
     view = fake_webview()
     order = []
 
@@ -190,11 +190,19 @@ def test_window_close_marks_pending_os_check_closed_before_return():
 
     closing = Closing()
     view.create_window = lambda *_a, **_k: SimpleNamespace(
-        events=SimpleNamespace(closing=closing))
-    work = SimpleNamespace(prepare_desktop_close=lambda: order.append("closed") or [])
-    assert desktop._run_desktop_window(view, 45678, "token", os_work=work) == 0
+        events=SimpleNamespace(closing=closing), destroy=lambda: None)
+
+    class Hold:
+        def request(self):
+            order.append("asked")
+            return SimpleNamespace(may_close=True)
+
+        def on_safe(self, callback):
+            self.safe = callback
+
+    assert desktop._run_desktop_window(view, 45678, "token", close_hold=Hold()) == 0
     assert closing.handler() is True
-    assert order == ["closed"]
+    assert order == ["asked"]
 
 
 def test_unfinished_note_stays_with_its_medium_after_other_card_succeeds(tmp_path, monkeypatch):
