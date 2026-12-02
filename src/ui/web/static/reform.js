@@ -2339,7 +2339,7 @@
           return;
         }
         hydrate(confirmed);
-        settingsWriteFeedback(r, r.problem ? "saved ✓. Reset to defaults" : "reset to defaults ✓");
+        settingsWriteFeedback(r, "reset to defaults ✓");
         savedShown = !r.run_only;
       }).catch(function () { setStatus("reset failed", true); })
         .then(function () { settingsWriting = false; updateSettingControls(); });

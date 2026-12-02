@@ -218,13 +218,13 @@ test("reset held for this run reports the loss instead of a saved reset", async 
   assert.equal(f.el("set-status").innerHTML, "untouched");
 });
 
-test("a reset saved with a problem says saved and shows the problem", async () => {
+test("a reset written with a problem names reset and shows the problem", async () => {
   const f = await loaded(block);
   const problem = "An older file was kept as <b>settings.old</b>.";
   f.el("set-reset").fire("click");
   f.post().res({ ...VALID, problem });
   await flush();
-  assert.equal(f.status(), "saved ✓. Reset to defaults. " + problem);
+  assert.equal(f.status(), "reset to defaults ✓. " + problem);
 });
 
 test("load shows a settings problem before any edit", async () => {
