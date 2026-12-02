@@ -1203,14 +1203,26 @@ def _atomic_promote(staging: str, dest: str) -> None:
         shutil.rmtree(backup, ignore_errors=True)
 
 
-def _default_installer_runner(argv: List[str], on_line: Line) -> int:
+def _default_installer_runner(argv: List[str], on_line: Line, *,
+                              result: bool = False) -> int | flash_core.StreamResult:
     """Stream the installer's output; the argv is logged with the admin password masked.
 
     An installer that prints nothing for as long as the app lets any tool is ended with what
     it started, and the run answers -1. One that could not be started answers 1.
     """
-    code = tool_process.run(argv, on_line, echo=_redacted_cmdline(argv), name=argv[0],
+    seen_gone = True
+
+    def heard(line: str) -> None:
+        nonlocal seen_gone
+        if isinstance(line, tool_process.RunnerNotice) and line.endswith(
+                (tool_process.NOT_SEEN_GONE, tool_process.NOT_SEEN_END)):
+            seen_gone = False
+        on_line(line)
+
+    code = tool_process.run(argv, heard, echo=_redacted_cmdline(argv), name=argv[0],
                             silence=tool_process.TOOL_SILENCE)
+    if result:
+        return flash_core.StreamResult(code, seen_gone)
     return 1 if code is tool_process.NOT_STARTED else code
 
 
@@ -1239,13 +1251,18 @@ def install_orbic_network(admin_password: str, on_line: Line, *, admin_ip: str =
             "--admin-password", admin_password]
     if reset_config:
         argv.append("--reset-config")
-    rc = run(argv, on_line)
-    if rc is tool_process.SILENT:
-        on_line("[error] The app ended the install because the installer printed nothing for "
-                "too long. What it had already changed on the device is not known.")
-    elif rc != 0:
-        on_line("[error] rayhunter installer exited " + str(rc) + " - not installed")
-    return rc
+    said: list[str] = []
+
+    def capture(line: str) -> None:
+        said.append(line)
+        on_line(line)
+
+    raw = (run(argv, capture, result=True) if runner is None else run(argv, capture))
+    ended = flash_core.stream_result(raw, said)
+    outcome = flash_core.tool_ended(ended.code, inst, seen_gone=ended.seen_gone)
+    if not outcome.ok:
+        on_line(f"[error] {outcome.message}")
+    return ended.code if ended.code != 0 else (0 if outcome.ok else 1)
 
 
 def _valid_ipv4(value: str) -> bool:
