@@ -730,6 +730,106 @@ def test_os_read_endpoints_require_auth():
     assert c.get("/api/os/drives").status_code == 401
 
 
+def test_os_work_routes_are_local_authenticated_and_csrf_gated(monkeypatch):
+    from src.core.backends import sd_backend
+
+    monkeypatch.setattr(sd_backend, "detect_sd_cards", lambda _line: [{
+        "device": "fake-disk", "name": "External", "size": 4096, "bus": "USB",
+        "removable": True, "identity": "unique-disk", "system": False, "boot": False,
+        "fixed": True, "labels": ["DATA"], "labels_known": True}])
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                           host_shell_loopback=True)
+    c = app.test_client()
+    assert c.get("/api/os/choices").status_code == 401
+    with c.session_transaction() as sess:
+        sess["authenticated"] = True
+        sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
+        sess["csrf"] = "test-csrf"
+    choice, = c.get("/api/os/choices").get_json()
+    assert choice["fixed"] is True and choice["labels"] == ["DATA"]
+    assert "fixed" in c.get("/api/os/drives").get_json()[0]["name"].lower()
+    body = {"image_id": "arch", "selection": choice["selection"]}
+    assert c.post("/api/os/work", json=body).status_code == 403
+    assert c.post("/api/os/work", json={"image_id": "arch", "device": "fake-disk"},
+                  headers={"X-CSRF-Token": "test-csrf"}).status_code == 400
+    assert c.post("/api/os/work", json={"image_id": "arch", "selection": []},
+                  headers={"X-CSRF-Token": "test-csrf"}).status_code == 400
+
+    lan, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                           host_shell_loopback=False)
+    remote = lan.test_client()
+    with remote.session_transaction() as sess:
+        sess["authenticated"] = True
+        sess["cred_gen"] = lan.extensions["cc_web_credentials"].generation
+        sess["csrf"] = "test-csrf"
+    assert remote.get("/api/os/choices").status_code == 403
+
+
+def test_desktop_os_write_reaches_one_final_event_with_fake_disk(monkeypatch):
+    import hashlib
+    from pathlib import Path
+
+    from src.core import os_catalog
+    from src.core.backends import sd_backend
+
+    payload = b"a small image"
+    digest = hashlib.sha256(payload).hexdigest()
+    disk = {"device": "fake-disk", "name": "External", "size": 4096, "bus": "USB",
+            "removable": True, "identity": "unique-disk", "system": False, "boot": False,
+            "fixed": True, "labels": ["DATA"], "labels_known": True}
+    writes = []
+    monkeypatch.setattr(sd_backend, "detect_sd_cards", lambda _line: [disk])
+    monkeypatch.setattr(sd_backend, "write_image",
+                        lambda image, device, *_a, **_k: writes.append((image, device)) or 0)
+    monkeypatch.setattr(sd_backend, "verify_write", lambda *_a, **_k: True)
+    monkeypatch.setattr(os_catalog, "resolve", lambda entry, _line, **_k:
+                        os_catalog.Resolved(entry.id, "v1", "https://example.invalid/arch.iso",
+                                            "iso", "image_sig", sha256=digest, source="pinned"))
+
+    def fake_download(_url, folder, _line, **_kwargs):
+        image = Path(folder) / "arch.iso"
+        image.write_bytes(payload)
+        return str(image)
+
+    monkeypatch.setattr(os_catalog, "download", fake_download)
+    app, socketio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                               desktop_token="desktop-only-token", host_shell_loopback=True)
+    c = app.test_client()
+    assert c.get("/desktop-auth?token=desktop-only-token").status_code == 302
+    with c.session_transaction() as sess:
+        csrf = sess["csrf"]
+    socket = socketio.test_client(app, flask_test_client=c, auth={"csrf": csrf})
+    try:
+        choice, = c.get("/api/os/choices").get_json()
+        response = c.post("/api/os/work", json={"image_id": "arch",
+                                                "selection": choice["selection"]},
+                          headers={"X-CSRF-Token": csrf})
+        assert response.status_code == 202
+        work_id = response.get_json()["work_id"]
+        work = app.extensions["cc_os_work"]
+        work.wait(work_id)
+        preview = c.get("/api/os/work/status", query_string={"work_id": work_id}).get_json()["preview"]
+        assert c.post("/api/os/work/confirm", json={
+            "work_id": work_id, "confirmation": None,
+            "erase_question": preview["erase_question"]},
+            headers={"X-CSRF-Token": csrf}).status_code == 400
+        response = c.post("/api/os/work/confirm", json={
+            "work_id": work_id, "confirmation": preview["confirmation"],
+            "erase_question": preview["erase_question"]}, headers={"X-CSRF-Token": csrf})
+        assert response.status_code == 202
+        work.wait(work_id)
+        assert c.get("/api/os/work/status", query_string={"work_id": work_id}).get_json()[
+            "phase"] == "success"
+        events = [item["args"][0] for item in socket.get_received()
+                  if item["name"] == "os_work" and item["args"][0]["work_id"] == work_id]
+        assert [event["phase"] for event in events] == [
+            "resolve", "fetch", "check", "ready", "writing", "read-back", "success"]
+        assert sum(event["terminal"] for event in events) == 1
+        assert len(writes) == 1 and writes[0][1] == disk["device"]
+    finally:
+        socket.disconnect()
+
+
 def test_every_mutating_route_is_csrf_gated():
     # App-wide security invariant (audit 2026-08-07): EVERY state-changing route (POST/PUT/DELETE)
     # must reject an authed request that carries no CSRF token. Catches a future POST route shipping

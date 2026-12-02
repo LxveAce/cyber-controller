@@ -3903,9 +3903,7 @@ def create_app(
     @app.route("/api/os/drives")
     @requires_auth
     def api_os_drives():
-        """Detected REMOVABLE drives for the Software-OS target picker. Uses the hardened sd_backend
-        detector, which excludes system/boot disks and non-USB/SD/MMC buses — a fixed/system disk is
-        never listed. Read-only enumeration; no write happens here."""
+        """Detected external drives for the Software OS picker, with fixed media marked."""
         from src.core.backends import sd_backend
 
         try:
@@ -3914,10 +3912,18 @@ def create_app(
             log.exception("removable drive scan failed")
             drives = []
         return jsonify([
-            {"device": d.get("device", ""), "name": d.get("name", ""),
+            {"device": d.get("device", ""),
+             "name": (f"{d.get('name', '')} (fixed external disk)" if d.get("fixed")
+                      else d.get("name", "")),
              "size": d.get("size", 0), "bus": d.get("bus", "")}
             for d in drives
         ])
+
+    from src.ui.web import os_api
+    os_work = os_api.register(app, socketio, requires_auth=requires_auth,
+                              requires_csrf=requires_csrf, body=_json_body,
+                              local_only=bool(host_shell_loopback))
+    app.extensions["cc_os_work"] = os_work
 
     @app.route("/api/channels")
     @requires_auth
@@ -4290,6 +4296,7 @@ def create_app(
         # A request admitted before the fence may still be on its way to starting work.
         with _start_lock:
             _closing.set()
+        os_work.begin_close()
         _stop_cancellable_work()
 
     def _finish_close() -> None:
@@ -4297,6 +4304,7 @@ def create_app(
         # their clients and removing observers; no request or socket callback can start new work.
         # A request still in progress can itself be writing to a device (a qFlipper update runs
         # inside its request), so it gets the same ceiling as a flash.
+        os_work.wait()
         callbacks.close(timeout=server_lifecycle.FLASH_WAIT_SECONDS)
         # Engine.IO disconnect() waits for queue.join(). A polling client may leave a close
         # sentinel queued, so desktop teardown must not depend on another client request.
