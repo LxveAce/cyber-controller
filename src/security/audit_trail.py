@@ -757,23 +757,9 @@ class AuditTrail:
             return True
         if not _broken_whole(last):
             return True
-        empty = self._empty_place()
-        if empty is None:
-            return False
-        places = [path, *(self._older(number) for number in range(1, empty + 1))]
-        moved = []
-        try:
-            for source, target in reversed(list(zip(places, places[1:]))):
-                os.replace(source, target)
-                moved.append((source, target))
-            self._name_restart()
-        except OSError:
-            for source, target in reversed(moved):
-                os.replace(target, source)
-            raise
-        return True
+        return self._room(restart=True)
 
-    def _room(self) -> bool:
+    def _room(self, *, restart: bool = False) -> bool:
         """Whether the log takes another record. At the limit each file up to the lowest empty
         place moves one place along, the file becomes ``.1``, and the new file's first record
         continues the chain. When every place is taken nothing is moved: the log is full. A run
@@ -791,13 +777,13 @@ class AuditTrail:
             size = path.stat().st_size
         except FileNotFoundError:
             return True     # removed by hand, or cleared: a new file is started
-        if size < self._max_bytes:
+        if size < self._max_bytes and not restart:
             return True
         empty = self._empty_place()
         if empty is None:
             return False
         last, _first = self._head()
-        if last is None:
+        if last is None and not restart:
             return True
         places = [path, *(self._older(number) for number in range(1, empty + 1))]
         moved = []
@@ -805,7 +791,11 @@ class AuditTrail:
             for source, target in reversed(list(zip(places, places[1:]))):
                 os.replace(source, target)
                 moved.append((source, target))
-            self._continue(last)
+            if restart:
+                self._name_restart()
+            else:
+                assert last is not None
+                self._continue(last)
         except OSError:
             for source, target in reversed(moved):
                 os.replace(target, source)
