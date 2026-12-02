@@ -831,6 +831,19 @@
     <div class="hunt-selection-toolbar"><button type="button" class="btn" id="hunt-draft-cancel">Cancel</button><button type="button" class="btn acc" id="hunt-draft-save">Save local drafts</button></div>
   </div>
 </div>
+{% if ui == "desktop" %}
+<div id="desktop-close-notice" role="dialog" aria-modal="true" aria-labelledby="desktop-close-title" hidden style="position:fixed;inset:0;z-index:1200;background:#000c;display:flex;align-items:center;justify-content:center;padding:12px">
+  <div class="card" style="width:560px;max-width:100%">
+    <h2 id="desktop-close-title">Work is still running</h2>
+    <p id="desktop-close-words" style="white-space:pre-line;overflow-wrap:anywhere"></p>
+    <p id="desktop-close-status" role="status"></p>
+    <div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn" id="desktop-close-keep">Keep the app open</button>
+      <button type="button" class="btn acc" id="desktop-close-when-safe">Close when this work is safe to leave</button>
+    </div>
+  </div>
+</div>
+{% endif %}
 {# Shown once per profile. Rendered open, with its text, when the notice is due. reform.js holds focus in it and records the acceptance. #}
 <div id="first-run" role="dialog" aria-modal="true" aria-labelledby="first-run-title" aria-describedby="first-run-text" style="position:fixed;top:0;right:0;bottom:0;left:0;z-index:1100;background:#000c;display:flex;align-items:center;justify-content:center;padding:12px"{% if not first_run_due %} hidden{% endif %}>
   <div class="card" style="width:560px;max-width:100%;max-height:calc(100vh - 24px);display:flex;flex-direction:column">
@@ -860,5 +873,6 @@
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='gate_card.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='activity_log.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='reform.js') }}"></script>
+{% if ui == "desktop" %}<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='desktop_close_notice.js') }}"></script>{% endif %}
 </body>
 </html>
