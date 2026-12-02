@@ -97,14 +97,15 @@ def test_two_fetches_restore_an_older_copy_before_replacement(monkeypatch):
     monkeypatch.setattr(downloads.os, "replace", refuses)
     with pytest.raises(downloads.Refused):
         flash_core.download_to(newer_url, flash_core.cache_dir(), "fw.bin", lambda _s: None)
-    assert Path(path + ".recovery").read_bytes() == old
+    recovery = Path(path).parent / ".recovery" / Path(path).name
+    assert recovery.read_bytes() == old
     block_rollback[0] = False
     source.asked.clear()
     open_answer = source.open
 
     def after_recovery(request, timeout=None):
         assert Path(path).read_bytes() == old
-        assert not Path(path + ".recovery").exists()
+        assert not recovery.exists()
         return open_answer(request, timeout=timeout)
 
     monkeypatch.setattr(source, "open", after_recovery)
@@ -130,7 +131,7 @@ def test_two_fetches_restore_an_older_copy_before_replacement(monkeypatch):
     assert source.asked == [newer_url]
     assert Path(path).read_bytes() == new
     assert downloads.record_of(path).sha256 == hashlib.sha256(new).hexdigest()
-    assert not Path(path + ".recovery").exists()
+    assert not recovery.exists()
 
 
 def test_download_to_reuse_does_not_retruncate(monkeypatch, tmp_path):

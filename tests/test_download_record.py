@@ -638,10 +638,14 @@ def a_failed_rollback(monkeypatch):
     return path, record, refused, error.value
 
 
+def recovery_of(path):
+    return Path(path).parent / ".recovery" / Path(path).name
+
+
 def test_a_failed_rollback_keeps_the_old_file_past_incoming_cleanup(monkeypatch):
     path, record, _refused, error = a_failed_rollback(monkeypatch)
 
-    recovery = Path(path + ".recovery")
+    recovery = recovery_of(path)
     assert recovery.read_bytes() == BODY
     assert Path(path + ".meta").read_bytes() == record
     assert "fw.bin" in str(error) and path not in str(error)
@@ -657,13 +661,13 @@ def test_a_kept_download_recovers_before_its_record_is_used(monkeypatch):
     with pytest.raises(Refused) as error:
         downloads.record_of(path)
     assert "fw.bin" in str(error.value) and path not in str(error.value)
-    assert Path(path + ".recovery").read_bytes() == BODY
+    assert recovery_of(path).read_bytes() == BODY
 
     refused[0] = False
     assert downloads.record_of(path).sha256 == sha256(BODY)
     assert Path(path).read_bytes() == BODY
     assert Path(path + ".meta").read_bytes() == record
-    assert not Path(path + ".recovery").exists()
+    assert not recovery_of(path).exists()
 
 
 def test_an_unrestored_copy_refuses_another_fetch_and_a_kept_list(monkeypatch):
@@ -676,8 +680,24 @@ def test_an_unrestored_copy_refuses_another_fetch_and_a_kept_list(monkeypatch):
         downloads.kept()
 
     assert github.asked == []
-    assert Path(path + ".recovery").read_bytes() == BODY
+    assert recovery_of(path).read_bytes() == BODY
     assert Path(path + ".meta").read_bytes() == record
+
+
+def test_an_existing_download_named_recovery_is_not_taken_as_a_saved_copy(monkeypatch):
+    path, _record = a_file_kept_before(monkeypatch)
+    named = path + ".recovery"
+    content = b"A SEPARATE KEPT FILE"
+    Path(named).write_bytes(content)
+    downloads._write_record(named, downloads.Record(FILE, sha256(content), len(content),
+                                                    "20261202_120000"))
+    flash_core._downloaded_paths.clear()
+
+    of_build(build(digest="sha256:" + sha256(NEWER)))
+
+    assert Path(named).read_bytes() == content
+    assert downloads.kept_as("fw.bin.recovery").sha256 == sha256(content)
+    assert Path(path).read_bytes() == NEWER
 
 
 @pytest.mark.parametrize("age, removed", [(3500, False), (3700, True)])
