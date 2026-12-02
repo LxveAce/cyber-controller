@@ -174,6 +174,7 @@ def test_readers_do_not_hold_the_unreadable_file_open_during_its_move(
     path.write_bytes(GARBAGE)
     first_read = threading.Event()
     contended = threading.Event()
+    other_read = threading.Event()
     release_first = threading.Event()
     release_others = threading.Event()
     real_load = S.json.load
@@ -188,6 +189,7 @@ def test_readers_do_not_hold_the_unreadable_file_open_during_its_move(
                 first_read.set()
                 assert release_first.wait(HAND_OVER_LIMIT)
             elif threading.current_thread().name.startswith("other-reader"):
+                other_read.set()
                 contended.set()
                 assert release_others.wait(HAND_OVER_LIMIT)
             raise
@@ -224,6 +226,7 @@ def test_readers_do_not_hold_the_unreadable_file_open_during_its_move(
         thread.join(HAND_OVER_LIMIT)
 
     assert not errors and all(not thread.is_alive() for thread in [first, *others])
+    assert not other_read.is_set()
     assert loaded == [S._defaults_copy()] * callers
     (kept,) = kept_beside(path)
     assert kept.read_bytes() == GARBAGE
@@ -294,7 +297,7 @@ print("defaults", flush=True)
         assert child.stdout.readline().strip() == "file open"
         assert S.load_settings() == S._defaults_copy()
         assert path in S._NOT_TO_WRITE
-        S.patch_settings({"serial": {"default_baud": 230400}})
+        held = S.patch_settings({"serial": {"default_baud": 230400}})
         child.stdin.write("release\n")
         child.stdin.close()
         child.stdin = None
@@ -307,7 +310,7 @@ print("defaults", flush=True)
 
     (kept,) = kept_beside(path)
     assert kept.read_bytes() == GARBAGE and not path.exists()
-    S.save_settings(S.load_settings())
+    S.save_settings(held)
     assert path not in S._NOT_TO_WRITE
     assert S.last_change_written()
     assert S.load_settings()["serial"]["default_baud"] == 230400
