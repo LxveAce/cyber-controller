@@ -249,14 +249,16 @@ def _nvs_generator_interface_error(selection) -> str | None:
                 "in this frozen application"
             )
 
-        probe = tool_process.capture(command, whole=5)
+        output_parts: list[str] = []
+        probe = tool_process.capture(command, whole=5,
+                                     on_line=lambda line, _is_error: output_parts.append(line))
         if isinstance(probe.code, tool_process.Cut) or not probe.seen_gone:
             end = flash_core.tool_ended(probe.code, command[0], seen_gone=probe.seen_gone,
                                         whole=5, on_port=False, writes_board=False)
             return f"the selected NVS generator interface could not be validated: {end.message}"
         if probe.code == 0:
             return None
-        output = probe.stdout + probe.stderr
+        output = "".join(output_parts)
         detail = " ".join(str(output or "").split())[:240]
         suffix = f": {detail}" if detail else ""
         return f"the selected CLI-only generator rejected its generate interface ({label}){suffix}"
