@@ -360,6 +360,22 @@ def test_runtime_keeps_interleaved_rejection_output(monkeypatch, tmp_path):
     assert reason.endswith(": first second")
 
 
+def test_generator_rejection_removes_terminal_controls_before_clipping(monkeypatch):
+    output = "A" * 230 + "\x1b[31m\x00\x08\x1b]0;secret\x07" + "B" * 1000
+
+    def capture(_argv, *, whole, on_line):
+        assert whole == 5
+        on_line(output, True)
+        return tool_process.CaptureResult(2, "", output, True)
+
+    monkeypatch.setattr(tool_process, "capture", capture)
+    selection = ("module", SimpleNamespace(__name__="synthetic_cli_nvs"))
+
+    reason = suicide_setup._nvs_generator_interface_error(selection)
+
+    assert reason.endswith(": " + "A" * 230 + "B" * 10)
+
+
 def test_runtime_rejects_help_from_child_holding_output(monkeypatch, tmp_path):
     module = SimpleNamespace(__name__="synthetic_cli_nvs")
     _patch_complete_runtime(monkeypatch, tmp_path, ("module", module))
