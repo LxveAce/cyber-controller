@@ -43,6 +43,17 @@ def test_a_found_program_is_only_found_and_a_missing_one_has_a_next_step(monkeyp
     assert "hackrf" in missing["requirements"][0]["next_step"]
 
 
+def test_an_ordinary_inventory_read_starts_no_version_probe(monkeypatch, tmp_path):
+    monkeypatch.setattr(flash_backends.shutil, "which", lambda name: str(tmp_path / name))
+
+    def forbidden(_path, _backend):
+        assert False, "an ordinary inventory read started a version probe"
+
+    monkeypatch.setattr(flash_inventory, "_version", forbidden)
+    assert flash_inventory.for_profile({"id": "n", "backend": "nrf_dfu"})[
+        "requirements"][0]["version"] == "unknown"
+
+
 def test_inventory_in_a_row_does_not_change_the_flash_admission_reason(monkeypatch):
     monkeypatch.setattr(flash_backends.shutil, "which", lambda _name: None)
     row = next(row for row in flash_badges.rows() if row.id == "catsniffer")
