@@ -689,6 +689,22 @@ def test_the_factory_partition_is_the_place_also_where_the_table_has_slots():
         "factory", 0x10000, 0x100000, 0xD000)
 
 
+@pytest.mark.parametrize("entries,first,second", [
+    ((VectorPartition("factory_a", 0, 0, 0x10000, 0x100000),
+      VectorPartition("factory_b", 0, 0, 0x200000, 0x100000)), "factory_a", "factory_b"),
+    ((VectorPartition("factory", 0, 0, 0x10000, 0x100000),
+      VectorPartition("otadata_a", 1, 0, 0xD000, 0x2000),
+      VectorPartition("otadata_b", 1, 0, 0x310000, 0x2000)), "otadata_a", "otadata_b"),
+    ((VectorPartition("ota_a", 0, 0x10, 0x10000, 0x100000),
+      VectorPartition("ota_b", 0, 0x10, 0x200000, 0x100000)), "ota_a", "ota_b"),
+], ids=["two factories", "two slot-data partitions", "two of one OTA slot"])
+def test_two_partitions_claiming_one_boot_role_give_no_app_place(entries, first, second):
+    answer = firmware_file.app_place(table(*entries))
+
+    assert isinstance(answer, firmware_file.NoPlace)
+    assert first in answer.why and second in answer.why
+
+
 def test_the_first_slot_is_the_one_with_the_lowest_number_wherever_it_stands_in_the_table():
     slots = table(VectorPartition("ota_3", 0, 0x13, 0x310000, 0x100000),
                   VectorPartition("ota_1", 0, 0x11, 0x110000, 0x100000),
@@ -995,7 +1011,8 @@ def test_a_partition_that_is_listed_twice_is_cut_into_by_its_twin():
 
     answer = firmware_file.app_place(listed)
     assert isinstance(answer, firmware_file.NoPlace)
-    assert answer.reason.count("factory") >= 2
+    assert "both claim the same boot role" in answer.why
+    assert answer.why.count("factory") >= 2
 
 
 def test_the_data_that_says_which_slot_is_started_is_cut_into_as_any_partition_is():

@@ -386,6 +386,18 @@ def app_place(table: bytes, flash_bytes: Optional[int] = None) -> Union[AppPlace
     wrong = _wrong_end(table, len(records))
     if wrong:
         return NoPlace(wrong)
+    roles = {}
+    for record in records:
+        role = (record.type, record.subtype)
+        if not ((record.type == _APP and (record.subtype == _FACTORY
+                 or _FIRST_SLOT <= record.subtype <= _LAST_SLOT))
+                or role == (_DATA, _WHICH_SLOT)):
+            continue
+        first = roles.get(role)
+        if first is not None:
+            return NoPlace(f"the partitions {first.name} and {record.name} of its table "
+                           "both claim the same boot role")
+        roles[role] = record
     apps = [record for record in records if record.type == _APP and (
         record.subtype == _FACTORY or _FIRST_SLOT <= record.subtype <= _LAST_SLOT)]
     if not apps:
