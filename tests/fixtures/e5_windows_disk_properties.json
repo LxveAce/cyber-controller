@@ -1,0 +1,17 @@
+[
+  {"Number": 0, "BusType": "NVMe", "Size": 2000398934016, "IsSystem": true,
+   "IsBoot": true, "IsOffline": false, "DiskMediaType": "",
+   "Win32MediaType": "Fixed hard disk media", "Win32Capabilities": [3, 4],
+   "Model": "[redacted]", "SerialNumber": "[redacted]", "UniqueId": "[redacted]",
+   "VolumeLabels": "[redacted]"},
+  {"Number": 1, "BusType": "USB", "Size": 0, "IsSystem": false,
+   "IsBoot": false, "IsOffline": true, "DiskMediaType": "",
+   "Win32MediaType": "", "Win32Capabilities": [null],
+   "Model": "[redacted]", "SerialNumber": "[redacted]", "UniqueId": "[redacted]",
+   "VolumeLabels": "[redacted]"},
+  {"Number": 2, "BusType": "USB", "Size": 0, "IsSystem": false,
+   "IsBoot": false, "IsOffline": true, "DiskMediaType": "",
+   "Win32MediaType": "", "Win32Capabilities": [null],
+   "Model": "[redacted]", "SerialNumber": "[redacted]", "UniqueId": "[redacted]",
+   "VolumeLabels": "[redacted]"}
+]

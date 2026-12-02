@@ -163,7 +163,8 @@ def test_cli_refuses_a_drive_replaced_after_the_erase_question(tmp_path, monkeyp
 def test_windows_selection_carries_identity_and_volume_labels(monkeypatch):
     row = {"Number": 9, "FriendlyName": "External SSD", "Size": 8_000_000,
            "BusType": "USB", "IsSystem": False, "IsBoot": False,
-           "IsRemovable": False, "UniqueId": "disk-serial", "VolumeLabels": ["DATA", "BACKUP"],
+           "MediaType": "Fixed hard disk media", "Capabilities": [3, 4],
+           "UniqueId": "disk-serial", "VolumeLabels": ["DATA", "BACKUP"],
            "LabelsKnown": True}
     monkeypatch.setattr(sd.subprocess, "run", lambda *_a, **_k: SimpleNamespace(
         returncode=0, stdout=json.dumps(row), stderr=""))
@@ -182,12 +183,37 @@ def test_windows_selection_carries_identity_and_volume_labels(monkeypatch):
 
 def test_windows_single_volume_label_is_not_split_into_letters(monkeypatch):
     row = {"Number": 9, "FriendlyName": "External", "Size": 4096, "BusType": "USB",
-           "IsSystem": False, "IsBoot": False, "IsRemovable": True, "UniqueId": "unique",
+           "IsSystem": False, "IsBoot": False, "MediaType": "Removable Media",
+           "Capabilities": [7], "UniqueId": "unique",
            "VolumeLabels": "DATA", "LabelsKnown": True}
     monkeypatch.setattr(sd.subprocess, "run", lambda *_a, **_k: SimpleNamespace(
         returncode=0, stdout=json.dumps(row), stderr=""))
     card, = _DETECT_WINDOWS(lambda _line: None)
     assert card["labels"] == ["DATA"]
+
+
+def test_windows_removability_uses_a_field_that_get_disk_can_supply(monkeypatch):
+    row = {"Number": 3, "FriendlyName": "USB stick", "Size": 4096,
+           "BusType": "USB", "IsSystem": False, "IsBoot": False,
+           "MediaType": "Removable Media", "Capabilities": [7],
+           "UniqueId": "reader", "VolumeLabels": ["DATA"], "LabelsKnown": True}
+    monkeypatch.setattr(sd.subprocess, "run", lambda *_a, **_k: SimpleNamespace(
+        returncode=0, stdout=json.dumps(row), stderr=""))
+
+    card, = _DETECT_WINDOWS(lambda _line: None)
+    assert card["fixed"] is False
+
+
+def test_windows_unknown_removability_is_not_called_fixed(monkeypatch):
+    row = {"Number": 3, "FriendlyName": "Unknown USB", "Size": 4096,
+           "BusType": "USB", "IsSystem": False, "IsBoot": False,
+           "MediaType": "", "Capabilities": [], "UniqueId": "reader",
+           "VolumeLabels": [], "LabelsKnown": True}
+    monkeypatch.setattr(sd.subprocess, "run", lambda *_a, **_k: SimpleNamespace(
+        returncode=0, stdout=json.dumps(row), stderr=""))
+
+    card, = _DETECT_WINDOWS(lambda _line: None)
+    assert card["fixed"] is None
 
 
 def test_linux_external_disk_carries_nested_volume_and_boot_facts(monkeypatch):
