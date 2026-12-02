@@ -246,6 +246,14 @@ def _holds_a_whole(line: bytes) -> bool:
     return False
 
 
+def _broken_whole(line: bytes) -> bool:
+    try:
+        _read(line)
+        return False
+    except ValueError:
+        return _holds_a_whole(line)
+
+
 def _tally(lines) -> tuple[int, int]:
     """How many of *lines* are records this version cannot read, and how many of those it could
     not check."""
@@ -663,11 +671,8 @@ class AuditTrail:
             return
         with closing(_lines_from_the_end(path)) as lines:
             last = next(lines, None)
-        if last is not None and _holds_a_whole(last):
-            try:
-                _read(last)
-            except ValueError:
-                return
+        if last is not None and _broken_whole(last):
+            return
         log.warning("A torn last line of %s was not mended: the file is in use, and the lock "
                     "other processes share could not be taken. The line is kept.", path.name)
         with open(path, "ab") as fh:
@@ -709,12 +714,8 @@ class AuditTrail:
             last = next(lines, None)
         if last is None:
             return True
-        try:
-            _read(last)
+        if not _broken_whole(last):
             return True
-        except ValueError:
-            if not _holds_a_whole(last):
-                return True
         if not held:
             raise OSError(errno.EBUSY, "The activity log lock is held")
         empty = self._empty_place()
@@ -786,7 +787,16 @@ class AuditTrail:
                 size = path.stat().st_size
             except OSError:
                 return False    # gone, or set aside by another process: the next file is new
-            return size >= self._max_bytes and self._empty_place() is None
+            if self._empty_place() is not None:
+                return False
+            if size >= self._max_bytes:
+                return True
+            try:
+                with closing(_lines_from_the_end(path)) as lines:
+                    last = next(lines, None)
+                return last is not None and _broken_whole(last)
+            except OSError:
+                return False
 
     def _empty_place(self) -> int | None:
         """The lowest place of an older file that holds none, or None when each holds one."""
@@ -963,7 +973,9 @@ class AuditTrail:
                     except OSError as refused:
                         # Each call before the refused one left the files as they were, or
                         # made a whole change of them: this record stands in none.
-                        self._refusal = Refusal(_a_hold(refused), refused.strerror)
+                        self._refusal = Refusal(
+                            (not held and refused.errno == errno.EBUSY) or _a_hold(refused),
+                            refused.strerror)
                         return self._count(action, details, self.not_written())
             except Exception:
                 log.exception("Failed to append audit entry to %s", self._persist_path)
