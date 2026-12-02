@@ -320,6 +320,10 @@ class BroadcastEngine:
         port = getattr(device, "port", "?")
         binding, number = self._bound(port)
         gate = self._dm.gate(port)
+        if gate is not None and gate.relay and verb is BroadcastVerb.STOP_ALL:
+            from src.core.device_manager import RELAY_STOP_HELD
+            plan.skipped.append((port, fw or "(unknown)", RELAY_STOP_HELD.format(port=port)))
+            return
         doubt = () if gate is None else gate.doubt
         why = self._untouchable(port, binding, gate is not None and not (
             verb is BroadcastVerb.STOP_ALL and doubt))

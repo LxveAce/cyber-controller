@@ -175,7 +175,9 @@ class LxveNodeProtocol(BaseProtocol):
         """The inner target parser, defaulting to the generic passthrough on first use. Lazy import keeps
         this module free of a circular dependency on the ``src.protocols`` package __init__."""
         if self._target_proto is None:
-            from src.protocols import get_protocol  # lazy: avoids protocols/__init__ <-> this circular
+            from src.protocols import (
+                get_protocol,  # lazy: avoids protocols/__init__ <-> this circular
+            )
             self._target_proto = get_protocol("generic")
             self._target_name = "generic"
         return self._target_proto
@@ -203,11 +205,11 @@ class LxveNodeProtocol(BaseProtocol):
 
     # ── Parsing ──────────────────────────────────────────────────────
 
-    def frames(self, line: str) -> list[str]:
+    def frames(self, line: str, *, payloads: bool = False) -> list[str]:
         """The records of one line. An ``rx`` line's payload is text the far board printed, and
         a name in it can hold a line end the reader never saw. It is cut where the reader would
         cut it, and each part that is not empty is a ``rx`` line of its own, read by the far
-        board's parser alone."""
+        board's parser alone. With *payloads*, give the parts as bare text to the gate watch."""
         m = _RE_EVENT.match(line.strip())
         if m is None or m.group(2) != "rx":
             return [line]
@@ -215,7 +217,7 @@ class LxveNodeProtocol(BaseProtocol):
         if not payload:
             return [line]
         text, _hex = _hex_field(payload)
-        return [f"LXNODE/{m.group(1)} rx payload={part.encode().hex()}"
+        return [part if payloads else f"LXNODE/{m.group(1)} rx payload={part.encode().hex()}"
                 for part in _LINE_ENDS.split(text) if part]
 
     def parse_line(self, line: str) -> ParsedEvent | None:

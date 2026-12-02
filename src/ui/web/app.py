@@ -2786,6 +2786,8 @@ def create_app(
 
     from src.core.device_manager import (
         FLIPPER_LINE_LOW,
+        RELAY_ERASE,
+        RELAY_GATE,
         Origin,
         PortGated,
         PortState,
@@ -3072,17 +3074,22 @@ def create_app(
         gate = device_manager.gate(port)
         if gate is None:
             return None
-        return {"port": port, "prompt": gate.prompt, "notice": gate.notice,
+        body = {"port": port, "prompt": gate.prompt, "notice": gate.notice,
                 "attempts_left": gate.attempts_left, "erase_asked": gate.erase_asked,
                 "sure": gate.sure,
-                "why": str(PortGated(gate.port, erase_asked=gate.erase_asked, doubt=gate.doubt))
-                if gate.doubt else ""}
+                "why": ((RELAY_ERASE if gate.erase_asked else RELAY_GATE).format(port=gate.port)
+                        if gate.relay else
+                        str(PortGated(gate.port, erase_asked=gate.erase_asked, doubt=gate.doubt))
+                        if gate.doubt else "")}
+        if gate.relay:
+            body["relay"] = True
+        return body
 
     def _gated(port: str) -> tuple[int, dict]:
         watch = device_manager.gate(port)
         refusal = PortGated(watch.port if watch else port,
                             erase_asked=bool(watch and watch.erase_asked),
-                            doubt=watch.doubt if watch else ())
+                            doubt=watch.doubt if watch else (), relay=bool(watch and watch.relay))
         return 409, {"error": str(refusal), "gated": True, "gate": _gate_body(port)}
 
     def _send(port: str, command: str, confirmed: bool, *,

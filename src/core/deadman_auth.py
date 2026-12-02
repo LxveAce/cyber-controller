@@ -52,6 +52,7 @@ AUTH_FAIL_PATTERNS = [
 
 #: What a line can say about the gate.
 PROMPT, REFUSED, UNLOCKED, ERASE_ASKED = "prompt", "refused", "unlocked", "erase-asked"
+NOT_SURE = "not-sure"
 
 # The Dead Man's Switch gate begins every line it prints so, after blanks
 # (GateInput_serial.cpp:131, :153-278, :327, :369, :374).
@@ -222,12 +223,19 @@ class GateWatch:
     The firmware drops the question after two minutes, or on an empty line, and prints nothing
     when it does. So the question stands here until the board prints its prompt again, refuses
     a password, or prints on, which is the only proof that it is over.
+
+    A node's port can print a nearby device's line. Once known as a node, its gate stays up
+    until this watch is replaced at disconnect. Its printed answers are shown, never taken as
+    proof that the far board left its gate.
     """
 
     def __init__(self, port: str = "", *, barrier=None,
-                 air: Optional[Callable[[str], tuple[str, ...]]] = None) -> None:
+                 air: Optional[Callable[[str], tuple[str, ...]]] = None,
+                 relay: bool = False, relay_now: Optional[Callable[[], bool]] = None) -> None:
         self.port = port
         self._air = air
+        self.relay = relay
+        self._relay_now = relay_now
         self._air_failed = False
         self._changed = threading.Condition()
         self._one_unlock = threading.Lock()
@@ -267,21 +275,30 @@ class GateWatch:
         The port is gated before this returns, and any write admitted before the line was read
         has finished. It cannot do more than that: a line still unread in the serial driver is
         not known here, so a write can still cross a prompt that is on its way in."""
-        kind = gate_line(line)
-        shuts = kind in _GATE_SPEAKS
-        # Asked before the watch's lock is taken: what the air rule holds now, never a wait.
-        doubt = self._air_names() if shuts else ()
+        if not self.relay and self._relay_now is not None and self._relay_now():
+            self.relay = True
+        if self.relay:
+            from src.protocols.lxvenode import LxveNodeProtocol
+            records = LxveNodeProtocol().frames(line, payloads=True)
+        else:
+            records = [line]
+        classified = [(record, gate_line(record)) for record in records]
+        # Ask the air rule before the watch's lock is taken, never while it waits.
+        doubts = [self._air_names() if kind in _GATE_SPEAKS else ()
+                  for _, kind in classified]
         with self._changed:
-            # Read before the line moves the gate: the line that answers the unlock was printed
-            # while it waited.
             if self._echoes and isinstance(line, _CappedLine):
                 passed_on = REMOVED
             else:
                 passed_on = line
                 for echo in self._echoes:
                     passed_on = echo.removed(passed_on)
-            self._take(kind, line, passed_on, doubt)
-        if shuts and self._barrier is not None:
+            for (record, kind), doubt in zip(classified, doubts):
+                shown = record
+                for echo in self._echoes:
+                    shown = echo.removed(shown)
+                self._take(kind, record, shown, doubt)
+        if any(kind in _GATE_SPEAKS for _, kind in classified) and self._barrier is not None:
             with self._barrier:
                 pass
         return passed_on
@@ -302,8 +319,8 @@ class GateWatch:
 
     @property
     def sure(self) -> bool:
-        """Whether the gate showed while nothing was known to print what other devices send."""
-        return not self.doubt
+        """Whether no device was known to print others' lines on this port."""
+        return not self.doubt and not self.relay
 
     def _take(self, kind: Optional[str], line: str, passed_on: str,
               doubt: tuple[str, ...]) -> None:
@@ -327,19 +344,24 @@ class GateWatch:
             if not self._unlock_sent:
                 self._changed.notify_all()
                 return
-            answer = REFUSED
+            answer = NOT_SURE if self.relay else REFUSED
         elif kind == REFUSED:
             self.notice = passed_on.strip()
             left = attempts_left(line)
             if left is not None:
                 self.attempts_left = left
-            answer = REFUSED
+            answer = NOT_SURE if self.relay else REFUSED
         elif kind == ERASE_ASKED:
             self.notice = passed_on.strip()
             if not self._unlock_sent:
                 self._changed.notify_all()
                 return
-            answer = ERASE_ASKED
+            answer = NOT_SURE if self.relay else ERASE_ASKED
+        elif self.gated and self.relay:
+            if not self._unlock_sent or not (kind == UNLOCKED or self._moved_on(line)):
+                return
+            self.notice = line.strip()
+            answer = NOT_SURE
         elif self.gated and (kind == UNLOCKED or (self._unlock_sent and self._moved_on(line))):
             self._lift("", untyped=not self._unlock_sent)
             answer = UNLOCKED

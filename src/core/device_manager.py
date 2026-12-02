@@ -113,6 +113,21 @@ IN_DOUBT = (
 #: And last: what takes the gate away (``GateWatch``), and what a person can do until then.
 TAKEN_AWAY = ("The app takes the gate away by itself when {port} prints a line that is not one "
               "of the gate's own. Until then, unplug {port} to stop it.")
+RELAY_GATE = (
+    "{port} printed a Dead Man's Switch gate line. A nearby device can write lines on an "
+    "LxveNode's port, so the app cannot be sure what the board behind it said. The app keeps "
+    "this guard on this connection. If the board itself shows that it is unlocked, disconnect "
+    "the node and connect it "
+    "again to clear this guard.")
+RELAY_ERASE = (
+    "{port} printed a question asking for the password to erase. A nearby device can write "
+    "that line on an LxveNode's port, so the app cannot be sure the board behind it asked. "
+    "The app sends no further unlock while this question is shown, because the password could "
+    "erase the board. Check the board itself. "
+    "Disconnect and reconnect the node to clear this guard after the board is safe.")
+RELAY_STOP_HELD = (
+    "STOP ALL was not sent to the board behind {port}. It may still be transmitting. Use the "
+    "board itself to stop it. The app keeps this guard until the node is disconnected.")
 
 #: What the account of a board says when its stop was held back at a gate in doubt.
 STOP_HELD = (
@@ -162,14 +177,19 @@ class PortGated(SendRefused):
     is the gate's doubt, which they say then."""
 
     def __init__(self, port: str, *, erase_asked: bool = False,
-                 doubt: tuple[str, ...] = ()) -> None:
-        super().__init__(
-            f"{port} is asking for its password to confirm an erase. Nothing was sent. "
-            "Restart the board to get its unlock prompt back." if erase_asked else
-            GATE_IN_DOUBT.format(port=port, names=" and ".join(doubt), most=MOST_WRONG)
-            if doubt else
-            f"{port} is waiting at its Dead Man's Switch prompt. Nothing was sent. "
-            "Unlock the board first.")
+                 doubt: tuple[str, ...] = (), relay: bool = False) -> None:
+        if relay:
+            words = (RELAY_ERASE if erase_asked else RELAY_GATE).format(port=port)
+            words += " This command was not sent."
+        elif erase_asked:
+            words = (f"{port} is asking for its password to confirm an erase. Nothing was sent. "
+                     "Restart the board to get its unlock prompt back.")
+        elif doubt:
+            words = GATE_IN_DOUBT.format(port=port, names=" and ".join(doubt), most=MOST_WRONG)
+        else:
+            words = (f"{port} is waiting at its Dead Man's Switch prompt. Nothing was sent. "
+                     "Unlock the board first.")
+        super().__init__(words)
 
 
 class PortRunning(SendRefused):
@@ -179,7 +199,9 @@ class PortRunning(SendRefused):
         super().__init__(f"{port} is running another action. Nothing was sent.")
 
 
-def _erase_refusal(port: str) -> SendRefused:
+def _erase_refusal(port: str, *, relay: bool = False) -> SendRefused:
+    if relay:
+        return SendRefused(RELAY_ERASE.format(port=port) + " This unlock was not sent.")
     return SendRefused(
         f"{port} is asking for its password to confirm an erase. The password was not sent, "
         "because it would erase the board. Restart the board to get its unlock prompt back.")
@@ -579,6 +601,10 @@ class DeviceManager:
             self._probe_tokens.pop(port, None)
         dev.firmware = firmware
         dev.firmware_forced = forced
+        from src.protocols import resolve_protocol_name
+        wire = self._wires.get(port)
+        if wire is not None and resolve_protocol_name(firmware) == "lxvenode":
+            wire.watch.relay = True
         return changed
 
     def _set_line(self, port: str) -> None:
@@ -686,6 +712,7 @@ class DeviceManager:
                     self._connections.pop(port, None)
                 fw = self._devices[port].firmware or ""
                 forced = self._devices[port].firmware_forced
+                device = self._devices[port]
                 # Only a person's choice holds the line from the open. A Flipper a probe named
                 # answers again on this connection first: its port can be its USB-UART bridge
                 # by now, which hands DTR on to a pin that pulls the boot pin of an ESP32.
@@ -710,7 +737,11 @@ class DeviceManager:
             # Listening before the port opens, so the very first line can be the gate prompt.
             # A reply can arrive on the thread that is writing, so the lock is re-entrant.
             wire_lock = threading.RLock()
-            watch = GateWatch(port, barrier=wire_lock, air=self._prints_from_air)
+            from src.protocols import resolve_protocol_name
+            watch = GateWatch(
+                port, barrier=wire_lock, air=self._prints_from_air,
+                relay=resolve_protocol_name(fw) == "lxvenode",
+                relay_now=lambda: resolve_protocol_name(device.firmware) == "lxvenode")
             conn.on_line(watch.feed)
 
             def _reconcile(_state, _conn=conn, _port=port):
@@ -762,6 +793,8 @@ class DeviceManager:
                     self._probe_tokens.pop(port, None)
                     self._connections[port] = conn
                     self._wires[port] = _Wire(conn, watch, time.monotonic(), wire_lock)
+                    if resolve_protocol_name(dev.firmware) == "lxvenode":
+                        watch.relay = True
                     dev.connected = True
                     if owner:
                         self._conn_owners.setdefault(port, set()).add(owner)
@@ -1036,7 +1069,7 @@ class DeviceManager:
                     raise SendRefused(f"{port} is not waiting at a Dead Man's Switch prompt.")
                 if wire.watch.erase_asked:
                     # The question was read while this waited for the port.
-                    raise _erase_refusal(port)
+                    raise _erase_refusal(port, relay=wire.watch.relay)
                 wire.conn.write(text)
 
         try:
@@ -1046,7 +1079,7 @@ class DeviceManager:
             raise SendRefused(
                 f"{port} is not waiting at a Dead Man's Switch prompt.") from None
         except EraseAsked:
-            raise _erase_refusal(port) from None
+            raise _erase_refusal(port, relay=wire.watch.relay) from None
 
     def _on_connect(self, origin: Origin) -> bool:
         """Whether *origin* is the probe on connect and the person's setting lets it write. The
@@ -1068,7 +1101,8 @@ class DeviceManager:
             if stop is not None:
                 stop.held = doubt
             # Named by the port whose gate it is: a node link's is its gateway's.
-            raise PortGated(wire.watch.port, erase_asked=wire.watch.erase_asked, doubt=doubt)
+            raise PortGated(wire.watch.port, erase_asked=wire.watch.erase_asked, doubt=doubt,
+                            relay=wire.watch.relay)
         if (wire is not None and wire.watch.lifted_untyped
                 and origin not in (Origin.PERSON, Origin.BROADCAST) and stop is None):
             if origin is not Origin.STEP:
