@@ -104,7 +104,10 @@ def for_profile(raw: Mapping[str, Any], build: str = "",
             "next_step": "Put this board in UF2 bootloader mode and select its drive."}],
             "no_external_tool": ""}
     record = flash_backends.BACKENDS.get(backend)
-    if record is None or not record.tool:
+    if record is None:
+        return {"backend": backend, "requirements": [], "no_external_tool": "",
+                "unknown_tool": "The app does not know this backend's external tool."}
+    if not record.tool:
         return {"backend": backend, "requirements": [],
                 "no_external_tool": "No external tool is needed for this build."}
     path, source, gui, bad = _selected(backend, raw)
