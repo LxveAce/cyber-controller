@@ -559,7 +559,8 @@ def test_the_package_and_each_file_are_named_with_where_they_were_found(checkout
         "environment"]
 
 
-def test_a_long_output_is_cut_to_its_last_lines(checkout, tmp_path):
+def test_a_long_output_is_cut_to_its_last_lines(checkout, tmp_path, monkeypatch):
+    monkeypatch.setattr(check_wheel, "BUILD_DEPTH", 0)
     report = run_check(checkout, tmp_path, wrong="the build fails")[0]
 
     lines = report["problems"][0].splitlines()
