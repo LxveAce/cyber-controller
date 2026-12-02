@@ -215,6 +215,7 @@ def test_refused_replace_outlasts_bound_and_keeps_old_copy(monkeypatch):
                                _replace_wait=wait, _replace_clock=lambda: now[0])
     assert len(attempts) == len(waits) + 1 > 1
     assert now[0] == downloads.REPLACE_RETRY_SECONDS
+    assert 0 < downloads.REPLACE_RETRY_SECONDS <= 0.2
     assert str(refused.value) == downloads._not_kept(name, "Access is denied")
     assert Path(path).read_bytes() == old
     assert downloads.record_of(path) == old_record
