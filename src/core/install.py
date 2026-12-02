@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -41,6 +42,36 @@ _STATE_MARKERS = (
 # Migration registry: (version_boundary, callable). A migration runs when upgrading ACROSS its boundary
 # (from < boundary <= to). Currently empty — settings deep-merge + vault versioning handle compatibility.
 _MIGRATIONS: list[tuple[str, object]] = []
+
+
+@dataclass(frozen=True)
+class VersionState:
+    current: str
+    recorded: str | None
+    outcome: str
+
+    @property
+    def warning(self) -> str | None:
+        if self.outcome == "downgrade":
+            return (f"This is version {self.current}, but existing state was written by "
+                    f"{self.recorded}. The newer record was kept while this older build continues "
+                    "against existing state.")
+        if self.outcome == "unknown":
+            return (f"This is version {self.current}, but the installed version record "
+                    f"{self.recorded!r} could not be read as a version. The record was kept and "
+                    "no migration ran.")
+        return None
+
+
+_last_reconciliation: VersionState | None = None
+
+
+def snapshot() -> VersionState:
+    """The result of startup reconciliation, without allowing a caller to change it."""
+    if _last_reconciliation is not None:
+        return _last_reconciliation
+    recorded = installed_version()
+    return VersionState(__version__, recorded, classify(__version__, recorded))
 
 
 def config_dir() -> Path:
@@ -166,6 +197,7 @@ def reconcile(current: str = __version__) -> str:
     Records the version for fresh/same/upgrade/legacy. Downgrade and unknown keep the marker.
     Returns the classification.
     """
+    global _last_reconciliation
     prior = installed_version()
     status = classify(current)
     if status in ("upgrade", "legacy"):
@@ -179,4 +211,5 @@ def reconcile(current: str = __version__) -> str:
             "Existing config was written by a newer version (v%s) than this build (v%s); "
             "the newer marker is kept while this build uses existing state.", prior, current,
         )
+    _last_reconciliation = VersionState(current, prior, status)
     return status

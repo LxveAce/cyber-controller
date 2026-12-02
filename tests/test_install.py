@@ -108,6 +108,36 @@ def test_invalid_marker_is_unknown_and_kept_byte_for_byte(cfg, monkeypatch):
     assert migrated == []
 
 
+def test_beta_downgrade_keeps_marker_and_exposes_snapshot(cfg, monkeypatch):
+    _seed_state(cfg, "2.1.0-beta.2")
+    migrated = []
+    monkeypatch.setattr(install, "run_migrations", lambda *args: migrated.append(args))
+    assert install.reconcile(current="2.1.0-beta.1") == "downgrade"
+    assert install.installed_version() == "2.1.0-beta.2"
+    assert migrated == []
+    assert install.snapshot().current == "2.1.0-beta.1"
+    assert install.snapshot().recorded == "2.1.0-beta.2"
+    assert install.snapshot().outcome == "downgrade"
+
+
+def test_start_warns_when_an_older_beta_reads_newer_state(cfg, monkeypatch):
+    from argparse import Namespace
+
+    from src import app
+    from src.core import suicide_setup
+
+    _seed_state(cfg, "2.1.0-beta.2")
+    monkeypatch.setattr(install, "__version__", "2.1.0-beta.1")
+    monkeypatch.setattr(suicide_setup, "run_cli", lambda: 0)
+    told = []
+    monkeypatch.setattr(app, "_tell_user", lambda message, log_file=None: told.append(message))
+    assert app._start(Namespace(deadman_setup=True), None) == 0
+    assert len(told) == 1
+    assert "2.1.0-beta.1" in told[0] and "2.1.0-beta.2" in told[0]
+    assert "newer record was kept" in told[0]
+    assert "older build continues against existing state" in told[0]
+
+
 def test_backup_moves_aside_not_delete(cfg):
     _seed_state(cfg, "1.5.0")
     bk = install.backup_config_dir()

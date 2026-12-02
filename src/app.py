@@ -799,12 +799,12 @@ def main(argv: list[str] | None = None) -> int:
 def _start(args: argparse.Namespace, log_file: str | None) -> int:
     """Everything after argument parsing and logging: the one-shot commands, then the interface.
     ``log_file`` is the file this run logs to, named in the message when a launch fails."""
-    # Smart install: reconcile the persistent config (~/.cyber-controller) against this version —
-    # migrate-on-upgrade (silent), record the version, and flag a downgrade so the GUI can prompt to
-    # keep or back-up-and-start-fresh. Safe + silent for headless/CLI flows.
+    # Reconcile persistent state before any command or interface uses it.
     try:
         from src.core import install
-        install.reconcile()
+        outcome = install.reconcile()
+        if outcome in ("downgrade", "unknown"):
+            _tell_user(install.snapshot().warning, log_file)
     except Exception:
         log.debug("install reconcile skipped", exc_info=True)
 
