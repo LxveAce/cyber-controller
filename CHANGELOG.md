@@ -94,6 +94,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `POST /api/device/relayed-firmware` says which firmware the board behind an LxveNode runs, by its name, and an empty name goes back to none. The app then reads that board's lines with that firmware's parser, from the moment it is chosen and on every later connection while the node's record stays (`relayed_firmware`). It is not given back when the node's port goes away and comes back, even with the same USB vendor, product and serial number: the app cannot be sure that is the same node, and the board behind it, reached by radio, can change while the node is away, so it is named again then. It is not kept across a new start of the app, and the node's record then shows it empty. It refuses a port that is not an LxveNode ("COM9 is not an LxveNode, so it relays nothing."), a name the app does not know ("nosuch is not a firmware the app knows.") and the node's own firmware ("lxvenode is the node's own firmware. Name the firmware of the board behind it."). Until one is chosen the far board's lines are shown as plain text, as before.
 - When a routing rule sends a command, the destination board's terminal says which target a board reported and that a nearby device may have made it print the row. If the write raises, the terminal says the command may have reached the board.
 - Adding or arming a dangerous routing rule asks for consent with words that say a nearby device can make a connected board report a target that is not there, with an address or a name it chose.
+- Signed-in reads of `/api/version` now include the running version, the recorded version, the installation outcome and any warning.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
@@ -197,6 +198,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A macro whose step checks were met ends with "Playback complete. A step's check was met by a line read from the board's port" and says that the app cannot be sure the board itself answered, because a board that prints the names of devices nearby can print a name that reads like the line a check waits for. The next step still goes on a met check, and a check that is not met still stops the run. A macro with no check ends as before.
 - During STOP ALL, a Flipper Zero's result shows the first line its port printed that matches a command end or a prompt taking a press, if one arrives while the app listens. The result says the app cannot tell whether the Flipper stopped, because a device in a Sub-GHz chat can send the same line. With no such line within two seconds, it says none was seen. A position from a Flipper port is marked sure only after that connection answered the app's Flipper probe and nothing the app sent there is known to print externally chosen text.
 - The Windows installer check verifies the setup file's receipt and identity before installing. A missing or changed setup file, a wrong identity, or a window it could not verify fails the check and blocks release upload.
+- A beta or alpha build now offers later published prereleases of its own numeric version and later final releases. A final build is offered only final releases.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -514,6 +516,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Clearing the activity log and deleting its oldest file now need the shared lock. If another program holds it, nothing is removed. Each answer gives both what was removed and whether the operation's own record was written; a failed record is said to be absent.
 - A count of activity log records that could not be written now adds this copy's pending count to the count on disk while the shared lock is held, so another copy's count is not replaced.
 - A full Recon survey keeps the most recently seen sightings. It lets the least recently seen one go when another arrives, counts what went, and says so in the running and saved answers.
+- An older build keeps a newer installed-version record, skips migration and warns before continuing against existing state. An invalid record is kept and reported as unknown.
+- An update check with an invalid version or a full first release page without a newer eligible release reports an error instead of claiming the build is up to date.
+- A forced `PYWEBVIEW_GUI=mshtml` choice is named when the desktop falls back to a browser, without claiming that WebView2 is missing.
 
 ## [2.0.1] — 2026-09-04
 
