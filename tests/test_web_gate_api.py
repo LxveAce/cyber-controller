@@ -637,3 +637,28 @@ def test_removal_with_no_open_vault_offers_a_separate_gate_only_choice(
                     {"current": "p0", "gate_only": "yes"})
     assert done.status_code == 200 and done.get_json()["gate_only"] is True
     assert not pk.has_recovery() and "recovery" in vault.factors()
+
+
+def test_a_gate_only_retry_that_opens_the_vault_reports_complete_removal(
+        home, rig, monkeypatch):
+    opened = home.with_password("p0")
+    code = gate_admin.make_recovery_code(opened)
+    gate_admin.confirm_recovery_code(code, opened)
+    real = access_gate.open_vault_for_change
+    first = True
+
+    def vault_on_retry(ask=None):
+        nonlocal first
+        if first:
+            first = False
+            return None
+        return real(ask)
+
+    monkeypatch.setattr(access_gate, "open_vault_for_change", vault_on_retry)
+    asked = rig.post("/api/gate/recovery-code/remove", {"current": "p0"})
+    assert asked.get_json()["error"] == "needs_open_vault"
+
+    done = rig.post("/api/gate/recovery-code/remove",
+                    {"current": "p0", "gate_only": "yes"})
+    assert done.status_code == 200 and done.get_json()["gate_only"] is False
+    assert not pk.has_recovery() and "recovery" not in vault.factors()
