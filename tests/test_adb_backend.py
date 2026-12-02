@@ -14,7 +14,7 @@ adb = pytest.importorskip("src.core.backends.adb_backend")
 
 
 @pytest.mark.parametrize("answer, expected", [
-    (0, 0), (7, 7), (127, 127), (-3, -1), (-2, -2),
+    (0, 0), (7, 7), (127, 127), (-3, -3), (-2, -2),
 ])
 def test_adb_uses_the_owned_runner_and_keeps_its_result(monkeypatch, answer, expected):
     seen = []

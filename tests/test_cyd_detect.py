@@ -15,9 +15,9 @@ from src.core.cyd_detect import PROBE_BIN, parse_report  # noqa: E402
 
 @pytest.mark.parametrize("answer, word", [
     (7, "exit 7"),
-    (127, "could not start"),
-    (-3, "timed out"),
-    (-2, "cancelled"),
+    (cyd_detect.tool_process.NOT_STARTED, "could not start"),
+    (cyd_detect.tool_process.TIMED_OUT, "timed out"),
+    (cyd_detect.tool_process.CANCELLED, "cancelled"),
 ])
 def test_flash_probe_uses_owned_runner_and_reports_failure(monkeypatch, answer, word):
     seen = []
