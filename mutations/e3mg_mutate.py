@@ -92,8 +92,11 @@ change("a node without a USB serial loses its guard on return", MANAGER,
 change("the person's disconnect does not clear the guard", MANAGER,
        "if clear_gate:\n                self._held_relay_gates.pop(port, None)",
        "if False:\n                self._held_relay_gates.pop(port, None)")
-change("the person's disconnect leaves a shared guard", MANAGER,
-       "wire.watch.clear_gate()", "pass")
+change("the person's disconnect remembers a shared guard", MANAGER,
+       "wire.watch.forget_relay_gate_on_close()", "pass")
+change("a shared guard is given back after a person's disconnect", WATCH,
+       "if not self._remember_relay_gate or not self.relay or not self.gated:",
+       "if not self.relay or not self.gated:")
 change("a long printed count raises from int conversion", WATCH,
        r"attempts?\s*left[:\s]*(\d{1,20})(?!\d)",
        r"attempts?\s*left[:\s]*(\d+)")
