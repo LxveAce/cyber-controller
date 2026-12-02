@@ -146,8 +146,14 @@ def test_a_whole_line_of_json_at_the_end_is_kept_and_written_after(path, last):
 
     AuditTrail(path).record("app_start")
 
-    assert path.read_bytes().startswith(whole)
-    assert path.read_bytes().count(b"\n") == whole.count(b"\n") + 1
+    if last == "without a field":
+        assert path.read_bytes().startswith(whole)
+        assert path.read_bytes().count(b"\n") == whole.count(b"\n") + 1
+    else:
+        assert older(path, 1).read_bytes() == whole
+        assert [row["action"] for row in rows(path)] == ["log_chain_restarted", "app_start"]
+        assert rows(path)[0]["prev_hash"] == GENESIS
+        assert rows(path)[1]["prev_hash"] == rows(path)[0]["entry_hash"]
 
 
 def small(path) -> AuditTrail:
@@ -238,10 +244,10 @@ def test_after_a_line_that_carries_no_hash_the_chain_begins_anew(path, last):
 
     small(path).record("app_start")
 
-    *_, before, written = path.read_bytes().splitlines(keepends=True)
-    assert before == last, "nothing is written between, as when a file begins again"
-    assert (json.loads(written)["action"], json.loads(written)["prev_hash"]) == (
-        "app_start", GENESIS)
+    assert older(path, 1).read_bytes().endswith(last)
+    marker, written = rows(path)
+    assert (marker["action"], marker["prev_hash"]) == ("log_chain_restarted", GENESIS)
+    assert (written["action"], written["prev_hash"]) == ("app_start", marker["entry_hash"])
 
 
 def test_a_new_file_after_a_later_version_s_record_continues_from_the_hash_it_carries(path):
