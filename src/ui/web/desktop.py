@@ -154,9 +154,8 @@ def _run_desktop_window(webview, port: int, token: str, *, os_work=None) -> int:
     )
     if os_work is not None and window is not None:
         def while_writing():
-            active = os_work.active_writes()
+            active = os_work.prepare_desktop_close()
             if not active:
-                os_work.begin_close()
                 return True
             named = ", ".join(active)
             log.warning("Desktop close held while OS image is writing to %s", named)
