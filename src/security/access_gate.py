@@ -609,6 +609,10 @@ def status_cli() -> int:
         print(f"  locked     : for {state['remaining_secs']} more seconds, after failed attempts")
     for line in _both_lines(state):
         print(line)
+    if state["vault_opens_alone"] and state["vault_both"] is None:
+        print(f"  vault      : {gate_admin.what_still_opens()} Choose '{state['policy']}' again "
+              f"(--gate-policy {state['policy']}) to take that away: after a recovery code is "
+              "proven, or with your yes to going on without one")
     print(f"  encrypted vault: {held[state['vault']]}")
     return 0
 

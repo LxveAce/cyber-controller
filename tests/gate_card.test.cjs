@@ -147,3 +147,10 @@ test('what both means is said where the policy is chosen', () => {
   assert.equal(card.BOTH_MEANS, 'With both, the admin password and the key together open the app and the ' +
     'encrypted vault. A recovery code, if one is set, is the one other way in.');
 });
+
+test('a slot kept beside a one-factor policy is said to open the vault still', () => {
+  const kept = set({ has_key: true, key_id: 'CCK-1', policy: 'password', vault_factors: ['password', 'key'],
+    vault_both: null, vault_opens_alone: ['key'] });
+  assert.match(card.summary(kept), / The encrypted vault still opens with the key alone too, though a start asks only for the password\. Apply the policy again to take that away: after a recovery code is confirmed, or with your yes to going on without one\./);
+  assert.doesNotMatch(card.summary({ ...kept, vault_opens_alone: [] }), /still opens/);
+});

@@ -104,6 +104,12 @@
       return ["The last change-over of the encrypted vault to need both did not finish. It still opens with " +
         opensAlone(state) + ", and it is tried again at the next unlock with the password and the key.", COPY_NOTE];
     }
+    const kept = Array.isArray(state.vault_opens_alone) ? state.vault_opens_alone : [];
+    if (state.vault_both == null && kept.length === 1 && (state.policy === "password" || state.policy === "key")) {
+      return ["The encrypted vault still opens with the " + kept[0] + " alone too, though a start asks only for the " +
+        state.policy + ". Apply the policy again to take that away: after a recovery code is confirmed, or with " +
+        "your yes to going on without one."];
+    }
     if (state.vault_both !== "waiting") return [];
     return ["The encrypted vault still opens with " + opensAlone(state) + ", until it is changed over to need both.",
       COPY_NOTE, state.both_needs_answer === true ?
