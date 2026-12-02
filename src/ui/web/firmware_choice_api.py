@@ -71,9 +71,12 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
                 message = (f"Firmware choice cleared for {port}. STOP ALL will skip this board "
                            "until Identify names it. The board may still be transmitting. "
                            "The app has not proved what this board runs.")
-        audit("device_firmware_chosen" if requested.strip() else "device_firmware_cleared",
-              user=session.get("user"), port=port, from_firmware=transition["from"],
-              to_firmware=transition["to"])
+        details = {"user": session.get("user"), "port": port,
+                   "from_firmware": transition["from"], "to_firmware": transition["to"]}
+        if requested.strip():
+            audit("device_firmware_chosen", **details)
+        else:
+            audit("device_firmware_cleared", **details)
         return jsonify({"port": port, "firmware": name,
                         "firmware_forced": bool(requested.strip()),
                         "port_state": state.value if state else None, "message": message})
