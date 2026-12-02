@@ -55,7 +55,7 @@ def test_qflipper_downloads_real_package_and_hands_it_to_the_cli(monkeypatch, tm
     rec = {}
     _wire(monkeypatch, tmp_path, rec)
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, **_kwargs):
         rec["argv"] = list(argv)
         with open(argv[-1], "rb") as dfu:
             rec["dfu"] = dfu.read()
@@ -77,7 +77,7 @@ def test_qflipper_returns_false_when_cli_flash_fails(monkeypatch, tmp_path):
     from src.core.flash_engine import FirmwareProfile, FlashEngine
 
     _wire(monkeypatch, tmp_path, {})
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 1)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: 1)
 
     prof = FirmwareProfile(backend="qflipper", core_id="momentum", local_path="", flash_mode="full")
     assert FlashEngine()._flash_qflipper("COM5", prof, None).ok is False
@@ -116,7 +116,7 @@ def test_what_was_taken_out_of_the_package_is_not_left_lying(monkeypatch, tmp_pa
     taken = []
     _wire(monkeypatch, tmp_path, {})
 
-    def fake_run(argv, on_line):
+    def fake_run(argv, on_line, **_kwargs):
         taken.append(argv[4])
         assert os.path.isfile(argv[4])
         return 0
@@ -137,7 +137,7 @@ def test_a_package_with_resources_is_said_to_leave_them_out(monkeypatch, tmp_pat
     package = str(tar_file(tmp_path / "res.tgz", "f7-update-x/firmware.dfu",
                            "f7-update-x/resources.ths"))
     monkeypatch.setattr(flash_core, "download_variant_image", lambda build, cache, on_line: package)
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 0)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: 0)
     said = []
     prof = FirmwareProfile(backend="qflipper", core_id="momentum", local_path="", flash_mode="full")
 
