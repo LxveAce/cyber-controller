@@ -2200,13 +2200,18 @@ def create_app(
         """Running version and last completed startup or manual check this run, or null if none has
         finished. GET reads the checker's state without network access.
         """
+        from src.core import install
         from src.version import __version__
         update = None
         if availability is not None:
             finished = availability.checker.latest_completed()
             if finished is not None:
                 update = availability.terminal(finished)
-        return jsonify({"version": __version__, "update": update})
+        state = install.snapshot()
+        installation = {"current": state.current, "recorded": state.recorded,
+                        "outcome": state.outcome, "warning": state.warning}
+        return jsonify({"version": __version__, "update": update,
+                        "installation": installation})
 
     def _update_error(code, status, retry=None):
         body = {"schema_version": 2, "error": code}
