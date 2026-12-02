@@ -379,9 +379,11 @@ def test_the_app_waits_for_this_work_when_it_closes(rig, monkeypatch):
     waiting for."""
     started, real = [], server_lifecycle.WorkTracker.dispatch
 
-    def dispatch(tracker, start, work, label="", *, must_finish=False):
+    def dispatch(tracker, start, work, label="", *, must_finish=False,
+                 kind="work", target="", relation="on"):
         started.append((label, must_finish))
-        return real(tracker, start, work, label, must_finish=must_finish)
+        return real(tracker, start, work, label, must_finish=must_finish,
+                    kind=kind, target=target, relation=relation)
 
     monkeypatch.setattr(server_lifecycle.WorkTracker, "dispatch", dispatch)
     kept()
