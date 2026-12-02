@@ -691,8 +691,8 @@ def test_record_lookup_retries_one_refused_restore_without_sleep(monkeypatch):
         waits.append(seconds)
         now[0] += seconds
 
-    assert downloads.record_of(path, _replace_wait=wait,
-                               _replace_clock=lambda: now[0]).sha256 == hashlib.sha256(BODY).hexdigest()
+    found = downloads.record_of(path, _replace_wait=wait, _replace_clock=lambda: now[0])
+    assert found.sha256 == hashlib.sha256(BODY).hexdigest()
     assert seen == [True]
     assert len(waits) == 1
     assert Path(path).read_bytes() == BODY

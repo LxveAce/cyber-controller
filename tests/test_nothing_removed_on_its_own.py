@@ -171,6 +171,9 @@ REMOVALS = {
                                            "The last lines of the log in memory, for a report."),
     },
     "src/core/downloads.py": {
+        "_replace": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+                             "The cache's one replace call moves verified old bytes to recovery, "
+                             "restores them, or installs whole new bytes and their record."),
         "_Pace.took": Removal(WORKING_STATE, {"popleft": 1},
                               "The count of what came in a second that is more than a minute "
                               "past, in the figure that ends a download that has slowed to "
@@ -178,7 +181,7 @@ REMOVALS = {
         "_remove_empty_recovery_dir": Removal(
             NOT_DATA, {"rmdir": 1}, "The internal recovery folder only while it is empty, "
             "including after a move into it failed."),
-        "_reconcile": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
+        "_reconcile": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1},
                               "A recovery copy goes only when the installed file matches its "
                               "record, or replaces unverified bytes after matching the older "
                               "record."),
@@ -187,7 +190,7 @@ REMOVALS = {
             "A download's part file that has not changed for more than an hour."),
         "keep": Removal(NEVER_FINISHED, {"os.remove": 1},
                         "What a download that was refused or failed left, and its record."),
-        "_put_in_place": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 2, "replace": 4},
+        "_put_in_place": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 2},
                                  "The old file moves into recovery before a new file and its "
                                  "record take the name. A failed install puts the old file "
                                  "back; a completed install removes the saved copy, and an "
