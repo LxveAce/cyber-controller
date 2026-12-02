@@ -39,10 +39,11 @@ def test_guide_preserves_every_qt_section():
                    for word in words.words if word.strip())
 
 
-def test_source_layout_and_wheel_include_both_documents():
+def test_source_layout_and_wheel_include_all_help_documents():
     build = (ROOT / "build.py").read_text(encoding="utf-8")
     wheel = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    for name, variable in (("HOWTO.md", "howto"), ("USER_GUIDE.md", "guide")):
+    for name, variable in (("HOWTO.md", "howto"), ("USER_GUIDE.md", "guide"),
+                           ("WORKSPACE_GUIDE.md", "workspace_guide")):
         assert (ROOT / "docs" / name).is_file()
         assert f'{variable} = _ROOT / "docs" / "{name}"' in build
         assert f'cmd.extend(["--add-data", f"{{{variable}}}{{sep}}docs"])' in build
