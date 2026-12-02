@@ -2288,6 +2288,10 @@
           return;
         }
         hydrate(confirmed);
+        if (r.run_only) {
+          setStatus(r.problem || "Your settings hold until the app closes.", true);
+          return;
+        }
         setStatus("saved ✓");
         savedShown = true;
       }).catch(function (err) {
@@ -2314,6 +2318,10 @@
           return;
         }
         hydrate(confirmed);
+        if (r.run_only) {
+          setStatus(r.problem || "Your settings hold until the app closes.", true);
+          return;
+        }
         setStatus("reset to defaults ✓");
         savedShown = true;
       }).catch(function () { setStatus("reset failed", true); })
