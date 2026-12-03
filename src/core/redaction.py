@@ -457,9 +457,10 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
         if opening:
             dresses.add(_shape(body[:opening.start()]))
         tail = _DRESSED_DATA.search(body)
+        prefix = _shape(body[:tail.start()]) if tail else ""
         possible = bool(opening or _KEY_DATA.fullmatch(body.strip())
                         or _LONG_RUN.search(body)
-                        or (tail and _shape(body[:tail.start()]) in dresses))
+                        or (prefix and prefix in dresses))
         quiet = 0 if possible else quiet + 1
         marks.append((line.start("line"), read, "<key>",
                       "private-key" if opening else None))
