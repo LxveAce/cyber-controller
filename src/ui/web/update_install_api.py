@@ -43,8 +43,12 @@ BUILT = {
     "unknown": "The app could not tell how this copy was built, so it does not replace itself. "
                "Download the new build from the release page.",
 }
-NOT_STABLE = ("{tag} is not marked as a stable release, and the app puts only a stable release in "
-              "place itself.{done} Download it from the release page.")
+NOT_TAKEN = {
+    "draft": "{tag} is not marked as a published release, and the app puts only a published "
+             "release in place itself.{done} Download it from the release page.",
+    "prerelease": "{tag} is not marked as a stable release, and the app puts only a stable "
+                  "release in place itself.{done} Download it from the release page.",
+}
 NOT_HERE = "An update is installed only at this computer, in the app's own window."
 SEND_INSTALL = ('Send {"confirm": "install-update", "tag": the tag the last check offered}, and '
                 'nothing else.')
@@ -113,11 +117,11 @@ def not_in_place(desktop: bool) -> str | None:
     return None
 
 
-def not_stable(check, done: str = "") -> str | None:
-    """Why the release *check* offers is not put in place, when a download would refuse it as not
-    stable, or None. The check asked the download's own rule of it."""
-    return (NOT_STABLE.format(tag=check.latest_tag, done=done) if check and not check.stable
-            else None)
+def not_taken(check, done: str = "") -> str | None:
+    """Why the release *check* offers is not put in place, when a download would refuse it, or
+    None. The check asked the download's own rules of it."""
+    return (NOT_TAKEN[check.refused_by].format(tag=check.latest_tag, done=done)
+            if check and check.refused_by else None)
 
 
 def refused(status: int, error: str, message: str, **also):
@@ -153,7 +157,7 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         now = answered.latest_tag if answered.state == AVAILABLE else None
         if now != tag:
             return "offer_changed", no_longer_offered(tag, now, done)
-        reason = not_stable(answered, done)
+        reason = not_taken(answered, done)
         return None if reason is None else ("not_in_place", reason)
 
     def release_page() -> str:
@@ -161,7 +165,7 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         return updater.release_page_url(check.latest_url) if check else updater.RELEASES_PAGE
 
     def state() -> dict:
-        reason = not_in_place(in_window()) or not_stable(offered())
+        reason = not_in_place(in_window()) or not_taken(offered())
         with lock:
             phase, tag, progress, said = (install.phase, install.tag or None, install.progress,
                                           install.said())
@@ -225,7 +229,7 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         check = offered()
         if check is None or check.latest_tag != tag:
             return refused(409, "check_again", CHECK_AGAIN.format(tag=tag))
-        if (reason := not_stable(check)) is not None:
+        if (reason := not_taken(check)) is not None:
             return refused(409, "not_in_place", reason, release_page=release_page())
         with lock:
             if install.phase in ("downloading", "handed_over"):

@@ -616,6 +616,43 @@ def test_an_offer_the_download_would_refuse_as_not_stable_is_not_offered(home, m
     assert beside(home) == ["CyberController.exe"]
 
 
+def not_published(tag, done=""):
+    return (f"{tag} is not marked as a published release, and the app puts only a published "
+            f"release in place itself.{done} Download it from the release page.")
+
+
+@pytest.mark.parametrize("row", [
+    without(release(TAG), "draft"),
+    {**release(TAG), "draft": None},
+    {**release(TAG), "draft": 0},
+    {**release(TAG), "draft": ""},
+    {**release(TAG), "draft": []},
+    without(without(release(TAG), "draft"), "prerelease"),
+    {**release(TAG), "draft": None, "prerelease": None},
+    {**release(TAG), "draft": 0, "prerelease": ""},
+], ids=["not marked", "marked none", "marked zero", "marked empty", "marked an empty list",
+        "neither marked", "both marked none", "both marked nothing"])
+def test_an_offer_the_download_would_refuse_as_not_published_is_not_offered(home, rig, kept,
+                                                                           download, row):
+    with pytest.raises(update_select.ReleaseSelectionError, match="not explicitly published"):
+        update_select.select_published_release([row], TAG)
+    assert rig.check(row).latest_tag == TAG
+    answer = rig.read()
+    assert (answer["in_place"], answer["not_in_place"], answer["release_page"]) == (
+        False, not_published(TAG), PAGE)
+    assert refusal(rig.start()) == (409, {"error": "not_in_place", "message": not_published(TAG),
+                                          "release_page": PAGE})
+    assert kept == [] and download.calls == [] and started(rig) == []
+    assert rig.read()["phase"] == "idle" and beside(home) == ["CyberController.exe"]
+
+
+def test_a_release_marked_a_draft_is_not_offered_at_all(rig, kept):
+    for flag in (True, "true", 1):
+        assert rig.check({**release(TAG), "draft": flag}).state == uc.UP_TO_DATE
+        assert refusal(rig.start())[1]["error"] == "check_again"
+    assert kept == []
+
+
 def stable_release(tag):
     """A release of *tag* marked stable, with the stand-in build and its checksum."""
     name = f"cyber-controller-{tag}-windows-x64.exe"
@@ -885,11 +922,23 @@ UNMARKED = without(release(TAG), "prerelease")
     ([(UNMARKED,), (OSError("offline, a stand-in"),)], no_longer_taken(TAG),
      not_taken(no_longer_taken(TAG, NOTHING_DONE)), 0),
     ([(UNMARKED,), (TAG,)], STAGED, None, 1),
+    ([(without(release(TAG), "draft"),)], not_published(TAG),
+     not_taken(not_published(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "draft": None},)], not_published(TAG),
+     not_taken(not_published(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "draft": []},)], not_published(TAG),
+     not_taken(not_published(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "draft": None, "prerelease": None},)], not_published(TAG),
+     not_taken(not_published(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "draft": True},)], NO_OFFER.format(done=""),
+     changed(NO_OFFER.format(done=NOTHING_DONE)), 0),
 ], ids=["offered again", "another offered", "none offered", "up to date at its own tag",
         "another, then none",
         "offline", "the list not read", "another, then offline",
         "marked a pre-release", "no longer marked stable", "marked none", "marked zero",
-        "marked empty", "not marked, then offline", "not marked, then marked stable"])
+        "marked empty", "not marked, then offline", "not marked, then marked stable",
+        "no longer marked published", "marked published none", "marked published empty",
+        "neither marked", "marked a draft"])
 def test_a_restart_hands_over_only_what_the_last_check_offers(home, rig, kept, download, applied,
                                                               hold, checks, said, refused,
                                                               applies):
