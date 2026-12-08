@@ -59,8 +59,11 @@ const VALID = {
     security: { secure_container: false }, vault: { dir: "/data/vault" }, uploads: { wigle_token_set: false },
   },
 };
+const RESET = { ...VALID, reset: true, removed: [], removed_more: 0 };
 const heldProblem = "Your settings could not be opened. What you set now holds until the app closes.";
 const heldStatus = "In use now, but not written to disk. This change will be lost when the app closes. " + heldProblem;
+const heldResetStatus = "Settings reset for this run. No saved fields changed. " +
+  "The reset holds only until the app closes; the saved file was not changed. " + heldProblem;
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 
 async function loaded(src) {                 // initial settings loaded
@@ -109,8 +112,9 @@ test("the theme loads, saves, and returns on reset", async () => {
   f.el("set-reset").fire("click"); await flush();
   const reset = f.calls.find(c => c.type === "post" && c !== f.post());
   assert.deepEqual(JSON.parse(JSON.stringify(reset.body)), { reset: true });
-  reset.res({ ...VALID, reset: true }); await flush();
+  reset.res(RESET); await flush();
   assert.equal(f.el("set-theme").value, "dark");
+  assert.match(f.status(), /^Settings reset/);
 });
 
 test("the theme control locks with the rest of the form", async () => {
@@ -140,8 +144,8 @@ test("a held save says it only lasts for this run", async () => {
 test("a held reset also says it only lasts for this run", async () => {
   const f = await loaded(block);
   f.el("set-reset").fire("click"); await flush();
-  f.post().res({ ...VALID, reset: true, run_only: true, problem: heldProblem }); await flush();
-  assert.equal(f.status(), heldStatus);
+  f.post().res({ ...RESET, run_only: true, problem: heldProblem }); await flush();
+  assert.equal(f.status(), heldResetStatus);
 });
 
 test("saved shows the confirmation", async () => {
@@ -161,9 +165,9 @@ test("a run-only save says it is not on disk", async () => {
 test("a run-only reset says it is not on disk", async () => {
   const f = await loaded(block);
   f.el("set-reset").fire("click"); await flush();
-  f.post().res({ ...VALID, reset: true, run_only: true, problem: heldProblem });
+  f.post().res({ ...RESET, run_only: true, problem: heldProblem });
   await flush();
-  assert.equal(f.status(), heldStatus);
+  assert.equal(f.status(), heldResetStatus);
   assert.doesNotMatch(f.status(), /reset to defaults/);
 });
 
@@ -210,10 +214,10 @@ test("reset held for this run reports the loss instead of a saved reset", async 
   const problem = "Cannot write <script>alert(1)</script>.";
   f.el("set-status").innerHTML = "untouched";
   f.el("set-reset").fire("click");
-  f.post().res({ ...VALID, run_only: true, problem });
+  f.post().res({ ...RESET, run_only: true, problem });
   await flush();
-  assert.equal(f.status(),
-    "In use now, but not written to disk. This change will be lost when the app closes. " + problem);
+  assert.equal(f.status(), "Settings reset for this run. No saved fields changed. " +
+    "The reset holds only until the app closes; the saved file was not changed. " + problem);
   assert.equal(f.el("set-status").style.color, "var(--red)");
   assert.equal(f.el("set-status").innerHTML, "untouched");
 });
@@ -222,9 +226,9 @@ test("a reset written with a problem names reset and shows the problem", async (
   const f = await loaded(block);
   const problem = "An older file was kept as <b>settings.old</b>.";
   f.el("set-reset").fire("click");
-  f.post().res({ ...VALID, problem });
+  f.post().res({ ...RESET, problem });
   await flush();
-  assert.equal(f.status(), "reset to defaults ✓. " + problem);
+  assert.equal(f.status(), "Settings reset. No saved fields changed. " + problem);
 });
 
 test("load shows a settings problem before any edit", async () => {
