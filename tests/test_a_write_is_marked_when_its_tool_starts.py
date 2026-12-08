@@ -127,7 +127,7 @@ def a_whole_image_of_the_persons_own(monkeypatch, tmp_path):
     return engine, lambda: engine.flash_file_outcome(PORT, name)
 
 
-def a_tool_write(backend: str, port: str = PORT):
+def a_tool_write(backend: str, port: str = PORT, **raw):
     def way(monkeypatch, tmp_path):
         name, make = OTHERS[backend]
         make(tmp_path / name)
@@ -136,7 +136,7 @@ def a_tool_write(backend: str, port: str = PORT):
         monkeypatch.setattr(flash_engine.qflipper_tool, "find_qflipper", lambda: SimpleNamespace(
             cli="C:/tools/qFlipper-cli.exe", gui=None))
         engine = FlashEngine()
-        profile = FirmwareProfile(backend=backend, local_path=str(tmp_path / name))
+        profile = FirmwareProfile(backend=backend, local_path=str(tmp_path / name), raw=raw)
         return engine, lambda: engine.flash_outcome(port, profile)
 
     return way
@@ -255,7 +255,9 @@ ROWS = {
     (ENGINE, "FlashEngine._tool_writes"): Row(
         True, {**{backend: a_tool_write(backend) for backend in sorted(set(OTHERS) - {"uf2"})},
                **{way: a_tool_write(backend, "") for way, backend in NO_PORT.items()
-                  if backend != "uf2"}},
+                  if backend != "uf2"},
+               # The older nrfutil is told the port in a command of its own shape.
+               "nrf_dfu, by the older nrfutil": a_tool_write("nrf_dfu", nrf_dfu_tool="nrfutil")},
         NOTHING_WRITTEN),
     (ENGINE, "FlashEngine._restore_from_the_store"): Row(
         True, {"a restore": a_restore(), f"a restore {WITH_THE_WORK_ID}": a_restore(WORK)},
