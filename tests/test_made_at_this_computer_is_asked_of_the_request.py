@@ -4,6 +4,7 @@ shells, programs and drives out of the test. Settings and passwords stay in the 
 """
 from __future__ import annotations
 
+import ast
 import base64
 import dataclasses
 import json
@@ -145,6 +146,8 @@ class Rig:
         self.app.test_client_class = client_of(form)
         self.csrf = CSRF
         self.client = self.sign_in()
+        #: What was asked of the app: the endpoint of each request, the event of each socket emit.
+        self.asked = []
 
     def _recon(self, start_thread):
         return ReconService(ScanStore(self.scans), find_nmap=self._find_nmap,
@@ -179,6 +182,7 @@ class Rig:
         return client
 
     def ask(self, path, method="GET", client=None, headers=None, **how):
+        self.asked.append(self.app.url_map.bind("localhost").match(urlsplit(path).path, method)[0])
         return (client or self.client).open(
             path, method=method, headers={"X-CSRF-Token": self.csrf, **(headers or {})}, **how)
 
@@ -186,6 +190,13 @@ class Rig:
         sio = self.socketio.test_client(self.app, flask_test_client=self.client,
                                         auth={"csrf": self.csrf})
         assert sio.is_connected()
+        emit = sio.emit
+
+        def noted(event, *args, **kwargs):
+            self.asked.append(event)
+            return emit(event, *args, **kwargs)
+
+        sio.emit = noted
         return sio
 
     def close(self):
@@ -326,24 +337,36 @@ class Asked:
     monkeypatch: pytest.MonkeyPatch
     reached: list
     tmp_path: object
+    made: list = dataclasses.field(default_factory=list)
 
     def make(self, **how) -> Rig:
-        return self.rig(self.form, **how)
+        self.made.append(self.rig(self.form, **how))
+        return self.made[-1]
 
     def stand_in(self, owner, name, what, answer=None):
         self.monkeypatch.setattr(owner, name, noted(self.reached, what, answer))
 
 
+def sweeps(route: str):
+    def marked(row):
+        row.route = route
+        return row
+    return marked
+
+
+@sweeps("gate_drives")
 def gate_drives(asked):
     asked.stand_in(pk, "key_drives", "key drives", [])
     return refused_as_not_here(asked.make().ask("/api/gate/drives"))
 
 
+@sweeps("gate_password")
 def gate_password(asked):
     asked.stand_in(access_gate, "prove", "gate asked", (False, "no"))
     return refused_as_not_here(asked.make().ask("/api/gate/password", "POST", json={"new": "x"}))
 
 
+@sweeps("os_choices")
 def os_choices(asked):
     asked.stand_in(OSWorkService, "choices", "drives offered", [])
     return asked.make().ask("/api/os/choices").status_code == 403
@@ -358,11 +381,13 @@ def stops(reached, what):
     return stand_in
 
 
+@sweeps("diagnostics_make")
 def diagnostics_report(asked):
     asked.monkeypatch.setattr(diagnostics_api, "sent", stops(asked.reached, "report asked"))
     return refused_as_not_here(asked.make().ask("/api/diagnostics", "POST", json={}))
 
 
+@sweeps("activity_log_clear")
 def activity_log_clear(asked):
     asked.monkeypatch.setattr(win_acl, "_run_icacls", lambda path, grant_spec: True)
     asked.stand_in(activity_api, "proved", "log cleared")
@@ -371,6 +396,7 @@ def activity_log_clear(asked):
         asked.make(audit=trail).ask("/api/activity-log/clear", "POST", json={}))
 
 
+@sweeps("api_firmware_file_take")
 def firmware_file_upload(asked):
     asked.stand_in(firmware_files, "take", "file taken", "fw.bin")
     return refused_as_not_here(asked.make().ask(
@@ -388,6 +414,7 @@ class _Engine(FlashEngine):
         return FlashOutcome(True, wrote=True)
 
 
+@sweeps("api_flash_file")
 def flash_file_at_a_place(asked):
     devices = DeviceManager()
     devices.add_device(Device(port=PORT, name="a board of the test"))
@@ -442,6 +469,7 @@ def said(sio) -> list[tuple[str, dict]]:
     return [(event["name"], event["args"][0]) for event in sio.get_received()]
 
 
+@sweeps("host_shell_open")
 def host_shell_open(asked):
     shell_stand_in(asked.monkeypatch, asked.reached)
     sio = asked.make().socket()
@@ -450,6 +478,7 @@ def host_shell_open(asked):
                          ("host_shell_status", {"open": False})]
 
 
+@sweeps("api_remote_access")
 def generated_password(asked):
     r = asked.make()
     r.creds.generated_password = GENERATED
@@ -468,6 +497,7 @@ def choose_nmap(r):
     return r.ask("/api/recon/engines/nmap", "POST", json={"path": NMAP_PATH})
 
 
+@sweeps("recon_set_nmap")
 def nmap_program(asked):
     answer = choose_nmap(asked.make())
     return answer.status_code == 403 and answer.get_json() == {
@@ -491,6 +521,7 @@ def watch_the_password_store(monkeypatch, reached):
         monkeypatch.setattr(web_auth, name, watched)
 
 
+@sweeps("api_web_password")
 def web_password(asked):
     watch_the_password_store(asked.monkeypatch, asked.reached)
     answer = asked.make().ask("/api/web-password", "POST", json=SET)
@@ -501,9 +532,59 @@ HELD = [gate_drives, gate_password, os_choices, diagnostics_report, activity_log
         firmware_file_upload, flash_file_at_a_place]
 ASKED_NOW = [host_shell_open, generated_password, nmap_program, web_password]
 
+#: Every endpoint behind ``gate_api.asked_here`` and the OS writer's own check, by its name, with
+#: what it is sent and the first thing of the app it reaches once the request is taken.
+ENDPOINTS = [
+    ("gate_drives", "GET", "/api/gate/drives", {}, (pk, "key_drives")),
+    *[(route, "POST", f"/api/gate/{name}", {"json": {}}, (gate_api, "sent"))
+      for route, name in (("gate_password", "password"), ("gate_key", "key"),
+                          ("gate_policy", "policy"), ("gate_duress_set", "duress"),
+                          ("gate_recovery_code", "recovery-code"),
+                          ("gate_recovery_code_confirm", "recovery-code/confirm"),
+                          ("gate_recovery_code_drop", "recovery-code/drop"),
+                          ("gate_recovery_code_remove", "recovery-code/remove"),
+                          ("gate_remove", "remove"))],
+    ("os_choices", "GET", "/api/os/choices", {}, (OSWorkService, "choices")),
+    ("os_start", "POST", "/api/os/work", {"json": {"image_id": "i", "selection": "s"}},
+     (OSWorkService, "start")),
+    ("os_status", "GET", "/api/os/work/status?work_id=w", {}, (OSWorkService, "status")),
+    ("os_confirm", "POST", "/api/os/work/confirm",
+     {"json": {"work_id": "w", "confirmation": "c", "erase_question": "e"}},
+     (OSWorkService, "confirm")),
+    ("os_cancel", "POST", "/api/os/work/cancel", {"json": {"work_id": "w"}},
+     (OSWorkService, "cancel")),
+    ("diagnostics_make", "POST", "/api/diagnostics", {"json": {}}, (diagnostics_api, "sent")),
+    ("diagnostics_give", "GET", "/api/diagnostics/a-report", {}, (diagnostics_api._Held, "get")),
+    ("activity_log_clear", "POST", "/api/activity-log/clear", {"json": {}},
+     (activity_api, "sent")),
+    ("activity_log_file_delete", "DELETE", "/api/activity-log/files/a-file", {"json": {}},
+     (activity_api, "sent")),
+    ("api_firmware_file_take", "POST", "/api/firmware-files?name=fw.bin",
+     {"data": b"\xe9", "headers": {"Content-Type": "application/octet-stream"}},
+     (firmware_files, "take")),
+]
+
+
+def endpoint_row(route, method, path, sent, first):
+    """A row for an endpoint of the table: what it reaches first is stood in for and ends it."""
+    @sweeps(route)
+    def row(asked):
+        asked.monkeypatch.setattr(*first, stops(asked.reached, route))
+        asked.monkeypatch.setattr(win_acl, "_run_icacls", lambda path, grant_spec: True)
+        made = asked.make(audit=AuditTrail(asked.tmp_path / "audit-trail.jsonl"))
+        return refused_as_not_here(made.ask(path, method, **sent))
+    row.__name__ = route
+    return row
+
+
+#: Every row of the sweep: one for each route and socket event that asks whether the request
+#: was made at this computer.
+SWEPT = HELD + ASKED_NOW + [endpoint_row(*endpoint) for endpoint in ENDPOINTS
+                            if endpoint[0] not in {row.route for row in HELD}]
+
 
 def _sweep():
-    for row in HELD + ASKED_NOW:
+    for row in SWEPT:
         for form in [FORWARDED, BEHIND_A_PROXY, RELAYED, HEADERLESS] + AT_THIS_COMPUTER:
             yield pytest.param(row, form, id=f"{row.__name__.replace('_', ' ')}, {form.name}")
 
@@ -511,40 +592,84 @@ def _sweep():
 @pytest.mark.parametrize("row, form", list(_sweep()))
 def test_every_route_kept_for_this_computer_refuses_a_request_not_made_here(
         rig, reached, monkeypatch, tmp_path, row, form):
-    """A request not made here is refused or has the secret withheld, and reaches nothing the
-    route protects. A request made at this computer, in every way a person there makes one,
-    is taken and reaches it, so that the refusal is the route's own."""
-    refused = row(Asked(form, rig, monkeypatch, reached, tmp_path))
+    """A local request must reach its own stand-in. Otherwise an unrelated failure could make the
+    refusal test pass.
+    """
+    asked = Asked(form, rig, monkeypatch, reached, tmp_path)
+    refused = row(asked)
     if form in AT_THIS_COMPUTER:
         assert not refused and reached
     else:
         assert refused and reached == []
+    assert {route for made in asked.made for route in made.asked} == {row.route}
 
 
-#: Every endpoint behind ``gate_api.asked_here`` and the OS writer's own check, with what it is
-#: sent and the first thing of the app it reaches once the request is taken.
-ENDPOINTS = [
-    ("GET", "/api/gate/drives", {}, (pk, "key_drives")),
-    *[("POST", f"/api/gate/{name}", {"json": {}}, (gate_api, "sent"))
-      for name in ("password", "key", "policy", "duress", "recovery-code",
-                   "recovery-code/confirm", "recovery-code/drop", "recovery-code/remove",
-                   "remove")],
-    ("GET", "/api/os/choices", {}, (OSWorkService, "choices")),
-    ("POST", "/api/os/work", {"json": {"image_id": "i", "selection": "s"}},
-     (OSWorkService, "start")),
-    ("GET", "/api/os/work/status?work_id=w", {}, (OSWorkService, "status")),
-    ("POST", "/api/os/work/confirm",
-     {"json": {"work_id": "w", "confirmation": "c", "erase_question": "e"}},
-     (OSWorkService, "confirm")),
-    ("POST", "/api/os/work/cancel", {"json": {"work_id": "w"}}, (OSWorkService, "cancel")),
-    ("POST", "/api/diagnostics", {"json": {}}, (diagnostics_api, "sent")),
-    ("GET", "/api/diagnostics/a-report", {}, (diagnostics_api._Held, "get")),
-    ("POST", "/api/activity-log/clear", {"json": {}}, (activity_api, "sent")),
-    ("DELETE", "/api/activity-log/files/a-file", {"json": {}}, (activity_api, "sent")),
-    ("POST", "/api/firmware-files?name=fw.bin",
-     {"data": b"\xe9", "headers": {"Content-Type": "application/octet-stream"}},
-     (firmware_files, "take")),
-]
+# Compare the route and socket handlers against the table so a new check cannot go untested.
+
+#: What a route calls to ask: the question, the refusal raised on its answer, the words of a
+#: refusal, and the names the gate's routes and the OS writer's routes give the refusal.
+ASKING = {"made_here", "asked_here", "only_here", "here", "local_request"}
+WEB = Path(__file__).parents[1] / "src" / "ui" / "web"
+
+
+def route_sources() -> dict[str, str]:
+    """The files that hold the app's routes and its socket's handlers, by name."""
+    return {path.name: path.read_text(encoding="utf-8")
+            for path in [WEB / "app.py", *sorted(WEB.glob("*_api.py"))]}
+
+
+def askers(sources: dict[str, str]) -> set[str]:
+    """Every route that asks, by its endpoint's name, and every socket handler that asks, by
+    its event. A function asks when it calls one of :data:`ASKING`."""
+    found = set()
+    for text in sources.values():
+        for function in ast.walk(ast.parse(text)):
+            if not isinstance(function, ast.FunctionDef):
+                continue
+            called = {getattr(call.func, "id", getattr(call.func, "attr", None))
+                      for call in ast.walk(function) if isinstance(call, ast.Call)}
+            if not called & ASKING:
+                continue
+            for decorator in function.decorator_list:
+                if isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute):
+                    if decorator.func.attr == "route":
+                        found.add(function.name)
+                    elif decorator.func.attr == "on":
+                        found.add(decorator.args[0].value)
+    return found
+
+
+def test_every_route_that_asks_whether_a_request_was_made_here_has_its_row():
+    assert askers(route_sources()) == {row.route for row in SWEPT}
+
+
+A_ROUTE_THAT_ASKS = """
+def register(app, socketio, *, requires_auth):
+    @app.route("/api/a-new-route")
+    @requires_auth
+    def a_new_route():
+        {call}(False)
+
+    @socketio.on("a_new_event")
+    def on_a_new_event(_data=None):
+        {call}(False)
+"""
+
+
+@pytest.mark.parametrize("call", sorted(ASKING))
+def test_a_route_added_that_asks_and_has_no_row_is_found(call):
+    sources = {**route_sources(), "new_api.py": A_ROUTE_THAT_ASKS.format(call=call)}
+
+    assert askers(sources) - {row.route for row in SWEPT} == {"a_new_route", "a_new_event"}
+
+
+def test_a_row_whose_route_no_longer_asks_is_found():
+    sources = route_sources()
+    asking = "    def gate_key():\n        here()\n"
+    assert asking in sources["gate_api.py"]
+    sources["gate_api.py"] = sources["gate_api.py"].replace(asking, "    def gate_key():\n")
+
+    assert {row.route for row in SWEPT} - askers(sources) == {"gate_key"}
 
 
 @pytest.mark.parametrize("form", [HEADERLESS, MADE_HERE], ids=lambda form: form.name)
@@ -558,17 +683,17 @@ def test_every_endpoint_behind_the_one_question_asks_the_host_the_request_carrie
             return {}
         raise gate_api._Refused(418, "stand_in", "reached")
 
-    for _method, _path, _sent, (owner, name) in ENDPOINTS:
+    for _route, _method, _path, _sent, (owner, name) in ENDPOINTS:
         monkeypatch.setattr(owner, name, stand_in)
     monkeypatch.setattr(win_acl, "_run_icacls", lambda path, grant_spec: True)
     r = rig(form, audit=AuditTrail(tmp_path / "audit-trail.jsonl"))
 
-    answers = [r.ask(path, method, **sent).status_code for method, path, sent, _ in ENDPOINTS]
+    answers = [r.ask(path, method, **sent).status_code for _, method, path, sent, _ in ENDPOINTS]
 
     if form is HEADERLESS:
         assert answers == [403] * len(ENDPOINTS) and reached == []
     else:
-        assert reached == [urlsplit(path).path for _, path, _, _ in ENDPOINTS]
+        assert reached == [urlsplit(path).path for _, _, path, _, _ in ENDPOINTS]
 
 
 @pytest.mark.parametrize("form", NOT_MADE_HERE)
