@@ -521,7 +521,7 @@ def test_a_step_whose_reply_does_not_match_stops_the_macro_there(rig, recorder, 
     assert rig.post("/api/macros/run", {"id": entry["id"], "port": "COM7"}).status_code == 202
 
     result = finished(done)
-    assert result["success"] is False and "response did not match" in result["message"]
+    assert result["success"] is False and "the reply did not match" in result["message"]
     assert conn.wire == ["scanall\n"]
     assert listeners(conn) == []
 
@@ -552,7 +552,7 @@ def test_the_reply_to_one_step_is_not_read_as_the_reply_to_the_next(rig, recorde
     assert rig.post("/api/macros/run", {"id": entry["id"], "port": "COM7"}).status_code == 202
 
     result = finished(done)
-    assert result["success"] is False and "step 2/2" in result["message"]
+    assert result["success"] is False and "Step 2 of 2" in result["message"]
     assert conn.wire == ["first\n", "second\n"]
 
 

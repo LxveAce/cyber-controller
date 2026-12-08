@@ -129,6 +129,11 @@ STEP_NOT_KNOWN = (
     "Step {step} of {total} may have reached the board: {shown}. Sending it failed, so the app "
     "cannot tell whether the board got it. {rest}Check the board before you play the macro again.")
 
+#: How a run ends when a step's reply did not match its pattern. Every signed-in tab gets these
+#: words, and a pattern can hold a password, so the person finds it in the step where they wrote it.
+REPLY_NOT_MET = ("Step {step} of {total}: the reply did not match what this step expects. "
+                 "The macro stopped here.")
+
 
 def file_stem(name: str) -> str:
     """The file name a macro's name gives, without the extension. An empty or all-separator name
@@ -629,12 +634,9 @@ class MacroRecorder:
                                 complete(False, f"Response read error at step {i + 1}: {exc}")
                             return
                         if not re.search(pattern, resp):
-                            log.info("Macro step %d response did not match %r", i + 1, pattern)
+                            log.info("Macro step %d response did not match", i + 1)
                             if complete:
-                                complete(
-                                    False,
-                                    f"step {i + 1}/{total}: response did not match {pattern!r}",
-                                )
+                                complete(False, REPLY_NOT_MET.format(step=i + 1, total=total))
                             return
                         met += 1
                     else:
