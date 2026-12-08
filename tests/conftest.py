@@ -944,8 +944,10 @@ def pytest_sessionfinish(session, exitstatus):
         if not exitstatus:
             session.exitstatus = exitstatus = pytest.ExitCode.TESTS_FAILED
     still = threads_still_running()
-    if still and reporter:
-        reporter.write_line(still, yellow=True)
+    if still:
+        reporter.write_line(still, red=True) if reporter else print(still)
+        if not exitstatus:
+            session.exitstatus = exitstatus = pytest.ExitCode.TESTS_FAILED
     session.config._qt_exitstatus = int(exitstatus) if exitstatus is not None else 0
     _device_guards()["rmtree"](_temp_folder_of_the_run()["run"], onexc=writable_and_again)
 
