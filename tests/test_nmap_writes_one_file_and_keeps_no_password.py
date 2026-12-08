@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import shlex
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +16,13 @@ import pytest
 from src.core.recon import nmap_xml
 from src.core.recon import service as service_module
 from src.core.recon.model import Scan, scan_to_json
-from src.core.recon.nmap_command import NmapCommandError, build_argv, parse_command, recorded
+from src.core.recon.nmap_command import (
+    NmapCommandError,
+    build_argv,
+    parse_command,
+    recorded,
+    recorded_line,
+)
 from src.core.recon.nmap_runner import NmapInfo, run_scan
 from src.core.recon.scan_store import ScanStore
 from src.core.recon.service import ReconService
@@ -361,6 +368,114 @@ def test_a_scan_that_never_ran_keeps_no_script_argument_value(
 ])
 def test_an_imported_command_with_no_secret_is_kept_word_for_word(args):
     assert nmap_xml.parse_nmap_xml(nmap_file(args)).command == args
+
+
+@pytest.mark.parametrize("text, targets, kept", [
+    (f"--proxies http://name:{SECRET}@127.0.0.1:8080", ["192.0.2.1"],
+     "nmap --proxies http://name:[removed]@127.0.0.1:8080 192.0.2.1"),
+    (f"--proxies=http://name:{SECRET}@127.0.0.1:8080", ["192.0.2.1"],
+     "nmap --proxies=http://name:[removed]@127.0.0.1:8080 192.0.2.1"),
+    (f"--proxies http://a:{SECRET}@proxy.example:3128,SOCKS4://b:{SECRET[::-1]}@[2001:db8::1]:1080",
+     ["192.0.2.1"],
+     "nmap --proxies http://a:[removed]@proxy.example:3128,SOCKS4://b:[removed]"
+     "'@[2001:db8::1]:1080' 192.0.2.1"),
+    (f"--proxies http://plain.example:3128,socks4://192.0.2.7:1080 ftp://u:{SECRET}@ftp.example",
+     ["192.0.2.1"], "nmap --proxies http://plain.example:3128,socks4://192.0.2.7:1080 "
+     "ftp://u:[removed]@ftp.example 192.0.2.1"),
+    (f"--proxies 'http://name:{SECRET[:4]} @{SECRET[4:]}@127.0.0.1:8080'", ["192.0.2.1"],
+     "nmap --proxies http://name:[removed]@127.0.0.1:8080 192.0.2.1"),
+    ("--proxies http://[2001:db8::1]:8080 -sV", ["user@host.example"],
+     "nmap --proxies 'http://[2001:db8::1]:8080' -sV user@host.example"),
+])
+def test_a_saved_scan_keeps_no_password_written_inside_an_address(tmp_path, text, targets, kept):
+    store = ScanStore(tmp_path / "scans")
+    handed = []
+
+    def run_nmap(command, _nmap, _folder, **_hooks):
+        handed.append(command.args)
+        return Scan(state="done")
+
+    service = ReconService(store, run_nmap=run_nmap, start_thread=lambda run, _label: run())
+    scan = service.start_nmap(parse_command(text), targets, "", NmapInfo("fake", "7"))
+
+    saved = store.load(scan.id)
+    assert saved.command == kept
+    for record in ((tmp_path / "scans" / scan.id / "scan.json").read_text(encoding="utf-8"),
+                   json.dumps([scan_to_json(item) for item in service.list()]),
+                   json.dumps(scan_to_json(saved))):
+        assert holds_none_of(SECRET, record) and holds_none_of(SECRET[::-1], record), record
+    assert handed == [(*shlex.split(text), *targets)]
+
+
+def test_an_imported_file_keeps_no_password_written_inside_an_address():
+    args = nmap_line(["nmap", "--proxies", f"http://name:{SECRET[:4]} {SECRET[4:]}@127.0.0.1:8080",
+                      "-sV", f"socks4://u:{SECRET}@192.0.2.1"])
+
+    assert nmap_xml.parse_nmap_xml(nmap_file(args)).command == (
+        "nmap --proxies http://name:[removed]@127.0.0.1:8080 -sV socks4://u:[removed]@192.0.2.1")
+
+
+# -- the two readings of a record, tried with made-up commands --------------------------------------
+
+#: Letters no word of a made-up command holds but a secret. Every four characters of a secret in
+#: a row hold one of them, so a record that holds none of them holds nothing of a secret.
+MARKS = "JKQXZ"
+PLAIN = ["-sV", "-p", "80,443", "-T4", "-Pn", "--top-ports", "20", "--script",
+         "http-title and safe", "-oG", "-", "--min-rate=100", "--", "192.0.2.1", "example.net",
+         "2001:db8::1", "--datadir", "C:\\nmap data\\", 'a"b', "it's", "[removed]",
+         "http://127.0.0.1:8080", "http://[2001:db8::1]:8080", "socks4://h:1080,http://g:3128",
+         "user@host", "a:b@c", "--script-args-file", "args.txt", "--proxies", "\u00a0", ""]
+FILLING = [*"abc019 ,'\"\\=@:/{}\t", "\u00a0", "[removed]", "=-", "--"]
+SPELLINGS = ["--script-args", "-script-args", "--script-arg", "--script-a", "--script-args=",
+             "-script-args="]
+
+
+def a_secret(rng: random.Random) -> str:
+    return "".join(rng.choice(MARKS) + rng.choice(FILLING) + rng.choice(FILLING)
+                   for _ in range(rng.randint(1, 5)))
+
+
+def an_address(rng: random.Random) -> str:
+    scheme = rng.choice(["http", "HTTP", "socks4", "ftp"])
+    host = rng.choice(["127.0.0.1:8080", "[2001:db8::1]:1080", "proxy.example", "h"])
+    if rng.random() < 0.3:
+        return f"{scheme}://{host}"
+    return f"{scheme}://{rng.choice(['name', '', 'a.b'])}:{a_secret(rng)}@{host}"
+
+
+def a_secret_word(rng: random.Random) -> list[str]:
+    kind = rng.randrange(4)
+    if kind == 0:
+        spelling = rng.choice(SPELLINGS)
+        value = rng.choice([f"password={a_secret(rng)}", f"{{a={{b={a_secret(rng)}}}}}",
+                            f"user=a,pass={a_secret(rng)},x=y", a_secret(rng)])
+        return [spelling + value] if spelling.endswith("=") else [spelling, value]
+    addresses = ",".join(an_address(rng) for _ in range(rng.randint(1, 3)))
+    if kind == 1:
+        return ["--proxies", addresses]
+    if kind == 2:
+        return [f"--proxies={addresses}"]
+    return [an_address(rng)]
+
+
+def made_up(rng: random.Random, secrets: bool) -> list[str]:
+    words = []
+    for _ in range(rng.randint(0, 8)):
+        words += a_secret_word(rng) if secrets and rng.random() < 0.4 else [rng.choice(PLAIN)]
+    return words
+
+
+@pytest.mark.parametrize("seed", [20261208, 7, 4242])
+def test_no_record_of_a_made_up_command_holds_a_secret_and_one_with_none_is_kept(seed):
+    rng = random.Random(seed)
+    for _ in range(400):
+        secret_words = made_up(rng, secrets=True)
+        for record in (recorded(tuple(secret_words)),
+                       recorded_line(nmap_line(["nmap", *secret_words]))):
+            assert not any(mark in record for mark in MARKS), (secret_words, record)
+        plain = made_up(rng, secrets=False)
+        assert recorded(tuple(plain)) == shlex.join(["nmap", *plain])
+        assert recorded_line(nmap_line(["nmap", *plain])) == nmap_line(["nmap", *plain])
 
 
 def host_xml(address: str) -> bytes:

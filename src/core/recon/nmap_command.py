@@ -180,6 +180,30 @@ def parse_command(text: str) -> NmapCommand:
     return classify(tuple(args))
 
 
+#: Where an address begins in a word: at its start, or after the comma of a list or the = of an
+#: option, as in --proxies=http://...
+_ADDRESS = re.compile(r"(?:^|(?<=[,=]))[A-Za-z][A-Za-z0-9+.-]*://")
+#: What follows <scheme>:// in an address with a password: <name>:<password>@<rest>.
+_PASSWORD = re.compile(r"[^/:@]*:(.*)@", re.DOTALL)
+
+
+def _passwords(word: str) -> tuple[str, ...] | None:
+    """The parts of *word* kept around each password written inside an address, alone or in a
+    list joined by commas, or None when it holds none. A password may hold an @ of its own, so
+    it runs to the last @ before the next address."""
+    found = list(_ADDRESS.finditer(word))
+    cuts = []
+    for address, following in zip(found, [*found[1:], None]):
+        password = _PASSWORD.match(word, address.end(),
+                                   following.start() if following else len(word))
+        if password:
+            cuts += password.span(1)
+    if not cuts:
+        return None
+    edges = [0, *cuts, len(word)]
+    return tuple(word[start:end] for start, end in zip(edges[::2], edges[1::2]))
+
+
 def _masks(words: list[str] | tuple[str, ...]) -> list[tuple[str, ...] | None]:
     """For each word, None when the record keeps it, or the parts it keeps of it, with
     [removed] in place of what lies between them.
@@ -188,8 +212,9 @@ def _masks(words: list[str] | tuple[str, ...]) -> list[tuple[str, ...] | None]:
     inside the value cannot be told without Nmap's own syntax for script arguments, so the
     whole value goes. Nmap reads the next word as the value when none follows =, also when
     that word is a target. After -- the app reads no option, but a person who wrote a password
-    there wrote a password, so the record reads those words the same."""
-    masks: list[tuple[str, ...] | None] = [None] * len(words)
+    there wrote a password, so the record reads those words the same. So it does a password
+    inside an address, <scheme>://<name>:<password>@<rest>, wherever it stands."""
+    masks = [_passwords(word) for word in words]
     for index in range(len(words)):
         name, equals, _value = words[index].partition("=")
         option = _long_name(name)
@@ -201,14 +226,14 @@ def _masks(words: list[str] | tuple[str, ...]) -> list[tuple[str, ...] | None]:
     return masks
 
 
-def _masked(word: str, kept: tuple[str, ...]) -> str:
+def _masked(kept: tuple[str, ...]) -> str:
     return REMOVED.join(shlex.quote(part) if part else "" for part in kept)
 
 
 def recorded(args: tuple[str, ...]) -> str:
     """The command as a scan keeps it: ``nmap`` and each word of *args* as ``shlex.join``
     quotes it, with a secret written as [removed]."""
-    return " ".join(("nmap", *(shlex.quote(word) if kept is None else _masked(word, kept)
+    return " ".join(("nmap", *(shlex.quote(word) if kept is None else _masked(kept)
                                for word, kept in zip(args, _masks(args)))))
 
 
@@ -227,9 +252,9 @@ def recorded_line(line: str) -> str:
     words = [_LINE_QUOTING.sub(lambda quoting: quoting.group(1) or "", match.group())
              for match in found]
     parts, last = [], 0
-    for match, word, kept in zip(found, words, _masks(words)):
+    for match, kept in zip(found, _masks(words)):
         if kept is not None:
-            parts += [line[last:match.start()], _masked(word, kept)]
+            parts += [line[last:match.start()], _masked(kept)]
             last = match.end()
     return "".join([*parts, line[last:]])
 
