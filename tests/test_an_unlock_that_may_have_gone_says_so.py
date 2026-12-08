@@ -1,12 +1,6 @@
-"""An unlock of a Dead Man's Switch whose write began and then failed may have reached the gate.
-
-A gate counts a wrong password it read toward erasing its board. So the workspace says that the
-attempt may have counted, how few wrong ones erase the board, and to connect the port again and
-read what the board prints, and the activity log keeps the attempt without the password. An unlock that certainly did
-not go is never told so: it stays an error, or a refusal that says nothing was sent.
-
-The boards stand in on COM3: a stand-in connection, or the app's real serial connection over a
-stand-in for the port. No port is opened.
+"""A failed unlock write may count toward erasure. Warn about the threshold and advise
+reconnecting to check the board. Log the attempt without its password. A confirmed unsent
+line gets an error or refusal instead. COM3 is a fake and no port opens.
 """
 # ruff: noqa: F811 -- the fixtures are imported by name and taken as arguments
 from __future__ import annotations
