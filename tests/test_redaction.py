@@ -760,9 +760,6 @@ def test_a_word_names_a_secret_to_a_report_as_it_does_to_the_activity_log(word):
 
 @pytest.mark.parametrize("text", [
     "loopback 127.0.0.1 and ::1 and nothing at 0.0.0.0 or ::",
-    # A PuTTY header is read from the start of a line: read inside one, it would be looked for
-    # from every letter of the line.
-    "ssid Private-Lines: 1\nAAAAIGJhc2U2NGRhdGFvZmFwcml2YXRla2V5",
     "at 12:30:45 the flash ended",
     "esptool 1.20.0 and v2.4.0, at 0x10000, 4.20 MB",
     "sha256 " + "9f2c" * 16,
@@ -1448,41 +1445,51 @@ PPK_SAID = PPK_PUBLIC.replace("ssh-ed25519", "<secret>")
 PPK_PRIVATE = ["AAAAIGJhc2U2NGRhdGFvZmFwcml2YXRla2V5", "ZGF0YW9mdGhlc2Vjb25k"]
 
 
+def _keyed(lines: int, eol: str = "\n") -> str:
+    return eol.join(["<key>"] * lines)
+
+
 @pytest.mark.parametrize("text, out, lines", [
     (f"{PPK_PUBLIC}Private-Lines: 2\n" + "\n".join(PPK_PRIVATE) + "\nPrivate-MAC: 0a1b\nnext",
-     f"{PPK_SAID}<private-key>\nPrivate-MAC: 0a1b\nnext", 3),
+     PPK_SAID + _keyed(5), 5),
     (f"{PPK_PUBLIC}Private-Lines: 2\r\n" + "\r\n".join(PPK_PRIVATE) + "\r\nPrivate-MAC: 0a1b",
-     f"{PPK_SAID}<private-key>\r\nPrivate-MAC: 0a1b", 3),
-    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}\n{PPK_PRIVATE[1]}", f"<private-key>\n{PPK_PRIVATE[1]}",
-     2),
-    (f"Private-Lines: 3\n{PPK_PRIVATE[0]}\nPrivate-MAC: 0a1b", "<private-key>\nPrivate-MAC: 0a1b",
-     2),
-    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}", "<private-key>", 2),
-    (f"Private-Lines: 1 \t\n{PPK_PRIVATE[0]}\nnext", "<private-key>\nnext", 2),
-    (f"> Private-Lines: 1\n> {PPK_PRIVATE[0]}\n> Private-MAC: 00",
-     "> <private-key>\n> Private-MAC: 00", 2),
+     PPK_SAID + _keyed(4, "\r\n"), 4),
+    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}\n{PPK_PRIVATE[1]}", _keyed(3), 3),
+    (f"Private-Lines: 3\n{PPK_PRIVATE[0]}\nPrivate-MAC: 0a1b", _keyed(3), 3),
+    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}", _keyed(2), 2),
+    (f"Private-Lines: 1 \t\n{PPK_PRIVATE[0]}\nnext", _keyed(3), 3),
+    (f"> Private-Lines: 1\n> {PPK_PRIVATE[0]}\n> Private-MAC: 00", _keyed(3), 3),
     (f"I (5) app: Private-Lines: 2\nI (6) app: {PPK_PRIVATE[0]}\nI (7) app: {PPK_PRIVATE[1]}\n"
-     "I (8) app: Private-MAC: 0a", "I (5) app: <private-key>\nI (8) app: Private-MAC: 0a", 3),
+     "I (8) app: Private-MAC: 0a", _keyed(4), 4),
     (f'"Private-Lines: 2",\n"{PPK_PRIVATE[0]}",\n"{PPK_PRIVATE[1]}",\n"Private-MAC: 0a"',
-     '"<private-key>",\n"Private-MAC: 0a"', 3),
-    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}  \nnext", "<private-key>  \nnext", 2),
-    (f"Private-Lines: 2\n  {PPK_PRIVATE[0]}\n\t{PPK_PRIVATE[1]}\t\nnext", "<private-key>\t\nnext",
-     3),
+     _keyed(4), 4),
+    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}  \nnext", _keyed(3), 3),
+    (f"Private-Lines: 2\n  {PPK_PRIVATE[0]}\n\t{PPK_PRIVATE[1]}\t\nnext", _keyed(4), 4),
+    # An unrelated log line after the header must not expose private data further down.
+    (f"ssid Private-Lines: 1\n{PPK_PRIVATE[0]}", _keyed(2), 2),
+    ("Private-Lines: 0\nAAAA", _keyed(2), 2),
+    ("Private-Lines: 1\nwrote 4 regions", _keyed(2), 2),
+    (f"I (5) app: Private-Lines: 1\nI (6) wifi: {PPK_PRIVATE[0]}", _keyed(2), 2),
+    (f"> Private-Lines: 1\n{PPK_PRIVATE[0]}", _keyed(2), 2),
+    (f"Private-Lines: 1\n{PPK_PRIVATE[0]} more", _keyed(2), 2),
+    (f"Private-Lines: 1\nx {PPK_PRIVATE[0]}", _keyed(2), 2),
+    # A name from the air can place a header at the end of a row.
+    ("ssid Private-Lines: 1\nAAAAIGJhc2U2NGRhdGFvZmFwcml2YXRla2V5", _keyed(2), 2),
+    # Beyond the search window only the header formatting identifies this short list item as
+    # private data.
+    ('"Private-Lines: 1",\n' + '"x y",\n' * 40 + '"AAAA",',
+     _keyed(33) + "\n" + '"x y",\n' * 8 + "<key>", 34),
 ])
-def test_the_private_lines_of_a_putty_key_go_as_many_as_it_says(text, out, lines):
-    done = check(text, Known(), out, {"private-key": 1, **({"secret": 1} if PPK_SAID in out
-                                                            else {})})
+def test_the_private_lines_of_a_putty_key_open_a_first_line_s_reach(text, out, lines):
+    done = redact(text, Known())
+    same = done.text == out
+    assert same
+    assert done.removed == {"private-key": 1, **({"secret": 1} if PPK_SAID in out else {})}
     assert done.key_lines == lines
 
 
-@pytest.mark.parametrize("text", [f"ssid Private-Lines: 1\n{PPK_PRIVATE[0]}",
-                                  "Private-Lines: 0\nAAAA", "Private-Lines: 1\nwrote 4 regions",
-                                  "Private-Lines: 12345\nAAAA", "Private-Lines: x\nAAAA",
-                                  "Private-Lines: 1 more\nAAAA",
-                                  f"I (5) app: Private-Lines: 1\nI (6) wifi: {PPK_PRIVATE[0]}",
-                                  f"> Private-Lines: 1\n{PPK_PRIVATE[0]}",
-                                  f"Private-Lines: 1\n{PPK_PRIVATE[0]} more",
-                                  f"Private-Lines: 1\nx {PPK_PRIVATE[0]}"])
+@pytest.mark.parametrize("text", ["Private-Lines: 12345\nAAAA", "Private-Lines: x\nAAAA",
+                                  "Private-Lines: 1 more\nAAAA"])
 def test_a_private_lines_header_with_no_line_of_a_key_after_it_stays(text):
     check(text, Known(), text, {})
 
@@ -1523,20 +1530,6 @@ _PUTTY_SHAPES = {"more than follow": "Private-Lines: 9999\n" + "AAAA\n" * 200000
                  "quoted keys": ("> Private-Lines: 2\n> AAAA\n> BBBB\n> Private-MAC: 0a\n") * 30000,
                  "a long dress": "x " * 500000 + "Private-Lines: 1\nAAAA",
                  "names that fail": "Private-Lines: x " * 60000}
-#: The patterns the lines after a header are read with, and the readings of the text each may be
-#: handed: a line is read once, and what it wears before its letters once more.
-_PUTTY_PATTERNS = {"_KEY_LINE": 1, "_LAST_RUN": 1, "_DIGITS": 2, "_BLANKS": 2}
-
-
-@pytest.mark.parametrize("shape", _PUTTY_SHAPES.values(), ids=_PUTTY_SHAPES.keys())
-def test_each_line_after_a_putty_header_is_read_once(shape, monkeypatch):
-    # A line read again from each header before it, or a header that asked for its whole count
-    # of lines after the first that is no line of base64, would pass the text's length.
-    for name, most in _PUTTY_PATTERNS.items():
-        monkeypatch.setattr(redaction, name, _Handed(getattr(redaction, name),
-                                                     _AtMost(name, most * len(shape))))
-    list(redaction._putty_keys(_LookedBack(shape, _AtMost("rfind", 2 * len(shape)))))
-    assert len(redaction._KEY_LINE.handed) <= shape.count("\n") + 1
 
 
 #: Words glued to near misses of an address and of a MAC, and words with no run after them.
@@ -2363,17 +2356,17 @@ _KEY_SHAPES = {
         f"{BEGIN} {KEY_DATA[0]} {END}" + " ab" * 500000,
 }
 #: The patterns the key scan reads a source with, and the readings of the text each may be
-#: handed. Each line is read once, looked in once for a BEGIN, and read whole, before its run,
-#: and before its BEGIN, where it has one.
-_KEY_PATTERNS = {"_KEY_LINE": 1, "_LONG_RUN": 1, "_DIGITS": 3,
-                 "_BLANKS": 3, "_KEY_DATA": 1, "_KEY_BEGIN": 1}
+#: handed. Each line is read once, looked in once for a BEGIN and once for a PuTTY header, and
+#: read whole, before its run, before its BEGIN and before its header, where it has them.
+_KEY_PATTERNS = {"_KEY_LINE": 1, "_LONG_RUN": 1, "_DIGITS": 3, "_BLANKS": 3, "_KEY_DATA": 1,
+                 "_KEY_BEGIN": 1, "_PUTTY_PRIVATE": 1, "_LAST_RUN": 1}
+_SCAN_SHAPES = {**_KEY_SHAPES, **_PUTTY_SHAPES}
 
 
-@pytest.mark.parametrize("shape", _KEY_SHAPES.values(), ids=_KEY_SHAPES.keys())
+@pytest.mark.parametrize("shape", _SCAN_SHAPES.values(), ids=_SCAN_SHAPES.keys())
 def test_each_line_of_a_source_is_read_once_by_the_key_scan(shape, monkeypatch):
-    # The letters each pattern is handed: a line read again from each line before it, or from
-    # each BEGIN line, would pass the readings of the text this allows. No line is looked back
-    # over. The last run of a line is tried from the first letter of a run only.
+    # Repeated scans from every header or BEGIN would exceed this character budget. Only the
+    # first character of a run can start a match.
     assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 0)
     assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 1) is None
     for name, most in _KEY_PATTERNS.items():
@@ -2381,6 +2374,8 @@ def test_each_line_of_a_source_is_read_once_by_the_key_scan(shape, monkeypatch):
         monkeypatch.setattr(redaction, name, noting(getattr(redaction, name),
                                                     _AtMost(name, most * len(shape))))
     list(redaction._key_lines(_LookedBack(shape, _AtMost("rfind", 0))))
+    # Once for each line, and once more where the last line has no line end after it.
+    assert len(redaction._KEY_LINE.handed) <= len(redaction._LINE_END.findall(shape)) + 2
 
 
 class _LookedBack(str):
