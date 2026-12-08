@@ -895,3 +895,40 @@ def test_a_found_key_reaches_the_run_s_log_and_its_end_and_nothing_else(rigs, tm
     assert all(PASSPHRASE not in repr(details) for _action, details in rig.records.made)
     assert all(PASSPHRASE not in repr(vars(record)) for record in rig.store.all())
     assert PASSPHRASE not in rig.client.get("/api/captures").get_data(as_text=True)
+
+
+def test_a_start_writes_one_record_with_the_names_and_no_path_or_key(rigs, tmp_path):
+    rig = rigs()
+    folder = tmp_path / "a folder of mine"
+    folder.mkdir()
+    path = capture(folder, file="private-capture.pcap")
+    words = wordlist(folder, PASSPHRASE, file="private-words.txt")
+
+    assert rig.crack(asked_for(path, words, " Native ")).status_code == 202
+    _lines, (done,) = rig.received()
+
+    assert done["password"] == PASSPHRASE
+    assert rig.records.made == [("crack_file_run", {
+        "ip": "127.0.0.1", "user": "admin", "capture": "private-capture.pcap",
+        "wordlist": "private-words.txt", "engine": "native"})]
+    assert str(folder) not in repr(rig.records.made)
+
+
+def test_a_start_that_is_refused_writes_no_record(rigs, held, tmp_path):
+    entered, release = held
+    rig = rigs(threads=True)
+    path, words = capture(tmp_path), wordlist(tmp_path, PASSPHRASE)
+    refused = [asked_for(path, words, consent="true"), asked_for(path, words, engine="brute"),
+               asked_for(path, tmp_path / "missing.txt"), asked_for("own.pcap", words)]
+    for data in refused:
+        assert rig.crack(data).status_code in (400, 403), data
+    assert rig.records.made == []
+
+    assert rig.crack(asked_for(path, words)).status_code == 202
+    assert entered.wait(30)
+    try:
+        assert rig.crack(asked_for(path, words)).status_code == 409
+    finally:
+        release.set()
+        rig.join()
+    assert [action for action, _details in rig.records.made] == ["crack_file_run"]

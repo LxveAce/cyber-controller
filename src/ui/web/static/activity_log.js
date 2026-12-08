@@ -189,6 +189,9 @@
       (d.success === false ? " It did not." : ""),
 
     crack_run: d => "Started cracking the capture" + named(d.ssid, " of ") + bracketed(d.bssid) + ".",
+    crack_file_run: d => "Started cracking " + (said(d.capture) ? "the capture file " + said(d.capture) :
+      "a capture file") + " of this computer" + named(d.wordlist, " with the wordlist ") +
+      (said(d.engine) ? " (" + said(d.engine) + " engine)" : "") + ".",
     crack_job_cancel: d => "Asked to cancel the job" + named(d.job) + ".",
     crack_install_tool: d => "Asked to install the tool" + named(d.tool) + ".",
     crack_install_tool_async: d => "Asked to install the tool" + named(d.tool) + ".",

@@ -547,6 +547,13 @@ test('a wordlist that is deleted has its words', () => {
   assert.equal(says('wordlist_delete', { name: 'rockyou.txt' }), 'Deleted the wordlist rockyou.txt.');
 });
 
+test('a crack of a capture file of this computer has its words', () => {
+  assert.equal(says('crack_file_run', { capture: 'own.pcap', wordlist: 'rockyou.txt', engine: 'native' }),
+    'Started cracking the capture file own.pcap of this computer with the wordlist rockyou.txt ' +
+    '(native engine).');
+  assert.equal(says('crack_file_run', {}), 'Started cracking a capture file of this computer.');
+});
+
 test('a log file that is deleted has its words', () => {
   assert.equal(says('log_file_delete', { name: 'cyber-controller-1.log' }), 'Deleted the log file cyber-controller-1.log.');
 });

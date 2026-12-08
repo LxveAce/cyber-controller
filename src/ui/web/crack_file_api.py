@@ -22,7 +22,7 @@ import os
 import threading
 from typing import Any, Callable
 
-from flask import jsonify, request
+from flask import jsonify, request, session
 
 from src.core import crack_pipeline, local_paths, tool_process
 from src.core.lifecycle import ScopeClosedError, dispatch_owned
@@ -38,15 +38,16 @@ HERE = "made-at-this-computer"
 NOT_STARTED = "The crack could not be started, so nothing was cracked. Start it again."
 
 
-def register(app, socketio, *, requires_auth, requires_csrf_header, owner: dict,
-             owner_lock: threading.Lock, start_lock: threading.Lock, closing: threading.Event,
-             closing_answer: Callable[[], Any], reserve: Callable[[str], Callable[[], None]],
-             behind_proxy: bool) -> None:
+def register(app, socketio, *, requires_auth, requires_csrf_header, audit: Callable[..., None],
+             owner: dict, owner_lock: threading.Lock, start_lock: threading.Lock,
+             closing: threading.Event, closing_answer: Callable[[], Any],
+             reserve: Callable[[str], Callable[[], None]], behind_proxy: bool) -> None:
     """Add the route to *app*. *owner* is the app's one crack: its ``busy``, ``stop``,
     ``handle``, ``key`` and ``wordlist``, read and written under *owner_lock*. A run is
     reserved with *reserve* and then claimed, both under *start_lock*, and not once *closing*
-    is set: a close that begins afterwards waits for it. :func:`gate_api.made_here` says what
-    *behind_proxy* means."""
+    is set: a close that begins afterwards waits for it. A run that starts is written to the
+    activity log with *audit*, by the names of its files and never their paths.
+    :func:`gate_api.made_here` says what *behind_proxy* means."""
 
     @app.route("/api/crack/file", methods=["POST"])
     @requires_auth
@@ -89,6 +90,8 @@ def register(app, socketio, *, requires_auth, requires_csrf_header, owner: dict,
                 log.exception("A crack of a capture file could not be reserved")
                 return jsonify({"error": NOT_STARTED}), 500
             owner.update(busy=True, stop=False, key="", wordlist=wordlist)
+        audit("crack_file_run", user=session.get("user"), capture=os.path.basename(path),
+              wordlist=os.path.basename(wordlist), engine=engine)
 
         def emit(line: str) -> None:
             socketio.emit("crack_log", {"line": str(line)}, to=HERE)
