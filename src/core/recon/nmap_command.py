@@ -4,6 +4,8 @@ import re
 import shlex
 from dataclasses import dataclass
 
+from src.core.command_secrets import REMOVED
+
 
 @dataclass(frozen=True)
 class NmapCommand:
@@ -176,6 +178,25 @@ def parse_command(text: str) -> NmapCommand:
             raise NmapCommandError(
                 f"Option {token} resumes another scan; start a new scan instead.")
     return classify(tuple(args))
+
+
+def recorded(args: tuple[str, ...]) -> str:
+    """The command as a scan keeps it: ``nmap`` and each word of *args* as ``shlex.join``
+    quotes it, with the value of --script-args written as [removed]. A script's password is
+    given there, and where it ends inside the value cannot be told without Nmap's own syntax
+    for script arguments, so the whole value goes. Nmap reads the next word as the value when
+    none follows =, also when that word is a target."""
+    end = args.index("--") if "--" in args else len(args)
+    words = [shlex.quote(token) for token in args]
+    for index in range(end):
+        name, equals, _value = args[index].partition("=")
+        option = _long_name(name)
+        if len(option) > len("--script") and "--script-args".startswith(option):
+            if equals:
+                words[index] = f"{name}={REMOVED}"
+            elif index + 1 < len(args):
+                words[index + 1] = REMOVED
+    return " ".join(("nmap", *words))
 
 
 def build_argv(command: NmapCommand, binary: str, xml_path: str) -> list[str]:

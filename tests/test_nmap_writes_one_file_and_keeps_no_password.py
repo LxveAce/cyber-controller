@@ -3,9 +3,15 @@ hosts dropped at capacity. A fake engine runs in temporary directories without s
 """
 from __future__ import annotations
 
+import shlex
+
 import pytest
 
+from src.core.recon.model import Scan
 from src.core.recon.nmap_command import NmapCommandError, build_argv, parse_command
+from src.core.recon.nmap_runner import NmapInfo
+from src.core.recon.scan_store import ScanStore
+from src.core.recon.service import ReconService
 
 
 def writes_a_file(token: str) -> str:
@@ -109,3 +115,55 @@ def test_an_option_that_changes_packets_keeps_its_label_with_two_hyphens():
 ])
 def test_options_that_read_files_or_write_no_file_of_their_own_still_run(text):
     assert parse_command(text).args == tuple(text.split())
+
+
+def run_kept(tmp_path, text: str, targets: list[str]) -> tuple[str, tuple[str, ...]]:
+    """Compare what the fake engine received with the command retained in the saved scan."""
+    handed = []
+
+    def run_nmap(command, nmap, folder, **_hooks):
+        handed.append(command.args)
+        argv = ["C:/Nmap/nmap.exe", "-oX", str(folder / "nmap.xml"), *command.args]
+        return Scan(state="done", command=shlex.join(argv))
+
+    store = ScanStore(tmp_path / "scans")
+    service = ReconService(store, run_nmap=run_nmap, start_thread=lambda run, _label: run())
+    scan = service.start_nmap(parse_command(text), targets, "", NmapInfo("fake", "7"))
+    return store.load(scan.id).command, handed[0]
+
+
+@pytest.mark.parametrize("text, kept", [
+    ("--script-args password=p0130-secret", "nmap --script-args [removed] 192.0.2.1"),
+    ("--script-args=user=admin,pass=p0130-secret", "nmap --script-args=[removed] 192.0.2.1"),
+    ("-script-args smbpassword=p0130-secret", "nmap -script-args [removed] 192.0.2.1"),
+    ("--script-arg creds.global=admin:p0130-secret", "nmap --script-arg [removed] 192.0.2.1"),
+    ("-sV --script-args 'mysql-audit.password=p0130 secret' -p 3306",
+     "nmap -sV --script-args [removed] -p 3306 192.0.2.1"),
+])
+def test_a_saved_nmap_scan_keeps_no_script_argument_value(tmp_path, text, kept):
+    command, handed = run_kept(tmp_path, text, ["192.0.2.1"])
+
+    assert command == kept
+    assert handed == (*parse_command(text).args, "192.0.2.1")
+    assert any("p0130" in word for word in handed)
+
+
+def test_a_script_argument_with_no_value_of_its_own_takes_the_first_target(tmp_path):
+    # Nmap reads the next word as the value, and here that is the first target.
+    command, handed = run_kept(tmp_path, "-sV --script-args", ["192.0.2.1", "192.0.2.2"])
+
+    assert command == "nmap -sV --script-args [removed] 192.0.2.2"
+    assert handed == ("-sV", "--script-args", "192.0.2.1", "192.0.2.2")
+
+
+@pytest.mark.parametrize("text, targets, kept", [
+    ("-sV --script http-auth --script-args-file args.txt", ["192.0.2.1"],
+     "nmap -sV --script http-auth --script-args-file args.txt 192.0.2.1"),
+    ("-sV -- --script-args", ["192.0.2.1"], "nmap -sV -- --script-args 192.0.2.1"),
+    ("--script auth --script-args-file=args.txt", ["192.0.2.1"],
+     "nmap --script auth --script-args-file=args.txt 192.0.2.1"),
+    ("--script 'http-title and safe' -p 80", ["192.0.2.1"],
+     "nmap --script 'http-title and safe' -p 80 192.0.2.1"),
+])
+def test_the_record_keeps_every_other_word_as_typed(tmp_path, text, targets, kept):
+    assert run_kept(tmp_path, text, targets)[0] == kept

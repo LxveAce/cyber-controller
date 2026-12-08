@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import secrets
-import shlex
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -18,7 +17,7 @@ from typing import BinaryIO, Callable
 from . import builtin_scan, nmap_runner, radio, radio_net
 from .builtin_scan import BuiltinOptions
 from .model import SCAN_ID_RE, Host, Scan, new_scan_id
-from .nmap_command import NmapCommand
+from .nmap_command import NmapCommand, recorded
 from .nmap_runner import NmapInfo
 from .radio import BoardInfo, Boards, RadioRefused
 from .radio_model import MAX_SIGHTINGS, Sighting, SurveyLog
@@ -169,8 +168,10 @@ class ReconService:
         """Run the user's Nmap with *command* and *targets*. Returns the scan at once."""
         full = replace(command, args=(*command.args, *targets))
         # What the user asked for. The path of the binary and the XML file this app adds to
-        # the command are left out: neither is theirs.
-        asked = shlex.join(("nmap", *full.args))
+        # the command are left out: neither is theirs. So is the value of --script-args, which
+        # can hold a script's password: the scan's header, the history and the JSON export
+        # show the record. Nmap gets the value whole.
+        asked = recorded(full.args)
         live, folder = self._begin("nmap", label or "Nmap scan", asked, targets,
                                    f"Nmap {nmap.version}")
         return self._launch(live, lambda **hooks: self._run_nmap(full, nmap, folder, **hooks))
