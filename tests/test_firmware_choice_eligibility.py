@@ -8,7 +8,7 @@ import pytest
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
-from src.core.device_manager import DeviceManager
+from src.core.device_manager import DeviceManager, PortState
 from src.core.flash_engine import FlashEngine
 from src.models.device import Device
 from src.ui.web.app import create_app
@@ -81,6 +81,26 @@ def test_line_firmware_without_a_stop_line_gets_the_right_refusal(monkeypatch, t
     assert "no STOP ALL line" in response.get_json()["error"]
     assert "Identify" in response.get_json()["error"]
     assert bench.dm.get_device(PORT).firmware == "marauder"
+    assert board.wire == []
+
+
+def test_bruce_scan_table_does_not_allow_a_hand_choice_without_a_stop_line(monkeypatch, tmp_path):
+    bench = Bench(monkeypatch)
+    board = bench.plug(PORT, "marauder", board=LineBoard(PORT), known=True)
+    client = client_for(bench.dm, monkeypatch, tmp_path)
+    device = bench.dm.get_device(PORT)
+    assert bench.dm.port_state(PORT) is PortState.IDENTIFIED
+
+    response = client.post("/api/device/firmware",
+                           json={"port": PORT, "firmware": "bruce"},
+                           headers={"X-CSRF-Token": "tok"})
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == (
+        "This firmware has no STOP ALL line, so STOP ALL could not reach a board chosen "
+        "as it. Press Identify to name the board.")
+    assert device.firmware == "marauder" and not device.firmware_forced
+    assert bench.dm.port_state(PORT) is PortState.IDENTIFIED
     assert board.wire == []
 
 
