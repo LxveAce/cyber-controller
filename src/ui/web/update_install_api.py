@@ -42,6 +42,8 @@ BUILT = {
     "unknown": "The app could not tell how this copy was built, so it does not replace itself. "
                "Download the new build from the release page.",
 }
+NOT_STABLE = ("{tag} is not marked as a stable release, and the app puts only a stable release in "
+              "place itself. Download it from the release page.")
 NOT_HERE = "An update is installed only at this computer, in the app's own window."
 SEND_INSTALL = ('Send {"confirm": "install-update", "tag": the tag the last check offered}, and '
                 'nothing else.')
@@ -110,6 +112,12 @@ def not_in_place(desktop: bool) -> str | None:
     return None
 
 
+def not_stable(check) -> str | None:
+    """Why the release *check* offers is not put in place, when a download would refuse it as not
+    stable, or None. The check asked the download's own rule of it."""
+    return NOT_STABLE.format(tag=check.latest_tag) if check and not check.stable else None
+
+
 def refused(status: int, error: str, message: str, **also):
     return jsonify({"error": error, "message": message, **also}), status
 
@@ -141,7 +149,7 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         return updater.release_page_url(check.latest_url) if check else updater.RELEASES_PAGE
 
     def state() -> dict:
-        reason = not_in_place(desktop)
+        reason = not_in_place(desktop) or not_stable(offered())
         with lock:
             phase, tag, progress, said = (install.phase, install.tag or None, install.progress,
                                           install.said())
@@ -205,6 +213,8 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         check = offered()
         if check is None or check.latest_tag != tag:
             return refused(409, "check_again", CHECK_AGAIN.format(tag=tag))
+        if (reason := not_stable(check)) is not None:
+            return refused(409, "not_in_place", reason, release_page=release_page())
         with lock:
             if install.phase in ("downloading", "handed_over"):
                 return refused(409, "busy", install.said())

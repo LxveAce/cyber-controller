@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.config import settings
-from src.core import flash_core, relaunch_args, updater
+from src.core import flash_core, relaunch_args, update_select, updater
 from src.core import self_update as su
 from src.core import update_checker as uc
 from src.core.cross_comm import EventBus, TargetPool
@@ -95,9 +95,9 @@ class Trail:
 class Rig:
     """The app as the desktop window builds it, with a checker whose release list is the test's."""
 
-    def __init__(self, *, desktop=True, local=True, proxies=None, checked=True):
+    def __init__(self, *, desktop=True, local=True, proxies=None, checked=True, version="2.0.1"):
         self.rows, self.error, self.fetches = [], None, 0
-        self.checker = uc.UpdateChecker("2.0.1", enabled=False, manual_cooldown_seconds=0,
+        self.checker = uc.UpdateChecker(version, enabled=False, manual_cooldown_seconds=0,
                                         fetch=self._fetch, wall_clock=lambda: STAMP)
         self.trail = Trail()
         self.app, _ = webapp.create_app(
@@ -113,8 +113,10 @@ class Rig:
         return self.rows
 
     def check(self, *tags, error=None):
-        """One check that completes in this run, offering the newest of *tags* or offline."""
-        self.rows, self.error = [release(tag) for tag in tags], error
+        """One check that completes in this run, offering the newest of *tags* or offline. A tag
+        may be a whole release row."""
+        self.rows = [tag if isinstance(tag, dict) else release(tag) for tag in tags]
+        self.error = error
         self.checker.start()
         view = self.checker.request_operation().view
         done = self.checker.wait_operation(view.runtime_id, view.operation_id, 10)
@@ -538,6 +540,81 @@ def test_a_failed_download_can_be_started_again(home, rig, published):
     assert rig.read()["phase"] == "staged"
     assert rig.start().status_code == 202, "a staged update may be downloaded again"
     assert len(started(rig)) == 3
+
+
+def not_stable(tag):
+    return (f"{tag} is not marked as a stable release, and the app puts only a stable release in "
+            "place itself. Download it from the release page.")
+
+
+def without(row, key):
+    return {name: value for name, value in row.items() if name != key}
+
+
+BETA = "v2.0.1-beta.2"
+
+
+@pytest.mark.parametrize("version, row", [
+    ("2.0.1-beta.1", {**release(BETA), "prerelease": True}),
+    ("2.0.1-beta.1", {**release(BETA), "prerelease": "true"}),
+    ("2.0.1-beta.1", {**release(BETA), "prerelease": 1}),
+    ("2.0.1", without(release(TAG), "prerelease")),
+    ("2.0.1", {**release(TAG), "prerelease": None}),
+    ("2.0.1", {**release(TAG), "prerelease": 0}),
+    ("2.0.1", {**release(TAG), "prerelease": ""}),
+], ids=["a beta marked so", "marked by a word", "marked by a number", "not marked",
+        "marked none", "marked zero", "marked empty"])
+def test_an_offer_the_download_would_refuse_as_not_stable_is_not_offered(home, make, kept,
+                                                                         download, monkeypatch,
+                                                                         version, row):
+    tag = row["tag_name"]
+    with pytest.raises(update_select.ReleaseSelectionError, match="not explicitly stable"):
+        update_select.select_published_release([row], tag)
+    rig = make(version=version)
+    assert rig.check(row).latest_tag == tag
+    page = updater.RELEASES_PAGE + "/tag/" + tag
+    answer = rig.read()
+    assert (answer["in_place"], answer["not_in_place"], answer["release_page"]) == (
+        False, not_stable(tag), page)
+    assert refusal(rig.start(tag)) == (409, {"error": "not_in_place", "message": not_stable(tag),
+                                            "release_page": page})
+    assert kept == [] and download.calls == [] and started(rig) == []
+    assert beside(home) == ["CyberController.exe"]
+
+
+def stable_release(tag):
+    """A release of *tag* marked stable, with the stand-in build and its checksum."""
+    name = f"cyber-controller-{tag}-windows-x64.exe"
+    asset = {"name": name, "browser_download_url": "https://example.invalid/" + name,
+             "size": len(GOOD)}
+    sums = {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/sums"}
+    return {**release(tag), "assets": [asset, sums]}, {name: hashlib.sha256(GOOD).hexdigest()}
+
+
+@pytest.mark.parametrize("version, tag", [
+    ("2.0.1-beta.1", "v2.0.1"), ("2.0.1-beta.1", BETA), ("2.0.1", TAG),
+], ids=["a stable release to a beta", "a beta marked stable to a beta", "a stable release"])
+def test_an_offer_marked_stable_is_offered_and_staged(home, make, published, version, tag):
+    row, digest = stable_release(tag)
+    published.rows, published.digest = [row], digest
+    rig = make(version=version)
+    rig.check(row)
+    answer = rig.read()
+    assert (answer["in_place"], answer["not_in_place"]) == (True, None)
+    assert rig.start(tag).status_code == 202
+    assert (rig.read()["phase"], rig.read()["tag"]) == ("staged", tag)
+    assert beside(home) == ["CyberController.exe", f"cyber-controller-{tag}-windows-x64.exe.new"]
+
+
+def test_a_beta_the_check_offers_to_a_beta_is_refused_before_anything_is_downloaded(
+        home, make, published):
+    row = {**stable_release(BETA)[0], "prerelease": True}
+    published.rows = [row]
+    rig = make(version="2.0.1-beta.1")
+    assert rig.check(row).state == uc.AVAILABLE
+    assert rig.read()["in_place"] is False
+    assert refusal(rig.start(BETA))[0] == 409
+    assert rig.read()["phase"] == "idle" and beside(home) == ["CyberController.exe"]
 
 
 START_ORDER = ("sign-in", "csrf", "here", "window", "body", "eligible", "tag", "busy")
