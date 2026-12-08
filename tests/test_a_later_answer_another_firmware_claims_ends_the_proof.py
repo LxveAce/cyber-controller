@@ -144,3 +144,102 @@ def test_a_chosen_and_proven_firmware_whose_next_answer_names_another_keeps_the_
     device = bench.dm.get_device(PORT)
     assert (device.firmware, device.firmware_forced) == ("marauder", True)
     assert result.proof_ended is True
+
+
+#: An answer that ends nothing on a board proven as Marauder, and whether a person chose it.
+KEEPS = {
+    "silence": ((), False),
+    "lines no firmware claims": (("ordinary output", "-50 Ch: 6 aa:bb:cc:11:22:33 ESSID: Lab"),
+                                 False),
+    "marauder again beside a line of a firmware with no command line": (
+        (*CLEAN, "[FLOCKYOU] Detection"), False),
+    "a chosen marauder again beside bw16's lines": (CONTESTED, True),
+}
+
+
+@pytest.mark.parametrize("answer, chosen", KEEPS.values(), ids=KEEPS.keys())
+def test_an_answer_no_other_firmware_contradicts_keeps_the_proof(bench, answer, chosen):
+    board = proven(bench, chosen=chosen)
+    board.data = crlf(*answer)
+
+    result = ask(bench)
+
+    assert bench.dm.port_state(PORT) is PortState.IDENTIFIED
+    assert result.proof_ended is False
+    assert "no longer holds proof" not in result.note
+    device = bench.dm.get_device(PORT)
+    assert (device.firmware, device.firmware_forced) == ("marauder", chosen)
+
+    _plan, (sent,) = stop_all(bench)
+
+    assert sent.unproven is False
+
+
+def test_a_board_never_proven_is_told_nothing_of_a_proof(bench):
+    board = bench.plug(PORT, "marauder", board=_Answers(PORT, crlf(*CONTESTED)), known=False)
+
+    result = ask(bench)
+
+    assert (result.not_sure, result.proof_ended) == ("two", False)
+    assert result.note == kept(BW16, MARAUDER, MARAUDER)
+    assert board.wire == ["help", "status"]
+
+
+class _Overtaken(_Answers):
+    """A second Identify finishes silently while the first is writing help. Its result
+    takes precedence over the contested reply.
+    """
+
+    def __init__(self, port, data, dm):
+        super().__init__(port, data)
+        self.dm, self.newer, self.armed = dm, [], False
+
+    def write(self, text):
+        if text == "help" and self.armed:
+            self.armed = False
+            answer, self.data = self.data, b""
+            self.newer.append(self.dm.identify(self.port, origin=Origin.PERSON, timeout=0,
+                                               settle=0))
+            self.data = answer
+            super().write(text)
+            self.data = b""
+            return
+        super().write(text)
+
+
+def test_the_contested_answer_of_a_probe_that_was_overtaken_ends_nothing(bench):
+    overtaken = proven(bench, board=_Overtaken(PORT, crlf(*CLEAN), bench.dm))
+    overtaken.data, overtaken.armed = crlf(*CONTESTED), True
+    told = changes(bench)
+
+    result = ask(bench)
+
+    assert (result.stale, result.note, result.proof_ended) == (True, IDENTIFY_OVERTAKEN, False)
+    [newer] = overtaken.newer
+    assert (newer.identified, newer.proof_ended) == (False, False)
+    assert bench.dm.port_state(PORT) is PortState.IDENTIFIED
+    # Only the newer Identify, whose silence keeps the proof, changed the board.
+    assert told == [PortState.IDENTIFIED]
+
+
+def test_a_contested_answer_the_gate_gave_is_as_the_gate_leaves_it(bench):
+    board = proven(bench)
+    board.data = crlf(*CONTESTED, PROMPT)
+
+    result = ask(bench)
+
+    assert (result.gated, result.proof_ended, result.note) == (True, False, "")
+    assert bench.dm.port_state(PORT) is PortState.GATED
+    board.prints("ordinary output")
+    assert bench.dm.port_state(PORT) is PortState.UNKNOWN
+
+
+def test_no_answer_of_a_stream_board_ends_its_proof():
+    class Silent:
+        def on_line(self, cb):
+            raise AssertionError("a stream board is not read by lines")
+
+    result = probe_device(Silent(), Device(port=PORT, firmware="meshtastic"),
+                          admitted=lambda put: put(), timeout=0, settle=0)
+
+    assert (result.identified, result.proof_ended) == (False, False)
