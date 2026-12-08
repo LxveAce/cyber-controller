@@ -84,6 +84,13 @@ def _names_this_computer(host: str) -> bool:
     return name == "localhost" or _loopback_address(name)
 
 
+def _host_carried() -> str:
+    """The Host the request itself carries, as Werkzeug reads it, or "" when it carries none.
+    With no Host header, Werkzeug's ``request.host`` is the address the server listens on,
+    which names this computer on a loopback bind."""
+    return request.host if request.headers.get("Host") else ""
+
+
 def made_here(behind_proxy: bool) -> bool:
     """Whether the request was made at this computer: from its loopback address, naming this
     computer as its host, with no forwarded header. *behind_proxy* says a proxy is trusted to
@@ -94,7 +101,7 @@ def made_here(behind_proxy: bool) -> bool:
     One that adds a forwarded header is told by it, and one that adds none still carries the
     address the browser reached as its host. One that writes a loopback name as the host and
     adds no header cannot be told from a request made here."""
-    return (from_loopback() and not behind_proxy and _names_this_computer(request.host)
+    return (from_loopback() and not behind_proxy and _names_this_computer(_host_carried())
             and not any(name in request.headers for name in _FORWARDED))
 
 

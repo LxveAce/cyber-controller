@@ -1,25 +1,21 @@
-"""What is kept for this computer asks whether the request was made at it, and not only the
-address the app listens on.
-
-A request is taken as made here when it comes from this computer's loopback address, names this
-computer as its host, and carries no forwarded header. A proxy or a tunnel on this computer hands
-on a request from the network from the loopback address too: it is told by its forwarded header,
-by a trusted proxy being set, or by the address the browser wrote in Host.
-
-Every shell, program and drive below is a stand-in. No shell is opened, no Nmap is run, and no
-password or setting is written outside the test's own folder.
+"""A relay on this computer can also connect over loopback. A local request needs a loopback peer
+and its own local Host header, with no trusted proxy or forwarding header. Stand-ins keep
+shells, programs and drives out of the test. Settings and passwords stay in the test folder.
 """
 from __future__ import annotations
 
 import base64
 import dataclasses
 import logging
+from urllib.parse import urlsplit
 
 import pytest
 
 pytest.importorskip("flask")
 
 from flask import Flask, request  # noqa: E402
+from flask.testing import FlaskClient  # noqa: E402
+from werkzeug.sansio.utils import get_host  # noqa: E402
 from werkzeug.test import EnvironBuilder  # noqa: E402
 
 from src.config import settings as app_settings  # noqa: E402
@@ -39,19 +35,22 @@ from src.ui.web import activity_api, diagnostics_api, gate_api  # noqa: E402
 from src.ui.web import app as webapp  # noqa: E402
 
 PASS = "test-pass-123"
-TOKEN = {"X-CSRF-Token": "tok"}
+CSRF = "tok"
 GENERATED = "a-generated-password-of-the-test"
 NMAP_PATH = "C:\\Tools\\nmap.exe"
 PORT = "PORT-OF-A-TEST"
+#: The address the app listens on, which Werkzeug's server writes into every request.
+BIND, BIND_PORT = "127.0.0.1", 5000
+#: The one-time token the app hands the window it opens.
+WINDOW_TOKEN = "the-token-of-the-window"
 
 
 @dataclasses.dataclass(frozen=True)
 class Form:
-    """How a request reaches the app: what the app was started with besides a loopback bind,
-    the address it comes from, the Host the browser wrote, and the headers added on the way."""
+    """None represents a request without a Host header."""
     name: str
     app: dict
-    host: str = "localhost"
+    host: str | None = "localhost"
     headers: dict = dataclasses.field(default_factory=dict)
     peer: str = "127.0.0.1"
 
@@ -62,11 +61,51 @@ FORWARDED = Form("forwarded", {}, headers={"X-Forwarded-For": "198.51.100.9"})
 BEHIND_A_PROXY = Form("behind a trusted proxy", {"trusted_proxies": ["127.0.0.1"]})
 #: A relay on this computer that adds nothing: the browser still wrote the address it reached.
 RELAYED = Form("relayed", {}, host="192.168.1.20:5000")
+#: An HTTP/1.0 request handed on by a relay from the loopback address, with no Host at all.
+#: Werkzeug then gives the address the server listens on as the request's host.
+HEADERLESS = Form("no Host", {}, host=None)
 MADE_HERE = Form("made here", {})
 #: Another device, with the app open to the network.
 FROM_THE_NETWORK = Form("from the network", {"host_shell_loopback": False},
                         host="192.168.1.20:5000", peer="192.168.1.50")
-NOT_MADE_HERE = [pytest.param(form, id=form.name) for form in (FORWARDED, BEHIND_A_PROXY, RELAYED)]
+NOT_MADE_HERE = [pytest.param(form, id=form.name)
+                 for form in (FORWARDED, BEHIND_A_PROXY, RELAYED, HEADERLESS)]
+#: Every way a person at this computer reaches the app today, each at a port of its own.
+AT_THIS_COMPUTER = [
+    MADE_HERE,
+    Form("127.0.0.1 at a port", {}, host="127.0.0.1:5000"),
+    Form("[::1] at a port", {}, host="[::1]:49152", peer="::1"),
+    Form("[::ffff:127.0.0.1] at a port", {}, host="[::ffff:127.0.0.1]:8080",
+         peer="::ffff:127.0.0.1"),
+    Form("the app's own window", {"desktop_token": WINDOW_TOKEN}, host="127.0.0.1:61234"),
+]
+
+
+def written(environ: dict, form: Form) -> None:
+    """Reproduce the peer, Host and forwarding headers while keeping the server address fixed."""
+    environ.update(REMOTE_ADDR=form.peer, SERVER_NAME=BIND, SERVER_PORT=str(BIND_PORT))
+    if form.host is None:
+        environ.pop("HTTP_HOST", None)
+        environ["SERVER_PROTOCOL"] = "HTTP/1.0"
+    else:
+        environ["HTTP_HOST"] = form.host
+    environ.update({"HTTP_" + name.upper().replace("-", "_"): value
+                    for name, value in form.headers.items()})
+
+
+def client_of(form: Form) -> type[FlaskClient]:
+    """Apply the same request form to the socket handshake."""
+    class Client(FlaskClient):
+        def _request_from_builder_args(self, args, kwargs):
+            asked = super()._request_from_builder_args(args, kwargs)
+            written(asked.environ, form)
+            return asked
+    return Client
+
+
+def cookie_name(form: Form) -> str:
+    """The name the test client looks a cookie up by for a request in *form*."""
+    return urlsplit("//" + get_host("http", form.host, (BIND, BIND_PORT))).hostname or "localhost"
 
 
 @pytest.fixture(autouse=True)
@@ -94,6 +133,8 @@ class Rig:
             how.pop("devices", DeviceManager()), how.pop("engine", FlashEngine()), bus,
             TargetPool(bus), **{"host_shell_loopback": True, "recon": self._recon,
                                 "trusted_proxies": None, **form.app, **how})
+        self.app.test_client_class = client_of(form)
+        self.csrf = CSRF
         self.client = self.sign_in()
 
     def _recon(self, start_thread):
@@ -113,21 +154,28 @@ class Rig:
 
     def sign_in(self):
         client = self.app.test_client()
-        with client.session_transaction(base_url=f"http://{self.form.host}") as sess:
-            sess.update(authenticated=True, user="admin", csrf="tok",
+        if self.form.app.get("desktop_token") == WINDOW_TOKEN:
+            # The window signs in as the app opens it: by its one-time token, at 127.0.0.1.
+            assert client.get(f"/desktop-auth?token={WINDOW_TOKEN}").status_code == 302
+            with client.session_transaction(base_url=f"http://{self.form.host}") as sess:
+                self.csrf = sess["csrf"]
+            return client
+        # The test client keeps a cookie under a name it cannot read back for an IPv6 Host, so
+        # the session is made at localhost and given to the name the form's requests go to.
+        with client.session_transaction() as sess:
+            sess.update(authenticated=True, user="admin", csrf=CSRF,
                         cred_gen=self.creds.generation)
+        client.set_cookie("session", client.get_cookie("session").value,
+                          domain=cookie_name(self.form))
         return client
 
     def ask(self, path, method="GET", client=None, headers=None, **how):
         return (client or self.client).open(
-            path, method=method, base_url=f"http://{self.form.host}",
-            environ_base={"REMOTE_ADDR": self.form.peer},
-            headers={**TOKEN, **self.form.headers, **(headers or {})}, **how)
+            path, method=method, headers={"X-CSRF-Token": self.csrf, **(headers or {})}, **how)
 
     def socket(self):
         sio = self.socketio.test_client(self.app, flask_test_client=self.client,
-                                        auth={"csrf": "tok"},
-                                        headers={"Host": self.form.host, **self.form.headers})
+                                        auth={"csrf": self.csrf})
         assert sio.is_connected()
         return sio
 
@@ -213,13 +261,23 @@ def test_made_here_reads_the_host(host, here, why):
     assert made_here_with(HTTP_HOST=host)[1] is here, why
 
 
-@pytest.mark.parametrize("bind, here", [("127.0.0.1", True), ("0.0.0.0", False)],
-                         ids=["loopback bind", "a bind to every address"])
-def test_a_request_with_no_host_is_read_by_the_address_the_app_listens_on(bind, here):
-    """HTTP/1.0 sends no Host. Werkzeug then gives the address the server listens on, as its
-    server writes it into SERVER_NAME and SERVER_PORT."""
-    assert made_here_with(HTTP_HOST=None, SERVER_NAME=bind, SERVER_PORT="5000") == (
-        f"{bind}:5000", here)
+#: Each Host a request may carry that is not there, with how it reaches the app. The server
+#: listens on this computer's loopback address, so Werkzeug's fallback would name this computer.
+NO_HOST = [
+    pytest.param(None, id="no Host header, as HTTP/1.0 sends"),
+    pytest.param("", id="a Host header that is empty"),
+    pytest.param("   ", id="a Host header of blanks only"),
+    pytest.param("localhost,localhost", id="two Host headers, as Werkzeug's server joins them"),
+    pytest.param("localhost, localhost", id="two Host headers, as a test client joins them"),
+]
+
+
+@pytest.mark.parametrize("host", NO_HOST)
+@pytest.mark.parametrize("bind", ["127.0.0.1", "0.0.0.0"])
+def test_a_request_that_carries_no_host_of_its_own_is_not_made_here(bind, host):
+    """The request itself has to name this computer. Werkzeug gives the address the server
+    listens on when there is no Host header, and that is this computer's on a loopback bind."""
+    assert made_here_with(HTTP_HOST=host, SERVER_NAME=bind, SERVER_PORT="5000")[1] is False
 
 
 def test_a_request_whose_host_names_another_address_is_not_made_here(rig, reached, monkeypatch):
@@ -227,22 +285,27 @@ def test_a_request_whose_host_names_another_address_is_not_made_here(rig, reache
     forwarded header. The browser still wrote the address it reached in Host."""
     monkeypatch.setattr(pk, "key_drives", noted(reached, "key drives", []))
     signed_in = "Basic " + base64.b64encode(f"admin:{PASS}".encode()).decode()
-    answer = rig(MADE_HERE).client.get("/api/gate/drives", base_url="http://192.168.1.20:5000",
-                                       headers={"Authorization": signed_in})
+    answer = rig(RELAYED).app.test_client().get("/api/gate/drives",
+                                                headers={"Authorization": signed_in})
     assert refused_as_not_here(answer), answer.get_data(as_text=True)
     assert reached == []
 
 
-def test_the_request_log_writes_a_relayed_request_as_from_the_network(rig, monkeypatch, caplog):
+@pytest.mark.parametrize("form", [RELAYED, HEADERLESS], ids=lambda form: form.name)
+def test_the_request_log_writes_a_request_not_made_here_as_from_the_network(
+        rig, monkeypatch, caplog, form):
     monkeypatch.setattr(pk, "key_drives", lambda: [])
-    caplog.set_level(logging.DEBUG, logger="src.ui.web.request_log")
-    r = rig(RELAYED)
+    caplog.set_level(logging.DEBUG, logger="src.ui.web")
+    r = rig(form)
 
+    r.socket()
     r.ask("/api/gate/drives")
 
     assert [record.getMessage() for record in caplog.records
             if record.name == "src.ui.web.request_log"] == [
         "GET /api/gate/drives 403 from the network"]
+    assert "WebSocket client authenticated from the network" in [
+        record.getMessage() for record in caplog.records if record.name == "src.ui.web.app"]
 
 
 # Each route has a stand-in that records whether the request reached the protected operation.
@@ -277,8 +340,17 @@ def os_choices(asked):
     return asked.make().ask("/api/os/choices").status_code == 403
 
 
+def stops(reached, what):
+    """A stand-in that notes *what* was reached and ends the route there, with a status of its
+    own: what would follow reads the app's own state."""
+    def stand_in(*_args, **_kwargs):
+        reached.append(what)
+        raise gate_api._Refused(418, "stand_in", what)
+    return stand_in
+
+
 def diagnostics_report(asked):
-    asked.stand_in(diagnostics_api, "sent", "report asked", {})
+    asked.monkeypatch.setattr(diagnostics_api, "sent", stops(asked.reached, "report asked"))
     return refused_as_not_here(asked.make().ask("/api/diagnostics", "POST", json={}))
 
 
@@ -412,8 +484,7 @@ ASKED_NOW = [host_shell_open, generated_password, nmap_program, web_password]
 
 def _sweep():
     for row in HELD + ASKED_NOW:
-        forms = [FORWARDED, BEHIND_A_PROXY, RELAYED] + ([MADE_HERE] if row in ASKED_NOW else [])
-        for form in forms:
+        for form in [FORWARDED, BEHIND_A_PROXY, RELAYED, HEADERLESS] + AT_THIS_COMPUTER:
             yield pytest.param(row, form, id=f"{row.__name__.replace('_', ' ')}, {form.name}")
 
 
@@ -421,12 +492,63 @@ def _sweep():
 def test_every_route_kept_for_this_computer_refuses_a_request_not_made_here(
         rig, reached, monkeypatch, tmp_path, row, form):
     """A request not made here is refused or has the secret withheld, and reaches nothing the
-    route protects. A request made here is taken, so that the refusal is the route's own."""
+    route protects. A request made at this computer, in every way a person there makes one,
+    is taken and reaches it, so that the refusal is the route's own."""
     refused = row(Asked(form, rig, monkeypatch, reached, tmp_path))
-    if form is MADE_HERE:
+    if form in AT_THIS_COMPUTER:
         assert not refused and reached
     else:
         assert refused and reached == []
+
+
+#: Every endpoint behind ``gate_api.asked_here`` and the OS writer's own check, with what it is
+#: sent and the first thing of the app it reaches once the request is taken.
+ENDPOINTS = [
+    ("GET", "/api/gate/drives", {}, (pk, "key_drives")),
+    *[("POST", f"/api/gate/{name}", {"json": {}}, (gate_api, "sent"))
+      for name in ("password", "key", "policy", "duress", "recovery-code",
+                   "recovery-code/confirm", "recovery-code/drop", "recovery-code/remove",
+                   "remove")],
+    ("GET", "/api/os/choices", {}, (OSWorkService, "choices")),
+    ("POST", "/api/os/work", {"json": {"image_id": "i", "selection": "s"}},
+     (OSWorkService, "start")),
+    ("GET", "/api/os/work/status?work_id=w", {}, (OSWorkService, "status")),
+    ("POST", "/api/os/work/confirm",
+     {"json": {"work_id": "w", "confirmation": "c", "erase_question": "e"}},
+     (OSWorkService, "confirm")),
+    ("POST", "/api/os/work/cancel", {"json": {"work_id": "w"}}, (OSWorkService, "cancel")),
+    ("POST", "/api/diagnostics", {"json": {}}, (diagnostics_api, "sent")),
+    ("GET", "/api/diagnostics/a-report", {}, (diagnostics_api._Held, "get")),
+    ("POST", "/api/activity-log/clear", {"json": {}}, (activity_api, "sent")),
+    ("DELETE", "/api/activity-log/files/a-file", {"json": {}}, (activity_api, "sent")),
+    ("POST", "/api/firmware-files?name=fw.bin",
+     {"data": b"\xe9", "headers": {"Content-Type": "application/octet-stream"}},
+     (firmware_files, "take")),
+]
+
+
+@pytest.mark.parametrize("form", [HEADERLESS, MADE_HERE], ids=lambda form: form.name)
+def test_every_endpoint_behind_the_one_question_asks_the_host_the_request_carries(
+        rig, reached, monkeypatch, tmp_path, form):
+    """The localhost control must reach the stand-in for each endpoint that rejects a missing Host.
+    """
+    def stand_in(*_args, **_kwargs):
+        reached.append(request.path)
+        if request.path.startswith("/api/os/"):
+            return {}
+        raise gate_api._Refused(418, "stand_in", "reached")
+
+    for _method, _path, _sent, (owner, name) in ENDPOINTS:
+        monkeypatch.setattr(owner, name, stand_in)
+    monkeypatch.setattr(win_acl, "_run_icacls", lambda path, grant_spec: True)
+    r = rig(form, audit=AuditTrail(tmp_path / "audit-trail.jsonl"))
+
+    answers = [r.ask(path, method, **sent).status_code for method, path, sent, _ in ENDPOINTS]
+
+    if form is HEADERLESS:
+        assert answers == [403] * len(ENDPOINTS) and reached == []
+    else:
+        assert reached == [urlsplit(path).path for _, path, _, _ in ENDPOINTS]
 
 
 @pytest.mark.parametrize("form", NOT_MADE_HERE)
