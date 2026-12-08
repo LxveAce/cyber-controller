@@ -6,6 +6,7 @@ from __future__ import annotations
 import errno
 import json
 import random
+import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -535,7 +536,8 @@ def stopped(path: Path) -> AuditTrail:
     return trail
 
 
-def the_log_s_answer(trail: AuditTrail):
+def the_routes(trail: AuditTrail):
+    """The activity log's routes for *trail*, asked at this computer."""
     from flask import Flask
 
     from src.ui.web import activity_api
@@ -544,7 +546,11 @@ def the_log_s_answer(trail: AuditTrail):
     activity_api.register(app, requires_auth=lambda route: route,
                           requires_csrf=lambda route: route, trail=trail,
                           local_only=True, behind_proxy=False)
-    return app.test_client().get("/api/activity-log")
+    return app.test_client()
+
+
+def the_log_s_answer(trail: AuditTrail):
+    return the_routes(trail).get("/api/activity-log")
 
 
 def test_a_log_a_broken_end_stopped_says_so_in_its_own_words_and_how_to_make_room(path):
@@ -619,3 +625,176 @@ def test_each_way_the_words_name_lets_the_log_write_again(path, way):
 
     assert trail.refusal is None and trail.not_written() is None
     assert [entry.action for entry in trail.entries][-1] == "later"
+
+
+#: What the card is told of records counted before a restart whose reason the files do not show.
+REASON_LOST = ("The activity log did not keep the reason over a restart of the app. The next "
+               "record is tried as usual.")
+
+
+def reopened(path: Path) -> AuditTrail:
+    """The log of :func:`stopped` as the app opens it again after a restart."""
+    return AuditTrail(path, max_bytes=4096, kept_files=1)
+
+
+def test_a_stopped_log_says_why_and_how_to_make_room_after_a_restart_too(path):
+    before = the_log_s_answer(stopped(path)).get_json()
+
+    after = the_log_s_answer(reopened(path)).get_json()
+
+    assert after["not_written"] == before["not_written"]
+    assert after["not_written"]["records"] == 1 and after["full"] is False
+    assert after["message"] == before["message"]
+    assert after["message"].count(audit_trail.NO_PLACE) == 1
+    assert "The system said" not in after["message"] and REASON_LOST not in after["message"]
+
+
+def make_room(trail: AuditTrail, monkeypatch, way: str):
+    """What the route answers to *way* of making room, at this computer, the gate's question
+    taken as answered."""
+    from src.ui.web import activity_api
+
+    monkeypatch.setattr(activity_api, "proved", lambda asked: None)
+    routes = the_routes(trail)
+    if way == "Clear":
+        return routes.post("/api/activity-log/clear", json={})
+    oldest = routes.get("/api/activity-log").get_json()["files"][0]
+    return routes.delete(f"/api/activity-log/files/{oldest['name']}",
+                         json={"first": oldest["first"]})
+
+
+@pytest.mark.parametrize("way", ["Clear", "the delete of the oldest older file"])
+def test_after_a_restart_each_way_the_words_name_lets_the_log_write_again(
+        path, monkeypatch, way):
+    stopped(path)
+    trail = reopened(path)
+
+    made = make_room(trail, monkeypatch, way)
+    trail.record("later")
+
+    assert made.status_code == 200, made.get_json()
+    assert made.get_json()["message"] is None
+    shown = the_log_s_answer(trail).get_json()
+    assert (shown["message"], shown["not_written"]) == (None, None)
+    assert shown["records"][0]["action"] == "later"
+
+
+def refused_twice(path: Path, monkeypatch) -> None:
+    """Two records the system refused, as a full disk refuses them, then the app ends."""
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+
+    def full_disk(target, entry):
+        raise OSError(errno.ENOSPC, "There is not enough space on the disk")
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(trail, "_write", full_disk)
+        trail.record("next")
+        trail.record("again")
+
+
+def test_records_counted_before_a_restart_whose_reason_is_gone_are_said_with_the_next_tried(
+        path, monkeypatch):
+    refused_twice(path, monkeypatch)
+    trail = AuditTrail(path, max_bytes=4096)
+
+    answer = the_log_s_answer(trail).get_json()
+    trail.record("later")
+
+    assert answer["not_written"]["records"] == 2 and answer["full"] is False
+    assert answer["message"] == "2 records were not written. " + REASON_LOST
+    shown = the_log_s_answer(trail).get_json()
+    assert (shown["message"], shown["not_written"]) == (None, None)
+    assert [entry.action for entry in trail.entries][-2:] == [audit_trail.UNWRITTEN, "later"]
+
+
+def no_older_place_free(path: Path) -> None:
+    older(path).unlink()
+
+
+def no_broken_end(path: Path) -> None:
+    path.write_bytes(path.read_bytes()[:-len(CUT)])
+
+
+def the_broken_end_set_aside(path: Path) -> None:
+    """As a run leaves it that ended once it had set the broken end aside, before it named the
+    break in the new file."""
+    older(path).write_bytes(path.read_bytes())
+    path.write_bytes(b"")
+
+
+#: How the files of a stopped log can stand after a restart, changed by a person or by a run that
+#: ended, so that the next record is no longer refused.
+NO_STOP_SHOWN = {"its older file deleted by hand": no_older_place_free,
+                 "its broken end taken off by hand": no_broken_end,
+                 "its broken end set aside by a run that ended": the_broken_end_set_aside}
+
+
+@pytest.mark.parametrize("change", NO_STOP_SHOWN.values(), ids=list(NO_STOP_SHOWN))
+def test_a_stopped_log_whose_files_show_no_stop_after_a_restart_is_not_said_to_be_stopped(
+        path, change):
+    stopped(path)
+    change(path)
+    trail = reopened(path)
+
+    answer = the_log_s_answer(trail).get_json()
+    trail.record("later")
+
+    assert answer["message"] == "1 record was not written. " + REASON_LOST
+    assert [entry.action for entry in trail.entries][-1] == "later"
+
+
+def test_a_log_that_never_stopped_answers_after_a_restart_as_it_did(path):
+    from src.ui.web import activity_api
+
+    trail = AuditTrail(path, max_bytes=600, kept_files=1)
+    trail.record("first")
+    assert the_log_s_answer(AuditTrail(path, max_bytes=600, kept_files=1)).get_json()[
+        "message"] is None
+    while not trail.full:
+        trail.record("flash")
+    trail.record("counted")
+
+    full = the_log_s_answer(AuditTrail(path, max_bytes=600, kept_files=1)).get_json()
+
+    assert (full["full"], full["not_written"]["records"]) == (True, 1)
+    assert full["message"] == activity_api.FULL
+
+
+#: Mounts the activity card on each answer read from stdin, and prints what the card says.
+CARD = """
+const log = require('./src/ui/web/static/activity_log.js');
+const { fakeDocument, all } = require('./tests/fake_dom.cjs');
+(async () => {
+  const answers = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+  const said = {};
+  for (const [name, answer] of Object.entries(answers)) {
+    const doc = fakeDocument();
+    const root = doc.createElement('div');
+    log.mount(doc, root, { fetch: async () => ({ status: 200, json: async () => answer }),
+                           csrf: 'tok' });
+    for (let turn = 0; turn < 30; turn++) await Promise.resolve();
+    said[name] = all(root, node => node.className.split(' ').includes('activity-said'))[0]
+      .textContent;
+  }
+  process.stdout.write(JSON.stringify(said));
+})();
+"""
+
+
+def test_the_card_says_a_log_is_stopped_after_a_restart_until_a_record_is_written(
+        path, monkeypatch):
+    answers = {"stopped": the_log_s_answer(stopped(path)).get_json()}
+    trail = reopened(path)
+    answers["after a restart"] = the_log_s_answer(trail).get_json()
+    assert make_room(trail, monkeypatch, "the delete of the oldest older file").status_code == 200
+    answers["writing again"] = the_log_s_answer(trail).get_json()
+
+    ran = subprocess.run(["node", "-e", CARD], input=json.dumps(answers), capture_output=True,
+                         text=True, check=True, cwd=Path(__file__).parents[1])
+    said = json.loads(ran.stdout)
+
+    assert said["after a restart"] == said["stopped"]
+    assert "Nothing more is written to the log" in said["after a restart"]
+    assert "1 record was not written." in said["after a restart"]
+    assert "Nothing more is written" not in said["writing again"]

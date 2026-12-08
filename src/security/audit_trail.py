@@ -829,6 +829,23 @@ class AuditTrail:
         with self._lock:
             return self._refusal
 
+    def stopped(self) -> Refusal | None:
+        """The app's own refusal of the next record (:class:`NoPlace`) when the files show it:
+        the current file ends in a line that is no record, and every older file place is taken,
+        so that nothing is written until a person makes room. None when they show no such stop.
+        A log that is :attr:`full` as well counts its records as full. It is read from the
+        files, so it is known after a restart too, when :attr:`refusal` is not."""
+        if self._persist_path is None:
+            return None
+        with self._lock:
+            try:
+                last, first = self._head()
+            except OSError:
+                return None
+            if last is None and not first and self._empty_place() is None:
+                return Refusal(False, NO_PLACE, ours=True)
+            return None
+
     def described_files(self) -> list[LogFile]:
         """Each file of the log, oldest first, with its size, the times of its first and of its
         last record and the hash of its first. They are read from the file's two ends, and the

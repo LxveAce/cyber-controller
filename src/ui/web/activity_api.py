@@ -33,6 +33,8 @@ HELD = ("The activity log could not write its last record: a file of the log was
 REFUSED = ("The activity log could not write its last record: a file of the log could not be "
            "written. The system said: {}.")
 OURS = "The activity log could not write its last record. {}."
+REASON_LOST = ("{} The activity log did not keep the reason over a restart of the app. The next "
+               "record is tried as usual.")
 UNCONFIRMED = ("The activity log wrote its last record, and the system did not confirm that it "
                "is on the disk. The system said: {}.")
 COPY_LEFT = ("The activity log was cleared, and a copy of it that the app made to mend it could "
@@ -48,6 +50,14 @@ def _change_words(action: str, recorded: str) -> str | None:
     return None
 
 
+def _not_written(counted: audit_trail.NotWritten) -> str:
+    if counted["records"] is None:
+        return "An unknown number of records were not written."
+    if counted["records"] == 1:
+        return "1 record was not written."
+    return f"{counted['records']} records were not written."
+
+
 def _last_refused(refusal: audit_trail.Refusal | None,
                   counted: audit_trail.NotWritten | None) -> list[str]:
     """The last refusal by the system or app and the unwritten count if known. Empty if neither
@@ -56,13 +66,7 @@ def _last_refused(refusal: audit_trail.Refusal | None,
     if refusal is None:
         return []
     said = HELD if refusal.held else (OURS if refusal.ours else REFUSED).format(refusal.said)
-    if counted is None:
-        return [said]
-    if counted["records"] is None:
-        return [said + " An unknown number of records were not written."]
-    if counted["records"] == 1:
-        return [said + " 1 record was not written."]
-    return [said + f" {counted['records']} records were not written."]
+    return [said] if counted is None else [f"{said} {_not_written(counted)}"]
 
 
 def where(path: PurePath | None, known: Known) -> str | None:
@@ -99,14 +103,20 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
             return {"kept": False}
         full, why = trail.full, trail.count_not_on_disk()
         said = ([FULL] if full else []) + ([NOT_ON_DISK.format(why)] if why is not None else [])
-        said += _last_refused(trail.refusal, trail.not_written())
+        refusal, counted = trail.refusal, trail.not_written()
+        if refusal is None and counted is not None and not full:
+            # Only the app's own stop can be inferred from the files after a restart.
+            refusal = trail.stopped()
+            if refusal is None:
+                said.append(REASON_LOST.format(_not_written(counted)))
+        said += _last_refused(refusal, counted)
         unsure = trail.unconfirmed
         said += [UNCONFIRMED.format(unsure)] if unsure is not None else []
         known = Known.here()
         return {
             "files": trail.described_files(),
             "full": full,
-            "not_written": trail.not_written(),
+            "not_written": counted,
             "unread": trail.unread(),
             "message": " ".join(said) or None,
             "kept": True,
