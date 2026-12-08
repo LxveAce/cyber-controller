@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
-from src.core.recon.radio import BoardInfo, RadioRefused
+from src.core.recon.radio import SEND_NOT_KNOWN, BoardInfo, RadioRefused, SendNotKnown
 from src.protocols import resolve_protocol_name
 
 _VERSION = re.compile(r"\bv\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b")
@@ -54,6 +54,9 @@ class AppBoards:
 
     def send(self, port: str, command: str) -> None:
         status, body = self._send(port, command)
+        if status == 500:
+            # The send gives 500 for an error it did not foresee, before the write or after it.
+            raise SendNotKnown(SEND_NOT_KNOWN.format(command=command, port=port))
         if status != 200:
             reason = body.get("error") if isinstance(body, dict) else None
             raise RadioRefused(str(reason or f"The board on {port} took no command."))

@@ -35,6 +35,16 @@ class RadioRefused(Exception):
     """The board was sent nothing, or the job cannot run. The message is for the user."""
 
 
+class SendNotKnown(RadioRefused):
+    """The send of a command broke off with an error: the board may have taken it. The message
+    is for the user."""
+
+
+SEND_NOT_KNOWN = ("Sending {command} to the board on {port} broke off with an error, so this app "
+                  "cannot tell whether the board took it. If the board is scanning, send stopscan "
+                  "from the Console.")
+
+
 @dataclass(frozen=True)
 class BoardInfo:
     port: str
@@ -57,7 +67,8 @@ class Boards(Protocol):
 
     def send(self, port: str, command: str) -> None:
         """Send one command through the app's own gated send. Raises :class:`RadioRefused`
-        with the reason when the board was sent nothing."""
+        with the reason when the board was sent nothing, and :class:`SendNotKnown` when the
+        send broke off with an error and the board may have taken the command."""
         ...
 
     def watch(self, port: str, heard: Callable[[str, dict, str], None]) -> Callable[[], None]:
@@ -146,7 +157,7 @@ class Link:
 
     def send(self, command: str) -> None:
         """One command through the app's gated send. Raises :class:`RadioRefused` with the
-        reason when the board was sent nothing.
+        reason when the board was sent nothing, and :class:`SendNotKnown` when it cannot tell.
 
         The watch is open before the send, so an answer the board prints before the write
         returns is heard. What was heard before the send began is no answer to it."""
@@ -246,6 +257,9 @@ def run_survey(boards: Boards, board: BoardInfo, mode: Mode, seconds: float | No
         result.state = "done"
         try:
             link.send("stopscan")
+        except SendNotKnown as not_known:
+            result.warnings.append(str(not_known))
+            return result
         except RadioRefused as refused:
             result.warnings.append(f"The board could not be told to stop: {refused}")
             return result
