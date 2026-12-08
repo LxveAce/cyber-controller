@@ -481,13 +481,12 @@ class CrossCommHub:
 
     def _needs_confirm(self, port: str, text: str) -> bool:
         """Whether a person typing *text* to *port* would have to confirm it first: the same two
-        questions every other send path asks, for the firmware on that port."""
+        questions every other send path asks. The board is judged by its firmware and, when that
+        is not set, by its known name, as a typed send is judged."""
         from src.config.settings import load_settings
         from src.core import safety
 
-        dev = self.dm.get_device(port)
-        danger = (safety.command_danger(text) if dev is None
-                  else safety.command_danger(text, dev.firmware, dev.relays))
+        danger = safety.device_danger(text, self.dm.get_device(port))
         return safety.confirmation_required(danger, load_settings())
 
     def _note_command_sent(self, port: str, command: str) -> None:

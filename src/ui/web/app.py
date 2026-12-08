@@ -2934,13 +2934,7 @@ def create_app(
 
     def _danger_of(command: str, port: str) -> str:
         """The worse of today's firmware reading and the action identity's reading."""
-        dev = device_manager.get_device(port) if port else None
-        firmware = dev.firmware if dev is not None else ""
-        relayed = dev.relays if dev is not None else ""
-        today = safety.command_danger(command, firmware, relayed)
-        aligned = _firmware_of(port)
-        return (today if aligned == firmware else safety.worst_of(
-            today, safety.command_danger(command, aligned, relayed)))
+        return safety.device_danger(command, device_manager.get_device(port) if port else None)
 
     # All device writes share these checks. Safety settings govern when a dangerous
     # command requires explicit confirmation. A board waiting at its Dead Man's Switch
