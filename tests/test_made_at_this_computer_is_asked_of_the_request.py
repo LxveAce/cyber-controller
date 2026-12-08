@@ -395,7 +395,7 @@ def web_password(asked):
 HELD = [gate_drives, gate_password, os_choices, diagnostics_report, activity_log_clear,
         firmware_file_upload, flash_file_at_a_place]
 ASKED_NOW = [host_shell_open, generated_password, nmap_program, web_password]
-NOT_ASKED_YET = {generated_password, nmap_program, web_password}
+NOT_ASKED_YET = {nmap_program, web_password}
 
 
 def _sweep():
@@ -441,3 +441,16 @@ def test_a_shell_is_made_and_started_for_a_socket_made_here(rig, reached, monkey
     assert said(sio) == [("host_shell_status", {"open": True})]
     sio.emit("host_shell_input", {"data": "whoami\n"})
     assert reached == ["shell made", "shell started", "shell typed 'whoami\\n'"]
+
+
+@pytest.mark.parametrize("form", NOT_MADE_HERE)
+def test_the_generated_password_is_shown_only_to_a_request_made_here(rig, form):
+    r = rig(form)
+    r.creds.generated_password = GENERATED
+
+    answer = r.ask("/api/remote-access")
+
+    assert answer.status_code == 200 and GENERATED not in answer.get_data(as_text=True)
+    body = answer.get_json()
+    assert (body["password"], body["revealed"], body["generated"]) == (None, False, True)
+    assert body["local_only"] is True, "the field says the bind and nothing else"
