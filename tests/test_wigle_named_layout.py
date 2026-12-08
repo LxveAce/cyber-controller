@@ -31,7 +31,7 @@ def test_declared_wigle_layout_rejects_row_fitting_only_other_layout(tmp_path):
     text = _csv([["WigleWifi-1.6"], row])
     path = tmp_path / "declared.csv"
     path.write_bytes(text.encode())
-    assert wi.import_file(str(path))["code"] == "unsupported"
+    assert wi.import_file(str(path)).get("code") == "unsupported"
     assert wi.wardrive_points(text) == []
 
 
@@ -53,7 +53,7 @@ def test_other_layout_is_not_a_fallback_for_named_version(tmp_path, version, fie
     text = _csv([[f"WigleWifi-{version}"], [VALUES[field] for field in fields]])
     path = tmp_path / "other.csv"
     path.write_bytes(text.encode())
-    assert wi.import_file(str(path))["code"] == "unsupported"
+    assert wi.import_file(str(path)).get("code") == "unsupported"
     assert wi.wardrive_points(text) == []
 
 
@@ -88,3 +88,17 @@ def test_named_version_resolves_row_fitting_both_layouts(tmp_path):
     path = tmp_path / "named-ambiguous.csv"
     path.write_bytes(text.encode())
     assert wi.import_file(str(path))["points"] == [[50.0, -70.0, "Named", MAC]]
+
+
+@pytest.mark.parametrize("second_fields", [W14, list(reversed(W14))])
+def test_second_wigle_header_rebinds_same_or_other_order(tmp_path, second_fields):
+    later = {**VALUES, "MAC": "AA:BB:CC:DD:EE:02", "SSID": "later",
+             "CurrentLatitude": "31.02", "CurrentLongitude": "-71.02"}
+    text = _csv([["WigleWifi-1.6"], W14, [VALUES[field] for field in W14],
+                 second_fields, [later[field] for field in second_fields]])
+    path = tmp_path / "joined.csv"
+    path.write_bytes(text.encode())
+    expected = [[31.01, -71.01, "home", MAC],
+                [31.02, -71.02, "later", "AA:BB:CC:DD:EE:02"]]
+    assert wi.import_file(str(path))["points"] == expected
+    assert wi.wardrive_points(text) == [tuple(point) for point in expected]

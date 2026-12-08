@@ -346,6 +346,13 @@ def test_named_wigle_1_4_layout_places_rows_without_column_names(tmp_path):
     assert answer["points"] == [[-50.0, 47.6, "Name", MAC]]
 
 
+def test_bare_ambiguous_wigle_row_needs_column_names(tmp_path):
+    ambiguous = f"{MAC},Name,[ESS],2020,6,-40,-50,47.6,-70.01,0,WIFI,extra,extra,WIFI\n"
+    path = tmp_path / "bare-ambiguous.csv"
+    path.write_text(ambiguous, encoding="utf-8")
+    assert wi.import_file(str(path)).get("code") == "unsupported"
+
+
 @pytest.mark.parametrize("kind", ["wigle", "div"])
 def test_latin1_csv_name_keeps_its_letter(tmp_path, kind):
     if kind == "wigle":
