@@ -311,12 +311,12 @@ def _dtr_for(dev: Device, wire: _Wire) -> bool:
 
 
 def can_choose_firmware(firmware: str) -> bool:
-    """A web choice needs a line based protocol with its own command table."""
-    from src.protocols import driver_type_for, get_protocol_module
+    """A web choice needs a line based protocol with a STOP ALL command."""
+    from src.core.broadcast import BroadcastVerb, broadcast_capability
+    from src.protocols import driver_type_for
 
-    module = get_protocol_module(firmware)
-    return (driver_type_for(firmware) == "text-cli"
-            and bool(getattr(module, "BROADCAST_CAPABILITIES", {})))
+    _, stop_row = broadcast_capability(firmware, BroadcastVerb.STOP_ALL)
+    return driver_type_for(firmware) == "text-cli" and stop_row is not None
 
 
 @dataclass(eq=False)

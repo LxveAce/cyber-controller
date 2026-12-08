@@ -8,9 +8,10 @@ import pytest
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
-from src.core.device_manager import DeviceManager, PortState
+from src.core.device_manager import DeviceManager, PortState, can_choose_firmware
 from src.core.flash_engine import FlashEngine
 from src.models.device import Device
+from src.protocols import list_protocols
 from src.ui.web.app import create_app
 from tests.test_broadcast import _Bus
 from tests.test_node_link import _pair
@@ -102,6 +103,34 @@ def test_bruce_scan_table_does_not_allow_a_hand_choice_without_a_stop_line(monke
     assert device.firmware == "marauder" and not device.firmware_forced
     assert bench.dm.port_state(PORT) is PortState.IDENTIFIED
     assert board.wire == []
+
+
+def test_every_registered_firmware_needs_a_line_command_and_a_stop_row_for_hand_choice():
+    expected = {
+        "marauder": True,
+        "ghost-esp": True,
+        "bruce": False,
+        "flipper": True,
+        "halehound": False,
+        "lxveos": True,
+        "lxvenode": False,
+        "meshtastic": False,
+        "esp32-div": False,
+        "esp32-div-serial": False,
+        "bw16": True,
+        "bluejammer": False,
+        "nrf-bluenullifier2": False,
+        "bluestress": False,
+        "flock-you": False,
+        "drone-mesh": False,
+        "csi-sensor": False,
+        "esp_at": False,
+        "generic": False,
+        "raw": False,
+    }
+    assert set(list_protocols()) == set(expected)
+    for firmware, permitted in expected.items():
+        assert can_choose_firmware(firmware) is permitted, firmware
 
 
 def test_route_refuses_to_choose_a_node_links_own_firmware(monkeypatch, tmp_path):
