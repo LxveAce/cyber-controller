@@ -133,14 +133,21 @@ def test_a_plain_function_as_sender_waits_for_nothing():
 NOT_BOUND = "No connection to PORT1 was opened and checked for this mission. Nothing was sent."
 
 
+def _refusal(call, *args) -> Exception:
+    """What *call* raised. Any exception is taken, so that one of another type fails the
+    caller's assertion on it."""
+    with pytest.raises(Exception) as raised:
+        call(*args)
+    return raised.value
+
+
 def test_a_line_to_a_port_with_no_checked_connection_is_refused_before_the_manager():
     dm = DelayedGate()
     send = mr.device_manager_sender(dm, {})
 
-    with pytest.raises(SendRefused) as refused:
-        send("PORT1", "scan")
+    refused = _refusal(send, "PORT1", "scan")
 
-    assert str(refused.value) == NOT_BOUND
+    assert type(refused) is SendRefused and str(refused) == NOT_BOUND
     assert dm.calls == []
 
 
@@ -148,10 +155,24 @@ def test_the_wait_on_a_port_with_no_checked_connection_is_refused_the_same_way()
     dm = DelayedGate()
     send = mr.device_manager_sender(dm, {})
 
-    with pytest.raises(SendRefused) as refused:
-        send.wait_for_answer("PORT1")
+    refused = _refusal(send.wait_for_answer, "PORT1")
 
-    assert str(refused.value) == NOT_BOUND
+    assert type(refused) is SendRefused and str(refused) == NOT_BOUND
+    assert dm.calls == []
+
+
+def test_the_wait_of_a_sender_with_no_bindings_on_a_port_with_no_connection_is_refused():
+    class NoConnection(DelayedGate):
+        def bind(self, _port):
+            return None
+
+    dm = NoConnection()
+    send = mr.device_manager_sender(dm)
+
+    refused = _refusal(send.wait_for_answer, "PORT1")
+
+    assert type(refused) is SendRefused
+    assert str(refused) == "No open connection to PORT1. Nothing was sent."
     assert dm.calls == []
 
 
