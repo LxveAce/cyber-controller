@@ -642,14 +642,9 @@ class DeviceManager:
     def set_firmware(self, port: str, firmware: str, *, forced: bool = False,
                      require_live: bool = False, require_direct: bool = False,
                      transition: dict[str, str] | None = None) -> bool:
-        """The single authoritative way to set a device's firmware. Updates
-        ``Device.firmware`` + the ``firmware_forced`` flag and fires
-        :meth:`on_device_changed`. ``forced=True`` marks a manual
-        user choice (Broadcast/Devices) that re-autodetect must not clobber.
-        Returns True if a device exists at *port*, and when *require_live* its connection
-        is still open. Centralizes what used
-        to be set in three scattered places, so the Devices tab,
-        Broadcast panel and the terminal all stay in sync from one call + one notification.
+        """Set ``Device.firmware`` and ``firmware_forced`` together and notify
+        :meth:`on_device_changed` so every view stays in sync. Autodetection must
+        preserve a manual choice (``forced=True``).
 
         Return False if the port is missing or *require_live* finds no open connection.
         As in Identify, reject an automatic non-node name if this connection showed a
@@ -666,6 +661,8 @@ class DeviceManager:
                     return False
                 wire = self._wire_for(port)
                 if forced and wire is not None and wire.watch.gated:
+                    return False
+                if not forced and firmware != dev.firmware and _not_taken(wire, conn, firmware):
                     return False
                 if transition is not None:
                     transition.update({"from": dev.firmware, "to": firmware})
