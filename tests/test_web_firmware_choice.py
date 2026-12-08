@@ -79,9 +79,9 @@ def test_bad_firmware_is_refused_without_change(workspace, firmware):
 
 def test_missing_or_dead_port_is_refused(workspace):
     dm, connection, client = workspace
-    assert post(client, "bruce", port="MISSING").status_code == 400
+    assert post(client, "ghost-esp", port="MISSING").status_code == 400
     connection.is_connected = False
-    assert post(client, "bruce").status_code == 400
+    assert post(client, "ghost-esp").status_code == 400
     assert dm.get_device("TEST_PORT").firmware == ""
 
 
@@ -95,7 +95,7 @@ def test_port_that_dies_after_the_route_check_is_not_changed(workspace, monkeypa
         return observed
 
     monkeypatch.setattr(dm, "port_state", dies_after_check)
-    response = post(client, "bruce")
+    response = post(client, "ghost-esp")
 
     assert response.status_code == 400
     assert dm.get_device("TEST_PORT").firmware == ""
@@ -103,8 +103,8 @@ def test_port_that_dies_after_the_route_check_is_not_changed(workspace, monkeypa
 
 def test_route_requires_session_and_request_token(workspace):
     _, connection, client = workspace
-    assert post(client, "bruce", token=False).status_code == 403
+    assert post(client, "ghost-esp", token=False).status_code == 403
     with client.session_transaction() as session:
         session.clear()
-    assert post(client, "bruce").status_code == 401
+    assert post(client, "ghost-esp").status_code == 401
     assert connection.writes == []
