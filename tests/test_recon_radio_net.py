@@ -543,6 +543,19 @@ def test_a_board_that_started_on_another_address_is_stopped_and_the_scan_fails()
     assert ran.result.hosts == []
 
 
+def test_a_port_another_address_printed_before_the_board_stopped_is_no_host_of_the_scan():
+    boards = FakeBoards()
+    scanning_ports(boards, address="192.168.1.99")
+    boards.answers["stopscan"] = [port_open("192.168.1.99", 22), echo("stopscan"),
+                                  ("scan_stopped", {}, STOP_LINE)]
+
+    ran = Job(boards, PORTS, stop_after=0)
+
+    assert ran.result.state == "failed"
+    assert boards.sent[-1] == ("SIM7", "stopscan")
+    assert ran.result.hosts == []
+
+
 def test_a_list_that_cannot_be_asked_for_fails_the_scan():
     boards = FakeBoards()
     boards.refuse["list -i"] = "The port is closed."
