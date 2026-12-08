@@ -53,7 +53,9 @@ class HandshakeResult:
     for a person when there is more to say than these. ``not_sure`` says why the answer is
     doubtful: ``"no-cli"``, a line of it names a firmware with no command line, and the board
     has one with a command line all the same; ``"two"``, it named two firmwares with a command
-    line; else ``""``."""
+    line; else ``""``. ``proof_ended``: the answer proved no firmware, and a firmware other than
+    the one the board had claims a line of it, so it ends a proof the connection held of that
+    one. :meth:`DeviceManager.identify` leaves it set only where it ended one."""
 
     health: str
     banner: str = ""
@@ -67,6 +69,7 @@ class HandshakeResult:
     stale: bool = False
     note: str = ""
     not_sure: str = ""
+    proof_ended: bool = False
 
     def dropped(self) -> "HandshakeResult":
         """This result once it no longer applies: only the count of what was written is kept."""
@@ -634,9 +637,11 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     alive = any(ln and ln.strip() for ln in lines)
     answers = lines[written_at[0]:] if sent else []
     not_sure = note = ""
+    proof_ended = False
     if expect is None:
         firmware, banner = firmware_proof(answers, device, sent)
         named = _claims(_said(answers, sent))
+        proof_ended = not firmware and any(name != device.firmware for name in named)
         not_sure, note = _doubt(named, firmware, had=device.firmware or "",
                                 chosen=getattr(device, "firmware_forced", False), port=device.port)
         if getattr(device, "firmware_forced", False) and not firmware and not note:
@@ -685,7 +690,7 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     return HandshakeResult(
         health=health, banner=banner, live_commands=vocab, lines=tuple(lines), alive=alive,
         identified=bool(firmware), firmware=firmware, sent=len(sent), note=note,
-        not_sure=not_sure)
+        not_sure=not_sure, proof_ended=proof_ended)
 
 
 def _wait_for_reply(lines, *, seen: int = 0, timeout: float, settle: float,

@@ -1559,7 +1559,7 @@ class DeviceManager:
             except SendRefused:
                 return NOT_WRITTEN
 
-        changed = moved = proven = False
+        changed = moved = proven = ended = False
         try:
             result = probe_device(conn, candidate, admitted=admitted, timeout=timeout,
                                   expect=expect)
@@ -1593,6 +1593,15 @@ class DeviceManager:
                             proven = True
                             if ask_flipper:
                                 wire.answered_on = wire.epoch
+                    elif result.proof_ended:
+                        # Proof is what the last answer showed. The firmware and a person's
+                        # choice stay as they are.
+                        ended = (wire is not None and wire.conn is conn
+                                 and wire.state is PortState.IDENTIFIED)
+                        if ended:
+                            wire.proven_at = None
+                        else:
+                            result = replace(result, proof_ended=False)
                 if moved or (ask_flipper and own.asker is token):
                     self._set_line(port)
         finally:
