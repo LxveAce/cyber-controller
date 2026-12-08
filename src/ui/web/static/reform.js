@@ -2335,13 +2335,26 @@
       setStatus("resetting…");
       postJSON("/api/settings", { reset: true }).then(function (r) {
         var confirmed = confirmedSettings(r);
-        if (!confirmed) {
+        if (!confirmed || r.reset !== true || !Array.isArray(r.removed) || r.removed.length > 64 ||
+            !r.removed.every(function (name) { return typeof name === "string"; }) ||
+            !Number.isInteger(r.removed_more) || r.removed_more < 0) {
           setStatus("could not confirm reset — your edits are unchanged; reload to check", true);
           if (retryBtn) { retryBtn.textContent = "Reload saved settings"; retryBtn.hidden = false; }
           return;
         }
         hydrate(confirmed);
-        settingsWriteFeedback(r, "reset to defaults ✓");
+        var details = r.removed.length ? "Fields reset or removed: " + r.removed.join(", ") :
+          "No saved fields changed";
+        if (r.removed_more) details += ", and " + r.removed_more + " more fields";
+        details += ".";
+        if (r.run_only) {
+          setStatus("Settings reset for this run. " + details +
+            " The reset holds only until the app closes; the saved file was not changed. " +
+            (typeof r.problem === "string" ? r.problem : ""), true);
+          statusEl.setAttribute("data-run-only", "true");
+        } else {
+          settingsWriteFeedback(r, "Settings reset. " + details);
+        }
         savedShown = !r.run_only;
       }).catch(function () { setStatus("reset failed", true); })
         .then(function () { settingsWriting = false; updateSettingControls(); });
