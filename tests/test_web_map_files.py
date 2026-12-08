@@ -8,13 +8,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from flask.wrappers import Request
 
-from src.core import wardrive_import
+from src.core import local_paths, wardrive_import
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.wardrive_import import import_file
+from src.ui.web import gate_api
 from src.ui.web.app import create_app
+from tests.test_map_file_fuzz import DIV_SEED, WIGLE_SEED, XML_SEED
+from tests.test_map_file_fuzz import _database as _seed_database
 
 CSV = (
     "WigleWifi-1.4,appRelease=1\n"
@@ -22,6 +26,115 @@ CSV = (
     "AltitudeMeters,AccuracyMeters,Type\n"
     "AA:BB:CC:DD:EE:01,Home,[ESS],2020,6,-42,47.6,-122.3,0,0,WIFI\n"
 )
+
+NOT_HERE = ("A map file can be read only at this computer, in the app's own window "
+            "or a browser on it; nothing was read.")
+
+
+@pytest.fixture
+def signed_in_map_client(tmp_path, monkeypatch):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    made = []
+
+    def create(**options):
+        app, _ = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                            **options)
+        made.append(app)
+        client = app.test_client()
+        with client.session_transaction() as session:
+            session["authenticated"] = True
+            session["cred_gen"] = app.extensions["cc_web_credentials"].generation
+            session["csrf"] = "test-token"
+        return client
+
+    yield create
+    for app in made:
+        app.extensions["cc_begin_close"]()
+        app.extensions["cc_finish_close"]()
+
+
+@pytest.mark.parametrize("body", ["not JSON", None], ids=["invalid-json", "no-body"])
+@pytest.mark.parametrize("place", ["remote", *gate_api._FORWARDED, "trusted-proxy"])
+def test_route_refuses_requests_not_made_here_before_reading_body_or_disk(
+        signed_in_map_client, monkeypatch, body, place):
+    client = signed_in_map_client(**({"trusted_proxies": ["127.0.0.1"]}
+                                  if place == "trusted-proxy" else {}))
+    headers = {"X-CSRF-Token": "test-token"}
+    if place in gate_api._FORWARDED:
+        headers[place] = "host.invalid"
+    address = "192.0.2.45" if place == "remote" else "127.0.0.1"
+
+    def touched(*_args, **_kwargs):
+        pytest.fail("the request body or local file was read")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Request, "get_json", touched)
+        patched.setattr(local_paths, "refusal", touched)
+        patched.setattr(Path, "lstat", touched)
+        patched.setattr(builtins, "open", touched)
+        patched.setattr(sqlite3, "connect", touched)
+        response = client.post("/api/maps/import-file", data=body,
+                               content_type="application/json", headers=headers,
+                               environ_base={"REMOTE_ADDR": address})
+    assert response.status_code == 403
+    assert response.get_json() == {"ok": False, "code": "not_here", "message": NOT_HERE}
+
+
+def test_route_refuses_remote_path_before_judging_it(signed_in_map_client, monkeypatch):
+    client = signed_in_map_client()
+
+    def touched(*_args, **_kwargs):
+        pytest.fail("the remote path was judged or opened")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(local_paths, "refusal", touched)
+        patched.setattr(Path, "lstat", touched)
+        patched.setattr(builtins, "open", touched)
+        patched.setattr(sqlite3, "connect", touched)
+        response = client.post("/api/maps/import-file", json={"path": "C:/absent.csv"},
+                               headers={"X-CSRF-Token": "test-token"},
+                               environ_base={"REMOTE_ADDR": "192.0.2.45"})
+    assert response.status_code == 403
+    assert response.get_json() == {"ok": False, "code": "not_here", "message": NOT_HERE}
+
+
+def test_route_keeps_login_answer_before_origin_check(tmp_path, monkeypatch):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    app, _ = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
+    try:
+        response = app.test_client().post("/api/maps/import-file", data="not JSON",
+                                          content_type="application/json",
+                                          environ_base={"REMOTE_ADDR": "192.0.2.45"})
+        assert response.status_code == 401
+        assert response.get_data(as_text=True) == "Authentication required.\n"
+    finally:
+        app.extensions["cc_begin_close"]()
+        app.extensions["cc_finish_close"]()
+
+
+@pytest.mark.parametrize("name,seed,expected", [
+    ("wigle", WIGLE_SEED, "wigle"),
+    ("div_native", DIV_SEED, "div_native"),
+    ("netxml", XML_SEED, "netxml"),
+    ("kismet", None, "kismet"),
+])
+def test_route_imports_each_format_from_this_computer_without_forwarding(
+        tmp_path, signed_in_map_client, name, seed, expected):
+    path = tmp_path / name
+    if seed is None:
+        _seed_database(path)
+    else:
+        path.write_bytes(seed.encode("utf-8"))
+    client = signed_in_map_client()
+    response = client.post("/api/maps/import-file", json={"path": str(path)},
+                           headers={"X-CSRF-Token": "test-token"})
+    assert response.status_code == 200
+    assert response.get_json() == import_file(str(path))
+    assert response.get_json()["format"] == expected
 
 
 def test_core_imports_a_person_chosen_file(tmp_path):
