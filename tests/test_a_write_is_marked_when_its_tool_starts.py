@@ -27,7 +27,7 @@ import pytest
 
 from src.core import cyd_detect, flash_core, flash_engine, tool_process
 from src.core.backends import rtl8720_backend
-from src.core.flash_engine import FirmwareProfile, FlashEngine
+from src.core.flash_engine import EraseOutcome, FirmwareProfile, FlashEngine
 from tests.test_every_tool_start_is_listed import RUNNERS, STARTS, WRITES
 from tests.test_flash_app_alone import DEFAULT_8MB, ESP32, Bench, build
 from tests.test_flash_cancel import OTHERS, PORT, Esptool, empty_stores  # noqa: F401
@@ -45,12 +45,26 @@ class Seen(NamedTuple):
 
 
 class Row(NamedTuple):
-    """A write: whether a cancel can stop it once it is marked, and each way the engine has to
-    it. A way is made with the test's monkeypatch and folder, and gives the engine and the
-    call of the engine's entry."""
+    """Each way builds an engine and a call to its entry point. cancelled holds the
+    expected result if cancellation wins the race with the write mark.
+    """
 
     can_stop: bool
     ways: dict[str, Callable]
+    cancelled: tuple
+
+
+#: What a flash, and a restore, answer when they were asked to stop before they wrote.
+NOTHING_WRITTEN = ("Cancelled. Nothing was written.", False, "cancelled")
+
+
+def what_it_said(answer) -> tuple:
+    """The words of the engine's answer, whether it says the write began, and why the work
+    stopped. An error the engine raised says only its words."""
+    if isinstance(answer, Exception):
+        return str(answer), None, ""
+    began = answer.started if isinstance(answer, EraseOutcome) else answer.wrote
+    return answer.message, began, answer.stopped
 
 
 # -- the ways to each write -----------------------------------------------------------------------
@@ -138,20 +152,28 @@ ENGINE = "src/core/flash_engine.py"
 
 #: Each write of kind WRITES in the list, by its file and place there.
 ROWS = {
-    ("src/core/flash_core.py", "erase"): Row(True, {"an erase": an_erase}),
+    ("src/core/flash_core.py", "erase"): Row(
+        True, {"an erase": an_erase}, ("Cancelled. Nothing was erased.", False, "cancelled")),
     ("src/core/flash_core.py", "FirmwareProfile.flash_assets"): Row(
-        True, {"a firmware of the list": a_firmware_of_the_list}),
+        True, {"a firmware of the list": a_firmware_of_the_list}, NOTHING_WRITTEN),
     (ENGINE, "FlashEngine._tool_writes"): Row(
-        True, {backend: a_tool_write(backend) for backend in sorted(set(OTHERS) - {"uf2"})}),
-    (ENGINE, "FlashEngine._restore_from_the_store"): Row(True, {"a restore": a_restore}),
+        True, {backend: a_tool_write(backend) for backend in sorted(set(OTHERS) - {"uf2"})},
+        NOTHING_WRITTEN),
+    (ENGINE, "FlashEngine._restore_from_the_store"): Row(
+        True, {"a restore": a_restore}, NOTHING_WRITTEN),
     (ENGINE, "FlashEngine._flash_a_file.as_it_is"): Row(
-        True, {"a file of the person's own at a place": a_file_at_a_place}),
-    ("src/core/cyd_detect.py", "_flash_probe"): Row(True, {"the CYD probe": the_cyd_probe}),
+        True, {"a file of the person's own at a place": a_file_at_a_place}, NOTHING_WRITTEN),
+    ("src/core/cyd_detect.py", "_flash_probe"): Row(
+        True, {"the CYD probe": the_cyd_probe},
+        ("Detection probe was cancelled before its write started.", None, "")),
+    # Once marked, a cancel cannot cut it. Before its mark it is stopped as every write is.
     ("src/core/backends/rtl8720_backend.py", "flash_ambd"): Row(
-        False, {"the Realtek tool": the_realtek_tool}),
+        False, {"the Realtek tool": the_realtek_tool}, NOTHING_WRITTEN),
 }
-#: The write that starts no tool: a copy onto a UF2 drive, marked as a tool's write is.
-COPIES = {(ENGINE, "FlashEngine._flash_uf2"): Row(False, {"a copy": a_copy_to_a_uf2_drive})}
+#: UF2 copies start no tool but still need a mark. Like Realtek writes, they cannot stop once
+#: marked.
+COPIES = {(ENGINE, "FlashEngine._flash_uf2"): Row(
+    False, {"a copy": a_copy_to_a_uf2_drive}, NOTHING_WRITTEN)}
 
 #: Each runner a write is started by: the module it is in, its name there, and what it answers
 #: for a tool that ran and ended with 0.
@@ -215,3 +237,28 @@ def test_a_write_is_marked_when_its_tool_is_started(monkeypatch, tmp_path, file,
     start()
 
     assert seen == [Seen(held=True, writing=True, can_stop=row.can_stop)]
+
+
+@pytest.mark.parametrize("file, place, way", EACH_WAY, ids=[
+    f"{place} by {way}" for _file, place, way in EACH_WAY])
+def test_a_stop_asked_just_before_the_mark_starts_no_tool(monkeypatch, tmp_path, file, place,
+                                                          way):
+    """Cancellation just before the mark must prevent the tool from starting, even for
+    writes that cannot stop once marked.
+    """
+    row = {**ROWS, **COPIES}[(file, place)]
+    engine, start = row.ways[way](monkeypatch, tmp_path)
+    seen = stand_in(monkeypatch, engine, file, place)
+    mark, asked = engine._writing, []
+
+    def asked_to_stop_first(stoppable=True):
+        asked.append(engine.cancel(PORT))
+        return mark(stoppable)
+
+    monkeypatch.setattr(engine, "_writing", asked_to_stop_first)
+
+    answer = start()
+
+    assert asked == ["asked"]
+    assert seen == [], "the tool was started"
+    assert what_it_said(answer) == row.cancelled
