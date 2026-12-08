@@ -236,7 +236,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             if not error.maybe_done:
                 return jsonify({"error": str(error), "problem": _problem(error)}), 502
             recorder["active"] = None
-            audit("ruview_recording_start", id=name, exact=exact, success=None)
+            audit("ruview_recording_start", id=name, exact=exact, success=None, checked=checked)
             return jsonify({"error": f"{error} The app cannot tell whether the server began "
                                      f"recording \"{name}\". Refresh the list of recordings "
                                      "before you start again.",
@@ -248,7 +248,8 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             # Someone else's recording. This is the one way the server tells which is active.
             recorder["active"] = {"id": reply["recording_id"], "started_here": False,
                                   "watermark": None}
-        audit("ruview_recording_start", id=name, exact=exact, success=reply["success"] is True)
+        audit("ruview_recording_start", id=name, exact=exact, success=reply["success"] is True,
+              checked=checked)
         return jsonify({**reply, "recording": recorder["active"], **note})
 
     @app.route("/api/ruview/recording/stop", methods=["POST"])

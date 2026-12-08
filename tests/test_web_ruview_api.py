@@ -459,6 +459,14 @@ def test_a_default_start_whose_list_could_not_be_read_still_goes_and_says_so(
     assert reply.get_json()["recording_id"] == "walk_3f9a2c" == fake.recording_current_id
     assert reply.get_json()["note"] == NOT_CHECKED
     assert fake.requests == [LIST, START]
+    assert start_records(rig) == [
+        {"id": "walk_3f9a2c", "exact": False, "success": True, "checked": False}]
+
+
+def start_records(rig):
+    """Every record of a start, without the address it came from."""
+    return [{key: value for key, value in details.items() if key != "ip"}
+            for action, details in rig.audit.records if action == "ruview_recording_start"]
 
 
 def listing(*rows):
@@ -484,6 +492,7 @@ def test_a_row_without_a_text_id_hides_a_name_so_the_start_says_it_was_not_check
 
     assert reply.status_code == 200 and reply.get_json()["recording_id"] == "walk_abcdef"
     assert reply.get_json().get("note") == NOT_CHECKED, "the hidden name was not checked"
+    assert [record.get("checked") for record in start_records(rig)] == [False]
 
 
 @pytest.mark.parametrize("unread", [
@@ -499,6 +508,8 @@ def test_a_list_with_one_row_the_app_cannot_read_is_not_checked(rig, fake, monke
     assert reply.status_code == 200 and reply.get_json()["recording_id"] == "walk_3f9a2c"
     assert reply.get_json().get("note") == NOT_CHECKED
     assert fake.requests == [LIST, START]
+    assert start_records(rig) == [
+        {"id": "walk_3f9a2c", "exact": False, "success": True, "checked": False}]
 
 
 def test_the_same_list_with_every_row_read_is_checked(rig, fake, monkeypatch):
@@ -511,6 +522,35 @@ def test_the_same_list_with_every_row_read_is_checked(rig, fake, monkeypatch):
     assert reply.status_code == 200 and reply.get_json()["recording_id"] == "walk_3f9a2c"
     assert "note" not in reply.get_json()
     assert fake.requests == [LIST, START]
+    assert start_records(rig) == [
+        {"id": "walk_3f9a2c", "exact": False, "success": True, "checked": True}]
+
+
+def test_ordinary_starts_and_stops_answer_and_are_recorded_as_checked(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    endings(monkeypatch, "a19c2e")
+
+    first = rig.post("/api/ruview/recording/start", {"id": "walk"})
+    first_stop = rig.post("/api/ruview/recording/stop")
+    second = rig.post("/api/ruview/recording/start", {"id": "run", "exact": True})
+    second_stop = rig.post("/api/ruview/recording/stop")
+
+    assert [reply.status_code for reply in (first, first_stop, second, second_stop)] == [200] * 4
+    assert first.get_json() == {"success": True, "recording_id": "walk_a19c2e", "error": None,
+                                "watermark": "SYNTHETIC", "duration_secs": None,
+                                "recording": {"id": "walk_a19c2e", "started_here": True,
+                                              "watermark": "SYNTHETIC"}}
+    assert second.get_json()["recording_id"] == "run" and "note" not in second.get_json()
+    assert [stop.get_json()["recording_id"] for stop in (first_stop, second_stop)] == [
+        "walk_a19c2e", "run"]
+    assert fake.requests == [LIST, START, ("POST", "/api/v1/recording/stop"), LIST, START,
+                             ("POST", "/api/v1/recording/stop")]
+    assert start_records(rig) == [
+        {"id": "walk_a19c2e", "exact": False, "success": True, "checked": True},
+        {"id": "run", "exact": True, "success": True, "checked": True}]
+    assert [{key: value for key, value in details.items() if key != "ip"}
+            for action, details in rig.audit.records if action == "ruview_recording_stop"] == [
+        {"id": "walk_a19c2e", "success": True}, {"id": "run", "success": True}]
 
 
 LEFT_OUT = ("The server's list of recordings held a row the app could not read, so the name "
@@ -806,6 +846,7 @@ def test_a_start_whose_answer_was_lost_or_unclear_may_have_begun(
                                 "problem": {"kind": kind, "message": cause}, "recording": None}
     assert rig.state()["recording"] is None
     assert starts(rig) == [{"id": "walk_3f9a2c", "exact": False, "success": None}]
+    assert [record.get("checked") for record in start_records(rig)] == [True]
     assert fake.count("/api/v1/recording/start") == 1
     assert fake.recording_current_id == (None if hook == "instead" else "walk_3f9a2c")
 
@@ -821,6 +862,8 @@ def test_a_start_whose_list_and_answer_were_both_lost_says_both(rig, fake, monke
     assert reply.get_json()["error"] == maybe_began("walk_3f9a2c")
     assert reply.get_json()["note"] == NOT_CHECKED
     assert fake.recording_current_id == "walk_3f9a2c"
+    assert start_records(rig) == [
+        {"id": "walk_3f9a2c", "exact": False, "success": None, "checked": False}]
 
 
 @pytest.mark.parametrize("hook, value, kind, words", TURNED_AWAY)
