@@ -164,6 +164,29 @@ def test_limit_a_board_that_kept_its_name_gets_that_name_s_stop_with_no_word_of_
     assert sent.detail == ""
 
 
+def test_limit_a_board_remembered_as_bw16_that_runs_marauder_gets_bw16_s_stop_unsaid(bench):
+    # Written with Marauder since it was last seen as BW16, near a name that holds BW16's line.
+    # The answer proves nothing and BW16 is kept: the app's own sends wait for proof, a person's
+    # own line goes as before, and STOP ALL writes BW16's stop, which Marauder does not read,
+    # with no word that BW16 is unproven.
+    runs_marauder = _Answers(PORT, heard("marauder", "bw16", b"\n", "middle"))
+    board = bench.plug(PORT, "bw16", board=runs_marauder, known=False)
+    result = bench.dm.identify(PORT, origin=Origin.PERSON, timeout=0, settle=0)
+    assert (result.identified, result.firmware, result.not_sure) == (False, "", "two")
+    assert result.note == kept(MARAUDER, BW16, BW16)
+    assert bench.dm.port_state(PORT) is PortState.UNKNOWN
+
+    with pytest.raises(NotIdentified):
+        bench.dm.send_text(PORT, "stopscan", origin=Origin.AUTOMATIC)
+    assert bench.dm.send_text(PORT, "stopscan", origin=Origin.PERSON)
+    plan, (sent,) = stop_all(bench)
+
+    assert plan.skipped == []
+    assert (sent.status, sent.firmware, sent.lines, sent.detail) == (
+        "sent", "bw16", ("AT+STOP",), "")
+    assert board.wire == ["help", "status", "stopscan", "AT+STOP"]
+
+
 def test_the_identify_route_carries_the_note_to_a_person():
     dm = DeviceManager()
     dm.add_device(Device(port=PORT))
