@@ -598,7 +598,7 @@ class TargetsTab(QWidget):
             from src.config.settings import load_settings
             from src.core import safety
             from src.core.action_resolver import action_danger, ask_words_without_check
-            _device = self._dm.get_device(port)
+            _device = self._dm.get_device(port) if self._dm is not None else None
             _firmware = (_device.firmware or _device.name) if _device is not None else ""
             _resolved = _HAS_ACTION_RESOLVER and _execute_action_fn is not None
             # With no resolver the fallback below writes the command alone, its values filled

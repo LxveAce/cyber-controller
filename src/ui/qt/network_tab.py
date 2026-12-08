@@ -546,7 +546,8 @@ class NetworkTab(QWidget):
         # Device commands need the same confirmation checks here as in Devices and Operate.
         from src.config.settings import load_settings
         from src.core import safety
-        danger = safety.device_danger(cmd, self._dm.get_device(port))
+        danger = safety.device_danger(
+            cmd, self._dm.get_device(port) if self._dm is not None else None)
         if safety.should_confirm(danger, load_settings()):
             from PyQt5.QtWidgets import QMessageBox
             reply = QMessageBox.warning(

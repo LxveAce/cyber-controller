@@ -309,6 +309,29 @@ def test_network_command_asks_a_line_its_board_calls_dangerous(qapp, monkeypatch
     assert sent == [("COM7", line)]
 
 
+def test_network_command_with_no_device_manager_is_read_for_a_board_not_known(qapp, monkeypatch):
+    from src.core.cross_comm import EventBus, TargetPool
+    from src.ui.qt.network_tab import NetworkTab
+
+    sent: list[str] = []
+    tab = NetworkTab(None, TargetPool(EventBus()), None, lambda _port, line: sent.append(line))
+    assert safety.device_danger("start", None) == ""
+    assert safety.device_danger("attack -t deauth", None)
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    tab._run_device_cmd("COM3", "start")
+    assert no.asked == []
+    assert sent == ["start"]
+
+    tab._run_device_cmd("COM3", "attack -t deauth")
+    assert len(no.asked) == 1
+    assert sent == ["start"]
+
+    _answer(monkeypatch, QMessageBox.Yes)
+    tab._run_device_cmd("COM3", "attack -t deauth")
+    assert sent == ["start", "attack -t deauth"]
+
+
 def _menu_leaves(entries):
     """The commands of a board's menu, its submenus opened: (label, what a click does)."""
     for label, action in entries:
@@ -511,6 +534,25 @@ def test_target_action_of_one_line_and_no_number_is_asked_as_before(qapp, monkey
     no = _answer(monkeypatch, QMessageBox.No)
     gate.fire(join, "COM3", _plain_target(TargetType.AP))
     assert no.asked == [safety.lab_only_warning_text("join -a x;start", danger)]
+
+
+@pytest.mark.parametrize("category,asked", [("UTILITY", 0), ("ATTACK", 1)])
+def test_targets_tab_with_no_device_manager_says_so(qapp, monkeypatch, category, asked):
+    from src.core.cross_comm import EventBus, TargetPool
+    from src.models.action import ActionCategory, TargetAction
+    from src.models.target import TargetType
+    from src.ui.qt.targets_tab import TargetsTab
+
+    bus = EventBus()
+    said: list[dict] = []
+    monkeypatch.setattr(bus, "publish", lambda _topic, data: said.append(data))
+    tab = TargetsTab(TargetPool(bus), bus, None, None)
+    action = TargetAction("Review", "status", "x", ActionCategory[category])
+    yes = _answer(monkeypatch, QMessageBox.Yes)
+    tab._execute_action(action, "COM3", _plain_target(TargetType.AP))
+    assert len(yes.asked) == asked
+    assert [(data["status"], data["detail"]) for data in said] == [
+        ("failed", "No device manager available")]
 
 
 def _fallback(monkeypatch):
