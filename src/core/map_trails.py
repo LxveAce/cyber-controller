@@ -147,3 +147,25 @@ def save(name, points, *, replace_name: str = "") -> str:
                 pass
     return file_name
 
+
+
+def load(name) -> list[tuple[float, float]] | None:
+    path = _STORE.path_of(name)
+    if path is None:
+        return None
+    with open(path, "rb") as file:
+        return read(file.read(MOST_BYTES + 1))
+
+
+def known() -> list[dict]:
+    rows = []
+    for name in os.listdir(_STORE.folder()):
+        path = _STORE.path_of(name)
+        if path is None:
+            continue
+        try:
+            stat = os.stat(path)
+        except OSError:
+            continue
+        rows.append({"name": name, "size": stat.st_size, "saved": int(stat.st_mtime)})
+    return sorted(rows, key=lambda row: (row["saved"], row["name"]), reverse=True)

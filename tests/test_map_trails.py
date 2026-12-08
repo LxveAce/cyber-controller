@@ -294,3 +294,84 @@ def test_a_name_cannot_reach_outside_the_store_or_a_device(store, monkeypatch):
     assert map_trails.save("../../x", [[1, 2]]) == "_.._x.geojson"
     assert sorted(p.name for p in store.iterdir()) == ["_.._x.geojson", "_COM3.geojson",
                                                      "_nul.trip.geojson"]
+
+
+def test_open_and_list_leave_every_file_as_it_was(store, monkeypatch):
+    files = {
+        "good.geojson": b"\xef\xbb\xbf" + json.dumps(
+            trail_to_geojson([(1.0, 2.0)]), indent=2).encode(),
+        "large.geojson": b" " * (map_trails.MOST_BYTES + 1),
+        "broken.geojson": b"not json",
+        "empty.geojson": b"{}",
+        "many.geojson": _bytes([(1.0, 2.0)] * 5001),
+        "notes.txt": b"leave me alone",
+    }
+    for stamp, (name, data) in enumerate(files.items(), 1000):
+        path = store / name
+        path.write_bytes(data)
+        os.utime(path, (stamp, stamp))
+    before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in store.iterdir()}
+
+    real_open = open
+    asked = []
+
+    class BoundedRead:
+        def __init__(self, file):
+            self.file = file
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return self.file.__exit__(*args)
+
+        def read(self, length):
+            asked.append(length)
+            assert length <= map_trails.MOST_BYTES + 1
+            return self.file.read(length)
+
+    def checked_open(path, mode):
+        assert mode == "rb"
+        return BoundedRead(real_open(path, mode))
+
+    monkeypatch.setattr(map_trails, "open", checked_open, raising=False)
+    assert map_trails.load("good.geojson") == [(1.0, 2.0)]
+    for name, words in (("large.geojson", "larger than 1 MB"),
+                        ("broken.geojson", "not GeoJSON"),
+                        ("empty.geojson", "no drive trail"),
+                        ("many.geojson", "at most 5000")):
+        with pytest.raises(map_trails.NotATrail, match=words):
+            map_trails.load(name)
+    assert asked == [map_trails.MOST_BYTES + 1] * 5
+    rows = map_trails.known()
+    assert [row["name"] for row in rows] == ["many.geojson", "empty.geojson",
+                                               "broken.geojson", "large.geojson",
+                                               "good.geojson"]
+    assert all(set(row) == {"name", "size", "saved"} for row in rows)
+    assert {row["name"]: row["size"] for row in rows} == {
+        name: len(data) for name, data in files.items() if name.endswith(".geojson")}
+    assert {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in store.iterdir()} == before
+
+
+def test_open_rejects_names_that_are_not_files_in_its_folder(store, monkeypatch):
+    real_isfile = os.path.isfile
+    real_open = open
+    asked = []
+
+    def checked_isfile(path):
+        asked.append(path)
+        return real_isfile(path)
+
+    def checked_open(path, mode):
+        asked.append(path)
+        return real_open(path, mode)
+
+    monkeypatch.setattr(os.path, "isfile", checked_isfile)
+    monkeypatch.setattr(map_trails, "open", checked_open, raising=False)
+    for name in ("COM3.geojson", "sub/x.geojson", "C:x.geojson", "x.txt"):
+        before = len(asked)
+        assert map_trails.load(name) is None
+        assert len(asked) == before
+    assert map_trails.load("missing.geojson") is None
+    assert len(asked) == 1
+    assert list(store.iterdir()) == []
