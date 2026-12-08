@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import pytest
 
+from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.device_manager import NotIdentified, Origin, PortState
 from src.models.device import Device
 from tests.support.sim_marauder import HELP
+from tests.test_broadcast import _Bus
 from tests.test_identify_a_name_through_the_reader import PLACES, PORT, answer, identify
 from tests.test_stop_chosen_firmware import ChoiceBoard
 from tests.test_target_action_run import Bench
@@ -19,6 +21,8 @@ BW16 = "BW16 (RTL8720DN)"
 #: Marauder's answer to ``help``, and the same with three whole lines of BW16's a name wrote.
 CLEAN = ("#help", *HELP)
 CONTESTED = (*CLEAN, "AT+", "AT+", "AT+")
+#: A second board, named Marauder by its clean answer.
+NAMED = "OTHER-PORT-FOR-A-TEST"
 
 
 def kept(first: str, second: str, had: str) -> str:
@@ -82,3 +86,40 @@ def test_identify_through_the_manager_leaves_a_contested_board_unknown(bench, or
     with pytest.raises(NotIdentified):
         bench.dm.send_text(PORT, "scanall", origin=Origin.AUTOMATIC)
     assert board.wire == ["help", "status"]
+
+
+def stop_all(bench):
+    engine = BroadcastEngine(bench.dm, _Bus())
+    plan = engine.plan(BroadcastVerb.STOP_ALL)
+    return plan, engine.dispatch(plan, origin=Origin.BROADCAST)
+
+
+def test_stop_all_sends_nothing_to_a_board_a_forged_first_answer_left_unnamed(bench):
+    named = bench.plug(NAMED, "", board=_Answers(NAMED, CLEAN), known=False)
+    forged = bench.plug(PORT, "", board=_Answers(PORT, CONTESTED), known=False)
+    assert bench.dm.identify(NAMED, origin=Origin.PERSON, settle=0).firmware == "marauder"
+    assert bench.dm.identify(PORT, origin=Origin.PERSON, settle=0).not_sure == "two"
+
+    plan, results = stop_all(bench)
+
+    assert [(r.port, r.status, r.command) for r in results] == [(NAMED, "sent", "stopscan")]
+    assert named.wire == ["help", "status", "stopscan"]
+    assert forged.wire == ["help", "status"]
+    assert plan.skipped == [(PORT, "(unknown)", "firmware unknown. STOP ALL sent this board "
+                                                "nothing. The board may still be transmitting.")]
+
+
+def test_limit_a_board_that_kept_its_name_gets_that_name_s_stop_with_no_word_of_doubt(bench):
+    # Set when it was connected, not by a person. Its own line is not in the answer, so the
+    # answer proves nothing, and STOP ALL still sends GhostESP's stop as for any such board.
+    board = bench.plug(PORT, "ghost-esp", board=_Answers(PORT, CONTESTED), known=False)
+    result = bench.dm.identify(PORT, origin=Origin.PERSON, settle=0)
+    assert (result.identified, result.not_sure) == (False, "two")
+    assert bench.dm.port_state(PORT) is PortState.UNKNOWN
+
+    plan, (sent,) = stop_all(bench)
+
+    assert plan.skipped == []
+    assert (sent.status, sent.firmware, sent.lines) == ("sent", "ghost-esp", ("stop",))
+    assert board.wire == ["help", "status", "stop"]
+    assert sent.detail == ""
