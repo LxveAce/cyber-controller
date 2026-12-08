@@ -534,12 +534,14 @@ class StillPrinting(Board):
     time on the job's clock and what the board prints once that time has come. Its own stop line
     comes at *stops_at*, or never with None, and the survey prints no row after it. A command
     written before the stop line is noted in the parser when it is written, as the device manager
-    notes it, and answered after the stop line, as the board takes one command at a time."""
+    notes it, and answered after the stop line, as the board takes one command at a time. The
+    job's clock moves by *step* at each look."""
 
-    def __init__(self, monkeypatch, *, then: bytes = b"", rows=(), stops_at=None) -> None:
+    def __init__(self, monkeypatch, *, then: bytes = b"", rows=(), stops_at=None,
+                 step: float = 0.05) -> None:
         super().__init__(monkeypatch)
         self.then, self.rows, self.stops_at = then, sorted(rows), stops_at
-        self.ticks = Clock(step=0.05)
+        self.ticks = Clock(step=step)
         self.stopped, self.waiting = False, []
         self.wrote: list[tuple[str, float]] = []
         self.last_printed = 0.0     # when the board last printed a row or its stop line
@@ -579,7 +581,9 @@ class StillPrinting(Board):
             self.waiting.append(command)
 
     def written_at(self, command: str) -> float:
-        return next(at for wrote, at in self.wrote if wrote == command)
+        times = [at for wrote, at in self.wrote if wrote == command]
+        assert times, f"{command} was never written: {self.sent}"
+        return times[0]
 
 
 # A row that was on its way when the board took stopscan, whose name writes the stop line.
@@ -725,6 +729,20 @@ def test_a_board_that_stops_at_once_gets_its_scan_after_one_quiet_wait(monkeypat
     assert ran.ended == ("done", "", [radio_net.SWEEP_END.format(seconds="5 s")])
 
 
+def test_a_board_whose_quiet_is_complete_as_the_wait_runs_out_gets_its_scan(monkeypatch):
+    # The clock moves a quarter of a second at each look. The board says it stopped at the end of
+    # the time it is given for that, and its quiet is complete at the very look at which the
+    # whole wait runs out: it went quiet within the bound, and the scan goes.
+    board = StillPrinting(monkeypatch, stops_at=STOP_WITHIN_S, step=0.25)
+    board.answers["pingscan"] = quiet(b"pingscan", PING)
+
+    ran = Job(board, NetScan("ping"), seconds=5, clock=board.clock)
+
+    assert board.written_at("pingscan") == 0.25 + STOP_WITHIN_S + radio_net.QUIET_S
+    assert board.sent == ["stopscan", "pingscan", "stopscan"]
+    assert ran.ended == ("done", "", [radio_net.SWEEP_END.format(seconds="5 s")])
+
+
 # The lines a name writes in the rows after its stop line: hosts, ports, the echo and start of a
 # scan, the echo and rows of the list, a stop, a prompt. The board's own hosts are 192.168.1.20.
 AIR = (b"192.168.1.77", b"192.168.1.78: 22", b"192.168.1.20: 22", b"#pingscan", PING,
@@ -806,9 +824,9 @@ def test_the_guide_says_once_where_a_joined_scan_s_rows_come_from_and_what_the_a
     guide = " ".join(text.split())
     limit = ("- **The rows of a scan of the joined network are what the board's port printed.** "
              "This firmware prints the names it hears from the air as they are, so a device in "
-             "range can print a line that reads as a row. Cyber Controller reads a scan's rows only "
-             "once the board has said that it stopped and then printed nothing, and that is all it "
-             "can do from outside the board.")
+             "range can print a line that reads as a row. Cyber Controller reads a scan's rows "
+             "only once the board has said that it stopped and then printed nothing, and that is "
+             "all it can do from outside the board.")
 
     assert guide.count(limit) == 1
     assert guide.index(limit) < guide.index("## Results"), "said where a board's result is read"
