@@ -6,6 +6,8 @@ import json
 import os
 import random
 import shutil
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -287,6 +289,41 @@ def test_a_live_holder_blocks_yes_and_no_yes(store):
         map_trails._STORE.let_go(path)
 
 
+@pytest.mark.parametrize("yes", [False, True])
+def test_a_live_holder_in_another_process_blocks_the_save(store, yes):
+    script = ("import sys\n"
+              "from src.core import map_trails\n"
+              "held = map_trails._STORE.hold_name('meet')\n"
+              "try: sys.stdin.readline()\n"
+              "finally: map_trails._STORE.let_go(held)\n")
+    child = subprocess.Popen([sys.executable, "-u", "-c", script],
+                             cwd=Path(__file__).resolve().parents[1],
+                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE)
+    marker = store / "meet.geojson.taken"
+    try:
+        deadline = time.monotonic() + 10
+        while not marker.exists() and child.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert child.poll() is None, child.stderr.read().decode() if child.poll() is not None else ""
+        assert marker.exists()
+        with pytest.raises(map_trails.NameInProgress):
+            map_trails.save("meet", [[1, 2]], replace_name="meet.geojson" if yes else "")
+        assert marker.exists()
+    finally:
+        if child.poll() is None:
+            assert child.stdin is not None
+            child.stdin.write(b"\n")
+            child.stdin.flush()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.terminate()
+                child.wait(timeout=10)
+        assert child.returncode == 0
+    assert not marker.exists()
+
+
 @pytest.mark.parametrize("age,blocked", [(60, True), (2 * 86400, False)])
 def test_an_empty_mark_keeps_a_young_claim_only(store, age, blocked):
     marker = store / "meet.geojson.taken"
@@ -301,6 +338,35 @@ def test_an_empty_mark_keeps_a_young_claim_only(store, age, blocked):
     else:
         assert map_trails.save("meet", [[1, 2]]) == "meet.geojson"
         assert not marker.exists()
+
+
+def test_a_dead_mark_the_system_will_not_remove_refuses_both_saves(
+        store, monkeypatch):
+    name = map_trails.save("meet", [[0, 0]])
+    before = (store / name).read_bytes()
+    marker = store / (name + ".taken")
+    marker.write_bytes(b"999999:0")
+    then = time.time() - 60
+    os.utime(marker, (then, then))
+    monkeypatch.setattr(map_trails.kept_files, "_holder_alive", lambda _owner: False)
+    remove = os.remove
+
+    def refused(path):
+        if Path(path) == marker:
+            raise PermissionError(13, "Access is denied", path)
+        return remove(path)
+
+    monkeypatch.setattr(map_trails.kept_files.os, "remove", refused)
+    for yes in ("", name):
+        with pytest.raises(Exception) as error:
+            map_trails.save("meet", [[1, 2]], replace_name=yes)
+        assert type(error.value).__name__ == "NameMarkLeft"
+        for piece in ("earlier save", "cut off", "could not clear", "nothing was saved",
+                      "another name", "Access is denied"):
+            assert piece in str(error.value)
+        assert str(marker) not in str(error.value)
+        assert (store / name).read_bytes() == before
+        assert marker.exists()
 
 
 def test_two_saves_of_one_new_name_take_it_once(store, monkeypatch):
