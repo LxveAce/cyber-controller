@@ -50,6 +50,7 @@ from flask_socketio import SocketIO, emit
 
 from src.config import settings as app_settings
 from src.core import flash_backends, flash_badges, host_shell, node_provision, tool_process
+from src.core.action_resolver import FailedWrite, failed_write
 from src.core.channel_survey import survey_channels
 from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
@@ -114,6 +115,9 @@ def _world_outline_response(maps_dir: "Path | None" = None):
 
 _MAX_CONTENT_LENGTH = 256 * 1024
 _MAX_COMMAND_LEN = 256
+SENT_NOT_KNOWN = ("The command may have reached {port}. The write began and then failed, so the "
+                  "app cannot tell. Check what the board printed in the Terminal. Do not send "
+                  "the command again until you know the board's state.")
 _MAX_LABEL_LEN = 64
 
 
@@ -3015,13 +3019,16 @@ def create_app(
             heard = device_manager.send_text(port, command, origin=origin)
         except PortGated:
             return _gated(port)
-        except (SendRefused, ValueError) as refusal:
-            # A control character in the command, no live connection, or no text channel. The
-            # message names the reason and carries nothing sensitive.
-            return 400, {"error": str(refusal)}
-        except Exception:
+        except Exception as failure:
+            end = failed_write(failure)
+            if end is FailedWrite.REFUSED:
+                # Pre-write refusals identify the problem without exposing command text.
+                return 400, {"error": str(failure)}
             log.exception("serial command failed on %s", port)
-            return 500, {"error": "internal error sending command"}
+            if end is FailedWrite.NOT_WRITTEN:
+                return 500, {"error": "internal error sending command"}
+            return 502, {"status": "unknown", "port": port,
+                         "error": SENT_NOT_KNOWN.format(port=port)}
         # Record only after sending. A recorder fault mustn't invite the user to
         # repeat a command that already went out.
         try:
@@ -3060,6 +3067,9 @@ def create_app(
         status, body = _send(port, command, _confirmed(data))
         if status == 200:
             _audit_command("serial_command", command, user=session.get("user"), port=port)
+        elif body.get("status") == "unknown":
+            _audit_command("serial_command", [], user=session.get("user"), port=port,
+                           not_known=[command])
         return jsonify(body), status
 
     @app.route("/api/device/gate-unlock", methods=["POST"])
@@ -3175,7 +3185,7 @@ def create_app(
                 "This command transmits. Confirm authorized use to broadcast it.")), 403
 
         results = []
-        sent = 0
+        sent = unknown = 0
         known = _known_ports(ports)
         for port in ports:
             if port not in known:
@@ -3199,12 +3209,17 @@ def create_app(
                     said["note"] = body["note"]
                 results.append(said)
                 sent += 1
+            elif body.get("status") == "unknown":
+                _audit_command("serial_broadcast", [], user=session.get("user"), port=port,
+                               offensive=offensive, not_known=[command])
+                results.append({"port": port, "status": "unknown", "error": body["error"]})
+                unknown += 1
             else:
                 results.append({"port": port, "error": body["error"]})
 
         return jsonify({
-            "command": command, "offensive": offensive,
-            "sent": sent, "failed": len(ports) - sent, "results": results,
+            "command": command, "offensive": offensive, "sent": sent, "unknown": unknown,
+            "failed": len(ports) - sent - unknown, "results": results,
         })
 
     def _json_body() -> dict:
@@ -3979,6 +3994,10 @@ def create_app(
             emit("serial_output", {"port": port, "line": f"> {command}"})
             if "note" in body:
                 emit("serial_output", {"port": port, "line": f"[{body['note']}]"})
+        elif body.get("status") == "unknown":
+            _audit_command("serial_command_ws", [], user=session.get("user"), port=port,
+                           not_known=[command])
+            emit("serial_output", {"port": port, "line": f"[{body['error']}]"})
         elif body.get("needs_confirm"):
             emit("confirm_required", {"port": port, "command": command,
                                       "danger": body["danger"], "label": body["label"]})

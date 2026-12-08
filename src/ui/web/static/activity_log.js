@@ -44,6 +44,7 @@
   const WHOLE = "none was damaged, cut off or moved. That does not prove that nobody rewrote " +
     "the file: someone who can write to it can rebuild the chain.";
   const HERE = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+  const TRIED = " The write began and then failed, so the app cannot tell whether it reached the board.";
 
   const said = value => (typeof value === "string" ? value : typeof value === "number" ? String(value) : "");
   const count = value => (Number.isInteger(value) && value >= 0 ? value : null);
@@ -245,7 +246,8 @@
     log_cleared_in_part: d => "The log was cleared only in part: " +
       (count(d.records_removed) === null ? "records" : many(d.records_removed, "record")) +
       " went before the system kept a file.",
-    arm_step: d => (board => (d.step === "request" ? "Asked " + board + " for an arm code." :
+    arm_step: d => (board => d.not_known === true ? "Tried to send " + armStep(d.step) + " to " + board + "." + TRIED :
+      (d.step === "request" ? "Asked " + board + " for an arm code." :
       d.step === "confirm" ? "Sent an arm code to " + board + "." :
       d.step === "status" ? "Asked " + board + " whether it is armed." :
       d.step === "disarm" ? "Sent disarm to " + board + "." :
@@ -260,9 +262,16 @@
       (d.armed === true ? " The board there had said it was armed." : ""),
   };
 
+  /* A write under not_known raised after it began and may have reached the device. */
   function sent(d, how) {
-    return "Sent" + named(d.port, " to ") + how + ": " + said(d.command) +
-      (d.secret_removed === true ? " (a password was left out of this record)" : "");
+    const unsure = said(d.not_known);
+    return (unsure ? "Tried to send" : "Sent") + named(d.port, " to ") + how + ": " + (unsure || said(d.command)) +
+      (d.secret_removed === true ? " (a password was left out of this record)" : "") + (unsure ? "." + TRIED : "");
+  }
+
+  function armStep(step) {
+    return step === "request" ? "a request for an arm code" : step === "confirm" ? "an arm code" :
+      step === "status" ? "a question about its arm state" : step === "disarm" ? "disarm" : "a step of the arm gate";
   }
 
   /* Leave the source and repeat count to sentence() even for unknown actions. */
