@@ -181,10 +181,14 @@ def test_double_hyphen_output_options_refused(text):
         parse_command(text)
 
 
-def test_legacy_normal_output_cluster_is_not_xml_option():
-    from src.core.recon.nmap_command import parse_command
+def test_a_legacy_normal_output_group_is_refused_as_a_second_file():
+    from src.core.recon.nmap_command import NmapCommandError, parse_command
 
-    assert parse_command("-FoXfile 192.0.2.1").args == ("-FoXfile", "192.0.2.1")
+    with pytest.raises(NmapCommandError) as error:
+        parse_command("-FoXfile 192.0.2.1")
+    assert str(error.value).startswith(
+        "Nmap may read -FoXfile as an option that writes an output file of its own")
+    assert "reserved for CC's XML output" not in str(error.value)
 
 
 from src.core.recon.nmap_command import SCRIPT_NAMES_NOTE, parse_command  # noqa: E402

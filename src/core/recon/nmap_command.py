@@ -67,6 +67,32 @@ def _short_options(token: str):
         yield option, ""
 
 
+#: The format options other than the app's own -oX and -oA. Each writes the file named by the
+#: next word, or prints its format into Nmap's own output when that word is -.
+_FORMAT_OPTION = re.compile(r"--?o[NGSMH]")
+OWN_OUTPUT_FILE = (
+    "Nmap may read {token} as an option that writes an output file of its own, so it is "
+    "refused. Cyber Controller keeps the scan's result: Output shows what Nmap printed, and "
+    "Export gives XML, JSON or CSV. To see another of Nmap's formats in Output, give - as its "
+    "file, as in -oG -. Write a long option with two hyphens, such as --open.")
+
+
+def _writes_output_file(args: list[str], index: int) -> bool:
+    """Whether Nmap may read the word at *index* as an option that writes an output file.
+
+    Nmap reads -oNfile as the old one-letter -o with a file named Nfile. So a format option
+    writes nothing only when - is the next word, or its value after two hyphens (--oG=-). The
+    app keeps no list of Nmap's long names, so a one-hyphen word whose letters reach o or m
+    before a letter that takes a value is taken for -o or -m: -open is refused."""
+    token = args[index]
+    if _FORMAT_OPTION.match(token):
+        following = args[index + 1] if index + 1 < len(args) else ""
+        printed = (_FORMAT_OPTION.fullmatch(token) and following == "-"
+                   or re.fullmatch(r"--o[NGSMH]=-", token))
+        return not printed
+    return any(option in {"o", "m"} for option, _value in _short_options(token))
+
+
 def classify(args: tuple[str, ...], *, public_targets: bool = False) -> NmapCommand:
     level = "routine"
     reasons = []
@@ -136,7 +162,7 @@ def parse_command(text: str) -> NmapCommand:
         raise NmapCommandError("The command has an invalid quote or escape.") from error
     if args and args[0].lower() in {"nmap", "nmap.exe"}:
         args.pop(0)
-    for token in args:
+    for index, token in enumerate(args):
         if token == "--":
             break
         name = _long_name(token)
@@ -144,6 +170,8 @@ def parse_command(text: str) -> NmapCommand:
             raise NmapCommandError(f"Option {token} is reserved for CC's XML output; use Export.")
         if token.startswith("-oA") or name == "--oA":
             raise NmapCommandError(f"Option {token} would replace CC's scan output; use Export.")
+        if _writes_output_file(args, index):
+            raise NmapCommandError(OWN_OUTPUT_FILE.format(token=token))
         if len(name) >= 5 and "--resume".startswith(name):
             raise NmapCommandError(
                 f"Option {token} resumes another scan; start a new scan instead.")
