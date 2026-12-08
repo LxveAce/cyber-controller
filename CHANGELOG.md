@@ -222,6 +222,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 
 - Removing a recovery code now needs the encrypted vault open and readable. If it is shut, the app says to open it and try again. You can explicitly remove the code from the gate alone; it then warns that the code may still open the vault's file until the vault is next opened and settled.
 - At unlock, the encrypted vault is called open only after its protected data can be read. If it cannot, the app says it has no repair copy and points to a matching backup of the vault header and data kept by the owner. Recovery-code removal gives the same advice and still offers the separate gate-only choice.
+- Choosing `both` with a password and a key no longer goes on without a recovery code. The encrypted vault is made to need the two together only once a recovery code has been made, typed back and seen to open it, and until then each still opens it alone. Settings, `--gate-policy both` and the unlock no longer offer a yes to going on without one: they say why and to make a code first. A vault that already needs both is kept as it is.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
