@@ -504,6 +504,50 @@ def test_identify_answer_claimed_by_two_firmwares_keeps_the_relay_gate(monkeypat
         dm.close_connection("COM9")
 
 
+def _identify_from_marauder_only_then_unlock(monkeypatch, answer, remembered=""):
+    class NearNode(Recorder):
+        def answer(self, payload):
+            if payload.strip() == b"help":
+                self.print(answer)
+
+    port = NearNode()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9", firmware=remembered))
+    try:
+        dm.open_connection("COM9")
+        printed(port, "LXNODE/1 node role=base fw=0.1.0")
+        result = dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+        assert result.identified
+        assert dm.get_device("COM9").firmware == "marauder"
+        printed(port, rx(PROMPT))
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is False
+        printed(port, "BOOTGATE: unlocked")
+        assert dm.gate("COM9") is None
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_known_limit_three_marauder_lines_name_a_new_node_and_allow_a_forged_lift(monkeypatch):
+    _identify_from_marauder_only_then_unlock(
+        monkeypatch, "ESP32 Marauder v1.4.0\nscanall\nsniffpmkid\n")
+
+
+def test_known_limit_scanall_names_a_new_node_and_allows_a_forged_lift(monkeypatch):
+    _identify_from_marauder_only_then_unlock(monkeypatch, "scanall\n")
+
+
+def test_known_limit_three_marauder_lines_rename_a_remembered_node_and_allow_a_forged_lift(
+        monkeypatch):
+    _identify_from_marauder_only_then_unlock(
+        monkeypatch, "ESP32 Marauder v1.4.0\nscanall\nsniffpmkid\n", "lxvenode")
+
+
+def test_known_limit_scanall_renames_a_remembered_node_and_allows_a_forged_lift(monkeypatch):
+    _identify_from_marauder_only_then_unlock(monkeypatch, "scanall\n", "lxvenode")
+
+
 def test_a_node_frame_latches_the_guard_before_identify(monkeypatch):
     port = Recorder()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
