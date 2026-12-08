@@ -377,6 +377,21 @@ def test_only_an_offer_of_the_last_completed_check_starts_a_download(rig, kept, 
     assert kept == []
 
 
+def test_with_no_update_check_the_read_names_the_release_page(make):
+    answer = make(checked=False).read()
+    assert (answer["in_place"], answer["release_page"]) == (True, updater.RELEASES_PAGE)
+
+
+def test_a_new_download_starts_with_no_progress(rig, kept, download):
+    download.during = lambda progress: progress(3, 10)
+    rig.check(TAG)
+    rig.start()
+    kept[0]()
+    assert rig.read()["progress"] == {"done": 3, "total": 10}
+    assert rig.start().status_code == 202
+    assert rig.read()["progress"] is None
+
+
 def test_with_no_update_check_nothing_is_started(make, kept, download):
     answer = make(checked=False).start()
     assert refusal(answer) == (503, {
@@ -437,6 +452,7 @@ def test_a_copy_that_does_not_replace_itself_gets_the_release_page(rig, kept, do
     {**INSTALL, "release": "v1.0.0"}, {**INSTALL, "asset": NAME},
     {**INSTALL, "url": "https://example.invalid/" + NAME},
     {**INSTALL, "address": "https://example.invalid/"}, ["install-update", TAG], "install-update",
+    ["confirm", "tag"],
 ])
 def test_a_start_names_only_the_tag_and_its_yes(rig, kept, download, body):
     rig.check(TAG)
@@ -655,6 +671,7 @@ def test_a_second_restart_asks_only_the_close_again(rig, kept, download, applied
     again = rig.post(RESTART_PATH, RESTART)
     assert again.status_code == 200 and again.get_json()["phase"] == "handed_over"
     assert len(applied) == 1 and hold.asked == 2
+    assert [entry[0] for entry in started(rig)].count("update_handed_over") == 1
     assert again.get_json()["close"]["work"][0]["target"] == "PORT-A"
     assert refusal(rig.start())[1]["error"] == "busy"
     hold.free.set()
