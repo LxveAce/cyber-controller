@@ -198,6 +198,20 @@ def test_an_existing_trail_needs_yes_for_its_exact_name(store):
     assert map_trails.read((store / name).read_bytes()) == [(3.0, 4.0)]
 
 
+def test_replacement_never_removes_the_kept_file_before_its_move(store, monkeypatch):
+    name = map_trails.save("meet", [[0, 0]])
+    kept = store / name
+    remove = os.remove
+
+    def guarded(path):
+        assert Path(path) != kept, "the kept trail was removed before replacement"
+        return remove(path)
+
+    monkeypatch.setattr(map_trails.os, "remove", guarded)
+    assert map_trails.save("meet", [[1, 1]], replace_name=name) == name
+    assert map_trails.read(kept.read_bytes()) == [(1.0, 1.0)]
+
+
 def test_yes_must_name_the_spelling_the_disk_kept(store):
     name = map_trails.save("Case", [[1, 2]])
     typed = store / "case.geojson"
@@ -326,7 +340,8 @@ def test_two_threads_cannot_both_reclaim_one_dead_marker(store, monkeypatch):
             with count_lock:
                 calls += 1
                 first = calls == 1
-            if first:
+            lock = getattr(kept_files, "_HOLD_NAME_LOCK", None)
+            if first and (lock is None or not lock.locked()):
                 assert first_held.wait(5), "the other thread never reached the hold"
         return removed(path)
 
@@ -366,7 +381,8 @@ def test_two_saves_meeting_a_dead_marker_leave_one_whole_trail(store, monkeypatc
             with count_lock:
                 calls += 1
                 first = calls == 1
-            if first:
+            lock = getattr(kept_files, "_HOLD_NAME_LOCK", None)
+            if first and (lock is None or not lock.locked()):
                 removing.set()
                 assert at_question.wait(5), "the other save never held the name"
         return removed(path)
