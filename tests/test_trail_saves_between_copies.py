@@ -161,6 +161,25 @@ def test_a_second_copy_with_the_exact_yes_replaces_the_first(store, copies):
     assert sorted(p.name for p in store.iterdir()) == ["meet.geojson", NAMES_LOCK]
 
 
+def test_a_yes_for_one_spelling_meets_the_spelling_the_first_copy_kept(store, copies):
+    probe = store / "Probe.txt"
+    probe.write_bytes(b"")
+    one_name = (store / "probe.txt").exists()
+    probe.unlink()
+    if not one_name:
+        pytest.skip("this folder keeps MEET and meet apart")
+    copies.start("A", "MEET", [[1, 1]], pause="before-move")
+    copies.at("A-decided")
+    copies.start("B", "meet", [[2, 2]], yes="meet.geojson")
+    copies.at("B-waits")
+    copies.let("A-go")
+    assert copies.answer("A") == {"saved": "MEET.geojson"}
+    second = copies.answer("B")
+    assert second["refused"] == "NameTaken" and second["name"] == "MEET.geojson"
+    assert _points(store, "MEET.geojson") == [(1.0, 1.0)]
+    assert _trails(store) == ["MEET.geojson"]
+
+
 def test_a_copy_saving_another_name_waits_and_both_are_saved(store, copies):
     copies.start("A", "meet", [[1, 1]], pause="before-move")
     copies.at("A-decided")
