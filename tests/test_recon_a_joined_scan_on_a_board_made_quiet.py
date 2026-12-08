@@ -853,6 +853,134 @@ def test_no_line_a_survey_printed_before_the_board_was_quiet_is_read_as_the_scan
         assert hosts_of(ran) == []
 
 
+CHOSEN, BOARD_HAS = "192.168.1.20", [listed(0, "192.168.1.7"), listed(1, "192.168.1.20")]
+BOARD_HAS_NOT = [listed(0, "192.168.1.7"), listed(1, "192.168.1.33")]
+# Each row a device in range can make the board print: the board's list it is printed with, the
+# row, and the number the scan is sent with then, or None when the list is not acted on.
+FORGED_ROWS = {
+    "the board's number for another address": (BOARD_HAS, listed(1, "192.168.1.33"), None),
+    "a number the board does not have, for another address": (BOARD_HAS,
+                                                              listed(9, "192.168.1.99"), 1),
+    "the chosen address under a number the board does not have": (BOARD_HAS,
+                                                                  listed(9, CHOSEN), None),
+    "the chosen address under the board's own number for it": (BOARD_HAS, listed(1, CHOSEN), None),
+    "the chosen address, which the board does not have, under its number for another address": (
+        BOARD_HAS_NOT, listed(1, CHOSEN), None),
+    # With no matching board row the forged row stands alone. The board ignores an unknown
+    # number (CommandLine.cpp:1627-1637).
+    "the chosen address, which the board does not have, under a number it does not have": (
+        BOARD_HAS_NOT, listed(9, CHOSEN), 9),
+}
+WHERE = {"before the board's rows": 0, "among them": 1, "after them": 2}
+
+
+@pytest.mark.parametrize("where", WHERE.values(), ids=WHERE.keys())
+@pytest.mark.parametrize("case", FORGED_ROWS)
+def test_a_list_with_a_row_from_the_air_is_acted_on_only_when_a_board_can_have_printed_it(
+        case, where):
+    own, forged, number = FORGED_ROWS[case]
+    boards = FakeBoards()
+    boards.answers["list -i"] = [echo("list -i"), *own[:where], forged, *own[where:]]
+    boards.answers[f"portscan -a -t {number}"] = net_started(
+        f"portscan -a -t {number}", "ports", address=CHOSEN)
+
+    ran = fake.Job(boards, ADDRESS, stop_after=0)
+
+    sent = [command for _port, command in boards.sent]
+    if number is None:
+        assert sent == ["stopscan", "list -i"]
+        assert (ran.result.state, ran.result.message) == (
+            "failed", f"{radio_net.LIST_IN_DOUBT.format(address=CHOSEN)} {radio_net.STOP_WAS_SENT}")
+    else:
+        assert sent[:3] == ["stopscan", "list -i", f"portscan -a -t {number}"]
+
+
+# How the parser gives a row of the board's list once a name's echo of list -i came first: a
+# plain line, and one behind the board's prompt.
+PLAIN_ROWS = {"a plain line": ("info", "[1] 192.168.1.33"),
+              "behind the prompt": ("status", "> [1] 192.168.1.33")}
+
+
+@pytest.mark.parametrize("plain", PLAIN_ROWS.values(), ids=PLAIN_ROWS.keys())
+def test_the_board_s_own_rows_behind_a_name_s_echo_of_the_list_are_rows_all_the_same(plain):
+    kind, line = plain
+    boards = FakeBoards()
+    boards.answers["list -i"] = [echo("list -i"), listed(1, CHOSEN), echo("list -i"),
+                                 (kind, {"message": "[1] 192.168.1.33"}, line)]
+
+    ran = fake.Job(boards, ADDRESS, stop_after=0)
+
+    assert [command for _port, command in boards.sent] == ["stopscan", "list -i"]
+    assert ran.result.message.startswith(radio_net.LIST_IN_DOUBT.format(address=CHOSEN))
+
+
+def test_the_board_s_own_list_is_acted_on_once_its_port_has_been_quiet_after_its_rows():
+    boards = FakeBoards()
+    boards.answers["list -i"] = [echo("list -i"), *BOARD_HAS]
+    boards.answers["portscan -a -t 1"] = net_started("portscan -a -t 1", "ports", address=CHOSEN)
+    clock = Clock(step=0.01)
+    written_at = []
+    send = boards.send
+
+    def timed(port: str, command: str) -> None:
+        written_at.append((command, clock.now))
+        send(port, command)
+
+    boards.send = timed
+
+    fake.Job(boards, ADDRESS, stop_after=0, clock=clock)
+
+    (listed_at, sent_at) = [at for command, at in written_at if command != "stopscan"]
+    # The clock moves 0.01 s at each look, and each of the three lines costs two looks.
+    assert radio_net.LIST_QUIET_S <= sent_at - listed_at < radio_net.LIST_QUIET_S + 0.1
+    assert radio_net.LIST_IN_DOUBT == (
+        "The board's list of addresses named {address} or its number twice. A board lists each "
+        "address once, under a number of its own, and a device in range can make the board print "
+        "a line that reads as a row of the list. So the scan was not sent. Send list -i from the "
+        "Console to see the list.")
+
+
+class PrintingAfterTheList(Clock):
+    """A clock at each look of which, once ``list -i`` was written, the board's port reads a byte
+    that makes no line, and *row_after* seconds after it the board prints *row*."""
+
+    def __init__(self, boards: FakeBoards, row_after: float, row: tuple) -> None:
+        super().__init__(step=0.05)
+        self.boards, self.row_after, self.row = boards, row_after, row
+        self.listed_at: float | None = None
+
+    def __call__(self) -> float:
+        now = super().__call__()
+        if self.listed_at is None and ("SIM7", "list -i") in self.boards.sent:
+            self.listed_at = now
+        if self.listed_at is not None:
+            self.boards.reads["SIM7"] += 1
+            if self.row is not None and now - self.listed_at >= self.row_after:
+                row, self.row = self.row, None
+                self.boards.hear("SIM7", *row)
+        return now
+
+
+@pytest.mark.parametrize("row_after", [1.0, 3.0], ids=["within the list's time", "after it"])
+def test_a_list_whose_port_never_went_quiet_is_read_until_its_time_is_up(row_after):
+    # The board's rows come at once behind the list's echo, and its port then reads bytes that
+    # make no line for as long as the test runs. A row from the air that reads as the list's comes
+    # while the list is read, or after the scan's command went.
+    boards = FakeBoards()
+    boards.answers["list -i"] = [echo("list -i"), *BOARD_HAS]
+    boards.answers["portscan -a -t 1"] = net_started("portscan -a -t 1", "ports", address=CHOSEN)
+    clock = PrintingAfterTheList(boards, row_after, listed(9, CHOSEN))
+
+    ran = fake.Job(boards, ADDRESS, stop_after=0, clock=clock)
+
+    sent = [command for _port, command in boards.sent]
+    if row_after < radio_net.LIST_WITHIN_S:
+        assert sent == ["stopscan", "list -i"]
+        assert ran.result.message.startswith(radio_net.LIST_IN_DOUBT.format(address=CHOSEN))
+    else:
+        assert sent[:3] == ["stopscan", "list -i", "portscan -a -t 1"]
+
+
 def test_the_guide_says_a_scan_of_the_joined_network_begins_with_stopscan():
     guide = " ".join((Path(__file__).resolve().parents[1] / "docs" / "RECON.md").read_text(
         encoding="utf-8").split())

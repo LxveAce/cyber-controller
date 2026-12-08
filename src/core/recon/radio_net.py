@@ -29,6 +29,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Callable
 
+from src.protocols.marauder import _RE_IP_LIST_ROW as _LIST_ROW
 from src.protocols.marauder import NET_SERVICES
 
 from .model import Address, Host, Port, Scan, Service
@@ -47,8 +48,13 @@ from .radio import (
 KINDS = ("ping", "arp", "service", "ports")
 #: The services the firmware knows by name, and the TCP port each stands for.
 SERVICES = NET_SERVICES
-#: How long the board is given to print the row of an address after ``list -i``.
+#: How long the board's list is read at most after ``list -i``.
 LIST_WITHIN_S = 2.0
+#: The board prints its list in one loop with no wait (``CommandLine.cpp:1715-1718``), so the list
+#: is over once the port has read no byte for this long after its first byte: five of the job's
+#: looks at the port. A row a device in range makes the board print within it is read with the
+#: list.
+LIST_QUIET_S = 0.5
 #: The board prints a line at every thousandth port. After the line for port 65,000 it has 535
 #: ports left and prints nothing more. This is how long it is given for them at least. A board
 #: that has been slow gets twice what those ports take at the pace it has had.
@@ -83,6 +89,10 @@ NOT_JOINED = ("The board did not start the scan. It scans only a network it has 
 NOT_LISTED = ("The board does not have {address} in its list of addresses. It tries every port "
               "only of an address in that list, which a ping sweep or an ARP sweep fills. Run a "
               "sweep first.")
+LIST_IN_DOUBT = ("The board's list of addresses named {address} or its number twice. A board lists "
+                 "each address once, under a number of its own, and a device in range can make "
+                 "the board print a line that reads as a row of the list. So the scan was not "
+                 "sent. Send list -i from the Console to see the list.")
 ON_ANOTHER_ADDRESS = ("The board started on {found}, not on {address}: its list changed in "
                       "between.")
 OTHER_ADDRESS = ON_ANOTHER_ADDRESS + " The scan was stopped."
@@ -318,19 +328,55 @@ def _quiet(link: Link) -> str:
     if link.wait_for(STOPPED, STOP_WITHIN_S) is None:
         return NOT_STOPPED
     link.heard()                     # the bytes up to the stop line are behind it
-    since = link.clock()             # when the port last read a byte
-    deadline = since + QUIET_WITHIN_S
+    return "" if _until_quiet(link, QUIET_S, QUIET_WITHIN_S, since=link.clock()) else NOT_QUIET
+
+
+def _until_quiet(link: Link, span: float, within_s: float, *, since: float | None = None,
+                 take: Callable[[tuple[str, dict]], object] = lambda event: None) -> bool:
+    """Read the port until it has read no byte for *span*, counted from *since*, or from its
+    first byte with None. Each line goes to the output and to *take*. False when *within_s* is
+    up first."""
+    deadline = link.clock() + within_s
     while True:
         now = link.clock()
-        if now - since >= QUIET_S:
-            return ""
+        if since is not None and now - since >= span:
+            return True
         if now >= deadline:
-            return NOT_QUIET
+            return False
         event = link.one(min(link.poll_s, deadline - now))
-        # Any byte starts the quiet again, also a line end on its own and a piece of a line,
+        if event is not None:
+            take(event)
+        # Any byte starts the span again, also a line end on its own and a piece of a line,
         # which make no line.
         if link.heard() or event is not None:
             since = link.clock()
+
+
+def _list_row(event: tuple[str, dict]) -> tuple[object, object] | None:
+    """The number and the address of a line of the board's list, or None for another line.
+
+    The parser reads rows only behind the echo of the ``list -i`` the app wrote, and a name that
+    writes that echo first takes it: the board's own rows behind it are then plain lines. A line
+    that has the form of a row is a row all the same."""
+    kind, data = event
+    if kind == "net_list_row":
+        return data.get("index"), data.get("ip")
+    if kind in ("info", "status"):
+        row = _LIST_ROW.fullmatch(str(data.get("message", "")))
+        return (int(row.group(1)), row.group(2)) if row else None
+    return None
+
+
+def _number(rows: list[tuple[object, object]], address: str) -> int | str:
+    """The number of *address* in the board's list, or the words of why none is used. A board
+    lists each address once, each under a number of its own (CommandLine.cpp:1715-1718), so a
+    list that names the address or its number twice is not one the board printed alone."""
+    its = [number for number, ip in rows if ip == address]
+    if not its or type(its[0]) is not int:
+        return NOT_LISTED.format(address=address)
+    if len(its) > 1 or [number for number, _ip in rows].count(its[0]) > 1:
+        return LIST_IN_DOUBT.format(address=address)
+    return its[0]
 
 
 @dataclass
@@ -371,12 +417,15 @@ def _scan(link: Link, plan: NetScan, seconds: float | None, result: Scan,
     clock = link.clock
     try:
         if plan.kind == "ports":
-            # The number is read and used at once. A sweep started in between would change it.
+            # The number is used as soon as the list is read. A sweep started in between would
+            # change it.
             link.send("list -i")
-            row = link.wait_for(("net_list_row", "ip", plan.address), LIST_WITHIN_S)
-            if row is None or type(row.get("index")) is not int:
-                return _ended(result, "failed", NOT_LISTED.format(address=plan.address))
-            result.command = f"portscan -a -t {row['index']}"
+            lines: list[tuple[str, dict]] = []
+            _until_quiet(link, LIST_QUIET_S, LIST_WITHIN_S, take=lines.append)
+            number = _number([row for row in map(_list_row, lines) if row], plan.address)
+            if isinstance(number, str):
+                return _ended(result, "failed", number)
+            result.command = f"portscan -a -t {number}"
         link.send(result.command)
     except RadioRefused as refused:
         return _ended(result, "failed", str(refused))
