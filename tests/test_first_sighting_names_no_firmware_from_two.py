@@ -9,6 +9,7 @@ import pytest
 
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.device_manager import DeviceManager, NotIdentified, Origin, PortState
+from src.core.handshake import detect_firmware
 from src.core.serial_handler import ConnectionState, SerialConnection
 from src.models.device import Device
 from src.protocols import PROTOCOL_DISPLAY_NAMES, driver_type_for
@@ -245,6 +246,11 @@ def test_each_answer_is_a_kept_one_that_names_its_firmware_by_its_line():
     for firmware, (lines, line) in OWN.items():
         result, _ = asked(Device(port=PORT), *lines)
         assert (result.firmware, result.banner) == (firmware, line)
+
+
+def test_the_count_alone_names_nothing_from_an_answer_two_firmwares_claim():
+    for _, runs, written in CASES:
+        assert detect_firmware([*OWN[runs][0], OWN[written][1]]) is None, (runs, written)
 
 
 @pytest.mark.parametrize("place", ["first", "middle", "last"])
