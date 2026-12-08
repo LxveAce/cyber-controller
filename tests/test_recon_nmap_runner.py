@@ -1,4 +1,5 @@
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -636,6 +637,22 @@ def test_gone_tree_without_exit_code_reports_unknown_status(tmp_path):
     assert polls == [(False, None), (False, None), (True, None)]
     assert scan.state == "failed" and scan.hosts == hosts and len(hosts) == 1
     assert scan.message == "Nmap ended, but the app could not read its exit status."
+
+
+def test_exit_code_read_in_loop_keeps_complete_scan_record(tmp_path):
+    from src.core.recon.model import Address, Host, Scan
+
+    scan, hosts, polls = run_exit_handoff(tmp_path, 0, late=False)
+    expected = Scan(
+        id=tmp_path.name, engine="nmap",
+        command=shlex.join(["fake", "-oX", str(tmp_path / "nmap.xml"),
+                            "--stats-every", "2s"]),
+        state="done", elapsed_s=0.0, scanner="nmap 7.95",
+        hosts=[Host(addresses=[Address("192.0.2.1", "ipv4")])],
+    )
+    assert polls == [(False, 0)]
+    assert hosts == expected.hosts
+    assert scan == expected
 
 
 def test_service_close_keeps_unseen_nmap_child_uncertain(tmp_path):
