@@ -118,6 +118,11 @@ def _says(event: tuple[str, dict], wanted: tuple[str, str, str]) -> bool:
     return event[0] == kind and (not key or event[1].get(key) == value)
 
 
+#: Put among the heard lines where a send begins, on the sending thread: a line in front of it
+#: was heard before that command began to go, so it is no answer to it.
+_SEND_BEGAN = object()
+
+
 class Link:
     """One job's conversation with its board: the parsed lines of its port, one at a time, each
     put into the job's output as it is taken."""
@@ -126,8 +131,10 @@ class Link:
                  clock: Callable[[], float], poll_s: float) -> None:
         self.board, self.clock, self.poll_s = board, clock, poll_s
         self._boards, self._on_output = boards, on_output
-        self._heard: queue.Queue[tuple[str, dict, str]] = queue.Queue()
+        self._heard: queue.Queue[tuple[str, dict, str] | object] = queue.Queue()
         self._unwatch: Callable[[], None] = lambda: None
+        #: Sends whose beginning is still among the unread lines.
+        self._sends_unread = 0
 
     def open(self) -> None:
         """Start hearing the port. Raises :class:`RadioRefused` when nothing reads it."""
@@ -139,7 +146,12 @@ class Link:
 
     def send(self, command: str) -> None:
         """One command through the app's gated send. Raises :class:`RadioRefused` with the
-        reason when the board was sent nothing."""
+        reason when the board was sent nothing.
+
+        The watch is open before the send, so an answer the board prints before the write
+        returns is heard. What was heard before the send began is no answer to it."""
+        self._sends_unread += 1
+        self._heard.put(_SEND_BEGAN)
         self._boards.send(self.board.port, command)
 
     def connected(self) -> bool:
@@ -147,24 +159,33 @@ class Link:
 
     def one(self, wait_s: float) -> tuple[str, dict] | None:
         """The next parsed line within *wait_s*, put into the output, or None."""
-        try:
-            event_type, data, line = self._heard.get(timeout=max(0.0, wait_s))
-        except queue.Empty:
-            return None
+        while True:
+            try:
+                heard = self._heard.get(timeout=max(0.0, wait_s))
+            except queue.Empty:
+                return None
+            if heard is not _SEND_BEGAN:
+                break
+            self._sends_unread -= 1
+        event_type, data, line = heard
         self._on_output(_recorded(line))
         return event_type, data if isinstance(data, dict) else {}
 
     def wait_for(self, wanted: tuple[str, str, str], within_s: float,
                  otherwise: Callable[[tuple[str, dict]], object] | None = None) -> dict | None:
-        """Read lines until the board says *wanted*, and give the data of that line. None when
-        the time is up. Every other line goes to *otherwise*."""
+        """Read lines until the board says *wanted* after the last send began, and give the
+        data of that line. None when the time is up. Every other line goes to *otherwise*. The
+        same line heard before that send is shown and is nothing more: it answers no command
+        of this job, and it is no row."""
         deadline = self.clock() + within_s
         while self.clock() < deadline:
             event = self.one(min(self.poll_s, deadline - self.clock()))
             if event is None:
                 continue
             if _says(event, wanted):
-                return event[1]
+                if not self._sends_unread:
+                    return event[1]
+                continue
             if otherwise is not None:
                 otherwise(event)
         return None
