@@ -179,6 +179,17 @@ def test_a_quit_after_the_window_was_let_close_does_not_tell_it_again():
     assert told == []
 
 
+def test_a_second_close_when_safe_closes_a_window_that_late_work_held():
+    world = World()
+    # Work admitted before the fence can start after the first wait, forcing another close
+    # decision.
+    for op in ("start", "admit", "title_bar", "when_safe", "end", "release_wait", "late", "gui",
+               "end", "when_safe", "release_wait", "gui"):
+        world.do(op)
+    assert world.closes == 1
+    world.check("a second wait")
+
+
 def test_the_qt_window_closes_once_on_an_idle_quit_and_not_on_a_held_one():
     for active, closes in (((), 1), ((erase(),), 0)):
         saved = []
