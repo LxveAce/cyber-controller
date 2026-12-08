@@ -341,9 +341,12 @@ class _TargetGate:
         from src.core.cross_comm import EventBus, TargetPool
 
         self.dispatched: list[tuple[str, str]] = []
+        #: The lines of each action handed on, in the order they would be written.
+        self.lines: list[tuple[str, ...]] = []
 
         def dispatch(action, port, _dm, **_kw):
             self.dispatched.append((action.name, port))
+            self.lines.append((*action.pre_commands, action.command_template))
             return True
 
         self.dm = DeviceManager()
@@ -367,7 +370,7 @@ class _TargetGate:
     def fire(self, action, port, target) -> bool:
         before = len(self.dispatched)
         if self.door == "network":
-            self.tab._run_target_action(action, port)
+            self.tab._run_target_action(action, port, target)
         else:
             self.tab._execute_action(action, port, target)
         return len(self.dispatched) > before
@@ -472,6 +475,131 @@ def test_a_network_name_can_add_a_question_to_a_target_action(qapp, monkeypatch,
     no = _answer(monkeypatch, QMessageBox.No)
     assert not gate.fire(join, "COM7", target)
     assert len(no.asked) == 1
+
+
+@pytest.mark.parametrize("door", DOORS)
+def test_target_action_question_names_each_line_a_yes_writes(qapp, monkeypatch, door):
+    from src.models.action import ActionCategory, TargetAction
+    from src.models.target import TargetType
+
+    gate = _TargetGate(door, monkeypatch, Device(port="COM3", firmware="bluestress",
+                                                 connected=True))
+    join = TargetAction("Join", "STATUS", "x", ActionCategory.UTILITY, pre_commands=["start"])
+    target = _plain_target(TargetType.AP)
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    assert not gate.fire(join, "COM3", target)
+    assert len(no.asked) == 1
+    assert "start ; STATUS" in no.asked[0]
+
+    yes = _answer(monkeypatch, QMessageBox.Yes)
+    assert gate.fire(join, "COM3", target)
+    assert yes.asked == no.asked
+    assert gate.lines == [("start", "STATUS")]
+
+
+@pytest.mark.parametrize("door", DOORS)
+def test_target_action_of_one_line_and_no_number_is_asked_as_before(qapp, monkeypatch, door):
+    from src.core.action_resolver import action_danger
+    from src.models.action import ActionCategory, TargetAction
+    from src.models.target import TargetType
+
+    gate = _TargetGate(door, monkeypatch, Device(port="COM3", firmware="bluestress",
+                                                 connected=True))
+    join = TargetAction("Join", "join -a x;start", "x", ActionCategory.UTILITY)
+    danger = action_danger(("join -a x;start",), ActionCategory.UTILITY, "bluestress")
+    no = _answer(monkeypatch, QMessageBox.No)
+    gate.fire(join, "COM3", _plain_target(TargetType.AP))
+    assert no.asked == [safety.lab_only_warning_text("join -a x;start", danger)]
+
+
+@pytest.fixture
+def workspace(monkeypatch, tmp_path):
+    """The workspace over a stand-in port, test credentials set before it is built. Gives a
+    function that puts a board of a firmware on COM3 and starts the app."""
+    from tests.test_web_target_actions import Workspace
+
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    apps: list = []
+    made: list = []
+
+    def start(firmware):
+        ws = Workspace(monkeypatch, apps)
+        conn = ws.board("COM3", firmware)
+        ws.start()
+        made.append(ws)
+        return ws, conn
+
+    yield start
+    for ws in made:
+        ws.hub.close()
+    for app in apps:
+        app.extensions["cc_begin_close"]()
+    for app in apps:
+        app.extensions["cc_finish_close"]()
+
+
+def _doors_on(dm):
+    """Both tabs share the manager and use the real action executor."""
+    from src.core.action_resolver import ActionResolver
+    from src.core.cross_comm import EventBus, TargetPool
+    from src.ui.qt.network_tab import NetworkTab
+    from src.ui.qt.targets_tab import TargetsTab
+
+    bus = EventBus()
+    network = NetworkTab(dm, TargetPool(EventBus()), ActionResolver(dm), None)
+    targets = TargetsTab(TargetPool(bus), bus, dm, ActionResolver(dm))
+    return (("network", lambda action, target: network._run_target_action(action, "COM3",
+                                                                          target)),
+            ("targets", lambda action, target: targets._execute_action(action, "COM3", target)))
+
+
+@pytest.mark.parametrize("firmware", _firmwares_with_target_actions())
+def test_target_action_is_asked_with_the_workspaces_words_and_writes_what_they_name(
+        qapp, monkeypatch, workspace, firmware):
+    """Every action the workspace's list offers on a board of *firmware*, through both doors: the
+    question is the one the workspace asks, its lines in the order they are written; No writes
+    nothing, Yes writes those lines. A firmware whose board the workspace asks its number first
+    is asked without the words that say so: the old window writes with no such question."""
+    from src.core.action_resolver import ActionResolver
+    from src.models.target import Target
+    from src.protocols import get_protocol_module
+
+    ws, conn = workspace(firmware)
+    resolver = ActionResolver(ws.dm)
+    module = get_protocol_module(firmware)
+    seen = 0
+    for kind in module.TARGET_ACTIONS:
+        target = Target(mac="AA:BB:CC:DD:EE:FF", target_type=kind, ssid="Lab", channel=6,
+                        device_source="COM3", extra={"index": 0})
+        ws.pool.add(target)
+        boards = ws.actions(target.key).get_json()["boards"]
+        offered = boards[0]["actions"] if boards else []
+        rendered = resolver.resolve(target).get("COM3", [])
+        assert [a["name"] for a in offered] == [a.name for a in rendered]
+        for route, action in zip(offered, rendered):
+            words = route["label"]
+            if route["check"]:
+                note = module.NUMBER_NOTE.format(index=0) + "\n\n"
+                assert note in words
+                words = words.replace(note, "")
+            for door, fire in _doors_on(ws.dm):
+                conn.wire.clear()
+                no = _answer(monkeypatch, QMessageBox.No)
+                fire(action, target)
+                assert no.asked == ([words] if route["danger"] else []), (door, route["name"])
+                if route["danger"]:
+                    assert " ; ".join(route["lines"]) in no.asked[0]
+                    assert conn.wire == [], (door, route["name"])
+                conn.wire.clear()
+                _answer(monkeypatch, QMessageBox.Yes)
+                fire(action, target)
+                written = [line.removesuffix(conn.line_ending) for line in conn.wire]
+                assert written == route["lines"], (door, route["name"])
+                seen += 1
+    assert seen
 
 
 class _MacroBoard:

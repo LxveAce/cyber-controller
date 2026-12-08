@@ -267,18 +267,22 @@ def test_target_action_gates_danger(qapp, monkeypatch):
     attack = TargetAction(
         "Deauth AP", "attack -t deauth", "x", ActionCategory.ATTACK, pre_commands=["select -a 0"],
     )
+    from src.models.target import Target, TargetType
+
+    target = Target(mac="AA:BB:CC:DD:EE:FF", target_type=TargetType.AP, ssid="HomeNet",
+                    channel=6, rssi=-40, device_source="COM7")
 
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.No))
-    tab._run_target_action(attack, "COM7")
+    tab._run_target_action(attack, "COM7", target)
     assert calls == [], "a dangerous target action must be gated; answering No aborts the send"
 
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.Yes))
-    tab._run_target_action(attack, "COM7")
+    tab._run_target_action(attack, "COM7", target)
     assert calls == [("attack -t deauth", "COM7")]
 
     safe = TargetAction("Monitor Channel", "sniffraw", "x", ActionCategory.MONITOR)
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.No))
-    tab._run_target_action(safe, "COM7")
+    tab._run_target_action(safe, "COM7", target)
     assert ("sniffraw", "COM7") in calls
 
 

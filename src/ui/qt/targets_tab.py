@@ -593,18 +593,20 @@ class TargetsTab(QWidget):
             # every sibling send surface uses (device_tab._on_send, network_tab._run_target_action) —
             # otherwise the Targets tab silently bypasses the marketed safety toggle. The action
             # is read as the workspace offers it: each rendered line by the board's firmware,
-            # and an attack at least lab-only. Inside the try -> a gate error fails closed.
+            # and an attack at least lab-only. The question names every line a yes writes.
+            # Inside the try -> a gate error fails closed.
             from src.config.settings import load_settings
             from src.core import safety
-            from src.core.action_resolver import action_danger
+            from src.core.action_resolver import action_danger, ask_words_without_check
             _device = self._dm.get_device(port)
             _firmware = (_device.firmware or _device.name) if _device is not None else ""
-            _danger = action_danger((*action.pre_commands, action.command_template),
-                                    action.category, _firmware)
+            _lines = (*action.pre_commands, action.command_template)
+            _danger = action_danger(_lines, action.category, _firmware)
             if safety.should_confirm(_danger, load_settings()):
+                _offers = self._resolver.offers(target) if self._resolver is not None else ()
                 reply = QMessageBox.warning(
                     self, "Confirm dangerous command",
-                    safety.lab_only_warning_text(getattr(action, "command_template", ""), _danger),
+                    ask_words_without_check(_offers, port, action_name, _lines, _danger),
                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
                 )
                 if reply != QMessageBox.Yes:

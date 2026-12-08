@@ -9,8 +9,8 @@ import threading
 import time
 import unicodedata
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
@@ -335,6 +335,21 @@ def ask_words(action: OfferedAction) -> str:
         f"The board's list read a name at row {number} that the app cannot show."
         for number, name in action.names)
     return "\n\n".join(filter(None, (action.doubt, action.note, warning, read)))
+
+
+def ask_words_without_check(offers: Iterable[PortActions], port: str, name: str,
+                            lines: tuple[str, ...], danger: str) -> str:
+    """The words a person is asked with before *lines*, of the action *name*, are written to
+    *port* with *danger* and no question to the board first, as :func:`execute_action` writes
+    them: :func:`ask_words` of the action *offers* give for *port* with these lines, less the
+    note that says the board is asked its number first. When *offers* give no such action, as
+    when its lines changed since the list was made, the warning over *lines* alone."""
+    offered = next((action for offer in offers if offer.port == port
+                    for action in offer.actions if action.name == name and action.lines == lines),
+                   None)
+    if offered is None:
+        return safety.lab_only_warning_text(as_one(lines), danger)
+    return ask_words(replace(offered, danger=danger, note="" if offered.check else offered.note))
 
 
 #: The most questions whose words the app keeps (:class:`AskedWords`).
