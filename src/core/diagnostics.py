@@ -76,10 +76,16 @@ class _TerminalSource:
     truncated: bool
 
 
+#: The most terminal lines the ring keeps for a report, the newest, and the most bytes they may
+#: have together.
+TERMINAL_LINES = 500
+TERMINAL_BYTES = 128 * 1024
+
+
 class RingLogHandler(logging.Handler):
     """Recent log records and a bounded, source-tagged tail of terminal lines."""
 
-    def __init__(self, capacity: int = 500, *, terminal_bytes: int = 128 * 1024) -> None:
+    def __init__(self, capacity: int = 500, *, terminal_bytes: int = TERMINAL_BYTES) -> None:
         super().__init__()
         self.setFormatter(LogLineFormatter(_LOG_FORMAT))
         self._buf: deque[str] = deque(maxlen=capacity)
@@ -109,7 +115,7 @@ class RingLogHandler(logging.Handler):
                 self._terminal_truncated = True
                 return
             while self._terminal and (self._terminal_size + size > self._terminal_bytes
-                                      or len(self._terminal) >= 500):
+                                      or len(self._terminal) >= TERMINAL_LINES):
                 self._terminal_size -= self._terminal.popleft().byte_size
                 self._terminal_truncated = True
             self._terminal.append(_TerminalLine(owner, incarnation, port, line, size))
@@ -280,12 +286,14 @@ class _Pass:
     written: a known name that is one of them would tell the reader the name by its mark. A
     port keeps the number it was given where it was first seen, and ``removed`` counts every
     part, as ``key_lines_by_source`` counts the lines that lost something to a private key in
-    each known section."""
+    each known section. ``cut_only`` names each section of the terminal that lost lines to a
+    key only because its oldest lines were let go: no first line of a key is in what was kept."""
 
     known: redaction.Known
     ports: tuple[str, ...] = ()
     removed: dict[str, int] = field(default_factory=dict)
     key_lines_by_source: dict[str, int] = field(default_factory=dict)
+    cut_only: set[str] = field(default_factory=set)
 
     def __call__(self, source: _Source) -> str:
         # A ring tail can begin inside a key. An app-owned BEGIN holds its first possible
@@ -299,6 +307,8 @@ class _Pass:
                 del removed["private-key"]
             done = replace(done, text=done.text[len("<key>"):], removed=removed,
                            key_lines=done.key_lines - 1)
+            if done.key_lines and "private-key" not in removed:
+                self.cut_only.add(source.name)
         self.ports = done.ports
         for kind, count in done.removed.items():
             self.removed[kind] = self.removed.get(kind, 0) + count
@@ -310,7 +320,8 @@ class _Pass:
     def going_on(self) -> _Pass:
         """A pass that goes on from where this one is, which stays as it is."""
         return replace(self, removed=dict(self.removed),
-                       key_lines_by_source=dict(self.key_lines_by_source))
+                       key_lines_by_source=dict(self.key_lines_by_source),
+                       cut_only=set(self.cut_only))
 
 
 def _note(note: str, handed: _Pass) -> str:
@@ -357,13 +368,24 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
             f"Taken out before you saw it: {_counted(handed.removed)}." if handed.removed
             else "Nothing that the app looked for was found." if not_looked_for
             else "Nothing private that the app knows of was found."]
-    if handed.key_lines_by_source:
+    if handed.key_lines_by_source.keys() - handed.cut_only:
         head.append("After a private key begins, possible key-data lines and up to "
                     f"{redaction.KEY_REACH} lines "
                     "after each are withheld wherever they occur in that source.")
     for source, count in handed.key_lines_by_source.items():
+        if source in handed.cut_only:
+            head.append("The oldest terminal lines were let go to keep the report small, and a "
+                        "private key may have begun in one of them. No first line of a private "
+                        f"key is in what was kept of {source}, but possible key-data lines and "
+                        f"up to {redaction.KEY_REACH} lines after each are withheld there as if "
+                        "one had begun.")
         head.append("Possible private-key data was withheld from "
                     f"{count} {'line' if count == 1 else 'lines'} in {source}.")
+    if handed.cut_only:
+        head.append("To make a report without this, close Cyber Controller and open it again. "
+                    f"It keeps the last {TERMINAL_LINES} terminal lines, up to "
+                    f"{TERMINAL_BYTES // 1024} KiB, for a report, and withholds nothing for this "
+                    "reason until it lets one go.")
     if not_looked_for:
         head.append("Not looked for, as shorter than three letters (four for a secret), not "
                     f"text, past the first {redaction.MOST_VALUES:,} values, or a part of an "
