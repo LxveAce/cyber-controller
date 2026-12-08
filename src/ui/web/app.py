@@ -4212,6 +4212,11 @@ def create_app(
         if desktop_token is None:
             abort(404)
 
+    def _window_close_only():
+        # Without a window, accepting a close would block new work but leave the app running.
+        if not close_hold.has_window:
+            abort(404)
+
     def _close_answer(answer):
         return jsonify({"may_close": answer.may_close,
                         "work": [vars(item) for item in answer.work],
@@ -4229,16 +4234,14 @@ def create_app(
     @requires_auth
     @requires_csrf
     def desktop_close_request():
-        # Without a window, accepting a close would block new work but leave the app running.
-        if not close_hold.has_window:
-            abort(404)
+        _window_close_only()
         return _close_answer(close_hold.quit())
 
     @app.route("/api/desktop-close/when-safe", methods=["POST"])
     @requires_auth
     @requires_csrf
     def desktop_close_when_safe():
-        _desktop_close_only()
+        _window_close_only()
         return _close_answer(close_hold.close_when_safe())
 
     @app.route("/api/desktop-close/dismiss", methods=["POST"])
@@ -4252,7 +4255,7 @@ def create_app(
     @requires_auth
     @requires_csrf
     def desktop_close_end_now():
-        _desktop_close_only()
+        _window_close_only()
         if _json_body().get("confirm") != "end-this-work":
             return jsonify({"error": "confirm the work that may be left incomplete"}), 400
         return _close_answer(close_hold.end_now())

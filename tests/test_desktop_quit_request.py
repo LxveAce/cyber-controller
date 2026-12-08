@@ -231,7 +231,8 @@ def browser_launch():
             csrf = session["csrf"]
         return SimpleNamespace(
             app=app, client=client,
-            post=lambda path: client.post(path, json={}, headers={"X-CSRF-Token": csrf}))
+            post=lambda path, body=None: client.post(path, json=body or {},
+                                                      headers={"X-CSRF-Token": csrf}))
 
     yield open_launch
     for app in apps:
@@ -239,15 +240,9 @@ def browser_launch():
         app.extensions["cc_finish_close"]()
 
 
-def test_a_quit_with_no_window_to_close_is_not_found_and_fences_nothing(browser_launch):
-    launch = browser_launch()
-    response = launch.post("/api/desktop-close/request")
-    assert response.status_code == 404
-    assert launch.app.extensions["cc_close_hold"].status().requested is False
-    assert launch.post("/api/backup").status_code != 503
-
-
-def test_a_quit_with_no_window_never_asks_the_hold(browser_launch, monkeypatch):
+@pytest.fixture
+def unasked(monkeypatch):
+    """Every close hold an app makes fails the test when it is asked anything."""
     asked = []
 
     class Unasked(server_lifecycle.DesktopCloseHold):
@@ -258,11 +253,45 @@ def test_a_quit_with_no_window_never_asks_the_hold(browser_launch, monkeypatch):
         quit = request = status = close_when_safe = dismiss = end_now = asked
 
     monkeypatch.setattr(server_lifecycle, "DesktopCloseHold", Unasked)
+    return asked
+
+
+def test_a_quit_with_no_window_to_close_is_not_found_and_fences_nothing(browser_launch):
+    launch = browser_launch()
+    response = launch.post("/api/desktop-close/request")
+    assert response.status_code == 404
+    assert launch.app.extensions["cc_close_hold"].status().requested is False
+    assert launch.post("/api/backup").status_code != 503
+
+
+def test_a_quit_with_no_window_never_asks_the_hold(browser_launch, unasked):
     launch = browser_launch()
     assert launch.post("/api/desktop-close/request").status_code == 404
     signed_out = launch.app.test_client().post("/api/desktop-close/request", json={})
     assert signed_out.status_code == 401
-    assert asked == []
+    assert unasked == []
+    assert launch.post("/api/backup").status_code != 503
+
+
+@pytest.mark.parametrize("route, body", (("when-safe", {}),
+                                         ("end-now", {"confirm": "end-this-work"})))
+def test_closing_with_no_window_is_not_found_and_never_asks_the_hold(browser_launch, unasked,
+                                                                     route, body):
+    launch = browser_launch()
+    assert launch.post("/api/desktop-close/" + route, body).status_code == 404
+    signed_out = launch.app.test_client().post("/api/desktop-close/" + route, json=body)
+    assert signed_out.status_code == 401
+    assert unasked == []
+    assert launch.post("/api/backup").status_code != 503
+
+
+@pytest.mark.parametrize("route", ("status", "dismiss"))
+def test_status_and_dismiss_still_answer_with_no_window(browser_launch, route):
+    launch = browser_launch()
+    response = launch.post("/api/desktop-close/" + route)
+    assert response.status_code == 200
+    assert response.get_json() == {"may_close": False, "work": [], "error": "",
+                                   "requested": False, "waiting": False}
     assert launch.post("/api/backup").status_code != 503
 
 
@@ -538,3 +567,45 @@ def test_a_quit_that_meets_another_call_keeps_the_window_open_while_work_must_fi
             assert world.quit_asks == 0, where
         world.finish()
         world.check(where)
+
+
+WITH_A_WINDOW = {
+    "idle": (),
+    "board work running": ("start",),
+    "an OS image being written": ("start_os",),
+    "a close asked and held": ("start", "title_bar"),
+    "a close dismissed": ("start", "title_bar", "dismiss"),
+    "end now asked": ("start", "title_bar", "end_now"),
+    "the runtime fenced, work still running": ("start", "title_bar", "when_safe"),
+    "an idle close already accepted": ("title_bar",),
+}
+ROUTES = {"status": "status", "request": "quit", "when-safe": "close_when_safe",
+          "dismiss": "dismiss", "end-now": "end_now"}
+
+
+@pytest.mark.parametrize("route", list(ROUTES))
+@pytest.mark.parametrize("state", list(WITH_A_WINDOW))
+def test_with_a_window_each_close_route_answers_what_its_hold_answers(browser_launch, monkeypatch,
+                                                                      state, route):
+    served, twin = World(), World()
+    for world in (served, twin):
+        for op in WITH_A_WINDOW[state]:
+            world.do(op)
+    monkeypatch.setattr(server_lifecycle, "DesktopCloseHold", lambda *_args, **_kw: served.hold)
+    launch = browser_launch()
+    body = {"confirm": "end-this-work"} if route == "end-now" else {}
+    for world in (served, twin):
+        world.ended_now |= route == "end-now"
+    try:
+        response = launch.post("/api/desktop-close/" + route, body)
+        expected = getattr(twin.hold, ROUTES[route])()
+        assert response.status_code == 200
+        assert response.get_json() == {
+            "may_close": expected.may_close, "work": [vars(item) for item in expected.work],
+            "error": expected.error, "requested": expected.requested,
+            "waiting": expected.waiting}
+        assert served.pending == twin.pending
+    finally:
+        for world in (served, twin):
+            world.finish()
+            world.check(state)
