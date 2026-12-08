@@ -161,13 +161,12 @@ def test_a_board_that_does_not_say_it_stopped_is_sent_nothing_more_and_the_conso
 
     ran = fake.Job(boards, fake.PING, stop_after=0)
 
-    assert (ran.result.state, ran.result.message) == ("failed", radio_net.NOT_QUIET)
+    assert (ran.result.state, ran.result.message) == ("failed", radio_net.NOT_STOPPED)
     assert boards.sent == [("SIM7", "stopscan")]
-    assert radio_net.NOT_QUIET == (
-        "The board did not go quiet after stopscan: it did not say that it stopped, or it went on "
-        "printing. This app sends a scan of the joined network only once the board has said that "
-        "it stopped and then printed nothing for 1 s, so the scan was not sent. If the board is "
-        "busy, send stopscan from the Console and try again.")
+    assert radio_net.NOT_STOPPED == (
+        "This app sent stopscan and read no line from the board that says it stopped within 2 s, "
+        "so the scan was not sent. If the board is busy, send stopscan from the Console and try "
+        "again.")
 
 
 @pytest.mark.parametrize("end", ENDS.values(), ids=ENDS.keys())
@@ -203,7 +202,7 @@ def test_a_stop_line_a_name_writes_before_the_board_s_echo_of_stopscan_is_no_sto
     ran = Job(board, NetScan("ping"), seconds=5)
 
     assert board.sent == ["stopscan"]
-    assert ran.ended == ("failed", radio_net.NOT_QUIET, [])
+    assert ran.ended == ("failed", radio_net.NOT_STOPPED, [])
 
 
 def test_a_start_a_name_wrote_on_a_board_that_joined_no_network_is_not_said_to_be_done(
@@ -665,6 +664,25 @@ def test_a_board_that_goes_on_printing_after_a_stop_line_is_sent_no_scan(monkeyp
 
     assert ran.ended == ("failed", radio_net.NOT_QUIET, [])
     assert board.written == ["stopscan"]
+    assert radio_net.NOT_QUIET == (
+        "This app sent stopscan and read a line from the board that says it stopped, and then "
+        "bytes kept coming from it: within 2 s of that line it was never 1 s without one. This app "
+        "sends a scan of the joined network only after such a quiet, so the scan was not sent. "
+        "If the board is busy, send stopscan from the Console and try again.")
+
+
+def test_a_stop_line_late_in_its_time_with_a_row_behind_it_still_gets_a_whole_quiet(monkeypatch):
+    # The stop line comes near the end of the time the board has for it, and a row that was on
+    # its way comes behind it. The quiet after that row is watched whole.
+    late = STOP_WITHIN_S - 0.1
+    board = StillPrinting(monkeypatch, rows=[(late, FORGED_STOP), (late + 0.4, row(b"Late"))])
+    board.answers["pingscan"] = quiet(b"pingscan", PING)
+
+    ran = Job(board, NetScan("ping"), seconds=5, clock=board.clock)
+
+    assert board.written_at("pingscan") - board.last_printed >= radio_net.QUIET_S
+    assert board.last_printed > STOP_WITHIN_S
+    assert ran.ended == ("failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}", [])
 
 
 # What a board can go on printing that makes no line: a line end on its own, which the reader
@@ -745,22 +763,32 @@ def test_a_board_that_stops_at_once_gets_its_scan_after_one_quiet_wait(monkeypat
 
     ran = Job(board, NetScan("ping"), seconds=5, clock=board.clock)
 
-    assert radio_net.QUIET_S <= board.written_at("pingscan") < radio_net.QUIET_S + 0.25
+    # The clock moves 0.05 s at each look, and the wait for the stop line looks twice at each
+    # of the three lines the board prints.
+    assert radio_net.QUIET_S <= board.written_at("pingscan") < radio_net.QUIET_S + 0.35
     assert ran.ended == ("done", "", [radio_net.SWEEP_END.format(seconds="5 s")])
 
 
-def test_a_board_whose_quiet_is_complete_as_the_wait_runs_out_gets_its_scan(monkeypatch):
-    # The clock moves a quarter of a second at each look. The board says it stopped at the end of
-    # the time it is given for that, and its quiet is complete at the very look at which the
-    # whole wait runs out: it went quiet within the bound, and the scan goes.
-    board = StillPrinting(monkeypatch, stops_at=STOP_WITHIN_S, step=0.25)
+# The line ends the board prints after its stop line, at times on a clock that moves a quarter of
+# a second at each look. The stop line is read at 2.0 s, so the quiet is watched until 4.0 s. A
+# line end at 2.75 s is heard at the next look, and one at 3.0 s at the look after.
+LAST_BYTES = {"its quiet is complete as the wait runs out": (2.75,),
+              "its quiet would end after the wait": (2.75, 3.0)}
+
+
+@pytest.mark.parametrize("last", LAST_BYTES.values(), ids=LAST_BYTES.keys())
+def test_the_quiet_is_watched_for_its_own_time_from_the_stop_line(monkeypatch, last):
+    board = StillPrinting(monkeypatch, then=FORGED_STOP, rows=[(at, b"\r\n") for at in last],
+                          step=0.25)
     board.answers["pingscan"] = quiet(b"pingscan", PING)
 
     ran = Job(board, NetScan("ping"), seconds=5, clock=board.clock)
 
-    assert board.written_at("pingscan") == 0.25 + STOP_WITHIN_S + radio_net.QUIET_S
-    assert board.sent == ["stopscan", "pingscan", "stopscan"]
-    assert ran.ended == ("done", "", [radio_net.SWEEP_END.format(seconds="5 s")])
+    if len(last) == 1:
+        assert board.written_at("pingscan") == 2.0 + radio_net.QUIET_WITHIN_S
+    else:
+        assert ran.ended == ("failed", radio_net.NOT_QUIET, [])
+        assert board.sent == ["stopscan"]
 
 
 # The lines a name writes in the rows after its stop line: hosts, ports, the echo and start of a

@@ -55,18 +55,27 @@ LIST_WITHIN_S = 2.0
 LAST_PORTS_S = 60.0
 #: An ARP sweep with no length is stopped after twice the firmware's own waits, and this.
 ARP_MARGIN_S = 5.0
-#: How long the board has to print nothing after it said that it stopped before a scan's command
-#: goes. Rows that were on their way come behind the stop line, and a name in one of them can
-#: write that line. The firmware-shaped model the tests use prints a survey's row every 0.4 s, so
-#: this is more than twice the gap between two rows. Each line in it starts it again.
+#: How long the board's port has to read no byte after the board said that it stopped before a
+#: scan's command goes. Rows that were on their way come behind the stop line, and a name in one
+#: of them can write that line. The firmware-shaped model the tests use prints a survey's row
+#: every 0.4 s, so this is more than twice the gap between two rows. Each byte in it starts it
+#: again.
 QUIET_S = 1.0
+#: How long that quiet is watched for, from the stop line. Twice the quiet, so that a row that was
+#: on its way and comes up to a whole quiet after the stop line still leaves a whole quiet. A
+#: board that prints a line every half second never has one, and is sent no scan.
+QUIET_WITHIN_S = 2 * QUIET_S
 _LAST_LINE_AT = 65000
 _PORTS = 65535
 
-NOT_QUIET = ("The board did not go quiet after stopscan: it did not say that it stopped, or it "
-             "went on printing. This app sends a scan of the joined network only once the board "
-             f"has said that it stopped and then printed nothing for {QUIET_S:g} s, so the scan "
-             "was not sent. If the board is busy, send stopscan from the Console and try again.")
+NOT_STOPPED = ("This app sent stopscan and read no line from the board that says it stopped "
+               f"within {STOP_WITHIN_S:g} s, so the scan was not sent. If the board is busy, send "
+               "stopscan from the Console and try again.")
+NOT_QUIET = ("This app sent stopscan and read a line from the board that says it stopped, and "
+             f"then bytes kept coming from it: within {QUIET_WITHIN_S:g} s of that line it was "
+             f"never {QUIET_S:g} s without one. This app sends a scan of the joined network only "
+             "after such a quiet, so the scan was not sent. If the board is busy, send stopscan "
+             "from the Console and try again.")
 STOP_WAS_SENT = ("This app sent stopscan before the scan's command, and the board answered that it "
                  "stopped and then printed nothing more.")
 NOT_JOINED = ("The board did not start the scan. It scans only a network it has joined. Join one "
@@ -251,10 +260,10 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
     """Have *board* scan the network it has joined.
 
     The scan begins with stopscan, which ends whatever else the board was doing, and its own
-    command goes only once the board has said that it stopped and then printed nothing for
-    ``QUIET_S``. A board that has not done so within ``STOP_WITHIN_S`` and ``QUIET_S`` together
-    is sent nothing more, and the scan fails. Any other failure after that stop says that the
-    stop was sent.
+    command goes only once the board has said that it stopped, within ``STOP_WITHIN_S``, and its
+    port then read no byte for ``QUIET_S``, within ``QUIET_WITHIN_S`` of that line. A board that
+    has not done so is sent nothing more, and the scan fails with words that say which of the two
+    did not happen. Any other failure after that stop says that the stop was sent.
 
     *on_host* is given a host each time the board says something new of it: when its address
     answers, and again for each of its ports that is open. *seconds* is how long a sweep is
@@ -289,8 +298,9 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
             link.send("stopscan")
         except RadioRefused as refused:
             return _ended(result, "failed", str(refused))
-        if not _quiet(link):
-            return _ended(result, "failed", NOT_QUIET)
+        not_quiet = _quiet(link)
+        if not_quiet:
+            return _ended(result, "failed", not_quiet)
         scanned = _scan(link, plan, seconds, result, on_host, on_progress, should_cancel)
         if scanned.state == "failed":
             # The board was told to stop for a scan that then did not run.
@@ -300,26 +310,27 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
         link.close()
 
 
-def _quiet(link: Link) -> bool:
-    """Read the board's lines until it has said that it stopped and then its port read no byte
-    for ``QUIET_S``. Each line goes to the output and is nothing more. Any byte after the stop line
-    starts the quiet again, also a line end on its own and a piece of a line, which make no line.
-    False when that has not happened within ``STOP_WITHIN_S`` and ``QUIET_S``."""
-    deadline = link.clock() + STOP_WITHIN_S + QUIET_S
-    heard_at = None                  # when the port last read a byte since the stop line
+def _quiet(link: Link) -> str:
+    """Read the board's lines until it has said that it stopped, within ``STOP_WITHIN_S``, and
+    then its port read no byte for ``QUIET_S``, within ``QUIET_WITHIN_S`` of the stop line. Each
+    line goes to the output and is nothing more. Returns "" when that happened, and otherwise the
+    words that say which of the two did not."""
+    if link.wait_for(STOPPED, STOP_WITHIN_S) is None:
+        return NOT_STOPPED
+    link.heard()                     # the bytes up to the stop line are behind it
+    since = link.clock()             # when the port last read a byte
+    deadline = since + QUIET_WITHIN_S
     while True:
         now = link.clock()
-        if heard_at is not None and now - heard_at >= QUIET_S:
-            return True
+        if now - since >= QUIET_S:
+            return ""
         if now >= deadline:
-            return False
+            return NOT_QUIET
         event = link.one(min(link.poll_s, deadline - now))
-        if heard_at is None:
-            if event is not None and event[0] == "scan_stopped":
-                link.heard()         # the bytes up to the stop line are behind it
-                heard_at = link.clock()
-        elif link.heard() or event is not None:
-            heard_at = link.clock()
+        # Any byte starts the quiet again, also a line end on its own and a piece of a line,
+        # which make no line.
+        if link.heard() or event is not None:
+            since = link.clock()
 
 
 @dataclass
