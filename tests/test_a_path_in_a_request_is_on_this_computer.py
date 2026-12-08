@@ -553,6 +553,18 @@ def test_a_device_name_of_windows_is_an_ordinary_name_elsewhere(elsewhere):
         assert dict(zip(ELSEWHERE, answers)) == dict.fromkeys(ELSEWHERE), f"folder={folder}"
 
 
+def test_no_word_about_windows_is_said_elsewhere(elsewhere):
+    paths = [row[0] for row in TABLE] + ELSEWHERE + list(drawn_paths(5, 3000))
+    for folder in (False, True):
+        answers, asked = refused_without_asking(paths, folder=folder)
+        assert asked == []
+        assert [(p, a) for p, a in zip(paths, answers) if a and "Windows" in a] == []
+        # What is refused there is still said.
+        assert {NOT_FULL_FOLDER if folder else NOT_FULL,
+                PREFIX_FOLDER if folder else PREFIX,
+                SHARE_FOLDER if folder else SHARE} <= set(answers)
+
+
 @pytest.fixture
 def found(monkeypatch, elsewhere):
     """Simulate ELSEWHERE paths as folders or files containing SURVEY. Record their
