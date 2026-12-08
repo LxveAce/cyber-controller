@@ -155,6 +155,87 @@ def store():
     return folder
 
 
+#: The one file of the folder that is no trail and stays: the lock of its names.
+NAMES_LOCK = "names.lock"
+
+
+def _trails(store):
+    return sorted(p.name for p in store.iterdir() if p.name != NAMES_LOCK)
+
+
+def _seen_as_kept(store, name, points):
+    """What a person sees of a kept trail: listed once, opened with its points."""
+    assert [row["name"] for row in map_trails.known()] == [name]
+    assert map_trails.load(name) == [tuple(map(float, point)) for point in points]
+    assert map_trails.read((store / name).read_bytes()) == [tuple(map(float, p)) for p in points]
+
+
+def test_the_ordinary_save_open_list_and_delete(store):
+    assert map_trails.save("meet", [[1, 2]]) == "meet.geojson"
+    assert _trails(store) == ["meet.geojson"]
+    _seen_as_kept(store, "meet.geojson", [[1, 2]])
+    before = (store / "meet.geojson").read_bytes()
+    stamp = (store / "meet.geojson").stat().st_mtime_ns
+    for yes in ("", "other.geojson", "meet", "meet.geojson.part", True):
+        with pytest.raises(map_trails.NameTaken) as refused:
+            map_trails.save("meet", [[3, 4]], replace_name=yes)
+        assert refused.value.name == "meet.geojson"
+        assert str(refused.value) == ("A trail called meet.geojson is kept already, so nothing "
+                                      "was saved. Save it under another name, or say yes to "
+                                      "replace that trail.")
+        assert (store / "meet.geojson").read_bytes() == before
+        assert (store / "meet.geojson").stat().st_mtime_ns == stamp
+        assert _trails(store) == ["meet.geojson"]
+        _seen_as_kept(store, "meet.geojson", [[1, 2]])
+    assert map_trails.save("meet", [[3, 4]], replace_name="meet.geojson") == "meet.geojson"
+    assert _trails(store) == ["meet.geojson"]
+    _seen_as_kept(store, "meet.geojson", [[3, 4]])
+    assert map_trails._STORE.delete("meet.geojson") is True
+    assert _trails(store) == [] and map_trails.known() == []
+    assert map_trails.load("meet.geojson") is None
+    assert map_trails.save("meet", [[5, 6]]) == "meet.geojson"
+    _seen_as_kept(store, "meet.geojson", [[5, 6]])
+
+
+@pytest.mark.parametrize("typed, kept", [
+    ("COM3", "_COM3.geojson"), ("nul.trip", "_nul.trip.geojson"),
+    ("trail.", "trail.geojson"), ("trail ", "trail.geojson"), (" trail.geojson", "trail.geojson"),
+    ("../../x", "_.._x.geojson"), ("a/b\\c", "a_b_c.geojson"),
+])
+def test_odd_names_save_as_before(store, typed, kept):
+    assert map_trails.save(typed, [[1, 2]]) == kept
+    assert _trails(store) == [kept]
+    _seen_as_kept(store, kept, [[1, 2]])
+    with pytest.raises(map_trails.NameTaken) as refused:
+        map_trails.save(typed, [[3, 4]])
+    assert refused.value.name == kept
+    assert map_trails.save(typed, [[3, 4]], replace_name=kept) == kept
+    assert _trails(store) == [kept]
+    _seen_as_kept(store, kept, [[3, 4]])
+    assert map_trails._STORE.delete(kept) is True and _trails(store) == []
+
+
+def test_a_taken_part_name_and_a_folder_under_the_name_as_before(store, monkeypatch):
+    other = store / "fixed.part"
+    other.write_bytes(b"another save's unfinished bytes")
+    names = iter(("fixed", "fresh"))
+    monkeypatch.setattr(map_trails.secrets, "token_hex", lambda _size: next(names))
+    assert map_trails.save("new", [[1, 2]]) == "new.geojson"
+    assert other.read_bytes() == b"another save's unfinished bytes"
+    assert _trails(store) == ["fixed.part", "new.geojson"]
+    _seen_as_kept(store, "new.geojson", [[1, 2]])
+    monkeypatch.undo()
+    (store / "folder.geojson").mkdir()
+    for yes in ("", "folder.geojson"):
+        with pytest.raises(map_trails.NotWritten):
+            map_trails.save("folder", [[1, 2]], replace_name=yes)
+        assert (store / "folder.geojson").is_dir()
+        assert _trails(store) == ["fixed.part", "folder.geojson", "new.geojson"]
+        assert [row["name"] for row in map_trails.known()] == ["new.geojson"]
+        assert map_trails.load("folder.geojson") is None
+        assert map_trails._STORE.delete("folder.geojson") is False
+
+
 def test_a_new_trail_is_whole_before_it_takes_its_name(store, monkeypatch):
     points = [[37.8, -122.4], [38.2, -121.9]]
     secured = []
