@@ -422,7 +422,7 @@ def test_an_ending_drawn_twice_does_not_write_over_the_first_start(rig, fake, mo
 def test_when_every_ending_drawn_is_taken_nothing_is_started(rig, fake, monkeypatch):
     rig.point_at(fake)
     fake.recordings["walk_abcdef"] = {"size_bytes": 52011, "frames": 120, "modified_epoch": 1}
-    left = endings(monkeypatch, *["abcdef"] * ruview_api.ENDING_DRAWS)
+    left = endings(monkeypatch, *["abcdef"] * 8)
 
     reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
 
@@ -432,6 +432,17 @@ def test_when_every_ending_drawn_is_taken_nothing_is_started(rig, fake, monkeypa
         "nothing was started. Start again to draw new endings.")
     assert left == [] and fake.requests == [LIST]
     assert fake.recordings["walk_abcdef"]["frames"] == 120 and starts(rig) == []
+
+
+def test_an_ending_free_on_the_eighth_draw_is_started(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    fake.recordings["walk_abcdef"] = {"size_bytes": 52011, "frames": 120, "modified_epoch": 1}
+    endings(monkeypatch, *["abcdef"] * 7, "123456")
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 200 and reply.get_json()["recording_id"] == "walk_123456"
+    assert fake.recordings["walk_abcdef"]["frames"] == 120 and fake.requests == [LIST, START]
 
 
 @pytest.mark.parametrize("unreadable", ["lost", "broken"])
