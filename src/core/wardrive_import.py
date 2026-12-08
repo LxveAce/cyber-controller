@@ -177,7 +177,8 @@ def netxml_to_points(text: str | bytes) -> "list[tuple[float, float, str, str]]"
     from defusedxml import ElementTree as ET  # safe parse: forbids entities + external resolution
 
     # Bytes let the parser honor the file's encoding declaration. String callers already decoded it.
-    body = text if isinstance(text, bytes) else re.sub(r"<\?xml[^>]*\?>", "", text, count=1)
+    body = (text if isinstance(text, bytes) else
+            re.sub(r"<\?xml[^>]*\?>", "", text.lstrip("﻿ \t\r\n"), count=1))
     try:
         root = ET.fromstring(body)
     except Exception:  # noqa: BLE001 — a malformed / hostile file imports as no points, never crashes
@@ -225,7 +226,8 @@ def sniff_wardrive_format(text: str) -> str:
     in any order; a WiGLE CSV has its pre-header, named fields, or a MAC-first row.
     """
     head = text[:4096]
-    if "<detection-run" in head or "<wireless-network" in head:
+    opening = next((char for char in head if not (char.isspace() or char == "﻿")), "")
+    if opening == "<" and ("<detection-run" in head or "<wireless-network" in head):
         return "netxml"
     try:
         fields = _first_text_row(head)
