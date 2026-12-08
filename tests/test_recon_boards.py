@@ -546,5 +546,6 @@ def test_a_board_listens_again_after_a_sweep_of_its_network_was_stopped(bench):
 
     assert busy.status_code == 409 and busy.get_json()["error"] == "board"
     assert rig.scan(survey)["scan"]["state"] == "done" and rig.scan(sweep)["sightings"] == []
-    assert rig.conns["SIM7"].written == ["stopscan\n", "arpscan\n", "stopscan\n", "scanall\n",
-                                         "stopscan\n"]
+    written = rig.conns["SIM7"].written
+    assert written[0] == "stopscan\n", "the board is made quiet before the sweep"
+    assert written[1:] == ["arpscan\n", "stopscan\n", "scanall\n", "stopscan\n"]

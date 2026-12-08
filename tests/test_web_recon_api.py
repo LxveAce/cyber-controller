@@ -1135,7 +1135,7 @@ def joined(rig):
     return rig
 
 
-def sweeping(rig, body=PING, sent=1):
+def sweeping(rig, body=PING, sent=2):
     scan = joined(rig).start(body)["scan"]
     wait_until(lambda: rig.boards.watched() == 1 and len(rig.boards.sent) >= sent)
     return scan
@@ -1146,7 +1146,7 @@ def test_a_sweep_is_started_on_a_board_and_recorded(rig):
 
     assert (scan["engine"], scan["state"], scan["label"], scan["command"], scan["targets"]) == (
         "radio", "running", "Ping sweep", "pingscan", [])
-    assert rig.boards.sent == [("SIM7", "pingscan")]
+    assert rig.boards.sent == [("SIM7", "stopscan"), ("SIM7", "pingscan")]
     assert rig.audit.records[-1] == ("recon_start", {
         "ip": "127.0.0.1", "user": "admin", "scan": scan["id"], "engine": "radio",
         "board": "SIM7", "mode": "ping"})
@@ -1173,14 +1173,16 @@ def test_the_hosts_of_a_sweep_come_with_its_scan_while_it_runs_and_after(rig):
     (warning,) = done["warnings"]
     assert "does not say when a sweep is finished" in warning
     assert rig.audit.records[-2][1]["service"] == "ssh"
-    assert rig.boards.sent == [("SIM7", "portscan -s ssh"), ("SIM7", "stopscan")]
+    assert rig.boards.sent == [("SIM7", "stopscan"), ("SIM7", "portscan -s ssh"),
+                               ("SIM7", "stopscan")]
 
 
 def test_every_port_of_an_address_is_started_from_the_board_s_list(rig):
-    scan = sweeping(rig, PORTS, sent=2)
+    scan = sweeping(rig, PORTS, sent=3)
 
     assert (scan["label"], scan["command"]) == ("All ports of 192.168.1.20", "")
-    assert rig.boards.sent == [("SIM7", "list -i"), ("SIM7", "portscan -a -t 1")]
+    assert rig.boards.sent == [("SIM7", "stopscan"), ("SIM7", "list -i"),
+                               ("SIM7", "portscan -a -t 1")]
     assert rig.audit.records[-1][1] == {
         "ip": "127.0.0.1", "user": "admin", "scan": scan["id"], "engine": "radio",
         "board": "SIM7", "mode": "ports", "address": "192.168.1.20"}
@@ -1196,7 +1198,7 @@ def test_an_address_the_board_does_not_list_fails_the_scan_with_what_to_do(rig):
     done = rig.get(f"/api/recon/scans/{scan['id']}").get_json()["scan"]
 
     assert done["state"] == "failed" and "Run a sweep first." in done["message"]
-    assert rig.boards.sent == [("SIM7", "list -i")]
+    assert rig.boards.sent == [("SIM7", "stopscan"), ("SIM7", "list -i")]
 
 
 @pytest.mark.parametrize("body, notes", [
