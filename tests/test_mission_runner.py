@@ -297,10 +297,23 @@ def test_device_manager_sender_sends_a_step_of_the_mission_a_person_ran():
     assert manager.origins == [Origin.STEP]
 
 
-def test_device_manager_sender_raises_without_connection():
+def test_device_manager_sender_refuses_a_port_without_connection():
     send = device_manager_sender(_FakeDM({}))
-    with pytest.raises(RuntimeError, match="No open connection"):
+    with pytest.raises(SendRefused) as refused:
         send("COM3", "scan")
+    assert str(refused.value) == "No open connection to COM3. Nothing was sent."
+
+
+def test_a_step_to_a_port_without_connection_failed_and_sent_nothing():
+    manager = _FakeDM({})
+    mission = _mission(MissionStep("COM3", "scan"), MissionStep("COM3", "list"))
+
+    run = MissionRunner(device_manager_sender(manager), classify=lambda _c: "",
+                        sleep=lambda _s: None).run(plan_mission(mission))
+
+    assert [r.status for r in run.results] == [StepStatus.FAILED, StepStatus.NOT_RUN]
+    assert run.results[0].detail == "SendRefused: No open connection to COM3. Nothing was sent."
+    assert manager.origins == []
 
 
 def test_format_plan_marks_refused_and_runnable():

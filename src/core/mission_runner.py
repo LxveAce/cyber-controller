@@ -307,8 +307,8 @@ def device_manager_sender(device_manager,
                           bindings: Mapping[str, ConnectionBinding] | None = None) -> Sender:
     """Build a :data:`Sender` that writes over the device manager's open serial connections.
 
-    Raises ``RuntimeError`` for a port with no open connection so the runner records it as a failed
-    step rather than silently dropping the command. A command that went while the board's command
+    Raises ``SendRefused`` for a port with no open connection, before anything is written, so the
+    runner records it as a failed step rather than silently dropping the command. A command that went while the board's command
     line was not open gives ``device_manager.FLIPPER_LINE_LOW``.
 
     With *bindings*, the connection each port was opened and checked on, a line goes only on that
@@ -319,7 +319,7 @@ def device_manager_sender(device_manager,
         # A mission runs because a person started it: each line is a step of their run.
         if bindings is None:
             if device_manager.get_connection(port) is None:
-                raise RuntimeError(f"No open connection to {port}")
+                raise SendRefused(f"No open connection to {port}. Nothing was sent.")
             went = device_manager.send_text(port, command, origin=Origin.STEP)
         else:
             went = device_manager.send_text(port, command, origin=Origin.STEP,
