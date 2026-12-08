@@ -1226,7 +1226,7 @@ def answering(monkeypatch, *answers) -> list:
     return asked
 
 
-def test_the_command_tells_the_price_and_goes_on_only_on_yes(home, monkeypatch, capsys):
+def test_the_command_tells_the_price_and_offers_no_yes_for_both(home, monkeypatch, capsys):
     a_gate_with_both(home, code=False)
     monkeypatch.setattr(access_gate, "_CURRENT_VAULT", home.unlock("p0")[1])
     monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": "p0")
@@ -1240,11 +1240,24 @@ def test_the_command_tells_the_price_and_goes_on_only_on_yes(home, monkeypatch, 
 
     asked = answering(monkeypatch, "YES")
     assert access_gate.set_policy_cli("both") == 2
+    assert asked == ["  Type CODE to make one first, or anything else to stop: "]
+    assert gate_admin.vault_both() == "waiting"
+    assert ("The policy is NOT changed. Nothing was changed.\n"
+            == capsys.readouterr().err)
+
+
+def test_the_command_still_goes_on_with_yes_for_a_kept_slot(home, monkeypatch, capsys):
+    an_old_password_policy_gate(home)
+    monkeypatch.setattr(access_gate, "_CURRENT_VAULT", home.unlock("p0")[1])
+    monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": "p0")
+    asked = answering(monkeypatch, "YES")
+
+    assert access_gate.set_policy_cli("password") == 0
+
     assert asked == ["  Type YES to go on without a recovery code, CODE to make one first, or "
                      "anything else to stop: "]
-    assert gate_admin.vault_both() == "waiting"
-    said = capsys.readouterr().err
-    assert "The policy is NOT changed. " + gate_admin.price("both") in said
+    assert gate_admin.price("password") in capsys.readouterr().out
+    assert vault.factors() == ["password"] and not reads_what_was_stored({"key": home.key()})
 
 
 def test_the_command_makes_a_code_first_when_asked(home, monkeypatch, capsys):
@@ -1962,9 +1975,7 @@ def test_the_command_asks_the_price_before_it_asks_for_a_secret(home, monkeypatc
 
     access_gate.set_policy_cli("both")
 
-    assert asked[0][0] == "answer", asked
-    assert [kind for kind, _prompt in asked] == (["answer"] if answer == "" else
-                                                 ["answer", "secret"])
+    assert [kind for kind, _prompt in asked] == ["answer"], asked
     assert gate_admin.vault_both() == "waiting"
     capsys.readouterr()
 
