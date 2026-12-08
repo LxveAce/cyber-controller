@@ -30,6 +30,7 @@ from src.core.device_manager import (
     DeviceManager,
     Origin,
     PortState,
+    SendRefused,
 )
 from src.core.diagnostics import first_word
 from src.core.mission_planner import (
@@ -63,6 +64,8 @@ class StepStatus(Enum):
     REFUSED_UNSAFE = "refused-unsafe"
     #: A step that runs only after the step before it succeeded, when that one did not.
     NOT_RUN = "not-run"
+    #: A write that failed after its bytes may have reached the board.
+    NOT_KNOWN = "not-known"
 
 
 #: Why a step that runs only after the step before it succeeded was not sent.
@@ -70,6 +73,8 @@ AFTER_REFUSED = "The step before it was refused, so this step was not sent."
 AFTER_NOT_RUN = "The step before it was not run, so this step was not sent."
 AFTER_LINE_LOW = ("The step before it went while that board's command line was not open, so "
                   "this step was not sent.")
+#: What is said of a step whose write failed in a way that may have put it on the board.
+NOT_KNOWN = "The app cannot tell whether this reached {port}: {error}. Nothing after it was sent."
 
 #: What ``--execute`` says of a port of the mission it cannot send to. Nothing goes to any board.
 MISSING = "{port} is not among this computer's serial ports."
@@ -123,9 +128,10 @@ class MissionRun:
 
     @property
     def ok(self) -> bool:
-        """True when no step failed to send (refused-unsafe and not-run are deliberate safety
-        outcomes, not failures)."""
-        return not self.failed
+        """True when no step failed to send and none may have (refused-unsafe and not-run are
+        deliberate safety outcomes, not failures)."""
+        return not any(r.status in (StepStatus.FAILED, StepStatus.NOT_KNOWN)
+                       for r in self.results)
 
 
 def _why_not_after(before: StepResult) -> str:
@@ -180,8 +186,9 @@ class MissionRunner:
         each active step: a step that runs only after the one before it succeeded is recorded
         ``not-run`` unless that one was sent; an offensive verb on a non-ARMED port is recorded
         ``refused-unsafe`` and skipped; otherwise the command is sent and ``delay_after`` is
-        honoured. A send that raises is recorded ``failed`` and **stops the chain** (later steps
-        commonly depend on it).
+        honoured. A send that raises **stops the chain** (later steps commonly depend on it): it
+        is recorded ``failed`` when nothing was written, and ``not-known`` when the write may
+        have reached the board.
         """
         if not plan.runnable:
             raise MissionRefused(
@@ -221,10 +228,16 @@ class MissionRunner:
 
             try:
                 said = self._send(port, command)
-            except Exception as exc:  # noqa: BLE001 — surface any sender error as a failed step
-                results.append(
-                    StepResult(pstep, StepStatus.FAILED, f"{type(exc).__name__}: {exc}")
-                )
+            except Exception as exc:  # noqa: BLE001 — surface any sender error as a step's end
+                from src.core.action_resolver import _not_written
+
+                # Only a refusal, or the write's own receipt, says that nothing was written.
+                if isinstance(exc, SendRefused) or _not_written(exc):
+                    results.append(
+                        StepResult(pstep, StepStatus.FAILED, f"{type(exc).__name__}: {exc}"))
+                else:
+                    results.append(StepResult(pstep, StepStatus.NOT_KNOWN, NOT_KNOWN.format(
+                        port=port, error=str(exc).rstrip("."))))
                 break  # a failed link breaks the chain — do not fire the rest
 
             results.append(StepResult(pstep, StepStatus.SENT, said or ""))

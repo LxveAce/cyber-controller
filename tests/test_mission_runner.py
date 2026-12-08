@@ -8,6 +8,7 @@ import logging
 import pytest
 
 from src.core import safety
+from src.core.device_manager import SendRefused
 from src.core.mission_planner import MissionContext, plan_mission
 from src.core.mission_runner import (
     MissionRefused,
@@ -30,7 +31,7 @@ class RecordingSender:
 
     def __call__(self, port: str, command: str) -> None:
         if command == self._fail_on:
-            raise RuntimeError(f"boom on {command}")
+            raise SendRefused(f"boom on {command}")
         self.sent.append((port, command))
 
 
