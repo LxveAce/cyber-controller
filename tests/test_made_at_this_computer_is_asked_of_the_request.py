@@ -6,7 +6,12 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import json
 import logging
+import os
+import shutil
+import subprocess
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -754,3 +759,53 @@ def test_the_address_a_refusal_names_takes_the_same_request(
     r = rig(dataclasses.replace(form, host="127.0.0.1:5000"))
 
     assert site(r, monkeypatch, reached) == TAKEN
+
+
+# Each view runs under Node with the actual route response so the wording stays in sync.
+
+#: A browser at this computer that reached the app by a name from the hosts file.
+ALIASED = Form("a name from the hosts file", {}, host="cc-desk.lan:5000", address_works=True)
+HARNESS = Path(__file__).with_name("_refusal_words_harness.cjs")
+
+
+def page_shows(view: str, answer):
+    node = shutil.which("node") or next(
+        (p for p in (r"C:\nvm4w\nodejs\node.exe", "/c/nvm4w/nodejs/node.exe") if os.path.exists(p)),
+        None)
+    if not node:
+        pytest.skip("node is not available to run the page's script")
+    done = subprocess.run(
+        [node, str(HARNESS), view, str(answer.status_code), json.dumps(answer.get_json())],
+        capture_output=True, encoding="utf-8", timeout=60)
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout)
+
+
+def told(answer, what: str) -> str:
+    words = answer.get_json()["message"]
+    assert words == refusal(what, ALIASED, alone=True) and USE_THE_ADDRESS in words
+    return words
+
+
+def test_the_gate_card_shows_the_words_the_route_gives(rig, reached, monkeypatch):
+    monkeypatch.setattr(pk, "key_drives", noted(reached, "key drives", []))
+    answer = rig(ALIASED).ask("/api/gate/drives")
+
+    assert told(answer, "The access gate is changed") in page_shows("gate", answer)
+
+
+def test_the_activity_log_card_shows_the_words_the_route_gives(rig, monkeypatch, tmp_path):
+    monkeypatch.setattr(win_acl, "_run_icacls", lambda path, grant_spec: True)
+    r = rig(ALIASED, audit=AuditTrail(tmp_path / "audit-trail.jsonl"))
+    answer = r.ask("/api/activity-log/clear", "POST", json={})
+
+    assert told(answer, "The activity log is cleared") in page_shows("activity", answer)
+
+
+def test_the_settings_card_shows_the_words_the_route_gives(rig):
+    r = rig(ALIASED)
+    r.creds.generated_password, r.creds.source = GENERATED, "generated"
+    answer = r.ask("/api/remote-access")
+
+    words = told(answer, "The generated web password is shown")
+    assert "password " + words in page_shows("settings", answer)["read"]

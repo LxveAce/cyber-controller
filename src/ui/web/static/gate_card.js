@@ -445,7 +445,11 @@
 
     function refused(answer) {
       const body = answer.data || {};
-      if (body.error === "not_here") { elsewhere = true; return ""; }
+      if (body.error === "not_here") {
+        elsewhere = true;
+        elsewhereNote.textContent = typeof body.message === "string" && body.message ? body.message : ELSEWHERE;
+        return "";
+      }
       if (answer.status === 0) return NO_ANSWER;
       return typeof body.message === "string" && body.message ? body.message :
         "The app refused the change and gave no reason.";

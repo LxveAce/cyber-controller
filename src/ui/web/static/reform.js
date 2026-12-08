@@ -2096,6 +2096,7 @@
         if (r.source === "saved") pw = "(the password you set below)";
         else if (r.source === "env") pw = "(set via the CC_WEB_PASS environment variable)";
         else if (r.revealed) pw = r.password;
+        else if (typeof r.message === "string" && r.message) pw = r.message;
         else pw = "(one-time — shown only on the host PC's console; set your own below)";
         remote.innerHTML =
           esc(addressLabel) + "&nbsp;<b>" + esc(url) + "</b><br>" +

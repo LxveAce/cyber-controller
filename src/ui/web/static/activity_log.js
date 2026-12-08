@@ -529,6 +529,7 @@
           say("The app may have cleared the log, but its answer could not be read. Refresh to see what remains.");
         } else if (answer.data && answer.data.error === "not_here") {
           elsewhere = true;
+          elsewhereNote.textContent = said(answer.data.message) || ELSEWHERE;
           clearing = false;
           say("");
         } else if (answer.data && answer.data.error === "not_proved") {

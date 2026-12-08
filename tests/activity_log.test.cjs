@@ -452,9 +452,55 @@ test('from another computer the card says where the log is cleared, and stops of
   await p.press('Clear the log…');
   await p.press('Clear the log');
 
-  assert.ok(all(p.root, node => node.shown && node.own === log.ELSEWHERE).length === 1);
+  assert.ok(all(p.root, node => node.shown && node.own === 'x').length === 1);
   assert.ok(!p.shown('Clear the log…') && !p.shown('Clear the log'));
   assert.ok(p.shown('Check the chain'), 'reading and checking stay');
+});
+
+// A local browser reached the app through another hostname.
+const HERE_BY_ANOTHER_NAME = "The activity log is cleared only at this computer: in the app's own window, or in a " +
+  'browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost ' +
+  'with the same port.';
+
+async function clearedWith(answer) {
+  const p = await page({ answers: { '/api/activity-log/clear': answer } });
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  return p;
+}
+const footnotes = p => all(p.root, node => node.shown && node.className === 'footnote').map(node => node.own);
+
+test('a refusal here shows the words the app sent, with the address that works', async () => {
+  const p = await clearedWith({ status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } });
+  assert.deepEqual(footnotes(p), [HERE_BY_ANOTHER_NAME]);
+  assert.equal(p.said(), '');
+});
+
+test('a refusal here with no words of its own says where the log is cleared, as before', async () => {
+  for (const body of [{ error: 'not_here' }, { error: 'not_here', message: '' }, { error: 'not_here', message: null },
+    { error: 'not_here', message: ['a list'] }]) {
+    assert.deepEqual(footnotes(await clearedWith({ status: 403, body })), [log.ELSEWHERE], JSON.stringify(body));
+  }
+});
+
+test('the words a refusal sent are shown as text, never as markup', async () => {
+  const message = '<img src=x onerror="alert(1)"> & <b>bold</b>';
+  const p = await clearedWith({ status: 403, body: { error: 'not_here', message } });
+  assert.deepEqual(footnotes(p), [message]);
+  assert.deepEqual(all(p.root, node => 'innerHTML' in node), []);
+});
+
+test('an answer that is no refusal here leaves the card as it was', async () => {
+  for (const [answer, said] of [
+    [{ status: 403, body: { error: 'not_proved', message: HERE_BY_ANOTHER_NAME } }, ''],
+    [{ status: 500, body: { error: 'cleared_in_part', message: HERE_BY_ANOTHER_NAME } }, HERE_BY_ANOTHER_NAME],
+    ['no answer', 'The app did not answer. Nothing is known to have changed.']]) {
+    const p = await clearedWith(answer);
+    const note = all(p.root, node => node.className === 'footnote' && node.own === log.ELSEWHERE);
+    assert.equal(note.length, 1, JSON.stringify(answer));
+    assert.ok(!note[0].shown, JSON.stringify(answer));
+    assert.equal(p.said(), said, JSON.stringify(answer));
+  }
 });
 
 test('a log cleared only in part says what the app said', async () => {
