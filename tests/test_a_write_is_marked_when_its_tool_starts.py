@@ -26,8 +26,13 @@ from typing import Callable, NamedTuple
 import pytest
 
 from src.core import cyd_detect, flash_core, flash_engine, tool_process
-from src.core.backends import rtl8720_backend
+from src.core.backends import rtl8720_backend, sd_backend
 from src.core.flash_engine import EraseOutcome, FirmwareProfile, FlashEngine
+from tests.test_an_image_written_to_a_drive_is_marked_as_writing import (
+    Drive,
+    a_card,
+    write_an_image,
+)
 from tests.test_every_tool_start_is_listed import RUNNERS, STARTS, WRITES
 from tests.test_flash_app_alone import DEFAULT_8MB, ESP32, Bench, build
 from tests.test_flash_cancel import OTHERS, PORT, Esptool, empty_stores  # noqa: F401
@@ -148,6 +153,21 @@ def a_copy_to_a_uf2_drive(monkeypatch, tmp_path):
     return engine, lambda: engine.flash_outcome(PORT, profile)
 
 
+def an_image_written_to_a_drive(system: str):
+    def way(monkeypatch, tmp_path):
+        Drive(monkeypatch, tmp_path, system, cards=[a_card(device=PORT)])
+        engine, said = FlashEngine(), []
+
+        def write():
+            ok = write_an_image(engine, said, PORT)
+            # The image writer reports success as a boolean and details as output lines.
+            return SimpleNamespace(message=said[-1], wrote=ok, stopped="")
+
+        return engine, write
+
+    return way
+
+
 ENGINE = "src/core/flash_engine.py"
 
 #: Each write of kind WRITES in the list, by its file and place there.
@@ -174,6 +194,16 @@ ROWS = {
 #: marked.
 COPIES = {(ENGINE, "FlashEngine._flash_uf2"): Row(
     False, {"a copy": a_copy_to_a_uf2_drive}, NOTHING_WRITTEN)}
+#: Drive images bypass the app's runners. The writer starts dd itself on Linux and macOS.
+#: Cancellation is unsafe once marked.
+SD_BACKEND = "src/core/backends/sd_backend.py"
+COPIES[(SD_BACKEND, "write_image")] = Row(
+    False, {f"an image on {system}": an_image_written_to_a_drive(system)
+            for system in ("Linux", "Darwin")},
+    ("Cancelled. Nothing was written.", False, ""))
+#: What each write that starts no tool is done by.
+DONE_BY = {(ENGINE, "FlashEngine._flash_uf2"): "shutil.copyfile",
+           (SD_BACKEND, "write_image"): "sd_backend._write_dd"}
 
 #: Each runner a write is started by: the module it is in, its name there, and what it answers
 #: for a tool that ran and ended with 0.
@@ -184,12 +214,13 @@ RUNNER_AT = {
     "rtl8720_backend._run_stream": (rtl8720_backend, "_run_stream", lambda argv, on_line, limit: (
         rtl8720_backend.RunResult(0, True, limit))),
     "shutil.copyfile": (shutil, "copyfile", lambda source, target: target),
+    "sd_backend._write_dd": (sd_backend, "_write_dd", lambda image, device, on_line, *how: 0),
 }
 
 
 def runner_of(file: str, place: str) -> str:
     if (file, place) in COPIES:
-        return "shutil.copyfile"
+        return DONE_BY[(file, place)]
     (name,) = STARTS[file][place].calls
     return name if "." in name else f"{RUNNERS[file][0]}.{name}"
 

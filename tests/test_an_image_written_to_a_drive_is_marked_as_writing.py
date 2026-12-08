@@ -2,13 +2,8 @@
 drive. A refusal or earlier cancellation must leave the drive untouched. Once marked, the
 write cannot safely stop, even during readback. Closing the app must wait.
 
-``sd_backend.write_image`` asks its ``before_open`` once the drive it was handed is checked again
-and found to take the image, and before anything on the drive is unmounted, locked, opened or
-started. What ``before_open`` raises ends the write with the drive untouched.
-
-No drive is opened, listed or written. Every way of ``sd_backend`` to a drive stands in: the scan
-of the drives, the writer of each system, the readback, and the start of a program. The drive's
-name is the test's own word.
+Drive discovery, writers, readback and process starts are fakes. No real drive is listed,
+opened or written.
 """
 from __future__ import annotations
 
@@ -16,7 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.core import tool_process
 from src.core.backends import sd_backend
+from src.core.flash_engine import FlashEngine
 
 MEDIA = "MEDIA-OF-A-TEST"
 SYSTEMS = ("Windows", "Linux", "Darwin")
@@ -72,6 +69,61 @@ class StoppedOnPurpose(Exception):
 
 def stopped_on_purpose():
     raise StoppedOnPurpose
+
+
+def write_an_image(engine: FlashEngine, said: list[str], device: str = MEDIA) -> bool:
+    """The engine writes the test's image to *device*, and *said* takes each line."""
+    return engine.flash_sd_image("pwnagotchi", ASSET, device,
+                                 lambda pct, line: said.append(line), confirmed=True)
+
+
+def the_close_sees(writing: bool) -> tuple:
+    return ({"port": MEDIA, "kind": "sd-image", "writing": writing, "over": False},)
+
+
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_a_drive_being_written_is_writing_to_the_close_and_a_cancel_cannot_cut_it(
+        monkeypatch, tmp_path, system):
+    drive, engine, seen = Drive(monkeypatch, tmp_path, system), FlashEngine(), {}
+
+    def while_it_writes():
+        seen["close"] = engine.close_work()
+        seen["cancel"] = engine.cancel(MEDIA)
+        seen["meant"] = engine.cancel(MEDIA, meant=True)
+        engine.cancel_all()
+        seen["stop asked"] = tool_process.stop_asked()
+
+    drive.at["write"] = while_it_writes
+    drive.at["verify"] = lambda: seen.update(readback=engine.close_work())
+
+    assert write_an_image(engine, []) is True
+    assert seen == {"close": the_close_sees(True), "cancel": "cannot stop",
+                    "meant": "cannot stop", "stop asked": False,
+                    "readback": the_close_sees(True)}
+    assert drive.done == ["download", "decompress", "detect", "write", "verify"]
+
+
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_a_stop_asked_before_the_write_writes_nothing(monkeypatch, tmp_path, system):
+    drive, engine, seen, said = Drive(monkeypatch, tmp_path, system), FlashEngine(), {}, []
+    drive.at["download"] = lambda: seen.update(close=engine.close_work(),
+                                               cancel=engine.cancel(MEDIA))
+
+    assert write_an_image(engine, said) is False
+    assert seen == {"close": the_close_sees(False), "cancel": "asked"}
+    assert drive.done == ["download", "decompress", "detect"]
+    assert said[-1] == "Cancelled. Nothing was written."
+    assert not [line for line in said if "flash failed" in line or "write FAILED" in line]
+
+
+def test_the_mark_comes_after_the_drive_is_checked_again(monkeypatch, tmp_path):
+    """No card is found when the drive is checked again: nothing was marked, nothing written."""
+    drive, engine, seen = Drive(monkeypatch, tmp_path, "Linux", cards=[]), FlashEngine(), {}
+    drive.at["detect"] = lambda: seen.update(close=engine.close_work())
+
+    assert write_an_image(engine, []) is False
+    assert seen == {"close": the_close_sees(False)}
+    assert drive.done == ["download", "decompress", "detect"]
 
 
 @pytest.mark.parametrize("by_identity", [False, True], ids=["by its path", "by its identity"])

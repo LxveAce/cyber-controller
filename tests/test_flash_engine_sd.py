@@ -20,9 +20,12 @@ def test_flash_sd_image_delegates_to_backend_with_confirm(monkeypatch):
     rec = {}
 
     def fake_flash_sd(profile_id, asset, device, on_line, on_progress=None,
-                      confirmed=False, verify=True):
+                      confirmed=False, verify=True, before_open=None):
         rec.update(profile_id=profile_id, asset=asset, device=device,
                    confirmed=confirmed, verify=verify)
+        # The engine's mark of the write, made as the drive is about to be opened.
+        before_open()
+        rec["marked"] = True
         on_line("[sd] downloading...")
         if on_progress:
             on_progress(0.5)
@@ -36,7 +39,7 @@ def test_flash_sd_image_delegates_to_backend_with_confirm(monkeypatch):
                             lambda pct, msg: lines.append((pct, msg)), confirmed=True)
     assert ok is True
     assert rec == {"profile_id": "pwnagotchi", "asset": _ASSET, "device": "/dev/sdb",
-                   "confirmed": True, "verify": True}
+                   "confirmed": True, "verify": True, "marked": True}
     # on_progress(0.5) -> 50%, and the last log line is bridged onto the (percent, message) cb.
     assert (50, "[sd] downloading...") in lines
     assert eng.status is FlashStatus.DONE
