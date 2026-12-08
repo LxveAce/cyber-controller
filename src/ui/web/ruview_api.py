@@ -233,7 +233,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             return jsonify({"error": f"{error} The app cannot tell whether the server began "
                                      f"recording \"{name}\". Refresh the list of recordings "
                                      "before you start again.",
-                            "problem": _problem(error), "recording": None}), 502
+                            "problem": _problem(error), "recording": None, **note}), 502
         if reply["success"] is True:
             recorder["active"] = {"id": reply["recording_id"] or name, "started_here": True,
                                   "watermark": reply["watermark"]}

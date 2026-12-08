@@ -549,6 +549,20 @@ test('a start that may have begun drops the stop label at once and reads the sta
   assert.equal(byId(p.root, 'ruview-recording-id').value, 'walk');
 });
 
+test('a start that may have begun under a name that was not checked says both', async () => {
+  const note = 'The app could not read the server\'s list of recordings, so the name was not checked against it.';
+  const p = page({ states: [good()], posts: { '/api/ruview/recording/start':
+    { status: 502, body: { ...unknown(MAYBE_BEGAN).body, note } } } });
+  p.view.syncVisibility();
+  await settle();
+  byId(p.root, 'ruview-recording-id').value = 'walk';
+
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+
+  assert.ok(p.texts().includes(MAYBE_BEGAN + ' ' + note));
+});
+
 test('a stop that may have happened drops the stop label at once and reads the state and the list again', async () => {
   const p = page({ states: [good({ recording: { id: 'walk_3f9a2c', started_here: true, watermark: null } }), good()],
     posts: { '/api/ruview/recording/stop': unknown(MAYBE_STOPPED) } });

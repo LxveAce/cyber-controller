@@ -726,6 +726,19 @@ def test_a_start_whose_answer_was_lost_or_unclear_may_have_begun(
     assert fake.recording_current_id == (None if hook == "instead" else "walk_3f9a2c")
 
 
+def test_a_start_whose_list_and_answer_were_both_lost_says_both(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    endings(monkeypatch, "3f9a2c")
+    fake.lost = {"/api/v1/recording/list", "/api/v1/recording/start"}
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 502
+    assert reply.get_json()["error"] == maybe_began("walk_3f9a2c")
+    assert reply.get_json()["note"] == NOT_CHECKED
+    assert fake.recording_current_id == "walk_3f9a2c"
+
+
 @pytest.mark.parametrize("hook, value, kind, words", TURNED_AWAY)
 def test_a_start_the_server_turned_away_keeps_what_was_known(
         rig, fake, monkeypatch, hook, value, kind, words):

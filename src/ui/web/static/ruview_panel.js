@@ -491,8 +491,8 @@
         // A failure that may have started or stopped a recording carries what the app now knows of it.
         const unknown = !result.ok && isRecord(data) && "recording" in data;
         if (!result.ok && !unknown) { recorderStatus.textContent = text(data && data.error) || "The server could not be asked."; return; }
-        recorderStatus.textContent = unknown ? text(data.error) || UNREADABLE :
-          recorderOutcome(data, started) + (text(data.note) ? " " + data.note : "");
+        recorderStatus.textContent = (unknown ? text(data.error) || UNREADABLE : recorderOutcome(data, started)) +
+          (text(data.note) ? " " + data.note : "");
         const known = part(data.recording);
         view.recording = known && text(known.id) ? { id: known.id, startedHere: known.started_here === true, watermark: text(known.watermark) } : null;
         if (started && data.success === true) name.input.value = "";
