@@ -58,7 +58,10 @@ def test_macro_finalizes_control_exit_independently_of_outcome(monkeypatch, tmp_
             recorder.play(macro, **kwargs)
         assert caught.value is original
     assert not recorder.is_playing
-    assert completed == [] and finalized == [True]
+    assert completed == [(False, (
+        "Step 1 of 1 may have reached the board: status. Sending it failed, so the app cannot "
+        "tell whether the board got it. Check the board before you play the macro again."))]
+    assert finalized == [True]
 
 
 def test_declined_macro_finalizes_without_clearing_another_playback(tmp_path):

@@ -615,7 +615,7 @@ class MacroRecorder:
                     progress(i, total, f"Sending: {shown[i]}")
                 try:
                     send_command(cmd)
-                except Exception as exc:
+                except BaseException as exc:
                     log.error("Macro playback send error at step %d: %s", i + 1,
                               type(exc).__name__)
                     from src.core.action_resolver import _not_written
@@ -633,6 +633,9 @@ class MacroRecorder:
                                 else f"Step {total} was not sent. " if after else "")
                         end(False, STEP_NOT_KNOWN.format(
                             step=i + 1, total=total, shown=shown[i], rest=rest))
+                    # Ctrl+C or the app's exit cut the send: the step is told, and the cut goes on.
+                    if not isinstance(exc, Exception):
+                        raise
                     return
 
                 # A mismatch fails playback. Without a reader we can only report the check as
