@@ -471,6 +471,97 @@ def test_the_recorder_with_no_server_set_up_or_none_answering(rig, fake):
         assert reply.status_code == 502 and reply.get_json()["problem"]["kind"] == "unreachable"
 
 
+def maybe_began(name):
+    return (f"The server did not answer the start, so the app cannot tell whether it began "
+            f"recording \"{name}\". Refresh the list of recordings before you start again.")
+
+
+def starts(rig):
+    return [{key: details[key] for key in ("id", "exact", "success")}
+            for action, details in rig.audit.records if action == "ruview_recording_start"]
+
+
+def remember_theirs(rig, fake):
+    fake.recording_current_id = "theirs"
+    rig.post("/api/ruview/recording/start", {"id": "mine"})
+    assert rig.state()["recording"]["id"] == "theirs"
+    fake.recording_current_id = None
+    rig.audit.records.clear()
+    fake.requests.clear()
+
+
+def test_a_start_the_server_did_not_answer_may_have_begun(rig, fake):
+    rig.point_at(fake)
+    remember_theirs(rig, fake)
+    fake.lost = {"/api/v1/recording/start"}
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk-01"})
+
+    assert reply.status_code == 502 and reply.get_json()["problem"]["kind"] == "no_answer"
+    sent = fake.recording_current_id
+    assert re.fullmatch(made_from("walk-01"), sent), "it did begin"
+    assert reply.get_json()["error"] == maybe_began(sent)
+    assert rig.state()["recording"] is None
+    assert starts(rig) == [{"id": sent, "exact": False, "success": None}]
+
+
+def test_a_start_that_timed_out_after_the_server_began_may_have_begun(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    remember_theirs(rig, fake)
+    real = client.start_recording
+
+    def started_then_timed_out(target, name):
+        real(target, name)
+        raise client.RuViewError("timeout", "The RuView server took the connection and did not "
+                                 "answer in time.")
+
+    monkeypatch.setattr(client, "start_recording", started_then_timed_out)
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk-01", "exact": True})
+
+    assert reply.status_code == 502 and reply.get_json()["problem"]["kind"] == "timeout"
+    assert reply.get_json()["error"] == maybe_began("walk-01")
+    assert fake.recording_current_id == "walk-01"
+    assert rig.state()["recording"] is None
+    assert starts(rig) == [{"id": "walk-01", "exact": True, "success": None}]
+
+
+def test_a_list_before_an_exact_start_that_got_no_answer_says_so_and_nothing_began(rig, fake):
+    rig.point_at(fake)
+    remember_theirs(rig, fake)
+    fake.lost = {"/api/v1/recording/list"}
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk-01", "exact": True})
+
+    assert reply.status_code == 502 and reply.get_json()["problem"]["kind"] == "no_answer"
+    assert reply.get_json()["error"] == ("The connection to the RuView server broke before it "
+                                         "answered.")
+    assert fake.count("/api/v1/recording/start") == 0
+    assert rig.state()["recording"]["id"] == "theirs" and starts(rig) == []
+
+
+def test_a_start_that_never_reached_a_server_keeps_what_was_known(rig, fake):
+    rig.point_at(fake)
+    remember_theirs(rig, fake)
+    fake.stop()
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk-01"})
+
+    assert reply.status_code == 502 and reply.get_json()["problem"]["kind"] == "unreachable"
+    assert "No RuView server answers at that address" in reply.get_json()["error"]
+    assert starts(rig) == [] and rig.state()["recording"]["id"] == "theirs"
+
+
+def test_a_server_whose_answer_is_lost_in_the_middle_is_not_asked_for_the_rest(rig, fake):
+    rig.point_at(fake)
+    fake.lost = {"/api/v1/info"}
+
+    state = rig.state()
+
+    assert [path for _method, path in fake.requests] == ["/health/ready", "/api/v1/info"]
+    assert state["problem"]["kind"] == "no_answer" and state["reachable"] is True
+
+
 def test_what_is_known_about_the_recorder_is_forgotten_with_the_address(rig, fake):
     rig.point_at(fake)
     rig.post("/api/ruview/recording/start", {"id": "walk-01"})

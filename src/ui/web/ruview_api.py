@@ -141,7 +141,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
                 state[part] = read(target)
             except RuViewError as error:
                 state["problem"] = state["problem"] or _problem(error)
-                if error.kind in ("unreachable", "timeout"):
+                if error.kind in ("unreachable", "timeout", "no_answer"):
                     break  # Avoid waiting out another timeout for each remaining call.
         state["read_at"] = time.time()
         return state
@@ -189,15 +189,27 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             return jsonify({"error": "With the seven characters the app adds, a name can have up "
                                      f"to {MAX_TYPED_RECORDING_ID} characters. Shorten it, or "
                                      "tick Use this exact name."}), 400
-        try:
-            if not exact:
-                name = f"{name}_{secrets.token_hex(3)}"
-            elif any(row["id"] == name for row in client.list_recordings(target)):
+        if not exact:
+            name = f"{name}_{secrets.token_hex(3)}"
+        else:
+            try:
+                listed = client.list_recordings(target)
+            except RuViewError as error:
+                return jsonify({"error": str(error), "problem": _problem(error)}), 502
+            if any(row["id"] == name for row in listed):
                 return jsonify({"error": f"A recording named \"{name}\" is already on the "
                                          "server. Starting it again would overwrite it."}), 409
+        try:
             reply = client.start_recording(target, name)
         except RuViewError as error:
-            return jsonify({"error": str(error), "problem": _problem(error)}), 502
+            if error.kind not in ("timeout", "no_answer"):
+                return jsonify({"error": str(error), "problem": _problem(error)}), 502
+            recorder["active"] = None
+            audit("ruview_recording_start", id=name, exact=exact, success=None)
+            return jsonify({"error": "The server did not answer the start, so the app cannot "
+                                     f"tell whether it began recording \"{name}\". Refresh the "
+                                     "list of recordings before you start again.",
+                            "problem": _problem(error)}), 502
         if reply["success"] is True:
             recorder["active"] = {"id": reply["recording_id"] or name, "started_here": True,
                                   "watermark": reply["watermark"]}

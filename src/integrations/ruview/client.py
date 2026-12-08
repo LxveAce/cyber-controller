@@ -29,7 +29,9 @@ _NOT_LOCAL = "RuView servers are expected on this computer or your local network
 
 class RuViewError(Exception):
     """The server could not be read. ``kind`` is one of ``unreachable``, ``timeout``,
-    ``unauthorized``, ``host_refused`` or ``bad_reply``. The message is a sentence for the user."""
+    ``no_answer``, ``unauthorized``, ``host_refused`` or ``bad_reply``. The message is a sentence
+    for the user. ``no_answer`` is a connection that broke after it was made: the request may have
+    reached the server, and the server may have done it."""
 
     def __init__(self, kind: str, message: str) -> None:
         super().__init__(message)
@@ -110,15 +112,14 @@ def _request(server: Server, method: str, path: str, body: dict | None = None) -
     if body is not None:
         payload = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    unreachable = RuViewError(
-        "unreachable", "No RuView server answers at that address. Check that it is running and "
-        "that the address and port are right.")
     try:
         try:
             conn.connect()
         except OSError:
             # Refused, no route, or no answer to the connection at all: nothing is there.
-            raise unreachable from None
+            raise RuViewError(
+                "unreachable", "No RuView server answers at that address. Check that it is "
+                "running and that the address and port are right.") from None
         try:
             conn.request(method, path, body=payload, headers=headers)
             reply = conn.getresponse()
@@ -128,7 +129,9 @@ def _request(server: Server, method: str, path: str, body: dict | None = None) -
             raise RuViewError("timeout", "The RuView server took the connection and did not "
                               "answer in time.") from None
         except (OSError, http.client.HTTPException):
-            raise unreachable from None
+            # The request may have gone, and the server may have done it.
+            raise RuViewError("no_answer", "The connection to the RuView server broke before "
+                              "it answered.") from None
     finally:
         conn.close()
     if status == 401:

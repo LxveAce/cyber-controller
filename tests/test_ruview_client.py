@@ -251,6 +251,16 @@ def test_a_server_that_takes_the_connection_and_never_answers_is_a_timeout(fake,
     assert refused.value.kind == "timeout" and "did not answer in time" in str(refused.value)
 
 
+def test_a_connection_that_breaks_before_the_answer_is_no_answer(fake):
+    fake.lost = {"/health/ready"}
+
+    with pytest.raises(RuViewError) as broke:
+        client.read_status(server(fake))
+    assert broke.value.kind == "no_answer"
+    assert str(broke.value) == "The connection to the RuView server broke before it answered."
+    assert fake.count("/health/ready") == 1, "the request went"
+
+
 def test_a_wrong_token_is_unauthorized_and_the_right_one_reads():
     with FakeRuView(token="s3cret") as fake:
         for token in ("", "wrong"):
