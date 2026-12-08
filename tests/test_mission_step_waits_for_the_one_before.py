@@ -1,6 +1,8 @@
 """PREVIOUS_SUCCESS requires a sent step. The dry run must agree."""
 from __future__ import annotations
 
+import pytest
+
 from src.core.device_manager import FLIPPER_LINE_LOW
 from src.core.mission_planner import plan_mission
 from src.core.mission_runner import MissionRunner, StepStatus, format_plan
@@ -80,6 +82,20 @@ def test_a_step_after_one_that_went_while_a_flipper_s_line_was_low_is_not_sent()
         "The step before it went while that board's command line was not open, so this step "
         "was not sent.")
     assert run.ok
+
+
+@pytest.mark.parametrize("said", [
+    "The board acknowledged the line.",
+    # The warning made for another board is no word of this one.
+    FLIPPER_LINE_LOW.format(port="COM4"),
+], ids=["other-words", "another-port"])
+def test_a_step_after_one_whose_sender_said_other_words_is_sent(said):
+    mission = _mission(MissionStep("COM3", "a"), MissionStep("COM3", "b", condition=AFTER))
+
+    run, sent, _naps = _run(mission, said={"a": said})
+
+    assert sent == ["a", "b"]
+    assert [r.status for r in run.results] == [StepStatus.SENT, StepStatus.SENT]
 
 
 def test_the_dry_run_shows_a_step_after_a_refused_one_as_not_run():

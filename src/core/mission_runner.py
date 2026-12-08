@@ -157,9 +157,10 @@ class MissionRun:
 
 def _why_not_after(before: StepResult) -> str:
     """Why a step that runs only after *before* succeeded is not sent, or ``""`` when it is: a
-    step that went while a Flipper's command line was low is no success (its detail says so)."""
+    step that went while a Flipper's command line was low is no success: its sender said so with
+    the warning made for its port."""
     if before.status is StepStatus.SENT:
-        return AFTER_LINE_LOW if before.detail else ""
+        return AFTER_LINE_LOW if before.detail == FLIPPER_LINE_LOW.format(port=before.port) else ""
     return AFTER_REFUSED if before.status is StepStatus.REFUSED_UNSAFE else AFTER_NOT_RUN
 
 
