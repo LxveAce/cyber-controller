@@ -220,8 +220,7 @@ def test_two_saves_of_one_new_name_take_it_once(store, monkeypatch):
         [(1.0, 1.0)], [(2.0, 2.0)])
 
 
-def _run_two_saves(first, second, held, release_first):
-    start_second = threading.Barrier(2)
+def _run_two_saves(first, second, held, release_first, start_second):
     results = {}
 
     def run(label, save):
@@ -237,7 +236,6 @@ def _run_two_saves(first, second, held, release_first):
     one.start()
     assert held.wait(10)
     two.start()
-    start_second.wait(10)
     two.join(10)
     try:
         assert not two.is_alive()
@@ -257,14 +255,16 @@ def test_yes_cannot_enter_while_a_new_name_is_held(store, monkeypatch):
         path = take(stem)
         if threading.current_thread().name == "first":
             held.set()
+            start_second.wait(10)
             assert release.wait(10)
         return path
 
+    start_second = threading.Barrier(2)
     monkeypatch.setattr(type(map_trails._STORE), "take_name", pause)
     results = _run_two_saves(
         lambda: map_trails.save("meet", [[1, 1]]),
         lambda: map_trails.save("meet", [[2, 2]], replace_name="meet.geojson"), held,
-        release)
+        release, start_second)
     assert results["first"] == "meet.geojson"
     assert type(results["second"]).__name__ == "NameInProgress"
     assert map_trails.read((store / "meet.geojson").read_bytes()) == [(1.0, 1.0)]
@@ -279,13 +279,15 @@ def test_new_name_cannot_enter_while_yes_is_held(store, monkeypatch):
     def pause(part, path):
         if threading.current_thread().name == "first":
             held.set()
+            start_second.wait(10)
             assert release.wait(10)
         return move(part, path)
 
+    start_second = threading.Barrier(2)
     monkeypatch.setattr(map_trails.os, "replace", pause)
     results = _run_two_saves(
         lambda: map_trails.save("meet", [[1, 1]], replace_name="meet.geojson"),
-        lambda: map_trails.save("meet", [[2, 2]]), held, release)
+        lambda: map_trails.save("meet", [[2, 2]]), held, release, start_second)
     assert results["first"] == "meet.geojson"
     assert isinstance(results["second"], map_trails.NameTaken)
     assert map_trails.read((store / "meet.geojson").read_bytes()) == [(1.0, 1.0)]
@@ -301,14 +303,16 @@ def test_two_yes_saves_never_share_the_name(store, monkeypatch):
     def pause(part, path):
         if threading.current_thread().name == "first":
             held.set()
+            start_second.wait(10)
             assert release.wait(10)
         return move(part, path)
 
+    start_second = threading.Barrier(2)
     monkeypatch.setattr(map_trails.os, "replace", pause)
     results = _run_two_saves(
         lambda: map_trails.save("meet", [[1, 1]], replace_name="meet.geojson"),
         lambda: map_trails.save("meet", [[2, 2]], replace_name="meet.geojson"), held,
-        release)
+        release, start_second)
     assert results["first"] == "meet.geojson"
     assert type(results["second"]).__name__ == "NameInProgress"
     assert map_trails.read((store / "meet.geojson").read_bytes()) == [(1.0, 1.0)]

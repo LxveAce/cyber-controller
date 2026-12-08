@@ -188,6 +188,21 @@ class Kept(NamedTuple):
             count += 1
             path = os.path.join(folder, f"{stem}_{count}{self.ending}")
 
+    def hold_name(self, stem: str) -> str:
+        """Hold the exact name for *stem*, including when its file is already there.
+
+        Another holder gets FileExistsError instead of waiting or choosing a numbered name.
+        The caller lets go of the returned path after its move or refusal.
+        """
+        if is_device_name(stem):
+            stem = "_" + stem
+        folder = self.folder()
+        _remove_old_markers(folder, time.time())
+        path = os.path.join(folder, stem + self.ending)
+        with open(path + _MARKER, "xb") as fh:
+            fh.write(f"{os.getpid()}:{psutil.Process().create_time()}".encode("ascii"))
+        return path
+
     def let_go(self, path: str) -> None:
         """Let go of the name *path* was held for, by removing its marker. A marker the system
         does not let go of stays, and a later taker removes it once it is a day old."""

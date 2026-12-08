@@ -20,8 +20,10 @@ def register(app, *, requires_auth, requires_csrf, body, behind_proxy) -> None:
         try:
             trails = map_trails.known()
         except OSError as refused:
-            return jsonify({"error": "The drive trails could not be listed. The system said: "
-                                     f"{refused.strerror}."}), 500
+            words = "The drive trails could not be listed."
+            if refused.strerror:
+                words += f" The system said: {refused.strerror}."
+            return jsonify({"error": words}), 500
         return jsonify({"trails": trails})
 
     @requires_csrf
@@ -36,6 +38,8 @@ def register(app, *, requires_auth, requires_csrf, body, behind_proxy) -> None:
             return jsonify({"error": str(refused)}), 400
         except map_trails.NameTaken as refused:
             return jsonify({"error": str(refused), "exists": refused.name}), 409
+        except map_trails.NameInProgress as refused:
+            return jsonify({"error": str(refused)}), 409
         except map_trails.NotWritten as refused:
             return jsonify({"error": str(refused)}), 500
         return jsonify({"name": name, "count": len(sent["points"])})
@@ -57,8 +61,10 @@ def register(app, *, requires_auth, requires_csrf, body, behind_proxy) -> None:
         except map_trails.NotATrail as refused:
             return jsonify({"error": str(refused), "name": name}), 422
         except OSError as refused:
-            return jsonify({"error": f"{name} could not be read. The system said: "
-                                     f"{refused.strerror}."}), 500
+            words = f"{name} could not be read."
+            if refused.strerror:
+                words += f" The system said: {refused.strerror}."
+            return jsonify({"error": words}), 500
         if points is None:
             return jsonify({"error": f"There is no drive trail called {name}."}), 404
         return jsonify({"name": name, "count": len(points), "points": points})

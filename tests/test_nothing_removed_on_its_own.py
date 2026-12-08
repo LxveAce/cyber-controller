@@ -205,10 +205,10 @@ REMOVALS = {
                         "has. What a file that did not arrive whole left goes."),
     },
     "src/core/map_trails.py": {
-        "save": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 2},
+        "save": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
                         "A trail written whole into a part file is moved onto a name held "
-                        "for it that no file has, or onto the name the person said yes to "
-                        "replace. What a save that failed left goes."),
+                        "by one save at a time. It is new, or the person said yes to replace "
+                        "it. What a failed save left goes."),
     },
     "src/core/flash_core.py": {
         "flash_suicide": Removal(NEVER_FINISHED, {"rmtree": 1},

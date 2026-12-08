@@ -27,6 +27,15 @@ class NameTaken(Exception):
                          "Save it under another name, or say yes to replace that trail.")
 
 
+class NameInProgress(Exception):
+    """Another save holds this trail's exact name."""
+
+    def __init__(self, name: str):
+        super().__init__(f"A trail called {name} is held because another save of that name "
+                         "is under way, so nothing was saved. The trail kept under that name "
+                         "is as it was. You can try again.")
+
+
 class NotWritten(Exception):
     """The system refused a write. The words are for the person."""
 
@@ -70,7 +79,7 @@ def read(data: bytes) -> list[tuple[float, float]]:
                 continue
             points.append((float(lat), float(lon)))
             if len(points) > MOST_POINTS:
-                raise NotATrail(f"The file has {len(points)} points. A trail holds at most "
+                raise NotATrail("The file has more than 5000 points. A trail holds at most "
                                  "5000, so it was not opened.")
     if not points:
         raise NotATrail("The file holds no drive trail: no line of points on the map.")
@@ -124,19 +133,24 @@ def save(name, points, *, replace_name: str = "") -> str:
             kept_files.secure_file(part)
             f.write(content)
         if replace_name == file_name:
-            os.replace(part, os.path.join(folder, file_name))
+            try:
+                held = _STORE.hold_name(stem)
+            except FileExistsError:
+                raise NameInProgress(file_name) from None
         else:
             held = _STORE.take_name(stem)
-            try:
-                if os.path.basename(held) != file_name:
-                    raise NameTaken(file_name)
-                os.replace(part, held)
-            finally:
-                _STORE.let_go(held)
+        try:
+            if os.path.basename(held) != file_name:
+                raise NameTaken(file_name)
+            os.replace(part, held)
+        finally:
+            _STORE.let_go(held)
     except OSError as refused:
-        raise NotWritten("The trail could not be written to the disk, so it was not saved. "
-                         "Any trail kept under that name before is as it was. "
-                         f"The system said: {refused.strerror}.") from None
+        words = ("The trail could not be written to the disk, so it was not saved. "
+                 "Any trail kept under that name before is as it was.")
+        if refused.strerror:
+            words += f" The system said: {refused.strerror}."
+        raise NotWritten(words) from None
     finally:
         if part is not None:
             try:

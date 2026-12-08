@@ -136,6 +136,9 @@ def test_list_and_open_report_disk_refusals_without_a_path(rig, monkeypatch):
 
 def test_yes_refuses_a_name_held_by_another_save(rig, an_empty_store):
     client = rig()
+    name = map_trails.save("meet", [[0, 0]])
+    before = (an_empty_store / name).read_bytes()
+    stamp = (an_empty_store / name).stat().st_mtime_ns
     marker = an_empty_store / "meet.geojson.taken"
     marker.write_bytes(b"held")
     response = client.post(TRAILS, json={"name": "meet", "points": [[1, 2]],
@@ -145,7 +148,9 @@ def test_yes_refuses_a_name_held_by_another_save(rig, an_empty_store):
     assert "another save of that name is under way" in response.get_json()["error"]
     assert "nothing was saved" in response.get_json()["error"]
     assert "try again" in response.get_json()["error"]
-    assert sorted(p.name for p in an_empty_store.iterdir()) == [marker.name]
+    assert (an_empty_store / name).read_bytes() == before
+    assert (an_empty_store / name).stat().st_mtime_ns == stamp
+    assert sorted(p.name for p in an_empty_store.iterdir()) == [name, marker.name]
 
 
 def test_routes_end_a_wordless_disk_error_before_the_system_said(rig, monkeypatch):
