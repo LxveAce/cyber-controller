@@ -559,6 +559,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - After a private key begins, possible key data anywhere later in the same report source is withheld and starts another stretch of up to 32 quiet lines. Ordinary lines beyond a stretch are shown. A different report source is unaffected.
 - A whole line withheld by the private-key rule now shows `<key>` and counts as a key line even when it also looks like an address.
 - A final line end after private-key data no longer adds an empty `<key>` line or increases the report's key-line count.
+- A diagnostics report no longer shows a PuTTY key's private lines when other lines were printed between them. A `Private-Lines` line now starts a private key's reach as a BEGIN line does: possible key-data lines after it, and up to 32 lines after each, are withheld to the end of that part of the report. A nearby device's name that writes such a line can withhold a board's data-shaped lines in that part, as a BEGIN line already could. When the oldest terminal lines were let go and no first line of a key is left in what was kept, the report now says that instead of saying a private key began, and says that closing and opening the app ends it.
 
 ## [2.0.1] — 2026-09-04
 
