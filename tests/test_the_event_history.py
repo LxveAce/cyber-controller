@@ -1,0 +1,363 @@
+"""Network names, rules and board replies can contain arbitrary text. Event history keeps only a
+sequence number, timestamp, topic and bounded fields for that topic. Exclude control
+characters, commands, passwords, raw lines and nested values. The hub uses a fixed clock.
+"""
+from __future__ import annotations
+
+import json
+import random
+import re
+from types import SimpleNamespace
+
+import pytest
+
+from src.config import settings as app_settings
+from src.core import serial_handler
+from src.core.action_resolver import execute_action
+from src.core.cross_comm import EventBus, EventHistory, RoutingRule, TargetPool
+from src.core.cross_comm_hub import CrossCommHub
+from src.core.device_manager import DeviceManager, Origin
+from src.models.action import TargetAction
+from src.models.capture import CaptureRecord
+from src.models.target import Target, TargetType
+from src.protocols import get_protocol
+from tests.test_a_fire_says_what_it_fired_on import SOURCE, _print
+from tests.test_action_log_lines import StandIn
+
+CLOCK = 1000.0
+PORT = "NO-SUCH-PORT-FOR-A-TEST"
+#: A password as a person would type it. No four characters of it in a row are in anything the
+#: app writes of its own.
+PASSWORD = "Vq3#Hz8!Lw5%Kp"
+SHORT, LONG = 64, 2000
+
+#: What a record of each topic holds beside its number, its time and its topic, and the bound of
+#: each text. A bound of None is a whole number.
+OF_A_TARGET = {"source": SHORT, "type": SHORT, "key": SHORT, "name": SHORT, "rssi": None}
+FIELDS = {
+    "target.added": OF_A_TARGET,
+    "target.updated": OF_A_TARGET,
+    "target.removed": OF_A_TARGET,
+    "target.cleared": {"count": None},
+    "route.refused": {"rule": SHORT, "port": SHORT, "reason": LONG},
+    "route.fired": {"rule": SHORT, "port": SHORT, "source": SHORT, "type": SHORT, "key": SHORT,
+                    "words": LONG},
+    "route.uncertain": {"rule": SHORT, "port": SHORT, "source": SHORT, "type": SHORT,
+                        "key": SHORT, "reason": LONG, "words": LONG},
+}
+#: Where each field is read in what was published.
+FROM = {"source": ("device_source",), "type": ("target_type",), "key": ("mac",),
+        "name": ("ssid",), "rssi": ("rssi",), "count": ("count",), "rule": ("rule",),
+        "port": ("port",), "reason": ("reason",), "words": ("words",)}
+FROM_A_FIRE = {"source": ("source",), "type": ("target", "type"), "key": ("target", "key")}
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+@pytest.fixture
+def hub(monkeypatch):
+    monkeypatch.setattr(app_settings, "load_settings", lambda: {
+        "safety": {"confirm_dangerous": True, "suppress_all_warnings": False}})
+    bus = EventBus()
+    hub = CrossCommHub(DeviceManager(), bus=bus, pool=TargetPool(bus), clock=lambda: CLOCK)
+    yield hub
+    hub.close()
+
+
+def _ap(mac, **fields):
+    return Target(mac=mac, target_type=TargetType.AP, ssid="lab-ap", rssi=-50, channel=6,
+                  device_source=SOURCE, **fields)
+
+
+def _records(hub):
+    return hub.events.read(0)["records"]
+
+
+def _path_of(topic, field):
+    return (FROM_A_FIRE if topic in ("route.fired", "route.uncertain") else {}).get(
+        field, FROM[field])
+
+
+def _judge(record):
+    """What is wrong with *record* by the fields of its topic and their bounds, or ``[]``."""
+    topic = record.get("topic")
+    if topic not in FIELDS:
+        return [f"a topic the history does not keep: {topic!r}"]
+    wrong = []
+    if set(record) != {"sequence", "at", "topic", *FIELDS[topic]}:
+        wrong.append(f"{topic} holds {sorted(record)}")
+    if type(record.get("sequence")) is not int or record.get("at") != CLOCK:
+        wrong.append(f"{topic}: sequence {record.get('sequence')!r}, at {record.get('at')!r}")
+    for field, bound in FIELDS[topic].items():
+        value = record.get(field)
+        if bound is None:
+            if value is not None and type(value) is not int:
+                wrong.append(f"{topic}.{field} is {type(value).__name__}")
+        elif type(value) is not str or len(value) > bound or CONTROL.search(value):
+            wrong.append(f"{topic}.{field} is {value!r:.80}")
+    return wrong
+
+
+def _four_in_a_row(secret, text):
+    return [secret[i:i + 4] for i in range(len(secret) - 3) if secret[i:i + 4] in text]
+
+
+def test_a_target_and_the_rule_it_fired_are_kept_in_order_until_the_hub_closes(hub):
+    hub.router.add_rule(RoutingRule(name="r", device_port=PORT,
+                                    command_template="channel {channel}", cooldown=0.0))
+
+    hub.pool.add(_ap("AA:BB:CC:DD:EE:01"))
+
+    kept = _records(hub)
+    assert [(r["sequence"], r["topic"], r["at"]) for r in kept] == [
+        (1, "target.added", CLOCK), (2, "route.refused", CLOCK)]
+
+    hub.close()
+    hub.pool.add(_ap("AA:BB:CC:DD:EE:02"))
+
+    assert _records(hub) == kept
+    assert hub.bus.topics == []
+
+
+def _everything(topic):
+    """A payload of *topic* with each field the history reads and much that it must not."""
+    payload = {
+        "device_source": SOURCE, "target_type": "ap", "mac": "AA:BB:CC:DD:EE:01",
+        "ssid": "lab-ap", "rssi": -50, "count": 3, "rule": "r", "port": PORT,
+        "source": SOURCE, "target": {"type": "ap", "key": "AA:BB:CC:DD:EE:01",
+                                     "nested": "marker-nested"},
+        "reason": "the write raised", "words": "Rule 'r' sent its command.",
+        "extra": {"doubt": "marker-doubt", "run": "marker-run", "index": "marker-index"},
+        "vendor": "marker-vendor", "encryption": "marker-encryption", "channel": "marker-chan",
+        "command": "marker-command", "line": "marker-line", "password": "marker-password",
+        "timestamp": "marker-timestamp", "last_seen": "marker-last-seen",
+        "deep": {"deeper": {"deepest": "marker-deep"}},
+    }
+    return topic, payload
+
+
+def test_a_record_holds_only_the_fields_of_its_topic(hub):
+    for topic in FIELDS:
+        hub.bus.publish(*_everything(topic))
+
+    kept = _records(hub)
+    assert [r["topic"] for r in kept] == list(FIELDS)
+    for record in kept:
+        assert set(record) == {"sequence", "at", "topic", *FIELDS[record["topic"]]}, record
+        assert _judge(record) == []
+    assert "marker" not in json.dumps(kept)
+
+
+def test_a_name_is_cut_kept_as_text_and_has_no_line_end(hub):
+    name = "<b>x</b>\r\nAP: " + "A" * 70000
+    hub.bus.publish("target.added", {"ssid": name, "rssi": True})
+    hub.bus.publish("target.added", {"ssid": "\x00" + "é名\U0001f642" * 40,
+                                     "rssi": "-50"})
+    hub.bus.publish("target.added", {"ssid": "x" * (1 << 20), "rssi": -50})
+
+    first, second, third = _records(hub)
+    assert first["name"] == ("<b>x</b>AP: " + "A" * 70000)[:SHORT]
+    assert second["name"] == ("é名\U0001f642" * 40)[:SHORT]
+    assert third["name"] == "x" * SHORT
+    assert [r["rssi"] for r in (first, second, third)] == [None, None, -50]
+    assert [r["source"] for r in (first, second, third)] == ["", "", ""]
+
+
+def test_a_long_rule_name_is_cut_and_its_words_too(hub):
+    rule = "R" * 3000
+    hub.bus.publish("route.fired", {"rule": rule, "port": PORT, "source": SOURCE,
+                                    "target": {"type": "ap", "key": "ab"},
+                                    "words": f"Rule '{rule}' sent its command."})
+
+    [record] = _records(hub)
+    assert record["rule"] == "R" * SHORT
+    assert record["words"] == f"Rule '{rule}"[:LONG]
+
+
+class _Raises:
+    """A value that raises whenever it is asked to be text, compared, hashed or measured."""
+
+    def _no(self, *_args):
+        raise RuntimeError("asked")
+
+    __str__ = __repr__ = __format__ = __eq__ = __hash__ = __len__ = __bool__ = _no
+    __iter__ = __getitem__ = __lt__ = __index__ = __int__ = _no
+
+
+class _RaisesWhenRead(dict):
+    """A payload whose every read raises."""
+
+    def get(self, *_args):
+        raise RuntimeError("read")
+
+    __getitem__ = __contains__ = __iter__ = get
+
+
+MAKERS = (
+    lambda r: "",
+    lambda r: "lab-ap",
+    lambda r: "y" * r.choice((SHORT - 1, SHORT, SHORT + 1, LONG - 1, LONG, LONG + 1, 70000)),
+    lambda r: "<script>alert(1)</script>\r\nAP: x BSSID: aa:bb Ch: 1 RSSI: -1\n" * r.randrange(4),
+    lambda r: "\x00\x1b[31m\x7fé名\U0001f642‮" * r.randrange(1, 60),
+    lambda r: "".join(chr(r.randrange(0, 0x3000)) for _ in range(r.randrange(200))),
+    lambda r: r.randrange(-200, 200),
+    lambda r: r.choice((True, False)),
+    lambda r: 10 ** r.randrange(1, 40),
+    lambda r: r.choice((None, 1.5, float("nan"), b"bytes", bytearray(b"\x00"))),
+    lambda r: ["a", "b", r.randrange(9)],
+    lambda r: {"type": "ap", "key": "k", "x": "marker-inner"},
+    lambda r: _Raises(),
+)
+
+
+def _payload(rng, topic):
+    """A payload of *topic* in a shape the history does not expect, or None for one that
+    raises when it is read."""
+    shape = rng.randrange(12)
+    if shape == 0:
+        return None
+    if shape == 1:
+        return [rng.choice(MAKERS)(rng) for _ in range(3)]
+    payload = {}
+    for field in FIELDS[topic]:
+        path = _path_of(topic, field)
+        if rng.random() < 0.2:
+            continue
+        if len(path) == 2:
+            inner = payload.setdefault(path[0], {})
+            if isinstance(inner, dict):
+                inner[path[1]] = rng.choice(MAKERS)(rng)
+            if rng.random() < 0.1:
+                payload[path[0]] = rng.choice(MAKERS)(rng)
+        else:
+            payload[path[0]] = rng.choice(MAKERS)(rng)
+    for n in range(rng.randrange(4)):
+        payload[f"marker-key-{n}"] = f"marker-value-{n}"
+    payload["command"] = "marker-command"
+    return payload
+
+
+def _expected(value, bound):
+    if bound is None:
+        return value if type(value) is int else None
+    return CONTROL.sub("", value)[:bound] if type(value) is str else ""
+
+
+def _read(payload, path):
+    for key in path:
+        payload = payload.get(key) if isinstance(payload, dict) else None
+    return payload
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_any_payload_makes_a_bounded_record_or_none_and_the_bus_goes_on(seed):
+    rng = random.Random(seed)
+    bus, history = EventBus(), EventHistory(lambda: CLOCK)
+    after: list[str] = []
+    for topic in EventHistory.TOPICS:
+        bus.subscribe(topic, history.record)
+        bus.subscribe(topic, lambda topic, _payload: after.append(topic))
+
+    published = []
+    for _ in range(300):
+        topic = rng.choice(EventHistory.TOPICS)
+        payload = _payload(rng, topic)
+        bus.publish(topic, _RaisesWhenRead(a=1) if payload is None else payload)
+        published.append((topic, payload))
+
+    assert after == [topic for topic, _payload in published]
+    kept = history.read(0)["records"]
+    held = [(topic, payload) for topic, payload in published if payload is not None]
+    assert [r["sequence"] for r in kept] == list(range(1, len(held) + 1))
+    for record, (topic, payload) in zip(kept, held, strict=True):
+        assert record["topic"] == topic
+        assert _judge(record) == [], record
+        for field, bound in FIELDS[topic].items():
+            assert record[field] == _expected(_read(payload, _path_of(topic, field)), bound)
+    assert "marker" not in json.dumps(kept)
+
+
+def test_a_rule_s_password_is_in_no_record_whether_its_send_is_refused_raises_or_goes(
+        hub, monkeypatch):
+    hub.router.add_rule(RoutingRule(name="armed", device_port=PORT, cooldown=0.0,
+                                    command_template=f"join -a {{channel}} -p {PASSWORD}",
+                                    confirmed=True))
+
+    hub.pool.add(_ap("AA:BB:CC:DD:EE:01"))
+
+    def raises(*_args, **_fields):
+        raise OSError(f"the port went away writing join -p {PASSWORD}")
+
+    monkeypatch.setattr(hub.dm, "send_text", raises)
+    hub.pool.add(_ap("AA:BB:CC:DD:EE:02"))
+    monkeypatch.setattr(hub.dm, "send_text", lambda *_args, **_fields: True)
+    hub.pool.add(_ap("AA:BB:CC:DD:EE:03"))
+
+    kept = _records(hub)
+    assert [r["topic"] for r in kept if r["topic"].startswith("route.")] == [
+        "route.refused", "route.uncertain", "route.fired"]
+    assert _four_in_a_row(PASSWORD, json.dumps(kept)) == []
+
+
+def test_a_target_action_s_password_and_a_cracked_network_s_are_in_no_record(hub):
+    hub.pool.add(_ap("AA:BB:CC:DD:EE:01"))
+    action = TargetAction(name="Join", description="", pre_commands=[f"ssid -a -n {PASSWORD}"],
+                          command_template=f"join -s lab-ap -p {PASSWORD}")
+    assert execute_action(action, PORT, StandIn(), hub.bus, origin=Origin.PERSON) is True
+    capture = CaptureRecord(bssid="aa:bb:cc:dd:ee:01", capture_type="pmkid", ssid="lab-ap")
+    hub.captures.add(capture)
+    assert hub.captures.mark_cracked(capture.key, PASSWORD) is True
+    hub.pool.clear()
+
+    kept = _records(hub)
+    assert [r["topic"] for r in kept] == ["target.added", "target.cleared"]
+    assert _four_in_a_row(PASSWORD, json.dumps(kept)) == []
+
+
+class _Notes(dict):
+    """A payload that notes whether the history's lock is held each time it is read."""
+
+    def __init__(self, lock, **fields):
+        super().__init__(**fields)
+        self.lock, self.notes = lock, []
+
+    def get(self, *args):
+        self.notes.append(self.lock.locked())
+        return super().get(*args)
+
+    def __getitem__(self, key):
+        self.notes.append(self.lock.locked())
+        return super().__getitem__(key)
+
+
+def test_a_record_is_made_before_the_history_s_lock_is_taken(hub):
+    payload = _Notes(hub.events._lock, mac="AA:BB:CC:DD:EE:01", ssid="lab-ap", rssi=-50,
+                     target_type="ap", device_source=SOURCE)
+
+    hub.events.record("target.added", payload)
+
+    assert payload.notes and not any(payload.notes)
+    assert len(_records(hub)) == 1
+
+
+AP = "AP: {name} BSSID: {mac} Ch: 6 RSSI: -42"
+FORGED = AP.format(name="forged", mac="DE:AD:BE:EF:00:99")
+
+
+def _row(name, mac):
+    return (AP.format(name=name, mac=mac) + "\r\n").encode()
+
+
+@pytest.mark.parametrize("at", ["first", "middle", "last"])
+def test_a_name_that_writes_a_row_is_kept_as_the_pool_took_it(hub, monkeypatch, at):
+    monkeypatch.setattr(serial_handler, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    forging = _row("lab\r\n" + FORGED + "\r\nAP: tail", "DE:AD:BE:EF:00:11")
+    rows = [_row("one", "DE:AD:BE:EF:00:21"), _row("two", "DE:AD:BE:EF:00:22")]
+    rows.insert({"first": 0, "middle": 1, "last": 2}[at], forging)
+
+    _print(hub, "marauder", get_protocol("marauder"), b"".join(rows))
+
+    added = [r for r in _records(hub) if r["topic"] == "target.added"]
+    assert sorted(r["key"] for r in added) == sorted(t.mac for t in hub.pool.all())
+    assert "DE:AD:BE:EF:00:99" in {r["key"] for r in added}
+    assert {r["source"] for r in added} == {SOURCE}
+    assert all(_judge(r) == [] for r in _records(hub))

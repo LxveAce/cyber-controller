@@ -294,12 +294,12 @@ _MAC_RE = re.compile(r"^[0-9A-Fa-f:]{0,17}$")
 _MAX_VALUE_LEN = 64
 
 
-def _sanitize_value(value: Any) -> str:
+def _sanitize_value(value: Any, bound: int = _MAX_VALUE_LEN) -> str:
     """Strip control characters and cap length on an over-the-air value before it is
-    interpolated into a serial command."""
+    interpolated into a serial command or kept."""
     s = str(value)
     s = _CTRL_RE.sub("", s)
-    return s[:_MAX_VALUE_LEN]
+    return s[:bound]
 
 
 def _safe_render(template: str, mac: str, ssid: str, channel: Any) -> str:
@@ -501,3 +501,75 @@ class AutoRouter:
         if rssi < rule.min_rssi:
             return False
         return True
+
+
+#: The most characters kept of a sentence the app said: a refusal's reason, a fire's words.
+_MAX_WORDS_LEN = 2000
+_OF_A_TARGET = (("source", ("device_source",), _MAX_VALUE_LEN),
+                ("type", ("target_type",), _MAX_VALUE_LEN), ("key", ("mac",), _MAX_VALUE_LEN),
+                ("name", ("ssid",), _MAX_VALUE_LEN), ("rssi", ("rssi",), None))
+_OF_A_RULE = (("rule", ("rule",), _MAX_VALUE_LEN), ("port", ("port",), _MAX_VALUE_LEN))
+_OF_ITS_TARGET = (("source", ("source",), _MAX_VALUE_LEN),
+                  ("type", ("target", "type"), _MAX_VALUE_LEN),
+                  ("key", ("target", "key"), _MAX_VALUE_LEN))
+_REASON = ("reason", ("reason",), _MAX_WORDS_LEN)
+_WORDS = ("words", ("words",), _MAX_WORDS_LEN)
+#: What a record of each topic keeps: each field, the keys that reach it in what was published,
+#: and the most characters of its text, or None for a whole number. Nothing else is kept: the
+#: names and words in a payload come from the air, a board or a person.
+_KEPT_OF = {
+    "target.added": _OF_A_TARGET,
+    "target.updated": _OF_A_TARGET,
+    "target.removed": _OF_A_TARGET,
+    "target.cleared": (("count", ("count",), None),),
+    "route.refused": (*_OF_A_RULE, _REASON),
+    "route.fired": (*_OF_A_RULE, *_OF_ITS_TARGET, _WORDS),
+    "route.uncertain": (*_OF_A_RULE, *_OF_ITS_TARGET, _REASON, _WORDS),
+}
+
+
+def _kept(payload: Any, path: tuple[str, ...], bound: int | None) -> str | int | None:
+    """The value at *path* in *payload*, as a record keeps it: text with no control character
+    and at most *bound* characters, or with no *bound* a whole number. Anything else, and a
+    value that is not there, is ``""`` or ``None``."""
+    value = payload
+    for key in path:
+        value = value.get(key) if isinstance(value, dict) else None
+    if bound is None:
+        return value if type(value) is int else None
+    return _sanitize_value(value, bound) if type(value) is str else ""
+
+
+class EventHistory:
+    """What the target list and the routing rules did, kept in memory for a page to read.
+
+    :meth:`record` is the bus's subscriber for :attr:`TOPICS`, so it runs on the publisher's
+    thread, often a board's serial reader. It makes its record before it takes the lock, and the
+    lock is held only to number the record and keep it, and by :meth:`read` to copy what is
+    kept. Each record holds its ``sequence``, from 1, the ``at`` of *clock*, its ``topic`` and
+    the fields :data:`_KEPT_OF` names for that topic.
+    """
+
+    TOPICS = tuple(_KEPT_OF)
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._sequence = 0
+        self._records: list[dict[str, Any]] = []
+
+    def record(self, topic: str, payload: dict[str, Any]) -> None:
+        record = {"sequence": 0, "at": self._clock(), "topic": topic}
+        record.update((field, _kept(payload, path, bound))
+                      for field, path, bound in _KEPT_OF[topic])
+        with self._lock:
+            self._sequence += 1
+            record["sequence"] = self._sequence
+            self._records.append(record)
+
+    def read(self, after: int) -> dict[str, Any]:
+        """The records numbered above *after*, oldest first, and ``latest``, the highest number
+        given."""
+        with self._lock:
+            latest, records = self._sequence, list(self._records)
+        return {"records": [r for r in records if r["sequence"] > after], "latest": latest}
