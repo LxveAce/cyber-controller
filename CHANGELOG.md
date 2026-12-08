@@ -592,6 +592,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
+- A macro's progress message no longer shows a password in the step it sends. `join -a 0 -p <password>` is shown as `join -a 0 -p [removed]`, as the activity log records it, whether the password is in the macro or typed in when it runs, and a step that holds only the password of the step before it is shown as `[removed]`. The board still gets every step as it is. A board that repeats a command it was sent shows it in the terminal as before.
 
 ## [2.0.1] — 2026-09-04
 
