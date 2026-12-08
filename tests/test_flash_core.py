@@ -4,6 +4,7 @@ esptool or hardware is needed.
 
 from __future__ import annotations
 
+import inspect
 import subprocess
 import sys
 
@@ -12,6 +13,11 @@ import pytest
 
 flash_core = pytest.importorskip("src.core.flash_core")
 from src.core import tool_process  # noqa: E402
+
+
+def test_esp8266_size_note_limits_esptool_to_offset_zero():
+    source = inspect.getsource(flash_core.declared_flash_size_mb)
+    assert "# esptool sets the size when it writes an ESP8266 image at offset zero." in source
 
 
 @pytest.mark.parametrize("code, gone, available", [
