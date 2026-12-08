@@ -449,8 +449,6 @@ def test_qflipper_cli_is_told_no_board_and_the_close_holds_the_flipper(here, mon
     assert [item.target for item in decision.work] == [FLIPPER]
 
 
-# -- a witness for each reserved start --------------------------------------------------------------
-
 class Witnessed(NamedTuple):
     """Close status, reserved work and the result of a second request while the tool is
     running.
@@ -472,7 +470,8 @@ def a_qflipper_op(op: str):
 
 
 def a_rayhunter_install(web, monkeypatch, tmp_path):
-    monkeypatch.setattr(adb_backend, "find_installer", lambda: "C:/tools/rayhunter-installer.exe")
+    monkeypatch.setattr(adb_backend, "find_installer",
+                        lambda: "C:/tools/rayhunter-installer.exe")
     monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
         "conflict": False})
     return (lambda: install(web)), (("Rayhunter install", "the Orbic at 192.168.1.1"),)
