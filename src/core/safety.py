@@ -272,6 +272,26 @@ def command_danger(command: str, firmware: str = "", relayed: str = "") -> str:
     return _reading(command, get_protocol(firmware).command_info(command))
 
 
+def device_danger(command: str, device: Any) -> str:
+    """Danger class of *command* sent to *device*, as every line to a known board is judged:
+    a typed send, a broadcast, a rule when it is added and again when it fires.
+
+    *device* is read for its ``firmware``, ``name`` and ``relays`` only. A board whose firmware
+    is not set but whose name is a firmware the app knows is judged by the worse of the generic
+    reading and that firmware's. The worse, because on some lines a firmware's catalog reads
+    safer than the generic floor. With no device, the generic reading holds.
+    """
+    from src.protocols import resolve_protocol_name
+
+    if device is None:
+        return command_danger(command)
+    today = command_danger(command, device.firmware, device.relays)
+    named = device.firmware or resolve_protocol_name(device.name) or ""
+    if named == device.firmware:
+        return today
+    return worst_of(today, command_danger(command, named, device.relays))
+
+
 def worst_catalog_danger(command: str) -> str:
     """The most dangerous reading of a line across every registered firmware's catalog."""
     from src.protocols import PROTOCOLS
