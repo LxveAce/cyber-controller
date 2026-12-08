@@ -64,6 +64,21 @@ def test_a_mission_with_a_line_the_writer_refuses_sends_nothing_and_names_the_st
     assert f"    - {why.format(index=2, command=command)}" in out.splitlines()
 
 
+def test_a_mission_with_a_blank_step_opens_no_port(tmp_path, capsys, monkeypatch, waits):
+    # The writer would send a line of blanks: the mission's own check refuses it first.
+    conns = plug({"COM3": Marauder()}, monkeypatch.setattr)
+    opened = []
+    connect = conns["COM3"].connect
+    conns["COM3"].connect = lambda: (opened.append("COM3"), connect())
+    path = mission_file(tmp_path, ("COM3", "scan"), ("COM3", " \r\n"))
+
+    code = main([path, "--execute"])
+
+    assert conns["COM3"].written == [] and opened == []
+    assert "    - Step 1: command is empty." in capsys.readouterr().out.splitlines()
+    assert code == 1
+
+
 def test_the_dry_plan_of_such_a_file_names_the_step(tmp_path, capsys):
     path = mission_file(tmp_path, ("COM3", "scan"), ("COM3", "a\rb"))
 
