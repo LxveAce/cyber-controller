@@ -107,8 +107,9 @@ does.
 **Scan the network the board has joined** uses the board as the scanner. Join the network first, in
 the Console of the Operate view: `join -a <number> -p <password>`. Each of these scans begins with
 `stopscan`, and its own command goes only once the board has said that it stopped and then printed
-nothing for a second. That ends whatever else the board was doing, such as a survey started from
-the Console, also when the board has joined no network and the scan then does not start.
+nothing for a second. That ends a survey the board is running, such as one started from the
+Console, also when the board has joined no network and the scan then does not start. What else
+`stopscan` ends on a board has not been checked on hardware.
 
 - **Ping sweep** and **ARP sweep**: every address of the board's subnet. ARP finds hosts that
   ignore a ping.
@@ -150,8 +151,10 @@ folder. Two scans can run at a time.
 - **Sightings**, for a survey: one table for each kind of thing the board heard.
 
 A scan ends as **Done**, **Cancelled**, **Failed** with the reason, or **Interrupted** when Cyber
-Controller was closed or the board was unplugged while it ran. An interrupted scan keeps what it
-had found.
+Controller was closed or the board was unplugged while it ran, when Nmap's output ended early, when
+another scan was started on the board from outside this one, or when this app did not send the
+`stopscan` that ends a scan of the joined network: it held it back because the start line came
+after other lines, or the app could not send it. An interrupted scan keeps what it had found.
 
 - **Export**: JSON or CSV. A scan run by Nmap, and an imported file, also as Nmap XML.
 - **Import Nmap XML**: a file written by `nmap -oX` on any machine, up to 64 MiB, opens like a scan

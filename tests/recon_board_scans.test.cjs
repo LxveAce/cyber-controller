@@ -144,6 +144,26 @@ test("each job of a board shows the fields it takes and no others", async () => 
   assert.deepEqual(now(), [true, false, false, false, false, "Scan"]);
 });
 
+test("a scan of the joined network says beside the job, before it starts, that it sends stopscan first", async () => {
+  const STOP_FIRST = "A scan of the joined network first sends stopscan, which ends a survey the " +
+    "board is running.";
+  const r = await onBoard();
+  const beside = () => all(byId(r.root, "recon-radio-mode").parentNode,
+    node => node.textContent === STOP_FIRST && node.shown).length === 1;
+
+  assert.equal(says(r, STOP_FIRST), false, "a survey sends no stopscan first");
+  for (const mode of ["ping", "arp", "service", "ports"]) {
+    await r.choose("recon-radio-mode", mode);
+    assert.ok(beside(), mode);
+  }
+  await r.choose("recon-radio-mode", "bluetooth");
+  assert.equal(says(r, STOP_FIRST), false);
+  await r.choose("recon-radio-mode", "arp");
+  await r.choose("recon-engine", "builtin");
+  assert.equal(says(r, STOP_FIRST), false, "the built-in scanner sends nothing to a board");
+  assert.equal(r.sent("POST", "/api/recon/scans").length, 0);
+});
+
 test("the services offered are the ones the server names, each with its port", async () => {
   const r = await onBoard("service");
   const service = byId(r.root, "recon-radio-service");

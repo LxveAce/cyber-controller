@@ -67,8 +67,8 @@ NOT_QUIET = ("The board did not go quiet after stopscan: it did not say that it 
              "went on printing. This app sends a scan of the joined network only once the board "
              f"has said that it stopped and then printed nothing for {QUIET_S:g} s, so the scan "
              "was not sent. If the board is busy, send stopscan from the Console and try again.")
-STOP_WAS_SENT = ("This app sent stopscan before the scan, so anything else the board was running "
-                 "has ended.")
+STOP_WAS_SENT = ("This app sent stopscan before the scan's command, and the board answered that it "
+                 "stopped and then printed nothing more.")
 NOT_JOINED = ("The board did not start the scan. It scans only a network it has joined. Join one "
               "from the Console first: join -a <number> -p <password>.")
 NOT_LISTED = ("The board does not have {address} in its list of addresses. It tries every port "
@@ -293,7 +293,7 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
             return _ended(result, "failed", NOT_QUIET)
         scanned = _scan(link, plan, seconds, result, on_host, on_progress, should_cancel)
         if scanned.state == "failed":
-            # The board's other work has ended, and the scan it was ended for did not run.
+            # The board was told to stop for a scan that then did not run.
             scanned.message = f"{scanned.message} {STOP_WAS_SENT}"
         return scanned
     finally:

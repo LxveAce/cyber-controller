@@ -381,8 +381,11 @@ def test_a_scan_that_fails_after_the_stop_in_front_says_the_stop_was_sent():
 
     assert (ran.result.state, ran.result.message) == (
         "failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}")
-    assert radio_net.STOP_WAS_SENT == ("This app sent stopscan before the scan, so anything else "
-                                       "the board was running has ended.")
+    # What the app sent and what the board answered, and no more: what else stopscan ends on a
+    # board is not known here.
+    assert radio_net.STOP_WAS_SENT == ("This app sent stopscan before the scan's command, and the "
+                                       "board answered that it stopped and then printed nothing "
+                                       "more.")
 
 
 def test_a_scan_whose_stop_in_front_was_refused_does_not_say_the_stop_was_sent():
@@ -789,9 +792,22 @@ def test_the_guide_says_a_scan_of_the_joined_network_begins_with_stopscan():
         encoding="utf-8").split())
 
     assert ("Each of these scans begins with `stopscan`, and its own command goes only once the "
-            "board has said that it stopped and then printed nothing for a second. That ends "
-            "whatever else the board was doing, such as a survey started from the Console, also "
-            "when the board has joined no network and the scan then does not start.") in guide
+            "board has said that it stopped and then printed nothing for a second. That ends a "
+            "survey the board is running, such as one started from the Console, also when the "
+            "board has joined no network and the scan then does not start. What else `stopscan` "
+            "ends on a board has not been checked on hardware.") in guide
     assert ("- **\"The board did not go quiet after stopscan.\"** It did not say that it stopped, "
             "or it went on printing. The board may be busy. Send `stopscan` from the Console and "
             "try again. The Console also sends the scan's own command.") in guide
+
+
+def test_the_guide_names_every_way_a_scan_ends_interrupted():
+    guide = " ".join((Path(__file__).resolve().parents[1] / "docs" / "RECON.md").read_text(
+        encoding="utf-8").split())
+
+    assert ("A scan ends as **Done**, **Cancelled**, **Failed** with the reason, or "
+            "**Interrupted** when Cyber Controller was closed or the board was unplugged while it "
+            "ran, when Nmap's output ended early, when another scan was started on the board from "
+            "outside this one, or when this app did not send the `stopscan` that ends a scan of "
+            "the joined network: it held it back because the start line came after other lines, "
+            "or the app could not send it. An interrupted scan keeps what it had found.") in guide
