@@ -4,7 +4,10 @@ record identifying the break.
 from __future__ import annotations
 
 import errno
+import json
+import random
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -12,7 +15,7 @@ import pytest
 from src.security import audit_trail
 from src.security.audit_trail import AuditTrail
 from tests.test_audit_broken_tail import _refused_lock, counted, kept, lines
-from tests.test_audit_trail_keeps_later_records import CUT, NULS
+from tests.test_audit_trail_keeps_later_records import CUT, NULS, not_taken
 
 GENESIS = "0" * 64
 
@@ -276,3 +279,249 @@ def test_blanks_with_no_line_end_at_the_start_stay_and_the_next_record_reads_aft
     assert not older(path).exists()
     assert [entry.action for entry in trail.entries] == ["flash"] * 3 + ["next"]
     assert trail.verify_integrity() == (True, -1)
+
+
+def test_a_last_record_whose_check_is_wrong_is_linked_to_and_the_check_names_it(path):
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+    trail.record("second")
+    *before, last = path.read_bytes().splitlines(keepends=True)
+    row = json.loads(last)
+    row["entry_hash"] = "f" * 64
+    path.write_bytes(b"".join(before) + json.dumps(row, separators=(",", ":")).encode() + b"\n")
+
+    event = trail.record("next")
+
+    assert event.prev_hash == "f" * 64
+    assert not older(path).exists()
+    assert trail.verify_integrity() == (False, 1)
+
+
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n", b"\r"], ids=["LF", "CRLF", "CR"])
+def test_a_network_name_that_prints_a_line_of_the_log_is_one_record_s_text(
+        path, monkeypatch, ending):
+    from tests.test_lxveos_a_name_through_the_reader import _scan, through_the_reader
+
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+    forged = json.dumps({"timestamp": "t", "action": "x", "details": {}, "prev_hash": "0" * 64,
+                         "entry_hash": "f" * 64})
+    printed = _scan("HomeNet", "\n" + forged + "\n", "Other").replace(b"\n", ending)
+    _, _, _, seen = through_the_reader(monkeypatch, printed)
+    assert forged in seen
+    written = path.read_bytes()
+
+    trail.record("seen", {"name": ending.decode().join(seen)})
+    trail.record("next")
+
+    added = path.read_bytes()[len(written):].splitlines()
+    assert [json.loads(line)["action"] for line in added] == ["seen", "next"]
+    assert not older(path).exists()
+    assert trail.verify_integrity() == (True, -1)
+
+
+def test_two_broken_ends_one_after_the_other_each_take_an_older_place(path):
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+    first_damaged = path.read_bytes() + CUT
+    path.write_bytes(first_damaged)
+    trail.record("second")
+    second_damaged = path.read_bytes() + b"not json\n"
+    path.write_bytes(second_damaged)
+
+    trail.record("third")
+
+    assert (kept(older(path, 2)), kept(older(path, 1))) == (first_damaged, second_damaged)
+    assert actions(path) == ["log_chain_restarted", "third"]
+    assert [entry.action for entry in trail.entries] == [
+        "first", "log_chain_restarted", "second", "log_chain_restarted", "third"]
+    assert trail.verify_integrity() == (False, 1)
+
+
+def a_chain(count: int) -> list[bytes]:
+    """The lines of *count* records, as the app writes them, each linked to the one before."""
+    made, before = [], GENESIS
+    for number in range(count):
+        entry = audit_trail.AuditEntry(f"2026-01-01T00:00:{number:02d}+00:00", "flash",
+                                       {"n": number}, before)
+        made.append(json.dumps(audit_trail.asdict(entry), separators=(",", ":")).encode() + b"\n")
+        before = entry.entry_hash
+    return made
+
+
+def stored_hash(line: bytes) -> str:
+    return json.loads(line)["entry_hash"]
+
+
+def cut(chance: random.Random, line: bytes, inside: str) -> bytes:
+    """*line*, a record's, cut at a place *inside* it: anywhere before its closing brace, in a
+    key, or in its check. The format has no length: a cut in a value is a cut anywhere."""
+    if inside == "a key":
+        key = chance.choice([b'"timestamp"', b'"action"', b'"details"', b'"prev_hash"',
+                             b'"entry_hash"'])
+        start = line.index(key)
+        return line[:chance.randrange(start + 1, start + len(key))]
+    if inside == "its check":
+        start = line.index(b'"entry_hash":"') + len(b'"entry_hash":"')
+        return line[:chance.randrange(start, start + 64)]
+    return line[:chance.randrange(1, len(line) - 1)]
+
+
+def other_bytes(chance: random.Random) -> bytes:
+    """A line that is neither JSON nor a whole object: text, bytes that are not UTF-8, NULs."""
+    pool = b"abcdefghijklmnopqrstuvwxyz0123456789 .,:;'-\xff\xfe\x80\x00"
+    return b"#" + bytes(chance.choice(pool) for _ in range(chance.randint(0, 30)))
+
+
+KINDS = ["a cut inside a record", "a cut inside a key", "a cut inside its check",
+         "a whole record with a wrong check", "text run on to the last record",
+         "a line of other bytes", "NUL bytes alone", "NUL bytes after the last record",
+         "a lost line end", "two broken ends in a row", "an empty file",
+         "a file that is only a broken record"]
+
+
+@dataclass
+class Broken:
+    """Expected state after damage of *kind*. older holds the rotated bytes, written and
+    gone track stored and unreadable hashes, and mended holds the repaired bytes.
+    first_bad is -1 for an intact log.
+    """
+    kind: str
+    current: bytes
+    written: list[str]
+    expect: str
+    first_bad: int
+    older: bytes | None = None
+    gone: list[str] = field(default_factory=list)
+    mended: bytes | None = None
+
+
+def a_broken_end(chance: random.Random, kind: str, when: str) -> Broken:
+    count = chance.randint(1, 4)
+    made = a_chain(count + 1)
+    records, torn, whole = made[:count], made[count], b"".join(made[:count])
+    written = [stored_hash(line) for line in records]
+    ends = chance.choice([b"\n", b""])
+    if kind.startswith("a cut inside"):
+        return Broken(kind, whole + cut(chance, torn, kind[len("a cut inside "):]) + ends,
+                      written, "a break", count)
+    if kind == "a whole record with a wrong check":
+        row = json.loads(records[-1])
+        row["entry_hash"] = "%064x" % chance.getrandbits(256)
+        written[-1] = row["entry_hash"]
+        last = json.dumps(row, separators=(",", ":")).encode() + b"\n"
+        return Broken(kind, b"".join(records[:-1]) + last, written, "no break", count - 1)
+    if kind == "text run on to the last record":
+        run_on = bytes(chance.choice(b"abcdefghij0123 ") for _ in range(chance.randint(0, 9)))
+        return Broken(kind, whole[:-1] + run_on + b"x" + ends, written, "a break", count - 1,
+                      gone=written[-1:])
+    if kind == "a line of other bytes":
+        return Broken(kind, whole + other_bytes(chance) + ends, written, "a break", count)
+    if kind == "NUL bytes alone":
+        return Broken(kind, whole + b"\0" * chance.randint(1, 64) + ends, written, "a break",
+                      count)
+    if kind == "NUL bytes after the last record":
+        current = whole[:-1] + b"\0" * chance.randint(1, 64) + ends
+        if when == "after the start" and ends:
+            # Its line ends, so no record waits for a line end: nothing mends it.
+            return Broken(kind, current, written, "a break", count - 1, gone=written[-1:])
+        return Broken(kind, current, written, "a mend", -1, gone=written[-1:], mended=whole)
+    if kind == "a lost line end":
+        return Broken(kind, whole[:-1], written, "a mend", -1, mended=whole)
+    if kind == "two broken ends in a row":
+        return Broken(kind, whole + other_bytes(chance) + b"\n" + cut(chance, torn, "a record")
+                      + ends, written, "a break", count)
+    if kind == "an empty file":
+        return Broken(kind, b"", written, "no break", -1, older=whole)
+    return Broken(kind, cut(chance, torn, "a record") + ends, written, "a break", count,
+                  older=whole)
+
+
+def judge_reads(files) -> list[str]:
+    """The stored hashes of the records on the lines of *files*, as the judge reads them: each
+    line that is a JSON object with both hashes as text that is not empty."""
+    found = []
+    for data in files:
+        for line in data.split(b"\n"):
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if (type(row) is dict and all(type(row.get(name)) is str and row[name]
+                                          for name in ("prev_hash", "entry_hash"))):
+                found.append(row["entry_hash"])
+    return found
+
+
+def as_kept(damaged: bytes) -> bytes:
+    """The bytes a break keeps in ``.1``: all of them, and a line end where the last line ends
+    in a whole object, as the mend gives one to a whole object a cut ran on to."""
+    return damaged + b"\n" if damaged.endswith(b"}") else damaged
+
+
+def what_the_reader_shows(path: Path, monkeypatch) -> list[str]:
+    """The stored hashes of the records this build's reader shows of the files at *path* as
+    they are, from a copy that a start with the lock refused does not change."""
+    copy = path.parent / "before" / path.name
+    copy.parent.mkdir()
+    for file in path.parent.glob("audit-trail*.jsonl"):
+        (copy.parent / file.name).write_bytes(file.read_bytes())
+    with monkeypatch.context() as refusing:
+        refusing.setattr(audit_trail, "advisory_lock", not_taken)
+        return [entry.entry_hash for entry in AuditTrail(copy).entries]
+
+
+CASES = [(seed, KINDS[seed % len(KINDS)], ["at the start", "after the start"][seed // 12 % 2],
+          ["held", "refused first"][seed // 24 % 2]) for seed in range(len(KINDS) * 8)]
+
+
+@pytest.mark.parametrize("seed, kind, when, lock", CASES,
+                         ids=[f"{seed} {kind}, {when}, lock {lock}" for seed, kind, when, lock
+                              in CASES])
+def test_no_record_written_before_a_broken_end_is_lost_hidden_or_joined_to_it(
+        path, monkeypatch, seed, kind, when, lock):
+    case = a_broken_end(random.Random(seed), kind, when)
+    trail = AuditTrail(path, max_bytes=1_000_000) if when == "after the start" else None
+    if case.older is not None:
+        older(path).write_bytes(case.older)
+    path.write_bytes(case.current)
+    shown = what_the_reader_shows(path, monkeypatch)
+    trail = trail or AuditTrail(path, max_bytes=1_000_000)
+    counted_first = lock == "refused first" and (
+        case.expect == "a break" or (kind == "NUL bytes after the last record"
+                                     and when == "after the start"))
+    if lock == "refused first":
+        files = {file.name: file.read_bytes() for file in trail.files()}
+        with monkeypatch.context() as refusing:
+            refusing.setattr(trail, "_locked", lambda: _refused_lock())
+            trail.record("refused")
+        if counted_first:
+            assert {file.name: file.read_bytes() for file in trail.files()} == files
+            assert counted(trail) == 1
+
+    trail.record("next")
+
+    new = (["log_chain_restarted"] if case.expect == "a break" else []) + (
+        ["log_continued"] if kind == "an empty file" else []) + (
+        ["log_not_written"] if counted_first else ["refused"] if lock == "refused first"
+        else []) + ["next"]
+    now = {file.name: file.read_bytes() for file in trail.files()}
+    entries = trail.entries
+    assert shown == judge_reads([case.older or b"", case.current]), "the reader before"
+    assert [entry.entry_hash for entry in entries] == judge_reads(now.values()), "the reader"
+    assert [entry.action for entry in entries][len(entries) - len(new):] == new
+    before_the_break = [hashed for hashed in case.written
+                        if case.expect == "a mend" or hashed not in case.gone]
+    assert [entry.entry_hash for entry in entries][:len(entries) - len(new)] == before_the_break
+    assert all(hashed in before_the_break for hashed in shown), "a record shown before is lost"
+    if case.expect == "a break":
+        assert now["audit-trail.1.jsonl"] == as_kept(case.current)
+        assert now.get("audit-trail.2.jsonl") == case.older
+        assert len(judge_reads([now[path.name]])) == len(now[path.name].splitlines())
+    elif case.expect == "a mend":
+        assert now[path.name].startswith(case.mended) and "audit-trail.1.jsonl" not in now
+    else:
+        assert now[path.name].startswith(case.current)
+        assert now.get("audit-trail.1.jsonl") == case.older
+    assert trail.verify_integrity() == ((True, -1) if case.first_bad < 0
+                                        else (False, case.first_bad))
