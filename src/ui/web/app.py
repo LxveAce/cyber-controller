@@ -3079,6 +3079,11 @@ def create_app(
                            not_known=[command])
         return jsonify(body), status
 
+    #: For each port whose last unlock broke after its write began, what a person is told of it.
+    #: Kept until an unlock of the port gets the board's own answer, and only while the app runs:
+    #: the activity log keeps the record.
+    unlocks_not_known: dict[str, str] = {}
+
     @app.route("/api/device/gate-unlock", methods=["POST"])
     @requires_auth
     @requires_csrf
@@ -3093,7 +3098,8 @@ def create_app(
         ``status`` is ``unlocked``, ``refused``, ``no-answer``, ``not-sure`` for a node port's
         printed answer, or ``erase-asked`` when the board took the line for a request to erase
         and now asks for the password to confirm it. A board already asking gets nothing: 409.
-        A write that began and then failed is ``unknown``, 502: the gate may have counted it."""
+        A write that began and then failed is ``unknown``, 502: the gate may have counted it, and
+        the safety state says so for the port until the board answers an unlock of it."""
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
@@ -3108,7 +3114,7 @@ def create_app(
         if flash_engine.is_port_busy(port):
             return jsonify({"error": flash_engine.busy_words(
                 port, f"Port {port} is busy with a flash operation")}), 409
-        from src.core.deadman_auth import MOST_WRONG, UNLOCKED
+        from src.core.deadman_auth import ERASE_ASKED, MOST_WRONG, REFUSED, UNLOCKED
 
         try:
             answer = device_manager.unlock_gate(port, password)
@@ -3125,12 +3131,18 @@ def create_app(
             if _not_written(exc):
                 return jsonify({"error": "internal error sending the unlock"}), 500
             _audit("gate_unlock", user=session.get("user"), port=port, not_known=True)
-            return jsonify({"status": "unknown",
-                            "error": GATE_NOT_KNOWN.format(port=port, most=MOST_WRONG)}), 502
+            words = GATE_NOT_KNOWN.format(port=port, most=MOST_WRONG)
+            unlocks_not_known[port] = words
+            return jsonify({"status": "unknown", "error": words}), 502
         unlocked = answer == UNLOCKED
         _audit("gate_unlock", user=session.get("user"), port=port, unlocked=unlocked)
-        return jsonify({"status": answer or "no-answer", "unlocked": unlocked,
-                        "gate": _gate_body(port)})
+        gate = _gate_body(port)
+        # Only the board's own answer tells a person where the gate stands. A refusal says it
+        # with the attempts left; the prompt again alone does not.
+        if answer in (UNLOCKED, ERASE_ASKED) or (
+                answer == REFUSED and gate is not None and gate["attempts_left"] is not None):
+            unlocks_not_known.pop(port, None)
+        return jsonify({"status": answer or "no-answer", "unlocked": unlocked, "gate": gate})
 
     @app.route("/api/safety-state")
     @requires_auth
@@ -3141,7 +3153,9 @@ def create_app(
         ``armed_boards`` lists the connected boards that say they are armed or wait for their
         arm code, ``still_running`` those attacks, which a disarm does not end, and
         ``not_known`` each board the app cannot be sure of, with why in words. ``gates`` lists
-        the boards waiting at a Dead Man's Switch prompt, with what each printed."""
+        the boards waiting at a Dead Man's Switch prompt, with what each printed, and
+        ``unlocks_not_known`` each port whose last unlock may have reached its gate and counted,
+        with what a person is told, whether or not the port is connected or gated now."""
         armed_rules = _armed_rules()
         gates = [gate for gate in (_gate_body(d.port) for d in device_manager.list_devices())
                  if gate is not None]
@@ -3150,6 +3164,8 @@ def create_app(
         armed = (bool(armed_rules) or any(b["state"] == "armed" for b in boards["armed_boards"])
                  or bool(boards["still_running"]) or not sure)
         return jsonify({"armed": armed, "sure": sure, "armed_rules": armed_rules, "gates": gates,
+                        "unlocks_not_known": [{"port": port, "words": words} for port, words
+                                              in list(unlocks_not_known.items())],
                         **boards})
 
     @app.route("/api/broadcast", methods=["POST"])

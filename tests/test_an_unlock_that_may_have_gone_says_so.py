@@ -257,7 +257,8 @@ def test_no_four_characters_of_a_password_reach_anything_a_person_or_the_log_rea
         for password in passwords:
             response = _unlock(rig, password)
             answers.append((response.status_code, response.get_json()))
-            texts = [*_words(response.get_json()), *_words(rig.audit.records), caplog.text]
+            texts = [*_words(response.get_json()), *_words(rig.audit.records), caplog.text,
+                     *_words(rig.client.get("/api/safety-state").get_json())]
             assert _runs_found(password, texts) == [], password
 
     assert answers == [(status, SAID[status])] * len(passwords)
