@@ -313,6 +313,73 @@ def test_a_target_action_s_password_and_a_cracked_network_s_are_in_no_record(hub
     assert _four_in_a_row(PASSWORD, json.dumps(kept)) == []
 
 
+def _flood(hub, added=1001, refused=201, updated=5000):
+    for n in range(added):
+        hub.bus.publish("target.added", {"mac": f"key-{n}", "device_source": SOURCE})
+    for n in range(refused):
+        hub.bus.publish("route.refused", {"rule": f"rule-{n}", "port": PORT, "reason": "no"})
+    for n in range(updated):
+        hub.bus.publish("target.updated", {"mac": f"key-{n % 7}", "device_source": f"b{n}"})
+
+
+def test_a_flood_of_targets_never_pushes_out_what_a_rule_did(hub):
+    _flood(hub)
+
+    everything = hub.events.read(0)
+    kept = everything["records"]
+    rules = [r for r in kept if r["topic"].startswith("route.")]
+    targets = [r for r in kept if r["topic"].startswith("target.")]
+    assert [r["rule"] for r in rules] == [f"rule-{n}" for n in range(1, 201)]
+    assert [r["sequence"] for r in rules] == list(range(1003, 1203))
+    assert [r["sequence"] for r in targets] == list(range(5203, 6203))
+    assert targets[-1]["source"] == "b4999"
+    assert everything["latest"] == 6202
+    assert everything["targets"] == {"limit": 1000, "dropped": 5001, "gap": True}
+    assert everything["rules"] == {"limit": 200, "dropped": 1, "gap": True}
+
+    now = hub.events.read(6202)
+    assert now["records"] == []
+    assert now["targets"]["gap"] is False and now["rules"]["gap"] is False
+    held = hub.events.read(1002)
+    assert held["rules"]["gap"] is False and held["targets"]["gap"] is True
+    assert hub.events.read(1001)["rules"]["gap"] is True
+
+
+def test_a_full_list_takes_the_new_and_lets_one_go_and_no_more(hub):
+    _flood(hub, added=1000, refused=200, updated=0)
+
+    full = hub.events.read(0)
+    assert len(full["records"]) == 1200 and full["message"] is None
+    assert full["targets"] == {"limit": 1000, "dropped": 0, "gap": False}
+    assert full["rules"] == {"limit": 200, "dropped": 0, "gap": False}
+
+    hub.bus.publish("target.added", {"mac": "newest", "device_source": SOURCE})
+    hub.bus.publish("route.refused", {"rule": "newest", "port": PORT, "reason": "no"})
+
+    after = hub.events.read(0)
+    assert len(after["records"]) == 1200
+    assert after["records"][0]["sequence"] == 2 and after["records"][-1]["rule"] == "newest"
+    assert after["targets"]["dropped"] == 1 and after["rules"]["dropped"] == 1
+
+
+@pytest.mark.parametrize("added, refused, words", [
+    (1000, 200, None),
+    (1001, 200, "The event history keeps the newest 1,000 events of the target list and the "
+                "newest 200 of the rules. Since the app started, 1 older event of the target "
+                "list and 0 of the rules have gone from it."),
+    (1000, 202, "The event history keeps the newest 1,000 events of the target list and the "
+                "newest 200 of the rules. Since the app started, 0 older events of the target "
+                "list and 2 of the rules have gone from it."),
+    (3500, 201, "The event history keeps the newest 1,000 events of the target list and the "
+                "newest 200 of the rules. Since the app started, 2,500 older events of the "
+                "target list and 1 of the rules have gone from it."),
+], ids=["none went", "one target event", "two rule events", "thousands"])
+def test_the_history_says_how_many_went(hub, added, refused, words):
+    _flood(hub, added=added, refused=refused, updated=0)
+
+    assert hub.events.read(0)["message"] == words
+
+
 class _Notes(dict):
     """A payload that notes whether the history's lock is held each time it is read."""
 

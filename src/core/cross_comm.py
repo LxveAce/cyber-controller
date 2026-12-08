@@ -7,7 +7,7 @@ import logging
 import re
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
@@ -540,6 +540,39 @@ def _kept(payload: Any, path: tuple[str, ...], bound: int | None) -> str | int |
     return _sanitize_value(value, bound) if type(value) is str else ""
 
 
+#: How many records of the target list and of the rules are kept. They are kept apart because a
+#: scan floods the first, and a rule's record is the one record of what it did with nobody there.
+_TARGET_EVENTS, _RULE_EVENTS = 1000, 200
+EVENTS_WENT = ("The event history keeps the newest {targets_kept:,} events of the target list and "
+               "the newest {rules_kept:,} of the rules. Since the app started, {targets:,} older "
+               "event{s} of the target list and {rules:,} of the rules have gone from it.")
+
+
+def _events_went(targets: int, rules: int) -> str | None:
+    """What a person is told of the records that went to make room, or None while none went."""
+    if not targets and not rules:
+        return None
+    return EVENTS_WENT.format(targets_kept=_TARGET_EVENTS, rules_kept=_RULE_EVENTS,
+                              targets=targets, s="" if targets == 1 else "s", rules=rules)
+
+
+class _Newest:
+    """The newest records of one kind, how many went to make room, and the number of the newest
+    of those that went."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.records: deque[dict[str, Any]] = deque()
+        self.dropped = 0
+        self.gone = 0
+
+    def keep(self, record: dict[str, Any]) -> None:
+        if len(self.records) == self.limit:
+            self.gone = self.records.popleft()["sequence"]
+            self.dropped += 1
+        self.records.append(record)
+
+
 class EventHistory:
     """What the target list and the routing rules did, kept in memory for a page to read.
 
@@ -548,6 +581,9 @@ class EventHistory:
     lock is held only to number the record and keep it, and by :meth:`read` to copy what is
     kept. Each record holds its ``sequence``, from 1, the ``at`` of *clock*, its ``topic`` and
     the fields :data:`_KEPT_OF` names for that topic.
+
+    The newest records of the target list and those of the rules are kept apart, each up to its
+    limit. A new record at the limit takes the place of the oldest of its kind, which is counted.
     """
 
     TOPICS = tuple(_KEPT_OF)
@@ -556,20 +592,29 @@ class EventHistory:
         self._clock = clock
         self._lock = threading.Lock()
         self._sequence = 0
-        self._records: list[dict[str, Any]] = []
+        self._targets, self._rules = _Newest(_TARGET_EVENTS), _Newest(_RULE_EVENTS)
 
     def record(self, topic: str, payload: dict[str, Any]) -> None:
         record = {"sequence": 0, "at": self._clock(), "topic": topic}
         record.update((field, _kept(payload, path, bound))
                       for field, path, bound in _KEPT_OF[topic])
+        kind = self._targets if topic.startswith("target.") else self._rules
         with self._lock:
             self._sequence += 1
             record["sequence"] = self._sequence
-            self._records.append(record)
+            kind.keep(record)
 
     def read(self, after: int) -> dict[str, Any]:
-        """The records numbered above *after*, oldest first, and ``latest``, the highest number
-        given."""
+        """The records numbered above *after*, oldest first, ``latest``, the highest number
+        given, and for each kind its limit, how many went (``dropped``) and whether one numbered
+        above *after* went (``gap``). ``message`` says how many went, or is None."""
         with self._lock:
-            latest, records = self._sequence, list(self._records)
-        return {"records": [r for r in records if r["sequence"] > after], "latest": latest}
+            latest = self._sequence
+            held = [(list(kind.records), kind.limit, kind.dropped, kind.gone)
+                    for kind in (self._targets, self._rules)]
+        records = sorted((r for rows, *_ in held for r in rows if r["sequence"] > after),
+                         key=lambda r: r["sequence"])
+        targets, rules = ({"limit": limit, "dropped": dropped, "gap": after < gone}
+                          for _rows, limit, dropped, gone in held)
+        return {"records": records, "latest": latest, "targets": targets, "rules": rules,
+                "message": _events_went(targets["dropped"], rules["dropped"])}

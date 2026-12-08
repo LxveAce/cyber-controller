@@ -138,6 +138,9 @@ REMOVALS = {
         "TargetPool.add": Removal(A_LIVE_LIST, {"popitem(last=False)": 1},
                                   "The target seen longest ago goes for a new one at the limit.",
                                   "_dropped"),
+        "_Newest.keep": Removal(A_LIVE_LIST, {"popleft": 1},
+                                "The event seen longest ago of its kind goes for a new one at the "
+                                "limit.", "dropped"),
     },
     "src/core/cyd_detect.py": {
         "_flash_probe": Removal(NOT_DATA, {"a slice kept": 1},
@@ -750,7 +753,8 @@ def test_a_live_list_counts_what_went_and_gives_the_count():
                if not gives_the_count((ROOT / file).read_text(encoding="utf-8"), count)]
 
     assert not without, f"a live list with no count of what went, given as 'dropped': {without}"
-    assert len(lists) == 4, "targets, BLE reports, Meshtastic messages and survey sightings"
+    assert len(lists) == 5, ("targets, BLE reports, Meshtastic messages, survey sightings and the "
+                             "event history")
 
 
 def test_the_reading_finds_each_kind_by_its_place():
