@@ -201,9 +201,11 @@ _PASSWORD = re.compile(r"[^/:@]*:(.*)@", re.DOTALL)
 
 
 class _Cut(NamedTuple):
-    """A stretch of a word that the record takes out."""
+    """A stretch of a word that the record takes out. *pairs* marks a value of --script-args,
+    whose name=value pairs each hold a value of their own."""
     start: int
     end: int
+    pairs: bool = False
 
 
 def _passwords(word: str) -> tuple[_Cut, ...]:
@@ -249,9 +251,9 @@ def _masks(words: list[str] | tuple[str, ...]) -> list[tuple[_Cut, ...]]:
         following = index + 1 < len(words)
         if len(option) > len("--script") and "--script-args".startswith(option):
             if equals:
-                masks[index] = (_Cut(len(name) + 1, len(word)),)
+                masks[index] = (_Cut(len(name) + 1, len(word), pairs=True),)
             elif following:
-                masks[index + 1] = (_Cut(0, len(words[index + 1])),)
+                masks[index + 1] = (_Cut(0, len(words[index + 1]), pairs=True),)
         bounce = next((value for letter, value in _short_options(word) if letter == "b"), None)
         if bounce:
             masks[index] = _bounce(bounce, len(word) - len(bounce))
@@ -262,7 +264,7 @@ def _masks(words: list[str] | tuple[str, ...]) -> list[tuple[_Cut, ...]]:
 
 def _kept(word: str, cuts: tuple[_Cut, ...]) -> tuple[str, ...]:
     """The parts of *word* the record keeps around *cuts*."""
-    edges = [0, *(edge for cut in cuts for edge in cut), len(word)]
+    edges = [0, *(edge for cut in cuts for edge in (cut.start, cut.end)), len(word)]
     return tuple(word[start:end] for start, end in zip(edges[::2], edges[1::2]))
 
 
@@ -273,6 +275,42 @@ def _masked(kept: tuple[str, ...]) -> str:
 def kept_words(args: list[str] | tuple[str, ...]) -> list[str]:
     """Each word of *args* as the record keeps it, not quoted."""
     return [REMOVED.join(_kept(word, cuts)) for word, cuts in zip(args, _masks(args))]
+
+
+#: The shortest value taken out of what Nmap prints. A shorter one, such as a script argument
+#: of yes or 1, would take out pieces of words all through its lines.
+SHORTEST_TAKEN = 4
+
+
+def _pair_values(value: str):
+    """The value of each name=value pair of a --script-args value, and that value without one
+    pair of quotes around it. Nmap's syntax there is name=value pairs joined by commas."""
+    for piece in value.split(","):
+        _name, equals, pair = piece.partition("=")
+        if equals:
+            yield pair
+            if len(pair) >= 2 and pair[0] == pair[-1] and pair[0] in "\"'":
+                yield pair[1:-1]
+
+
+def taken(args: tuple[str, ...]) -> tuple[str, ...]:
+    """What the record takes out of *args*, and each value of a --script-args pair, of
+    ``SHORTEST_TAKEN`` characters or more: what is taken out of the lines Nmap prints."""
+    values = []
+    for word, cuts in zip(args, _masks(args)):
+        for cut in cuts:
+            value = word[cut.start:cut.end]
+            values += [value, *(_pair_values(value) if cut.pairs else ())]
+    return tuple(dict.fromkeys(value for value in values if len(value) >= SHORTEST_TAKEN))
+
+
+def without_taken(text: str, values: tuple[str, ...]) -> str:
+    """*text* with each of *values* written as [removed], the longest first, so that a value
+    that is part of a longer one does not leave the rest of it."""
+    if not values:
+        return text
+    longest_first = sorted(values, key=len, reverse=True)
+    return re.sub("|".join(re.escape(value) for value in longest_first), REMOVED, text)
 
 
 def recorded(args: tuple[str, ...]) -> str:

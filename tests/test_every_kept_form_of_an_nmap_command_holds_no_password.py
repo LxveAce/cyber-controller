@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shlex
+from pathlib import Path
+from types import SimpleNamespace
 from xml.sax.saxutils import quoteattr
 
 import pytest
@@ -17,7 +20,10 @@ from src.core.recon.nmap_command import (
     parse_command,
     recorded,
 )
+from src.core.recon.nmap_runner import NmapInfo, run_scan
 from src.core.recon.nmap_xml import parse_nmap_xml
+from src.core.recon.scan_store import ScanStore
+from src.core.recon.service import ReconService
 
 pytest_plugins = ("tests.test_web_recon_api",)
 
@@ -228,3 +234,161 @@ def test_a_refusal_names_no_password_typed_with_the_option(text, sentence):
         parse_command(text)
 
     assert str(error.value) == sentence
+
+
+# -- what Nmap prints -------------------------------------------------------------------------------
+
+class PrintingNmap:
+    """The process tree of an Nmap that has printed *printed*, written its XML file when
+    *xml* is given, and ended with *code*. It keeps the argv it was handed."""
+
+    def __init__(self, argv: list[str], printed: bytes, code: int, xml: bytes | None):
+        self.argv = argv
+        if xml is not None:
+            Path(argv[argv.index("-oX") + 1]).write_bytes(xml)
+        self.output, writing = os.pipe()
+        os.write(writing, printed)
+        os.close(writing)
+        self.process = SimpleNamespace(poll=lambda: code)
+
+    def gone(self) -> bool:
+        return True
+
+    def end(self) -> bool:
+        return True
+
+    def close(self) -> None:
+        os.close(self.output)
+
+
+def nmap_printing(printed: bytes, code: int = 1, xml: bytes | None = None, handed=None):
+    """A run_nmap for a ReconService: the real runner with a tree that prints *printed*."""
+    def start_tree(argv, _env, *, split):
+        tree = PrintingNmap(argv, printed, code, xml)
+        if handed is not None:
+            handed.append(argv)
+        return tree
+
+    return lambda command, nmap, folder, **hooks: run_scan(
+        command, nmap, folder, start_tree=start_tree, **hooks)
+
+
+def ran(tmp_path, text: str, printed: bytes, code: int = 1, xml: bytes | None = None):
+    """Run *text* on 192.0.2.1 through the runner alone. Gives the scan and the lines it handed
+    on."""
+    lines = []
+    handed = []
+
+    def start_tree(argv, _env, *, split):
+        handed.append(argv)
+        return PrintingNmap(argv, printed, code, xml)
+
+    scan = run_scan(parse_command(text + " 192.0.2.1"), NmapInfo("C:/Nmap/nmap.exe", "7.95"),
+                    tmp_path, on_output=lines.append, on_host=lambda _host: None,
+                    on_progress=lambda _progress: None, should_cancel=lambda: False,
+                    start_tree=start_tree)
+    assert handed[0][-len(shlex.split(text)) - 1:] == [*shlex.split(text), "192.0.2.1"]
+    return scan, lines
+
+
+def test_nmap_s_printed_lines_hold_no_password_and_a_failed_run_says_none(tmp_path):
+    store = ScanStore(tmp_path / "scans")
+    service = ReconService(store, start_thread=lambda run, _label: run(),
+                           run_nmap=nmap_printing(f"bad option: password={SECRET}\n".encode()))
+
+    started = service.start_nmap(parse_command(f"--script-args password={SECRET}"),
+                                 ["192.0.2.1"], "", NmapInfo("fake", "7.95"))
+
+    saved = store.load(started.id)
+    assert saved.state == "failed"
+    records = {
+        "message": saved.message,
+        "scan.json": (store.root / saved.id / "scan.json").read_text(encoding="utf-8"),
+        "output.txt": (store.root / saved.id / "output.txt").read_text(encoding="utf-8"),
+        "read_output": service.read_output(saved.id, 0)[0],
+    }
+    assert not {name: text for name, text in records.items() if exposed(text)}
+
+
+PAIRS = "--script-args user=adminX1,pass=" + SECRET
+PRINTED = (f"Starting\nbad value: {SECRET}\nuser adminX1 refused\nx=abc\n").encode()
+SHOWN = "Starting\nbad value: [removed]\nuser [removed] refused\nx=abc\n"
+
+
+def test_each_value_of_a_script_argument_is_taken_out_of_what_nmap_printed(tmp_path):
+    store = ScanStore(tmp_path / "scans")
+    handed = []
+    service = ReconService(store, start_thread=lambda run, _label: run(),
+                           run_nmap=nmap_printing(PRINTED, handed=handed))
+
+    started = service.start_nmap(parse_command(PAIRS), ["192.0.2.1"], "",
+                                 NmapInfo("fake", "7.95"))
+
+    saved = store.load(started.id)
+    assert (store.root / saved.id / "output.txt").read_bytes() == SHOWN.encode()
+    assert service.read_output(saved.id, 0)[0] == SHOWN
+    assert (saved.state, saved.message) == ("failed", "x=abc")
+    assert handed[0][-3:] == ["--script-args", f"user=adminX1,pass={SECRET}", "192.0.2.1"]
+
+
+def test_the_output_route_gives_nmap_s_lines_with_each_value_taken_out(rig):
+    rig.service._run_nmap = nmap_printing(PRINTED)
+    scan_id = rig.start({"engine": "nmap", "command": PAIRS, "targets": "192.0.2.1"})["scan"]["id"]
+
+    assert rig.finish(scan_id, state="failed")["message"] == "x=abc"
+    assert rig.get(f"/api/recon/scans/{scan_id}/output").get_json()["text"] == SHOWN
+
+
+@pytest.mark.parametrize("text, printed, shown", [
+    # The whole value, longest first, and then each value of its pairs.
+    (PAIRS, f"got user=adminX1,pass={SECRET}!", "got [removed]!"),
+    ("--script-args=user=adminX1,pass=" + SECRET, f"{SECRET} adminX1", "[removed] [removed]"),
+    # A value in quotes is taken out with them and without them.
+    (f"--script-args \"pass='{SECRET}',x=12345\"", f"'{SECRET}' {SECRET} 12345",
+     "[removed] [removed] [removed]"),
+    (f"--script-args 'pass=\"{SECRET}\"'", f"{SECRET}", "[removed]"),
+    # A value of three characters or fewer is not taken out, nor a name.
+    ("--script-args user=abc,pass=" + SECRET, "user abc pass", "user abc pass"),
+    ("--script-args vulns.showall=true", "showall true construe", "showall [removed] cons[removed]"),
+    # A password inside an address, and the password of -b.
+    (f"--proxies http://u:{SECRET}@proxy.invalid:8080", f"proxy {SECRET} failed",
+     "proxy [removed] failed"),
+    (f"-b user:{SECRET}@relay.invalid:21", f"bounce {SECRET}@relay", "bounce [removed]@relay"),
+    (f"-b {SECRET}@relay.invalid", f"bounce {SECRET}@relay.invalid", "bounce [removed]"),
+    ("-b relay.invalid:21", "bounce relay.invalid:21", "bounce relay.invalid:21"),
+])
+def test_what_is_taken_out_of_a_printed_line(tmp_path, text, printed, shown):
+    scan, lines = ran(tmp_path, text, printed.encode() + b"\n")
+
+    assert lines == [shown + "\n"]
+    assert scan.message == shown
+
+
+def test_the_reason_nmap_gives_in_its_xml_holds_no_value(tmp_path):
+    xml = (f"<nmaprun scanner='nmap' args='nmap' version='7.95'><runstats>"
+           f"<finished time='1' elapsed='0.1' exit='error' errormsg='bad value {SECRET}'/>"
+           "</runstats></nmaprun>").encode()
+
+    scan, _lines = ran(tmp_path, f"--script-args pass={SECRET}", b"", code=0, xml=xml)
+
+    assert scan.message == "bad value [removed]"
+
+
+ORDINARY = [
+    "Starting Nmap 7.95 ( https://nmap.org ) at 2026-12-08 10:00 UTC\r\n", "\n",
+    "Nmap scan report for 192.0.2.1\n", "PORT   STATE SERVICE\r\n", "22/tcp open  ssh\n",
+    "| note: [removed] was printed\n", "Host is up (0.0010s latency).\n", "   \n",
+    "Gr\u00f6\u00dfe: \u00fcn\u00efc\u00f6d\u00e9 \u2713\n",
+    "MAC Address: 02:00:00:AA:BB:01\n", "\tService detection performed.\n",
+    "Nmap done: 1 IP address (1 host up) scanned in 0.50 seconds",
+]
+
+
+def test_a_printed_line_with_no_taken_value_is_as_before(tmp_path):
+    printed = "".join(ORDINARY).encode()
+
+    plain, plain_lines = ran(tmp_path / "plain", "-sV", printed)
+    masked, masked_lines = ran(tmp_path / "masked", f"--script-args pass={SECRET}", printed)
+
+    assert plain_lines == masked_lines == [line.replace("\r\n", "\n") for line in ORDINARY]
+    assert plain.message == masked.message == ORDINARY[-1]

@@ -12,7 +12,7 @@ from pathlib import Path
 from src.core import flash_core, tool_process
 
 from .model import Scan
-from .nmap_command import build_argv, recorded
+from .nmap_command import build_argv, recorded, taken, without_taken
 from .nmap_xml import NmapXmlError, NmapXmlFeed
 
 
@@ -42,6 +42,9 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
              start_tree=tool_process.OwnedTree, clock=time.monotonic) -> Scan:
     xml_path = Path(scan_dir) / "nmap.xml"
     argv = build_argv(command, nmap.path, str(xml_path))
+    # Nmap prints a word it was given back, in a line about a bad option or a name it cannot
+    # look up. What the record takes out of the command is taken out of those lines too.
+    hidden = taken(command.args)
     started = clock()
     if should_cancel():
         return Scan(id=Path(scan_dir).name, engine="nmap", command=recorded(command.args),
@@ -99,6 +102,7 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
             if not end:
                 break
             line, pending_output = pending_output[:end], pending_output[end:]
+            line = without_taken(line, hidden)
             if line.strip():
                 last_line = line.strip()
             on_output(line)
@@ -162,6 +166,7 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
         scan = feed.close()
     except NmapXmlError:
         scan = Scan(state="failed", message="Nmap did not produce readable XML output.")
+    scan.message = without_taken(scan.message, hidden)
     outcome = tool_process.CANCELLED if cancelled else stop_code if stop_code is not None else code
     ending = flash_core.tool_ended(outcome, nmap.path, seen_gone=seen_gone,
                                    on_port=False, writes_board=False)
