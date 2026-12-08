@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import builtins
+import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -117,3 +119,44 @@ def test_refuses_entire_file_over_its_named_ceiling(tmp_path, monkeypatch, kind,
     assert result["code"] == "too_large"
     assert str(len(content) - 1) in result["message"]
     assert "points" not in result
+
+
+def _database(path, count):
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        "CREATE TABLE KISMET (db_version INT); INSERT INTO KISMET VALUES (8);"
+        "CREATE TABLE devices (phyname TEXT, devmac TEXT, avg_lat REAL, avg_lon REAL, "
+        "type TEXT, device BLOB);"
+    )
+    for number in range(count):
+        mac = f"AA:BB:CC:DD:{number // 256:02X}:{number % 256:02X}"
+        device = json.dumps({"dot11.device": {"dot11.device.last_beaconed_ssid": f"AP{number}"}})
+        connection.execute("INSERT INTO devices VALUES (?,?,?,?,?,?)",
+                           ("IEEE802.11", mac, 47.6, -122.3, "Wi-Fi AP", device))
+    connection.commit()
+    connection.close()
+
+
+@pytest.mark.parametrize("format_name", ["text", "database"])
+def test_refuses_whole_import_above_point_ceiling(tmp_path, monkeypatch, format_name):
+    path = tmp_path / format_name
+    if format_name == "text":
+        path.write_text(CSV + CSV.splitlines()[-1].replace("EE:01", "EE:02"), encoding="utf-8")
+    else:
+        _database(path, 2)
+    monkeypatch.setattr(wardrive_import, "POINT_LIMIT", 1)
+    result = import_file(str(path))
+    assert result["ok"] is False
+    assert result["code"] == "too_many_points"
+    assert "1" in result["message"]
+    assert "points" not in result
+
+
+def test_database_import_leaves_file_bytes_unchanged(tmp_path):
+    path = tmp_path / "sample.kismet"
+    _database(path, 1)
+    before = path.read_bytes()
+    result = import_file(str(path))
+    assert result["format"] == "kismet"
+    assert result["count"] == 1
+    assert path.read_bytes() == before

@@ -37,6 +37,11 @@ from src.core.wardrive import (
 
 TEXT_FILE_LIMIT = 16 * 1024 * 1024
 DATABASE_FILE_LIMIT = 256 * 1024 * 1024
+POINT_LIMIT = 5000
+
+
+class PointLimitExceeded(Exception):
+    pass
 
 # Canonical field -> its index in the WigleWifi-1.6 / 14-col layout. This is the positional FALLBACK used
 # until (and unless) a real column-header row rebinds the mapping.
@@ -276,7 +281,7 @@ def _kismet_ssid(device_json: str) -> str:
 _KISMET_AP_TYPES = frozenset({"Wi-Fi AP", "Wi-Fi WDS AP", "Wi-Fi Ad-Hoc"})
 
 
-def kismet_db_to_points(path: str) -> "list[tuple[float, float, str, str]]":
+def kismet_db_to_points(path: str, *, max_points: Optional[int] = None) -> "list[tuple[float, float, str, str]]":
     """Parse a Kismet ``.kismet`` SQLite log (its native format) into map points ``[(lat, lon, ssid,
     bssid)]`` — the same 4-tuple the CSV/netxml readers return. Kismet aggregates one row per device, so
     one AP -> one point; read READ-ONLY and streamed (a multi-GB log never loads whole), with the same
@@ -298,7 +303,8 @@ def kismet_db_to_points(path: str) -> "list[tuple[float, float, str, str]]":
     best: Dict[str, tuple] = {}
     con = None
     try:
-        con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)
+        con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro&immutable=1",
+                              uri=True, timeout=1.0)
         try:
             row = con.execute("SELECT db_version FROM KISMET LIMIT 1").fetchone()
             db_version: Optional[int] = int(row[0]) if row and row[0] is not None else None
@@ -341,10 +347,14 @@ def kismet_db_to_points(path: str) -> "list[tuple[float, float, str, str]]":
             b = mac.upper()
             if b in best:
                 continue  # kismetdb UNIQUE(phyname,devmac) already gives one row/AP; first wins
+            if max_points is not None and len(best) >= max_points:
+                raise PointLimitExceeded
             ssid = _kismet_ssid(
                 bytes(blob).decode("utf-8", "replace") if isinstance(blob, (bytes, bytearray))
                 else str(blob)) if blob is not None else ""
             best[b] = (lat, lon, ssid, b)
+    except PointLimitExceeded:
+        raise
     except Exception:  # noqa: BLE001 — bad/locked/non-kismet/missing file imports as [], never crashes
         return list(best.values())
     finally:
@@ -383,11 +393,8 @@ def import_file(path: str) -> dict:
         with open(chosen, "rb") as source:
             head = source.read(16)
             if head == b"SQLite format 3\x00":
-                if info.st_size > DATABASE_FILE_LIMIT:
-                    return {"ok": False, "code": "too_large",
-                            "message": f"Database exceeds {DATABASE_FILE_LIMIT} bytes (256 MiB)."}
                 fmt = "kismet"
-                points = kismet_db_to_points(path)
+                points = kismet_db_to_points(path, max_points=POINT_LIMIT)
             else:
                 if info.st_size > TEXT_FILE_LIMIT:
                     return {"ok": False, "code": "too_large",
@@ -402,6 +409,11 @@ def import_file(path: str) -> dict:
                     return {"ok": False, "code": "unsupported",
                             "message": "Unsupported wardrive format."}
                 points = wardrive_points(text)
+                if len(points) > POINT_LIMIT:
+                    raise PointLimitExceeded
+    except PointLimitExceeded:
+        return {"ok": False, "code": "too_many_points",
+                "message": f"File exceeds the {POINT_LIMIT}-point limit."}
     except OSError:
         return {"ok": False, "code": "unreadable", "message": "The app cannot read that file."}
     except Exception:
