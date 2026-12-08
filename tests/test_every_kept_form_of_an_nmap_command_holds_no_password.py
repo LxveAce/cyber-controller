@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import shlex
 from pathlib import Path
 from types import SimpleNamespace
@@ -392,3 +393,82 @@ def test_a_printed_line_with_no_taken_value_is_as_before(tmp_path):
 
     assert plain_lines == masked_lines == [line.replace("\r\n", "\n") for line in ORDINARY]
     assert plain.message == masked.message == ORDINARY[-1]
+
+
+# -- an imported file's command line ----------------------------------------------------------------
+
+@pytest.mark.parametrize("line, kept", [
+    (f"nmap -sV --script-args password={SECRET[:6]} {SECRET[6:]} -p 80 host.invalid",
+     "nmap -sV --script-args [removed]"),
+    (f"nmap -b user:{SECRET}@relay.invalid:21 host.invalid", "nmap -b user:[removed]"),
+    (f"nmap -b user:{SECRET[:6]} {SECRET[6:]}@relay.invalid host.invalid", "nmap -b [removed]"),
+    # A value of -b with no password is taken out too: where its words end is not trusted.
+    ("nmap -b relay.invalid:21 host.invalid", "nmap -b [removed]"),
+    ("nmap -sV -Fbrelay.invalid host.invalid", "nmap -sV -Fb[removed]"),
+    (f"nmap -sV --proxies http://u:{SECRET}@a.invalid:8 -p 80 host.invalid",
+     "nmap -sV --proxies http://u:[removed]"),
+    (f'"C:\\\\Program Files\\\\Nmap\\\\nmap.exe" -sV --script-args=pass={SECRET} host.invalid',
+     '"C:\\\\Program Files\\\\Nmap\\\\nmap.exe" -sV --script-args=[removed]'),
+    (f"nmap\n-sV\t--script-args  pass={SECRET} -p 80", "nmap\n-sV\t--script-args  [removed]"),
+    ("nmap --proxies http://a.invalid:3128 -sV host.invalid",
+     "nmap --proxies http://a.invalid:3128 -sV host.invalid"),
+    ("nmap -vb relay.invalid host.invalid", "nmap -vb relay.invalid host.invalid"),
+])
+def test_an_imported_command_is_kept_only_up_to_its_first_secret(line, kept):
+    assert parse_nmap_xml(nmap_file(line)).command == kept
+
+
+@pytest.mark.parametrize("line", [
+    f'nmap --script-args "password={SECRET[:6]} {SECRET[6:]}" host.invalid',
+    f"nmap --script-args password={SECRET[:6]} {SECRET[6:]} host.invalid",
+    f"nmap --proxies http://u:{SECRET}@a.invalid:8,socks4://v:{SECRET}@b.invalid:9 host.invalid",
+    f"nmap -b user:{SECRET}@relay.invalid:21 host.invalid",
+])
+def test_an_imported_scan_shows_no_password_outside_its_own_file(rig, line):
+    data = nmap_file(line)
+
+    records, scan_id = imported_records(rig, data)
+
+    assert not {name: text for name, text in records.items() if exposed(text)}
+    assert raw_export(rig, scan_id) == data
+
+
+def value_exposed(value: str, text: str) -> bool:
+    return any(value[at:at + 4] in text for at in range(len(value) - 3))
+
+
+def test_seeded_command_lines_keep_no_value_and_a_plain_one_is_kept():
+    rng = random.Random(1772026)
+    forms = ["--script-args", "--script-args=", "-script-args", "--script-arg"]
+    values = [f"password={SECRET}", f"user=x,pass={SECRET}",
+              f"password={SECRET[:6]} {SECRET[6:]}", f"password='{SECRET}'",
+              f'password="{SECRET}"', f"--XQZ={SECRET}", f"x&y={SECRET}"]
+    for _ in range(240):
+        value = rng.choice(values)
+        used = [value]
+        first = rng.choice(forms)
+        token = (nmap_quote(first + value) if first.endswith("=")
+                 else first + " " + nmap_quote(value))
+        pieces = ["nmap", "-sV", token, "--top-ports 20", "host.invalid"]
+        if rng.randrange(2):
+            second, more = rng.choice(forms), rng.choice(values)
+            used.append(more)
+            pieces.insert(3, nmap_quote(second + more) if second.endswith("=")
+                          else second + " " + nmap_quote(more))
+        line = " ".join(pieces)
+        if rng.randrange(4) == 0:
+            line = line.replace(" -sV ", "\n-sV ")
+        command = parse_nmap_xml(nmap_file(line)).command
+        assert not any(value_exposed(item, command) for item in used), (line, command)
+    huge_value = "password=" + SECRET + "a" * (1024 * 1024)
+    huge = "nmap --script-args " + huge_value + " host.invalid"
+    assert not value_exposed(huge_value, parse_nmap_xml(nmap_file(huge)).command)
+    plain = 'nmap --script "http-title & safe" --stylesheet xsl host.invalid'
+    assert parse_nmap_xml(nmap_file(plain)).command == plain
+
+
+def test_entities_and_line_ends_in_an_imported_line_take_the_value_out():
+    line = (f'nmap\n--script-args "user=a&b,pass={SECRET}" '
+            f'--script-args=pass={SECRET} host.invalid')
+
+    assert not exposed(parse_nmap_xml(nmap_file(line)).command)

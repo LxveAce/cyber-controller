@@ -221,21 +221,24 @@ def _passwords(word: str) -> tuple[_Cut, ...]:
     return tuple(cuts)
 
 
-def _bounce(value: str, start: int) -> tuple[_Cut, ...]:
+def _bounce(value: str, start: int, whole: bool) -> tuple[_Cut, ...]:
     """The password in the value of -b, which begins at *start* of its word. Nmap's form is
     <username>:<password>@<server>:<port>, and <username>:<password>@ may be left out. With an
-    @ and no colon before it, the parts cannot be told, and the whole value goes."""
+    @ and no colon before it, the parts cannot be told, and the whole value goes. With no @,
+    it goes only when *whole* is asked for."""
     last = value.rfind("@")
     if last < 0:
-        return ()
+        return (_Cut(start, start + len(value)),) if whole else ()
     colon = value.find(":", 0, last)
     if colon < 0:
         return (_Cut(start, start + len(value)),)
     return (_Cut(start + colon + 1, start + last),)
 
 
-def _masks(words: list[str] | tuple[str, ...]) -> list[tuple[_Cut, ...]]:
+def _masks(words: list[str] | tuple[str, ...], *,
+           whole_bounce: bool = False) -> list[tuple[_Cut, ...]]:
     """For each word, the stretches of it the record takes out, none when it keeps it whole.
+    With *whole_bounce*, a value of -b with no password is taken out too.
 
     The value of --script-args goes: a script's password is given there, and where it ends
     inside the value cannot be told without Nmap's own syntax for script arguments, so the
@@ -256,9 +259,9 @@ def _masks(words: list[str] | tuple[str, ...]) -> list[tuple[_Cut, ...]]:
                 masks[index + 1] = (_Cut(0, len(words[index + 1]), pairs=True),)
         bounce = next((value for letter, value in _short_options(word) if letter == "b"), None)
         if bounce:
-            masks[index] = _bounce(bounce, len(word) - len(bounce))
+            masks[index] = _bounce(bounce, len(word) - len(bounce), whole_bounce)
         elif bounce is not None and following:
-            masks[index + 1] = _bounce(words[index + 1], 0)
+            masks[index + 1] = _bounce(words[index + 1], 0, whole_bounce)
     return masks
 
 
@@ -329,17 +332,19 @@ _LINE_QUOTING = re.compile(r'\\(.)|"', re.DOTALL)
 
 
 def recorded_line(line: str) -> str:
-    """The command line of an Nmap XML file as a scan keeps it: *line* as it is, with each
-    word that holds a secret written again as ``recorded`` writes it."""
+    """The command line of an Nmap XML file as a scan keeps it: *line* as it is up to its
+    first secret, then [removed], and nothing after it.
+
+    Where a word of the line ends is only as good as the file's quoting, and a file need not
+    be Nmap's: a value with a blank that was not quoted runs on into the words after it. So
+    nothing after a secret is kept, and a value of -b goes also when it holds no password."""
     found = list(_LINE_WORD.finditer(line))
     words = [_LINE_QUOTING.sub(lambda quoting: quoting.group(1) or "", match.group())
              for match in found]
-    parts, last = [], 0
-    for match, word, cuts in zip(found, words, _masks(words)):
+    for match, word, cuts in zip(found, words, _masks(words, whole_bounce=True)):
         if cuts:
-            parts += [line[last:match.start()], _masked(_kept(word, cuts))]
-            last = match.end()
-    return "".join([*parts, line[last:]])
+            return line[:match.start()] + _masked((word[:cuts[0].start], ""))
+    return line
 
 
 def build_argv(command: NmapCommand, binary: str, xml_path: str) -> list[str]:

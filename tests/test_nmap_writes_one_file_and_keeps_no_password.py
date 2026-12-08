@@ -236,7 +236,7 @@ def test_a_script_argument_after_the_end_of_the_options_is_recorded_without_its_
 def test_an_imported_script_argument_after_the_end_of_the_options_is_recorded_without_it():
     scan = nmap_xml.parse_nmap_xml(nmap_file(f"nmap -- --script-args password={SECRET} host"))
 
-    assert scan.command == "nmap -- --script-args [removed] host"
+    assert scan.command == "nmap -- --script-args [removed]"
 
 
 @pytest.mark.parametrize("args, kept", [
@@ -269,17 +269,16 @@ def holds_none_of(secret: str, text: str) -> bool:
 
 
 IMPORTED_SECRETS = [
-    (f"nmap --script-args password={SECRET} -p 80 192.0.2.1",
-     "nmap --script-args [removed] -p 80 192.0.2.1"),
-    (f"nmap --script-args=user=admin,pass={SECRET} 192.0.2.1",
-     "nmap --script-args=[removed] 192.0.2.1"),
-    (f"nmap -script-args smbpassword={SECRET} 192.0.2.1", "nmap -script-args [removed] 192.0.2.1"),
+    # Nothing after the first secret is kept: where the words of a file end is not trusted.
+    (f"nmap --script-args password={SECRET} -p 80 192.0.2.1", "nmap --script-args [removed]"),
+    (f"nmap --script-args=user=admin,pass={SECRET} 192.0.2.1", "nmap --script-args=[removed]"),
+    (f"nmap -script-args smbpassword={SECRET} 192.0.2.1", "nmap -script-args [removed]"),
     (nmap_line(["nmap", "--script-args", f"password={SECRET[:4]} {SECRET[4:]}", "-p", "80",
                 "192.0.2.1"]),
-     "nmap --script-args [removed] -p 80 192.0.2.1"),
+     "nmap --script-args [removed]"),
     (nmap_line(["C:\\Program Files\\Nmap\\nmap.exe", f"--script-args=pass={SECRET[:4]} "
                 f'"{SECRET[4:]}\\', "192.0.2.1"]),
-     '"C:\\\\Program Files\\\\Nmap\\\\nmap.exe" --script-args=[removed] 192.0.2.1'),
+     '"C:\\\\Program Files\\\\Nmap\\\\nmap.exe" --script-args=[removed]'),
     # A quote Nmap never left open: where the value ends cannot be told, so the rest goes.
     (f'nmap --script-args "password={SECRET[:4]} {SECRET[4:]} -p 80 192.0.2.1',
      "nmap --script-args [removed]"),
@@ -428,8 +427,7 @@ def test_an_imported_file_keeps_no_password_written_inside_an_address():
     args = nmap_line(["nmap", "--proxies", f"http://name:{SECRET[:4]} {SECRET[4:]}@127.0.0.1:8080",
                       "-sV", f"socks4://u:{SECRET}@192.0.2.1"])
 
-    assert nmap_xml.parse_nmap_xml(nmap_file(args)).command == (
-        "nmap --proxies http://name:[removed]@127.0.0.1:8080 -sV socks4://u:[removed]@192.0.2.1")
+    assert nmap_xml.parse_nmap_xml(nmap_file(args)).command == "nmap --proxies http://name:[removed]"
 
 
 @pytest.mark.parametrize("word, kept", [
@@ -447,7 +445,7 @@ def test_an_address_has_a_password_only_between_its_name_and_its_host(word, kept
 def test_each_blank_nmap_puts_in_quotes_ends_a_word_of_an_imported_command(blank):
     line = f"nmap{blank}--script-args{blank}password={SECRET}{blank}-p 80"
 
-    assert recorded_line(line) == f"nmap{blank}--script-args{blank}[removed]{blank}-p 80"
+    assert recorded_line(line) == f"nmap{blank}--script-args{blank}[removed]"
 
 
 #: Letters no word of a made-up command holds but a secret. Every four characters of a secret in

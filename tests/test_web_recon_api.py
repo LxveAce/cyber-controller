@@ -721,7 +721,7 @@ def test_an_imported_scan_shows_no_script_argument_value_but_its_file_keeps_it(r
     for answer in (response, rig.get("/api/recon/scans"), rig.get(f"/api/recon/scans/{scan_id}"),
                    rig.get(f"/api/recon/scans/{scan_id}/export?format=json")):
         text = answer.get_data(as_text=True)
-        assert "nmap --script-args [removed] -p 80 10.0.0.5" in text
+        assert "nmap --script-args [removed]" in text
         assert not any(secret[at:at + 4] in text for at in range(len(secret) - 3)), text
     kept = rig.get(f"/api/recon/scans/{scan_id}/export?format=xml")
     assert kept.data == data
