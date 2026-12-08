@@ -423,15 +423,16 @@ def test_an_ending_drawn_twice_does_not_write_over_the_first_start(rig, fake, mo
 def test_when_every_ending_drawn_is_taken_nothing_is_started(rig, fake, monkeypatch):
     rig.point_at(fake)
     fake.recordings["walk_abcdef"] = {"size_bytes": 52011, "frames": 120, "modified_epoch": 1}
-    left = endings(monkeypatch, *["abcdef"] * 8)
+    left = endings(monkeypatch, "abcdef", "abcdef", "abcdef", "abcdef", "abcdef", "abcdef",
+                   "abcdef", "abcdef", "123456")
 
     reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
 
-    assert reply.status_code == 409
+    assert reply.status_code == 409, "a ninth draw, whose ending is free, is never made"
     assert reply.get_json()["error"] == (
         "Every ending the app drew for \"walk\" made a name already on the server's list, so "
         "nothing was started. Start again to draw new endings.")
-    assert left == [] and fake.requests == [LIST]
+    assert left == ["123456"] and fake.requests == [LIST]
     assert fake.recordings["walk_abcdef"]["frames"] == 120 and starts(rig) == []
 
 
