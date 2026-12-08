@@ -196,6 +196,82 @@ def _texts(record):
             if bound is not None}
 
 
+def _assert_text_in_every_field(text_of_bound, expected_of_bound):
+    for topic, fields in FIELDS.items():
+        history = EventHistory(lambda: CLOCK)
+        payload = {}
+        for field, bound in fields.items():
+            if bound is None:
+                continue
+            *outer, last = _path_of(topic, field)
+            inner = payload
+            for key in outer:
+                inner = inner.setdefault(key, {})
+            inner[last] = text_of_bound(bound)
+        history.record(topic, payload)
+        [record] = history.read(0)["records"]
+        assert _texts(record) == {field: expected_of_bound(bound)
+                                  for field, bound in fields.items() if bound is not None}
+        json.dumps(record, ensure_ascii=False).encode("utf-8")
+
+
+def test_a_preclean_cut_cannot_keep_one_half_of_a_pair():
+    _assert_text_in_every_field(
+        lambda bound: "\x00" * (READS * bound - 1) + "\ud83d\ude00",
+        lambda _bound: "")
+
+
+@pytest.mark.parametrize("half", ["\ud83d", "\ude00"])
+@pytest.mark.parametrize("place", ["start", "middle", "end"])
+def test_a_half_alone_is_removed_from_every_text_field(half, place):
+    text = {"start": half + "ab", "middle": "a" + half + "b",
+            "end": "ab" + half}[place]
+    _assert_text_in_every_field(lambda _bound: text, lambda _bound: "ab")
+
+
+def test_two_adjacent_halves_are_removed_even_without_a_cut():
+    _assert_text_in_every_field(lambda _bound: "a\ud83d\ude00b", lambda _bound: "ab")
+
+
+def test_a_half_at_the_exact_bound_is_removed():
+    _assert_text_in_every_field(lambda bound: "a" * (bound - 1) + "\ud83d",
+                                lambda bound: "a" * (bound - 1))
+
+
+def test_removing_a_half_before_the_final_cut_keeps_the_full_bound():
+    _assert_text_in_every_field(lambda bound: "\ud83d" + "a" * bound,
+                                lambda bound: "a" * bound)
+
+
+@pytest.mark.parametrize("seed", [199, 238])
+def test_whole_non_bmp_characters_keep_the_same_records(seed):
+    rng = random.Random(seed)
+    for topic, fields in FIELDS.items():
+        for _ in range(12):
+            history = EventHistory(lambda: CLOCK)
+            payload = {}
+            expected = {}
+            for field, bound in fields.items():
+                if bound is None:
+                    continue
+                character = rng.choice(("\U0001f600", "\U00020000"))
+                place = rng.choice(("start", "middle", "end", "across bound"))
+                text = {"start": character + "a" * bound,
+                        "middle": "a" * (bound // 2) + character + "b" * bound,
+                        "end": "a" * (bound - 1) + character,
+                        "across bound": "a" * (bound - 1) + character + "b"}[place]
+                *outer, last = _path_of(topic, field)
+                inner = payload
+                for key in outer:
+                    inner = inner.setdefault(key, {})
+                inner[last] = text
+                expected[field] = text[:bound]
+            history.record(topic, payload)
+            [record] = history.read(0)["records"]
+            assert _texts(record) == expected
+            json.dumps(record, ensure_ascii=False).encode("utf-8")
+
+
 @pytest.fixture
 def alone():
     """A history on a bus of its own, with no rule and no target list to read what it hears."""

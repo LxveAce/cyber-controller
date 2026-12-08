@@ -528,10 +528,10 @@ _KEPT_OF = {
 }
 
 
-#: What some readers take for the end of a line beside the control characters. A record is one
-#: line wherever it is shown, so the history takes these out too. A command for a board keeps
-#: them: there they end no line, and taking them out would change which network it names.
-_LINE_BREAKS = re.compile(r"[\x85\u2028\u2029]")
+#: Line breaks beyond the control characters, and surrogate code points that cannot be written
+#: as UTF-8. The history takes these out. A command for a board keeps the line breaks because
+#: they end no line there, and taking them out would change which network it names.
+_HISTORY_EXCLUDED = re.compile(r"[\x85\u2028\u2029\ud800-\udfff]")
 
 
 #: History runs on the board reader thread, where an untrusted name can fill a line. Scan at
@@ -541,8 +541,8 @@ _READ_OF_BOUND = 4
 
 
 def _kept(payload: Any, path: tuple[str, ...], bound: int | None) -> str | int | None:
-    """The value at *path* in *payload*, as a record keeps it: text with no control character
-    and no line break of any kind, read no further than :data:`_READ_OF_BOUND` times *bound*
+    """The value at *path* in *payload*, as a record keeps it: text with no control character,
+    line break or surrogate code point, read no further than :data:`_READ_OF_BOUND` times *bound*
     and kept to *bound* characters, or with no *bound* a whole number. Anything else, and a
     value that is not there, is ``""`` or ``None``."""
     value = payload
@@ -552,7 +552,7 @@ def _kept(payload: Any, path: tuple[str, ...], bound: int | None) -> str | int |
         return value if type(value) is int else None
     if type(value) is not str:
         return ""
-    return _sanitize_value(_LINE_BREAKS.sub("", value[:_READ_OF_BOUND * bound]), bound)
+    return _sanitize_value(_HISTORY_EXCLUDED.sub("", value[:_READ_OF_BOUND * bound]), bound)
 
 
 #: How many records of the target list and of the rules are kept. They are kept apart because a
