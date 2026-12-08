@@ -659,3 +659,102 @@ def test_no_drawn_end_of_a_write_is_answered_against_what_the_port_took(
         assert len(kept) == (kind in ("sent", "may_have_gone")), (action, kind, kept)
         seen |= drawn.truth()
     assert seen >= {"sent", "refused", "not_written", "may_have_gone"}
+
+
+CODE = "987654"
+NOT_KNOWN_ON_COM3 = ("The app failed while sending to COM3. It cannot tell whether the line "
+                     "reached the board.")
+
+
+def _on_com3(rig, monkeypatch, port, firmware="marauder"):
+    """A board on the stand-in port COM3, whose writes go through the real serial layer onto
+    *port*."""
+    conn = rig.open("COM3", firmware=firmware)
+    rig.start()
+    _through_the_serial_layer(lambda: port)(rig, conn, monkeypatch)
+    return conn
+
+
+def _taking_back(rig, *take_backs):
+    """Return the next undo callback from *take_backs* for each line observed before a
+    write.
+    """
+    for take_back in take_backs:
+        rig.dm.on_command_writing(
+            lambda _port, line, take_back=take_back: lambda: take_back(line))
+
+
+def _cannot_take_back(line):
+    raise ValueError(f"could not take back {line}")
+
+
+def test_a_take_back_that_fails_after_a_partial_write_leaves_the_command_may_have_gone(
+        rig, monkeypatch):
+    conn = _on_com3(rig, monkeypatch, _Port(2, write_exc=OSError("the port went away")))
+    _taking_back(rig, _cannot_take_back)
+
+    response = rig.post("/api/command", {"port": "COM3", "command": "help"})
+
+    assert conn.wire == ["he"]
+    assert (response.status_code, response.get_json()) == (502, {
+        "status": "unknown", "port": "COM3", "error": MAY_HAVE_REACHED.replace("COM7", "COM3")})
+    assert [d["not_known"] for d in _records(rig, "serial_command")] == ["help"]
+
+
+def test_a_take_back_that_fails_after_an_arm_code_went_in_part_gives_no_digit_of_it(
+        rig, monkeypatch, caplog):
+    conn = _on_com3(rig, monkeypatch, _Port(2, write_exc=OSError("the port went away")),
+                    firmware="lxveos")
+    _taking_back(rig, _cannot_take_back)
+
+    with caplog.at_level(logging.DEBUG):
+        response = rig.post("/api/arm", {"port": "COM3", "step": "confirm", "code": CODE})
+
+    assert conn.wire == ["ar"]
+    assert (response.status_code, response.get_json()) == (500, {"error": NOT_KNOWN_ON_COM3})
+    assert not any(digit in response.get_data(as_text=True) for digit in CODE)
+    assert [(d["step"], d["not_known"]) for d in _records(rig, "arm_step")] == [("confirm", True)]
+    assert CODE not in caplog.text + repr(rig.audit.records)
+
+
+def test_a_take_back_that_fails_stops_no_other_and_is_logged_by_its_kind_alone(
+        rig, monkeypatch, caplog):
+    conn = _on_com3(rig, monkeypatch, _Port(2, write_exc=OSError("the port went away")))
+    taken_back = []
+    _taking_back(rig, _cannot_take_back, taken_back.append)
+
+    with caplog.at_level(logging.DEBUG):
+        response = rig.post("/api/command", {"port": "COM3", "command": LINE})
+
+    assert taken_back == [LINE]
+    assert "take-back of a line to COM3 failed (ValueError)" in caplog.text
+    assert "could not take back" not in caplog.text and SECRET not in caplog.text
+    assert conn.wire == [LINE[:2]]
+    assert (response.status_code, response.get_json()["status"]) == (502, "unknown")
+    assert _kept(rig, "serial_command") == [("", MASKED, True)]
+
+
+def test_a_take_back_after_a_write_the_port_took_none_of_still_takes_back(rig, monkeypatch):
+    conn = _on_com3(rig, monkeypatch, _Port(0))
+    noted = []
+
+    def note(_port, line):
+        noted.append(line)
+        return lambda: noted.remove(line)
+    rig.dm.on_command_writing(note)
+
+    response = rig.post("/api/command", {"port": "COM3", "command": "help"})
+
+    assert noted == [] and "".join(conn.wire) == ""
+    assert response.status_code == 500
+    assert _records(rig, "serial_command") == []
+
+
+def test_a_whole_write_is_not_taken_back(rig, monkeypatch):
+    conn = _on_com3(rig, monkeypatch, _Port())
+    taken_back = []
+    _taking_back(rig, taken_back.append)
+
+    response = rig.post("/api/command", {"port": "COM3", "command": "help"})
+
+    assert (response.status_code, conn.wire, taken_back) == (200, ["help\n"], [])
