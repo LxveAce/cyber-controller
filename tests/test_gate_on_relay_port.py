@@ -8,7 +8,7 @@ from src.core import handshake, serial_handler
 from src.core.broadcast import BroadcastVerb
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
-from src.core.deadman_auth import GateWatch
+from src.core.deadman_auth import GateWatch, RelayGateMemory
 from src.core.device_manager import (
     DeviceManager,
     NotIdentified,
@@ -876,6 +876,22 @@ def test_a_node_line_on_a_port_named_marauder_does_not_mark_the_connection(monke
         assert dm._wires["COM9"].watch.relay is False
     finally:
         dm.close_connection("COM9")
+
+
+def test_the_mark_is_read_and_only_a_line_read_sets_it():
+    watch = GateWatch("COM9", relay_now=lambda: None)
+    with pytest.raises(AttributeError):
+        watch.showed_node = True
+    watch.use_record(True)
+    watch.use_record(False)
+    watch.link_changed()
+    watch.restore_relay_gate(RelayGateMemory(False, PROMPT, "", None))
+    watch.forget()
+    assert watch.showed_node is False
+
+    watch.feed(NODE_LINE)
+
+    assert watch.showed_node is True
 
 
 def test_what_one_connection_showed_is_not_known_to_the_next():
