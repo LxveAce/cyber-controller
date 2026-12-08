@@ -10,6 +10,8 @@ from __future__ import annotations
 import contextvars
 import sys
 import threading
+from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -18,8 +20,11 @@ from src.core.backends import adb_backend
 from src.ui.web import server_lifecycle
 from src.ui.web.server_lifecycle import CloseWork
 from tests.test_a_write_is_marked_when_its_tool_starts import (
+    RUNNER_AT,
     off_the_ways,
+    place_of,
     port_named,
+    runner_of,
     the_way_here,
 )
 from tests.test_every_tool_start_is_listed import (
@@ -442,3 +447,87 @@ def test_qflipper_cli_is_told_no_board_and_the_close_holds_the_flipper(here, mon
     (decision, _work), = tool.seen
     assert port_named(argv) is None
     assert [item.target for item in decision.work] == [FLIPPER]
+
+
+# -- a witness for each reserved start --------------------------------------------------------------
+
+class Witnessed(NamedTuple):
+    """Close status, reserved work and the result of a second request while the tool is
+    running.
+    """
+
+    may_close: bool
+    named: tuple
+    second_started: bool
+
+
+def a_qflipper_op(op: str):
+    def way(web, monkeypatch, tmp_path):
+        monkeypatch.setattr(qflipper_tool, "find_qflipper",
+                            lambda: qflipper_tool.QFlipperTools(CLI, None, "PATH"))
+        kind = "erase" if op == "erase" else f"qFlipper {op}"
+        return (lambda: control(web, op, tmp_path)), ((kind, FLIPPER),)
+
+    return way
+
+
+def a_rayhunter_install(web, monkeypatch, tmp_path):
+    monkeypatch.setattr(adb_backend, "find_installer", lambda: "C:/tools/rayhunter-installer.exe")
+    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
+        "conflict": False})
+    return (lambda: install(web)), (("Rayhunter install", "the Orbic at 192.168.1.1"),)
+
+
+#: Each reserved start needs a request and the work that closing the app should report.
+WITNESSES = {
+    (WEB, "create_app.api_qflipper_control"): {
+        f"a qFlipper {op}": a_qflipper_op(op)
+        for op in ("update", "restore", "erase", "wipe", "backup")},
+    (ADB, "_default_installer_runner"): {"a Rayhunter install": a_rayhunter_install},
+}
+EACH_WITNESS = [(file, place, way) for (file, place), ways in WITNESSES.items() for way in ways]
+
+
+def test_every_reserved_start_has_its_witness():
+    reserved = sorted((file, place) for file, places in STARTS.items()
+                      for place, entry in places.items() if entry.kind == RESERVED)
+
+    assert [f"{file}, in {place}: a reserved start with no witness"
+            for file, place in reserved if (file, place) not in WITNESSES] == []
+    assert sorted(WITNESSES) == reserved
+
+
+@pytest.mark.parametrize("file, place, way", EACH_WITNESS,
+                         ids=[way for _file, _place, way in EACH_WITNESS])
+def test_a_reserved_start_is_held_while_its_tool_runs(
+        rig, monkeypatch, tmp_path, file, place, way):  # noqa: F811
+    """Check at tool startup so a late reservation cannot hide an unprotected start. A
+    repeat request must fail without starting the tool again.
+    """
+    rig.start()
+    ask, named = WITNESSES[(file, place)][way](rig, monkeypatch, tmp_path)
+    module, name, ended = RUNNER_AT[runner_of(file, place)]
+    before, witnessed, inside = getattr(module, name), [], []
+
+    def tool(*args, **kwargs):
+        caller = sys._getframe(1)
+        if (Path(caller.f_code.co_filename).resolve() != ROOT / file
+                or place_of(caller.f_code) != place):
+            return before(*args, **kwargs)
+        inside.append(True)
+        if len(inside) == 1:
+            decision = rig.app.extensions["cc_close_hold"].request()
+            apart(ask)
+            witnessed.append(Witnessed(decision.may_close,
+                                       tuple((item.kind, item.target) for item in decision.work),
+                                       len(inside) > 1))
+            inside.clear()
+        return ended(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, tool)
+
+    answer = ask()
+
+    assert witnessed == [Witnessed(False, named, False)]
+    assert answer.status_code == 200
+    assert nothing_reserved(rig)
