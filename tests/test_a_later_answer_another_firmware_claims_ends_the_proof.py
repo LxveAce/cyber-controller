@@ -353,3 +353,65 @@ def test_a_contested_answer_counts_for_a_stop_all_whose_selection_comes_after_it
     [sent] = results
     assert account(sent) == (PORT, "sent", detail, 1, 1, marked)
     assert board.wire.count("stopscan") == 1
+
+
+def test_the_app_writes_nothing_on_its_own_once_the_proof_ended_until_identify_proves_it(bench):
+    board = ended_on(bench)
+    before = list(board.wire)
+
+    with pytest.raises(NotIdentified):
+        bench.dm.send_text(PORT, "scanall", origin=Origin.AUTOMATIC)
+    assert board.wire == before
+
+    board.data = crlf(*CLEAN)
+    assert ask(bench).identified is True
+    bench.dm.send_text(PORT, "scanall", origin=Origin.AUTOMATIC)
+    assert board.wire[-1] == "scanall"
+
+
+def test_a_run_waits_for_a_prompt_between_its_lines_once_the_proof_ended(bench, monkeypatch):
+    waits: list = []
+    monkeypatch.setattr(GateWatch, "wait_for_prompt",
+                        lambda watch, timeout: waits.append(timeout) or watch.gated)
+    board = proven(bench)
+    waits.clear()
+    bench.dm.wait_for_answer(bench.dm.bind(PORT))
+    assert waits == []
+    board.data = crlf(*CONTESTED)
+    ask(bench)
+    waits.clear()
+
+    bench.dm.wait_for_answer(bench.dm.bind(PORT))
+
+    assert len(waits) == 1
+
+
+def test_the_selection_says_unproven_once_the_proof_ended(bench):
+    ended_on(bench)
+
+    selection = bench.dm.stop_selection(PORT)
+
+    assert (selection.firmware, selection.forced, selection.identified) == (
+        "marauder", False, False)
+
+
+def test_a_chosen_board_left_out_of_stop_all_is_told_its_choice_is_unverified(bench):
+    ended_on(bench, chosen=True)
+
+    plan, results = stop_all(bench, busy=lambda port: True)
+
+    assert results == []
+    assert plan.skipped == [(PORT, "marauder", "busy with a flash " + CHOSEN + " STOP ALL sent "
+                             "this board nothing. The board may still be transmitting.")]
+
+
+def test_a_person_can_choose_the_firmware_by_hand_once_the_proof_ended(ws):
+    _conn, reply = ended_through_the_route(ws)
+    assert reply.get_json()["proof_ended"] is True
+
+    chosen = ws.post("/api/device/firmware", {"port": "COM3", "firmware": "marauder"})
+
+    assert chosen.status_code == 200
+    assert "The app has not proved that the board runs it." in chosen.get_json()["message"]
+    [result] = send(ws, "stop_all").get_json()["results"]
+    assert result["detail"] == " " + CHOSEN
