@@ -61,7 +61,7 @@ function makeSelect(options) {
 }
 
 function setup() {
-  const calls = [], depths = [];
+  const calls = [], depths = [], questions = [];
   const els = {
     "set-serial-baud": makeSelect(serialOptions.map(function (t) { return { text: t }; })),
     "set-flash-baud": makeSelect([{ value: "auto", text: "Auto (firmware default)" }].concat(
@@ -73,6 +73,7 @@ function setup() {
   };
   const ctx = vm.createContext({
     document,
+    window: { confirm(question) { questions.push(question); return true; } },
     getJSON(url) { return new Promise(function (res, rej) { calls.push({ url, type: "get", res, rej }); }); },
     postJSON(url, body) { return new Promise(function (res, rej) { calls.push({ url, body, type: "post", res, rej }); }); },
     setDepth(mode) { depths.push(mode); },
@@ -81,7 +82,7 @@ function setup() {
   vm.runInContext(helpers, ctx);
   vm.runInContext(block, ctx);
   return {
-    calls, ctx, depths,
+    calls, ctx, depths, questions,
     el(id) { return document.getElementById(id); },
     status() { return els["set-status"].textContent; },
     posts() { return calls.filter(function (c) { return c.type === "post"; }); },
@@ -107,6 +108,21 @@ async function loaded(response) {
   await flush();
   return f;
 }
+
+test("reset question names stored fields and the possible loss", async () => {
+  const f = await loaded(settings(115200, null));
+  f.el("set-reset").fire("click");
+  assert.equal(f.questions.length, 1);
+  const question = f.questions[0];
+  for (const field of ["WiGLE token", "WDG Wars token", "RuView address", "RuView token",
+    "Nmap path", "vault location", "saved choices", "extra saved settings"]) {
+    assert.ok(question.includes(field), field);
+  }
+  assert.match(question, /may not be recoverable/i);
+  assert.match(question, /files.*remain|files.*stay/i);
+  assert.match(question, /remote recordings.*remain|remote recordings.*stay/i);
+  assert.equal(f.posts().length, 1);
+});
 
 test("a stored baud the page does not list loads an enabled form and shows as a custom value", async () => {
   const f = await loaded(settings(250000, 74880));
