@@ -734,6 +734,7 @@ def test_dns_work_is_bounded_across_scans_and_recovers(engine, monkeypatch):
     from src.core.recon.targets import parse_targets
 
     released = threading.Event()
+    occupied = threading.Event()
     active = peak = calls = 0
     lookups = []
     forward_calls = []
@@ -746,8 +747,10 @@ def test_dns_work_is_bounded_across_scans_and_recovers(engine, monkeypatch):
             active += 1
             peak = max(peak, active)
             calls += 1
+            if calls == 4:
+                occupied.set()
         try:
-            released.wait(2)
+            released.wait()
             return "recovered.example", [], [address]
         finally:
             with lock:
@@ -778,6 +781,7 @@ def test_dns_work_is_bounded_across_scans_and_recovers(engine, monkeypatch):
     try:
         assert len(run("127.0.0.1-3").hosts) == 3
         assert len(run("127.0.0.4-6").hosts) == 3
+        assert occupied.wait(HAND_OVER_LIMIT), "the four reverse lookups did not start"
         blocked = run("waiting.example 127.0.0.7")
         assert len(blocked.hosts) == 1
         assert blocked.warnings == [
@@ -788,7 +792,8 @@ def test_dns_work_is_bounded_across_scans_and_recovers(engine, monkeypatch):
     finally:
         released.set()
         for lookup in lookups:
-            lookup.join(2)
+            lookup.join(HAND_OVER_LIMIT)
+            assert not lookup.is_alive()
     result = run("127.0.0.1")
     assert [(name.name, name.type) for name in result.hosts[0].hostnames] == [
         ("recovered.example", "PTR")
