@@ -711,6 +711,23 @@ def test_a_board_that_showed_no_node_is_named_by_identify_as_before(monkeypatch)
             dm.close_connection("COM9")
 
 
+@pytest.mark.parametrize("remembered, before", [
+    ("", ""), ("", NODE_LINE), ("lxvenode", ""), ("lxvenode", "scanall")])
+def test_a_node_answer_names_the_port_a_node_as_before(monkeypatch, remembered, before):
+    port, dm = _node_port(monkeypatch, NODE_LINE + "\n", firmware=remembered)
+    try:
+        if before:
+            printed(port, before)
+        result = dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+
+        assert result.identified and result.firmware == "lxvenode" and result.note == ""
+        assert dm.get_device("COM9").firmware == "lxvenode"
+        assert dm.port_state("COM9") is PortState.IDENTIFIED
+        assert dm._wires["COM9"].watch.showed_node is True
+    finally:
+        dm.close_connection("COM9")
+
+
 def test_an_answer_not_taken_opens_no_send_of_the_apps_own(monkeypatch):
     port, dm = _node_port(monkeypatch)
     try:
