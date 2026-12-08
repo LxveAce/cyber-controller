@@ -22,8 +22,15 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 
+from src.config import settings
 from src.core import safety
-from src.core.device_manager import FLIPPER_LINE_LOW, Origin
+from src.core.device_manager import (
+    FLIPPER_LINE_LOW,
+    ConnectionBinding,
+    DeviceManager,
+    Origin,
+    PortState,
+)
 from src.core.diagnostics import first_word
 from src.core.mission_planner import (
     MissionContext,
@@ -63,6 +70,15 @@ AFTER_REFUSED = "The step before it was refused, so this step was not sent."
 AFTER_NOT_RUN = "The step before it was not run, so this step was not sent."
 AFTER_LINE_LOW = ("The step before it went while that board's command line was not open, so "
                   "this step was not sent.")
+
+#: What ``--execute`` says of a port of the mission it cannot send to. Nothing goes to any board.
+MISSING = "{port} is not among this computer's serial ports."
+NOT_OPENED = ("{port} could not be opened: {error}. Another program, the app among them, may "
+              "be using it.")
+AT_GATE = ("{port} shows its Dead Man's Switch prompt. Unlock it in the workspace, then run the "
+           "mission again.")
+CLOSED = "The connection to {port} closed while it was being opened."
+NOTHING_SENT = "Nothing was sent to any board."
 
 
 class MissionRefused(Exception):
@@ -303,12 +319,45 @@ def format_plan(plan: MissionPlan, *, armed_ports: Iterable[str] = (),
     return "\n".join(lines)
 
 
+def _open_ports(dm: DeviceManager, ports: list[str],
+                baud: int) -> tuple[dict[str, ConnectionBinding], list[str]]:
+    """Open each of *ports* at *baud*, then give each its settle time to show a Dead Man's
+    Switch prompt. Nothing is written. Gives the binding of each port that opened and shows no
+    prompt, and what is said of every other one."""
+    scanned = {device.port: device for device in dm.scan_ports()}
+    opened: list[str] = []
+    said: list[str] = []
+    for port in ports:
+        if port not in scanned:
+            said.append(MISSING.format(port=port))
+            continue
+        dm.add_device(scanned[port])
+        try:
+            dm.open_connection(port, baud)
+        except Exception as error:  # noqa: BLE001 - the system's reason is told as it is
+            said.append(NOT_OPENED.format(port=port, error=str(error).rstrip(".")))
+            continue
+        opened.append(port)
+    bindings: dict[str, ConnectionBinding] = {}
+    for port in opened:
+        state = dm.listen(port)
+        bound = dm.bind(port)
+        if state is PortState.GATED:
+            said.append(AT_GATE.format(port=port))
+        elif state is None or bound is None:
+            said.append(CLOSED.format(port=port))
+        else:
+            bindings[port] = bound
+    return bindings, said
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry: ``py -m src.core.mission_runner MISSION.json`` — dry-runs by default.
 
     Loads a saved mission, plans it against the supplied context flags, and prints the schedule.
-    ``--execute`` actually sends over the device manager's open connections; any offensive verb is
-    still refused unless its port is passed with ``--arm`` (safety is never bypassed).
+    ``--execute`` opens the port of each step that will run and sends there only when every one
+    of them opened and shows no Dead Man's Switch prompt; any offensive verb is still refused
+    unless its port is passed with ``--arm`` (safety is never bypassed).
     """
     import argparse
     import json
@@ -324,7 +373,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--arm", action="append", default=[], metavar="PORT",
                         help="Treat a port as ARMED so offensive verbs may run on it (repeatable).")
     parser.add_argument("--execute", action="store_true",
-                        help="Actually send over open serial connections (default: dry-run only).")
+                        help="Open the port of each step that will run, at the saved serial "
+                             "baud, and send. Nothing is sent unless every one of them opens and "
+                             "shows no Dead Man's Switch prompt. Close the port in the app first.")
     args = parser.parse_args(argv)
 
     with open(args.mission_file, encoding="utf-8") as fh:
@@ -341,14 +392,20 @@ def main(argv: list[str] | None = None) -> int:
         print(format_plan(plan, armed_ports=args.arm))
         print("\n(dry-run; no command was sent)")
         return 0 if plan.runnable else 1
+    if not plan.runnable:
+        print(format_plan(plan, armed_ports=args.arm))
+        return 1
 
-    from src.core.device_manager import DeviceManager
-
+    ports = list(dict.fromkeys(pstep.step.device_port for pstep in plan.active_steps))
+    baud = int(settings.load_settings().get("serial", {}).get("default_baud", 115200))
+    armed = frozenset(args.arm)
     dm = DeviceManager()
     try:
-        run = run_mission(
-            mission, send=device_manager_sender(dm), context=context, armed_ports=args.arm
-        )
+        _bindings, said = _open_ports(dm, ports, baud)
+        if said:
+            print("\n".join([*said, NOTHING_SENT]))
+            return 1
+        run = MissionRunner(device_manager_sender(dm), is_armed=lambda p: p in armed).run(plan)
     finally:
         dm.shutdown()
     for r in run.results:
