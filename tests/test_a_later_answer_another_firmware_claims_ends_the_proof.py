@@ -430,3 +430,91 @@ def test_the_next_connection_starts_as_it_starts_today(bench):
     assert bench.dm.port_state(PORT) is PortState.UNKNOWN
     _plan, (sent,) = stop_all(bench)
     assert account(sent) == (PORT, "sent", unproven(PORT, MARAUDER), 1, 1, True)
+
+
+#: Names of networks as they are found anywhere: nothing in them is any firmware's own word.
+ORDINARY = ("HomeNet", "Cafe Guest", "NETGEAR42", "xfinitywifi", "DIRECT-7B-HP OfficeJet",
+            "Pixel_4821", "eduroam", "ATT9s2a", "TP-Link_5G_1A2B", "MySpectrumWiFi",
+            "Linksys00412", "Lab", "Guest", "iPhone (2)", "FRITZ!Box 7590", "DLINK-9C21")
+SEEDS = (11, 29)
+#: The firmwares with a command line whose rows the app's tests hold, as each prints a name.
+SCANNING = ("marauder", "ghost-esp", "bw16", "bruce")
+
+
+@functools.cache
+def own_answers() -> dict[str, list[list[str]]]:
+    """Each kept answer to ``help`` that proves a board known to run its firmware, by firmware."""
+    found: dict[str, list[list[str]]] = {}
+    for lines in kept_texts():
+        entry = TABLE.get(digest(lines))
+        if entry is None or any("\r" in line or "\n" in line or not line for line in lines):
+            continue
+        firmware, identified, _health, _banner, _left, *kind = entry["unknown"]
+        if identified and not kind and firmware in SCANNING and lines not in found.get(
+                firmware, []):
+            found.setdefault(firmware, []).append(lines)
+    return found
+
+
+def row(firmware: str, name: str) -> str:
+    """The row *firmware* prints with the network *name* in it."""
+    return _ROWS_WITH_THE_NAME[firmware].replace("Bruce", name)
+
+
+def ordinary_runs(seed: int):
+    """Interleave scan rows with help output, then try rows alone for a board too busy
+    to answer.
+    """
+    rng = random.Random(seed)
+    for firmware in SCANNING:
+        answer = rng.choice(own_answers()[firmware])
+        rows = [row(firmware, name) for name in rng.sample(ORDINARY, 6)]
+        mixed = list(answer)
+        for each in rows:
+            mixed.insert(rng.randrange(len(mixed) + 1), each)
+        yield firmware, answer, "answers while it scans", mixed
+        yield firmware, answer, "too busy to answer", rows
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_a_proven_board_asked_again_in_an_ordinary_session_keeps_its_proof(bench, seed):
+    lost = []
+    runs = list(ordinary_runs(seed))
+    assert {firmware for firmware, *_ in runs} == set(SCANNING)
+    for number, (firmware, answer, how, again) in enumerate(runs):
+        port = f"{PORT}-{number}"
+        board = proven(bench, firmware, answer=answer, port=port)
+        board.data = crlf(*again)
+        result = ask(bench, port)
+        if result.proof_ended or bench.dm.port_state(port) is not PortState.IDENTIFIED:
+            lost.append((firmware, how, [line for line in again if line not in answer]))
+    assert lost == []
+
+
+class _ScanningFlipper(FlipperPort):
+    """A Flipper whose command line answers while it prints ordinary names, a name before each
+    answer."""
+
+    def __init__(self, names) -> None:
+        super().__init__()
+        self.names = list(names)
+
+    def answer(self, payload: bytes) -> None:
+        if self.cli and not self.starting and self.names:
+            self.print(self.names.pop(0) + "\r\n")
+        super().answer(payload)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_a_proven_flipper_asked_again_in_an_ordinary_session_keeps_its_proof(
+        monkeypatch, unplug, seed):  # noqa: F811
+    port = _ScanningFlipper(random.Random(seed).sample(ORDINARY, 4))
+    dm, _conn = plug(monkeypatch, port)
+    unplug(dm)
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0).identified
+    port.answered.clear()
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0)
+
+    assert (result.identified, result.proof_ended) == (True, False)
+    assert dm.port_state("COM7") is PortState.IDENTIFIED
