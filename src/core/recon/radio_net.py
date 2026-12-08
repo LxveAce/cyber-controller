@@ -99,6 +99,11 @@ UNSURE_START = ("The start line came after other lines the board printed once th
                 "sent, and a name from the air can write such lines. So this app did not send "
                 "stopscan by itself: it would end whatever else the board runs. If the board is "
                 "still scanning, send stopscan from the Console.")
+# Handed on as the scan's progress from its start, so that a page says it while the scan runs.
+UNSURE_LIVE = ("The start line came after other lines the board printed once the command was "
+               "sent, and a name from the air can write such lines. This app will not send "
+               "stopscan by itself when the scan ends: stop the scan here, or send stopscan from "
+               "the Console.")
 
 
 @dataclass(frozen=True)
@@ -342,6 +347,19 @@ def _scan(link: Link, plan: NetScan, seconds: float | None, result: Scan,
 
     found = _Found(plan.service, on_host)
     run = _Run(began=clock(), limit=seconds)
+    # The start came after other lines the board printed, and a name from the air can write it.
+    # A stopscan the app sends by itself would then end whatever else the board runs, so only
+    # the person's Stop sends one.
+    unsure = started.get("after_other_lines") is True
+
+    def tell(task: str, percent: float | None, left: float | None) -> None:
+        """Hand on the scan's progress. On a marked start each says that the stop is left to
+        the person, so that the person reads it while the scan runs."""
+        on_progress(Progress(f"{task.rstrip('.')}. {UNSURE_LIVE}" if unsure else task, percent,
+                             left))
+
+    if unsure:
+        on_progress(Progress(UNSURE_LIVE, None, None))
 
     def take(event: tuple[str, dict]) -> str:
         """What one line of the board means. Returns how the scan ended when the line ended
@@ -376,7 +394,7 @@ def _scan(link: Link, plan: NetScan, seconds: float | None, result: Scan,
                 # What is left is worked out from this computer's clock. With no time spent
                 # yet there is nothing to work it out from.
                 left = spent / port * (_PORTS - port) if spent > 0 else None
-                on_progress(Progress(f"Port {port:,} of 65,535", port * 100 / _PORTS, left))
+                tell(f"Port {port:,} of 65,535", port * 100 / _PORTS, left)
                 if port >= _LAST_LINE_AT and run.last_line_at is None:
                     # The board prints nothing more. It gets a minute for the ports that are
                     # left, and a slow board twice what they take at the pace it has had.
@@ -384,10 +402,6 @@ def _scan(link: Link, plan: NetScan, seconds: float | None, result: Scan,
                     run.last_wait = max(LAST_PORTS_S, 2 * (left or 0.0))
         return ""
 
-    # The start came after other lines the board printed, and a name from the air can write it.
-    # A stopscan the app sends by itself would then end whatever else the board runs, so only
-    # the person's Stop sends one.
-    unsure = started.get("after_other_lines") is True
     # The board's list changed between the two commands, and it started on another address.
     how = "address" if plan.kind == "ports" and started.get("address") != plan.address else ""
     told_at = run.began
@@ -406,7 +420,7 @@ def _scan(link: Link, plan: NetScan, seconds: float | None, result: Scan,
         else:
             if run.limit is not None and now - told_at >= 1:
                 told_at = now
-                on_progress(Progress(WAITING, None, max(0.0, run.limit - (now - run.began))))
+                tell(WAITING, None, max(0.0, run.limit - (now - run.began)))
             event = link.one(link.poll_s)
             how = take(event) if event is not None else ""
 

@@ -156,6 +156,18 @@ def test_every_port_of_an_address_gets_its_command_from_the_board_s_list(service
     assert "remaining_s" in progress
 
 
+def test_a_running_scan_whose_start_came_after_other_lines_says_so_before_it_ends(
+        service, boards):
+    boards.answers["pingscan"] = net_started("pingscan", "ping", after_other_lines=True)
+    started = running(service, boards, PING)
+
+    wait_until(lambda: service.get(started.id)[1] is not None)
+    scan, progress = service.get(started.id)
+
+    assert scan.state == "running"
+    assert progress["task"] == service_module.radio_net.UNSURE_LIVE
+
+
 def test_a_sweep_with_a_length_ends_by_itself(service, boards):
     started = service.start_radio_net("SIM7", PING, 0.2)
 

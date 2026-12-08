@@ -367,3 +367,72 @@ def test_a_scan_that_started_and_ended_does_not_say_the_stop_was_sent():
     assert ran.result.state == "done"
     assert not any(radio_net.STOP_WAS_SENT in words
                    for words in [ran.result.message, *ran.result.warnings])
+
+
+# -- a marked start says so while the scan runs -----------------------------------------------------
+
+def watched(board: Board, plan: NetScan, seconds=None, at=None, looks=None):
+    """The scan's result, and each task it handed on with the look at its stop flag it came
+    after. *at* and *looks* are as for ``Job``."""
+    asked, told = [0], []
+
+    def cancel() -> bool:
+        asked[0] += 1
+        assert asked[0] < 200_000, "the scan went on and did not end"
+        if asked[0] in (at or {}):
+            board.prints(at[asked[0]])
+        return looks is not None and asked[0] > looks
+
+    result = radio_net.run_net_scan(
+        board, BoardInfo(PORT, "v1.20.0"), plan, seconds, on_host=lambda host: None,
+        on_output=lambda line: None, on_progress=lambda progress: told.append(
+            (asked[0], progress.task)), should_cancel=cancel, clock=Clock(step=0.25), poll_s=0)
+    return result, told
+
+
+def test_a_marked_scan_says_while_it_runs_that_the_stop_is_left_to_the_person(monkeypatch):
+    board = Board(monkeypatch)
+    board.answers["pingscan"] = row(b"A") + quiet(b"pingscan", PING)
+
+    ran, told = watched(board, NetScan("ping"), looks=3)
+
+    assert told == [(0, radio_net.UNSURE_LIVE)], "said before the first look, and once"
+    assert ran.state == "done" and board.sent == ["stopscan", "pingscan", "stopscan"]
+    assert radio_net.UNSURE_LIVE == (
+        "The start line came after other lines the board printed once the command was sent, and "
+        "a name from the air can write such lines. This app will not send stopscan by itself "
+        "when the scan ends: stop the scan here, or send stopscan from the Console.")
+
+
+def test_every_progress_of_a_marked_sweep_with_a_length_carries_the_mark(monkeypatch):
+    board = Board(monkeypatch)
+    board.answers["pingscan"] = row(b"A") + quiet(b"pingscan", PING)
+
+    _result, told = watched(board, NetScan("ping"), seconds=5)
+
+    tasks = [task for _look, task in told]
+    assert tasks[0] == radio_net.UNSURE_LIVE and len(tasks) > 2
+    assert set(tasks[1:]) == {f"{radio_net.WAITING} {radio_net.UNSURE_LIVE}"}
+
+
+def test_every_progress_of_a_marked_port_scan_carries_the_mark(monkeypatch):
+    board = Board(monkeypatch)
+    every_port(board, row(b"Survey row"))
+
+    _result, told = watched(board, ADDRESS, at={2: AT_2000}, looks=8)
+
+    assert told[0] == (0, radio_net.UNSURE_LIVE)
+    assert [task for _look, task in told[1:]] == [
+        f"Port 2,000 of 65,535. {radio_net.UNSURE_LIVE}"]
+
+
+def test_the_progress_of_an_unmarked_start_is_as_it_was(monkeypatch):
+    board = Board(monkeypatch)
+    every_port(board)
+    board.answers["pingscan"] = quiet(b"pingscan", PING)
+
+    _sweep, of_a_sweep = watched(board, NetScan("ping"), seconds=5)
+    _ports, of_ports = watched(board, ADDRESS, at={2: AT_2000}, looks=8)
+
+    assert of_a_sweep and {task for _look, task in of_a_sweep} == {radio_net.WAITING}
+    assert [task for _look, task in of_ports] == ["Port 2,000 of 65,535"]
