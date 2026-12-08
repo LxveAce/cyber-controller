@@ -143,7 +143,8 @@ def _kept_spelling(folder: str, typed_name: str) -> str | None:
 
 
 def save(name, points, *, replace_name: str = "") -> str:
-    """Write a whole part, hold its exact name, then decide what it may replace."""
+    """Write a whole part, then, holding the folder's names, decide what it may replace and
+    move it onto its name."""
     stem = _stem(name)
     checked = _validated(points)
     content = json.dumps(to_geojson(checked), separators=(",", ":")).encode("utf-8")
@@ -166,31 +167,17 @@ def save(name, points, *, replace_name: str = "") -> str:
         with f:
             kept_files.secure_file(part)
             f.write(content)
-        owner = kept_files.new_owner_mark()
-        try:
-            held = _STORE.hold_name(stem, owner=owner)
-        except FileExistsError:
-            raise NameInProgress(file_name) from None
-        except kept_files.MarkNotCleared as refused:
-            raise NameMarkLeft(file_name, refused.system_words) from None
-        try:
+        typed = os.path.join(folder, file_name)
+        with kept_files.names_locked(folder):
             kept_name = _kept_spelling(folder, file_name)
             if kept_name is not None and replace_name != kept_name:
                 raise NameTaken(kept_name)
-            if (kept_name is None and os.path.lexists(held)
-                    and (os.path.islink(held) or not os.path.isdir(held))
+            if (kept_name is None and os.path.lexists(typed)
+                    and (os.path.islink(typed) or not os.path.isdir(typed))
                     and replace_name != file_name):
                 raise NameTaken(file_name)
             saved_name = kept_name or file_name
-            if not _STORE.holds_name(held, owner):
-                raise NameInProgress(file_name)
             os.replace(part, os.path.join(folder, saved_name))
-        finally:
-            try:
-                if _STORE.holds_name(held, owner):
-                    _STORE.let_go(held)
-            finally:
-                kept_files.end_name_claim(owner)
     except OSError as refused:
         words = ("The trail could not be written to the disk, so it was not saved. "
                  "Any trail kept under that name before is as it was.")

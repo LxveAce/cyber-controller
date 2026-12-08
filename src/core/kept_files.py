@@ -7,6 +7,7 @@ and no page is handed one.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import re
@@ -27,6 +28,17 @@ _MARKER = ".taken"
 _MARKER_KEPT_SECONDS = 24 * 3600
 _HOLD_NAME_LOCK = threading.Lock()
 _HELD_CLAIMS: set[bytes] = set()
+#: The file of a folder whose lock holds the folder's names while a save decides what a name
+#: may replace and moves its file onto it. It ends in no kept file's ending and no marker's.
+NAMES_LOCK = "names.lock"
+#: How long a save waits for the names of a folder. A save holds them for a listing and one
+#: move. The product's other lock of a shared file, ``advisory_lock``, waits about as long:
+#: the system's own wait of ten tries one second apart.
+NAMES_WAIT_SECONDS = 10.0
+#: How often a save that found the names held asks again.
+_NAMES_TRY_EVERY = 0.05
+#: The same names, held against the other threads of this process.
+_NAMES_IN_PROCESS = threading.Lock()
 #: What Windows gives when a program has the file open (ERROR_SHARING_VIOLATION): "The process
 #: cannot access the file because it is being used by another process". To put a file in the
 #: place of such a one gives another code, the one of a file that may not be written.
@@ -40,6 +52,10 @@ _KEPT_TO_THE_ACCOUNT: set = set()
 class NotDeleted(Exception):
     """A kept file was not deleted, because the system refused. What it says is for the
     person."""
+
+
+class NamesBusy(Exception):
+    """Another save held the names of the folder for longer than a save waits."""
 
 
 class MarkNotCleared(Exception):
@@ -232,6 +248,65 @@ def _remove_old_markers(folder: str, now: float) -> None:
     """Sweep markers while guarding this process's live-claim set."""
     with _HOLD_NAME_LOCK:
         _sweep_markers_locked(folder, now)
+
+
+def _lock_once(fd: int) -> bool:
+    """Lock the first byte of *fd* without waiting. False when another handle holds it."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def _unlock(fd: int) -> None:
+    os.lseek(fd, 0, os.SEEK_SET)
+    if os.name == "nt":
+        import msvcrt
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def names_locked(folder: str, *, clock=time.monotonic, sleep=time.sleep):
+    """Hold the names of *folder* for the body, against threads of this process and against
+    other copies of the app. While another save holds them this waits, and raises
+    ``NamesBusy`` once *clock* has passed ``NAMES_WAIT_SECONDS``.
+
+    The lock is the system's, on ``NAMES_LOCK`` in the folder, and the system lets it go when
+    its process ends, however it ends. The file is never removed: a lock on a file that is
+    removed and made again would be a lock on two files. Markers that a stopped program left
+    a day ago go first, as when a name is taken.
+    """
+    _remove_old_markers(folder, time.time())
+    fd = os.open(os.path.join(folder, NAMES_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        end = clock() + NAMES_WAIT_SECONDS
+        while True:
+            if _NAMES_IN_PROCESS.acquire(blocking=False):
+                if _lock_once(fd):
+                    break
+                _NAMES_IN_PROCESS.release()
+            if clock() >= end:
+                raise NamesBusy()
+            sleep(_NAMES_TRY_EVERY)
+        try:
+            yield
+        finally:
+            try:
+                _unlock(fd)
+            finally:
+                _NAMES_IN_PROCESS.release()
+    finally:
+        os.close(fd)
 
 
 class Kept(NamedTuple):
