@@ -461,3 +461,41 @@ def test_an_engine_that_fails_ends_the_run_and_lets_the_next_start(rigs, monkeyp
     assert done == {"cracked": False, "key": "",
                     "detail": "hcxpcapngtool timed out converting the capture"}
     assert rig.crack(asked_for(path, words)).status_code == 202
+
+
+ONLY_HERE = ("A capture file is cracked by its path only at this computer: in the app's own "
+             "window, or in a browser on it. Nothing was read on this computer. A capture in "
+             "Captured Handshakes can still be cracked from this device.")
+FORMS = {
+    "forwarded": ({}, {"headers": {**HEADERS, "X-Forwarded-For": "198.51.100.9"}}),
+    "behind a trusted proxy": ({"trusted_proxies": ["127.0.0.1"]}, {}),
+    "from another device": ({}, {"environ_base": {"REMOTE_ADDR": "192.168.1.50"}}),
+}
+
+
+def noting(real, folder: str, seen: list):
+    """*real*, which first notes every path of *folder* it is asked about."""
+    def call(path, *args, **kwargs):
+        if isinstance(path, (str, bytes, os.PathLike)) and folder in os.fsdecode(path):
+            seen.append(os.fsdecode(path))
+        return real(path, *args, **kwargs)
+    return call
+
+
+@pytest.mark.parametrize("form", sorted(FORMS))
+def test_a_file_is_cracked_by_its_path_only_at_this_computer(rigs, tmp_path, form):
+    options, how = FORMS[form]
+    rig = rigs(**options)
+    data = asked_for(capture(tmp_path), wordlist(tmp_path, PASSPHRASE))
+    read = []
+    with pytest.MonkeyPatch.context() as mp:
+        for owner, name in ((os.path, "isfile"), (os.path, "getsize"), (os, "stat"),
+                            (builtins, "open")):
+            mp.setattr(owner, name, noting(getattr(owner, name), str(tmp_path), read))
+        answer = rig.client.post("/api/crack/file", json=data, **{"headers": HEADERS, **how})
+
+    assert answer.status_code == 403
+    assert answer.get_json() == {"error": ONLY_HERE}
+    assert read == [], "a file of this computer was asked about for a request made elsewhere"
+    assert rig.started == [] and rig.records.made == []
+    assert rig.received() == ([], [])

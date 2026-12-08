@@ -5,6 +5,10 @@ wordlist are each taken only as a full path on a drive of this computer, before 
 system is asked about either. The crack asks the same yes for each run as the crack of a saved
 capture, and shares its one crack at a time, its Stop and the app's close.
 
+A file of this computer is chosen at this computer, and what the route answers tells what is on
+its disk and the key of a network a file holds. So the route is taken only from a request made
+here (:func:`gate_api.made_here`), asked before the body is read.
+
 A run of a file belongs to no saved capture. Its events carry ``"key": ""``, and nothing of
 Captured Handshakes is changed by it.
 """
@@ -18,15 +22,21 @@ from flask import jsonify, request
 
 from src.core import crack_pipeline, local_paths, tool_process
 from src.core.lifecycle import dispatch_owned
+from src.ui.web import gate_api
+
+ONLY_HERE = ("A capture file is cracked by its path only at this computer: in the app's own "
+             "window, or in a browser on it. Nothing was read on this computer. A capture in "
+             "Captured Handshakes can still be cracked from this device.")
 
 
 def register(app, socketio, *, requires_auth, requires_csrf, owner: dict,
              owner_lock: threading.Lock, start_lock: threading.Lock, closing: threading.Event,
-             closing_answer: Callable[[], Any], reserve: Callable[[str], Callable[[], None]]
-             ) -> None:
+             closing_answer: Callable[[], Any], reserve: Callable[[str], Callable[[], None]],
+             behind_proxy: bool) -> None:
     """Add the route to *app*. *owner* is the app's one crack: its ``busy``, ``stop``,
     ``handle``, ``key`` and ``wordlist``, read and written under *owner_lock*. A run starts
-    under *start_lock*, and not once *closing* is set."""
+    under *start_lock*, and not once *closing* is set. :func:`gate_api.made_here` says what
+    *behind_proxy* means."""
 
     @app.route("/api/crack/file", methods=["POST"])
     @requires_auth
@@ -35,6 +45,8 @@ def register(app, socketio, *, requires_auth, requires_csrf, owner: dict,
         """Start a dictionary crack of the capture file at ``path`` with ``engine`` (native,
         hashcat or aircrack) and ``wordlist``, streamed on ``crack_log`` and ended with one
         ``crack_done``. Refused without ``consent: true``."""
+        if not gate_api.made_here(behind_proxy):
+            return jsonify({"error": ONLY_HERE}), 403
         data = request.get_json(force=True, silent=True)
         if not isinstance(data, dict):
             data = {}

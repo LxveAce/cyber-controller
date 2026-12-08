@@ -2062,7 +2062,8 @@ def create_app(
     crack_file_api.register(
         app, socketio, requires_auth=requires_auth, requires_csrf=requires_csrf,
         owner=_crack_run, owner_lock=_crack_lock, start_lock=_start_lock, closing=_closing,
-        closing_answer=_closing_answer, reserve=work.reserve)
+        closing_answer=_closing_answer, reserve=work.reserve,
+        behind_proxy=bool(trusted_proxy_ips))
 
     @app.route("/api/gate-status")
     @requires_auth
