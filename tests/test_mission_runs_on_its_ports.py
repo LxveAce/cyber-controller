@@ -185,11 +185,16 @@ def test_a_name_that_writes_the_gate_s_prompt_as_the_port_opens_stops_every_line
     assert code == 1
 
 
-def test_a_name_that_writes_the_prompt_and_then_more_of_its_row_gets_no_line(tmp_path, capsys,
-                                                                             boards, waits):
-    conns = boards(COM3=Marauder())
+@pytest.mark.parametrize("name", [
     # The rest of the row is ordinary output after the prompt, with nothing typed.
-    prints_as_it_opens(conns["COM3"], scan_row("\r\n" + PROMPT + "\r\n"))
+    "\r\n" + PROMPT + "\r\n",
+    # A line the gate's watch reads as the gate saying it unlocked, with nothing typed.
+    "\r\n" + PROMPT + "\r\nSM_AUTH_OK",
+], ids=["rest-of-row", "unlocked"])
+def test_a_name_that_writes_the_prompt_and_then_more_gets_no_line(tmp_path, capsys, boards,
+                                                                  waits, name):
+    conns = boards(COM3=Marauder())
+    prints_as_it_opens(conns["COM3"], scan_row(name))
 
     code = main([mission(tmp_path, ("COM3", "scan")), "--execute"])
 
@@ -198,10 +203,11 @@ def test_a_name_that_writes_the_prompt_and_then_more_of_its_row_gets_no_line(tmp
     assert code == 1
 
 
+@pytest.mark.parametrize("name", [PROMPT, "\r\nSM_AUTH_OK"], ids=["prompt-inside", "unlocked"])
 def test_a_name_that_holds_the_gate_s_prompt_inside_its_row_stops_nothing(tmp_path, capsys,
-                                                                         boards, waits):
+                                                                         boards, waits, name):
     conns = boards(COM3=Marauder())
-    prints_as_it_opens(conns["COM3"], scan_row(PROMPT))
+    prints_as_it_opens(conns["COM3"], scan_row(name))
 
     code = main([mission(tmp_path, ("COM3", "scan")), "--execute"])
 
