@@ -592,6 +592,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
+- A Recon survey no longer takes the start line of a scan started a moment before, such as scanall typed in the Console, as its own when that line reaches the app after the survey began to listen. It says the board did not start the scan and sends no stopscan, so it no longer stops that other scan at its end. A nearby device's name can still write a whole start line between the survey's command and the board's echo of it. The survey then runs and stops the board as before.
+- When sending a Recon survey's command to a board breaks off with an error, the survey now says that the app cannot tell whether the board took it and that stopscan can be sent from the Console. It no longer says only "internal error sending command", or that the board could not be told to stop.
 
 ## [2.0.1] — 2026-09-04
 
