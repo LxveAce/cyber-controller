@@ -395,7 +395,7 @@ def web_password(asked):
 HELD = [gate_drives, gate_password, os_choices, diagnostics_report, activity_log_clear,
         firmware_file_upload, flash_file_at_a_place]
 ASKED_NOW = [host_shell_open, generated_password, nmap_program, web_password]
-NOT_ASKED_YET = {nmap_program, web_password}
+NOT_ASKED_YET = {web_password}
 
 
 def _sweep():
@@ -454,3 +454,25 @@ def test_the_generated_password_is_shown_only_to_a_request_made_here(rig, form):
     body = answer.get_json()
     assert (body["password"], body["revealed"], body["generated"]) == (None, False, True)
     assert body["local_only"] is True, "the field says the bind and nothing else"
+
+
+class _Records:
+    def __init__(self):
+        self.made = []
+
+    def record(self, action, details):
+        self.made.append(action)
+
+
+@pytest.mark.parametrize("form", NOT_MADE_HERE)
+def test_the_nmap_program_is_chosen_only_by_a_request_made_here(rig, reached, form):
+    records = _Records()
+    r = rig(form, audit=records)
+
+    answer = choose_nmap(r)
+
+    assert answer.status_code == 403
+    assert answer.get_json() == {"error": "local_only", "message": NMAP_WORDS}
+    assert reached == [], "a program was run to see whether it is Nmap"
+    assert "recon" not in app_settings.load_settings()
+    assert "recon_nmap_path" not in records.made

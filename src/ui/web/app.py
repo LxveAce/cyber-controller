@@ -516,7 +516,8 @@ def create_app(
         requires_csrf_header=requires_csrf_header, audit=_audit,
         load_settings=lambda: app_settings.load_settings(),
         patch_settings=lambda changes: app_settings.patch_settings(changes),
-        starting=_starting_stoppable_work, local_only=bool(host_shell_loopback))
+        starting=_starting_stoppable_work, local_only=bool(host_shell_loopback),
+        behind_proxy=bool(trusted_proxy_ips))
 
     ruview_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
