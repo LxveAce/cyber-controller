@@ -25,6 +25,7 @@ pytest.importorskip("flask")
 
 from src.core import serial_handler
 from src.core.deadman_auth import MOST_WRONG
+from src.core.device_manager import DeviceManager
 from src.core.serial_handler import (
     IncompleteSerialWrite,
     WriteDisposition,
@@ -33,6 +34,8 @@ from src.core.serial_handler import (
     nothing_written,
 )
 from src.models.device import Device
+from tests.test_gate_lines_from_a_name import ERASE, HOME, named
+from tests.test_gate_lines_from_a_name import PROMPT as PROMPT_IN_A_NAME
 from tests.test_identify_flipper import Recorder
 from tests.test_web_send_gate import (  # noqa: F401
     PROMPT_LINE,
@@ -363,3 +366,117 @@ def test_through_the_real_connection_a_wrong_password_is_refused_and_recorded(ri
     assert board.written() == b"unlock nope\n"
     assert _records(rig) == [{"ip": "127.0.0.1", "user": None, "port": "COM3",
                               "unlocked": False}]
+
+
+# The reader splits on CR or LF. A name can put a forged gate reply on its own line, with the
+# row's suffix attached to the last line of the name.
+
+REFUSAL = b"suicide-gate: wrong. attempts left: 1"     # 37 bytes: a Bluetooth name
+
+
+@pytest.fixture
+def scanning(monkeypatch):
+    """A Marauder on COM3 whose scan the air rule names, at its Dead Man's Switch prompt, behind
+    the app's real serial connection over a stand-in for the port."""
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm._prints_from_air = lambda _port: ("its scan",)
+    dm.add_device(Device(port="COM3", firmware="marauder"))
+    dm.open_connection("COM3")
+    _prints(port, "\r\n" + PROMPT_LINE + "\r\n")
+    yield port, dm
+    dm.close_connection("COM3")
+
+
+def _unlock_that_broke(port, dm):
+    """A person's unlock whose write broke after the port took it, as the route calls it."""
+    port.write = _takes_then_fails(port, OSError("transport lost after write"))
+    with pytest.raises(OSError) as raised:
+        dm.unlock_gate("COM3", "guess", timeout=60, settle=0)    # 60: a way to fail
+    assert raised.value.receipt.disposition is WriteDisposition.DELIVERY_UNCERTAIN
+    assert port.written() == b"unlock guess\n"
+
+
+def _each_line(dm):
+    """What the watch holds after each line the board prints from now on."""
+    watch = dm._wires["COM3"].watch
+    seen: list = []
+    dm.get_connection("COM3").on_line(lambda line: seen.append(
+        (watch.gated, watch.doubt, watch.lifted_untyped, watch.attempts_left,
+         watch.erase_asked)))
+    return seen
+
+
+# What the watch holds after a gate's line a name wrote, and after an ordinary line: the gate up
+# and in doubt, or lifted with nothing typed, which holds the app's own lines.
+AFTER = {REFUSAL: (True, ("its scan",), True, 1, False),
+         PROMPT_IN_A_NAME: (True, ("its scan",), True, None, False),
+         ERASE: (True, ("its scan",), True, None, True)}
+ORDINARY = (False, (), True, None, False)
+LINES = {"refusal": REFUSAL, "prompt": PROMPT_IN_A_NAME, "erase question": ERASE}
+POSITIONS = ["first", "middle", "last"]
+
+
+def _rows(line, end, position):
+    rows = [HOME, HOME, HOME]
+    rows[POSITIONS.index(position)] = named(end + line)
+    return rows
+
+
+@pytest.mark.parametrize("position", POSITIONS)
+@pytest.mark.parametrize("line", list(LINES))
+def test_a_gate_s_line_a_name_writes_after_an_unlock_that_broke_keeps_its_doubt(
+        scanning, line, position):
+    port, dm = scanning
+    _unlock_that_broke(port, dm)
+    seen = _each_line(dm)
+
+    _prints(port, b"".join(_rows(LINES[line], b"\n", position)).decode("latin-1"))
+
+    # The named row prints the row's head, then the name's line; the other rows one line each.
+    at = POSITIONS.index(position) + 1
+    assert seen == [AFTER[LINES[line]] if index == at else ORDINARY for index in range(4)]
+    assert dm._wires["COM3"].watch.gated is (position == "last")
+
+
+@pytest.mark.parametrize("line", list(LINES))
+def test_a_gate_s_line_that_comes_first_after_an_unlock_that_broke_keeps_its_doubt(
+        scanning, line):
+    # As the gate prints it, or as a name could. The gate was never lifted.
+    port, dm = scanning
+    _unlock_that_broke(port, dm)
+    seen = _each_line(dm)
+
+    _prints(port, (LINES[line] + b"\r\n").decode("latin-1"))
+
+    gated, doubt, _lifted, attempts, erase_asked = AFTER[LINES[line]]
+    assert seen == [(gated, doubt, False, attempts, erase_asked)]
+
+
+@pytest.mark.parametrize("end", [b"\n", b"\r\n", b"\r"], ids=["LF", "CRLF", "CR"])
+@pytest.mark.parametrize("position", POSITIONS)
+def test_a_refusal_a_name_writes_after_an_unlock_that_broke_is_cut_out_by_any_line_end(
+        scanning, end, position):
+    port, dm = scanning
+    _unlock_that_broke(port, dm)
+    seen = _each_line(dm)
+
+    _prints(port, b"".join(_rows(REFUSAL, end, position)).decode("latin-1"))
+
+    at = POSITIONS.index(position) + 1
+    assert seen == [AFTER[REFUSAL] if index == at else ORDINARY for index in range(4)]
+
+
+def test_a_refusal_inside_a_row_after_an_unlock_that_broke_is_only_a_row(scanning):
+    # With no line end before it, the refusal is part of the row: the row lifts the gate as any
+    # row does, and sets no count of attempts.
+    port, dm = scanning
+    _unlock_that_broke(port, dm)
+    seen = _each_line(dm)
+    gatings = dm._wires["COM3"].watch.gatings
+
+    _prints(port, named(REFUSAL).decode("latin-1"))
+
+    assert seen == [ORDINARY]
+    assert dm._wires["COM3"].watch.gatings == gatings
