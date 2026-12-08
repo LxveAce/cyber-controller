@@ -643,6 +643,25 @@ def test_a_link_drop_does_not_end_what_the_connection_showed(monkeypatch):
         dm.close_connection("COM9")
 
 
+def test_known_limit_a_node_named_before_it_printed_its_own_line_allows_a_forged_lift(
+        monkeypatch):
+    """A node that printed no line of its own on this connection, and that the app does not
+    remember as one, gives the app no sign that it is a node. A nearby device's name can answer
+    Identify as Marauder, and the node's own line read after that is taken for a name Marauder
+    printed. The gate that then shows is read as a plain board's, and a forged unlock lifts it."""
+    port, dm = _node_port(monkeypatch)
+    try:
+        identify_names_marauder(dm)
+        printed(port, NODE_LINE, rx(PROMPT))
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is False
+
+        printed(port, "BOOTGATE: unlocked")
+        assert dm.gate("COM9") is None
+    finally:
+        dm.close_connection("COM9")
+
+
 @pytest.mark.parametrize("firmware, before, unlock", [
     ("", "", "BOOTGATE: unlocked"),
     ("", "", "ordinary output"),
