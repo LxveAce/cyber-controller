@@ -141,6 +141,11 @@ def sent_words(port):
         "chat the Flipper sends its leave message before it stops.")
 
 
+def not_proven(words, port):
+    """*words*, then that the app has no proof the board on *port* runs a Flipper's firmware."""
+    return words + " " + broadcast.UNPROVEN_STOP.format(port=port, firmware="Flipper Zero")
+
+
 def chosen_words(words, *, unverified=False):
     proof = " and is unverified" if unverified else ""
     return (words + f" The firmware was chosen by you{proof}. "
@@ -323,7 +328,7 @@ def test_a_flipper_whose_line_is_low_is_pressed_and_told_its_line_was_low(
     results = eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
 
     assert [(r.status, r.detail, r.written, r.of) for r in results] == [
-        ("sent", stop_all_line_low_words("COM4"), 1, 1)]
+        ("sent", not_proven(stop_all_line_low_words("COM4"), "COM4"), 1, 1)]
     assert board.wire == [PRESSES]
     assert board.dtr is False
 
@@ -443,7 +448,8 @@ def test_a_line_that_rises_as_the_presses_go_is_not_said_to_be_low(bench):  # no
     results = eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
 
     assert board.dtr is True
-    assert [(r.status, r.detail) for r in results] == [("sent", sent_words("COM4"))]
+    assert [(r.status, r.detail) for r in results] == [
+        ("sent", not_proven(sent_words("COM4"), "COM4"))]
 
 
 def test_any_intent_to_a_flipper_whose_line_is_low_says_so(bench):  # noqa: F811
@@ -493,7 +499,8 @@ def test_no_text_for_a_low_line_says_the_flipper_did_not_hear(bench):  # noqa: F
     texts = [result.detail for verb in (BroadcastVerb.SUBGHZ_SCAN, BroadcastVerb.STOP_ALL)
              for result in eng.dispatch(eng.plan(verb), origin=PERSON)]
 
-    assert texts == [line_low_words("COM4"), stop_all_line_low_words("COM4")]
+    assert texts == [line_low_words("COM4"),
+                     not_proven(stop_all_line_low_words("COM4"), "COM4")]
     for text in texts:
         assert "not have heard" not in text and "did not hear" not in text
         assert "firmware 1.3 or later" in text

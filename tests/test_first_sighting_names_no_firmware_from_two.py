@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.core.broadcast import BroadcastEngine, BroadcastVerb
+from src.core.broadcast import UNPROVEN_STOP, BroadcastEngine, BroadcastVerb
 from src.core.device_manager import DeviceManager, NotIdentified, Origin, PortState
 from src.core.handshake import detect_firmware
 from src.core.serial_handler import ConnectionState, SerialConnection
@@ -149,9 +149,11 @@ def test_stop_all_sends_nothing_to_a_board_a_forged_first_answer_left_unnamed(be
                                                 "nothing. The board may still be transmitting.")]
 
 
-def test_limit_a_board_that_kept_its_name_gets_that_name_s_stop_with_no_word_of_doubt(bench):
+def test_limit_a_board_that_kept_its_name_gets_that_name_s_stop_and_is_told_it_is_unproven(
+        bench):
     # Set when it was connected, not by a person. Its own line is not in the answer, so the
-    # answer proves nothing, and STOP ALL still sends GhostESP's stop as for any such board.
+    # answer proves nothing. STOP ALL still sends GhostESP's stop as for any such board, and
+    # says the app has no proof the board runs it.
     board = bench.plug(PORT, "ghost-esp", board=_Answers(PORT, crlf(*CONTESTED)), known=False)
     result = bench.dm.identify(PORT, origin=Origin.PERSON, settle=0)
     assert (result.identified, result.not_sure) == (False, "two")
@@ -162,14 +164,15 @@ def test_limit_a_board_that_kept_its_name_gets_that_name_s_stop_with_no_word_of_
     assert plan.skipped == []
     assert (sent.status, sent.firmware, sent.lines) == ("sent", "ghost-esp", ("stop",))
     assert board.wire == ["help", "status", "stop"]
-    assert sent.detail == ""
+    assert sent.detail == UNPROVEN_STOP.format(port=PORT, firmware="Ghost ESP")
 
 
-def test_limit_a_board_remembered_as_bw16_that_runs_marauder_gets_bw16_s_stop_unsaid(bench):
+def test_limit_a_board_remembered_as_bw16_that_runs_marauder_gets_bw16_s_stop_with_the_doubt(
+        bench):
     # Written with Marauder since it was last seen as BW16, near a name that holds BW16's line.
     # The answer proves nothing and BW16 is kept: the app's own sends wait for proof, a person's
     # own line goes as before, and STOP ALL writes BW16's stop, which Marauder does not read,
-    # with no word that BW16 is unproven.
+    # and says that the app has no proof the board runs BW16.
     runs_marauder = _Answers(PORT, heard("marauder", "bw16", b"\n", "middle"))
     board = bench.plug(PORT, "bw16", board=runs_marauder, known=False)
     result = bench.dm.identify(PORT, origin=Origin.PERSON, timeout=0, settle=0)
@@ -184,7 +187,7 @@ def test_limit_a_board_remembered_as_bw16_that_runs_marauder_gets_bw16_s_stop_un
 
     assert plan.skipped == []
     assert (sent.status, sent.firmware, sent.lines, sent.detail) == (
-        "sent", "bw16", ("AT+STOP",), "")
+        "sent", "bw16", ("AT+STOP",), UNPROVEN_STOP.format(port=PORT, firmware=BW16))
     assert board.wire == ["help", "status", "stopscan", "AT+STOP"]
 
 

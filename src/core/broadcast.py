@@ -171,6 +171,9 @@ class BroadcastResult:
     of: int = 0
     said: str | None = None
     lines: tuple[str, ...] | None = None
+    #: A STOP ALL whose every line went, the lines of a firmware that no person chose and that
+    #: the board's connection did not prove.
+    unproven: bool = False
 
 
 #: Why a board waiting at its Dead Man's Switch prompt is left out of a plan.
@@ -181,6 +184,9 @@ CHOSEN_STOP = ("The firmware was chosen by you and is unverified. The app cannot
                "the board stopped transmitting.")
 CHOSEN_STOP_IDENTIFIED = ("The firmware was chosen by you. The app cannot tell whether the "
                           "board stopped transmitting.")
+UNPROVEN_STOP = ("STOP ALL sent {port} the stop line of {firmware}, the firmware the app "
+                 "remembered for it. The app has no proof that the board runs {firmware} now, "
+                 "so the board may not have taken that line and may still be transmitting.")
 STOP_ALL_NOT_SENT = ("STOP ALL sent this board nothing. The board may still be transmitting.")
 #: Why STOP ALL leaves out an LxveNode. Whether the base passes a typed line on to the board
 #: behind it is not read, so the far board's stop is not sent through it: a person types it.
@@ -407,8 +413,10 @@ class BroadcastEngine:
         skipped, but STOP ALL waits up to :data:`WAIT_SECONDS` for it, so that it stops what
         that run started and no line of the run comes after it, and says that it did not go if
         the port stays held. A board sent its STOP ALL carries its firmware's own words of what
-        that does (``STOP_ALL_SENT`` of its protocol module), if it has any. The results are in
-        the order of the plan."""
+        that does (``STOP_ALL_SENT`` of its protocol module), if it has any. When no person chose
+        the firmware whose stop went, and the board's connection is not identified, its account
+        then says that the app has no proof the board runs it (:data:`UNPROVEN_STOP`), and the
+        result is marked ``unproven``. The results are in the order of the plan."""
         from src.core.action_resolver import send_held
         from src.core.command_secrets import lines_without_secrets
         from src.protocols import get_protocol_module
@@ -435,6 +443,7 @@ class BroadcastEngine:
             selected_lines = cc.lines
             forced = False
             identified = False
+            unproven = False
             try:
                 if cc.binding is None:
                     status, written, detail = "failed", 0, "no live connection"
@@ -541,6 +550,12 @@ class BroadcastEngine:
                         detail = "running another action"
                     if stop and forced:
                         detail += " " + (CHOSEN_STOP_IDENTIFIED if identified else CHOSEN_STOP)
+                    unproven = stop and status == "sent" and not forced and not identified
+                    if unproven:
+                        from src.protocols import PROTOCOL_DISPLAY_NAMES
+                        shown = PROTOCOL_DISPLAY_NAMES.get(actual.firmware, actual.firmware)
+                        detail = (detail + " " if detail else "") + UNPROVEN_STOP.format(
+                            port=cc.port, firmware=shown)
                     if stop and status == "skipped":
                         detail = (detail.rstrip() + " " if detail else "") + STOP_ALL_NOT_SENT
             except Exception as failure:  # noqa: BLE001 - every board gives its own account
@@ -553,7 +568,7 @@ class BroadcastEngine:
                     status, written, detail = "failed", 0, (
                         f"The app failed before sending to {cc.port}: {reason}. Nothing was sent.")
             res = BroadcastResult(cc.port, actual.firmware, actual.command, status, detail,
-                                  written, len(selected_lines), said, selected_lines)
+                                  written, len(selected_lines), said, selected_lines, unproven)
             # Use the summary lock so no event arrives after the summary that counts it.
             with lock:
                 if finalized:
