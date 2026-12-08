@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 import json
+import os
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -101,6 +102,43 @@ def test_refuses_bad_paths_without_opening_them(tmp_path, monkeypatch):
             assert result["ok"] is False
             assert result["code"] == "invalid_path"
     assert attempted == []
+
+
+@pytest.mark.parametrize("path", [
+    "\\/host.invalid/share/x.csv",
+    "/\\host.invalid\\share\\x.csv",
+    "/\\?\\UNC\\host.invalid\\share\\x.csv",
+    "\\/?/UNC/host.invalid/share/x.csv",
+    "/\\.\\pipe\\x",
+    "\\/./COM3",
+    "/\\.\\PhysicalDrive0",
+])
+def test_mixed_separator_shares_and_devices_never_reach_file_system(path, monkeypatch):
+    called = []
+
+    def stood_in(*args, **kwargs):
+        called.append((args, kwargs))
+        raise FileNotFoundError("filesystem call was stood in")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "lstat", stood_in)
+        patched.setattr(Path, "stat", stood_in)
+        patched.setattr(Path, "open", stood_in)
+        patched.setattr(os, "stat", stood_in)
+        patched.setattr(os.path, "isfile", stood_in)
+        patched.setattr(builtins, "open", stood_in)
+        result = import_file(path)
+    assert result["code"] == "invalid_path"
+    assert called == []
+
+
+def test_full_local_path_with_spaces_and_other_scripts_imports_with_either_separator(tmp_path):
+    path = tmp_path / "Drive 空 白.wiglecsv"
+    path.write_bytes(CSV.encode("utf-8"))
+    for spelling in (str(path), str(path).replace("\\", "/")):
+        result = import_file(spelling)
+        assert result["ok"] is True
+        assert result["points"] == [[47.6, -122.3, "Home", "AA:BB:CC:DD:EE:01"]]
 
 
 def test_distinguishes_missing_directory_unreadable_and_unknown(tmp_path, monkeypatch):

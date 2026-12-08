@@ -26,11 +26,11 @@ from __future__ import annotations
 import csv
 import io
 import json
-import re
 import stat
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional
 
+from src.core import local_paths
 from src.core.wardrive import (
     _MAC_RE,  # a row is DATA iff field 0 is a colon MAC — reuse the one validator
 )
@@ -368,15 +368,11 @@ def kismet_db_to_points(path: str, *, max_points: Optional[int] = None) -> "list
 
 def import_file(path: str) -> dict:
     """Read one local wardrive file and return points for the web map."""
-    if not isinstance(path, str) or not path or "\x00" in path or path.startswith(("\\\\", "//")):
+    if not isinstance(path, str) or not path or "\x00" in path:
         return {"ok": False, "code": "invalid_path", "message": "Choose a local file path."}
-    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", path) and not re.match(r"^[a-zA-Z]:[\\/]", path):
-        return {"ok": False, "code": "invalid_path", "message": "Choose a local file path."}
-    reserved = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {
-        f"LPT{i}" for i in range(1, 10)}
-    if any(part.rstrip(" .").split(".", 1)[0].rstrip(" ").upper() in reserved
-           for part in re.split(r"[\\/]", path)):
-        return {"ok": False, "code": "invalid_path", "message": "Choose a local file path."}
+    why = local_paths.refusal(path)
+    if why is not None:
+        return {"ok": False, "code": "invalid_path", "message": why}
     chosen = Path(path)
     try:
         info = chosen.lstat()
