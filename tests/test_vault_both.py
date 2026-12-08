@@ -2064,3 +2064,15 @@ def test_the_words_for_both_offer_no_yes():
         "need both only once a recovery code has been made, typed back and seen to open it. "
         "Make one first. Nothing was changed.")
     assert gate_admin.BOTH_WITHOUT_CODE == gate_admin.price("both")
+
+
+def test_the_console_unlock_still_offers_the_yes_for_a_kept_slot(home, monkeypatch, capsys):
+    an_old_password_policy_gate(home)
+    asked = at_the_console(monkeypatch, "p0", "")
+
+    assert access_gate.enforce("console") is True
+
+    assert asked == ["  Type YES to go on without a recovery code, CODE to make one now, the "
+                     "recovery code you have to prove it, or press Enter to leave it for now: "]
+    assert gate_admin.price("password") in capsys.readouterr().err
+    assert reads_what_was_stored({"key": home.key()})
