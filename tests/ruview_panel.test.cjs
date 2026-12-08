@@ -168,6 +168,7 @@ function page({ states = [], config = { url: '', token_set: false }, recordings 
       if (options.method === 'POST') {
         const made = world.posts[url];
         const answer = typeof made === 'function' ? made(JSON.parse(options.body)) : made;
+        if (answer === 'broken') return Promise.reject(new TypeError('Failed to fetch'));
         return reply(!(answer && answer.status >= 400), answer && answer.body !== undefined ? answer.body : answer);
       }
       if (url === '/api/ruview/config') return reply(true, world.config);
@@ -593,6 +594,128 @@ test('a failure that says nothing may have happened keeps the label and waits fo
   assert.match(p.texts().join('\n'), /No RuView server answers at that address\./);
   assert.ok(button(p.root, 'Stop walk_3f9a2c'));
   assert.equal(p.gets('/api/ruview/state'), states);
+});
+
+const LOST = 'The page got no answer it could read from the app. Nothing is known about what the server did.';
+const LOST_EXACT = LOST + ' The server may have begun recording "walk-01". Refresh the list of recordings before you start again.';
+const LOST_MADE = LOST + ' The server may have begun recording under a name that starts with "walk_". ' +
+  'Refresh the list of recordings before you start again.';
+const LOST_STOP = LOST + ' The recording may have stopped. Press Stop again to stop whatever the server is recording then.';
+const THEIRS = { id: 'theirs', started_here: false, watermark: null };
+const WALK = { id: 'walk_3f9a2c', started_here: true, watermark: null };
+const began = recording => ({ success: true, recording_id: recording.id, watermark: null, error: null,
+  duration_secs: null, recording });
+
+test('a start the page lost drops a named label, says the name sent, and reads the state and the list', async () => {
+  const answers = ['broken', began(WALK)];
+  const p = page({ states: [good({ recording: THEIRS })], posts: { '/api/ruview/recording/start': () => answers.shift() } });
+  p.view.syncVisibility();
+  await settle();
+  assert.ok(button(p.root, 'Stop theirs'));
+  const [states, lists] = [p.gets('/api/ruview/state'), p.gets('/api/ruview/recordings')];
+  byId(p.root, 'ruview-recording-id').value = 'walk-01';
+  byId(p.root, 'ruview-recording-exact').checked = true;
+
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+
+  assert.ok(p.texts().includes(LOST_EXACT));
+  assert.ok(button(p.root, 'Stop recording'), 'the neutral label at once');
+  assert.equal(p.gets('/api/ruview/state'), states + 1, 'the state is asked for at once');
+  assert.equal(p.gets('/api/ruview/recordings'), lists + 1);
+  assert.equal(byId(p.root, 'ruview-recording-id').value, 'walk-01');
+
+  await p.tick();
+  assert.equal(p.gets('/api/ruview/state'), states + 2);
+  assert.ok(button(p.root, 'Stop recording'), 'the hint from before the lost start does not name the button again');
+
+  byId(p.root, 'ruview-recording-id').value = 'walk';
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+  assert.ok(button(p.root, 'Stop walk_3f9a2c'), 'a start the server answered names it again');
+});
+
+test('a start the page lost from a neutral label says the name is not known in full', async () => {
+  const p = page({ states: [good(), good({ recording: THEIRS })], posts: { '/api/ruview/recording/start': 'broken' } });
+  p.view.syncVisibility();
+  await settle();
+  assert.ok(button(p.root, 'Stop recording'));
+  byId(p.root, 'ruview-recording-id').value = 'walk';
+
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+
+  assert.ok(p.texts().includes(LOST_MADE));
+  assert.ok(button(p.root, 'Stop recording'), 'a hint that a poll brings after the lost start names nothing');
+  await p.tick();
+  assert.ok(button(p.root, 'Stop recording'));
+});
+
+test('a stop the page lost drops a named label and reads the state and the list', async () => {
+  const answers = ['broken', { success: true, recording_id: 'walk_3f9a2c', watermark: null, error: null,
+    duration_secs: 12, recording: null }];
+  const p = page({ states: [good({ recording: WALK })], posts: {
+    '/api/ruview/recording/stop': () => answers.shift(), '/api/ruview/recording/start': began(WALK) } });
+  p.view.syncVisibility();
+  await settle();
+  const [states, lists] = [p.gets('/api/ruview/state'), p.gets('/api/ruview/recordings')];
+
+  button(p.root, 'Stop walk_3f9a2c').click();
+  await settle();
+
+  assert.ok(p.texts().includes(LOST_STOP));
+  assert.ok(button(p.root, 'Stop recording'));
+  assert.equal(p.gets('/api/ruview/state'), states + 1);
+  assert.equal(p.gets('/api/ruview/recordings'), lists + 1);
+  await p.tick();
+  assert.ok(button(p.root, 'Stop recording'), 'the hint from before the lost stop does not name the button again');
+
+  button(p.root, 'Stop recording').click();
+  await settle();
+  assert.match(p.texts().join('\n'), /Stopped walk_3f9a2c after 12 seconds\./);
+  byId(p.root, 'ruview-recording-id').value = 'walk';
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+  assert.ok(button(p.root, 'Stop walk_3f9a2c'));
+});
+
+test('a stop the page lost from a neutral label keeps it neutral until the recorder answers', async () => {
+  const p = page({ states: [good({ recording: THEIRS }), good(), good({ recording: THEIRS })], posts: {
+    '/api/ruview/recording/start': unknown(MAYBE_BEGAN), '/api/ruview/recording/stop': 'broken' } });
+  p.view.syncVisibility();
+  await settle();
+  byId(p.root, 'ruview-recording-id').value = 'walk';
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+  assert.ok(button(p.root, 'Stop recording'));
+
+  button(p.root, 'Stop recording').click();
+  await settle();
+
+  assert.ok(p.texts().includes(LOST_STOP));
+  assert.ok(button(p.root, 'Stop recording'), 'the hint the app held before names nothing');
+  await p.tick();
+  assert.ok(button(p.root, 'Stop recording'));
+  p.world.posts['/api/ruview/recording/stop'] = { success: false, error: 'no recording in progress',
+    recording_id: null, recording: null };
+  button(p.root, 'Stop recording').click();
+  await settle();
+  assert.match(p.texts().join('\n'), /The server said: no recording in progress/);
+  await p.tick();
+  assert.ok(button(p.root, 'Stop theirs'), 'once the recorder answered, what the app knows names the button again');
+});
+
+test('a hint from before a start that may have begun does not name the button again', async () => {
+  const p = page({ states: [good({ recording: THEIRS })], posts: { '/api/ruview/recording/start': unknown(MAYBE_BEGAN) } });
+  p.view.syncVisibility();
+  await settle();
+  byId(p.root, 'ruview-recording-id').value = 'walk';
+
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+  await p.tick();
+
+  assert.ok(button(p.root, 'Stop recording'));
 });
 
 test('the box is unticked after every start, whatever its answer', async () => {

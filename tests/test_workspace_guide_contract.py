@@ -519,6 +519,8 @@ RUVIEW_GUIDE_SAYS = (
     "So is the start when the list cannot be read whole",
     "cannot tell whether the server began recording",
     "cannot tell whether the recording stopped",
+    "gets no answer it can read from the app itself",
+    "stays so until a start or a stop is answered",
     "stops whatever it is recording",
     "deleted and limited on the RuView server, with its own tools",
     "does not stop a recording",

@@ -33,12 +33,12 @@ Select the Stop button. It reads **Stop recording**, or Stop with the name of th
 
 ## When the app cannot tell what happened
 
-A start or a stop can end with no answer the app can read: the connection broke, the server did not answer in time, or the reply was not one a RuView server sends. The server may have done what was asked. The app does not send the request again by itself.
+A start or a stop can end with no answer the app can read: the connection broke, the server did not answer in time, or the reply was not one a RuView server sends. The server may have done what was asked. The app does not send the request again by itself. The page says the same when it gets no answer it can read from the app itself: nothing is known about what the server did. It then names the exact name it sent, or the typed name the app adds `_` and six characters to.
 
 - After a start, the answer says that the app cannot tell whether the server began recording, and names the recording as it was sent. Select **Refresh list** and look for that name before you start again. A recording that is still being written is on the list too.
 - After a stop, the answer says that the app cannot tell whether the recording stopped. The list cannot tell you either, since a recording still being written is listed as well. If nothing should be recording, select **Stop recording** again. The server then stops whatever it is recording, which can be a recording another program started in the meantime. If it is recording nothing, it says so, and that is not an error.
 
-In both cases the Stop button goes back to **Stop recording** until the app learns more.
+In both cases the Stop button goes back to **Stop recording**, and stays so until a start or a stop is answered.
 
 ## Recordings on the server
 
