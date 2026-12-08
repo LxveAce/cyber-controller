@@ -369,12 +369,29 @@ def test_the_output_route_gives_nmap_s_lines_with_each_value_taken_out(rig):
     ("--proxies http://u:ab=cdef@proxy.invalid:8080", "cdef", "cdef"),
     # A value is found as it is written, not read as a pattern.
     ("--script-args pass=ab.cd", "abXcd ab.cd", "abXcd [removed]"),
+    # Where one value begins another, the longer is taken out whole.
+    ("--script-args a=wxyz,b=wxyz99", "wxyz99 wxyz", "[removed] [removed]"),
 ])
 def test_what_is_taken_out_of_a_printed_line(tmp_path, text, printed, shown):
     scan, lines = ran(tmp_path, text, printed.encode() + b"\n")
 
     assert lines == [shown + "\n"]
     assert scan.message == shown
+
+
+def test_a_password_in_the_last_target_is_taken_out_of_what_nmap_printed(tmp_path):
+    store = ScanStore(tmp_path / "scans")
+    printed = f"Failed to resolve \"http://u:{SECRET}@host.invalid\".\n".encode()
+    service = ReconService(store, start_thread=lambda run, _label: run(),
+                           run_nmap=nmap_printing(printed))
+
+    started = service.start_nmap(parse_command("-sV"),
+                                 ["192.0.2.1", f"http://u:{SECRET}@host.invalid"], "",
+                                 NmapInfo("fake", "7.95"))
+
+    shown = 'Failed to resolve "http://u:[removed]@host.invalid".'
+    assert service.read_output(started.id, 0)[0] == shown + "\n"
+    assert store.load(started.id).message == shown
 
 
 def test_the_reason_nmap_gives_in_its_xml_holds_no_value(tmp_path):
