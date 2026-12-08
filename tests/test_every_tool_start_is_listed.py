@@ -14,8 +14,13 @@ each function that makes the mark for it and the call there that leads to the st
 test holds that the mark comes first in that function. It reads by function name, so a line
 that moves does not turn it.
 
-What is not seen: a second caller of a function that writes, which reaches an existing start
-by a new way, and a runner reached through ``getattr``.
+That reading holds where the mark stands in the text, and no more: not that the mark runs, nor
+that a mark that refuses keeps the tool from starting. A mark under a condition that never holds
+stands first all the same. ``tests/test_a_write_is_marked_when_its_tool_starts.py`` runs each
+write of the list and holds both.
+
+What is not seen by either: a second caller of a function that writes, which reaches an
+existing start by a new way, and a runner reached through ``getattr``.
 """
 from __future__ import annotations
 
@@ -36,7 +41,8 @@ RUNNER = "RUNNER"
 READS = "READS"
 #: It makes files or asks for settings on this computer, and writes to no board.
 ON_THIS_COMPUTER = "ON_THIS_COMPUTER"
-#: It writes or erases a board, and the board work that runs it marks it first.
+#: It writes or erases a board, and the board work that runs it marks it first. Each has its
+#: row in ``tests/test_a_write_is_marked_when_its_tool_starts.py``.
 WRITES = "WRITES"
 #: It runs with no board work, so no mark can exist for it: a close neither lists it nor
 #: waits for it.
@@ -305,7 +311,11 @@ def imported_by_their_own_names(file: str, source: str) -> list[str]:
 def mark_comes_first(source: str, place: str, mark: str, reaches: str) -> str:
     """Empty when the function *place* of *source* calls the engine's *mark* before the call
     *reaches*, and otherwise what is wrong. The calls of a function defined inside it are not
-    its own: they run when that one is called."""
+    its own: they run when that one is called.
+
+    It reads where the two calls stand in the text, and nothing of what runs: a mark that is
+    skipped, or whose refusal is not heard, passes it. That the mark runs as the tool starts is
+    held by ``tests/test_a_write_is_marked_when_its_tool_starts.py``."""
     node = _places(_parsed(source)).get(place)
     if node is None:
         return f"there is no function {place}"
