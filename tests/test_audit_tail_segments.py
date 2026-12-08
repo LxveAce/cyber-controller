@@ -525,3 +525,51 @@ def test_no_record_written_before_a_broken_end_is_lost_hidden_or_joined_to_it(
         assert now.get("audit-trail.1.jsonl") == case.older
     assert trail.verify_integrity() == ((True, -1) if case.first_bad < 0
                                         else (False, case.first_bad))
+
+
+def stopped(path: Path) -> AuditTrail:
+    """A log whose one older place is taken and whose current file ends in a cut record: its
+    last record was counted, not written."""
+    trail = AuditTrail(path, max_bytes=4096, kept_files=1)
+    trail.record("first")
+    older(path).write_bytes(path.read_bytes())
+    path.write_bytes(path.read_bytes() + CUT)
+    trail.record("next")
+    return trail
+
+
+def test_a_log_a_broken_end_stopped_says_so_and_how_to_make_room(path):
+    from flask import Flask
+
+    from src.ui.web import activity_api
+
+    trail = stopped(path)
+    app = Flask(__name__)
+    activity_api.register(app, requires_auth=lambda route: route,
+                          requires_csrf=lambda route: route, trail=trail,
+                          local_only=True, behind_proxy=False)
+
+    shown = app.test_client().get("/api/activity-log").get_json()
+
+    assert (shown["full"], shown["not_written"]["records"]) == (False, 1)
+    assert shown["message"] == (
+        "The activity log could not write its last record: a file of the log could not be "
+        "written. The system said: No older file place remains to set aside the activity log's "
+        "current file, whose last line is no record. Nothing more is written to the log until "
+        "its oldest older file is deleted or it is cleared with Clear on the activity card. "
+        "1 record was not written.")
+
+
+@pytest.mark.parametrize("way", ["Clear", "the delete of the oldest older file"])
+def test_each_way_the_words_name_lets_the_log_write_again(path, way):
+    trail = stopped(path)
+    if way == "Clear":
+        trail.clear()
+    else:
+        oldest = trail.described_files()[0]
+        trail.delete_oldest(oldest["name"], oldest["first"])
+
+    trail.record("later")
+
+    assert trail.refusal is None and trail.not_written() is None
+    assert [entry.action for entry in trail.entries][-1] == "later"

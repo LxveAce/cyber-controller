@@ -69,6 +69,11 @@ CLEARED = "log_cleared"
 CLEARED_IN_PART = "log_cleared_in_part"
 #: The record that says how many records a full log did not write, once it has room again.
 UNWRITTEN = "log_not_written"
+#: Why a record is not written while the current file ends in a line that is no record and
+#: every older file place is taken: it stays so until a person makes room.
+NO_PLACE = ("No older file place remains to set aside the activity log's current file, whose "
+            "last line is no record. Nothing more is written to the log until its oldest older "
+            "file is deleted or it is cleared with Clear on the activity card")
 _TAIL_BYTES = 64 * 1024
 _MAX_TEXT = 2000        # a recorded text is cut at this length: a record is a line, not a store
 _MAX_REPEAT_KEYS = 256  # more sources than this share one count for each action
@@ -1011,7 +1016,7 @@ class AuditTrail:
                 if first:
                     self._name_restart()
                 elif not self._room(restart=True):
-                    raise OSError(errno.ENOSPC, "No older file place remains for an audit restart")
+                    raise OSError(errno.ENOSPC, NO_PLACE)
                 last, first = self._head()
                 assert last is not None
             if first:   # a run that ended, a torn line or a hand left this file empty
