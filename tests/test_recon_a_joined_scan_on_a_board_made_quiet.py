@@ -705,6 +705,19 @@ def test_bytes_that_make_no_line_after_the_stop_line_start_the_quiet_again(monke
     assert board.written_at("pingscan") - board.last_printed >= radio_net.QUIET_S
 
 
+@pytest.mark.parametrize("plan", [NetScan("ping"), ADDRESS], ids=["ping", "every port"])
+def test_a_second_of_silence_does_not_prove_who_wrote_the_stop_line(monkeypatch, plan):
+    # A second of silence after a misleading stop line can leave the survey running. The board
+    # ignores further commands until it stops.
+    board = StillPrinting(monkeypatch, then=FORGED_STOP)
+
+    ran = Job(board, plan, seconds=5, clock=board.clock)
+
+    first = "pingscan" if plan.kind == "ping" else "list -i"
+    assert board.sent == ["stopscan", first] and not board.stopped
+    assert ran.result.state == "failed"
+
+
 def names_in_the_air(seed: int) -> bytes:
     """A row whose name writes, in an order the seed gives, hosts, a port, a stop, an ARP start
     and a prompt, whole and in pieces."""
