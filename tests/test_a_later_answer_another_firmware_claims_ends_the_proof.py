@@ -105,11 +105,11 @@ def account(result) -> tuple:
     return result.port, result.status, result.detail, result.written, result.of, result.unproven
 
 
-def identify_route(ws, port="COM3"):
+def identify_route(ws, port="COM3"):  # noqa: F811
     return ws.post("/api/device/identify", {"port": port})
 
 
-def ended_through_the_route(ws):
+def ended_through_the_route(ws):  # noqa: F811
     """A board on COM3 proven as Marauder through the route, whose next answer two firmwares
     claim. Gives its connection and Identify's answer."""
     conn = ws.open("COM3", "marauder", reply=MARAUDER_REPLY)
@@ -254,7 +254,7 @@ def test_no_answer_of_a_stream_board_ends_its_proof():
     assert (result.identified, result.proof_ended) == (False, False)
 
 
-def test_identify_through_the_route_says_the_proof_ended(ws):
+def test_identify_through_the_route_says_the_proof_ended(ws):  # noqa: F811
     _conn, reply = ended_through_the_route(ws)
 
     assert reply.status_code == 200
@@ -265,7 +265,7 @@ def test_identify_through_the_route_says_the_proof_ended(ws):
     assert (row["port_state"], row["firmware"]) == ("unknown", "marauder")
 
 
-def test_identify_through_the_route_says_nothing_ended_when_the_proof_holds(ws):
+def test_identify_through_the_route_says_nothing_ended_when_the_proof_holds(ws):  # noqa: F811
     conn = ws.open("COM3", "marauder", reply=MARAUDER_REPLY)
     ws.start()
     assert identify_route(ws).get_json()["identified"] is True
@@ -295,7 +295,7 @@ def test_stop_all_after_it_says_the_words_for_a_choice(bench):
     assert board.wire[-1] == "stopscan"
 
 
-def test_stop_all_through_the_route_after_it_says_and_records_the_doubt(ws):
+def test_stop_all_through_the_route_after_it_says_and_records_the_doubt(ws):  # noqa: F811
     conn, _reply = ended_through_the_route(ws)
 
     stop = send(ws, "stop_all")
@@ -405,7 +405,7 @@ def test_a_chosen_board_left_out_of_stop_all_is_told_its_choice_is_unverified(be
                              "this board nothing. The board may still be transmitting.")]
 
 
-def test_a_person_can_choose_the_firmware_by_hand_once_the_proof_ended(ws):
+def test_a_person_can_choose_the_firmware_by_hand_once_the_proof_ended(ws):  # noqa: F811
     _conn, reply = ended_through_the_route(ws)
     assert reply.get_json()["proof_ended"] is True
 
