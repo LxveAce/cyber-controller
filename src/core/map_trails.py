@@ -120,9 +120,9 @@ def save(name, points, *, replace_name: str = "") -> str:
     try:
         folder = _STORE.folder()
         part = os.path.join(folder, secrets.token_hex(8) + ".part")
-        with open(part, "wb") as file:
+        with open(part, "wb") as f:
             kept_files.secure_file(part)
-            file.write(content)
+            f.write(content)
         if replace_name == file_name:
             os.replace(part, os.path.join(folder, file_name))
         else:
