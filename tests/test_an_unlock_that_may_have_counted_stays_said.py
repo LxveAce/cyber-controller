@@ -94,7 +94,7 @@ def test_after_an_unlock_that_broke_the_safety_state_says_it_may_have_counted(ri
     _broke(rig, board)
 
     state = _state(rig)
-    assert state["unlocks_not_known"] == [_said()]
+    assert state.get("unlocks_not_known") == [_said()]
     assert state["gates"] == []
 
 

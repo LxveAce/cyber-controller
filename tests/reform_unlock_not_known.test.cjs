@@ -26,10 +26,10 @@ const said = (port = 'COM3', words = WORDS) => ({ port, words });
 // A page with stand-ins for its elements. `server.state` is what /api/safety-state answers, or
 // an Error for a read that fails.
 function page({ state, devices = [], selected = 'COM3', unlock = [] } = {}) {
-  const elements = {};
+  const elements = {}, markup = [];
   const element = id => (elements[id] = elements[id] || {
     id, hidden: true, textContent: '', value: '', listeners: {},
-    set innerHTML(_value) { throw new Error('markup set on #' + id); },
+    set innerHTML(value) { markup.push([id, value]); },
     addEventListener(type, fn) { this.listeners[type] = fn; } });
   const server = { state };
   const context = vm.createContext({
@@ -49,7 +49,7 @@ function page({ state, devices = [], selected = 'COM3', unlock = [] } = {}) {
     element('gate-password').value = password;
     element('gate-panel').listeners.submit({ preventDefault() {} });
   };
-  return { context, element, server, submit };
+  return { context, element, server, submit, markup };
 }
 const line = p => [p.element('unlock-not-known').hidden, p.element('unlock-not-known').textContent];
 
@@ -115,6 +115,7 @@ test('a port name with markup in it is shown as its characters', async () => {
   const port = '<img src=x onerror=alert(1)>';
   const p = page({ state: { gates: [], unlocks_not_known: [said(port, 'Words about ' + port + '.')] } });
   await p.context.refreshSafetyState();
+  assert.deepEqual(p.markup, []);
   assert.deepEqual(line(p), [false, port + ' · Not in the device list at last read\nWords about ' + port + '.']);
 });
 
@@ -128,6 +129,17 @@ test('a read that fails keeps the words, and a state that holds none takes them 
   p.server.state = { gates: [], unlocks_not_known: [] };
   await p.context.refreshSafetyState();
   assert.deepEqual(line(p), [true, '']);
+});
+
+test('a list that is not a list shows no line and the lamp is still read', async () => {
+  for (const list of ['COM3', { port: 'COM3', words: WORDS }, 3]) {
+    const p = page({ state: { gates: [], unlocks_not_known: list } });
+    let lamps = 0;
+    p.context.refreshArmed = () => { lamps += 1; };
+    await assert.doesNotReject(p.context.refreshSafetyState());
+    assert.deepEqual(line(p), [true, ''], JSON.stringify(list));
+    assert.equal(lamps, 1);
+  }
 });
 
 test('the panel of a board at its prompt is as before, element for element', async () => {
