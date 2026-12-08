@@ -17,6 +17,7 @@ network; the one network call is guarded so an offline device reports a clean er
 from __future__ import annotations
 
 import codecs
+import http.client
 import json
 import os
 import urllib.error
@@ -235,8 +236,14 @@ def upload_csv(csv_path: str, token: str, *, provider: str = DEFAULT_PROVIDER, d
             raise
         except Exception as exc2:  # noqa: BLE001
             raise UploadError(f"{prov.label} upload failed (HTTP {exc.code})") from exc2
-    except (urllib.error.URLError, OSError) as exc:
+    except urllib.error.URLError as exc:
+        # urllib raises it only while it connects and sends.
         raise UploadError(f"couldn't reach {prov.label} (offline?): {exc}") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        # These come while the answer is awaited or read, after the whole request went out.
+        raise UploadError(f"{prov.label} gave no answer the app could read after the whole file went "
+                          f"out ({exc}). The file may have arrived. Look at your uploads on "
+                          f"{prov.label} before you send it again.") from exc
     if not _looks_ok_2xx(status):
         raise UploadError(f"{prov.label} upload failed (HTTP {status})")
     return {**prov.parse(raw), **sent_as}

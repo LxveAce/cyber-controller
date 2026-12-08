@@ -3,7 +3,9 @@ sending it."""
 from __future__ import annotations
 
 import codecs
+import http.client
 import io
+import urllib.error
 import urllib.request
 
 import pytest
@@ -238,3 +240,69 @@ def test_a_byte_order_mark_alone_does_not_make_a_wigle_csv(sent, tmp_path):
     with pytest.raises(wardrive_upload.NotAWardriveFile):
         wardrive_upload.upload_csv(str(made), TOKEN)
     assert sent == []
+
+
+def may_have_arrived(exc: BaseException) -> str:
+    return (f"WiGLE gave no answer the app could read after the whole file went out ({exc}). "
+            "The file may have arrived. Look at your uploads on WiGLE before you send it again.")
+
+
+class _ReplyCutShort(_Reply):
+    def read(self, *_args):
+        raise http.client.IncompleteRead(b"")
+
+
+AFTER_IT_WENT_OUT = [
+    pytest.param(TimeoutError("timed out"), None, id="timeout"),
+    pytest.param(ConnectionResetError(10054, "reset"), None, id="reset"),
+    pytest.param(http.client.RemoteDisconnected("closed"), None, id="remote-disconnected"),
+    pytest.param(None, http.client.IncompleteRead(b""), id="incomplete-read"),
+]
+
+
+@pytest.fixture
+def went_out(monkeypatch):
+    """A stand-in for the network call that takes the whole body and then fails as asked."""
+    taken = []
+
+    def failing(raised):
+        def urlopen(request, **_kwargs):
+            taken.append(request.data)
+            if raised is not None:
+                raise raised
+            return _ReplyCutShort(b"")
+        monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+        return taken
+
+    return failing
+
+
+@pytest.mark.parametrize("raised, read_raises", AFTER_IT_WENT_OUT)
+def test_an_upload_with_no_answer_after_it_went_out_may_have_arrived(went_out, survey, raised,
+                                                                     read_raises):
+    taken = went_out(raised)
+    with pytest.raises(wardrive_upload.UploadError) as failed:
+        wardrive_upload.upload_csv(str(survey), TOKEN)
+    assert taken and survey.read_bytes() in taken[0]
+    assert str(failed.value) == may_have_arrived(raised or read_raises)
+
+
+@pytest.mark.parametrize("raised, read_raises", AFTER_IT_WENT_OUT)
+def test_the_page_is_told_the_upload_may_have_arrived(apps, went_out, survey, raised,
+                                                      read_raises):
+    went_out(raised)
+    answer = upload(apps(), survey)
+    assert answer.status_code == 502
+    error = answer.get_json()["error"]
+    assert "couldn't reach" not in error
+    assert error == may_have_arrived(raised or read_raises)
+
+
+@pytest.mark.parametrize("reason", ["offline", ConnectionRefusedError(10061, "refused")])
+def test_an_upload_that_could_not_be_sent_is_still_said_to_be_unreachable(went_out, survey,
+                                                                           reason):
+    went_out(urllib.error.URLError(reason))
+    with pytest.raises(wardrive_upload.UploadError) as failed:
+        wardrive_upload.upload_csv(str(survey), TOKEN)
+    assert str(failed.value).startswith("couldn't reach WiGLE (offline?): ")
+    assert "may have arrived" not in str(failed.value)
