@@ -150,8 +150,9 @@ def declared_flash_size_mb(image: bytes, chip: str) -> Optional[int]:
     ESP32/S2, 0x0 on S3 / most RISC-V parts, 0x2000 on the C5). A valid ESP image header there
     starts with magic byte 0xE9; the flash-size code is the high nibble of byte 3."""
     if chip == "esp8266":
-        # Its images have another layout and another table of size codes, and esptool sets the
-        # size in them during the write. Nothing in one is held against a board here.
+        # Its images have another layout and another table of size codes.
+        # esptool sets the size when it writes an ESP8266 image at offset zero.
+        # Nothing in one is held against a board here.
         return None
     off = int(_bootloader_offset(chip), 16)
     if len(image) < off + 4 or image[off] != 0xE9:
