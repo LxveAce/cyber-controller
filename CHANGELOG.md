@@ -551,11 +551,14 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The Settings activity card keeps a warning for a full log, records not written or records it cannot read. The warning stays through view changes and failed reads until a successful read reports no gap. A chain check with unread or unchecked records says that the readable links check out but the whole trail could not be confirmed.
 - After Clear, the activity card says whether the clear record was written, not written or unconfirmed. When the clear answer cannot be read, it says the result is unknown until Refresh.
 - If the first reader of a board line cannot mask it, that line is withheld from the terminal, other readers and events. The log says a line was withheld without showing any of it, and the gate stays closed until the link changes.
-- A diagnostics report withholds whole lines from a private key's BEGIN. A printed END cannot stop it. The stretch ends at the report source or after 32 lines in a row that cannot be key data. A new BEGIN, a line made only of base64 characters, a long base64 run, or a line whose log dress is followed only by base64 characters can keep it going. Prose and addresses in that dress count as quiet lines. The report states the number of lines withheld in each source and the 32-line limit.
+- A diagnostics report withholds whole lines from a private key's BEGIN. A printed END cannot stop it. A new BEGIN, a line made only of base64 characters, a long base64 run, or a line whose log dress is followed only by base64 characters can keep it going. Prose and addresses in that dress count as quiet lines. The report states the number of lines withheld in each source.
 - Decoded Meshtastic debug text uses passwords retained for its live connection before it reaches `mesh.log`. If that view fails or the connection changed, the text is withheld and a fixed log notice says so.
 - The private-key replacement is `<key>`, whose letters cannot repeat four characters of key data in a shared report. A forged key name can still withhold up to 32 quiet lines after it. A run of key-shaped lines can keep the stretch open longer.
 - If a board line cannot be masked, the terminal receives a separate notice from the app. A board that prints the same words is still shown as board text.
 - When a line cannot be read safely, command and unlock refusals say the gate is uncertain. After a link change, the app keeps unlock closed until it sees a new prompt. Its words also tell you to disconnect and connect again if the board stays silent.
+- After a private key begins, possible key data anywhere later in the same report source is withheld and starts another stretch of up to 32 quiet lines. Ordinary lines beyond a stretch are shown. A different report source is unaffected.
+- A whole line withheld by the private-key rule now shows `<key>` and counts as a key line even when it also looks like an address.
+- A final line end after private-key data no longer adds an empty `<key>` line or increases the report's key-line count.
 
 ## [2.0.1] — 2026-09-04
 
