@@ -40,6 +40,8 @@ A start or a stop can end with no answer the app can read: the connection broke,
 
 In both cases the Stop button goes back to **Stop recording**, and stays so until a start or a stop is answered.
 
+The app reads the answers of the RuView server as the server gives them. When the server turns a request away, the app says it was refused. If a proxy or another program between the app and the server changes an answer, the app cannot know that.
+
 ## Recordings on the server
 
 The list shows each recording with its frames, its size and when it was last written. It is read when the view opens, and again after a start or a stop unless the server could not be reached or turned the request away. Select **Refresh list** to read it again. It is not read on every poll, because the server reads every recording file to make it. A list that could not be read says why. It is not an empty list.

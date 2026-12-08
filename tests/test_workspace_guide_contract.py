@@ -521,6 +521,8 @@ RUVIEW_GUIDE_SAYS = (
     "cannot tell whether the recording stopped",
     "gets no answer it can read from the app itself",
     "stays so until a start or a stop is answered",
+    "If a proxy or another program between the app and the server changes an answer, the app "
+    "cannot know that",
     "stops whatever it is recording",
     "deleted and limited on the RuView server, with its own tools",
     "does not stop a recording",
