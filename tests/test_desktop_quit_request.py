@@ -179,6 +179,25 @@ def test_a_quit_after_the_window_was_let_close_does_not_tell_it_again():
     assert told == []
 
 
+def test_a_wait_that_failed_does_not_make_a_later_quit_tell_the_window_again():
+    active, told, failed = [], [], threading.Event()
+
+    def wait():
+        raise TimeoutError("the erase did not end")
+
+    hold = DesktopCloseHold(lambda: tuple(active), lambda: None, wait=wait)
+    hold.on_safe(lambda: told.append(True))
+    hold.on_error(failed.set)
+    assert hold.quit().may_close
+    # Work a request admitted before the fence starts before the window's own close has run.
+    active.append(erase())
+    hold.close_when_safe()
+    assert failed.wait(GUARD)
+    active.clear()
+    assert hold.quit().may_close
+    assert told == [True]
+
+
 def test_a_second_close_when_safe_closes_a_window_that_late_work_held():
     world = World()
     # Work admitted before the fence can start after the first wait, forcing another close
