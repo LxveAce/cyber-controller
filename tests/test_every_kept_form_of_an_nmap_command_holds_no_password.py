@@ -108,6 +108,16 @@ def test_the_bounce_value_keeps_its_user_and_host(args, kept):
     assert recorded(args) == kept
 
 
+def test_a_bounce_value_that_is_the_first_target_is_kept_nowhere(rig, caplog):
+    records, scan_id = started_records(rig, caplog, "-sV -b",
+                                       f"u:{SECRET}@relay.invalid 192.0.2.2")
+
+    assert not {name: text for name, text in records.items() if exposed(text)}
+    scan = rig.service.get(scan_id)[0]
+    assert scan.command == "nmap -sV -b u:[removed]@relay.invalid 192.0.2.2"
+    assert scan.targets == ["u:[removed]@relay.invalid", "192.0.2.2"]
+
+
 @pytest.mark.parametrize("line", [
     f"nmap -b user:{SECRET}@relay.invalid:21 host.invalid",
     f"nmap -sV -Fbuser:{SECRET}@relay.invalid host.invalid",
@@ -120,3 +130,38 @@ def test_an_imported_bounce_password_is_kept_nowhere_but_in_the_file(rig, line):
 
     assert not {name: text for name, text in records.items() if exposed(text)}
     assert raw_export(rig, scan_id) == data
+
+
+# -- the targets ------------------------------------------------------------------------------------
+
+def audited_targets(rig) -> str:
+    action, details = rig.audit.records[-1]
+    assert action == "recon_start"
+    return details["targets"]
+
+
+def test_a_password_in_the_targets_is_kept_nowhere_and_nmap_gets_it(rig, caplog):
+    records, scan_id = started_records(rig, caplog, "-sV", f"http://user:{SECRET}@host.invalid")
+
+    assert not {name: text for name, text in records.items() if exposed(text)}
+    assert rig.get(f"/api/recon/scans/{scan_id}").get_json()["scan"]["targets"] == [
+        "http://user:[removed]@host.invalid"]
+    assert audited_targets(rig) == "http://user:[removed]@host.invalid"
+
+
+def test_a_target_that_is_the_value_of_script_args_is_kept_as_the_command_keeps_it(rig):
+    scan_id = rig.start({"engine": "nmap", "command": "-sV --script-args",
+                         "targets": "192.0.2.1 192.0.2.2"})["scan"]["id"]
+
+    assert rig.first_call()["command"].args == ("-sV", "--script-args", "192.0.2.1", "192.0.2.2")
+    rig.finish(scan_id)
+    scan = rig.get(f"/api/recon/scans/{scan_id}").get_json()["scan"]
+    assert (scan["command"], scan["targets"]) == (
+        "nmap -sV --script-args [removed] 192.0.2.2", ["[removed]", "192.0.2.2"])
+    assert audited_targets(rig) == "[removed] 192.0.2.2"
+
+
+def test_a_built_in_scan_audits_its_targets_as_they_were_typed(rig):
+    rig.start({"engine": "builtin", "targets": "127.0.0.1   127.0.0.2"})
+
+    assert audited_targets(rig) == "127.0.0.1   127.0.0.2"

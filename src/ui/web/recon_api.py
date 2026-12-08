@@ -493,7 +493,9 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
             record("recon_start", scan=scan.id, engine="radio", board=plan.board, mode=plan.mode,
                    **what)
         else:
-            record("recon_start", scan=scan.id, engine=plan.engine, targets=plan.targets_text,
+            # An Nmap scan's targets as its record keeps them: they can hold a password.
+            targets = " ".join(scan.targets) if plan.engine == "nmap" else plan.targets_text
+            record("recon_start", scan=scan.id, engine=plan.engine, targets=targets,
                    level=plan.level)
         return jsonify({"scan": _summary(scan)}), 202
 

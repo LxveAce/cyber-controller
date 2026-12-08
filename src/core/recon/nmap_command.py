@@ -260,6 +260,11 @@ def _masked(kept: tuple[str, ...]) -> str:
     return REMOVED.join(shlex.quote(part) if part else "" for part in kept)
 
 
+def kept_words(args: tuple[str, ...]) -> list[str]:
+    """Each word of *args* as the record keeps it, not quoted."""
+    return [REMOVED.join(_kept(word, cuts)) for word, cuts in zip(args, _masks(args))]
+
+
 def recorded(args: tuple[str, ...]) -> str:
     """The command as a scan keeps it: ``nmap`` and each word of *args* as ``shlex.join``
     quotes it, with a secret written as [removed]."""

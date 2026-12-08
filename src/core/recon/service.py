@@ -17,7 +17,7 @@ from typing import BinaryIO, Callable
 from . import builtin_scan, nmap_runner, radio, radio_net
 from .builtin_scan import BuiltinOptions
 from .model import SCAN_ID_RE, Host, Scan, new_scan_id
-from .nmap_command import NmapCommand, recorded
+from .nmap_command import NmapCommand, kept_words, recorded
 from .nmap_runner import NmapInfo
 from .radio import BoardInfo, Boards, RadioRefused
 from .radio_model import MAX_SIGHTINGS, Sighting, SurveyLog
@@ -170,9 +170,10 @@ class ReconService:
         # What the user asked for. The path of the binary and the XML file this app adds to
         # the command are left out: neither is theirs. So is the value of --script-args, which
         # can hold a script's password: the scan's header, the history and the JSON export
-        # show the record. Nmap gets the value whole.
+        # show the record, and the targets as the record keeps them. Nmap gets the value whole.
         asked = recorded(full.args)
-        live, folder = self._begin("nmap", label or "Nmap scan", asked, targets,
+        live, folder = self._begin("nmap", label or "Nmap scan", asked,
+                                   kept_words(full.args)[len(command.args):],
                                    f"Nmap {nmap.version}")
         return self._launch(live, lambda **hooks: self._run_nmap(full, nmap, folder, **hooks))
 
