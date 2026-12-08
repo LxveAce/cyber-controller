@@ -2,9 +2,9 @@
 removing the gate.
 
 Every route here changes what protects the app. So every one is refused unless it is asked at
-this computer: the app open to this computer alone, the request from this computer, and no proxy
-in between. A signed-in device on the network reads the gate's state (``/api/gate-status``) and
-nothing more.
+this computer: the app open to this computer alone, and the request made here, as
+:func:`made_here` says, with what it cannot tell. A signed-in device on the network reads the
+gate's state (``/api/gate-status``) and nothing more.
 
 A gate that is set is asked again before it is changed: the current admin password, the key in
 its drive, or the recovery code. A wrong answer is a failed attempt for the gate's cooldown. It
@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 from ipaddress import ip_address
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from flask import jsonify, request
 
@@ -56,22 +57,70 @@ def refusals(view):
     return wrapped
 
 
-def from_loopback() -> bool:
-    """Whether the request came from this computer's own loopback address. A proxy on this
-    computer does too: :func:`made_here` says whether the request was made here."""
+def _loopback_address(text: str) -> bool:
     try:
-        return ip_address(request.remote_addr or "").is_loopback
+        return ip_address(text).is_loopback
     except ValueError:
         return False
 
 
+def from_loopback() -> bool:
+    """Whether the request came from this computer's own loopback address. A proxy on this
+    computer does too: :func:`made_here` says whether the request was made here."""
+    return _loopback_address(request.remote_addr or "")
+
+
+def _names_this_computer(host: str) -> bool:
+    """Whether a request's Host names this computer's loopback: ``localhost`` or a loopback
+    address, with any port. Nothing is looked up."""
+    try:
+        name = urlsplit("//" + host).hostname or ""
+    except ValueError:
+        return False
+    return name == "localhost" or _loopback_address(name)
+
+
+def _host_carried() -> str:
+    """The Host the request itself carries, as Werkzeug reads it, or "" when it carries none.
+    With no Host header, Werkzeug's ``request.host`` is the address the server listens on,
+    which names this computer on a loopback bind."""
+    return request.host if request.headers.get("Host") else ""
+
+
 def made_here(behind_proxy: bool) -> bool:
-    """Whether the request was made at this computer: from its loopback address, with no
-    forwarded header. *behind_proxy* says a proxy is trusted to speak for other addresses.
-    Behind one, every request arrives from this computer, so none can be told to have been made
-    at it."""
-    return (from_loopback() and not behind_proxy
-            and not any(name in request.headers for name in _FORWARDED))
+    """Whether the request was made at this computer: from its loopback address, with a Host
+    header of its own that is ``localhost`` or a loopback address, and with no forwarded header.
+    So a Host that names anything else, a Host that is missing or empty, and any forwarded
+    header, empty or not, are refused. *behind_proxy* says a proxy is trusted to speak for
+    other addresses. Behind one, every request arrives from this computer, so none is taken as
+    made at it, and every route that asks this refuses every request.
+
+    Two cases cannot be told from a request made here: a relay on this computer that writes a
+    loopback name as the Host and adds no forwarded header, and a browser on another computer
+    that reaches its own ``localhost`` through a forwarded port, such as an SSH tunnel. A
+    program that is not a browser can write any Host."""
+    return (from_loopback() and not behind_proxy and _names_this_computer(_host_carried())
+            and not _forwarded())
+
+
+def _forwarded() -> bool:
+    return any(name in request.headers for name in _FORWARDED)
+
+
+def only_here(what: str, behind_proxy: bool, local_only: bool | None = None) -> str:
+    """The words that refuse *what* to a request not made at this computer. *local_only* is
+    how the app is open, for a route that also asks that, and None for one that does not.
+
+    They name the address that works only when the request came from this computer with no
+    proxy set and no forwarded header, and the app is open as the route asks: then only its
+    Host kept it from being taken, and the same request at 127.0.0.1 is. Anything else would be
+    refused there too. A request from the network learns from them nothing that ``SECURITY.md``
+    does not say."""
+    alone = "" if local_only is None else " while the app is open to this computer alone"
+    words = f"{what} only at this computer: in the app's own window, or in a browser on it{alone}."
+    if local_only is not False and from_loopback() and not behind_proxy and not _forwarded():
+        words += " On this computer, use 127.0.0.1 or localhost with the same port."
+    return words
 
 
 def asked_here(local_only: bool, behind_proxy: bool,
@@ -83,8 +132,7 @@ def asked_here(local_only: bool, behind_proxy: bool,
     *behind_proxy* means.
     """
     if not (local_only and made_here(behind_proxy)):
-        raise _Refused(403, "not_here", f"{what} only at this computer: in the app's own window, "
-                       "or in a browser on it while the app is open to this computer alone.")
+        raise _Refused(403, "not_here", only_here(what, behind_proxy, local_only))
 
 
 def sent(*fields: str) -> dict:
