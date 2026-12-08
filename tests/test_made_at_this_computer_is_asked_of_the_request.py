@@ -395,7 +395,7 @@ def web_password(asked):
 HELD = [gate_drives, gate_password, os_choices, diagnostics_report, activity_log_clear,
         firmware_file_upload, flash_file_at_a_place]
 ASKED_NOW = [host_shell_open, generated_password, nmap_program, web_password]
-NOT_ASKED_YET = {host_shell_open, generated_password, nmap_program, web_password}
+NOT_ASKED_YET = {generated_password, nmap_program, web_password}
 
 
 def _sweep():
@@ -418,3 +418,26 @@ def test_every_route_kept_for_this_computer_refuses_a_request_not_made_here(
         assert not refused and reached
     else:
         assert refused and reached == []
+
+
+@pytest.mark.parametrize("form", NOT_MADE_HERE)
+def test_a_shell_is_not_started_for_a_socket_not_made_here(rig, reached, monkeypatch, form):
+    shell_stand_in(monkeypatch, reached)
+    sio = rig(form).socket()
+
+    sio.emit("host_shell_open")
+    assert said(sio) == [("host_shell_output", {"text": REFUSED}),
+                         ("host_shell_status", {"open": False})]
+    sio.emit("host_shell_input", {"data": "whoami\n"})
+    assert said(sio) == [("host_shell_output", {"text": "[host shell not open]\r\n"})]
+    assert reached == []
+
+
+def test_a_shell_is_made_and_started_for_a_socket_made_here(rig, reached, monkeypatch):
+    shell_stand_in(monkeypatch, reached)
+    sio = rig(MADE_HERE).socket()
+
+    sio.emit("host_shell_open")
+    assert said(sio) == [("host_shell_status", {"open": True})]
+    sio.emit("host_shell_input", {"data": "whoami\n"})
+    assert reached == ["shell made", "shell started", "shell typed 'whoami\\n'"]

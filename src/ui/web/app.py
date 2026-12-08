@@ -4015,6 +4015,13 @@ def create_app(
         def on_host_shell_open(_data=None) -> None:
             if not _socket_authed():
                 return
+            if not gate_api.made_here(bool(trusted_proxy_ips)):
+                emit("host_shell_output", {"text": (
+                    "[The host shell opens only at this computer: in the app's own window, or in "
+                    "a browser on it. This connection came another way, so no shell was "
+                    "started.]\r\n")})
+                emit("host_shell_status", {"open": False})
+                return
             sid = request.sid
             with _sids_lock:
                 if sid not in _connected_sids:
