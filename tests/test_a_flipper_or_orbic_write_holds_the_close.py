@@ -2,21 +2,14 @@
 wait for their reservations. This includes backups, which write local files. Only one
 qFlipper command may run at once.
 
-The web qFlipper control and the Rayhunter install run their tool on the request's own thread,
-outside the engine's board work. Each reserves itself as work that must finish, so that a close
-asked while it runs names it and waits for it, instead of saying nothing is running. A qFlipper
-backup only reads the Flipper and is not reserved. One run of qFlipper-cli runs at a time, a
-backup among them.
-
-Every tool is stood in for, and the stand-in asks the close from inside the run. No program is
-started, no port is opened and nothing is fetched. A second request made while one runs is made
-on the same thread in a context of its own, as a second thread would make it, so that the two do
-not share Flask's ``g``.
+Fake tools request a close mid-run. A second request gets its own Flask context to avoid
+sharing g. No programs, ports or network access are needed.
 """
 from __future__ import annotations
 
 import contextvars
 import sys
+import threading
 
 import pytest
 
@@ -43,6 +36,7 @@ from tests.test_web_send_gate import _creds, rig, settings  # noqa: F401
 CLI = "C:/tools/qFlipper-cli.exe"
 FLIPPER = "the Flipper over USB"
 FIRMWARE = "The board may be left without working firmware."
+INCOMPLETE = "The backup folder would be left incomplete."
 CLOSING = "Cyber Controller is closing, so this was not started."
 
 
@@ -117,14 +111,51 @@ def test_a_qflipper_write_is_named_by_the_close_and_held_until_it_ends(
     assert nothing_reserved(here)
 
 
-def test_a_qflipper_backup_reads_the_flipper_and_is_not_held(here, monkeypatch, tmp_path):
+def test_a_qflipper_backup_is_named_by_the_close_and_held_until_it_ends(here, monkeypatch,
+                                                                       tmp_path):
+    """A backup only reads the Flipper, and writes a folder of this computer: a close in its
+    middle leaves a folder that looks like a backup and is not whole."""
     tool = Tool(here, monkeypatch)
 
     answer = control(here, "backup", tmp_path)
 
-    assert answer.status_code == 200
-    (_decision, work), = tool.seen
-    assert work == ()
+    assert (answer.status_code, answer.get_json()["wrote"]) == (200, False)
+    (decision, _work), = tool.seen
+    assert decision.may_close is False
+    assert decision.work == (CloseWork("qFlipper backup", FLIPPER, "unknown", INCOMPLETE, False,
+                                       "on"),)
+    assert nothing_reserved(here)
+
+
+def test_the_close_waits_for_a_qflipper_backup_on_another_thread(here, monkeypatch, tmp_path):
+    """The test controls when the backup ends. The timeout must outlast it."""
+    monkeypatch.setattr(server_lifecycle, "FLASH_WAIT_SECONDS", 120)
+    entered, finish = threading.Event(), threading.Event()
+
+    def backup(argv, on_line, *, result=False):
+        entered.set()
+        assert finish.wait(timeout=60), "the test never let the backup end"
+        return flash_core.StreamResult(0, True)
+
+    monkeypatch.setattr(flash_core, "_run_stream", backup)
+    close, safe, answers = here.app.extensions["cc_close_hold"], threading.Event(), []
+    close.on_safe(safe.set)
+    running = threading.Thread(target=lambda: answers.append(control(here, "backup", tmp_path)),
+                               daemon=True)
+    running.start()
+    try:
+        assert entered.wait(timeout=60)
+        decision = close.request()
+        close.close_when_safe()
+
+        assert decision.may_close is False
+        assert [item.consequence for item in decision.work] == [INCOMPLETE]
+        assert not safe.is_set()
+    finally:
+        finish.set()
+        running.join(timeout=60)
+    assert safe.wait(timeout=60)
+    assert [answer.status_code for answer in answers] == [200]
 
 
 def test_a_qflipper_write_that_raises_is_let_go(here, monkeypatch, tmp_path):
@@ -140,8 +171,9 @@ def test_a_qflipper_write_that_raises_is_let_go(here, monkeypatch, tmp_path):
     assert nothing_reserved(here)
 
 
-def test_a_qflipper_write_let_in_before_the_close_began_is_not_started(here, monkeypatch,
-                                                                     tmp_path):
+@pytest.mark.parametrize("op", ["wipe", "backup"])
+def test_a_qflipper_op_let_in_before_the_close_began_is_not_started(here, monkeypatch, tmp_path,
+                                                                    op):
     tool = Tool(here, monkeypatch)
 
     def found_as_the_close_begins():
@@ -150,7 +182,49 @@ def test_a_qflipper_write_let_in_before_the_close_began_is_not_started(here, mon
 
     monkeypatch.setattr(qflipper_tool, "find_qflipper", found_as_the_close_begins)
 
-    answer = control(here, "wipe", tmp_path)
+    answer = control(here, op, tmp_path)
+
+    assert (answer.status_code, answer.get_json()) == (503, {"error": CLOSING})
+    assert tool.argvs == []
+    assert nothing_reserved(here)
+
+
+class CloseAtTheLock:
+    """Start closing on the thread that armed the lock, just before it acquires
+    _start_lock. Only a check inside the lock can see this close.
+    """
+
+    def __init__(self, web):
+        begin = web.app.extensions["cc_begin_close"]
+        self.cell = dict(zip(begin.__code__.co_freevars, begin.__closure__))["_start_lock"]
+        self.lock, self.begin, self.armed = self.cell.cell_contents, begin, None
+        self.cell.cell_contents = self
+
+    def arm(self):
+        self.armed = threading.current_thread()
+
+    def __enter__(self):
+        if self.armed is threading.current_thread():
+            self.armed = None
+            self.begin()
+        return self.lock.__enter__()
+
+    def __exit__(self, *exc):
+        return self.lock.__exit__(*exc)
+
+
+@pytest.mark.parametrize("op", ["wipe", "backup"])
+def test_a_qflipper_op_that_comes_to_the_lock_as_the_close_begins_is_not_started(
+        here, monkeypatch, tmp_path, op):
+    tool, lock = Tool(here, monkeypatch), CloseAtTheLock(here)
+
+    def found_and_armed():
+        lock.arm()
+        return qflipper_tool.QFlipperTools(CLI, None, "PATH")
+
+    monkeypatch.setattr(qflipper_tool, "find_qflipper", found_and_armed)
+
+    answer = control(here, op, tmp_path)
 
     assert (answer.status_code, answer.get_json()) == (503, {"error": CLOSING})
     assert tool.argvs == []

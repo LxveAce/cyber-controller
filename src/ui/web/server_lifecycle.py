@@ -51,6 +51,8 @@ class TrackedWork:
 
 
 def close_work_facts(kind: str, phase: str) -> tuple[str, bool]:
+    if kind == "qFlipper backup":
+        return "The backup folder would be left incomplete.", False
     if kind == "OS image":
         if phase in ("writing", "read-back"):
             return "The drive may be incomplete and need another write.", False

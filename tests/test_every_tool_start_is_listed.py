@@ -201,8 +201,7 @@ STARTS = {
         "create_app.api_qflipper_control": Start(
             RESERVED, {"flash_core._run_stream": 1},
             "The web qFlipper control runs an update, restore, erase, wipe or backup on the "
-            "request's thread, and the request reserves each but a backup as work that must "
-            "finish."),
+            "request's thread, and the request reserves each as work that must finish."),
     },
 }
 

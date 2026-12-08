@@ -1308,23 +1308,22 @@ def create_app(
             said.append(line)
             log_lines.append(str(line))
 
-        # A backup only reads the Flipper. Every other op writes it, so the close names it and
-        # waits for it. Each op holds the Flipper while it runs, as a flash of one does: what
-        # qFlipper-cli does with two runs at once is not known.
+        # Wait for both reads and writes on close. Interrupting a write can leave the
+        # Flipper unbootable, and a partial backup can look complete. Serialize both
+        # because qFlipper-cli's behavior with concurrent runs is unknown.
         writes = op != "backup"
         with contextlib.ExitStack() as held:
             with _start_lock:
-                if writes and _closing.is_set():
+                if _closing.is_set():
                     return _closing_answer()
                 try:
                     held.enter_context(qflipper_tool.the_flipper(f"qFlipper {op}"))
                 except qflipper_tool.FlipperBusy as busy:
                     return jsonify({"error": str(busy)}), 409
-                if writes:
-                    held.callback(work.reserve(
-                        f"qFlipper {op}", must_finish=True,
-                        kind="erase" if op == "erase" else f"qFlipper {op}",
-                        target=_FLIPPER_OVER_USB))
+                held.callback(work.reserve(
+                    f"qFlipper {op}", must_finish=True,
+                    kind="erase" if op == "erase" else f"qFlipper {op}",
+                    target=_FLIPPER_OVER_USB))
             run = flash_core.stream_result(flash_core._run_stream(argv, capture, result=True),
                                            said)
         outcome = flash_core.tool_ended(run.code, cli, seen_gone=run.seen_gone,
