@@ -592,6 +592,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
+- `python -m src.core.mission_runner FILE --execute` now opens the port of each step that will run, at the saved serial baud, and sends the mission there. It used to open none, so every step failed with "No open connection". If one of those ports is missing, cannot be opened, or shows its Dead Man's Switch prompt as it opens, nothing is sent to any board and the command says which. A gate whose prompt went by before the port opened shows nothing, and the first line sent to it counts as a wrong password, as a typed line does. Between two lines to one board the command waits for the board's answer. A write that may have reached a board is shown as not known, and nothing after it is sent. At the end the command names the ports it sent lines to and says that it does not stop what they run.
+- A mission step that runs only after the step before it succeeds is no longer sent when that step was refused, was not run, or went to a Flipper whose command line was not open. The run and the dry run show it as not run.
 
 ## [2.0.1] — 2026-09-04
 
