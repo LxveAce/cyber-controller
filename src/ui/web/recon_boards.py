@@ -57,18 +57,20 @@ class AppBoards:
 
     def send(self, port: str, command: str) -> None:
         """The send's answer says under ``disposition`` how much of the line went, and that
-        alone is read, never its status or its words. All of it, in a 200, is a command sent.
-        None of it is a refusal, with the send's words. Any other answer, one without the
-        field among them, is not known: the board may have taken the command."""
+        alone decides, never its status or its words. All of it, in a 200 with no error, is a
+        command sent. None of it is a refusal. Any other answer, one without the field among
+        them, is not known: the board may have taken the command. The send's ``error`` is what
+        a person reads only when it is text; else the survey says it in its own words."""
         status, body = self._send(port, command)
         answer = body if isinstance(body, dict) else {}
         went, said = answer.get("disposition"), answer.get("error")
-        if went is WriteDisposition.HOST_WRITE_COMPLETE and status == 200:
+        if went is WriteDisposition.HOST_WRITE_COMPLETE and status == 200 and "error" not in answer:
             return
+        words = said if isinstance(said, str) and said.strip() else ""
         if went is WriteDisposition.DEFINITELY_NOT_WRITTEN:
-            raise RadioRefused(said or NOT_SENT.format(command=command, port=port))
-        if went is WriteDisposition.DELIVERY_UNCERTAIN and said:
-            raise SendNotKnown(said)
+            raise RadioRefused(words or NOT_SENT.format(command=command, port=port))
+        if went is WriteDisposition.DELIVERY_UNCERTAIN and words:
+            raise SendNotKnown(words)
         raise SendNotKnown(SEND_NOT_KNOWN.format(command=command, port=port))
 
     def watch(self, port: str, heard: Callable[[str, dict, str], None]) -> Callable[[], None]:

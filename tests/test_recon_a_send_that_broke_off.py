@@ -274,6 +274,26 @@ def test_a_command_held_back_with_no_words_of_the_send_names_the_command_and_the
         RadioRefused, "scanall was not sent to the board on COM3.")
 
 
+#: Words of an answer that are no text a person can read.
+NO_TEXT = {"a dict": {"bad": True}, "a list": ["bad"], "a number": 17, "a truth": True,
+           "an empty text": "", "a text of spaces": " \t "}
+
+
+@pytest.mark.parametrize("words", NO_TEXT)
+def test_words_of_the_send_that_are_no_text_give_way_to_the_survey_s_own(words):
+    error = NO_TEXT[words]
+
+    assert [_answered(status, {"error": error, "disposition": went}) for status, went in (
+        (500, NONE), (502, SOME), (200, ALL))] == [
+        (RadioRefused, HELD), (SendNotKnown, OWN), (SendNotKnown, OWN)]
+
+
+@pytest.mark.parametrize("error", ["It went.", ""])
+def test_a_200_that_says_all_of_it_went_and_holds_an_error_is_not_known(error):
+    assert _answered(200, {"status": "sent", "error": error, "disposition": ALL}) == (
+        SendNotKnown, OWN)
+
+
 #: Answers no send gives, none of which says how much of the line went.
 WITHOUT_A_DISPOSITION = {
     "a 500 with no body": (500, None),
@@ -358,6 +378,10 @@ MISREAD = {
     "a 200 that is not ok": (200, {"ok": False}),
     "a 200 that says unknown": (200, {"status": "unknown", "error": "It may have gone."}),
     "a 500 with words of its own": (500, {"error": "A new failure."}),
+    "maybe some, with words that are no text": (
+        502, {"status": "unknown", "error": {"bad": True}, "disposition": SOME}),
+    "all of it in a 200 that holds an error": (
+        200, {"status": "sent", "error": "It went.", "disposition": ALL}),
 }
 
 
@@ -391,3 +415,15 @@ def test_a_stop_the_app_refused_still_says_the_board_could_not_be_told():
     assert ran.result.warnings == [
         "The board could not be told to stop: No active connection on SIM7"]
     assert radio.SEND_NOT_KNOWN not in ran.result.warnings
+
+
+def test_a_survey_held_back_by_words_that_are_no_text_names_its_command_and_its_port():
+    held = (500, {"error": {"bad": True}, "disposition": NONE})
+
+    start = Survey(Answering("scanall", *held), stop_after=0).result
+    stop = Survey(Answering("stopscan", *held), stop_after=0).result
+
+    assert (start.state, start.message) == (
+        "failed", NOT_SENT.format(command="scanall", port="SIM7"))
+    assert stop.warnings == ["The board could not be told to stop: "
+                             + NOT_SENT.format(command="stopscan", port="SIM7")]
