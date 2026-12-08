@@ -667,6 +667,26 @@ def test_a_board_that_goes_on_printing_after_a_stop_line_is_sent_no_scan(monkeyp
     assert board.written == ["stopscan"]
 
 
+# What a board can go on printing that makes no line: a line end on its own, which the reader
+# drops, and a piece of a row whose line end has not come.
+NO_LINE = {**{f"a blank {name}": end for name, end in ENDS.items()},
+           "a piece of a row": b"-61 Device: Head"}
+
+
+@pytest.mark.parametrize("bytes_", NO_LINE.values(), ids=NO_LINE.keys())
+def test_bytes_that_make_no_line_after_the_stop_line_start_the_quiet_again(monkeypatch, bytes_):
+    # A name's stop line, then the board prints bytes every 0.2 s up to 0.8 s and no line. The
+    # board's own stop line never comes.
+    board = StillPrinting(monkeypatch, then=FORGED_STOP,
+                          rows=[(0.2 * at, bytes_) for at in range(1, 5)])
+    board.answers["pingscan"] = quiet(b"pingscan", PING)
+
+    Job(board, NetScan("ping"), seconds=5, clock=board.clock)
+
+    assert 0.8 <= board.last_printed < 0.9
+    assert board.written_at("pingscan") - board.last_printed >= radio_net.QUIET_S
+
+
 def names_in_the_air(seed: int) -> bytes:
     """A row whose name writes, in an order the seed gives, hosts, a port, a stop, an ARP start
     and a prompt, whole and in pieces."""

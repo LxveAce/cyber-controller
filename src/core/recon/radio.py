@@ -2,9 +2,9 @@
 
 A survey sends the board one command to start a scan and one to stop it, and in between turns
 what the board prints into sightings. It opens no port and writes to none itself. The app
-hands it three things (:class:`Boards`): which boards are there, the app's one gated send, and
-the parsed lines of a port. :class:`Link` is one job's use of those three, and the scans of a
-joined network (:mod:`radio_net`) hold one too.
+hands it what it needs (:class:`Boards`): which boards are there, the app's one gated send, the
+parsed lines of a port, and when the port last read bytes. :class:`Link` is one job's use of
+those, and the scans of a joined network (:mod:`radio_net`) hold one too.
 
 What the board prints, and when, is from the firmware source at v1.20.0 (511bb36):
 ``scanall`` and ``sniffbt`` print a start line only when they do start
@@ -69,6 +69,12 @@ class Boards(Protocol):
         """Whether the port is still open."""
         ...
 
+    def heard_at(self, port: str) -> object:
+        """The reader's stamp of the last read of *port* that held a byte, or None before any
+        came. A line end on its own and a piece of a line count, though they make no parsed
+        line. Only a change is read from it."""
+        ...
+
 
 @dataclass(frozen=True)
 class Mode:
@@ -128,6 +134,7 @@ class Link:
         self._boards, self._on_output = boards, on_output
         self._heard: queue.Queue[tuple[str, dict, str]] = queue.Queue()
         self._unwatch: Callable[[], None] = lambda: None
+        self._stamp: object = None
 
     def open(self) -> None:
         """Start hearing the port. Raises :class:`RadioRefused` when nothing reads it."""
@@ -144,6 +151,14 @@ class Link:
 
     def connected(self) -> bool:
         return self._boards.connected(self.board.port)
+
+    def heard(self) -> bool:
+        """Whether the port read bytes since this was last asked, also bytes that made no line.
+        The serial reader's stamp has the resolution of the system's clock, so a read within the
+        same tick as the last one seen is not told apart from it."""
+        stamp = self._boards.heard_at(self.board.port)
+        heard, self._stamp = stamp != self._stamp, stamp
+        return heard
 
     def one(self, wait_s: float) -> tuple[str, dict] | None:
         """The next parsed line within *wait_s*, put into the output, or None."""

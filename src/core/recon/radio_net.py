@@ -301,11 +301,12 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
 
 
 def _quiet(link: Link) -> bool:
-    """Read the board's lines until it has said that it stopped and then printed nothing for
-    ``QUIET_S``. Each line goes to the output and is nothing more: one after the stop line starts
-    the quiet again. False when that has not happened within ``STOP_WITHIN_S`` and ``QUIET_S``."""
+    """Read the board's lines until it has said that it stopped and then its port read no byte
+    for ``QUIET_S``. Each line goes to the output and is nothing more. Any byte after the stop line
+    starts the quiet again, also a line end on its own and a piece of a line, which make no line.
+    False when that has not happened within ``STOP_WITHIN_S`` and ``QUIET_S``."""
     deadline = link.clock() + STOP_WITHIN_S + QUIET_S
-    heard_at = None                  # when the last line since the stop line came
+    heard_at = None                  # when the port last read a byte since the stop line
     while True:
         now = link.clock()
         if heard_at is not None and now - heard_at >= QUIET_S:
@@ -313,7 +314,11 @@ def _quiet(link: Link) -> bool:
         if now >= deadline:
             return False
         event = link.one(min(link.poll_s, deadline - now))
-        if event is not None and (heard_at is not None or event[0] == "scan_stopped"):
+        if heard_at is None:
+            if event is not None and event[0] == "scan_stopped":
+                link.heard()         # the bytes up to the stop line are behind it
+                heard_at = link.clock()
+        elif link.heard() or event is not None:
             heard_at = link.clock()
 
 

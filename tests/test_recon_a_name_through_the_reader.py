@@ -8,6 +8,7 @@ without opening a port.
 """
 from __future__ import annotations
 
+import itertools
 from types import SimpleNamespace
 
 import pytest
@@ -50,7 +51,10 @@ class Board:
     the bytes the board prints."""
 
     def __init__(self, monkeypatch) -> None:
-        monkeypatch.setattr(serial_handler, "time", SimpleNamespace(monotonic=lambda: 100.0))
+        # The reader stamps each read that held a byte, each later than the one before.
+        reads = itertools.count(100)
+        monkeypatch.setattr(serial_handler, "time",
+                            SimpleNamespace(monotonic=lambda: float(next(reads))))
         self.sent: list[str] = []
         self.written: list[str] = []
         self.is_connected = True
@@ -84,6 +88,9 @@ class Board:
 
     def connected(self, port: str) -> bool:
         return self.is_connected
+
+    def heard_at(self, port: str) -> float | None:
+        return getattr(self.conn, "heard_at", None)
 
     def watch(self, port: str, heard):
         def on_event(event, from_port):
