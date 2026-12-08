@@ -155,6 +155,7 @@ def test_a_new_trail_is_whole_before_it_takes_its_name(store, monkeypatch):
         map_trails.to_geojson(points), separators=(",", ":")).encode()
     assert map_trails.read((store / name).read_bytes()) == [tuple(p) for p in points]
     assert len(secured) == 1 and secured[0][0].suffix == ".part"
+    assert secured[0][0].parent == store
     assert secured[0][1] == b""
 
 
@@ -213,6 +214,7 @@ def test_a_failed_part_write_or_move_keeps_the_old_bytes(store, monkeypatch):
             return self.file.__exit__(*args)
 
         def write(self, data):
+            assert not list(store.glob("*.taken"))
             self.file.write(data[:10])
             raise OSError(28, "No space left on device")
 
@@ -289,6 +291,8 @@ def test_a_name_cannot_reach_outside_the_store_or_a_device(store, monkeypatch):
                         raising=False)
     monkeypatch.setattr(os, "replace", lambda src, dst: (
         safe(src, lambda p: None), safe(dst, lambda p: None), real_replace(src, dst))[2])
+    assert map_trails._stem("COM3") == "_COM3"
+    assert map_trails._stem("nul.trip") == "_nul.trip"
     assert map_trails.save("COM3", [[1, 2]]) == "_COM3.geojson"
     assert map_trails.save("nul.trip", [[1, 2]]) == "_nul.trip.geojson"
     assert map_trails.save("../../x", [[1, 2]]) == "_.._x.geojson"
@@ -325,8 +329,9 @@ def test_open_and_list_leave_every_file_as_it_was(store, monkeypatch):
         def __exit__(self, *args):
             return self.file.__exit__(*args)
 
-        def read(self, length):
+        def read(self, length=None):
             asked.append(length)
+            assert length is not None
             assert length <= map_trails.MOST_BYTES + 1
             return self.file.read(length)
 
@@ -359,16 +364,21 @@ def test_open_rejects_names_that_are_not_files_in_its_folder(store, monkeypatch)
     asked = []
 
     def checked_isfile(path):
+        assert Path(path).parent == store
+        assert not map_trails.kept_files.is_device_name(Path(path).name)
         asked.append(path)
         return real_isfile(path)
 
     def checked_open(path, mode):
+        assert Path(path).parent == store
+        assert not map_trails.kept_files.is_device_name(Path(path).name)
         asked.append(path)
         return real_open(path, mode)
 
     monkeypatch.setattr(os.path, "isfile", checked_isfile)
     monkeypatch.setattr(map_trails, "open", checked_open, raising=False)
-    for name in ("COM3.geojson", "sub/x.geojson", "C:x.geojson", "x.txt"):
+    for name in ("COM3.geojson", "sub/x.geojson", "C:x.geojson", "x.txt",
+                 "../escape.geojson"):
         before = len(asked)
         assert map_trails.load(name) is None
         assert len(asked) == before
