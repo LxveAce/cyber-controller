@@ -44,6 +44,7 @@ def test_route_requires_sign_in_and_request_token(tmp_path, monkeypatch):
     path.write_text(CSV, encoding="utf-8")
     app, _ = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
     try:
+        app.config["map_points"] = ["existing layer"]
         client = app.test_client()
         url = "/api/maps/import-file"
         assert client.post(url, json={"path": str(path)}).status_code == 401
@@ -69,6 +70,15 @@ def test_route_requires_sign_in_and_request_token(tmp_path, monkeypatch):
                              headers={"X-CSRF-Token": "test-token"})
         assert absent.status_code == 404
         assert absent.get_json()["code"] == "not_found"
+        empty = tmp_path / "empty.wiglecsv"
+        empty.write_bytes(CSV.rsplit("\n", 2)[0].encode("utf-8") + b"\n")
+        no_points = client.post(url, json={"path": str(empty)},
+                                headers={"X-CSRF-Token": "test-token"})
+        assert no_points.status_code == 422
+        assert no_points.get_json()["code"] == "no_points"
+        assert no_points.get_json()["ok"] is False
+        assert "points" not in no_points.get_json()
+        assert app.config["map_points"] == ["existing layer"]
     finally:
         app.extensions["cc_begin_close"]()
         app.extensions["cc_finish_close"]()
