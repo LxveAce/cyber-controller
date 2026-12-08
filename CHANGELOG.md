@@ -595,6 +595,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The activity log keeps a torn or unreadable last line where it was written. Opening the log used to take such a line off, and a record written after a line of text that was no record began the chain again in the same file without saying so. Now the next record sets that file aside as it is and starts a new one with a record that says the chain cannot be linked across the break, as it already did after a whole line with no hash. The check of the whole log says where the chain breaks. A last record that lost only its line end, or has NUL bytes after it, is still kept and given its line end. While another program holds the log, the record is counted as not written.
 - Each such break takes one of the activity log's three older file places. When none is left, nothing more is written until room is made, and the activity card now says so and how: delete the oldest older file, or clear the log with Clear.
 - When the activity log stops because no older file place is left, the activity card no longer puts the app's own reason after "The system said": the system said nothing. A record the system refused is still shown with what the system said.
+- Opening the activity log takes off only the NUL bytes that a power cut can leave after the last record. A blank, a tab, a carriage return or a line end after them used to go with them; now it stays.
+- A record that NUL bytes follow is now mended while the app runs too, as it is when the log is opened. It used to be set aside with its file as a broken end and was shown no more.
+- After a restart, a log that is still stopped because no older file place is left says so on the activity card, with how to make room, as it did before the restart. It used to say only how many records were not written. When the files show no such stop, the card says that the reason was not kept over the restart and that the next record is tried as usual.
+- When another program held a file of the activity log, the activity card now also says what the system said, as it does for every other refusal of the system.
 
 ## [2.0.1] — 2026-09-04
 
