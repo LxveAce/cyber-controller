@@ -287,7 +287,7 @@ def _given(**how):
 def _answer(*args, **kwargs):
     try:
         return map_trails.save(*args, **kwargs)
-    except (map_trails.NameTaken, map_trails.NameInProgress) as refused:
+    except (map_trails.NameTaken, map_trails.NameInProgress, map_trails.NotWritten) as refused:
         return refused
 
 
@@ -423,9 +423,9 @@ def test_names_held_past_the_wait_save_nothing_and_say_so(store, monkeypatch, ye
     monkeypatch.setattr(kept_files, "names_locked", _given(clock=clock.read,
                                                            sleep=clock.sleep))
     with _held_elsewhere(store):
-        with pytest.raises(map_trails.NameInProgress) as refused:
-            map_trails.save("meet", [[1, 1]], replace_name=yes)
-    assert str(refused.value) == BUSY_WORDS
+        answer = _answer("meet", [[1, 1]], replace_name=yes)
+    assert isinstance(answer, map_trails.NameInProgress), answer
+    assert str(answer) == BUSY_WORDS
     assert clock.asked == {0.05}
     assert 10.0 <= clock.now < 10.1
     assert (store / "meet.geojson").read_bytes() == before
@@ -663,11 +663,10 @@ def test_a_marker_of_the_old_kind_holds_no_name(store, mark, age):
     for marker in left:
         marker.write_bytes(owner)
         os.utime(marker, (then, then))
-    assert map_trails.save("meet", [[1, 1]]) == "meet.geojson"
-    with pytest.raises(map_trails.NameTaken) as refused:
-        map_trails.save("meet", [[2, 2]])
-    assert refused.value.name == "meet.geojson"
-    assert map_trails.save("meet", [[3, 3]], replace_name="meet.geojson") == "meet.geojson"
+    assert _answer("meet", [[1, 1]]) == "meet.geojson"
+    refused = _answer("meet", [[2, 2]])
+    assert isinstance(refused, map_trails.NameTaken) and refused.name == "meet.geojson"
+    assert _answer("meet", [[3, 3]], replace_name="meet.geojson") == "meet.geojson"
     assert [row["name"] for row in map_trails.known()] == ["meet.geojson"]
     assert map_trails.load("meet.geojson") == [(3.0, 3.0)]
     assert not list(store.glob("*.part"))

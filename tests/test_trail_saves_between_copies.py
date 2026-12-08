@@ -144,7 +144,7 @@ def test_two_copies_save_one_new_name_and_the_second_is_told_it_is_kept(store, c
     copies.let("A-go")
     assert copies.answer("A") == {"saved": "meet.geojson"}
     second = copies.answer("B")
-    assert second["refused"] == "NameTaken" and second["name"] == "meet.geojson"
+    assert second.get("refused") == "NameTaken" and second["name"] == "meet.geojson"
     assert _points(store, "meet.geojson") == [(1.0, 1.0)]
     assert sorted(p.name for p in store.iterdir()) == ["meet.geojson", NAMES_LOCK]
 
@@ -175,7 +175,7 @@ def test_a_yes_for_one_spelling_meets_the_spelling_the_first_copy_kept(store, co
     copies.let("A-go")
     assert copies.answer("A") == {"saved": "MEET.geojson"}
     second = copies.answer("B")
-    assert second["refused"] == "NameTaken" and second["name"] == "MEET.geojson"
+    assert second.get("refused") == "NameTaken" and second["name"] == "MEET.geojson"
     assert _points(store, "MEET.geojson") == [(1.0, 1.0)]
     assert _trails(store) == ["MEET.geojson"]
 
