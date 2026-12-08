@@ -1207,12 +1207,34 @@ def test_the_policy_hint_says_what_both_means(capsys):
 def test_an_unlock_with_nobody_at_the_console_says_the_vault_waits(home, monkeypatch, capsys):
     a_gate_with_both(home, code=False)
     monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": "p0")
+    monkeypatch.setattr(access_gate, "_has_console", lambda: False)
+    before = home.header.read_bytes()
 
     assert access_gate.enforce("console") is True
 
+    said = capsys.readouterr().err
     assert ("The encrypted vault still opens with the password alone or the key alone, until "
-            "it is changed over to need both.\nChoose 'both' again (cyber-controller "
-            "--gate-policy both, or Settings) to finish it.\n") in capsys.readouterr().err
+            "it is changed over to need both.\nA recovery code has to be confirmed first. In "
+            "Settings, Access Gate, make a recovery code, type its last four characters back to "
+            "confirm it and choose 'both' again, or run cyber-controller --gate-policy both and "
+            "type CODE.\n") in said
+    assert "to finish it" not in said and home.header.read_bytes() == before
+
+
+@pytest.mark.parametrize("policy, kept", [("password", "key"), ("key", "password")])
+def test_an_unlock_with_nobody_at_the_console_says_a_kept_slot_is_taken_by_choosing_again(
+        home, monkeypatch, capsys, policy, kept):
+    a_gate_with_both(home, code=False)
+    pk.set_policy(policy)
+    monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": "p0")
+    monkeypatch.setattr(access_gate, "_has_console", lambda: False)
+
+    assert access_gate.enforce("console") is True
+
+    assert (f"The encrypted vault still opens with the {kept} alone too, though a start asks only "
+            f"for the {policy}.\nChoose '{policy}' again (cyber-controller --gate-policy {policy}, "
+            "or Settings) to finish it.\n") in capsys.readouterr().err
+    assert reads_what_was_stored({kept: {"password": b"p0", "key": home.key()}[kept]})
 
 
 def answering(monkeypatch, *answers) -> list:

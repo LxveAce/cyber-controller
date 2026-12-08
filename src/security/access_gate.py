@@ -398,7 +398,9 @@ def _ask_about_what_still_opens(gui: bool, typed: Optional[str]) -> None:
     print(still, file=sys.stderr)
     if not _has_console():
         print(f"Choose '{policy}' again (cyber-controller --gate-policy {policy}, or Settings) "
-              "to finish it.", file=sys.stderr)
+              "to finish it." if yes_answers else
+              f"A recovery code has to be confirmed first. {gate_admin.WAY_TO_BOTH}",
+              file=sys.stderr)
         return
     print(price, file=sys.stderr)
     answer = _answer(STILL_OPENS_QUESTION if yes_answers else BOTH_QUESTION)
