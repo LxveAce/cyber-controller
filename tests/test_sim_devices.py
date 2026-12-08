@@ -24,7 +24,7 @@ from src.core.serial_handler import ConnectionState
 from src.models.device import Device
 from src.protocols.marauder import MarauderProtocol
 from tests.support.sim_devices import SimConnection, plug
-from tests.support.sim_gate import PROMPT, BootLog, Gate, Silent, wrong_line
+from tests.support.sim_gate import PROMPT, BootLog, Gate, Printed, Silent, wrong_line
 from tests.support.sim_marauder import BLUETOOTH_START
 from tests.support.sim_marauder import (
     ARP_BANNER,
@@ -118,6 +118,16 @@ def test_an_empty_line_is_not_delivered():
     conn.power_on()
 
     assert lines == [PROMPT]
+
+
+def test_a_board_printing_embedded_line_ends_delivers_separate_lines():
+    conn = SimConnection("SIM1", Silent())
+    lines = heard(conn)
+    conn.connect()
+
+    conn._print([Printed(0, "one\ntwo\r\nthree\rfour")])
+
+    assert lines == ["one", "two", "three", "four"]
 
 
 def test_opening_the_port_does_not_restart_the_board_and_closed_ports_hear_nothing():

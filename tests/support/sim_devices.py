@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import heapq
 import itertools
+import re
 import threading
 import time
 from typing import Any, Callable
@@ -176,11 +177,14 @@ class SimConnection:
         that raises does not stop the others."""
         if not line or not self.is_connected:
             return
-        for cb in list(self._line_callbacks):
-            try:
-                cb(line)
-            except Exception as error:  # noqa: BLE001 - kept for the test to look at
-                self.listener_errors.append(error)
+        for part in re.split(r"[\r\n]+", line):
+            if not part:
+                continue
+            for cb in list(self._line_callbacks):
+                try:
+                    cb(part)
+                except Exception as error:  # noqa: BLE001 - kept for the test to look at
+                    self.listener_errors.append(error)
 
     def _tell(self, state: ConnectionState) -> None:
         for cb in list(self._state_callbacks):
