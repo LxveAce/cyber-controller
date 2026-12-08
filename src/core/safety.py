@@ -41,7 +41,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from src.protocols.base import CommandInfo
+from src.protocols.base import BaseProtocol, CommandInfo, _normalized
 
 log = logging.getLogger(__name__)
 
@@ -264,12 +264,12 @@ def command_danger(command: str, firmware: str = "", relayed: str = "") -> str:
     from src.protocols import get_protocol, resolve_protocol_name
 
     if relayed:
-        info = get_protocol(relayed).command_info(command)
-        if info is not None:
-            return _reading(command, info)
+        protocol = get_protocol(relayed)
+        if protocol.command_info(command) is not None:
+            return _line_reading(command, protocol)
     if resolve_protocol_name(firmware) == "lxvenode":
         return worst_catalog_danger(command)
-    return _reading(command, get_protocol(firmware).command_info(command))
+    return _line_reading(command, get_protocol(firmware))
 
 
 def device_danger(command: str, device: Any) -> str:
@@ -296,16 +296,23 @@ def worst_catalog_danger(command: str) -> str:
     """The most dangerous reading of a line across every registered firmware's catalog."""
     from src.protocols import PROTOCOLS
 
-    return worst_of(*(_reading(command, cls().command_info(command))
-                      for cls in dict.fromkeys(PROTOCOLS.values())))
+    return worst_of(*(_line_reading(command, cls()) for cls in dict.fromkeys(PROTOCOLS.values())))
+
+
+def _line_reading(command: str, protocol: BaseProtocol) -> str:
+    """Danger class of *command* under *protocol*'s catalog: the worse of the line read as it is
+    written and read as the command it spells in another case or with other blanks. Whether a
+    firmware runs a command written that way is not known, so the reading takes the worse."""
+    return worst_of(_reading(command, protocol.command_info(command)),
+                    _reading(command, protocol.folded_command_info(command)))
 
 
 def _reading(command: str, info: CommandInfo | None) -> str:
     """Danger class of *command* by its catalog entry *info*, with the transmit floor."""
-    typed = " ".join(command.split())
+    typed = _normalized(command)
     danger = classify(command, info)
-    is_catalog_name = info is not None and info.name == typed
-    if not danger and not is_catalog_name and typed.lower().startswith(_TRANSMIT_PREFIXES):
+    is_catalog_name = info is not None and _normalized(info.name) == typed
+    if not danger and not is_catalog_name and typed.startswith(_TRANSMIT_PREFIXES):
         return LAB_ONLY
     return danger
 

@@ -19,6 +19,7 @@ from flask import session
 
 from src.config import settings as app_settings
 from src.core import device_manager as dm_module
+from src.core import safety
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
@@ -299,8 +300,6 @@ def test_a_known_device_name_asks_before_a_catalog_only_transmit(rig):
 
 
 def test_name_fallback_never_lowers_the_base_reading_of_any_catalog_line(rig, monkeypatch):
-    from src.core import safety
-
     monkeypatch.setattr(webapp.RateLimiter, "allow", lambda self, *_a, **_k: True)
     conn = rig.open("COM7", "")
     device = rig.dm.get_device("COM7")
@@ -1354,6 +1353,42 @@ def test_a_refused_fire_is_shown_on_the_board_s_terminal(rig, monkeypatch):
     lines = [data["line"] for event, data in emitted if event == "serial_output"]
     assert lines == ["[rule 'r' did not fire: the target's name reads as a dangerous command]"]
     hub.close()
+
+
+@pytest.mark.parametrize(("ssid", "wire", "said"), [
+    ("start", [], ["[rule 'r' did not fire: the target's name reads as a dangerous command]"]),
+    ("lab-ap", ["lab-ap\n"], None),
+])
+def test_a_name_that_spells_a_dangerous_command_in_lower_case_does_not_fire(
+        rig, monkeypatch, ssid, wire, said):
+    hub, conn, emitted = _rules(rig, monkeypatch, firmware="bluestress")
+    assert _add_rule(rig, "{ssid}").get_json()["enabled"] is True
+
+    _see_ap(rig, ssid=ssid)
+    assert conn.wire == wire
+    lines = [data["line"] for event, data in emitted if event == "serial_output"]
+    if said is not None:
+        assert lines == said
+    hub.close()
+
+
+def test_a_typed_command_in_capitals_asks_as_the_command_it_spells(rig):
+    conn = rig.open("COM7", "ghost-esp")
+    rig.start()
+
+    asked = rig.post("/api/command", {"port": "COM7", "command": "sinkhole start"})
+    typed = rig.post("/api/command", {"port": "COM7", "command": "SINKHOLE START"})
+    assert (typed.status_code, asked.status_code) == (403, 403)
+    body, expected = typed.get_json(), asked.get_json()
+    assert body.pop("label") == safety.lab_only_warning_text("SINKHOLE START", "lab-only")
+    expected.pop("label")
+    assert body == expected and body["danger"] == "lab-only"
+    assert conn.wire == []
+
+    sent = rig.post("/api/command",
+                    {"port": "COM7", "command": "SINKHOLE START", "confirm": True})
+    assert sent.status_code == 200
+    assert conn.wire == ["SINKHOLE START\n"]
 
 
 def test_a_rule_that_became_dangerous_after_it_was_enabled_cannot_fire(rig, monkeypatch):
