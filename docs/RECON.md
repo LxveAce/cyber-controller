@@ -105,7 +105,10 @@ does.
   day. It keeps up to 5,000 sightings and says so when it has had to leave some out.
 
 **Scan the network the board has joined** uses the board as the scanner. Join the network first, in
-the Console of the Operate view: `join -a <number> -p <password>`.
+the Console of the Operate view: `join -a <number> -p <password>`. Each of these scans begins with
+`stopscan`, and its own command goes only once the board has said that it stopped. That ends
+whatever else the board was doing, such as a survey started from the Console, also when the board
+has joined no network and the scan then does not start.
 
 - **Ping sweep** and **ARP sweep**: every address of the board's subnet. ARP finds hosts that
   ignore a ping.
@@ -199,10 +202,12 @@ two scans, an inventory across scans, and import of XML from other machines.
   first.
 - **"The board does not have 192.168.1.20 in its list of addresses."** Run a ping sweep or an ARP
   sweep first. Every port of one address works only on an address the board itself found.
-- **This app did not send stopscan by itself.** The board printed other lines, such as the rows of
-  a survey, between the scan's command and its start line, and a nearby device's name can write
-  such lines. Stop the board's other scan first, or send `stopscan` from the Console when you are
-  done.
+- **Interrupted, and this app did not send stopscan by itself.** The board printed other lines
+  between the scan's command and its start line, though it had said that it stopped, and a nearby
+  device's name can write such lines. The scan's progress says so while it runs. Stop it there, or
+  send `stopscan` from the Console when you are done.
+- **"The board did not say that it stopped."** The board may be busy. Send `stopscan` from the
+  Console and try again. The Console also sends the scan's own command.
 - **A built-in scan finds no host you know is there.** The host does not answer on ports 80, 443 or
   22. Turn off **Find live hosts first**.
 - **"2 scans are already running."** Wait for one or cancel it.

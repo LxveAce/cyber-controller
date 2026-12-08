@@ -7,6 +7,8 @@ port.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from src.core.recon import radio_net
@@ -489,3 +491,16 @@ def test_a_name_can_still_end_the_reading_of_a_scan_after_a_console_command_the_
     assert ran.ended[:2] == ("done", "")
     assert hosts_of(ran) == []
     assert board.sent == ["stopscan", "pingscan", "stopscan"]
+
+
+def test_the_guide_says_a_scan_of_the_joined_network_begins_with_stopscan():
+    guide = " ".join((Path(__file__).resolve().parents[1] / "docs" / "RECON.md").read_text(
+        encoding="utf-8").split())
+
+    assert ("Each of these scans begins with `stopscan`, and its own command goes only once the "
+            "board has said that it stopped. That ends whatever else the board was doing, such as "
+            "a survey started from the Console, also when the board has joined no network and the "
+            "scan then does not start.") in guide
+    assert ("- **\"The board did not say that it stopped.\"** The board may be busy. Send "
+            "`stopscan` from the Console and try again. The Console also sends the scan's own "
+            "command.") in guide

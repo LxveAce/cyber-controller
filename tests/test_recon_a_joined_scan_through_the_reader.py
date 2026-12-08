@@ -421,10 +421,11 @@ def test_the_guide_says_when_the_app_leaves_the_stop_to_the_person():
 
     assert ("so Cyber Controller stops it by itself, unless the board printed other lines "
             "before its start line.") in guide
-    assert ("- **This app did not send stopscan by itself.** The board printed other lines, such "
-            "as the rows of a survey, between the scan's command and its start line, and a nearby "
-            "device's name can write such lines. Stop the board's other scan first, or send "
-            "`stopscan` from the Console when you are done.") in guide
+    assert ("- **Interrupted, and this app did not send stopscan by itself.** The board printed "
+            "other lines between the scan's command and its start line, though it had said that "
+            "it stopped, and a nearby device's name can write such lines. The scan's progress "
+            "says so while it runs. Stop it there, or send `stopscan` from the Console when you "
+            "are done.") in guide
     assert ("| Knowing when a scan is finished | Yes | Yes | No. An ARP sweep is stopped by its "
             "timing, and every port of one address a while after the board's line for port "
             "65,000 |") in guide
