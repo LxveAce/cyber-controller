@@ -318,17 +318,23 @@ def test_network_command_with_no_device_manager_is_read_for_a_board_not_known(qa
     assert safety.device_danger("start", None) == ""
     assert safety.device_danger("attack -t deauth", None)
 
+    def send(line):
+        try:
+            tab._run_device_cmd("COM3", line)
+        except AttributeError as exc:
+            pytest.fail(f"the tab with no device manager raised: {exc}")
+
     no = _answer(monkeypatch, QMessageBox.No)
-    tab._run_device_cmd("COM3", "start")
+    send("start")
     assert no.asked == []
     assert sent == ["start"]
 
-    tab._run_device_cmd("COM3", "attack -t deauth")
+    send("attack -t deauth")
     assert len(no.asked) == 1
     assert sent == ["start"]
 
     _answer(monkeypatch, QMessageBox.Yes)
-    tab._run_device_cmd("COM3", "attack -t deauth")
+    send("attack -t deauth")
     assert sent == ["start", "attack -t deauth"]
 
 
@@ -642,6 +648,53 @@ def _doors_on(dm):
     return (("network", lambda action, target: network._run_target_action(action, "COM3",
                                                                           target)),
             ("targets", lambda action, target: targets._execute_action(action, "COM3", target)))
+
+
+@pytest.mark.parametrize("door", DOORS)
+def test_target_action_question_names_its_own_lines_when_the_list_changed_since(
+        qapp, monkeypatch, workspace, door):
+    """The network has been renamed since the menu opened. The question must describe the lines the
+    click will actually send.
+    """
+    from src.core.action_resolver import ActionResolver
+    from src.models.target import Target, TargetType
+
+    ws, conn = workspace("marauder")
+    target = Target(mac="AA:BB:CC:DD:EE:FF", target_type=TargetType.AP, ssid="Lab", channel=6,
+                    device_source="COM3", extra={"index": 0})
+    clone = next(action for action in ActionResolver(ws.dm).resolve(target)["COM3"]
+                 if action.name == "Beacon Clone")
+    target.ssid = "Other"
+    fire = dict(_doors_on(ws.dm))[door]
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    fire(clone, target)
+    assert len(no.asked) == 1
+    assert 'ssid -a -n "Lab" ; attack -t beacon -l' in no.asked[0]
+    assert "Other" not in no.asked[0]
+    assert conn.wire == []
+
+
+def test_target_action_question_takes_the_words_of_the_board_it_writes_to():
+    """Two boards offer identical actions. Only the board with a warning about its network number
+    should show one.
+    """
+    from src.core.action_resolver import OfferedAction, PortActions, ask_words_without_check
+    from src.models.action import ActionCategory
+
+    lines = ("select -a 0", "attack -t deauth")
+
+    def offered(note):
+        return OfferedAction(name="Deauth AP", category=ActionCategory.ATTACK, description="",
+                             lines=lines, danger=safety.LAB_ONLY, needs_argument=False,
+                             uses_index=True, chain_events=(), doubt="", note=note,
+                             names=(), check="")
+
+    offers = [PortActions("COM4", "bw16", (offered("COM4 acts on its own row 0."),)),
+              PortActions("COM3", "marauder", (offered(""),))]
+    words = ask_words_without_check(offers, "COM3", "Deauth AP", lines, safety.LAB_ONLY)
+    assert words == safety.lab_only_warning_text("select -a 0 ; attack -t deauth",
+                                                 safety.LAB_ONLY)
 
 
 @pytest.mark.parametrize("firmware", _firmwares_with_target_actions())
