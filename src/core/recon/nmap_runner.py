@@ -159,6 +159,8 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
                 seen_gone = True
         finally:
             tree.close()
+    if code is None and seen_gone:
+        code = process.poll()
     try:
         scan = feed.close()
     except NmapXmlError:

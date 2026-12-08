@@ -585,6 +585,52 @@ def test_quiet_scan_waits_for_completion_handoff(tmp_path):
         worker.join(30)
 
 
+def run_exit_handoff(tmp_path, code, *, late=True):
+    from src.core.recon.nmap_runner import NmapInfo, run_scan
+
+    (tmp_path / "nmap.xml").write_bytes(OPEN + HOST + FINISH)
+    read_fd, write_fd = os.pipe()
+    os.close(write_fd)
+    process = SimpleNamespace(stdout=os.fdopen(read_fd, "rb"))
+
+    class HandoffTree(FakeTree):
+        observed_gone = False
+        gone_calls = 0
+
+        def gone(self):
+            self.gone_calls += 1
+            self.observed_gone = self.gone_calls >= 2
+            return self.observed_gone
+
+        def end(self):
+            pytest.fail("A gone tool must not be ended again")
+
+    tree = HandoffTree(process)
+    polls = []
+
+    def poll():
+        answer = code if tree.observed_gone or not late else None
+        polls.append((tree.observed_gone, answer))
+        return answer
+
+    process.poll = poll
+    hosts = []
+    scan = run_scan(parse_command(""), NmapInfo("fake", "1"), tmp_path,
+                    on_output=lambda line: None, on_host=hosts.append,
+                    on_progress=lambda value: None, should_cancel=lambda: False,
+                    start_tree=lambda *args, **kwargs: tree, clock=lambda: 5.0)
+    return scan, hosts, polls
+
+
+@pytest.mark.parametrize("code, state", [(0, "done"), (2, "failed")])
+def test_exit_code_read_after_tree_is_gone(tmp_path, code, state):
+    scan, hosts, polls = run_exit_handoff(tmp_path, code)
+    assert polls == [(False, None), (False, None), (True, code)]
+    assert scan.state == state and scan.hosts == hosts and len(hosts) == 1
+    if code:
+        assert scan.message == "Nmap exited with status 2."
+
+
 def test_service_close_keeps_unseen_nmap_child_uncertain(tmp_path):
     from src.core.recon.nmap_runner import NmapInfo, run_scan
     from src.core.recon.scan_store import ScanStore
