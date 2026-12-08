@@ -306,3 +306,50 @@ def test_stop_all_through_the_route_after_it_says_and_records_the_doubt(ws):
     [record] = records(ws)
     assert record["firmware_unproven"] is True
     assert conn.wire[-1] == "stopscan\n"
+
+
+def paused_stop_all(bench, monkeypatch, moment):
+    """Pause STOP ALL before selection or after sending. Return the pause and resume
+    events, worker thread and results.
+    """
+    engine = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
+    plan = engine.plan(BroadcastVerb.STOP_ALL)
+    stopped, go_on = threading.Event(), threading.Event()
+    original = action_resolver.send_chosen_stop
+
+    def paused(*args, **kwargs):
+        if moment == "before":
+            stopped.set()
+            assert go_on.wait(60)
+        result = original(*args, **kwargs)
+        if moment == "after":
+            stopped.set()
+            assert go_on.wait(60)
+        return result
+
+    monkeypatch.setattr(action_resolver, "send_chosen_stop", paused)
+    results: list = []
+    worker = threading.Thread(
+        target=lambda: results.extend(engine.dispatch(plan, origin=Origin.BROADCAST)))
+    return stopped, go_on, worker, results
+
+
+@pytest.mark.parametrize("moment, detail, marked", [
+    ("before", unproven(PORT, MARAUDER), True), ("after", "", False)],
+    ids=["before the selection", "after the line went"])
+def test_a_contested_answer_counts_for_a_stop_all_whose_selection_comes_after_it(
+        bench, monkeypatch, moment, detail, marked):
+    board = proven(bench)
+    board.data = crlf(*CONTESTED)
+    stopped, go_on, worker, results = paused_stop_all(bench, monkeypatch, moment)
+    worker.start()
+    assert stopped.wait(60)
+
+    assert ask(bench).proof_ended is True
+    go_on.set()
+    worker.join(60)
+
+    assert not worker.is_alive()
+    [sent] = results
+    assert account(sent) == (PORT, "sent", detail, 1, 1, marked)
+    assert board.wire.count("stopscan") == 1
