@@ -169,9 +169,19 @@ def password_start(line: str) -> int | None:
     return min(_table_starts(fields, begins), default=None)
 
 
+@lru_cache(maxsize=1)
+def _by_first_word() -> dict[str, list[Rule]]:
+    """The rules of the tables by the word their command starts with."""
+    rules: dict[str, list[Rule]] = {}
+    for rule in _rules():
+        rules.setdefault(rule[0][0], []).append(rule)
+    return rules
+
+
 def _starting(fields: list[tuple[int, str]]) -> list[Rule]:
     """The rules of the tables whose words begin the command of *fields*."""
-    return [rule for rule in _rules()
+    named = _by_first_word().get(fields[0][1].lower(), []) if fields else []
+    return [rule for rule in named
             if tuple(text.lower() for _start, text in fields[:len(rule[0])]) == rule[0]]
 
 
