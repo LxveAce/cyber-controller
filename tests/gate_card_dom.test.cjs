@@ -34,7 +34,7 @@ async function page({ state = NONE, drives = ['E:\\'], fixed = [], duress = DURE
     const sent = options.body ? JSON.parse(options.body) : undefined;
     calls.push({ url, method: options.method || 'GET', body: sent, headers: options.headers || {} });
     if (url in answers) {
-      const made = typeof answers[url] === 'function' ? answers[url](sent, world) : answers[url];
+      const made = typeof answers[url] === 'function' ? await answers[url](sent, world) : answers[url];
       if (made === 'no answer') throw new Error('the app is gone');
       return reply(made.status, made.body);
     }
@@ -203,6 +203,73 @@ test('an answer that is no refusal here leaves the card as it was', async () => 
     assert.equal(note.length, 1, JSON.stringify(answer));
     assert.ok(!note[0].shown && p.shown('Set a password'), JSON.stringify(answer));
     assert.ok(!p.texts().includes(HERE_BY_ANOTHER_NAME), JSON.stringify(answer));
+  }
+});
+
+const DRIVES_READ = { status: 200, body: { drives: ['E:\\'], fixed: [], fixed_mark: '', fixed_note: '' } };
+const fixedSentence = p => all(p.root, node => node.className === 'footnote' && node.own === gate.ELSEWHERE);
+
+test('a refusal here lasts until the drives are read, and the next one says its own words', async () => {
+  let drives = { status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } };
+  const p = await page({ answers: { '/api/gate/drives': () => drives } });
+  assert.deepEqual(elsewhereShown(p), [HERE_BY_ANOTHER_NAME]);
+
+  drives = DRIVES_READ;
+  await p.card.refresh();
+  assert.deepEqual(elsewhereShown(p), []);
+  assert.ok(p.shown('Set a password') && p.shown('Make a key'));
+  assert.equal(fixedSentence(p).length, 1, 'the note does not hold its own sentence again');
+  assert.ok(!fixedSentence(p)[0].shown);
+
+  drives = { status: 403, body: { error: 'not_here' } };
+  await p.card.refresh();
+  assert.deepEqual(elsewhereShown(p), [gate.ELSEWHERE]);
+  assert.ok(!p.shown('Set a password'));
+
+  drives = DRIVES_READ;
+  await p.card.refresh();
+  drives = { status: 403, body: { error: 'not_here', message: 'Another refusal.' } };
+  await p.card.refresh();
+  assert.ok(p.texts().includes('Another refusal.'));
+  assert.ok(!p.shown('Set a password'));
+});
+
+test('an answer that was not asked where it was made leaves a refusal here as it was', async () => {
+  // The state and the duress wipe are read from anywhere. An answer with no body of the route's
+  // own was never asked where it came from.
+  for (const later of ['no answer', { status: 401, body: undefined }, { status: 403, body: undefined },
+    { status: 200, body: [] }]) {
+    let drives = { status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } };
+    const p = await page({ state: withPassword(), answers: { '/api/gate/drives': () => drives } });
+    drives = later;
+    p.world.state = NONE;
+    await p.card.refresh();
+    assert.equal(p.words(), 'No access gate is set. Cyber Controller starts without asking.');
+    assert.deepEqual(elsewhereShown(p), [HERE_BY_ANOTHER_NAME], JSON.stringify(later));
+    assert.ok(!p.shown('Set a password'), JSON.stringify(later));
+  }
+});
+
+test('a change the route took shows the card again after a refusal of the drives', async () => {
+  for (const [answer, said] of [[ok(withPassword()), 'The admin password is set. The next start asks for it.'],
+    [{ status: 403, body: { error: 'not_proved', message: 'Type the current admin password.' } },
+      'Type the current admin password.']]) {
+    let answerDrives, answerChange;
+    const p = await page({ answers: {
+      '/api/gate/drives': () => new Promise(done => { answerDrives = done; }),
+      '/api/gate/password': () => new Promise(done => { answerChange = done; }) } });
+    p.type('gate-new-password', 'one');
+    p.type('gate-new-password-again', 'one');
+    await p.press('Set a password');
+    answerDrives({ status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } });
+    await settle();
+    assert.deepEqual(elsewhereShown(p), [HERE_BY_ANOTHER_NAME]);
+
+    answerChange(answer);
+    await settle();
+    assert.deepEqual(elsewhereShown(p), [], JSON.stringify(answer));
+    assert.equal(p.said(), said);
+    assert.ok(!fixedSentence(p)[0].shown && all(p.root, n => n.className === 'gate-forms')[0].shown);
   }
 });
 

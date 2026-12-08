@@ -443,13 +443,20 @@
       return { ok: response.status === 200 && readable, status: response.status, data: readable ? data : null };
     }
 
+    /* Only a reply from a local-only route (drive list or change) can tell
+     * us the request came from elsewhere. Gate and wipe reads work remotely.
+     * A missing body, a sign-in page or a rejected page token gives no
+     * evidence that the route even checked the caller's location. */
+    function placed(answer) {
+      if (!answer.data) return;
+      elsewhere = answer.data.error === "not_here";
+      const message = answer.data.message;
+      elsewhereNote.textContent = elsewhere && typeof message === "string" && message ? message : ELSEWHERE;
+    }
+
     function refused(answer) {
       const body = answer.data || {};
-      if (body.error === "not_here") {
-        elsewhere = true;
-        elsewhereNote.textContent = typeof body.message === "string" && body.message ? body.message : ELSEWHERE;
-        return "";
-      }
+      if (body.error === "not_here") return "";
       if (answer.status === 0) return NO_ANSWER;
       return typeof body.message === "string" && body.message ? body.message :
         "The app refused the change and gave no reason.";
@@ -463,7 +470,7 @@
         // A drive that reports as fixed may be an external one, or one that never leaves.
         const fixed = answer.ok ? names(answer.data.fixed).filter(name => drives.includes(name)) : [];
         const mark = answer.ok ? text(answer.data.fixed_mark) : "";
-        if (!answer.ok) refused(answer);
+        placed(answer);
         drive.textContent = "";
         drives.forEach(name => {
           const option = el("option", "", fixed.includes(name) && mark ? name + " (" + mark + ")" : name);
@@ -508,6 +515,7 @@
       render();
       return ask(path, body).then(answer => {
         busy = false;
+        placed(answer);
         [current.input, newPassword.input, again.input].forEach(input => { input.value = ""; });
         if (answer.ok && answer.data.ok === true) {
           if (answer.data.state && typeof answer.data.state === "object") state = answer.data.state;
