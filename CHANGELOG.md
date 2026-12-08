@@ -598,6 +598,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
 - Identify says a Flipper Zero's DTR line fell only when the port accepted high and then low. If the port refused low, the note says the app asked for low while the port's last accepted setting is high. The Identify panel shows this note beside its button.
+- A board proven on its connection is no longer still called identified when its next Identify answer proves no firmware and a line of it belongs to another firmware. The app keeps the firmware it remembered and any firmware a person chose, writes nothing to the board on its own until Identify proves it again, and STOP ALL says it has no proof. Identify's answer says that the proof ended. Silence, lines no firmware claims, and an answer that proves the same firmware again keep the proof.
 
 ## [2.0.1] — 2026-09-04
 
