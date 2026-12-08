@@ -596,6 +596,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
 - Identify says a Flipper Zero's DTR line fell only when the port accepted high and then low. If the port refused low, the note says the app asked for low while the port's last accepted setting is high. The Identify panel shows this note beside its button.
+- A port that printed an LxveNode's own line, or that the app remembers as an LxveNode, keeps the node's gate guard for the rest of its connection, also when Identify or a firmware choice then names another firmware. A nearby device could write such an Identify answer and then an unlock line, and so lift the guard. Disconnect and connect again to have the gate read by the port's new name. A node that printed no line of its own on the connection and is not remembered as one is still read by the name Identify gives it.
 
 ## [2.0.1] — 2026-09-04
 
