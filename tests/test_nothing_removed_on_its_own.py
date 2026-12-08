@@ -56,6 +56,9 @@ REMOVALS = {
         "_aircrack_exhausted": Removal(NOT_DATA, {"a slice kept": 1},
                                        "The tool's text lines after its network choice, "
                                        "used to check whether it tried the wordlist."),
+        "crack_file": Removal(NEVER_FINISHED, {"rmtree": 1},
+                              "The scratch folder of a converted hash file, removed once the "
+                              "tool tree is seen gone."),
     },
     "src/config/settings.py": {
         "_set_aside": Removal(WRITES_ITS_NEW_COPY, {"rename": 1},
