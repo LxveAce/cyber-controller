@@ -28,8 +28,13 @@ from tests.test_stop_all_reaches_a_flipper import (
 )
 from tests.test_stop_chosen_firmware import ChoiceBoard
 from tests.test_target_action_run import Bench, flush_failed, not_written
-from tests.test_web_broadcast_intents import send, ws  # noqa: F401
-from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
+from tests.test_web_broadcast_intents import records, send, ws  # noqa: F401
+from tests.test_web_target_actions import (  # noqa: F401
+    _creds,
+    fail_after_first_line,
+    fail_every_line,
+    safety_settings,
+)
 
 #: A second board, sent its stop beside the one a test is about.
 OTHER = "OTHER-PORT-FOR-A-TEST"
@@ -334,6 +339,35 @@ def test_stop_all_through_the_route_says_the_board_s_firmware_was_not_proven(ws)
     assert [payload for topic, payload in events if topic == "broadcast.completed"] == [{
         "verb": "stop_all", "label": "STOP ALL", "sent": 1, "held": 0, "failed": 0,
         "unknown": 0, "skipped": 0}]
+
+
+def test_the_record_of_stop_all_marks_only_a_board_whose_firmware_was_not_proven(
+        ws, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(GateWatch, "wait_for_prompt", lambda watch, timeout: watch.gated)
+    ws.open("COM7", "marauder")
+    ws.board("COM8", "marauder")
+    ws.board("COM9", "ghost-esp")
+    ws.dm.set_firmware("COM9", "ghost-esp", forced=True)
+    fail_after_first_line(ws.open("COM10", "lxveos"), not_written("badble stop"))
+    fail_every_line(ws.open("COM11", "marauder"), flush_failed("stopscan"))
+    ws.start()
+
+    assert send(ws, "stop_all").status_code == 200
+
+    same = {"user": "admin", "verb": "stop_all", "label": "STOP ALL", "offensive": False,
+            "boards": 5}
+    assert {record["port"]: record for record in records(ws)} == {
+        "COM7": {**same, "port": "COM7", "command": "stopscan", "status": "sent", "written": 1,
+                 "of": 1, "firmware_unproven": True},
+        "COM8": {**same, "port": "COM8", "command": "stopscan", "status": "sent", "written": 1,
+                 "of": 1},
+        "COM9": {**same, "port": "COM9", "command": "stop", "status": "sent", "written": 1,
+                 "of": 1},
+        "COM10": {**same, "port": "COM10", "command": "evilportal stop", "status": "failed",
+                  "written": 1, "of": 3},
+        "COM11": {**same, "port": "COM11", "command": "", "not_known": "stopscan",
+                  "status": "unknown", "written": 0, "of": 1},
+    }
 
 
 def test_stop_all_to_a_proven_board_through_the_route_answers_as_before(ws):  # noqa: F811

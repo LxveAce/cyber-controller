@@ -250,5 +250,6 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
                           user=session.get("user"), port=board.port,
                           verb=plan.action.verb.value, label=plan.action.label,
                           offensive=transmits(board, result), status=result.status,
-                          written=result.written, of=result.of, boards=len(written_to))
+                          written=result.written, of=result.of, boards=len(written_to),
+                          **({"firmware_unproven": True} if result.unproven else {}))
         return jsonify(_sent(plan, results))
