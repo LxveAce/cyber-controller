@@ -331,3 +331,119 @@ def test_network_menu_asks_a_catalog_command_as_before(qapp, monkeypatch, firmwa
         click()
         assert len(yes.asked) == bool(safety.classify(name, entries[name])), name
         assert sent[-1] == ("COM7", name)
+
+
+class _TargetGate:
+    """Exercise the same target action from the Network and Targets tabs."""
+
+    def __init__(self, door, monkeypatch, *devices):
+        from src.core.action_resolver import ActionResolver
+        from src.core.cross_comm import EventBus, TargetPool
+
+        self.dispatched: list[tuple[str, str]] = []
+
+        def dispatch(action, port, _dm, **_kw):
+            self.dispatched.append((action.name, port))
+            return True
+
+        self.dm = DeviceManager()
+        for device in devices:
+            self.dm.add_device(device)
+        self.resolver = ActionResolver(self.dm)
+        self.door = door
+        if door == "network":
+            from src.ui.qt.network_tab import NetworkTab
+
+            monkeypatch.setattr("src.core.action_resolver.execute_action", dispatch)
+            self.tab = NetworkTab(self.dm, TargetPool(EventBus()), self.resolver, None)
+        else:
+            import src.ui.qt.targets_tab as targets_tab
+
+            monkeypatch.setattr(targets_tab, "_HAS_ACTION_RESOLVER", True)
+            monkeypatch.setattr(targets_tab, "_execute_action_fn", dispatch)
+            bus = EventBus()
+            self.tab = targets_tab.TargetsTab(TargetPool(bus), bus, self.dm, self.resolver)
+
+    def fire(self, action, port, target) -> bool:
+        before = len(self.dispatched)
+        if self.door == "network":
+            self.tab._run_target_action(action, port)
+        else:
+            self.tab._execute_action(action, port, target)
+        return len(self.dispatched) > before
+
+
+DOORS = ("network", "targets")
+
+
+def _plain_target(target_type, ssid="HomeNet"):
+    from src.models.target import Target
+
+    return Target(mac="AA:BB:CC:DD:EE:FF", target_type=target_type, ssid=ssid, channel=6,
+                  rssi=-40, device_source="COM7", extra={"index": 0})
+
+
+@pytest.mark.parametrize("door", DOORS)
+def test_target_action_asks_a_line_its_board_calls_dangerous(qapp, monkeypatch, door):
+    from src.models.action import ActionCategory, TargetAction
+    from src.models.target import TargetType
+
+    gate = _TargetGate(door, monkeypatch, Device(port="COM7", firmware="bluestress",
+                                                 connected=True))
+    join = TargetAction("Join", "join -a x;start", "x", ActionCategory.UTILITY)
+    target = _plain_target(TargetType.AP)
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    assert not gate.fire(join, "COM7", target)
+    assert len(no.asked) == 1
+
+    yes = _answer(monkeypatch, QMessageBox.Yes)
+    assert gate.fire(join, "COM7", target)
+    assert len(yes.asked) == 1
+    assert gate.dispatched == [("Join", "COM7")]
+
+
+def _firmwares_with_target_actions():
+    from src.protocols import get_protocol_module
+
+    return [fw for fw in FIRMWARES
+            if getattr(get_protocol_module(fw), "TARGET_ACTIONS", None)]
+
+
+@pytest.mark.parametrize("door", DOORS)
+@pytest.mark.parametrize("firmware", _firmwares_with_target_actions())
+def test_target_action_asks_what_the_workspace_asks(qapp, monkeypatch, door, firmware):
+    from src.protocols import get_protocol_module
+
+    gate = _TargetGate(door, monkeypatch, Device(port="COM7", firmware=firmware, connected=True))
+    seen = 0
+    for target_type in get_protocol_module(firmware).TARGET_ACTIONS:
+        target = _plain_target(target_type)
+        offered = [action for port_actions in gate.resolver.offers(target)
+                   for action in port_actions.actions]
+        rendered = gate.resolver.resolve(target).get("COM7", [])
+        assert [a.name for a in offered] == [a.name for a in rendered]
+        for offer, action in zip(offered, rendered):
+            no = _answer(monkeypatch, QMessageBox.No)
+            went = gate.fire(action, "COM7", target)
+            assert len(no.asked) == bool(offer.danger), (target_type, action.name)
+            assert went is not bool(offer.danger), (target_type, action.name)
+            seen += 1
+    assert seen
+
+
+@pytest.mark.parametrize("door", DOORS)
+def test_a_network_name_can_add_a_question_to_a_target_action(qapp, monkeypatch, door):
+    from src.models.action import ActionCategory, TargetAction
+    from src.models.target import TargetType
+
+    gate = _TargetGate(door, monkeypatch, Device(port="COM7", firmware="bluestress",
+                                                 connected=True))
+    target = _plain_target(TargetType.AP, ssid="x;start")
+    join = gate.resolver._render_action(
+        TargetAction("Join", "join {ssid}", "x", ActionCategory.UTILITY), target)
+    assert join.command_template == "join x;start"
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    assert not gate.fire(join, "COM7", target)
+    assert len(no.asked) == 1
