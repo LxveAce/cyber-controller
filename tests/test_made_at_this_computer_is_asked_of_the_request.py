@@ -40,6 +40,7 @@ from src.security import physical_key as pk  # noqa: E402
 from src.security.audit_trail import AuditTrail  # noqa: E402
 from src.ui.web import activity_api, diagnostics_api, gate_api  # noqa: E402
 from src.ui.web import app as webapp  # noqa: E402
+from tests.support.gate_home import GateHome  # noqa: E402
 
 PASS = "test-pass-123"
 CSRF = "tok"
@@ -939,14 +940,26 @@ def test_the_settings_card_shows_the_words_the_route_gives(rig):
 
 #: What a device on the network reads of the gate, where a reader looks for it. A relay on this
 #: computer that writes a loopback Host cannot be told from a request made here, so it is said of
-#: a request that reaches the app under the device's own address or under another name.
+#: a request that reaches the app under the device's own address or under another name. It is said
+#: of the gate's routes: such a device reads the activity log too, and that log holds the count.
 WHAT_THE_NETWORK_READS = {
-    "the gate's module": "A signed-in device on the network whose request reaches the app under "
-    "that device's own address, or under a name that is not ``localhost`` or a loopback address, "
-    "reads the gate's state (``/api/gate-status``) and nothing more.",
-    "SECURITY.md": "A device on the network whose request reaches the app under that device's "
-    "own address, or under a name that is not `localhost` or a loopback address, reads the "
-    "gate's state and nothing more, and cannot reach its failure count.",
+    "the gate's module": [
+        "Of the routes that read, set, change or remove the gate, a signed-in device on the "
+        "network whose request reaches the app under that device's own address, or under a name "
+        "that is not ``localhost`` or a loopback address, reads the gate's state "
+        "(``/api/gate-status`` and ``/api/gate/duress``) and nothing more: a request that would "
+        "set, change or remove the gate is refused before any proof is asked and before any count "
+        "of failures changes.",
+        "The activity log, which a signed-in device can read, records each failed proof at the "
+        "gate with its count of failures."],
+    "SECURITY.md": [
+        "Of the routes that read, set, change or remove the gate, a signed-in device on the "
+        "network whose request reaches the app under that device's own address, or under a name "
+        "that is not `localhost` or a loopback address, reads the gate's state and nothing more: a "
+        "request that would set, change or remove the gate is refused before any proof is asked "
+        "and before any count of failures changes.",
+        "The activity log, which a signed-in device can read, records each failed proof at the "
+        "gate with its count of failures."],
 }
 
 
@@ -954,9 +967,43 @@ def test_what_a_device_on_the_network_reads_is_said_only_of_what_is_held():
     texts = {"the gate's module": gate_api.__doc__,
              "SECURITY.md": (Path(__file__).parents[1] / "SECURITY.md").read_text(encoding="utf-8")}
     for name, text in texts.items():
-        said = [sentence.strip() for sentence in
-                re.findall(r"[^.]*reads the gate's state[^.]*\.", " ".join(text.split()))]
-        assert said == [WHAT_THE_NETWORK_READS[name]], name
+        said = [sentence.strip() for sentence in re.findall(
+            r"[^.]*(?:reads the gate's state|records each failed proof)[^.]*\.",
+            " ".join(text.split()))]
+        assert said == WHAT_THE_NETWORK_READS[name], name
+
+
+#: Each route that sets, changes or removes the gate, with a change it would make.
+GATE_CHANGES = {
+    "/api/gate/password": {"new": "p-new"},
+    "/api/gate/key": {"drive": "the test's stick"},
+    "/api/gate/policy": {"policy": "either"},
+    "/api/gate/duress": {"threshold": "5", "again": "5"},
+    "/api/gate/recovery-code": {},
+    "/api/gate/recovery-code/confirm": {"code": "0000-0000-0000-0000-0000-0000-0000"},
+    "/api/gate/recovery-code/drop": {},
+    "/api/gate/recovery-code/remove": {},
+    "/api/gate/remove": {},
+}
+
+
+@pytest.mark.parametrize("path", GATE_CHANGES)
+@pytest.mark.parametrize("form", [FROM_THE_NETWORK, ALIASED], ids=lambda form: form.name)
+def test_a_change_of_the_gate_asked_from_elsewhere_leaves_the_failure_count_as_it_was(
+        rig, tmp_path, monkeypatch, form, path):
+    home = GateHome.make(tmp_path, monkeypatch)
+    home.with_password("p0")
+    pk.record_failed_attempt(allow_wipe=False)
+    recorded = home.recorded()
+    sent = {**GATE_CHANGES[path], "current": "not the password"}
+    if "drive" in sent:
+        sent["drive"] = str(home.stick)
+
+    answer = rig(form).ask(path, "POST", json=sent)
+
+    assert refused_as_not_here(answer), answer.get_data(as_text=True)
+    assert pk.lockout_status()["failed_attempts"] == 1
+    assert home.recorded() == recorded
 
 
 # The page distinguishes local refusals by code and must never display a refusal beside a
