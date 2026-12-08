@@ -60,6 +60,13 @@ def test_two_field_empty_row_still_settles_format(ending):
     assert wi.sniff_wardrive_format("," + ending + WIGLE.replace("{e}", ending)) == "unknown"
 
 
+@pytest.mark.parametrize("ending", ENDINGS.values())
+@pytest.mark.parametrize("kind", FORMATS)
+def test_quoted_empty_first_row_still_settles_format(ending, kind):
+    body, _ = FORMATS[kind]
+    assert wi.sniff_wardrive_format('""' + ending + body.replace("{e}", ending)) == "unknown"
+
+
 @pytest.mark.parametrize("kind", ["wigle", "div", "bare"])
 @pytest.mark.parametrize("ending", ENDINGS.values())
 def test_multiple_marks_after_blank_front_keep_the_point(tmp_path, kind, ending):

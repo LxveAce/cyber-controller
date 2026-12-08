@@ -96,15 +96,14 @@ def _csv_rows(text: str) -> Iterator[List[str]]:
 
 
 def _first_text_row(text: str) -> Optional[List[str]]:
-    for fields in _csv_rows(text):
-        if not fields:
-            continue
-        first = fields[0].strip().lstrip("﻿").strip()
-        if len(fields) == 1 and not first:
-            continue
-        fields[0] = first
-        return fields
-    return None
+    at = 0
+    while at < len(text) and (text[at].isspace() or text[at] == "﻿"):
+        at += 1
+    fields = next(_csv_rows(text[at:]), None)
+    if not fields:
+        return None
+    fields[0] = fields[0].strip().lstrip("﻿").strip()
+    return fields
 
 
 def _without_leading_marks_and_blanks(body: bytes) -> bytes:
