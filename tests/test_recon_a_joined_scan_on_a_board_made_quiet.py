@@ -369,8 +369,6 @@ def test_a_scan_that_started_and_ended_does_not_say_the_stop_was_sent():
                    for words in [ran.result.message, *ran.result.warnings])
 
 
-# -- a marked start says so while the scan runs -----------------------------------------------------
-
 def watched(board: Board, plan: NetScan, seconds=None, at=None, looks=None):
     """The scan's result, and each task it handed on with the look at its stop flag it came
     after. *at* and *looks* are as for ``Job``."""
@@ -436,3 +434,58 @@ def test_the_progress_of_an_unmarked_start_is_as_it_was(monkeypatch):
 
     assert of_a_sweep and {task for _look, task in of_a_sweep} == {radio_net.WAITING}
     assert [task for _look, task in of_ports] == ["Port 2,000 of 65,535"]
+
+
+# Each line that ends the parser's reading of a joined scan, with the echo of the command it must
+# come right behind (marauder.py, _state_line). A joined scan writes none of these commands.
+OTHER_SCANS = {
+    "reboot": (b"#reboot",),
+    "scanall": (b"#scanall", b"Scanning for APs and Stations. Stop with stopscan"),
+    "recon": (b"#recon wifi", b"active"),
+    "sniffbeacon": (b"#sniffbeacon", b"StartingBeacon sniff. Stop with stopscan"),
+    "sniffbt": (b"#sniffbt", b"StartingBluetooth scan. Stop with stopscan"),
+}
+DURING = {"first": 1, "middle": 6, "last": 12}
+HOST = b"192.168.1.7\r\n"
+
+
+def hosts_of(ran: Job) -> list[str]:
+    return [host.key for host in ran.result.hosts]
+
+
+@pytest.mark.parametrize("end", ENDS.values(), ids=ENDS.keys())
+@pytest.mark.parametrize("screen", SCREENS.values(), ids=SCREENS.keys())
+@pytest.mark.parametrize("form", ["whole", "inside its row"])
+@pytest.mark.parametrize("look", DURING.values(), ids=DURING.keys())
+@pytest.mark.parametrize("other", OTHER_SCANS)
+def test_a_name_that_writes_a_line_of_another_scan_while_a_joined_scan_runs_changes_nothing(
+        monkeypatch, other, look, form, screen, end):
+    board = Board(monkeypatch)
+    board.answers["pingscan"] = quiet(b"pingscan", PING)
+    name = row(written(form, OTHER_SCANS[other], end), screen=screen)
+
+    ran = Job(board, NetScan("ping"), at={look: name + HOST}, looks=12, clock=Clock(step=0.01))
+
+    assert ran.ended[:2] == ("done", "")
+    assert hosts_of(ran) == ["192.168.1.7"]
+    assert board.sent == ["stopscan", "pingscan", "stopscan"] and board.written == board.sent
+
+
+@pytest.mark.parametrize("form", ["whole", "inside its row"])
+@pytest.mark.parametrize("other", OTHER_SCANS)
+def test_a_name_can_still_end_the_reading_of_a_scan_after_a_console_command_the_board_never_took(
+        monkeypatch, other, form):
+    # A person sent the command from the Console and the board did not take it. A name then writes
+    # its echo and the line behind it. The parser stops reading the joined scan's lines, and the
+    # job is not told: the host the board prints after it is no host.
+    board = Board(monkeypatch)
+    board.answers["pingscan"] = quiet(b"pingscan", PING)
+    command = OTHER_SCANS[other][0][1:].decode()
+    name = row(written(form, OTHER_SCANS[other], b"\n"))
+
+    ran = Job(board, NetScan("ping"), at={6: lambda: board.console(command, answer=name + HOST)},
+              looks=12, clock=Clock(step=0.01))
+
+    assert ran.ended[:2] == ("done", "")
+    assert hosts_of(ran) == []
+    assert board.sent == ["stopscan", "pingscan", "stopscan"]
