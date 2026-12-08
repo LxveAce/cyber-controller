@@ -138,6 +138,21 @@ REPLY_NOT_MET = ("Step {step} of {total}: the reply did not match what this step
 #: step, so only its kind goes to the log.
 REPLY_NOT_READ = "Step {step} of {total}: the reply could not be read. The macro stopped here."
 
+#: How a run ends when Ctrl+C, the app's exit or another exception that is no error cut it
+#: between sends. A step whose send returned is counted as sent, not as done by the board.
+RUN_INTERRUPTED = ("The macro was interrupted. Steps sent: {sent} of {total}. {rest}Check the "
+                   "board before you play the macro again.")
+
+
+def _not_sent(last: int, total: int) -> str:
+    """The sentence that names the steps after step *last* of *total* as not sent, by number."""
+    after = total - last
+    if after > 1:
+        return f"Steps {last + 1} to {total} were not sent. "
+    if after:
+        return f"Step {total} was not sent. "
+    return ""
+
 
 def file_stem(name: str) -> str:
     """The file name a macro's name gives, without the extension. An empty or all-separator name
@@ -580,9 +595,14 @@ class MacroRecorder:
         log.info("Macro playback: %s (%d steps, speed=%.1fx)", macro.name, total, speed)
         unverified = 0  # steps that declared expected_response but had no response channel to check
         met = 0  # steps whose check a line read from the board's port met
+        sent = 0  # steps whose send returned
+        said = False
 
         def end(ok: bool, message: str) -> None:
-            # A callback that fails has still been handed the run's end, and gets no second one.
+            # Marked before the call: a callback that fails, or is cut, has still been handed the
+            # run's end, and gets no second one.
+            nonlocal said
+            said = True
             if complete:
                 try:
                     complete(ok, message)
@@ -628,15 +648,13 @@ class MacroRecorder:
                     elif _not_written(exc):
                         end(False, f"Send error at step {i + 1}: nothing was sent.")
                     else:
-                        after = total - (i + 1)
-                        rest = (f"Steps {i + 2} to {total} were not sent. " if after > 1
-                                else f"Step {total} was not sent. " if after else "")
-                        end(False, STEP_NOT_KNOWN.format(
-                            step=i + 1, total=total, shown=shown[i], rest=rest))
+                        end(False, STEP_NOT_KNOWN.format(step=i + 1, total=total, shown=shown[i],
+                                                         rest=_not_sent(i + 1, total)))
                     # Ctrl+C or the app's exit cut the send: the step is told, and the cut goes on.
                     if not isinstance(exc, Exception):
                         raise
                     return
+                sent += 1
 
                 # A mismatch fails playback. Without a reader we can only report the check as
                 # unverified.
@@ -674,6 +692,12 @@ class MacroRecorder:
             # worker.
             log.exception("Macro playback failed: %s", macro.name)
             end(False, f"Playback error: {exc}")
+        except BaseException as exc:
+            log.error("Macro playback interrupted: %s", type(exc).__name__)
+            if not said:
+                end(False, RUN_INTERRUPTED.format(sent=sent, total=total,
+                                                  rest=_not_sent(sent, total)))
+            raise
         finally:
             with self._lock:
                 self._playing = False

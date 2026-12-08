@@ -193,3 +193,110 @@ def test_a_step_cut_while_it_was_sent_through_the_workspace_says_so_and_the_cut_
     published = [*progress, *done, *(details for _action, details in web.audit.records)]
     assert [item for item in published if SECRET in json.dumps(item)] == []
     assert [text for text in logged(caplog) if SECRET in text] == []
+
+
+def interrupted(sent, total, rest):
+    return (f"The macro was interrupted. Steps sent: {sent} of {total}. {rest}Check the board "
+            "before you play the macro again.")
+
+
+class HeldStop:
+    """The run's stop signal, never set, whose wait for a step's delay is cut."""
+
+    def __init__(self, raised):
+        self.raised = raised
+
+    def clear(self):
+        pass
+
+    def set(self):
+        pass
+
+    def is_set(self):
+        return False
+
+    def wait(self, timeout=None):
+        raise self.raised
+
+
+@pytest.mark.parametrize("where, sent, rest", [
+    ("the progress of step 2", 1, "Steps 2 to 3 were not sent. "),
+    ("the reply to step 2", 2, "Step 3 was not sent. "),
+    ("the progress of the end", 3, ""),
+    ("the delay before step 2", 1, "Steps 2 to 3 were not sent. "),
+], ids=["the progress of step 2", "the reply to step 2", "the progress of the end",
+        "the delay before step 2"])
+def test_a_run_cut_between_sends_says_how_many_steps_were_sent_and_the_cut_goes_on(
+        tmp_path, where, sent, rest):
+    player = Player(tmp_path)
+    raised = Cut()
+    commands = ["scanall", "list -a", "stopscan"]
+    steps = [MacroStep("scanall"),
+             MacroStep("list -a", delay_ms=1 if where.startswith("the delay") else 0,
+                       expected_response="."),
+             MacroStep("stopscan")]
+    if where.startswith("the delay"):
+        player.recorder._stop_playback = HeldStop(raised)
+
+    def progress(index, total, message):
+        if ((where == "the progress of step 2" and index == 1)
+                or (where == "the progress of the end" and message == "Playback complete")):
+            raise raised
+
+    def read_response(_timeout):
+        if where == "the reply to step 2":
+            raise raised
+        return "ok"
+
+    with pytest.raises(Cut) as caught:
+        player.play(steps, progress_callback=progress, read_response=read_response)
+
+    assert caught.value is raised
+    assert player.sent == commands[:sent]
+    assert player.ends == [(False, interrupted(sent, 3, rest))]
+    assert not player.recorder.is_playing
+
+
+def test_a_run_cut_at_its_first_step_names_every_step_as_not_sent(tmp_path):
+    player = Player(tmp_path)
+    raised = Cut()
+
+    def progress(_index, _total, _message):
+        raise raised
+
+    with pytest.raises(Cut):
+        player.play(["scanall", "stopscan"], progress_callback=progress)
+
+    assert player.sent == []
+    assert player.ends == [(False, interrupted(0, 2, "Steps 1 to 2 were not sent. "))]
+
+
+def test_a_run_whose_end_is_cut_while_it_is_shown_says_no_second_end(tmp_path):
+    player = Player(tmp_path)
+    raised = Cut()
+
+    def complete(ok, message):
+        player.ends.append((ok, message))
+        raise raised
+
+    with pytest.raises(Cut) as caught:
+        player.play(["scanall", "stopscan"], complete=complete)
+
+    assert caught.value is raised
+    assert player.ends == [(True, "Playback complete")]
+
+
+def test_an_error_between_sends_still_ends_the_run_as_a_playback_error_and_goes_no_further(
+        tmp_path):
+    player = Player(tmp_path)
+
+    def progress(index, _total, _message):
+        if index == 1:
+            raise RuntimeError("the step could not be shown")
+
+    started = player.play(["scanall", "list -a", "stopscan"], progress_callback=progress)
+
+    assert started is True
+    assert player.sent == ["scanall"]
+    assert player.ends == [(False, "Playback error: the step could not be shown")]
+    assert not player.recorder.is_playing
