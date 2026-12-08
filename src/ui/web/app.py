@@ -129,7 +129,16 @@ GATE_NOT_KNOWN = (
     "its prompt again, or the attempts it has left. If it prints nothing, check the board "
     "itself before you try again.")
 GATE_NOT_SENT = "No byte of the password was sent to {port}. Check the connection, then try again."
-UNLOCK_WORDS = {UnlockNotKnown.WRITE_BROKE: GATE_NOT_KNOWN}
+#: The whole line went out. Failure to read the reply doesn't imply a lost connection.
+GATE_NOT_READ = (
+    "The password went to the Dead Man's Switch gate on {port}, and the gate counted it if it "
+    "was wrong. The app failed before it read the gate's answer, so it cannot tell whether the "
+    "gate took the password. The gate erases the board after {most} wrong ones. Do not type the "
+    "password again yet. Read what the board on {port} printed after it first: its prompt "
+    "again, or the attempts it has left. If it printed nothing, check the board itself before "
+    "you try again.")
+UNLOCK_WORDS = {UnlockNotKnown.WRITE_BROKE: GATE_NOT_KNOWN,
+                UnlockNotKnown.ANSWER_NOT_READ: GATE_NOT_READ}
 _MAX_LABEL_LEN = 64
 
 
@@ -3101,9 +3110,9 @@ def create_app(
         ``status`` is ``unlocked``, ``refused``, ``no-answer``, ``not-sure`` for a node port's
         printed answer, or ``erase-asked`` when the board took the line for a request to erase
         and now asks for the password to confirm it. A board already asking gets nothing: 409.
-        A write that began and then failed is ``unknown``, 502: the gate may have counted it, and
-        the safety state says so for the port, as the device manager keeps it, until the board
-        answers an unlock of it."""
+        A write that began and then failed, or a whole line whose answer the app failed to read,
+        is ``unknown``, 502: the gate may have counted it, and the safety state says so for the
+        port, as the device manager keeps it, until the board answers an unlock of it."""
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()

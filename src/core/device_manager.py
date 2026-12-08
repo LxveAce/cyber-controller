@@ -240,6 +240,8 @@ class UnlockNotKnown(Enum):
 
     #: The write of its line began and then failed.
     WRITE_BROKE = "write-broke"
+    #: The whole line was written, and the app failed before it read the gate's answer.
+    ANSWER_NOT_READ = "answer-not-read"
 
 
 class UnlockMayHaveCounted(Exception):
@@ -1111,10 +1113,10 @@ class DeviceManager:
             raise _not_showing_refusal(
                 port, relay=wire.watch.relay if wire is not None else self._relay_on_port(port))
         epoch = wire.epoch
-        place = 0
+        place, whole = 0, False
 
         def answer(text: str) -> None:
-            nonlocal place
+            nonlocal place, whole
             # Under the wire lock like every other write, and released before the wait for the
             # board's answer: the reader thread needs it to report a refusal.
             with wire.lock:
@@ -1138,6 +1140,7 @@ class DeviceManager:
                     self._unlock_lines += 1
                     place = self._unlock_lines
                 wire.conn.write(text)
+                whole = True
 
         def ended(how: UnlockNotKnown | None) -> None:
             # What a later unlock of the port came to is never replaced by an earlier one's,
@@ -1157,13 +1160,15 @@ class DeviceManager:
         except Exception as failure:
             from src.core.action_resolver import _not_written  # it imports this module
 
-            # A ValueError with no receipt is the serial layer's refusal of a character before
-            # the port. A failure of the port's own write carries the write's receipt.
-            if not place or _not_written(failure) or (
-                    isinstance(failure, ValueError) and not hasattr(failure, "receipt")):
+            # A write that raised a ValueError with no receipt is the serial layer's refusal of a
+            # character before the port. A failure of the port's own write carries the write's
+            # receipt.
+            if not place or (not whole and (_not_written(failure) or (
+                    isinstance(failure, ValueError) and not hasattr(failure, "receipt")))):
                 raise
-            ended(UnlockNotKnown.WRITE_BROKE)
-            raise UnlockMayHaveCounted(UnlockNotKnown.WRITE_BROKE) from failure
+            how = UnlockNotKnown.ANSWER_NOT_READ if whole else UnlockNotKnown.WRITE_BROKE
+            ended(how)
+            raise UnlockMayHaveCounted(how) from failure
         # Only the board's own answer says where the gate stands. A refusal says it with the
         # attempts left; the prompt again alone does not.
         if told in (UNLOCKED, ERASE_ASKED) or (
