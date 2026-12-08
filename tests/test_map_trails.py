@@ -320,10 +320,17 @@ def test_a_save_decides_and_moves_while_it_holds_the_names(store, monkeypatch):
         held.append(("moved", _names_held(store)))
         return move(part, target)
 
+    names_locked = kept_files.names_locked
+
+    def counted(folder):
+        held.append(("taken", folder == str(store)))
+        return names_locked(folder)
+
+    monkeypatch.setattr(kept_files, "names_locked", counted)
     monkeypatch.setattr(map_trails, "_kept_spelling", asked)
     monkeypatch.setattr(map_trails.os, "replace", moved)
     assert map_trails.save("meet", [[1, 1]], replace_name="meet.geojson") == "meet.geojson"
-    assert held == [("decided", True), ("moved", True)]
+    assert held == [("taken", True), ("decided", True), ("moved", True)]
     assert not _names_held(store)
     with pytest.raises(map_trails.NameTaken):
         map_trails.save("meet", [[2, 2]])
@@ -354,9 +361,11 @@ class HeldClock:
     def __init__(self):
         self.now = 0.0
         self.sleeps = 0
+        self.asked = set()
 
     def sleep(self, seconds):
         self.sleeps += 1
+        self.asked.add(seconds)
         self.now += seconds
 
 
@@ -389,8 +398,8 @@ def test_names_held_past_the_wait_save_nothing_and_say_so(store, monkeypatch, ye
         with pytest.raises(map_trails.NameInProgress) as refused:
             map_trails.save("meet", [[1, 1]], replace_name=yes)
     assert str(refused.value) == BUSY_WORDS
-    assert kept_files.NAMES_WAIT_SECONDS == 10.0
-    assert 10.0 <= clock.now < 10.0 + 2 * kept_files._NAMES_TRY_EVERY
+    assert clock.asked == {0.05}
+    assert 10.0 <= clock.now < 10.1
     assert (store / "meet.geojson").read_bytes() == before
     assert _trails(store) == ["meet.geojson"]
     assert not _names_held(store)
@@ -414,6 +423,42 @@ def test_names_let_go_within_the_wait_are_taken(store, monkeypatch):
     finally:
         os.close(fd)
     assert clock.sleeps == 3
+
+
+def test_the_wait_ends_at_its_bound_and_not_one_try_later(store, monkeypatch):
+    clock = HeldClock()
+
+    def whole_seconds(_seconds):
+        clock.sleep(1.0)
+
+    monkeypatch.setattr(kept_files, "names_locked", _given(clock=lambda: 10.0 + clock.now,
+                                                           sleep=whole_seconds))
+    with _held_elsewhere(store):
+        with pytest.raises(map_trails.NameInProgress):
+            map_trails.save("meet", [[1, 1]])
+    assert (clock.now, clock.sleeps) == (10.0, 10)
+    assert _trails(store) == []
+
+
+@pytest.mark.parametrize("code", ["EACCES", "EAGAIN"])
+def test_a_refusal_that_says_another_holds_the_lock_is_waited_for(store, monkeypatch, code):
+    module = __import__(LOCK_MODULE)
+    call = "locking" if os.name == "nt" else "flock"
+    real = getattr(module, call)
+
+    def held(fd, how, *rest):
+        if how in (getattr(module, "LK_UNLCK", None), getattr(module, "LOCK_UN", None)):
+            return real(fd, how, *rest)
+        raise OSError(getattr(errno, code), "held")
+
+    clock = HeldClock()
+    monkeypatch.setattr(kept_files, "names_locked", _given(clock=lambda: clock.now,
+                                                           sleep=clock.sleep))
+    monkeypatch.setattr(module, call, held)
+    with pytest.raises(map_trails.NameInProgress):
+        map_trails.save("meet", [[1, 1]])
+    assert clock.now >= 10.0
+    assert _trails(store) == []
 
 
 LOCK_MODULE = "msvcrt" if os.name == "nt" else "fcntl"
