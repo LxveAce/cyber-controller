@@ -8,6 +8,8 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
+from src.core import local_paths
+
 _DEFAULT_VAULT_DIR = Path.home() / ".cyber-controller" / "firmware_vault"
 
 
@@ -40,6 +42,9 @@ def vault_dir_problem(raw: str) -> str | None:
         path = Path(text).expanduser()
         if not path.is_absolute():
             return "The firmware vault folder must be a full path, starting from a drive or from /."
+        refused = local_paths.refusal(str(path), folder=True)
+        if refused:
+            return f"The firmware vault folder {text} cannot be used. {refused}"
         path.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryFile(dir=path):
             pass

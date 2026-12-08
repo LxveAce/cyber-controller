@@ -7,8 +7,10 @@ from __future__ import annotations
 import builtins
 import ntpath
 import os
+import pathlib
 import random
 import re
+import tempfile
 from types import SimpleNamespace
 
 import pytest
@@ -286,6 +288,16 @@ def asked(monkeypatch):
 
     monkeypatch.setattr(os.path, "isfile", standing_in(os.path.isfile, lambda: False))
     monkeypatch.setattr(os.path, "getsize", standing_in(os.path.getsize, raise_os_error))
+    monkeypatch.setattr(pathlib.Path, "mkdir", standing_in(pathlib.Path.mkdir, raise_os_error))
+    real_temporary_file = tempfile.TemporaryFile
+
+    def temporary_file(*args, dir=None, **kwargs):
+        if dir is not None and not judged_on_this_computer(str(dir)):
+            seen.append(str(dir))
+            raise_os_error()
+        return real_temporary_file(*args, dir=dir, **kwargs)
+
+    monkeypatch.setattr(tempfile, "TemporaryFile", temporary_file)
     return seen
 
 
@@ -380,3 +392,40 @@ def test_a_wordlist_on_this_computer_is_taken_by_every_route(client, monkeypatch
         assert run.status_code == 400
         assert run.get_json()["error"].startswith("This capture has nothing this app can crack")
         assert sized == [path, path, path]
+
+
+def vault_answer(client, folder: str):
+    return post(client, "/api/settings", {"vault": {"dir": folder}})
+
+
+@pytest.mark.parametrize("share", [p.replace("list.txt", "vault") for p in ON_A_SHARE])
+def test_a_network_share_named_as_the_vault_folder_is_never_asked(client, asked, share):
+    answer = vault_answer(client, share)
+    assert asked == [], "the vault folder was made or written on a network share"
+    assert answer.status_code == 400
+    assert answer.get_json()["error"] == (
+        f"The firmware vault folder {share} cannot be used. {SHARE_FOLDER}")
+    assert app_settings.load_settings()["vault"]["dir"] != share
+
+
+def test_a_device_named_as_the_vault_folder_is_never_asked(client, asked, tmp_path):
+    for folder in (str(tmp_path / "NUL"), str(tmp_path / "COM3" / "vault")):
+        answer = vault_answer(client, folder)
+        assert answer.status_code == 400, folder
+        assert answer.get_json()["error"] == (
+            f"The firmware vault folder {folder} cannot be used. "
+            f"{local_paths.refusal(folder, folder=True)}")
+    # The device namespace has no root, so the vault's own check refuses it as not full.
+    answer = vault_answer(client, BS + BS + "." + BS + "COM3")
+    assert answer.get_json()["error"] == (
+        "The firmware vault folder must be a full path, starting from a drive or from /.")
+    assert asked == [], "the vault folder was asked of the file system with a device name"
+
+
+def test_a_vault_folder_on_this_computer_is_made_and_kept(client, tmp_path):
+    for n, spelled in enumerate(spelled_both_ways(tmp_path.joinpath(*ORDINARY[:2]))):
+        folder = f"{spelled} {n}"
+        answer = vault_answer(client, folder)
+        assert answer.status_code == 200, answer.get_json()
+        assert app_settings.load_settings()["vault"]["dir"] == folder
+        assert pathlib.Path(folder).is_dir()
