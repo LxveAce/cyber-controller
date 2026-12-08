@@ -8,6 +8,7 @@ from src.core import serial_handler
 from src.core.broadcast import BroadcastVerb
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
+from src.core.deadman_auth import GateWatch
 from src.core.device_manager import DeviceManager, Origin, PortGated, SendRefused, Stop
 from src.core.flash_engine import FlashEngine
 from src.core.handshake import NAMES_TWO_TOOK_NEITHER
@@ -701,6 +702,19 @@ def test_a_node_line_on_a_port_named_marauder_does_not_mark_the_connection(monke
         assert dm._wires["COM9"].watch.relay is False
     finally:
         dm.close_connection("COM9")
+
+
+def test_what_one_connection_showed_is_not_known_to_the_next():
+    first = GateWatch("COM9", relay_now=lambda: None)
+    first.feed(NODE_LINE)
+    first.use_record(False)
+    assert first.relay is True
+
+    second = GateWatch("COM9", relay_now=lambda: None)
+    second.use_record(True)
+    second.use_record(False)
+
+    assert second.relay is False
 
 
 @pytest.mark.parametrize("how", ["disconnect", "flash", "unplug"])
