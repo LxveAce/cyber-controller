@@ -47,11 +47,14 @@ WRITES = "WRITES"
 #: It runs with no board work, so no mark can exist for it: a close neither lists it nor
 #: waits for it.
 NO_BOARD_WORK = "NO_BOARD_WORK"
+#: It runs inside a request that reserves it as work that must finish, so the close lists it
+#: and waits for it. No board work holds it, so no mark exists for it and nothing stops it.
+RESERVED = "RESERVED"
 #: It writes a board, and nothing of the app reaches it today: no other file names it. The
 #: qFlipper write of a core profile is reached by no name but by a firmware's profile, and
 #: ``firmwares_that_reach_the_qflipper_write`` holds that way shut.
 NOT_CALLED = "NOT_CALLED"
-KINDS = (RUNNER, READS, ON_THIS_COMPUTER, WRITES, NO_BOARD_WORK, NOT_CALLED)
+KINDS = (RUNNER, READS, ON_THIS_COMPUTER, WRITES, NO_BOARD_WORK, RESERVED, NOT_CALLED)
 
 #: The engine's marks: the look at a stop and the mark in one step, and the end of a flash that
 #: was asked to stop, which makes that mark.
@@ -103,8 +106,10 @@ STARTS = {
     "src/core/backends/adb_backend.py": {
         "_run_adb": Start(NO_BOARD_WORK, {"tool_process.run": 1},
                           "The old adb helpers, which no board work holds."),
-        "_default_installer_runner": Start(NO_BOARD_WORK, {"tool_process.run": 1},
-                                           "The Orbic installer, which no board work holds."),
+        "_default_installer_runner": Start(
+            RESERVED, {"tool_process.run": 1},
+            "The Orbic installer, run inside the Rayhunter install request, which reserves it "
+            "as work that must finish."),
     },
     "src/core/backends/rtl8720_backend.py": {
         "_run_stream": Start(RUNNER, {"tool_process.run": 1},
@@ -212,9 +217,10 @@ STARTS = {
     },
     "src/ui/web/app.py": {
         "create_app.api_qflipper_control": Start(
-            NO_BOARD_WORK, {"flash_core._run_stream": 1},
-            "The web qFlipper control writes, restores, erases or wipes a Flipper on the "
-            "request's thread, and no board work holds it."),
+            RESERVED, {"flash_core._run_stream": 1},
+            "The web qFlipper control runs an update, restore, erase, wipe or backup on the "
+            "request's thread, and the request reserves each but a backup as work that must "
+            "finish."),
     },
 }
 

@@ -115,6 +115,8 @@ def _world_outline_response(maps_dir: "Path | None" = None):
 _MAX_CONTENT_LENGTH = 256 * 1024
 _MAX_COMMAND_LEN = 256
 _MAX_LABEL_LEN = 64
+#: qFlipper-cli finds the device itself, without a port.
+_FLIPPER_OVER_USB = "the Flipper over USB"
 
 
 def _named_port(value: object) -> str:
@@ -1299,7 +1301,28 @@ def create_app(
             said.append(line)
             log_lines.append(str(line))
 
-        run = flash_core.stream_result(flash_core._run_stream(argv, capture, result=True), said)
+        # A backup only reads the Flipper. Every other op writes it, so the close names it and
+        # waits for it, and a second write is refused: what qFlipper-cli does with two is not
+        # known.
+        release = None
+        if op != "backup":
+            with _start_lock:
+                if _closing.is_set():
+                    return _closing_answer()
+                running = [entry.label for entry in work.snapshot()
+                           if entry.target == _FLIPPER_OVER_USB]
+                if running:
+                    return jsonify({"error": f"A {running[0]} is running on the Flipper. Wait "
+                                             "for it to end, then try again."}), 409
+                release = work.reserve(f"qFlipper {op}", must_finish=True,
+                                       kind="erase" if op == "erase" else f"qFlipper {op}",
+                                       target=_FLIPPER_OVER_USB)
+        try:
+            run = flash_core.stream_result(flash_core._run_stream(argv, capture, result=True),
+                                           said)
+        finally:
+            if release is not None:
+                release()
         outcome = flash_core.tool_ended(run.code, cli, seen_gone=run.seen_gone)
         if not outcome.ok:
             log_lines.append(f"[error] {outcome.message}")
@@ -1351,8 +1374,17 @@ def create_app(
                 "[warn] another network shares the Orbic's subnet (" + ", ".join(
                     conflict.get("other_ifaces") or [])
                 + "); if the install can't log in, disconnect it or run CC as administrator.")
-        rc = adb_backend.install_orbic_network(
-            pw, lambda ln: log_lines.append(str(ln)), admin_ip=admin_ip, admin_username=admin_user)
+        with _start_lock:
+            if _closing.is_set():
+                return _closing_answer()
+            release = work.reserve("Rayhunter install", must_finish=True,
+                                   kind="Rayhunter install", target=f"the Orbic at {admin_ip}")
+        try:
+            rc = adb_backend.install_orbic_network(
+                pw, lambda ln: log_lines.append(str(ln)), admin_ip=admin_ip,
+                admin_username=admin_user)
+        finally:
+            release()
         return jsonify({"ok": rc == 0, "rc": rc, "conflict": conflict, "log": log_lines})
 
     @app.route("/api/rayhunter/snapshot")
