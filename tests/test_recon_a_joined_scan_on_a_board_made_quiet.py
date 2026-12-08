@@ -1018,8 +1018,9 @@ def test_the_guide_says_a_scan_of_the_joined_network_begins_with_stopscan():
     # The guide quotes the start of what the scan says.
     assert radio_net.NOT_STOPPED.startswith(
         "This app sent stopscan and read no line from the board that says it stopped")
-    assert radio_net.NOT_QUIET.startswith("This app sent stopscan and read a line from the board "
-                                          "that says it stopped, and then bytes kept coming from it")
+    assert radio_net.NOT_QUIET.startswith(
+        "This app sent stopscan and read a line from the board that says it stopped, and then "
+        "bytes kept coming from it")
     assert radio_net.LIST_IN_DOUBT.format(address="192.168.1.20").startswith(
         "The board's list of addresses named 192.168.1.20 or its number twice.")
 
