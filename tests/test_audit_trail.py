@@ -234,11 +234,11 @@ def test_a_record_appended_after_another_process_died_mid_line_starts_on_its_own
 
     trail.record("web_auth_ok")
 
-    assert actions(AuditTrail(path)) == ["app_start", "web_auth_ok"]
-    assert AuditTrail(path).verify_integrity() == (True, -1)
+    assert actions(AuditTrail(path)) == ["app_start", audit_trail.RESTARTED, "web_auth_ok"]
+    assert AuditTrail(path).verify_integrity() == (False, 1)
 
 
-def test_a_last_line_that_has_a_line_end_and_is_not_json_is_dropped_at_the_start(path):
+def test_a_last_line_that_has_a_line_end_and_is_not_json_is_kept_at_the_start(path):
     trail = AuditTrail(path)
     trail.record("app_start")
     with path.open("ab") as out:
@@ -246,8 +246,8 @@ def test_a_last_line_that_has_a_line_end_and_is_not_json_is_dropped_at_the_start
 
     AuditTrail(path).record("flash")
 
-    assert actions(AuditTrail(path)) == ["app_start", "flash"]
-    assert AuditTrail(path).verify_integrity() == (True, -1)
+    assert actions(AuditTrail(path)) == ["app_start", audit_trail.RESTARTED, "flash"]
+    assert AuditTrail(path).verify_integrity() == (False, 1)
 
 
 def test_a_line_that_is_no_record_breaks_the_chain_wherever_it_is(path):

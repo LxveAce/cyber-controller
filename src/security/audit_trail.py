@@ -609,10 +609,10 @@ class AuditTrail:
         return advisory_lock(self._persist_path.with_name(self._persist_path.name + ".lock"))
 
     def _init_persistence(self) -> None:
-        """Make the file if it is not there, owner-only, and mend a torn last line under the
-        lock that other processes share. Without that lock the file is left as it is, for the
-        first record to look at (:meth:`_end_the_last_line`). The file is not read: a long trail
-        must not make the start slow."""
+        """Make the file if it is not there, owner-only, and give a last record its lost line end
+        under the lock that other processes share (:meth:`_mend_torn_tail`). Without that lock
+        the file is left as it is, for the first record to look at (:meth:`_end_the_last_line`).
+        The file is not read: a long trail must not make the start slow."""
         path = self._persist_path
         assert path is not None
         try:
@@ -636,18 +636,16 @@ class AuditTrail:
             self._persist_path = None
 
     def _mend_torn_tail(self, path: Path) -> None:
-        """Take off the last line when a crash or a power loss cut its append off: when it has no
-        line end, or is not JSON. That one line, and nothing before it: a whole line of JSON that
-        is no record this version can read, as one a later version wrote, is kept as it is. A
-        last line that holds a whole record is no torn line either (:func:`_holds_a_whole`): it
-        is kept, and given back its line end when that alone was lost. So is one followed only by
-        NUL bytes, which is what a file system leaves where a power cut came before the last
-        bytes of the file were on the disk: the NUL bytes go. A line of NUL bytes alone is torn.
-        The next append then lands on a line boundary.
+        """Give a last line that holds a whole record (:func:`_holds_a_whole`) back its line end
+        when that alone was lost, and take off the NUL bytes after it, which is what a file
+        system leaves where a power cut came before the last bytes of the file were on the disk.
+        Nothing else is taken off. A last line that holds no whole record, as what a crash leaves
+        of an append, text, or NUL bytes alone, is kept byte for byte, and the next record sets
+        the file aside as it is and names the break (:meth:`_append`).
 
-        Only the end of the file is looked at. It is read whole when the end is torn, and then
-        rewritten atomically (temp -> fsync -> replace), never truncated in place: a second crash
-        in the middle of the mending must not cost the records before the tear."""
+        Only the end of the file is looked at. It is read whole when its last line is not whole,
+        and a mend is then written atomically (temp -> fsync -> replace), never in place: a
+        second crash in the middle of the mending must not cost the records before it."""
         with open(path, "rb") as fh:
             if not fh.seek(0, os.SEEK_END):
                 return
@@ -662,26 +660,23 @@ class AuditTrail:
         body = data.rstrip() if ends else data
         cut = body.rfind(b"\n") + 1
         last = body[cut:].rstrip(b"\0")
-        if _holds_a_whole(last):
-            mended = body[:cut] + last + b"\n"
-            if len(body) - cut > len(last):
-                log.warning("%d NUL bytes after the last record of %s were taken off",
-                            len(body) - cut - len(last), path.name)
-        else:
-            mended = body[:cut]
-            log.warning("A torn last line of %s was taken off: %d bytes", path.name,
-                        len(data) - len(mended))
-        _atomic_write_bytes(path, mended)
+        if not _holds_a_whole(last):
+            return
+        if len(body) - cut > len(last):
+            log.warning("%d NUL bytes after the last record of %s were taken off",
+                        len(body) - cut - len(last), path.name)
+        _atomic_write_bytes(path, body[:cut] + last + b"\n")
         self._harden_perms(path)  # re-assert 0600 after rewriting the chain
 
     def _end_the_last_line(self, held: bool) -> None:
         """Before a record is appended: when the last line of the current file has no line end,
-        because a process died in the middle of its append, mend it, so that no record is joined
-        to it. Only under the lock that other processes share (*held*): between the mend's read
-        and its replace, a record another process appended would be lost. Without it the file is
-        not rewritten, and a line end is appended only after a record that lost it alone. After
-        a line that is no record nothing is written: the next record cannot be written either
-        until the lock is taken, and is counted (:meth:`_append`)."""
+        give it back to a record that lost only that (:meth:`_mend_torn_tail`), so that no
+        record is joined to it. A last line that is no record is left as it is: the next record
+        names a restart in a new file (:meth:`_append`). The mend runs only under the lock that
+        other processes share (*held*): between its read and its replace, a record another
+        process appended would be lost. Without it the file is not rewritten: a line end is
+        appended after a record that lost it alone, and after a line that is no record nothing
+        is written, so the next record is counted until the lock is taken."""
         path = self._persist_path
         assert path is not None
         if not (path.exists() and path.stat().st_size):

@@ -1,6 +1,7 @@
-"""The activity log keeps a record it cannot read, as one that a later version of the app wrote
-with a field this version does not know. Opening the log takes off only what a crash in the
-middle of a write leaves: a last line with no line end, or one that is not JSON."""
+"""Preserve unreadable records, including fields written by a newer version. Startup may
+trim trailing NULs after a complete record but must keep invalid JSON and unterminated
+lines.
+"""
 from __future__ import annotations
 
 import contextlib
@@ -57,53 +58,54 @@ def append(path, data: bytes) -> None:
         out.write(data)
 
 
-def test_a_record_cut_in_the_middle_is_taken_off_and_nothing_else(path):
+def test_a_record_cut_in_the_middle_is_kept_at_a_start(path):
     whole = records(path)
     append(path, CUT)
 
     AuditTrail(path)
 
-    assert path.read_bytes() == whole
+    assert path.read_bytes() == whole + CUT
 
 
-def test_after_records_this_version_cannot_read_only_the_cut_record_goes(path):
+def test_after_records_this_version_cannot_read_the_cut_record_is_kept(path):
     whole = three_with_two_later(path)
     append(path, CUT)
 
     AuditTrail(path)
 
-    assert path.read_bytes() == whole
+    assert path.read_bytes() == whole + CUT
 
 
-def test_a_record_cut_by_another_process_goes_alone_when_a_record_is_written(path):
+def test_a_record_cut_by_another_process_is_set_aside_when_a_record_is_written(path):
     whole = three_with_two_later(path)
     trail = AuditTrail(path)
     append(path, CUT)
 
     trail.record("app_start")
 
-    assert path.read_bytes().startswith(whole)
-    assert path.read_bytes().count(b"\n") == 4
+    assert older(path, 1).read_bytes() == whole + CUT
+    assert [row["action"] for row in rows(path)] == ["log_chain_restarted", "app_start"]
 
 
-def test_a_last_line_that_has_a_line_end_and_is_not_json_is_taken_off(path):
+def test_a_last_line_that_has_a_line_end_and_is_not_json_is_kept(path):
     whole = records(path)
     append(path, b"not json at all\n")
 
     AuditTrail(path)
 
-    assert path.read_bytes() == whole
+    assert path.read_bytes() == whole + b"not json at all\n"
 
 
-def test_of_two_last_lines_that_are_not_json_one_goes_at_a_start(path):
+def test_of_two_last_lines_that_are_not_json_none_goes_at_a_start(path):
     whole = records(path)
     append(path, b"not json, the first\nnot json, the second\n")
 
     AuditTrail(path)
 
-    assert path.read_bytes() == whole + b"not json, the first\n"
+    assert path.read_bytes() == whole + b"not json, the first\nnot json, the second\n"
     AuditTrail(path)
-    assert path.read_bytes() == whole, "the next start, with nothing written since"
+    assert path.read_bytes() == whole + b"not json, the first\nnot json, the second\n", (
+        "the next start, with nothing written since")
 
 
 def test_a_line_that_is_not_json_with_a_record_after_it_stays_where_the_check_finds_it(path):
@@ -328,8 +330,7 @@ def said(caplog) -> list[str]:
 @pytest.mark.parametrize("torn", [b'{"action":"flash","details":{"password":"hunter2"',
                                   b'{"password": "hunter2"} and then\n'],
                          ids=["no line end", "not JSON"])
-def test_a_torn_line_taken_off_is_said_by_its_file_and_its_bytes_and_not_its_text(
-        path, caplog, torn):
+def test_a_torn_line_kept_at_a_start_says_nothing_of_its_text(path, caplog, torn):
     records(path)
     append(path, torn)
     caplog.clear()
@@ -337,8 +338,7 @@ def test_a_torn_line_taken_off_is_said_by_its_file_and_its_bytes_and_not_its_tex
     with caplog.at_level("WARNING", logger="src.security.audit_trail"):
         AuditTrail(path)
 
-    assert said(caplog) == [
-        f"A torn last line of audit-trail.jsonl was taken off: {len(torn)} bytes"]
+    assert said(caplog) == []
     assert "hunter2" not in caplog.text and str(path.parent) not in caplog.text
 
 
@@ -380,13 +380,13 @@ def test_a_log_that_holds_no_line_is_opened_again_and_written_to(path, held):
         held.count(b"\n") + 1)
 
 
-def test_a_torn_end_of_blanks_with_no_line_end_goes_alone(path):
+def test_a_torn_end_of_blanks_with_no_line_end_stays(path):
     whole = records(path)
     append(path, b"   ")
 
     AuditTrail(path)
 
-    assert path.read_bytes() == whole
+    assert path.read_bytes() == whole + b"   "
 
 
 def test_a_file_set_aside_between_listing_and_counting_leaves_the_others_counted(
@@ -656,13 +656,13 @@ def test_a_later_version_s_last_record_followed_by_nul_bytes_is_kept(path, ends)
 
 
 @pytest.mark.parametrize("ends", [b"\n", b""], ids=["with a line end", "without one"])
-def test_a_last_line_of_nul_bytes_alone_is_taken_off(path, ends):
+def test_a_last_line_of_nul_bytes_alone_is_kept(path, ends):
     whole = records(path)
     append(path, NULS + ends)
 
     AuditTrail(path)
 
-    assert path.read_bytes() == whole
+    assert path.read_bytes() == whole + NULS + ends
 
 
 def test_nul_bytes_taken_off_after_a_record_are_said_by_their_count(path, caplog):
@@ -836,13 +836,13 @@ def test_the_record_of_a_clear_stopped_part_way_is_not_joined_to_a_torn_line(
         assert path.read_bytes() == before, "a refused lock leaves the torn line alone"
         return
 
-    with pytest.raises(PermissionError):
+    before, set_aside = path.read_bytes(), older(path, 1).read_bytes()
+
+    with pytest.raises(audit_trail.NotRecorded):
         trail.clear()
 
-    assert trail.entries[-1].action == audit_trail.CLEARED_IN_PART
-    data = path.read_bytes()
-    assert json.loads(data.splitlines()[-1])["action"] == audit_trail.CLEARED_IN_PART
-    assert CUT not in data and trail.verify_integrity() == (True, -1)
+    assert path.read_bytes() == before, "a record was joined to the torn line"
+    assert older(path, 2).read_bytes() == set_aside, "the move back onto .1 was refused too"
 
 
 def test_a_clear_stopped_at_a_held_current_file_with_a_torn_end_joins_nothing_to_it(
@@ -851,10 +851,12 @@ def test_a_clear_stopped_at_a_held_current_file_with_a_torn_end_joins_nothing_to
     before = path.read_bytes()
     refused_to_go(monkeypatch, path.name)
 
-    with pytest.raises(audit_trail.NotRecorded):
+    with pytest.raises(PermissionError):
         trail.clear()
 
-    assert path.read_bytes() == before
+    assert older(path, 1).read_bytes() == before
+    assert [row["action"] for row in rows(path)] == [
+        "log_chain_restarted", audit_trail.CLEARED_IN_PART]
 
 
 @pytest.mark.parametrize("after", [b"", b"\n\n"], ids=["at its end", "with blank lines after it"])
@@ -877,4 +879,4 @@ def test_a_line_before_a_torn_end_of_blanks_stays_though_it_is_not_json(path):
 
     AuditTrail(path)
 
-    assert path.read_bytes() == whole + b"not json\n"
+    assert path.read_bytes() == whole + b"not json\n   "

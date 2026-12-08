@@ -67,11 +67,6 @@ ALLOWED = [
      'path)',
      OWN_FILE),
     ('src/security/audit_trail.py',
-     'log.warning("A torn last line of %s was taken off: %d bytes", path.name, len(data) - '
-     'len(mended))',
-     "The name of a file of the activity log, with no folder, and how many bytes were taken "
-     "off. No text of the line."),
-    ('src/security/audit_trail.py',
      'log.warning("%d NUL bytes after the last record of %s were taken off", len(body) - cut '
      '- len(last), path.name)',
      "How many NUL bytes were taken off, and the name of a file of the activity log with no "
