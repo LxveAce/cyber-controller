@@ -28,6 +28,7 @@ from tests.test_web_send_gate import (  # noqa: F401
     settings,
     socket_handlers,
 )
+from tests.test_web_target_actions import run_body, safety_settings, ws  # noqa: F401
 
 MAY_HAVE_REACHED = ("The command may have reached COM7. The write began and then failed, so the "
                     "app cannot tell. Check what the board printed in the Terminal. Do not send "
@@ -861,3 +862,67 @@ def test_a_failure_s_own_code_cannot_take_back_the_receipt_the_serial_layer_gave
     assert given.disposition is WriteDisposition.DELIVERY_UNCERTAIN
     assert (response.status_code, response.get_json().get("status")) == (502, "unknown")
     assert [d["not_known"] for d in _records(rig, "serial_command")] == ["help"]
+
+
+QUESTION = "info -a 3\n"
+FIRST_LINE = "select -a 3"
+
+
+def _target_on_com3(ws, fail):
+    """COM3 answers the preflight question, then delegates each action line to *fail*.
+    Return the board and target key.
+    """
+    conn = ws.board("COM3")
+    ws.start()
+    asked = conn.write
+
+    def write(text):
+        if text.startswith("info -a "):
+            return asked(text)
+        return fail(conn, text)
+    conn.write = write
+    return conn, ws.found("COM3")
+
+
+def _target_records(ws):
+    return [details for action, details in ws.audit.records if action == "target_action"]
+
+
+def test_a_refusal_raised_after_the_port_took_an_action_s_line_is_not_known(ws):
+    port = _Port(write_exc=SendRefused("the transport failed after the port took it"))
+    layer, _ = _make_conn()
+    layer._serial = port
+    conn, key = _target_on_com3(ws, lambda _conn, text: layer.write(text))
+
+    answer = ws.run(run_body(key, port="COM3"))
+
+    assert conn.wire == [QUESTION] and port.writes == [f"{FIRST_LINE}\n".encode()]
+    assert (answer.status_code, answer.get_json().get("status")) == (502, "unknown")
+    assert any(record.get("not_known") == FIRST_LINE for record in _target_records(ws))
+
+
+#: How the write of an action's first line fails: what is raised, and what the action is answered.
+TARGET_ENDS = {
+    "a refusal with no receipt": (lambda: SendRefused(NO_CHANNEL), 400),
+    "a refusal with a receipt of no byte": (lambda: _carrying(NONE_WRITTEN, SendRefused), 400),
+    "a refusal with a receipt of a write that may have gone": (
+        lambda: _carrying(UNCERTAIN, SendRefused), 502),
+    "a ValueError with no receipt": (lambda: ValueError("the port went away"), 502),
+    "an OSError with a receipt of no byte": (lambda: _carrying(NONE_WRITTEN), 400),
+}
+
+
+@pytest.mark.parametrize("name", TARGET_ENDS)
+def test_each_end_of_an_action_s_write_by_its_receipt_first(ws, name):
+    failure, status = TARGET_ENDS[name]
+
+    def fail(_conn, _text):
+        raise failure()
+    conn, key = _target_on_com3(ws, fail)
+
+    answer = ws.run(run_body(key, port="COM3"))
+
+    assert conn.wire == [QUESTION]
+    assert answer.status_code == status
+    assert any(record.get("not_known") == FIRST_LINE
+               for record in _target_records(ws)) is (status == 502)

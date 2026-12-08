@@ -555,10 +555,13 @@ def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
                                          stop=stopping)
             else:
                 went = dm.send_text(port, line, origin=origin, bound=binding, stop=stopping)
-        except SendRefused as refusal:
-            return written, str(refusal), False, heard
         except Exception as failure:  # noqa: BLE001 - the run gives its account whatever failed
-            return written, str(failure), not _not_written(failure), heard
+            end = failed_write(failure)
+            # Without a receipt, only the device layer's own refusal proves nothing was sent. A
+            # bare ValueError leaves delivery uncertain.
+            uncertain = end is FailedWrite.MAY_HAVE_GONE or (
+                end is FailedWrite.REFUSED and not isinstance(failure, SendRefused))
+            return written, str(failure), uncertain, heard
         _echo_routed(port, line)
         written += 1
         heard = heard and went
