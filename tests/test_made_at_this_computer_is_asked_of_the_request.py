@@ -957,3 +957,25 @@ def test_what_a_device_on_the_network_reads_is_said_only_of_what_is_held():
         said = [sentence.strip() for sentence in
                 re.findall(r"[^.]*reads the gate's state[^.]*\.", " ".join(text.split()))]
         assert said == [WHAT_THE_NETWORK_READS[name]], name
+
+
+# The page distinguishes local refusals by code and must never display a refusal beside a
+# password.
+
+def test_a_refusal_of_the_gate_is_answered_exactly(rig, reached, monkeypatch):
+    monkeypatch.setattr(pk, "key_drives", noted(reached, "key drives", []))
+    answer = rig(ALIASED).ask("/api/gate/drives")
+
+    assert (answer.status_code, answer.get_json()) == (403, {
+        "error": "not_here", "message": refusal("The access gate is changed", ALIASED, alone=True)})
+
+
+def test_a_generated_password_that_is_shown_is_answered_exactly(rig):
+    r = rig(MADE_HERE)
+    r.creds.generated_password, r.creds.source = GENERATED, "generated"
+    body = r.ask("/api/remote-access").get_json()
+    del body["lan_ip"]  # this computer's own address on its network, whatever it is
+
+    assert body == {"username": "admin", "password": GENERATED, "generated": True,
+                    "revealed": True, "message": None, "source": "generated", "port": "",
+                    "local_only": True}
