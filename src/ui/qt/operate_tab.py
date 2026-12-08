@@ -495,14 +495,13 @@ class OperateTab(QWidget):
         # Safety gate: LABEL + warn on dangerous commands; never block. Reloaded each send so a
         # settings change takes effect immediately (same posture as DeviceTab._on_send).
         settings = load_settings()
-        danger = safety.classify(cmd, ci)
-        # Defense-in-depth TX lockout: on a firmware that implements arming (LxveOS), an offensive-TX verb
-        # is REFUSED unless the device is explicitly armed at send time — not just because a button was left
-        # enabled during the <=2s between an armed -> safe change and the next poll repaint. On firmware with
-        # NO arm concept (Marauder/DIV/GhostESP/Bruce), there is nothing to arm, so it is confirm-gated below
-        # instead of dead-ended — every button is usable for authorized lab work (owner directive).
-        if danger and safety.tx_hard_block(
-            danger, self._active_supports_arm(), getattr(self._active_device(), "arm_state", "")
+        danger = safety.device_danger(cmd, self._active_device())
+        # A button can remain enabled until the next poll after disarm. Recheck the required arm
+        # state at send time. Firmware without an arm handshake still requires confirmation.
+        # Keep the catalog classification for the lockout and confirm permitted lines below.
+        if safety.tx_hard_block(
+            safety.classify(cmd, ci), self._active_supports_arm(),
+            getattr(self._active_device(), "arm_state", ""),
         ):
             state = getattr(self._active_device(), "arm_state", "")
             self._append_log(f"[blocked: '{cmd}' needs the device ARMED "

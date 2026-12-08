@@ -155,3 +155,126 @@ def test_devices_send_asks_a_catalog_command_as_before(qapp, monkeypatch, firmwa
         _type(tab, ci.name)
         assert len(yes.asked) == bool(safety.classify(ci.name, ci)), ci.name
         assert conn.written[-1] == ci.name
+
+
+class _OneBoard:
+    def __init__(self, device, conn):
+        self._device = device
+        self._conn = conn
+
+    def list_devices(self):
+        return [self._device]
+
+    def get_device(self, port):
+        return self._device if port == self._device.port else None
+
+    def get_connection(self, port):
+        return self._conn if port == self._device.port else None
+
+
+def _operate_tab(qapp, device):
+    from src.ui.qt.operate_tab import OperateTab
+
+    conn = _Conn()
+    tab = OperateTab(_OneBoard(device, conn))
+    tab._active_port = device.port
+    return tab, conn
+
+
+def _lxveos_safe():
+    device = Device(port="COM23", firmware="lxveos", connected=True)
+    device.arm_state = "safe"
+    return device
+
+
+def _refused(tab) -> bool:
+    return "[blocked:" in tab._log.toPlainText()
+
+
+@pytest.mark.parametrize("firmware,line", MISSED)
+def test_operate_send_asks_a_line_its_board_calls_dangerous(qapp, monkeypatch, firmware, line):
+    tab, conn = _operate_tab(qapp, Device(port="COM7", firmware=firmware, connected=True))
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    tab._send(line)
+    assert len(no.asked) == 1
+    assert conn.written == []
+
+    yes = _answer(monkeypatch, QMessageBox.Yes)
+    tab._send(line)
+    assert len(yes.asked) == 1
+    assert conn.written == [line]
+
+
+def test_operate_send_reads_the_line_once_its_value_is_filled(qapp, monkeypatch):
+    from src.core import op_spec
+
+    tab, conn = _operate_tab(qapp, Device(port="COM7", firmware="bruce", connected=True))
+    entry = get_protocol("bruce").command_info("display <option>")
+    no = _answer(monkeypatch, QMessageBox.No)
+    tab._send(op_spec.op_command(entry, "x; factory_reset"), entry)
+    assert len(no.asked) == 1
+    assert conn.written == []
+
+
+@pytest.mark.parametrize("firmware", FIRMWARES)
+def test_operate_send_asks_a_catalog_command_as_before(qapp, monkeypatch, firmware):
+    device = Device(port="COM7", firmware=firmware, connected=True)
+    device.arm_state = "armed"
+    tab, conn = _operate_tab(qapp, device)
+    for ci in _no_arg_names(firmware):
+        yes = _answer(monkeypatch, QMessageBox.Yes)
+        tab._send(ci.name, ci)
+        assert len(yes.asked) == bool(safety.classify(ci.name, ci)), ci.name
+        assert conn.written[-1] == ci.name
+
+
+def test_operate_lockout_refuses_on_an_unarmed_board_what_it_refused_before(qapp, monkeypatch):
+    for ci in _no_arg_names("lxveos"):
+        tab, conn = _operate_tab(qapp, _lxveos_safe())
+        yes = _answer(monkeypatch, QMessageBox.Yes)
+        tab._send(ci.name, ci)
+        dangerous = bool(safety.classify(ci.name, ci))
+        assert _refused(tab) is dangerous, ci.name
+        assert conn.written == ([] if dangerous else [ci.name]), ci.name
+        assert yes.asked == [], ci.name
+
+
+@pytest.mark.parametrize("line", ["arm", "disarm", "arm 1234"])
+def test_operate_arm_lines_are_never_asked_nor_refused(qapp, monkeypatch, line):
+    tab, conn = _operate_tab(qapp, _lxveos_safe())
+    yes = _answer(monkeypatch, QMessageBox.Yes)
+    tab._send(line)
+    assert yes.asked == []
+    assert not _refused(tab)
+    assert conn.written == [line]
+
+
+@pytest.mark.parametrize("firmware", FIRMWARES)
+def test_operate_stop_verb_is_asked_as_before(qapp, monkeypatch, firmware):
+    from src.ui.qt.main_window import CyberControllerWindow
+
+    stop = CyberControllerWindow._first_stop_verb(get_protocol(firmware))
+    if stop is None:
+        pytest.skip(f"{firmware} has no stop verb")
+    device = Device(port="COM7", firmware=firmware, connected=True)
+    device.arm_state = "safe"
+    tab, conn = _operate_tab(qapp, device)
+    yes = _answer(monkeypatch, QMessageBox.Yes)
+    tab._send(stop.name, stop)
+    assert len(yes.asked) == bool(safety.classify(stop.name, stop))
+    assert not _refused(tab)
+    assert conn.written == [stop.name]
+
+
+def test_operate_asks_on_an_unarmed_board_and_sends_on_yes(qapp, monkeypatch):
+    line = "help; badble"
+    assert safety.classify(line) == ""
+    assert safety.device_danger(line, _lxveos_safe()) != ""
+    tab, conn = _operate_tab(qapp, _lxveos_safe())
+
+    yes = _answer(monkeypatch, QMessageBox.Yes)
+    tab._send(line)
+    assert len(yes.asked) == 1
+    assert not _refused(tab)
+    assert conn.written == [line]
