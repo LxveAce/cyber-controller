@@ -461,6 +461,158 @@ def test_a_save_does_not_move_its_part_after_losing_its_marker(store, monkeypatc
     assert sorted(p.name for p in store.iterdir()) == [name, marker.name]
 
 
+def _restore_a_claim_after_its_save_gave_up(store, *, replace_name=""):
+    marker = store / "meet.geojson.taken"
+    moved = store / "meet.geojson.taken.recover-other.taken"
+    holds = kept_files.Kept.holds_name
+    calls = 0
+
+    def missing(self, path, owner):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            os.rename(marker, moved)
+        return holds(self, path, owner)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(kept_files.Kept, "holds_name", missing)
+        with pytest.raises(map_trails.NameInProgress):
+            map_trails.save("meet", [[1, 1]], replace_name=replace_name)
+    own_bytes = moved.read_bytes()
+    os.rename(moved, marker)
+    assert marker.read_bytes() == own_bytes
+    assert not list(store.glob("*.part"))
+    return marker
+
+
+@pytest.mark.parametrize("had_file", [False, True])
+def test_an_own_ended_claim_does_not_block_the_next_save(store, had_file):
+    if had_file:
+        assert map_trails.save("meet", [[0, 0]]) == "meet.geojson"
+    marker = _restore_a_claim_after_its_save_gave_up(
+        store, replace_name="meet.geojson" if had_file else "")
+    assert marker.exists()
+    if had_file:
+        with pytest.raises(map_trails.NameTaken):
+            map_trails.save("meet", [[2, 2]])
+    assert map_trails.save("meet", [[3, 3]],
+                           replace_name="meet.geojson" if had_file else "") == "meet.geojson"
+    assert not marker.exists()
+    assert map_trails.read((store / "meet.geojson").read_bytes()) == [(3.0, 3.0)]
+
+
+def test_another_name_sweeps_this_process_ended_claim(store):
+    marker = _restore_a_claim_after_its_save_gave_up(store)
+    assert map_trails.save("other", [[2, 2]]) == "other.geojson"
+    assert not marker.exists()
+    assert map_trails.save("meet", [[3, 3]]) == "meet.geojson"
+
+
+def test_an_own_live_claim_stays_held_while_its_save_is_paused(store, monkeypatch):
+    hold = kept_files.Kept.hold_name
+    entered, release = threading.Event(), threading.Event()
+
+    def paused(self, stem, *, owner=None):
+        path = hold(self, stem, owner=owner)
+        if threading.current_thread().name.startswith("first"):
+            entered.set()
+            assert release.wait(10)
+        return path
+
+    monkeypatch.setattr(kept_files.Kept, "hold_name", paused)
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="first") as pool:
+        future = pool.submit(map_trails.save, "meet", [[1, 1]])
+        assert entered.wait(10)
+        try:
+            with pytest.raises(map_trails.NameInProgress):
+                map_trails.save("meet", [[2, 2]])
+            assert (store / "meet.geojson.taken").exists()
+        finally:
+            release.set()
+        assert future.result(timeout=10) == "meet.geojson"
+
+
+def test_another_live_process_claim_still_holds_the_name(store, monkeypatch):
+    marker = store / "meet.geojson.taken"
+    other = b"999998:1.0:0123456789abcdef0123456789abcdef"
+    marker.write_bytes(other)
+    alive = kept_files._holder_alive
+    monkeypatch.setattr(kept_files, "_holder_alive",
+                        lambda owner: owner == other or alive(owner))
+    with pytest.raises(map_trails.NameInProgress):
+        map_trails.save("meet", [[1, 1]])
+    assert marker.read_bytes() == other
+
+
+@pytest.mark.parametrize("way", ["saved", "taken", "write-error", "exception", "lost"])
+def test_a_claim_leaves_the_live_set_on_every_save_exit(store, monkeypatch, way):
+    if way == "taken":
+        map_trails.save("meet", [[0, 0]])
+    owner = kept_files.new_owner_mark()
+    monkeypatch.setattr(kept_files, "new_owner_mark", lambda: owner)
+    if way == "write-error":
+        monkeypatch.setattr(map_trails.os, "replace",
+                            lambda *_args: (_ for _ in ()).throw(PermissionError(13, "denied")))
+    elif way == "exception":
+        monkeypatch.setattr(map_trails, "_kept_spelling",
+                            lambda *_args: (_ for _ in ()).throw(RuntimeError("cut off")))
+    elif way == "lost":
+        holds = kept_files.Kept.holds_name
+        marker = store / "meet.geojson.taken"
+        moved = store / "meet.geojson.taken.recover-other.taken"
+
+        def missing(self, path, mark):
+            if marker.exists():
+                os.rename(marker, moved)
+            return holds(self, path, mark)
+
+        monkeypatch.setattr(kept_files.Kept, "holds_name", missing)
+    error = {"taken": map_trails.NameTaken, "write-error": map_trails.NotWritten,
+             "exception": RuntimeError, "lost": map_trails.NameInProgress}.get(way)
+    if error is None:
+        assert map_trails.save("meet", [[1, 1]]) == "meet.geojson"
+    else:
+        with pytest.raises(error):
+            map_trails.save("meet", [[1, 1]])
+    with kept_files._HOLD_NAME_LOCK:
+        assert owner not in kept_files._HELD_CLAIMS
+
+
+def test_a_changed_marker_is_read_again_before_the_rename(store, monkeypatch):
+    marker = store / "meet.geojson.taken"
+    dead = b"999999:0"
+    marker.write_bytes(dead)
+    live = f"{os.getpid()}:{kept_files.psutil.Process().create_time()}".encode()
+    alive, rename = kept_files._holder_alive, os.rename
+    renamed = []
+
+    def changed(owner):
+        answer = alive(owner)
+        if owner == dead:
+            marker.write_bytes(live)
+        return answer
+
+    def seen(source, target):
+        renamed.append((source, target))
+        return rename(source, target)
+
+    monkeypatch.setattr(kept_files, "_holder_alive", changed)
+    monkeypatch.setattr(kept_files.os, "rename", seen)
+    with pytest.raises(FileExistsError):
+        map_trails._STORE.hold_name("meet")
+    assert renamed == []
+    assert marker.read_bytes() == live
+
+
+def test_an_old_form_own_live_marker_still_holds(store):
+    marker = store / "meet.geojson.taken"
+    old_form = f"{os.getpid()}:{kept_files.psutil.Process().create_time()}".encode()
+    marker.write_bytes(old_form)
+    with pytest.raises(map_trails.NameInProgress):
+        map_trails.save("meet", [[1, 1]])
+    assert marker.read_bytes() == old_form
+
+
 def test_a_link_stand_in_needs_yes_before_it_is_replaced(store, monkeypatch):
     path = store / "linked.geojson"
     path.write_bytes(b"other bytes")
