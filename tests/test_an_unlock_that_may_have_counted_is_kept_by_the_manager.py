@@ -6,6 +6,8 @@ cannot. COM3 and COM9 are fake ports.
 # ruff: noqa: F811 -- the fixtures are imported by name and taken as arguments
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 pytest.importorskip("flask")
@@ -22,9 +24,21 @@ from tests.test_an_unlock_that_may_have_counted_stays_said import (  # noqa: F40
     _takes,
     opened,
 )
-from tests.test_an_unlock_that_may_have_gone_says_so import _prints, _takes_then_fails
+from tests.test_an_unlock_that_may_have_gone_says_so import (
+    _interrupted,
+    _prints,
+    _takes_then_fails,
+    _unlock,
+)
 from tests.test_gate_lines_from_a_name import ERASE, HOME, named
-from tests.test_web_send_gate import _creds, rig, settings  # noqa: F401
+from tests.test_web_send_gate import (  # noqa: F401
+    PROMPT_LINE,
+    WRONG_LINE,
+    _creds,
+    _quick,
+    rig,
+    settings,
+)
 
 
 def _broke_here(rig, board, port="COM3"):
@@ -128,3 +142,133 @@ def test_the_manager_says_how_an_unlock_broke(rig, opened):
     assert raised.value.__cause__ is failure
     assert "guess" not in str(raised.value)
 
+
+def _at_its_prompt(rig, monkeypatch):
+    """A board at its prompt on COM3 behind a stand-in connection, which refuses every line it is
+    sent with its count of attempts left, and prints its prompt again."""
+    conn = rig.open("COM3", firmware="", reply=[WRONG_LINE, PROMPT_LINE])
+    rig.start()
+    conn.emit(PROMPT_LINE)
+    _quick(rig, monkeypatch, unlock_gate={"timeout": 60, "settle": 0})   # 60: a way to fail
+    return conn
+
+
+def _in_a_thread(work):
+    """Run *work* on a thread of its own. Gives the thread and what *work* came to."""
+    came_to: dict = {}
+
+    def run():
+        try:
+            came_to["told"] = work()
+        except UnlockMayHaveCounted as broke:
+            came_to["broke"] = broke.how
+    return threading.Thread(target=run), came_to
+
+
+def test_an_earlier_unlocks_answer_never_ends_what_a_later_one_came_to(rig, monkeypatch):
+    # Pause the earlier request after its reply but before it records the outcome. The later
+    # write fails in that gap.
+    conn = _at_its_prompt(rig, monkeypatch)
+    answered, release = threading.Event(), threading.Event()
+    gate = rig.dm.gate
+
+    def held_after_the_answer(port):
+        if threading.current_thread() is earlier:
+            answered.set()
+            assert release.wait(60)
+        return gate(port)
+
+    monkeypatch.setattr(rig.dm, "gate", held_after_the_answer)
+    earlier, came_to = _in_a_thread(lambda: rig.dm.unlock_gate("COM3", "first"))
+    earlier.start()
+    try:
+        assert answered.wait(60)
+        monkeypatch.setattr(conn, "write", _interrupted(conn))
+        with pytest.raises(UnlockMayHaveCounted):
+            rig.dm.unlock_gate("COM3", "second")
+    finally:
+        release.set()
+        earlier.join(60)
+
+    assert came_to == {"told": "refused"}
+    assert conn.wire == ["unlock first\n", "unlock second\n"]
+    assert rig.dm.unlocks_not_known() == {"COM3": UnlockNotKnown.WRITE_BROKE}
+
+
+def test_an_unlock_takes_its_place_where_its_line_is_written_not_where_it_is_asked_for(
+        rig, monkeypatch):
+    # Request order differs from write order. The earlier request writes last and fails.
+    conn = _at_its_prompt(rig, monkeypatch)
+    watch = rig.dm.gate("COM3")
+    asked, release = threading.Event(), threading.Event()
+    unlock = watch.unlock
+
+    def held_before_its_turn(*args):
+        if threading.current_thread() is earlier:
+            asked.set()
+            assert release.wait(60)
+        return unlock(*args)
+
+    monkeypatch.setattr(watch, "unlock", held_before_its_turn)
+    earlier, came_to = _in_a_thread(lambda: rig.dm.unlock_gate("COM3", "first"))
+    earlier.start()
+    try:
+        assert asked.wait(60)
+        assert rig.dm.unlock_gate("COM3", "second") == "refused"
+        monkeypatch.setattr(conn, "write", _interrupted(conn))
+    finally:
+        release.set()
+        earlier.join(60)
+
+    assert came_to == {"broke": UnlockNotKnown.WRITE_BROKE}
+    assert conn.wire == ["unlock second\n", "unlock first\n"]
+    assert rig.dm.unlocks_not_known() == {"COM3": UnlockNotKnown.WRITE_BROKE}
+
+
+def test_the_order_holds_across_a_new_connection_of_the_port(rig, opened):
+    board = _connect(rig, opened)
+    assert rig.dm.unlock_gate("COM3", "first", timeout=0) is None
+    _broke_here(rig, board)
+    _takes(_connect(rig, opened))
+
+    assert rig.dm.unlock_gate("COM3", "third") == "unlocked"
+
+    assert rig.dm.unlocks_not_known() == {}
+
+
+def test_a_request_held_after_its_write_broke_does_not_bring_back_words_a_later_unlock_ended(
+        rig, opened, monkeypatch):
+    _connect(rig, opened)
+    opened[-1].write = _takes_then_fails(opened[-1], OSError("transport lost after write"))
+    recorded, release = threading.Event(), threading.Event()
+    record = rig.audit.record
+
+    def held_at_its_record(action, details):
+        if details.get("not_known") is True:
+            recorded.set()
+            assert release.wait(60)
+        record(action, details)
+
+    monkeypatch.setattr(rig.audit, "record", held_at_its_record)
+
+    def broken_request():
+        with rig.app.test_client() as client:
+            with client.session_transaction() as session:
+                session.update(authenticated=True, csrf="tok",
+                               cred_gen=rig.app.extensions["cc_web_credentials"].generation)
+            return client.post("/api/device/gate-unlock",
+                               json={"port": "COM3", "password": "first"},
+                               headers={"X-CSRF-Token": "tok"}).status_code
+
+    earlier, came_to = _in_a_thread(broken_request)
+    earlier.start()
+    try:
+        assert recorded.wait(60)
+        _takes(_connect(rig, opened))
+        assert _unlock(rig, "second").get_json()["status"] == "unlocked"
+    finally:
+        release.set()
+        earlier.join(60)
+
+    assert came_to == {"told": 502}
+    assert _state(rig)["unlocks_not_known"] == []

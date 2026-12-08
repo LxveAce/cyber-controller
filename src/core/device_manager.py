@@ -418,9 +418,12 @@ class DeviceManager:
         # Ports a run of several lines holds (see hold()), and the word that a run let one go.
         self._held: set[str] = set()
         self._released = threading.Condition(self._lock)
-        # port -> how its last unlock broke after its line may have reached the gate, until the
-        # board answers an unlock of that port. Kept while the app runs, connected or not.
-        self._unlocks_not_known: dict[str, UnlockNotKnown] = {}
+        # port -> the place of its last unlock whose end decided what is kept, and how that one
+        # broke after its line may have reached the gate, or None once the board answered it.
+        # Kept while the app runs, connected or not. The place is the count of unlock lines
+        # written to any port, taken where each line is written.
+        self._unlock_ends: dict[str, tuple[int, UnlockNotKnown | None]] = {}
+        self._unlock_lines = 0
 
         self._callback_lock = threading.Lock()
         self._on_connected: list[DeviceCallback] = []
@@ -1094,7 +1097,8 @@ class DeviceManager:
 
         The port keeps that this unlock may have counted (:meth:`unlocks_not_known`) when it
         broke after its write began, until the board answers an unlock of the port: taken, the
-        erase question, or a refusal that says the attempts left.
+        erase question, or a refusal that says the attempts left. Each unlock counts in the order
+        its line was written to the port, across connections of the port.
 
         Raises:
             SendRefused: The port is not waiting at a prompt, or its board is asking to confirm
@@ -1107,10 +1111,10 @@ class DeviceManager:
             raise _not_showing_refusal(
                 port, relay=wire.watch.relay if wire is not None else self._relay_on_port(port))
         epoch = wire.epoch
-        began = False
+        place = 0
 
         def answer(text: str) -> None:
-            nonlocal began
+            nonlocal place
             # Under the wire lock like every other write, and released before the wait for the
             # board's answer: the reader thread needs it to report a refusal.
             with wire.lock:
@@ -1130,8 +1134,18 @@ class DeviceManager:
                 if wire.watch.erase_asked:
                     # The question was read while this waited for the port.
                     raise _erase_refusal(port, relay=wire.watch.relay)
-                began = True
+                with self._lock:
+                    self._unlock_lines += 1
+                    place = self._unlock_lines
                 wire.conn.write(text)
+
+        def ended(how: UnlockNotKnown | None) -> None:
+            # What a later unlock of the port came to is never replaced by an earlier one's,
+            # whichever finishes first.
+            with self._lock:
+                last = self._unlock_ends.get(port)
+                if last is None or last[0] < place:
+                    self._unlock_ends[port] = (place, how)
 
         try:
             told = wire.watch.unlock(password, answer, timeout, settle)
@@ -1145,26 +1159,25 @@ class DeviceManager:
 
             # A ValueError with no receipt is the serial layer's refusal of a character before
             # the port. A failure of the port's own write carries the write's receipt.
-            if not began or _not_written(failure) or (
+            if not place or _not_written(failure) or (
                     isinstance(failure, ValueError) and not hasattr(failure, "receipt")):
                 raise
-            with self._lock:
-                self._unlocks_not_known[port] = UnlockNotKnown.WRITE_BROKE
+            ended(UnlockNotKnown.WRITE_BROKE)
             raise UnlockMayHaveCounted(UnlockNotKnown.WRITE_BROKE) from failure
         # Only the board's own answer says where the gate stands. A refusal says it with the
         # attempts left; the prompt again alone does not.
         if told in (UNLOCKED, ERASE_ASKED) or (
                 told == REFUSED and (gate := self.gate(port)) is not None
                 and gate.attempts_left is not None):
-            with self._lock:
-                self._unlocks_not_known.pop(port, None)
+            ended(None)
         return told
 
     def unlocks_not_known(self) -> dict[str, UnlockNotKnown]:
         """Each port whose last unlock may have reached its gate and counted, and how it broke,
         whether or not the port is connected or gated now."""
         with self._lock:
-            return dict(self._unlocks_not_known)
+            return {port: how for port, (_place, how) in self._unlock_ends.items()
+                    if how is not None}
 
     def _on_connect(self, origin: Origin) -> bool:
         """Whether *origin* is the probe on connect and the person's setting lets it write. The
