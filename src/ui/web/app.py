@@ -2828,7 +2828,8 @@ def create_app(
                         "firmware": result.firmware, "banner": result.banner,
                         "selected_firmware": selected.firmware if selected else "",
                         "firmware_forced": selected.firmware_forced if selected else False,
-                        "note": result.note, "state": state.value if state else None})
+                        "note": result.note, "proof_ended": result.proof_ended,
+                        "state": state.value if state else None})
 
     @app.route("/api/remote-access")
     @requires_auth

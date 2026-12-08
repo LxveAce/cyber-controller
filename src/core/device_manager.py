@@ -69,6 +69,10 @@ FLIPPER_SILENT_DTR_STILL_HIGH = (
 #: What identify says when a newer identify of the port started before it ended.
 IDENTIFY_OVERTAKEN = "Another identify of this port started after this one and took its place."
 
+#: What identify adds to its note when its answer ended the proof the connection held.
+PROOF_ENDED = ("The app no longer holds proof that {port} runs {firmware}. Press Identify again "
+               "while nothing else prints on it.")
+
 #: What a person is told of what went to a Flipper whose DTR line was low (see ``send_text``).
 #: Firmware from 1.3 on reads nothing from the port while DTR is low. Older firmware reads and
 #: runs it all the same, and only its answers wait for DTR.
@@ -1484,7 +1488,7 @@ class DeviceManager:
         if not isinstance(origin, Origin):
             raise TypeError("origin must be a device_manager.Origin: who decided to send this")
         from src.core.handshake import NOT_WRITTEN, probe_commands_for, probe_device
-        from src.protocols import line_ending_for
+        from src.protocols import PROTOCOL_DISPLAY_NAMES, line_ending_for
         from src.protocols.flipper import answers, new_word
 
         self.listen(port, settle=settle)
@@ -1600,6 +1604,10 @@ class DeviceManager:
                                  and wire.state is PortState.IDENTIFIED)
                         if ended:
                             wire.proven_at = None
+                            shown = PROTOCOL_DISPLAY_NAMES.get(dev.firmware, dev.firmware)
+                            words = PROOF_ENDED.format(port=port, firmware=shown)
+                            result = replace(result, note=(
+                                result.note + " " if result.note else "") + words)
                         else:
                             result = replace(result, proof_ended=False)
                 if moved or (ask_flipper and own.asker is token):
@@ -1610,7 +1618,7 @@ class DeviceManager:
                     self._probe_tokens.pop(port, None)
             if ask_flipper and own.asker is token:
                 self._set_line(port)
-            if changed or moved or proven:
+            if changed or moved or proven or ended:
                 self._fire_changed(dev)
         if ask_flipper and flipper_identity and not result.identified:
             now_high = getattr(conn, "dtr_taken", False)

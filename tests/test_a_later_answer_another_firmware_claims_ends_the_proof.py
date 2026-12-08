@@ -121,6 +121,7 @@ def ended_through_the_route(ws):
 
 def test_a_proven_board_whose_next_answer_two_firmwares_claim_is_unknown_again(bench):
     board = proven(bench)
+    told = changes(bench)
     board.data = crlf(*CONTESTED)
 
     result = ask(bench)
@@ -131,11 +132,14 @@ def test_a_proven_board_whose_next_answer_two_firmwares_claim_is_unknown_again(b
     assert (device.firmware, device.firmware_forced) == ("marauder", False)
     assert (result.identified, result.firmware, result.not_sure) == (False, "", "two")
     assert result.proof_ended is True
+    assert result.note == kept(BW16, MARAUDER, MARAUDER) + " " + ended(PORT, MARAUDER)
+    assert told == [PortState.UNKNOWN]
     assert board.wire == ["help", "status", "help", "status"]
 
 
 def test_a_chosen_and_proven_firmware_whose_next_answer_names_another_keeps_the_choice(bench):
     board = proven(bench, chosen=True)
+    told = changes(bench)
     board.data = crlf(*BW16_ONLY)
 
     result = ask(bench)
@@ -144,6 +148,11 @@ def test_a_chosen_and_proven_firmware_whose_next_answer_names_another_keeps_the_
     device = bench.dm.get_device(PORT)
     assert (device.firmware, device.firmware_forced) == ("marauder", True)
     assert result.proof_ended is True
+    assert result.note == (
+        f"The answer named {BW16}, but you chose {MARAUDER}. Your choice is unverified and "
+        "remains in use. A name the board prints from the air could have supplied that answer. "
+        + ended(PORT, MARAUDER))
+    assert told == [PortState.UNKNOWN]
 
 
 #: An answer that ends nothing on a board proven as Marauder, and whether a person chose it.
@@ -243,3 +252,26 @@ def test_no_answer_of_a_stream_board_ends_its_proof():
                           admitted=lambda put: put(), timeout=0, settle=0)
 
     assert (result.identified, result.proof_ended) == (False, False)
+
+
+def test_identify_through_the_route_says_the_proof_ended(ws):
+    _conn, reply = ended_through_the_route(ws)
+
+    assert reply.status_code == 200
+    body = reply.get_json()
+    assert (body["identified"], body["proof_ended"], body["state"]) == (False, True, "unknown")
+    assert body["note"].endswith(" " + ended("COM3", MARAUDER))
+    [row] = [row for row in ws.client.get("/api/devices").get_json() if row["port"] == "COM3"]
+    assert (row["port_state"], row["firmware"]) == ("unknown", "marauder")
+
+
+def test_identify_through_the_route_says_nothing_ended_when_the_proof_holds(ws):
+    conn = ws.open("COM3", "marauder", reply=MARAUDER_REPLY)
+    ws.start()
+    assert identify_route(ws).get_json()["identified"] is True
+    conn._reply = []
+
+    body = identify_route(ws).get_json()
+
+    assert (body["identified"], body["proof_ended"], body["state"]) == (
+        False, False, "identified")
