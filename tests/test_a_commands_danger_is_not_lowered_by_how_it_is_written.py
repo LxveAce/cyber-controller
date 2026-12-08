@@ -12,7 +12,7 @@ import pytest
 
 from src.core import safety
 from src.protocols import PROTOCOLS, get_protocol, resolve_protocol_name
-from src.protocols.base import _normalized
+from src.protocols.base import BaseProtocol, CommandInfo, _normalized
 
 CATALOGS = {firmware: get_protocol(firmware).cached_commands() for firmware in PROTOCOLS}
 SEEDS = (150, 9150, 7)
@@ -85,6 +85,7 @@ def test_a_marked_line_written_another_way_reads_no_lower_than_its_entry():
     ("subghz rx; subghz tx 433920000", "flipper", "lab-only"),
     ('ssid -a -n "x;probe"', "marauder", "lab-only"),
     ("help; factory_reset", "lxvenode", "lab-only"),
+    ("help; IRSEND 7", "bruce", "lab-only"),
 ])
 def test_a_second_command_after_a_separator_is_read_too(line, firmware, danger):
     assert safety.command_danger(line, firmware) == danger
@@ -106,9 +107,40 @@ def test_a_board_the_app_does_not_know_reads_every_part():
     ("help;", "bruce"),
     (";;help", "bruce"),
     ("scanall | ", "marauder"),
+    ("help; Probes", "lxveos"),
+    ("help; EVILPORTAL STOP", "lxveos"),
 ])
 def test_ordinary_parts_still_read_harmless(line, firmware):
     assert safety.command_danger(line, firmware) == ""
+
+
+class _NameBeginsWithAValue(BaseProtocol):
+    """A catalog whose one name begins with a placeholder, which an empty text fills."""
+
+    protocol_name = "a name that begins with a value"
+
+    def parse_line(self, line):
+        return None
+
+    def get_commands(self):
+        return [CommandInfo("<target> burst", danger="lab-only")]
+
+    def format_command(self, cmd, args=None):
+        return cmd
+
+
+def test_an_empty_part_is_read_as_nothing():
+    protocol = _NameBeginsWithAValue()
+    assert safety._line_reading("7 burst; help", protocol) == "lab-only"
+    for line in ("help;", "help; ;help", "help |  "):
+        assert safety._line_reading(line, protocol) == "", line
+
+
+def test_the_folded_lookup_reads_a_name_with_placeholders_before_a_name_the_line_begins_with():
+    marauder = get_protocol("marauder")
+    assert marauder.folded_command_info("CHANNEL  -S 6").name == "channel -s <ch>"
+    assert marauder.folded_command_info("Settings -s 3 Enable").name == (
+        "settings -s <key> enable")
 
 
 @pytest.mark.parametrize(("line", "firmware", "danger"), [
