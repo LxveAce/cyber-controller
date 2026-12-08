@@ -117,6 +117,14 @@ _MAX_CONTENT_LENGTH = 256 * 1024
 _MAX_COMMAND_LEN = 256
 SENT_NOT_KNOWN = ("The command may have reached {port}. The write began and then failed, so the "
                   "app cannot tell. Check the board before you send it again.")
+#: An unlock whose write raised after the port may have taken some of it. A gate counts a wrong
+#: password it read toward erasing its board.
+GATE_NOT_KNOWN = (
+    "The password may have reached the Dead Man's Switch gate on {port}, and the gate may have "
+    "counted it as a wrong attempt. The write began and then failed, so the app cannot tell. "
+    "The gate erases the board after {most} wrong ones. Do not type the password again yet. "
+    "Wait for the board's next line: its prompt again, or the attempts it has left. If the "
+    "board prints nothing, check the board itself before you try again.")
 _MAX_LABEL_LEN = 64
 
 
@@ -3079,11 +3087,13 @@ def create_app(
 
         The password goes to the board in a single line and nowhere else: not the log, not the
         audit trail, not the response. The audit record says only that an unlock was attempted on
-        the port and whether the board reported success.
+        the port and whether the board reported success, or that the app cannot tell whether the
+        password reached it.
 
         ``status`` is ``unlocked``, ``refused``, ``no-answer``, ``not-sure`` for a node port's
         printed answer, or ``erase-asked`` when the board took the line for a request to erase
-        and now asks for the password to confirm it. A board already asking gets nothing: 409."""
+        and now asks for the password to confirm it. A board already asking gets nothing: 409.
+        A write that began and then failed is ``unknown``, 502: the gate may have counted it."""
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
@@ -3098,20 +3108,25 @@ def create_app(
         if flash_engine.is_port_busy(port):
             return jsonify({"error": flash_engine.busy_words(
                 port, f"Port {port} is busy with a flash operation")}), 409
-        from src.core.deadman_auth import UNLOCKED
+        from src.core.deadman_auth import MOST_WRONG, UNLOCKED
 
         try:
             answer = device_manager.unlock_gate(port, password)
         except SendRefused as refusal:
             return jsonify({"error": str(refusal)}), 409
-        except ValueError:
-            # The serial layer's message describes the offending characters. Say less.
-            return jsonify({"error": "The password has a character that cannot be sent to the "
-                                     "board. Nothing was sent."}), 400
         except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, ValueError) and not hasattr(exc, "receipt"):
+                # A refusal can quote the offending characters. Keep them out of the reply.
+                # Transport errors carry a receipt for the write.
+                return jsonify({"error": "The password has a character that cannot be sent to "
+                                         "the board. Nothing was sent."}), 400
             # Name the failure without its text or traceback, so nothing typed here reaches the log.
             log.error("gate unlock failed on %s (%s)", port, type(exc).__name__)
-            return jsonify({"error": "internal error sending the unlock"}), 500
+            if _not_written(exc):
+                return jsonify({"error": "internal error sending the unlock"}), 500
+            _audit("gate_unlock", user=session.get("user"), port=port, not_known=True)
+            return jsonify({"status": "unknown",
+                            "error": GATE_NOT_KNOWN.format(port=port, most=MOST_WRONG)}), 502
         unlocked = answer == UNLOCKED
         _audit("gate_unlock", user=session.get("user"), port=port, unlocked=unlocked)
         return jsonify({"status": answer or "no-answer", "unlocked": unlocked,
