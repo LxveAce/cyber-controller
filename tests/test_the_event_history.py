@@ -313,6 +313,35 @@ class _RaisesWhenRead(dict):
     __getitem__ = __contains__ = __iter__ = get
 
 
+class _CannotSayIfEmpty(dict):
+    """A payload that raises when it is asked whether it is empty."""
+
+    def __bool__(self):
+        raise RuntimeError("asked")
+
+
+def test_a_payload_that_cannot_say_if_it_is_empty_stops_no_subscriber(alone):
+    heard = []
+    alone.bus.subscribe("target.added", lambda _topic, payload: heard.append(payload))
+    payload = _CannotSayIfEmpty(ssid="lab-ap")
+
+    alone.bus.publish("target.added", payload)
+
+    assert len(heard) == 1 and heard[0] is payload
+    assert [r["name"] for r in _records(alone)] == ["lab-ap"]
+
+
+def test_an_empty_payload_is_handed_on_as_it_is_and_none_as_empty():
+    bus, heard = EventBus(), []
+    bus.subscribe("target.cleared", lambda _topic, payload: heard.append(payload))
+    empty = {}
+
+    bus.publish("target.cleared", empty)
+    bus.publish("target.cleared")
+
+    assert heard[0] is empty and heard[1] == {} and heard[1] is not empty
+
+
 MAKERS = (
     lambda r: "",
     lambda r: "lab-ap",

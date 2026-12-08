@@ -41,7 +41,7 @@ class EventBus:
                 cbs.remove(callback)
 
     def publish(self, topic: str, payload: dict[str, Any] | None = None) -> None:
-        payload = payload or {}
+        payload = {} if payload is None else payload
         with self._lock:
             specific = list(self._subscribers.get(topic, []))
             wildcard = list(self._subscribers.get("*", []))
