@@ -595,6 +595,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
 - A RuView start that the server did not answer says that the recording may have begun and names it, and the view stops naming a recording it can no longer be sure of.
 - A RuView start or stop whose answer was lost, could not be read, was an HTTP 500 or did not say whether it succeeded says that the app cannot tell whether the server began or stopped recording, and is no longer told as refused. The page then shows the plain Stop recording button and reads the state and the list at once. Use this exact name is unticked after every start, the name field says it takes 57 characters, or 64 with the box, and blanks at the ends of a name are removed before it is sent. The RuView guide describes only what the view does.
+- A RuView list of recordings with a row the app cannot read no longer counts as checked. A start under a made name goes and says its name was not checked, and a start of the exact name is refused with nothing sent.
+- The activity log says for each RuView start whether its name was checked against the server's list.
+- A RuView start or stop whose answer the page itself did not get says that nothing is known about what the server did and names the start's name as far as the page knows it. The page shows the plain Stop recording button at once and reads the state and the list. The button is not named again from what the app knew before until a start or a stop is answered.
+- The RuView guide says that the app cannot know of an answer that a proxy or another program changed on its way from the server.
 
 ## [2.0.1] — 2026-09-04
 
