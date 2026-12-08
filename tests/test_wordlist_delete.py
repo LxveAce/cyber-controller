@@ -13,6 +13,22 @@ from src.core import wordlist_manager as wl
 IN_USE = "The process cannot access the file because it is being used by another process"
 
 
+def recorded_isfile(asked):
+    def record(path):
+        asked.append(path)
+        return False
+    return record
+
+
+def test_a_reserved_name_standin_never_calls_the_real_filesystem(folder, monkeypatch):
+    asked = []
+    monkeypatch.setattr(kept_files, "is_device_name", lambda name: False)
+    monkeypatch.setattr(os.path, "isfile", recorded_isfile(asked))
+
+    assert wl.delete_installed("NUL.txt") is False
+    assert asked == [str(folder / "NUL.txt")]
+
+
 @pytest.fixture
 def folder(tmp_path, monkeypatch):
     path = tmp_path / "wordlists"
@@ -82,8 +98,7 @@ def test_a_folder_that_is_called_like_a_list_is_not_removed(folder):
 def test_a_name_that_a_device_has_is_refused_before_the_system_is_asked(
         folder, monkeypatch, name):
     asked = []
-    real_isfile = os.path.isfile
-    monkeypatch.setattr(os.path, "isfile", lambda path: asked.append(path) or real_isfile(path))
+    monkeypatch.setattr(os.path, "isfile", recorded_isfile(asked))
     monkeypatch.setattr(os, "remove", lambda path: asked.append(path))
 
     assert wl.delete_installed(name) is False
@@ -94,8 +109,7 @@ def test_a_name_that_a_device_has_is_refused_before_the_system_is_asked(
 def test_a_name_with_a_colon_in_it_is_refused_before_the_system_is_asked(
         folder, monkeypatch, name):
     asked = []
-    real_isfile = os.path.isfile
-    monkeypatch.setattr(os.path, "isfile", lambda path: asked.append(path) or real_isfile(path))
+    monkeypatch.setattr(os.path, "isfile", recorded_isfile(asked))
     monkeypatch.setattr(os, "remove", lambda path: asked.append(path))
 
     assert wl.delete_installed(name) is False
