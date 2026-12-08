@@ -58,6 +58,18 @@ AnswerWait = Callable[[str], None]
 FirmwareByPort = Mapping[str, tuple[str, str]]
 
 
+@dataclass(frozen=True)
+class BoardSender:
+    """A :data:`Sender` with the wait for a board's answer on the same connections. A
+    :class:`MissionRunner` given one waits with it unless it was handed a wait of its own."""
+
+    send: Sender
+    wait_for_answer: AnswerWait
+
+    def __call__(self, port: str, command: str) -> str | None:
+        return self.send(port, command)
+
+
 class StepStatus(Enum):
     """Outcome of a single mission step at run time."""
 
@@ -199,6 +211,8 @@ class MissionRunner:
         sleep: Sleeper | None = None,
     ) -> None:
         self._send = send
+        if wait_for_answer is None and isinstance(send, BoardSender):
+            wait_for_answer = send.wait_for_answer
         self._wait_for_answer = (wait_for_answer if wait_for_answer is not None
                                  else lambda _port: None)
         self._classify = classify
@@ -312,29 +326,38 @@ class MissionRunner:
 
 
 def device_manager_sender(device_manager,
-                          bindings: Mapping[str, ConnectionBinding] | None = None) -> Sender:
-    """Build a :data:`Sender` that writes over the device manager's open serial connections.
+                          bindings: Mapping[str, ConnectionBinding] | None = None) -> BoardSender:
+    """Build a :class:`BoardSender` that writes over the device manager's open serial
+    connections and waits there for a board's answer (``DeviceManager.wait_for_answer``): a gate
+    that answers a line with its prompt then gets no second one.
 
     Raises ``SendRefused`` for a port with no open connection, before anything is written, so the
     runner records it as a failed step rather than silently dropping the command. A command that
     went while the board's command line was not open gives ``device_manager.FLIPPER_LINE_LOW``.
 
-    With *bindings*, the connection each port was opened and checked on, a line goes only on that
-    connection.
+    With *bindings*, the connection each port was opened and checked on, a line goes, and its
+    answer is waited for, only on that connection.
     """
+    no_connection = "No open connection to {port}. Nothing was sent."
 
     def _send(port: str, command: str) -> str:
         # A mission runs because a person started it: each line is a step of their run.
         if bindings is None:
             if device_manager.get_connection(port) is None:
-                raise SendRefused(f"No open connection to {port}. Nothing was sent.")
+                raise SendRefused(no_connection.format(port=port))
             went = device_manager.send_text(port, command, origin=Origin.STEP)
         else:
             went = device_manager.send_text(port, command, origin=Origin.STEP,
                                             bound=bindings[port])
         return "" if went else FLIPPER_LINE_LOW.format(port=port)
 
-    return _send
+    def _wait(port: str) -> None:
+        bound = device_manager.bind(port) if bindings is None else bindings[port]
+        if bound is None:
+            raise SendRefused(no_connection.format(port=port))
+        device_manager.wait_for_answer(bound)
+
+    return BoardSender(_send, _wait)
 
 
 def run_mission(
@@ -506,9 +529,7 @@ def main(argv: list[str] | None = None) -> int:
         if said:
             print("\n".join([*said, NOTHING_SENT]))
             return 1
-        # A gate that answers a line with its prompt then gets no second one.
         run = MissionRunner(device_manager_sender(dm, bindings),
-                            wait_for_answer=lambda p: dm.wait_for_answer(bindings[p]),
                             is_armed=lambda p: p in armed).run(plan, ends)
     except KeyboardInterrupt:
         if ends:
