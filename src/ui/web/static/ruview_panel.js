@@ -198,7 +198,7 @@
   }
 
   function recorderOutcome(reply, started) {
-    if (!isRecord(reply)) return UNREADABLE;
+    if (!isRecord(reply) || flag(reply.success) === null) return UNREADABLE;
     if (reply.success === true) {
       const name = text(reply.recording_id) || "";
       if (!started) return "Stopped " + name + (number(reply.duration_secs) === null ? "." : " after " + reply.duration_secs + " seconds.");

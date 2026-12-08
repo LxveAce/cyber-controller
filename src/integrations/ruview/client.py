@@ -23,19 +23,23 @@ NEVER_SEEN_MS = 999_999                 # what /api/v1/nodes reports for a node 
 RECORDING_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 #: Names the server's own routes use. A recording with one of them could not be addressed.
 RESERVED_RECORDING_IDS = frozenset({"list", "start", "stop"})
+#: Statuses the server's framework answers before a route's handler runs: a body that is not
+#: JSON or not of the JSON type, a path it does not know, a method the path does not take.
+REFUSED_BEFORE_HANDLER = frozenset({400, 404, 405, 415, 422})
 
 _NOT_LOCAL = "RuView servers are expected on this computer or your local network."
 
 
 class RuViewError(Exception):
-    """The server could not be read. ``kind`` is one of ``unreachable``, ``timeout``,
-    ``no_answer``, ``unauthorized``, ``host_refused`` or ``bad_reply``. The message is a sentence
-    for the user. ``no_answer`` is a connection that broke after it was made: the request may have
-    reached the server, and the server may have done it."""
+    """A user-facing error of kind unreachable, timeout, no_answer, unauthorized,
+    host_refused or bad_reply. no_answer means an established connection broke.
+    maybe_done means the request reached the server and no reply ruled out completion.
+    """
 
-    def __init__(self, kind: str, message: str) -> None:
+    def __init__(self, kind: str, message: str, maybe_done: bool = False) -> None:
         super().__init__(message)
         self.kind = kind
+        self.maybe_done = maybe_done
 
 
 @dataclass(frozen=True)
@@ -127,13 +131,13 @@ def _request(server: Server, method: str, path: str, body: dict | None = None) -
             data = reply.read(MAX_REPLY_BYTES + 1)
         except (socket.timeout, TimeoutError):
             raise RuViewError("timeout", "The RuView server took the connection and did not "
-                              "answer in time.") from None
+                              "answer in time.", maybe_done=True) from None
         except (OSError, http.client.HTTPException):
-            # The request may have gone, and the server may have done it.
             raise RuViewError("no_answer", "The connection to the RuView server broke before "
-                              "it answered.") from None
+                              "it answered.", maybe_done=True) from None
     finally:
         conn.close()
+    # The token and the Host checks run before every route.
     if status == 401:
         raise RuViewError("unauthorized", "The RuView server refused the token. Enter the token "
                           "it was started with (RUVIEW_API_TOKEN).")
@@ -144,20 +148,23 @@ def _request(server: Server, method: str, path: str, body: dict | None = None) -
             "SENSING_ALLOWED_HOSTS.")
     if status != 200:
         raise RuViewError("bad_reply", f"The server answered with HTTP {status}, which a RuView "
-                          "server does not do for this request.")
+                          "server does not do for this request.",
+                          maybe_done=status not in REFUSED_BEFORE_HANDLER)
     if len(data) > MAX_REPLY_BYTES:
-        raise RuViewError("bad_reply", "The server's reply was larger than a RuView reply is.")
+        raise RuViewError("bad_reply", "The server's reply was larger than a RuView reply is.",
+                          maybe_done=True)
     try:
         return json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise RuViewError("bad_reply", "The server's reply was not what a RuView server "
-                          "sends.") from None
+                          "sends.", maybe_done=True) from None
 
 
 def _object(server: Server, method: str, path: str, body: dict | None = None) -> dict:
     reply = _request(server, method, path, body)
     if not isinstance(reply, dict):
-        raise RuViewError("bad_reply", "The server's reply was not what a RuView server sends.")
+        raise RuViewError("bad_reply", "The server's reply was not what a RuView server sends.",
+                          maybe_done=True)
     return reply
 
 
@@ -315,9 +322,13 @@ def check_recording_id(raw: str) -> str:
 
 def _command(reply: dict) -> dict:
     """A recorder reply. The server reports a failure as an ordinary reply with ``success``
-    false and a text, and that failure can carry the id of a recording someone else started."""
+    false and a text, and that failure can carry the id of a recording someone else started.
+    A reply without ``success`` true or false does not say whether the server did it."""
+    if not isinstance(reply.get("success"), bool):
+        raise RuViewError("bad_reply", "The server's reply did not say whether it did it.",
+                          maybe_done=True)
     return {
-        "success": _flag(reply.get("success")),
+        "success": reply["success"],
         "recording_id": _text(reply.get("recording_id")),
         "error": _text(reply.get("error"), 400),
         "watermark": _text(reply.get("watermark"), 40),

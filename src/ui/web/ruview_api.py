@@ -226,14 +226,14 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         try:
             reply = client.start_recording(target, name)
         except RuViewError as error:
-            if error.kind not in ("timeout", "no_answer"):
+            if not error.maybe_done:
                 return jsonify({"error": str(error), "problem": _problem(error)}), 502
             recorder["active"] = None
             audit("ruview_recording_start", id=name, exact=exact, success=None)
-            return jsonify({"error": "The server did not answer the start, so the app cannot "
-                                     f"tell whether it began recording \"{name}\". Refresh the "
-                                     "list of recordings before you start again.",
-                            "problem": _problem(error)}), 502
+            return jsonify({"error": f"{error} The app cannot tell whether the server began "
+                                     f"recording \"{name}\". Refresh the list of recordings "
+                                     "before you start again.",
+                            "problem": _problem(error), "recording": None}), 502
         if reply["success"] is True:
             recorder["active"] = {"id": reply["recording_id"] or name, "started_here": True,
                                   "watermark": reply["watermark"]}

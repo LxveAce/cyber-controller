@@ -556,9 +556,18 @@ def test_the_recorder_with_no_server_set_up_or_none_answering(rig, fake):
         assert reply.status_code == 502 and reply.get_json()["problem"]["kind"] == "unreachable"
 
 
-def maybe_began(name):
-    return (f"The server did not answer the start, so the app cannot tell whether it began "
-            f"recording \"{name}\". Refresh the list of recordings before you start again.")
+BROKE = "The connection to the RuView server broke before it answered."
+TIMED_OUT = "The RuView server took the connection and did not answer in time."
+
+
+def maybe_began(name, cause=BROKE):
+    return (f"{cause} The app cannot tell whether the server began recording \"{name}\". "
+            "Refresh the list of recordings before you start again.")
+
+
+def maybe_stopped(cause=BROKE):
+    return (f"{cause} The app cannot tell whether the recording stopped. Press Stop again to "
+            "stop whatever the server is recording then.")
 
 
 def starts(rig):
@@ -597,15 +606,14 @@ def test_a_start_that_timed_out_after_the_server_began_may_have_begun(rig, fake,
 
     def started_then_timed_out(target, name):
         real(target, name)
-        raise client.RuViewError("timeout", "The RuView server took the connection and did not "
-                                 "answer in time.")
+        raise client.RuViewError("timeout", TIMED_OUT, maybe_done=True)
 
     monkeypatch.setattr(client, "start_recording", started_then_timed_out)
 
     reply = rig.post("/api/ruview/recording/start", {"id": "walk-01", "exact": True})
 
     assert reply.status_code == 502 and reply.get_json()["problem"]["kind"] == "timeout"
-    assert reply.get_json()["error"] == maybe_began("walk-01")
+    assert reply.get_json()["error"] == maybe_began("walk-01", TIMED_OUT)
     assert fake.recording_current_id == "walk-01"
     assert rig.state()["recording"] is None
     assert starts(rig) == [{"id": "walk-01", "exact": True, "success": None}]
@@ -635,6 +643,102 @@ def test_a_start_that_never_reached_a_server_keeps_what_was_known(rig, fake):
     assert reply.status_code == 502 and reply.get_json()["problem"]["kind"] == "unreachable"
     assert "No RuView server answers at that address" in reply.get_json()["error"]
     assert starts(rig) == [] and rig.state()["recording"]["id"] == "theirs"
+
+
+HTTP = "The server answered with HTTP {}, which a RuView server does not do for this request."
+UNREADABLE = "The server's reply was not what a RuView server sends."
+UNSAID = "The server's reply did not say whether it did it."
+LARGE = "The server's reply was larger than a RuView reply is."
+
+#: The ends of a command once its request went, with the kind and the words the client gives.
+#: The stand-in did the work in each, except the last, where it answered 500 before the work.
+WENT = [
+    pytest.param("lost", None, "no_answer", BROKE, id="the connection broke"),
+    pytest.param("late", None, "timeout", TIMED_OUT, id="no answer in time"),
+    pytest.param("after", (500, b"broken"), "bad_reply", HTTP.format(500), id="500"),
+    pytest.param("after", (503, b""), "bad_reply", HTTP.format(503), id="503"),
+    pytest.param("after", (403, b""), "bad_reply", HTTP.format(403), id="403, not grounded"),
+    pytest.param("after", (200, b"not json"), "bad_reply", UNREADABLE, id="200 not json"),
+    pytest.param("after", (200, b"[]"), "bad_reply", UNREADABLE, id="200 a list"),
+    pytest.param("after", (200, b"{}"), "bad_reply", UNSAID, id="200 an empty object"),
+    pytest.param("after", (200, b'{"success": "yes"}'), "bad_reply", UNSAID,
+                 id="200 success in a word"),
+    pytest.param("after", (200, b"{}" + b" " * (1024 * 1024)), "bad_reply", LARGE,
+                 id="200 larger than a reply"),
+    pytest.param("instead", (500, b"broken"), "bad_reply", HTTP.format(500),
+                 id="500 before the work"),
+]
+#: The ends at which nothing was done: no server, or a refusal before the server's handler runs.
+TURNED_AWAY = [
+    pytest.param("stopped", None, "unreachable", "No RuView server answers", id="no server"),
+    pytest.param("instead", (401, b"missing or invalid bearer token\n"), "unauthorized",
+                 "refused the token", id="401"),
+    pytest.param("instead", (421, b"Host header not in allowlist\n"), "host_refused",
+                 "--allowed-host", id="421"),
+    *[pytest.param("instead", (status, b""), "bad_reply", HTTP.format(status), id=str(status))
+      for status in (400, 404, 405, 415, 422)],
+]
+
+
+def hold(fake, hook, path, value):
+    """Set the stand-in to end the request on *path* as the row says."""
+    if hook == "stopped":
+        fake.stop()
+    elif hook in ("lost", "late"):
+        getattr(fake, hook).add(path)
+    else:
+        getattr(fake, hook)[path] = value
+
+
+@pytest.mark.parametrize("hook, value, kind, cause", WENT)
+def test_a_start_whose_answer_was_lost_or_unclear_may_have_begun(
+        rig, fake, monkeypatch, hook, value, kind, cause):
+    rig.point_at(fake)
+    remember_theirs(rig, fake)
+    endings(monkeypatch, "3f9a2c")
+    hold(fake, hook, "/api/v1/recording/start", value)
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 502
+    assert reply.get_json() == {"error": maybe_began("walk_3f9a2c", cause),
+                                "problem": {"kind": kind, "message": cause}, "recording": None}
+    assert rig.state()["recording"] is None
+    assert starts(rig) == [{"id": "walk_3f9a2c", "exact": False, "success": None}]
+    assert fake.count("/api/v1/recording/start") == 1
+    assert fake.recording_current_id == (None if hook == "instead" else "walk_3f9a2c")
+
+
+@pytest.mark.parametrize("hook, value, kind, words", TURNED_AWAY)
+def test_a_start_the_server_turned_away_keeps_what_was_known(
+        rig, fake, monkeypatch, hook, value, kind, words):
+    rig.point_at(fake)
+    remember_theirs(rig, fake)
+    endings(monkeypatch, "3f9a2c")
+    hold(fake, hook, "/api/v1/recording/start", value)
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 502 and reply.get_json()["problem"]["kind"] == kind
+    assert words in reply.get_json()["error"] and "cannot tell" not in reply.get_json()["error"]
+    assert "recording" not in reply.get_json()
+    assert starts(rig) == [] and fake.recording_current_id is None
+    assert rig.state()["recording"]["id"] == "theirs"
+
+
+def test_a_start_the_server_answered_it_could_not_do_keeps_what_was_known(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    remember_theirs(rig, fake)
+    endings(monkeypatch, "3f9a2c")
+    fake.internal_error = True
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 200 and reply.get_json()["success"] is False
+    assert reply.get_json()["error"] == "internal_error"
+    assert reply.get_json()["recording"]["id"] == "theirs"
+    assert starts(rig) == [{"id": "walk_3f9a2c", "exact": False, "success": False}]
+    assert fake.recording_current_id is None
 
 
 def test_a_server_whose_answer_is_lost_in_the_middle_is_not_asked_for_the_rest(rig, fake):

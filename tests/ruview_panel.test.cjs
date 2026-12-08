@@ -130,6 +130,12 @@ test('what the recorder said is repeated in its own words', () => {
   assert.equal(panel.recorderOutcome('nonsense', true), 'The app sent an answer this page could not read.');
 });
 
+test('an answer that does not say true or false is not called a refusal', () => {
+  for (const reply of [{}, { success: null, error: null, recording_id: null }, { success: 'false' }]) {
+    assert.equal(panel.recorderOutcome(reply, true), 'The app sent an answer this page could not read.');
+  }
+});
+
 test('a reply that is not a state is refused, and a part of the wrong kind is dropped', () => {
   for (const bad of [null, [], 'x', {}, { configured: true }, { configured: 'yes', reachable: true }]) {
     assert.throws(() => panel.parseState(bad));
