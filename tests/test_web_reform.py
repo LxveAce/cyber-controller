@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import itertools
+import re
 from contextlib import ExitStack
 
 import pytest
@@ -801,24 +803,70 @@ def test_desktop_os_write_reaches_one_final_event_with_fake_disk(monkeypatch):
 
 
 def test_every_mutating_route_is_csrf_gated():
-    # App-wide security invariant (audit 2026-08-07): EVERY state-changing route (POST/PUT/DELETE)
-    # must reject an authed request that carries no CSRF token. Catches a future POST route shipping
-    # without @requires_csrf. Parametric paths are skipped (none of ours take a mutating URL arg).
-    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
+    class RouteAudit:
+        def __init__(self):
+            self.events = []
+
+        def record(self, action, details):
+            self.events.append((action, details))
+
+        def record_repeat(self, action, details, *, source):
+            self.events.append((action, details))
+
+    audit = RouteAudit()
+    app, _sio = create_app(
+        DeviceManager(), FlashEngine(), EventBus(), TargetPool(), audit=audit,
+        host_shell_loopback=True, clock=itertools.count(0, 1000).__next__)
     c = app.test_client()
     with c.session_transaction() as sess:
-        sess["authenticated"] = True  # authed, but deliberately NO csrf token in the request
+        sess["authenticated"] = True
         sess["cred_gen"] = c.application.extensions["cc_web_credentials"].generation
     checked = 0
     for rule in app.url_map.iter_rules():
         methods = rule.methods - {"GET", "HEAD", "OPTIONS"}
-        if not methods or "{" in rule.rule.replace("<", "{"):  # skip GET-only + parametric paths
-            continue
-        method = "POST" if "POST" in methods else sorted(methods)[0]
-        resp = c.open(rule.rule, method=method)
-        assert resp.status_code == 403, f"{method} {rule.rule} not CSRF-gated ({resp.status_code})"
-        checked += 1
-    assert checked >= 10  # sanity: we actually exercised the mutating routes
+        path = re.sub(r"<int:[^>]+>", "1", rule.rule)
+        path = re.sub(r"<[^>]+>", "x", path)
+        for method in sorted(methods):
+            audit.events.clear()
+            resp = c.open(path, method=method)
+            token_refused = any(
+                action == "web_csrf_fail" and details.get("path") == path
+                for action, details in audit.events)
+            assert resp.status_code == 403 and token_refused, (
+                f"Add @requires_csrf to {method} {rule.rule}: answered {resp.status_code} "
+                f"without web_csrf_fail for {path}")
+            checked += 1
+    assert checked >= 90, f"Token sweep reached only {checked} mutating methods"
+
+
+def _without_route_token(make, path, method):
+    def app_without_token(*args, **kwargs):
+        app, socketio = make(*args, **kwargs)
+        rule = next(rule for rule in app.url_map.iter_rules()
+                    if rule.rule == path and method in rule.methods)
+        layer = app.view_functions[rule.endpoint]
+        while getattr(layer, "__wrapped__", None) is not None:
+            under = layer.__wrapped__
+            if "requires_csrf" in under.__code__.co_qualname:
+                for cell in layer.__closure__ or ():
+                    if cell.cell_contents is under:
+                        cell.cell_contents = under.__wrapped__
+                        return app, socketio
+            layer = under
+        raise AssertionError(f"{method} {path} has no token layer to remove")
+
+    return app_without_token
+
+
+@pytest.mark.parametrize("path,method", [
+    ("/api/command", "POST"),
+    ("/api/backups/<name>", "DELETE"),
+    ("/api/activity-log/clear", "POST"),
+])
+def test_token_sweep_sees_a_route_without_its_token(monkeypatch, path, method):
+    monkeypatch.setitem(globals(), "create_app", _without_route_token(create_app, path, method))
+    with pytest.raises(AssertionError, match=f"Add @requires_csrf to {method} {re.escape(path)}"):
+        test_every_mutating_route_is_csrf_gated()
 
 
 def test_os_write_routes_refuse_requests_through_a_local_proxy(monkeypatch):
