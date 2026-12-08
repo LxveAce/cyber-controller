@@ -266,7 +266,9 @@ def test_the_help_says_what_execute_opens_and_when_it_sends(capsys):
     assert ended.value.code == 0
     assert ("--execute Open the port of each step that will run, at the saved serial baud, and "
             "send. Nothing is sent unless every one of them opens and shows no Dead Man's Switch "
-            "prompt. Close the port in the app first.") in " ".join(capsys.readouterr().out.split())
+            "prompt. Close the port in the app first. On Linux and macOS this command cannot tell "
+            "whether another program, a flash among them, is using the port.") in " ".join(
+        capsys.readouterr().out.split())
 
 
 @pytest.mark.parametrize("arm", [[], ["--arm", "COM3"]], ids=["unarmed", "armed"])

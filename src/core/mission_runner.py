@@ -505,7 +505,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--execute", action="store_true",
                         help="Open the port of each step that will run, at the saved serial "
                              "baud, and send. Nothing is sent unless every one of them opens and "
-                             "shows no Dead Man's Switch prompt. Close the port in the app first.")
+                             "shows no Dead Man's Switch prompt. Close the port in the app first. "
+                             "On Linux and macOS this command cannot tell whether another "
+                             "program, a flash among them, is using the port.")
     args = parser.parse_args(argv)
 
     with open(args.mission_file, encoding="utf-8") as fh:
