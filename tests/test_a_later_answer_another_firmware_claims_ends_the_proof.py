@@ -275,3 +275,34 @@ def test_identify_through_the_route_says_nothing_ended_when_the_proof_holds(ws):
 
     assert (body["identified"], body["proof_ended"], body["state"]) == (
         False, False, "identified")
+
+
+def test_stop_all_after_it_says_the_firmware_was_not_proven(bench):
+    board = ended_on(bench)
+
+    _plan, (sent,) = stop_all(bench)
+
+    assert account(sent) == (PORT, "sent", unproven(PORT, MARAUDER), 1, 1, True)
+    assert board.wire[-1] == "stopscan"
+
+
+def test_stop_all_after_it_says_the_words_for_a_choice(bench):
+    board = ended_on(bench, chosen=True)
+
+    _plan, (sent,) = stop_all(bench)
+
+    assert account(sent) == (PORT, "sent", " " + CHOSEN, 1, 1, False)
+    assert board.wire[-1] == "stopscan"
+
+
+def test_stop_all_through_the_route_after_it_says_and_records_the_doubt(ws):
+    conn, _reply = ended_through_the_route(ws)
+
+    stop = send(ws, "stop_all")
+
+    assert stop.status_code == 200
+    [result] = stop.get_json()["results"]
+    assert (result["status"], result["detail"]) == ("sent", unproven("COM3", MARAUDER))
+    [record] = records(ws)
+    assert record["firmware_unproven"] is True
+    assert conn.wire[-1] == "stopscan\n"
