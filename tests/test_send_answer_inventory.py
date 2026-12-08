@@ -1,20 +1,26 @@
-"""Every answer of the app's one gated send says how much of its line went to the port.
-
-A Recon survey reads that field alone to know whether a board may be scanning and whether a stop
-is owed, and takes an answer without it as not known. So an answer added to the send without the
-field would make a survey say "not known" where the send knew. This test walks the send's source
-and fails on any ``return`` whose answer does not carry ``disposition`` with a value of
-``WriteDisposition``, through the helpers that build its answers.
+"""Recon uses the send disposition to decide whether a board may need a stop. Missing values mean
+the write outcome is unknown. Check every return, including helper results. A later spread or
+unreadable key can override an earlier disposition.
 """
 from __future__ import annotations
 
 import ast
 from pathlib import Path
 
+import pytest
+
 from src.core.serial_handler import WriteDisposition
 
 APP = Path(__file__).resolve().parents[1] / "src" / "ui" / "web" / "app.py"
 FIELD = "disposition"
+
+#: What an answer can end with under the field: one of the three values, or what is wrong.
+SAYS = "one of the three values"
+MISSING = "it does not carry disposition"
+WRONG = "it sets disposition to something that is not one of WriteDisposition's three values"
+UNSEEN = ("a ** spread or a key this test cannot read decides disposition: write disposition "
+          "after it, or spread a dict built in the send")
+NO_PAIR = "it returns no pair of a status and a body"
 
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
@@ -60,33 +66,46 @@ class Inventory:
                 found.append((node.lineno, fn, None))
         return found
 
-    def says(self, expr: ast.expr | None, fn: ast.FunctionDef) -> bool:
-        """Whether the dict *expr* in *fn* carries the field with a value of WriteDisposition,
-        whichever way it is built."""
+    def ends(self, expr: ast.expr | None, fn: ast.FunctionDef) -> set[str]:
+        """Resolve the final disposition or explain why it can't be determined."""
         if isinstance(expr, ast.Dict):
+            ends = {MISSING}
             for key, value in zip(expr.keys, expr.values):
-                if key is None and self.says(value, fn):
-                    return True
-                if isinstance(key, ast.Constant) and key.value == FIELD:
-                    return _a_disposition(value)
-            return False
+                if key is None:
+                    spread = self.ends(value, fn)
+                    # A spread that may leave the field alone keeps what was there before it.
+                    ends = (spread - {MISSING}) | (ends if MISSING in spread else set())
+                elif not isinstance(key, ast.Constant):
+                    ends = {UNSEEN}
+                elif key.value == FIELD:
+                    ends = {SAYS if _a_disposition(value) else WRONG}
+            return ends
         if isinstance(expr, ast.IfExp):
-            return self.says(expr.body, fn) and self.says(expr.orelse, fn)
+            return self.ends(expr.body, fn) | self.ends(expr.orelse, fn)
         if isinstance(expr, ast.Name):
             made = [node.value for node in _own_nodes(fn)
                     if isinstance(node, ast.Assign) and len(node.targets) == 1
                     and isinstance(node.targets[0], ast.Name) and node.targets[0].id == expr.id]
-            return bool(made) and all(self.says(value, fn) for value in made)
+            return set().union(*(self.ends(value, fn) for value in made)) if made else {UNSEEN}
         helper = self._local(expr) if expr is not None else None
         if helper is not None:
             returned = [node.value for node in _own_nodes(helper) if isinstance(node, ast.Return)]
-            return bool(returned) and all(self.says(value, helper) for value in returned)
-        return False
+            return (set().union(*(self.ends(value, helper) for value in returned))
+                    if returned else {UNSEEN})
+        return {UNSEEN}
+
+    def faults(self, name: str) -> list[tuple[int, str]]:
+        """Report each line whose answer lacks a valid disposition and why."""
+        found = []
+        for line, fn, body in self.answers(self.defs[name]):
+            wrong = sorted(self.ends(body, fn) - {SAYS}) if body is not None else [NO_PAIR]
+            if wrong:
+                found.append((line, "; ".join(wrong)))
+        return found
 
     def without(self, name: str) -> list[int]:
-        """The lines of the answers of *name* that do not carry the field."""
-        return [line for line, fn, body in self.answers(self.defs[name])
-                if not self.says(body, fn)]
+        """Lines with missing or invalid dispositions."""
+        return [line for line, _words in self.faults(name)]
 
 
 def _a_disposition(value: ast.expr) -> bool:
@@ -99,7 +118,7 @@ def test_every_answer_of_the_send_says_how_much_of_its_line_went():
     inventory = Inventory(APP.read_text(encoding="utf-8"))
 
     assert len(inventory.answers(inventory.defs["_send"])) >= 6
-    assert inventory.without("_send") == []
+    assert inventory.faults("_send") == []
 
 
 SEND = '''
@@ -156,4 +175,34 @@ def test_a_choice_of_two_answers_needs_the_field_in_both():
 def test_a_return_that_is_no_pair_is_named():
     odd = SEND.replace("return _kept_back(_gated(port))", "return None")
 
-    assert Inventory(odd).without("_send") == [12]
+    assert Inventory(odd).faults("_send") == [(12, NO_PAIR)]
+
+
+#: The last answer of the send built in other ways, and what the walk says of each: nothing, or
+#: what is wrong with it.
+SHAPES = {
+    "the field after a spread of a body the walk cannot read": (
+        '{**_unknown(), "disposition": WriteDisposition.HOST_WRITE_COMPLETE}', []),
+    "a spread of a local body that says it, with more after it": ('{**sent, "note": "low"}', []),
+    "a later spread of a local body that says it, after a field of no value": (
+        '{"disposition": None, **sent}', []),
+    "a later spread that leaves the field alone": ('{**sent, **{"note": "low"}}', []),
+    "a later spread that sets the field to no value": (
+        '{"disposition": WriteDisposition.HOST_WRITE_COMPLETE, **{"disposition": None}}',
+        [(14, WRONG)]),
+    "a later field of no value": ('{**sent, "disposition": None}', [(14, WRONG)]),
+    "a later spread the walk cannot see into": ('{**sent, **_unknown()}', [(14, UNSEEN)]),
+    "a later key the walk cannot read": ('{**sent, _unknown(): "low"}', [(14, UNSEEN)]),
+    "a spread of a choice of which one branch says it": (
+        '{**(sent if command else {"note": "low"})}', [(14, MISSING)]),
+    "a dict with no field at all": ('{"status": "sent"}', [(14, MISSING)]),
+}
+
+
+@pytest.mark.parametrize("name", SHAPES)
+def test_what_sets_the_field_last_decides(name):
+    last, faults = SHAPES[name]
+    shaped = SEND.replace('return 200, sent if command else {**sent, "note": "low"}',
+                          f"return 200, {last}")
+
+    assert Inventory(shaped).faults("_send") == faults
