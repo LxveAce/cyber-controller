@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import logging
 
 import pytest
 
@@ -230,6 +231,18 @@ def test_a_request_whose_host_names_another_address_is_not_made_here(rig, reache
                                        headers={"Authorization": signed_in})
     assert refused_as_not_here(answer), answer.get_data(as_text=True)
     assert reached == []
+
+
+def test_the_request_log_writes_a_relayed_request_as_from_the_network(rig, monkeypatch, caplog):
+    monkeypatch.setattr(pk, "key_drives", lambda: [])
+    caplog.set_level(logging.DEBUG, logger="src.ui.web.request_log")
+    r = rig(RELAYED)
+
+    r.ask("/api/gate/drives")
+
+    assert [record.getMessage() for record in caplog.records
+            if record.name == "src.ui.web.request_log"] == [
+        "GET /api/gate/drives 403 from the network"]
 
 
 # Each route has a stand-in that records whether the request reached the protected operation.
