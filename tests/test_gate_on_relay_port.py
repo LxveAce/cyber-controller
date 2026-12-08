@@ -189,7 +189,7 @@ def test_a_line_from_a_visitor_before_the_port_is_named_a_node_cannot_lift_it_la
         printed(port, PROMPT)
         assert dm.gate("COM9") is not None
 
-        dm.set_firmware("COM9", "lxvenode", forced=True)
+        assert dm.set_firmware("COM9", "lxvenode", forced=False)
         assert dm.gate("COM9").relay is True
         name_writes(port, line, place)
         name_writes(port, "BOOTGATE: unlocked", "middle")
@@ -523,7 +523,7 @@ def test_an_unnamed_node_latch_yields_to_a_named_record(monkeypatch, firmware, r
         assert dm.gate("COM9") is not None
         assert dm.gate("COM9").relay is True
 
-        dm.set_firmware("COM9", firmware, forced=True)
+        assert dm.set_firmware("COM9", firmware, forced=False)
         assert dm._wires["COM9"].watch.relay is relay
         printed(port, "BOOTGATE: unlocked" if relay else "ordinary output")
 
