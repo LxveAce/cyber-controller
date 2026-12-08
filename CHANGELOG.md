@@ -592,6 +592,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
+- A password typed straight after its flag with an equals sign, as in `join -a 0 -p=<password>`, is now left out of the activity log, the audit records, the log file and a survey's output, as `join -a 0 -p=[removed]`. So is a word of a command, or of another line of the same run, that is the same as its password, in any case and with or without quotes, such as a network name used as its own password. It is shown as `[removed]` too, also where it was only an index or a name. A password joined to its flag with a colon, the second word of a password that has a space in it, and a password inside a longer word are still shown. A diagnostics report already left out the first and still shows the second. The board gets every command as typed.
 
 ## [2.0.1] — 2026-09-04
 
