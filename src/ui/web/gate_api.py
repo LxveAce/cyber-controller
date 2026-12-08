@@ -2,13 +2,9 @@
 removing the gate.
 
 Every route here changes what protects the app. So every one is refused unless it is asked at
-this computer: the app open to this computer alone, and the request made here. A request is taken
-as made here when it comes from this computer's loopback address, names this computer as its
-host, and carries no forwarded header. A relay on this computer that adds no forwarded header and
-writes a loopback name as the host cannot be told from a request made here. Nor can a program
-that is not a browser, which can write any host, or a web server's proxy left at its defaults,
-which may do both. A signed-in device on the network reads the gate's state
-(``/api/gate-status``) and nothing more.
+this computer: the app open to this computer alone, and the request made here, as
+:func:`made_here` says, with what it cannot tell. A signed-in device on the network reads the
+gate's state (``/api/gate-status``) and nothing more.
 
 A gate that is set is asked again before it is changed: the current admin password, the key in
 its drive, or the recovery code. A wrong answer is a failed attempt for the gate's cooldown. It
@@ -92,15 +88,17 @@ def _host_carried() -> str:
 
 
 def made_here(behind_proxy: bool) -> bool:
-    """Whether the request was made at this computer: from its loopback address, naming this
-    computer as its host, with no forwarded header. *behind_proxy* says a proxy is trusted to
-    speak for other addresses. Behind one, every request arrives from this computer, so none
-    can be told to have been made at it.
+    """Whether the request was made at this computer: from its loopback address, with a Host
+    header of its own that is ``localhost`` or a loopback address, and with no forwarded header.
+    So a Host that names anything else, a Host that is missing or empty, and any forwarded
+    header, empty or not, are refused. *behind_proxy* says a proxy is trusted to speak for
+    other addresses. Behind one, every request arrives from this computer, so none is taken as
+    made at it, and every route that asks this refuses every request.
 
-    A relay on this computer hands a request from the network on from the loopback address.
-    One that adds a forwarded header is told by it, and one that adds none still carries the
-    address the browser reached as its host. One that writes a loopback name as the host and
-    adds no header cannot be told from a request made here."""
+    Two cases cannot be told from a request made here: a relay on this computer that writes a
+    loopback name as the Host and adds no forwarded header, and a browser on another computer
+    that reaches its own ``localhost`` through a forwarded port, such as an SSH tunnel. A
+    program that is not a browser can write any Host."""
     return (from_loopback() and not behind_proxy and _names_this_computer(_host_carried())
             and not any(name in request.headers for name in _FORWARDED))
 
