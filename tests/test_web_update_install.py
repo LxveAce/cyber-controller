@@ -279,7 +279,7 @@ class Download:
         self.calls.append(SimpleNamespace(result=result, releases=releases, restart=restart))
         if self.during is not None:
             self.during(progress)
-        staged = self.home.program / (NAME + ".new")
+        staged = self.home.program / f"cyber-controller-{result.latest_tag}-windows-x64.exe.new"
         staged.write_bytes(CHECKED)
         return str(staged)
 
@@ -722,6 +722,114 @@ def test_a_failed_hand_over_keeps_the_update_staged_and_the_app_open(home, rig, 
     assert rig.post(RESTART_PATH, RESTART).status_code == 200
     assert calls == [(str(home.exe), str(staged), "windows-x64")]
     assert len(download.calls) == 1, "no second download"
+    hold.free.set()
+
+
+STAGED = "v9.9.9 is downloaded and checked. It is not installed yet."
+NOTHING_DONE = " Nothing was put in place, and the program you are running was not changed."
+OTHER_OFFER = ("The last check offers v9.10.0, not the downloaded v9.9.9.{done} Download v9.10.0 "
+               "to install it.")
+NO_OFFER = ("The last check offers no update, not the downloaded v9.9.9.{done} Check for updates "
+            "again, and download what it offers.")
+
+
+@pytest.mark.parametrize("checks, said, refused, applies", [
+    ([(TAG,)], STAGED, None, 1),
+    ([("v9.10.0",)], OTHER_OFFER.format(done=""), OTHER_OFFER.format(done=NOTHING_DONE), 0),
+    ([()], NO_OFFER.format(done=""), NO_OFFER.format(done=NOTHING_DONE), 0),
+    ([("v9.10.0",), ()], NO_OFFER.format(done=""), NO_OFFER.format(done=NOTHING_DONE), 0),
+    ([(OSError("offline, a stand-in"),)], STAGED, None, 1),
+    ([("not-a-version",)], STAGED, None, 1),
+    ([("v9.10.0",), (OSError("offline, a stand-in"),)], OTHER_OFFER.format(done=""),
+     OTHER_OFFER.format(done=NOTHING_DONE), 0),
+], ids=["offered again", "another offered", "none offered", "another, then none",
+        "offline", "the list not read", "another, then offline"])
+def test_a_restart_hands_over_only_what_the_last_check_offers(home, rig, kept, download, applied,
+                                                              hold, checks, said, refused,
+                                                              applies):
+    stage(rig, kept)
+    for check in checks:
+        if check and isinstance(check[0], OSError):
+            rig.check(error=check[0])
+        else:
+            rig.check(*check)
+    read = rig.read()
+    assert (read["phase"], read["tag"], read["said"]) == ("staged", TAG, said)
+    answer = rig.post(RESTART_PATH, RESTART)
+    assert len(applied) == applies
+    if refused is None:
+        assert answer.status_code == 200 and answer.get_json()["phase"] == "handed_over"
+        assert applied == [((str(home.exe), str(home.program / (NAME + ".new")), "windows-x64"),
+                            {})]
+    else:
+        assert refusal(answer) == (409, {"error": "offer_changed", "message": refused})
+        assert (rig.read()["phase"], hold.asked) == ("staged", 0)
+        assert not [entry for entry in started(rig) if entry[0] == "update_handed_over"]
+    hold.free.set()
+
+
+def test_after_the_offer_moved_on_the_new_offer_is_staged_and_handed_over(home, rig, kept,
+                                                                          download, applied,
+                                                                          hold):
+    stage(rig, kept)
+    rig.check("v9.10.0")
+    assert rig.post(RESTART_PATH, RESTART).status_code == 409
+    assert rig.start("v9.10.0").status_code == 202
+    kept[-1]()
+    answer = rig.post(RESTART_PATH, RESTART)
+    assert (answer.status_code, answer.get_json()["tag"]) == (200, "v9.10.0")
+    assert applied == [((str(home.exe),
+                         str(home.program / "cyber-controller-v9.10.0-windows-x64.exe.new"),
+                         "windows-x64"), {})]
+    hold.free.set()
+
+
+def test_two_restarts_racing_a_new_offer_hand_over_only_what_was_offered_when_asked(
+        rig, kept, download, monkeypatch, hold):
+    stage(rig, kept)
+    seen, seen_lock = [], threading.Lock()
+    answered = rig.checker.latest_answered
+
+    def asked():
+        view = answered()
+        with seen_lock:
+            seen.append((threading.get_ident(), "offer", view.result.latest_tag))
+        return view
+
+    def apply(*args, **kwargs):
+        with seen_lock:
+            seen.append((threading.get_ident(), "apply", args[1]))
+
+    monkeypatch.setattr(rig.checker, "latest_answered", asked)
+    monkeypatch.setattr(su, "apply", apply)
+    barrier, answers, broken = threading.Barrier(3), [], []
+
+    def restart(client):
+        barrier.wait(30)
+        answers.append(client.post(RESTART_PATH, json=RESTART,
+                                   headers={"X-CSRF-Token": "fixture"}).status_code)
+
+    def check():
+        barrier.wait(30)
+        try:
+            rig.check("v9.10.0")
+        except BaseException as failed:  # noqa: BLE001 - reported below, on the test's thread
+            broken.append(failed)
+
+    threads = [threading.Thread(target=restart, args=(rig.client(),)) for _ in range(2)]
+    threads.append(threading.Thread(target=check))
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert broken == [] and len(answers) == 2
+    applies = [index for index, entry in enumerate(seen) if entry[1] == "apply"]
+    assert len(applies) <= 1
+    for index in applies:
+        thread = seen[index][0]
+        before = [entry for entry in seen[:index] if entry[0] == thread and entry[1] == "offer"]
+        assert before and before[-1][2] == TAG, seen
+    assert rig.read()["phase"] == ("handed_over" if applies else "staged")
     hold.free.set()
 
 

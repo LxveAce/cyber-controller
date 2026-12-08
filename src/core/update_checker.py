@@ -459,6 +459,7 @@ class UpdateChecker:
         self._operation_changed = threading.Condition(self._lock)
         self._active_operation: Optional[OperationView] = None
         self._terminal_operation: Optional[OperationView] = None
+        self._answered_operation: Optional[OperationView] = None
         self._wake = threading.Event()
         self._entered = threading.Event()   # Set on entry to _run.
         self._runtime_id = uuid.uuid4().hex
@@ -574,6 +575,12 @@ class UpdateChecker:
         with self._lock:
             view = self._terminal_operation
             return view if view is not None and view.phase == "completed" else None
+
+    def latest_answered(self) -> Optional[OperationView]:
+        """The last check of this runtime that read the list of releases, or ``None``. A check
+        that went offline or could not read the list leaves it as it was. A pure read."""
+        with self._lock:
+            return self._answered_operation
 
     @property
     def waiting_on_network(self) -> bool:
@@ -801,6 +808,8 @@ class UpdateChecker:
                 state, tag if successful else None, url if successful else None,
                 behind if successful else None, self._checked_at, None if successful else finite_error)
             self._terminal_operation = replace(self._active_operation, phase="completed", result=result)
+            if successful:
+                self._answered_operation = self._terminal_operation
             self._active_operation = None
             self._operation_changed.notify_all()
         self._wake.clear()

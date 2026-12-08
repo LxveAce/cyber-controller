@@ -9,7 +9,8 @@ program an update replaces, so no word here says the old one can be put back.
 A download is asked for at this computer, in the app's own window, and only for the release the
 app's own last completed check offered: a request names no release, asset or address. A second
 yes hands the checked update to the swap helper, which waits for this process to end, and asks
-the desktop close hold to close the app when no work would be cut.
+the desktop close hold to close the app when no work would be cut. It is handed over only while
+the last check that read the list of releases still offers it.
 """
 from __future__ import annotations
 
@@ -55,6 +56,11 @@ NO_NOTICE = ("This copy runs from source, and only a built copy has this notice.
              "removed.")
 NOT_HANDED_OVER = ("The update could not be handed over: {error}. {tag} stays downloaded and "
                    "checked, and the program you are running was not changed. You can try again.")
+OFFERS_ANOTHER = ("The last check offers {now}, not the downloaded {tag}.{done} Download {now} to "
+                  "install it.")
+OFFERS_NONE = ("The last check offers no update, not the downloaded {tag}.{done} Check for updates "
+               "again, and download what it offers.")
+NOTHING_DONE = " Nothing was put in place, and the program you are running was not changed."
 SAID = {
     "downloading": "Downloading {tag} and checking it.",
     "staged": "{tag} is downloaded and checked. It is not installed yet.",
@@ -76,6 +82,11 @@ class Install:
     def said(self) -> str | None:
         words = SAID.get(self.phase)
         return words.format(tag=self.tag, error=self.error) if words else None
+
+
+def no_longer_offered(tag: str, now: str | None, done: str = "") -> str:
+    """What is said of the staged *tag* when the last check offers *now*, or nothing, instead."""
+    return (OFFERS_ANOTHER if now else OFFERS_NONE).format(tag=tag, now=now, done=done)
 
 
 def _start(work) -> None:
@@ -117,6 +128,12 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
             return None
         return finished.result
 
+    def offered_now() -> str | None:
+        """The tag the last check of this run that read the list offers, or None. Asked only
+        once an update is staged, which a check that read the list has offered."""
+        answered = availability.checker.latest_answered().result
+        return answered.latest_tag if answered.state == AVAILABLE else None
+
     def release_page() -> str:
         check = offered()
         return updater.release_page_url(check.latest_url) if check else updater.RELEASES_PAGE
@@ -126,6 +143,8 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         with lock:
             phase, tag, progress, said = (install.phase, install.tag or None, install.progress,
                                           install.said())
+        if phase == "staged" and (now := offered_now()) != tag:
+            said = no_longer_offered(tag, now)
         return {
             "build": self_update.installed_kind(),
             "in_place": reason is None,
@@ -211,6 +230,9 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         with lock:
             handed, tag = install.phase == "staged", install.tag
             if handed:
+                if (now := offered_now()) != tag:
+                    return refused(409, "offer_changed",
+                                   no_longer_offered(tag, now, NOTHING_DONE))
                 try:
                     self_update.apply(self_update.current_exe(), install.staged,
                                       self_update.platform_key())
