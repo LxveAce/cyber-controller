@@ -596,6 +596,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
 - A firmware profile whose `resolver_params` is a list or string has an unreadable row in the firmware list. Flash refuses it with that reason, and other profiles stay available.
 - An automatic rule now judges its command by the board's name when the board's firmware is not set, as a typed command is judged. A rule that was enabled as safe no longer sends a command that the named firmware marks dangerous, such as BlueStress's START, unless it was armed. The board's terminal says the rule did not fire. To arm it, disable the rule and enable it again.
+- A macro's progress message no longer shows a password in the step it sends. `join -a 0 -p <password>` is shown as `join -a 0 -p [removed]`, as the activity log records it, whether the password is in the macro or typed in when it runs, and a step that holds only the password of the step before it is shown as `[removed]`. The board still gets every step as it is. A board that repeats a command it was sent shows it in the terminal as before.
 
 ## [2.0.1] — 2026-09-04
 
