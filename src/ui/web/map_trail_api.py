@@ -1,0 +1,67 @@
+"""Routes for drive trails kept at this computer."""
+
+from __future__ import annotations
+
+from flask import jsonify
+
+from src.core import map_trails
+from src.ui.web import gate_api
+
+HERE_ONLY = ("Drive trails are listed, opened and saved only at this computer: in the app's "
+             "own window, or in a browser on it. Nothing was read or saved.")
+
+
+def register(app, *, requires_auth, requires_csrf, body, behind_proxy) -> None:
+    def here():
+        return gate_api.made_here(behind_proxy)
+
+    @app.route("/api/maps/trails")
+    @requires_auth
+    def api_map_trails():
+        if not here():
+            return jsonify({"error": HERE_ONLY}), 403
+        try:
+            trails = map_trails.known()
+        except OSError as refused:
+            return jsonify({"error": "The drive trails could not be listed. The system said: "
+                                     f"{refused.strerror}."}), 500
+        return jsonify({"trails": trails})
+
+    @requires_csrf
+    def save_with_csrf():
+        sent = body()
+        try:
+            name = map_trails.save(sent.get("name"), sent.get("points"),
+                                   replace_name=(sent.get("replace")
+                                                 if isinstance(sent.get("replace"), str)
+                                                 else ""))
+        except map_trails.NotATrail as refused:
+            return jsonify({"error": str(refused)}), 400
+        except map_trails.NameTaken as refused:
+            return jsonify({"error": str(refused), "exists": refused.name}), 409
+        except map_trails.NotWritten as refused:
+            return jsonify({"error": str(refused)}), 500
+        return jsonify({"name": name, "count": len(sent["points"])})
+
+    @app.route("/api/maps/trails", methods=["POST"])
+    @requires_auth
+    def api_map_trail_save():
+        if not here():
+            return jsonify({"error": HERE_ONLY}), 403
+        return save_with_csrf()
+
+    @app.route("/api/maps/trails/<name>")
+    @requires_auth
+    def api_map_trail_open(name: str):
+        if not here():
+            return jsonify({"error": HERE_ONLY}), 403
+        try:
+            points = map_trails.load(name)
+        except map_trails.NotATrail as refused:
+            return jsonify({"error": str(refused), "name": name}), 422
+        except OSError as refused:
+            return jsonify({"error": f"{name} could not be read. The system said: "
+                                     f"{refused.strerror}."}), 500
+        if points is None:
+            return jsonify({"error": f"There is no drive trail called {name}."}), 404
+        return jsonify({"name": name, "count": len(points), "points": points})
