@@ -17,8 +17,9 @@ from src.core.capture_store import CaptureStore
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
+from src.core.lifecycle import ScopeClosedError
 from src.models.capture import CaptureRecord
-from src.ui.web import crack_file_api
+from src.ui.web import crack_file_api, server_lifecycle
 from src.ui.web.app import create_app
 from tests import capture_vectors as vectors
 from tests.test_a_path_in_a_request_is_on_this_computer import judged_on_this_computer
@@ -350,6 +351,123 @@ def test_a_saved_crack_and_a_file_crack_are_one_at_a_time(rigs, held, installed,
     rig.join()
     _lines, done = rig.received()
     assert [event["key"] for event in done] == ["", key, ""]
+
+
+class Then:
+    """The start lock, after which *then* is called each time it is let go."""
+
+    def __init__(self, lock, then):
+        self.lock, self.then = lock, then
+
+    def __enter__(self):
+        self.lock.acquire()
+        return self
+
+    def __exit__(self, *_error):
+        self.lock.release()
+        self.then()
+
+
+@pytest.fixture
+def owned(monkeypatch):
+    """The crack owner the route is handed, and a place for what is done each time the route
+    lets its start lock go."""
+    seen = {"then": lambda: None}
+    register = crack_file_api.register
+
+    def registering(*args, owner, start_lock, **kwargs):
+        seen["owner"] = owner
+        register(*args, owner=owner, start_lock=Then(start_lock, lambda: seen["then"]()),
+                 **kwargs)
+
+    monkeypatch.setattr(crack_file_api, "register", registering)
+    return seen
+
+
+IDLE = {"busy": False, "stop": False, "handle": None, "key": "", "wordlist": ""}
+
+
+def test_a_close_right_after_a_start_is_let_go_waits_for_its_crack(rigs, owned, monkeypatch,
+                                                                    tmp_path):
+    rig = rigs(threads=True)
+    tracker = rig.app.extensions["cc_runtime_work"]
+    closed = []
+
+    def close():
+        rig.begin_close()
+        try:
+            tracker.close(0)
+        except TimeoutError as still:
+            closed.append(str(still))
+        else:
+            closed.append("nothing to wait for")
+
+    def close_on_another_thread():
+        owned["then"] = lambda: None
+        closing = threading.Thread(target=close, daemon=True)
+        closing.start()
+        closing.join(30)
+        assert not closing.is_alive(), "the close did not end"
+
+    def crack_file(capture, wordlist, engine, on_line, *, should_stop=None, on_proc=None):
+        return crack_pipeline.CrackResult(detail=f"asked to stop: {should_stop()}")
+
+    monkeypatch.setattr(crack_pipeline, "crack_file", crack_file)
+    owned["then"] = close_on_another_thread
+    data = asked_for(capture(tmp_path), wordlist(tmp_path, PASSPHRASE))
+
+    answer = rig.crack(data)
+
+    assert answer.status_code == 202 and answer.get_json() == {"started": True}
+    assert closed == ["still running after the close wait: crack"]
+    rig.join()
+    _lines, (done,) = rig.received()
+    assert done["detail"] == "asked to stop: True"
+    assert owned["owner"] == {**IDLE, "stop": True} and running(rig) == []
+    assert rig.crack(data).status_code == 503
+
+
+def test_a_reservation_that_fails_leaves_the_crack_free(rigs, owned, monkeypatch, tmp_path):
+    reserve = server_lifecycle.WorkTracker.reserve
+    failures = [RuntimeError("the tracker failed")]
+
+    def failing_once(tracker, label="work", **how):
+        if label == "crack" and failures:
+            raise failures.pop()
+        return reserve(tracker, label, **how)
+
+    monkeypatch.setattr(server_lifecycle.WorkTracker, "reserve", failing_once)
+    rig = rigs()
+    data = asked_for(capture(tmp_path), wordlist(tmp_path, PASSPHRASE))
+
+    answer = rig.crack(data)
+
+    assert owned["owner"] == IDLE and running(rig) == [] and rig.started == []
+    assert answer.status_code == 500
+    assert answer.get_json() == {"error": crack_file_api.NOT_STARTED}
+    assert rig.received() == ([], [])
+    assert rig.crack(data).status_code == 202
+    _lines, (done,) = rig.received()
+    assert done["cracked"] is True
+
+
+def test_a_reservation_refused_for_the_close_is_the_closing_answer(rigs, owned, monkeypatch,
+                                                                    tmp_path):
+    reserve = server_lifecycle.WorkTracker.reserve
+
+    def closed(tracker, label="work", **how):
+        if label == "crack":
+            raise ScopeClosedError("web runtime is closing")
+        return reserve(tracker, label, **how)
+
+    monkeypatch.setattr(server_lifecycle.WorkTracker, "reserve", closed)
+    rig = rigs()
+
+    answer = rig.crack(asked_for(capture(tmp_path), wordlist(tmp_path, PASSPHRASE)))
+
+    assert answer.status_code == 503
+    assert answer.get_json() == {"error": "Cyber Controller is closing, so this was not started."}
+    assert owned["owner"] == IDLE and rig.started == []
 
 
 def test_a_request_admitted_before_the_close_began_starts_no_crack(rigs, monkeypatch,

@@ -16,6 +16,7 @@ told to every signed-in socket: a device that may start it may read its key in t
 """
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from typing import Any, Callable
@@ -23,14 +24,17 @@ from typing import Any, Callable
 from flask import jsonify, request
 
 from src.core import crack_pipeline, local_paths, tool_process
-from src.core.lifecycle import dispatch_owned
+from src.core.lifecycle import ScopeClosedError, dispatch_owned
 from src.ui.web import gate_api
+
+log = logging.getLogger(__name__)
 
 ONLY_HERE = ("A capture file is cracked by its path only at this computer: in the app's own "
              "window, or in a browser on it. Nothing was read on this computer. A capture in "
              "Captured Handshakes can still be cracked from this device.")
 #: The room of the sockets made at this computer, joined at their connect.
 HERE = "made-at-this-computer"
+NOT_STARTED = "The crack could not be started, so nothing was cracked. Start it again."
 
 
 def register(app, socketio, *, requires_auth, requires_csrf, owner: dict,
@@ -38,8 +42,9 @@ def register(app, socketio, *, requires_auth, requires_csrf, owner: dict,
              closing_answer: Callable[[], Any], reserve: Callable[[str], Callable[[], None]],
              behind_proxy: bool) -> None:
     """Add the route to *app*. *owner* is the app's one crack: its ``busy``, ``stop``,
-    ``handle``, ``key`` and ``wordlist``, read and written under *owner_lock*. A run starts
-    under *start_lock*, and not once *closing* is set. :func:`gate_api.made_here` says what
+    ``handle``, ``key`` and ``wordlist``, read and written under *owner_lock*. A run is
+    reserved with *reserve* and then claimed, both under *start_lock*, and not once *closing*
+    is set: a close that begins afterwards waits for it. :func:`gate_api.made_here` says what
     *behind_proxy* means."""
 
     @app.route("/api/crack/file", methods=["POST"])
@@ -75,6 +80,13 @@ def register(app, socketio, *, requires_auth, requires_csrf, owner: dict,
                 return closing_answer()
             if owner["busy"]:
                 return jsonify({"error": "a crack is already running"}), 409
+            try:
+                release = reserve("crack")
+            except ScopeClosedError:
+                return closing_answer()
+            except Exception:  # noqa: BLE001 -- nothing was claimed, and the person is told
+                log.exception("A crack of a capture file could not be reserved")
+                return jsonify({"error": NOT_STARTED}), 500
             owner.update(busy=True, stop=False, key="", wordlist=wordlist)
 
         def emit(line: str) -> None:
@@ -108,8 +120,6 @@ def register(app, socketio, *, requires_auth, requires_csrf, owner: dict,
             except Exception as exc:  # noqa: BLE001 -- said in the log, never taken for a result
                 emit(f"[error] {exc}")
                 done({"cracked": False, "key": "", "detail": str(exc)})
-
-        release = reserve("crack")
 
         def end() -> None:
             with owner_lock:
