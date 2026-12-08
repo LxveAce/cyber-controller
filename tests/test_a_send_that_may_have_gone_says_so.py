@@ -151,6 +151,22 @@ def test_a_broadcast_still_counts_a_board_the_port_took_none_of_as_failed(rig, m
     assert [d["port"] for d in _records(rig, "serial_broadcast")] == ["COM8"]
 
 
+def test_a_disarm_that_may_have_gone_is_recorded(rig, monkeypatch):
+    conn = rig.open(firmware="lxveos")
+    rig.start()
+    monkeypatch.setattr(conn, "write", _interrupted(conn))
+
+    response = rig.post("/api/arm", {"port": "COM7", "step": "disarm"})
+
+    assert response.status_code == 500
+    assert response.get_json() == {"error": "The app failed while sending to COM7. It cannot "
+                                            "tell whether the line reached the board."}
+    assert conn.wire == ["disarm\n"]
+    assert _records(rig, "arm_step") == [{"ip": "127.0.0.1", "user": None, "port": "COM7",
+                                          "step": "disarm", "answered": False,
+                                          "not_known": True}]
+
+
 def test_a_command_the_port_took_none_of_is_still_an_error_with_no_record(rig, monkeypatch):
     conn = rig.open()
     rig.start()
