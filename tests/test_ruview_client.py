@@ -162,7 +162,7 @@ def test_recordings_come_newest_first_without_the_servers_path(fake):
         "newer": {"size_bytes": 52011, "frames": 120, "modified_epoch": 1794445212},
     }
 
-    assert client.list_recordings(server(fake)) == [
+    assert client.list_recordings(server(fake)).rows == [
         {"id": "newer", "size_bytes": 52011, "frames": 120, "modified_epoch": 1794445212},
         {"id": "older", "size_bytes": 100, "frames": 10, "modified_epoch": 1794445000},
     ]
@@ -201,8 +201,9 @@ def test_rows_that_are_not_objects_are_left_out(fake):
                                                            {"id": "kept", "frames": "many"}]})
 
     assert [node["node_id"] for node in client.read_nodes(server(fake))] == [5]
-    assert client.list_recordings(server(fake)) == [
-        {"id": "kept", "size_bytes": None, "frames": None, "modified_epoch": None}]
+    assert client.list_recordings(server(fake)) == client.Listing(
+        rows=[{"id": "kept", "size_bytes": None, "frames": None, "modified_epoch": None}],
+        left_out=3)
 
 
 @pytest.mark.parametrize("body", [b"not json", b"[1, 2]", b'"text"', b"\xff\xfe"])
@@ -321,7 +322,7 @@ def test_start_and_stop_return_the_servers_reply(fake):
     stopped = client.stop_recording(server(fake))
     assert stopped["success"] is True and stopped["recording_id"] == "walk-01"
     assert stopped["duration_secs"] == 0
-    assert [row["id"] for row in client.list_recordings(server(fake))] == ["walk-01"]
+    assert [row["id"] for row in client.list_recordings(server(fake)).rows] == ["walk-01"]
 
 
 def test_start_while_one_is_active_returns_the_failure_and_does_not_raise(fake):

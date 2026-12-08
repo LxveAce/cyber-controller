@@ -21,9 +21,9 @@ A value the server did not report is shown as unknown, not as zero. When the ser
 1. Type a name in **Name for a new recording**. It starts with a letter or a digit and has letters, digits, dots, underscores or hyphens. Blanks at the ends are removed before it is sent.
 2. Select **Start**.
 
-The app adds `_` and six characters that no recording on the server's list has, so `walk` is started as a name like `walk_3f9a2c`. The answer names the recording as it was started. With these seven characters a name can have up to 57 characters. The app reads the server's list just before the start. A recording another program starts under the same name between that look and the start can still be written over, and only the server could rule that out. If the list cannot be read, the start still goes and the answer says the name was not checked.
+The app adds `_` and six characters that no recording on the server's list has, so `walk` is started as a name like `walk_3f9a2c`. The answer names the recording as it was started. With these seven characters a name can have up to 57 characters. The app reads the server's list just before the start. A recording another program starts under the same name between that look and the start can still be written over, and only the server could rule that out. If the list cannot be read, or holds a row the app cannot read, the start still goes and the answer says the name was not checked.
 
-To send the name as typed, tick **Use this exact name**. The name can then have up to 64 characters, and a name already on the server's list is refused. If another program records under that name at the same moment, the server writes over that recording and still answers that it started. The box is unticked with every start, so each tick is for one start.
+To send the name as typed, tick **Use this exact name**. The name can then have up to 64 characters, and a name already on the server's list is refused. So is the start when the list cannot be read whole. If another program records under that name at the same moment, the server writes over that recording and still answers that it started. The box is unticked with every start, so each tick is for one start.
 
 The server records one recording at a time. If it is already recording, the answer names that recording and nothing new is started.
 

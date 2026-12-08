@@ -515,6 +515,8 @@ RUVIEW_GUIDE_SAYS = (
     "up to 64 characters",
     "can still be written over, and only the server could rule that out",
     "the start still goes and the answer says the name was not checked",
+    "or holds a row the app cannot read",
+    "So is the start when the list cannot be read whole",
     "cannot tell whether the server began recording",
     "cannot tell whether the recording stopped",
     "stops whatever it is recording",

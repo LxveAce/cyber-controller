@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import http.client
+import json
 import random
 import re
 import socket
@@ -458,6 +459,74 @@ def test_a_default_start_whose_list_could_not_be_read_still_goes_and_says_so(
     assert reply.get_json()["recording_id"] == "walk_3f9a2c" == fake.recording_current_id
     assert reply.get_json()["note"] == NOT_CHECKED
     assert fake.requests == [LIST, START]
+
+
+def listing(*rows):
+    """A list reply of the server's, with *rows* as it sent them."""
+    return 200, json.dumps({"recordings": list(rows)}).encode("utf-8")
+
+
+#: A list of a server with many recordings, every row as the server writes it.
+READABLE = tuple({"id": f"run_{n:03d}", "name": f"run_{n:03d}", "path": f"data/run_{n:03d}.jsonl",
+                  "status": "completed", "size_bytes": 4330, "frames": 10, "modified_epoch": n}
+                 for n in range(120))
+
+
+def test_a_row_without_a_text_id_hides_a_name_so_the_start_says_it_was_not_checked(
+        rig, fake, monkeypatch):
+    rig.point_at(fake)
+    fake.recordings["walk_abcdef"] = {"size_bytes": 52011, "frames": 120, "modified_epoch": 1}
+    fake.instead["/api/v1/recording/list"] = listing(
+        {"id": None, "name": "walk_abcdef", "frames": 120})
+    endings(monkeypatch, "abcdef")
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 200 and reply.get_json()["recording_id"] == "walk_abcdef"
+    assert reply.get_json().get("note") == NOT_CHECKED, "the hidden name was not checked"
+
+
+@pytest.mark.parametrize("unread", [
+    {"id": None, "name": "walk_3f9a2c"}, {"id": 7}, {"name": "walk_3f9a2c"}, "walk_3f9a2c", None,
+    ["walk_3f9a2c"]])
+def test_a_list_with_one_row_the_app_cannot_read_is_not_checked(rig, fake, monkeypatch, unread):
+    rig.point_at(fake)
+    fake.instead["/api/v1/recording/list"] = listing(*READABLE, unread)
+    endings(monkeypatch, "3f9a2c")
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 200 and reply.get_json()["recording_id"] == "walk_3f9a2c"
+    assert reply.get_json().get("note") == NOT_CHECKED
+    assert fake.requests == [LIST, START]
+
+
+def test_the_same_list_with_every_row_read_is_checked(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    fake.instead["/api/v1/recording/list"] = listing(*READABLE)
+    endings(monkeypatch, "3f9a2c")
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 200 and reply.get_json()["recording_id"] == "walk_3f9a2c"
+    assert "note" not in reply.get_json()
+    assert fake.requests == [LIST, START]
+
+
+LEFT_OUT = ("The server's list of recordings held a row the app could not read, so the name "
+            "could not be checked and nothing was started.")
+
+
+def test_an_exact_start_whose_list_has_a_row_the_app_cannot_read_is_not_sent(rig, fake):
+    rig.point_at(fake)
+    remember_theirs(rig, fake)
+    fake.instead["/api/v1/recording/list"] = listing(*READABLE, {"id": None, "name": "walk"})
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk", "exact": True})
+
+    assert reply.status_code == 502 and reply.get_json() == {"error": LEFT_OUT}
+    assert fake.requests == [LIST] and starts(rig) == []
+    assert rig.state()["recording"]["id"] == "theirs"
 
 
 def test_a_typed_name_too_long_for_the_made_ending_is_refused_before_the_server_is_asked(rig, fake):
