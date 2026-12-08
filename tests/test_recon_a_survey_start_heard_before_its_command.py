@@ -23,7 +23,7 @@ from tests.recon_fakes import (
     echo,
 )
 from tests.test_bytes_are_heard import _Reads
-from tests.test_recon_a_name_through_the_reader import PORT, Board, row
+from tests.test_recon_a_name_through_the_reader import FORGED_WHOLE, PORT, Board, row
 from tests.test_recon_radio import Survey, names
 
 #: The most a test waits for another thread to get somewhere. It ends a test that would hang, and
@@ -241,9 +241,9 @@ def test_a_name_that_writes_a_start_before_the_survey_s_command_starts_nothing(
 @pytest.mark.parametrize("screen", SCREENS.values(), ids=SCREENS.keys())
 @pytest.mark.parametrize("form", NAME_FORMS)
 @pytest.mark.parametrize("mode", MODES)
-def test_a_name_that_writes_a_start_before_the_board_s_own_echo_is_still_taken(
+def test_known_limit_a_name_that_writes_a_start_before_the_board_s_own_echo_is_taken(
         monkeypatch, mode, form, screen):
-    # Left open: between the survey's note of its command and the board's echo of it, a name
+    # Between the survey's note of its command and the board's echo of it, a name
     # can write the echo and a whole start line, and nothing tells them from the board's. The
     # survey then runs and stops the board at its end, as it does for the board's own start.
     command = MODES[mode].command
@@ -297,4 +297,17 @@ def test_a_name_that_writes_a_start_while_the_survey_listens_changes_nothing(
 
     assert ran.asked == ran.looks + 1, "the survey ended before its time was up"
     assert board.sent == [command, "stopscan"]
+    assert (ran.result.state, ran.result.message, ran.result.warnings) == ("done", "", [])
+
+
+def test_known_limit_a_stop_line_a_name_wrote_is_taken_as_the_board_s_own_stop(monkeypatch):
+    # The board takes no stopscan and prints a row whose name writes the echo of a stopscan and
+    # the stop line. Nothing tells those lines from the board's, so the survey says nothing of
+    # a stop the board never confirmed.
+    board = ReadBoard(monkeypatch)
+    board.answers["stopscan"] = row(FORGED_WHOLE)
+
+    ran = ReadSurvey(board, "bluetooth", looks=0)
+
+    assert board.sent == ["sniffbt", "stopscan"]
     assert (ran.result.state, ran.result.message, ran.result.warnings) == ("done", "", [])
