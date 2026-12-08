@@ -23,6 +23,8 @@ from src.core import crack_pipeline, firmware_vault, local_paths, wardrive_uploa
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
+from src.core.recon.nmap_runner import NmapInfo
+from src.core.recon.service import ReconService
 from src.ui.web import app as webapp
 
 BS = "\\"
@@ -526,6 +528,86 @@ def test_a_device_named_for_the_wardrive_upload_is_never_asked(client, asked, po
             400, {"ok": False, "error": local_paths.refusal(path)}), path
     assert asked == [], "the wardrive upload asked the file system about a device name"
     assert posted == []
+
+
+class _Recorded:
+    """What the app writes to its activity record."""
+
+    def __init__(self):
+        self.records = []
+
+    def record(self, action, details):
+        self.records.append((action, details))
+
+
+@pytest.fixture
+def here():
+    """The app open to this computer alone, where the program run as Nmap may be chosen."""
+    bus = EventBus()
+    recorded = _Recorded()
+    app, _socketio = webapp.create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
+                                       audit=recorded, host_shell_loopback=True)
+    made = app.test_client()
+    with made.session_transaction() as sess:
+        sess["authenticated"] = True
+        sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
+        sess["csrf"] = "tok"
+    made.recorded = recorded
+    yield made
+    app.extensions["cc_begin_close"]()
+    app.extensions["cc_finish_close"]()
+
+
+@pytest.fixture
+def nmap_looked_for(monkeypatch):
+    """Record each lookup and report Nmap 7.95 without consulting the file system."""
+    given = []
+
+    def nmap(_service, configured):
+        if not configured:
+            return None
+        given.append(configured)
+        if not judged_on_this_computer(configured):
+            raise OSError(5, "stand-in: the program is not looked for")
+        return NmapInfo(configured, "7.95")
+
+    monkeypatch.setattr(ReconService, "nmap", nmap)
+    return given
+
+
+def nmap_path_kept() -> str:
+    return app_settings.load_settings().get("recon", {}).get("nmap_path", "")
+
+
+NMAP_OFF_THIS_COMPUTER = {
+    "a share": ("/" + BS + HOST + BS + "share" + BS + "nmap.exe", SHARE),
+    "a device": ("C:" + BS + "x" + BS + "COM3" + BS + "nmap.exe", device("COM3")),
+}
+
+
+@pytest.mark.parametrize("path, words", NMAP_OFF_THIS_COMPUTER.values(),
+                         ids=NMAP_OFF_THIS_COMPUTER.keys())
+def test_a_program_off_this_computer_is_never_looked_for_as_nmap(here, nmap_looked_for, path,
+                                                                  words):
+    answer = post(here, "/api/recon/engines/nmap", {"path": path})
+    assert nmap_looked_for == [], "the finder of Nmap was handed a path off this computer"
+    assert answer.status_code == 400
+    assert answer.get_json() == {"error": "invalid", "field": "path", "message": words}
+    assert nmap_path_kept() == ""
+
+
+@pytest.mark.parametrize("path, windows", [
+    (r"C:\Program Files (x86)\Nmap\nmap.exe", True), ("/usr/bin/nmap", False)])
+def test_a_program_on_this_computer_is_set_as_nmap_as_before(here, nmap_looked_for, monkeypatch,
+                                                             path, windows):
+    monkeypatch.setattr(local_paths, "ON_WINDOWS", windows)
+    answer = post(here, "/api/recon/engines/nmap", {"path": path})
+    assert answer.status_code == 200, answer.get_json()
+    assert answer.get_json()["nmap"] == {"available": True, "path": path, "version": "7.95"}
+    assert nmap_looked_for == [path, path]
+    assert nmap_path_kept() == path
+    action, details = here.recorded.records[-1]
+    assert (action, details["path"]) == ("recon_nmap_path", path)
 
 
 def test_a_wardrive_file_on_this_computer_is_read_and_sent_whole(client, posted, tmp_path):
