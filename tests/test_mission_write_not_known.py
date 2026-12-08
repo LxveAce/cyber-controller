@@ -12,6 +12,7 @@ from src.models.mission import Mission, MissionStep
 from tests.test_target_action_run import flush_failed, not_written
 
 STEPS = ("scan", "stopscan", "list")
+AFTER_BREAK = "A step before it failed or may have reached its board, so this step was not sent."
 
 
 def _run(failure: Exception):
@@ -41,9 +42,11 @@ def test_a_write_that_may_have_reached_the_board_is_not_known_and_ends_the_run(f
     run, tried = _run(failure)
 
     assert tried == ["scan", "stopscan"]
-    assert [r.status for r in run.results] == [StepStatus.SENT, StepStatus.NOT_KNOWN]
+    assert [r.status for r in run.results] == [
+        StepStatus.SENT, StepStatus.NOT_KNOWN, StepStatus.NOT_RUN]
     assert run.results[1].detail == (
         f"The app cannot tell whether this reached COM3: {words}. Nothing after it was sent.")
+    assert run.results[2].detail == AFTER_BREAK
     assert not run.ok
 
 
@@ -57,6 +60,8 @@ def test_a_write_that_put_nothing_on_the_port_failed_and_ends_the_run(failure, d
     run, tried = _run(failure)
 
     assert tried == ["scan", "stopscan"]
-    assert [r.status for r in run.results] == [StepStatus.SENT, StepStatus.FAILED]
+    assert [r.status for r in run.results] == [
+        StepStatus.SENT, StepStatus.FAILED, StepStatus.NOT_RUN]
     assert run.results[1].detail == detail
+    assert run.results[2].detail == AFTER_BREAK
     assert not run.ok

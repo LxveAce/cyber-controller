@@ -230,7 +230,8 @@ def test_send_failure_marks_failed_and_stops_chain():
     sends = RecordingSender(fail_on="boom")
     runner = MissionRunner(sends, classify=lambda cmd: "", sleep=lambda _s: None)
     run = runner.run(plan_mission(mission))
-    assert [r.status for r in run.results] == [StepStatus.SENT, StepStatus.FAILED]
+    assert [r.status for r in run.results] == [
+        StepStatus.SENT, StepStatus.FAILED, StepStatus.NOT_RUN]
     assert sends.sent == [("COM3", "scan")]
     assert not run.ok
     assert "boom" in run.failed[0].detail

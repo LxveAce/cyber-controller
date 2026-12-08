@@ -73,6 +73,8 @@ AFTER_REFUSED = "The step before it was refused, so this step was not sent."
 AFTER_NOT_RUN = "The step before it was not run, so this step was not sent."
 AFTER_LINE_LOW = ("The step before it went while that board's command line was not open, so "
                   "this step was not sent.")
+#: Why a step after one whose send failed, or may have reached its board, was not sent.
+AFTER_BREAK = "A step before it failed or may have reached its board, so this step was not sent."
 #: What is said of a step whose write failed in a way that may have put it on the board.
 NOT_KNOWN = "The app cannot tell whether this reached {port}: {error}. Nothing after it was sent."
 
@@ -115,7 +117,7 @@ class StepResult:
 
 @dataclass(frozen=True)
 class MissionRun:
-    """The record of a mission execution — one :class:`StepResult` per attempted active step."""
+    """One StepResult per active step in execution order."""
 
     mission_name: str
     results: tuple[StepResult, ...] = field(default_factory=tuple)
@@ -194,7 +196,7 @@ class MissionRunner:
         ``refused-unsafe`` and skipped; otherwise the command is sent and ``delay_after`` is
         honoured. A send that raises **stops the chain** (later steps commonly depend on it): it
         is recorded ``failed`` when nothing was written, and ``not-known`` when the write may
-        have reached the board.
+        have reached the board, and every active step after it is recorded ``not-run``.
         """
         if not plan.runnable:
             raise MissionRefused(
@@ -202,9 +204,13 @@ class MissionRunner:
             )
 
         results: list[StepResult] = []
+        broken = False
         for pstep in plan.active_steps:
             step = pstep.step
             port, command = step.device_port, step.command
+            if broken:
+                results.append(StepResult(pstep, StepStatus.NOT_RUN, AFTER_BREAK))
+                continue
 
             # The planner runs such a step only after another active one, so a result is there.
             if step.condition is StepCondition.PREVIOUS_SUCCESS and (
@@ -244,7 +250,8 @@ class MissionRunner:
                 else:
                     results.append(StepResult(pstep, StepStatus.NOT_KNOWN, NOT_KNOWN.format(
                         port=port, error=str(exc).rstrip("."))))
-                break  # a failed link breaks the chain — do not fire the rest
+                broken = True  # a failed link breaks the chain — do not fire the rest
+                continue
 
             results.append(StepResult(pstep, StepStatus.SENT, said or ""))
             if step.delay_after > 0:
@@ -343,12 +350,23 @@ def format_plan(plan: MissionPlan, *, armed_ports: Iterable[str] = (),
         delay = f" then wait {step.delay_after:g}s" if step.delay_after > 0 else ""
         lines.append(f"    {i}. {step.device_port} <- {step.command!r}  [{mark}]{delay}")
 
+    return "\n".join(lines + _skipped(plan))
+
+
+def _skipped(plan: MissionPlan) -> list[str]:
+    """The lines that name each step *plan* leaves out by its condition, with the reason."""
     skipped = [s for s in plan.steps if not s.will_run]
-    if skipped:
-        lines.append(f"  {len(skipped)} skipped:")
-        for s in skipped:
-            lines.append(f"    - {s.step.device_port} {s.step.command!r}: {s.skip_reason}")
-    return "\n".join(lines)
+    if not skipped:
+        return []
+    return [f"  {len(skipped)} skipped:", *(
+        f"    - {s.step.device_port} {s.step.command!r}: {s.skip_reason}" for s in skipped)]
+
+
+def _account(plan: MissionPlan, results: Iterable[StepResult]) -> list[str]:
+    """What ``--execute`` says of the steps of the file: how each step that was to run ended,
+    then the steps the plan left out."""
+    return [*(f"  {r.status.value:14} {r.port} <- {r.command!r}"
+              + (f"  ({r.detail})" if r.detail else "") for r in results), *_skipped(plan)]
 
 
 def _open_ports(dm: DeviceManager, ports: list[str],
@@ -445,9 +463,8 @@ def main(argv: list[str] | None = None) -> int:
             return 130
     finally:
         dm.shutdown()
-    for r in run.results:
-        print(f"  {r.status.value:14} {r.port} <- {r.command!r}"
-              + (f"  ({r.detail})" if r.detail else ""))
+    for line in _account(plan, run.results):
+        print(line)
     went = dict.fromkeys(r.port for r in run.results
                          if r.status in (StepStatus.SENT, StepStatus.NOT_KNOWN))
     if went:
