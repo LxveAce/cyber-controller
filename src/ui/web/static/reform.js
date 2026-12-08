@@ -433,7 +433,7 @@
   // device list last read it.
   var unlockNotKnown = document.getElementById("unlock-not-known");
   function unlocksNotKnown() {
-    return Array.isArray(safetyState.unlocks_not_known) ? safetyState.unlocks_not_known : [];
+    return safetyState.unlocks_not_known || [];
   }
   // Whether *list* is of the server's shape: a list of entries each with a text port and words.
   function isUnlocksNotKnown(list) {
