@@ -66,11 +66,48 @@ def test_run_refused_without_consent(tmp_path):
         assert "consent" in r.get_json()["error"].lower()
 
 
-def test_run_requires_csrf(tmp_path):
+def test_run_requires_csrf(tmp_path, monkeypatch):
+    from src.core import crack_pipeline
+
     store = _store_with_pmkid("password1")
-    c, _t = _http(_app(store)[0])
-    r = c.post("/api/crack/run", json={"consent": True, "capture_key": "x", "wordlist": "y"})
-    assert r.status_code in (400, 403)
+    app, socketio = _app(store)
+    c, _t = _http(app)
+    wordlist = tmp_path / "words.txt"
+    wordlist.write_text("guess\n", encoding="utf-8")
+    started = []
+    monkeypatch.setattr(crack_pipeline, "run_native", lambda *args, **kwargs:
+                        crack_pipeline.CrackResult(detail="stand-in"))
+    monkeypatch.setattr(socketio, "start_background_task",
+                        lambda target: (started.append(True), target()))
+
+    r = c.post("/api/crack/run", json={"consent": True,
+                                       "capture_key": store.all()[0].key,
+                                       "wordlist": str(wordlist)})
+    assert r.status_code == 403, f"POST /api/crack/run answered {r.status_code} without a token"
+    assert started == [], "POST /api/crack/run started without a token"
+
+
+def test_run_token_guard_removal_is_seen(tmp_path, monkeypatch):
+    made = create_app
+
+    def without_token(*args, **kwargs):
+        app, socketio = made(*args, **kwargs)
+        rule = next(rule for rule in app.url_map.iter_rules()
+                    if rule.rule == "/api/crack/run" and "POST" in rule.methods)
+        layer = app.view_functions[rule.endpoint]
+        while getattr(layer, "__wrapped__", None) is not None:
+            under = layer.__wrapped__
+            if "requires_csrf" in under.__code__.co_qualname:
+                for cell in layer.__closure__ or ():
+                    if cell.cell_contents is under:
+                        cell.cell_contents = under.__wrapped__
+                        return app, socketio
+            layer = under
+        raise AssertionError("POST /api/crack/run has no token layer to remove")
+
+    monkeypatch.setitem(globals(), "create_app", without_token)
+    with pytest.raises(AssertionError, match="POST /api/crack/run answered 202 without a token"):
+        test_run_requires_csrf(tmp_path, monkeypatch)
 
 
 def test_run_rejects_unknown_capture_and_bad_wordlist(tmp_path):
