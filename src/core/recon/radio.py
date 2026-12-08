@@ -129,8 +129,9 @@ def _says(event: tuple[str, dict], wanted: tuple[str, str, str]) -> bool:
     return event[0] == kind and (not key or event[1].get(key) == value)
 
 
-#: Put among the heard lines where a send begins, on the sending thread: a line in front of it
-#: was heard before that command began to go, so it is no answer to it.
+#: Put among the heard lines where a send begins, on the sending thread: a line handed on in
+#: front of it is no answer to that command, but one the port's reader had read and not yet
+#: handed on when the send began comes behind it and is taken as an answer all the same.
 _SEND_BEGAN = object()
 
 
@@ -160,7 +161,8 @@ class Link:
         reason when the board was sent nothing, and :class:`SendNotKnown` when it cannot tell.
 
         The watch is open before the send, so an answer the board prints before the write
-        returns is heard. What was heard before the send began is no answer to it."""
+        returns is heard. A line handed on before the send began is no answer to it, but one
+        the reader had read by then and hands on after can still be taken for its answer."""
         self._sends_unread += 1
         self._heard.put(_SEND_BEGAN)
         self._boards.send(self.board.port, command)
@@ -184,10 +186,11 @@ class Link:
 
     def wait_for(self, wanted: tuple[str, str, str], within_s: float,
                  otherwise: Callable[[tuple[str, dict]], object] | None = None) -> dict | None:
-        """Read lines until the board says *wanted* after the last send began, and give the
-        data of that line. None when the time is up. Every other line goes to *otherwise*. The
-        same line heard before that send is shown and is nothing more: it answers no command
-        of this job, and it is no row."""
+        """Read lines until *wanted* is handed on after the last send began, and give the data
+        of that line. None when the time is up. Every other line goes to *otherwise*. The same
+        line handed on before that send is shown and is nothing more: it answers no command of
+        this job, and it is no row. One the reader read before the send and handed on after it
+        is taken like the board's answer."""
         deadline = self.clock() + within_s
         while self.clock() < deadline:
             event = self.one(min(self.poll_s, deadline - self.clock()))

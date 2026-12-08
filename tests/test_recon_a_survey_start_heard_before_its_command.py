@@ -1,15 +1,13 @@
-"""A survey's start is a line heard after the survey began to send its command.
+"""An earlier scan can report its start after the survey begins listening. Counting it as the
+survey's own start could make the app stop someone else's scan. A line read before the command
+but delivered afterwards can still be mistaken for a reply.
 
-A scan a person started a moment before (scanall or sniffbt in the Console) prints its start line
-once the survey listens, before the survey's own command has gone. The board, busy with that
-scan, then only echoes the survey's command. The line heard first is shown and is not the
-survey's start: the survey says the board did not start it and sends no stopscan.
-
-The first half uses the stand-in boards. The second sends the board's bytes through the app's
-reader, the ingestor and Marauder's parser, with a name from the air that writes the echo and the
-start line. No port is opened, and the clock is handed in.
+Use a controlled clock and simulated boards, including serial input through the ingestor and
+Marauder parser. No port opens.
 """
 from __future__ import annotations
+
+import threading
 
 import pytest
 
@@ -24,8 +22,13 @@ from tests.recon_fakes import (
     ap_row,
     echo,
 )
+from tests.test_bytes_are_heard import _Reads
 from tests.test_recon_a_name_through_the_reader import PORT, Board, row
 from tests.test_recon_radio import Survey, names
+
+#: The most a test waits for another thread to get somewhere. It ends a test that would hang, and
+#: no test is paced by it.
+HAND_OVER_LIMIT = 60.0
 
 STARTS = {"wifi": ("ap_list_restarted", {"cause": "scanall"}, SCANALL_START),
           "bluetooth": ("scan_started", {"scan": "bluetooth"}, BLUETOOTH_START)}
@@ -152,6 +155,50 @@ class ReadSurvey:
 
 SCREENS = {"a screen": True, "no screen": False}
 NAME_FORMS = ["whole", "inside its row"]
+
+
+def test_known_limit_a_start_read_before_the_command_and_handed_on_after_it_is_taken(
+        monkeypatch):
+    # The mark of a send goes among the lines handed on to the job. A person's scan printed its
+    # start, and the reader holds that line when the survey's command goes: it is handed on
+    # behind the mark and taken as the command's answer. The board, busy, starts nothing new,
+    # and the survey runs and sends stopscan at its end. Telling the two apart needs each line
+    # to carry the order in which it was read, from the serial layer up.
+    board = ReadBoard(monkeypatch)
+    board.ingestor.note_command_writing(PORT, "scanall")
+    board.conn._serial = _Reads(board.conn, [b"#scanall\n" + SCANALL_START.encode() + b"\n"])
+    board.conn._stop_event.clear()
+    hand_on = board.conn._emit_line
+    read, release, handed = threading.Event(), threading.Event(), threading.Event()
+
+    def held(line):
+        if line == SCANALL_START:
+            read.set()
+            release.wait(HAND_OVER_LIMIT)
+        hand_on(line)
+        if line == SCANALL_START:
+            handed.set()
+
+    def send(_port, command):
+        board.sent.append(command)
+        if command == "scanall":
+            board.ingestor.note_command_writing(PORT, command)
+            release.set()
+            assert handed.wait(HAND_OVER_LIMIT), "the reader did not hand the line on"
+
+    monkeypatch.setattr(board.conn, "_emit_line", held)
+    reader = threading.Thread(target=board.conn._reader_loop)
+    reader.start()
+    try:
+        assert read.wait(HAND_OVER_LIMIT), "the reader did not read the line"
+        monkeypatch.setattr(board, "send", send)
+        ran = ReadSurvey(board, "wifi", looks=0)
+    finally:
+        release.set()
+        reader.join(HAND_OVER_LIMIT)
+
+    assert (ran.result.state, ran.result.message) == ("done", "")
+    assert board.sent == ["scanall", "stopscan"]
 
 
 @pytest.mark.parametrize("mode", MODES)
