@@ -466,7 +466,10 @@ def test_every_port_of_an_address_the_board_found_runs_to_its_end(bench, monkeyp
     answer = run_to_the_end(rig, net("ports", address="192.168.1.22"))
 
     scan = answer["scan"]
-    assert (scan["state"], scan["message"], scan["warnings"]) == ("done", "", [])
+    assert (scan["state"], scan["message"]) == ("done", "")
+    # How long the board was given after port 65,000 goes by this computer's clock.
+    (warning,) = scan["warnings"]
+    assert warning.startswith(radio_net.PORTS_TAIL.split("{seconds}")[0])
     assert (scan["label"], scan["command"]) == ("All ports of 192.168.1.22", "portscan -a -t 1")
     assert hosts_of(answer) == [("192.168.1.22", "up", "connect-success", [2000])]
     assert answer["scan"]["hosts"][0]["ports"][0]["service"] is None

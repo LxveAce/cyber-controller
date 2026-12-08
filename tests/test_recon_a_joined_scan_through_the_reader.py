@@ -223,8 +223,8 @@ def test_every_port_of_a_marked_start_is_not_told_to_stop_after_the_last_ports(m
     ran = Job(board, NetScan("ports", address="192.168.1.20"), at={2: LAST_LINE})
 
     assert board.sent == ["list -i", "portscan -a -t 1"]
-    assert ran.ended == ("done", radio_net.NO_PORT.format(address="192.168.1.20"),
-                         [radio_net.UNSURE_START])
+    assert ran.ended == ("done", "The board reported no open port of 192.168.1.20.", [
+        radio_net.PORTS_TAIL.format(seconds="1 min 0 s"), radio_net.UNSURE_START])
 
 
 def test_a_marked_start_on_another_address_fails_and_is_not_told_to_stop(monkeypatch):

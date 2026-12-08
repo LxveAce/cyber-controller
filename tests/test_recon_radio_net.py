@@ -574,7 +574,8 @@ def test_every_port_is_done_a_minute_after_the_line_for_port_65000():
               during=[port_open("192.168.1.20", 22), port_progress("192.168.1.20", 64000),
                       port_progress("192.168.1.20", 65000)])
 
-    assert (ran.result.state, ran.result.message, ran.result.warnings) == ("done", "", [])
+    assert (ran.result.state, ran.result.message, ran.result.warnings) == (
+        "done", "", [radio_net.PORTS_TAIL.format(seconds="1 min 0 s")])
     assert boards.sent[-1] == ("SIM7", "stopscan")
     assert ran.hosts == [("192.168.1.20", "up", "connect-success", [22])]
 
@@ -662,15 +663,39 @@ def test_a_minute_is_counted_from_the_line_for_port_65000_and_not_from_an_earlie
     assert ran.result.state == "cancelled", "the line for port 64,000 ended the scan"
 
 
-def test_every_port_with_none_open_says_so():
+def test_every_port_with_none_reported_open_leaves_the_last_ports_unknown():
+    # The board prints nothing when it has tried the last port, so a quiet board after its line
+    # for port 65,000 may not have tried the 535 ports after it.
     boards = FakeBoards()
     scanning_ports(boards)
 
     ran = Job(boards, PORTS, clock=Clock(step=0.25),
               during=[port_progress("192.168.1.20", 65000)])
 
-    assert (ran.result.state, ran.result.message, ran.result.hosts) == (
-        "done", "No port of 192.168.1.20 took a connection.", [])
+    assert (ran.result.state, ran.result.message, ran.result.warnings, ran.result.hosts) == (
+        "done", "The board reported no open port of 192.168.1.20.", [
+            "The board prints nothing when it has tried the last port. The last progress line "
+            "said port 65,000, and the board was given 1 min 0 s after it for the 535 ports "
+            "left, so this app cannot tell whether every one of them was tried. A port that is "
+            "not listed is not known to be closed."], [])
+
+
+def test_the_last_ports_are_said_to_have_had_the_time_the_board_was_given():
+    # The app looks again only a while after the minute was over. The board was given a minute.
+    boards = FakeBoards()
+    scanning_ports(boards)
+    clock, late = Clock(step=0.25), []
+
+    class LookedLate(Job):
+        def _stop(self) -> bool:
+            if self.progress and not late:
+                late.append(clock.now)
+                clock.now += 63
+            return super()._stop()
+
+    ran = LookedLate(boards, PORTS, clock=clock, during=[port_progress("192.168.1.20", 65000)])
+
+    assert late and ran.result.warnings == [radio_net.PORTS_TAIL.format(seconds="1 min 0 s")]
 
 
 def test_every_port_that_was_stopped_early_is_cancelled_and_says_how_far_the_board_was():

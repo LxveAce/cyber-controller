@@ -180,7 +180,7 @@ and reads the result. It does not mean Cyber Controller does it by itself.
 | Targets | Everything Nmap accepts | Addresses, blocks, ranges, names | The subnet the board has joined |
 | Hardware address and vendor | Yes, when Nmap reports them | For hosts in this computer's neighbour table | No |
 | Names by reverse DNS | Yes | Yes | No |
-| Knowing when a scan is finished | Yes | Yes | Only for every port of one address, and for an ARP sweep by its timing |
+| Knowing when a scan is finished | Yes | Yes | No. An ARP sweep is stopped by its timing, and every port of one address a while after the board's line for port 65,000 |
 | Wi-Fi and Bluetooth surveys | No | No | Yes |
 
 Around the engines, Recon adds what Nmap leaves to other tools: a history of scans, a comparison of

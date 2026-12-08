@@ -72,7 +72,11 @@ ARP_END = ("The board does not say when a sweep is finished. This one was stoppe
            "{margin} more.")
 PORTS_STOPPED = "Stopped at port {port} of 65,535."
 PORTS_NOT_REACHED = "Stopped before the board said how far it was."
-NO_PORT = "No port of {address} took a connection."
+NO_PORT = "The board reported no open port of {address}."
+PORTS_TAIL = ("The board prints nothing when it has tried the last port. The last progress line "
+              "said port 65,000, and the board was given {seconds} after it for the 535 ports "
+              "left, so this app cannot tell whether every one of them was tried. A port that is "
+              "not listed is not known to be closed.")
 WAITING = ("The board prints nothing when a sweep is finished. This one is stopped when its "
            "time is up.")
 UNSURE_START = ("The start line came after other lines the board printed once the command was "
@@ -228,7 +232,8 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
 
     A sweep that was stopped is ``done``: being stopped is how a sweep finishes, and its
     warning says that the app cannot know whether every address was reached. Every port of one
-    address that was stopped early is ``cancelled``.
+    address that ended after its last progress line is ``done`` too, and its warning says the
+    same of the ports after port 65,000. One that was stopped early is ``cancelled``.
 
     A start line that came after other lines the board printed may have been written by a name
     from the air. On such a start the app sends no stopscan by itself: not when the time is up,
@@ -369,6 +374,8 @@ def _scan(link: Link, plan: NetScan, seconds: float | None, result: Scan,
         return _ended(result, "interrupted", REPLACED)
     if plan.kind == "ports":
         if how == "finished":
+            # Done, as a sweep the app ended is, with a warning of what it cannot know.
+            result.warnings.append(PORTS_TAIL.format(seconds=_span(run.last_wait)))
             state, message = "done", "" if result.hosts else NO_PORT.format(address=plan.address)
         else:
             where = (PORTS_STOPPED.format(port=f"{run.reached:,}") if run.reached
