@@ -123,6 +123,12 @@ CHECK_MET_NOT_SURE = (
     "that prints what other devices send can print a name from a device nearby that reads like "
     "that line, so the app cannot be sure the board itself answered.")
 
+#: How a run ends when the write of a step failed after it may have begun. The step is shown as
+#: its progress message shows it, and the steps not sent by number only, so no password shows.
+STEP_NOT_KNOWN = (
+    "Step {step} of {total} may have reached the board: {shown}. Sending it failed, so the app "
+    "cannot tell whether the board got it. {rest}Check the board before you play the macro again.")
+
 
 def file_stem(name: str) -> str:
     """The file name a macro's name gives, without the extension. An empty or all-separator name
@@ -597,7 +603,17 @@ class MacroRecorder:
                 except Exception as exc:
                     log.error("Macro playback send error at step %d: %s", i + 1, exc)
                     if complete:
-                        complete(False, f"Send error at step {i + 1}: {exc}")
+                        from src.core.action_resolver import _not_written
+                        from src.core.device_manager import SendRefused
+
+                        if isinstance(exc, SendRefused) or _not_written(exc):
+                            complete(False, f"Send error at step {i + 1}: {exc}")
+                        else:
+                            after = total - (i + 1)
+                            rest = (f"Steps {i + 2} to {total} were not sent. " if after > 1
+                                    else f"Step {total} was not sent. " if after else "")
+                            complete(False, STEP_NOT_KNOWN.format(
+                                step=i + 1, total=total, shown=shown[i], rest=rest))
                     return
 
                 # A mismatch fails playback. Without a reader we can only report the check as
