@@ -2328,7 +2328,7 @@
     var resetBtn = document.getElementById("set-reset");
     if (resetBtn) resetBtn.addEventListener("click", function () {
       if (!settingsReady || settingsWriting || settingsLoading) return;
-      if (!window.confirm("Reset settings to defaults? This removes saved WiGLE token, WDG Wars token, RuView address and RuView token, Nmap path, custom vault location, saved choices, and extra saved settings. Pointed-to files and remote recordings remain. A token or key without a separate copy may not be recoverable.")) return;
+      if (!window.confirm("Reset settings to defaults? This removes saved WiGLE token, WDG Wars token, RuView address and RuView token, Nmap path, custom vault location, BlueJammer control-map path, saved choices, and extra saved settings. Pointed-to files and remote recordings remain. A token or key without a separate copy may not be recoverable.")) return;
       settingsWriting = true;
       savedShown = false;
       updateSettingControls();
