@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
 import random
+import shutil
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
+import conftest
 import pytest
 
 from src.core import map_trails
+from src.security import win_acl
 from src.ui.qt.flock_heatmap_tab import trail_from_geojson, trail_to_geojson
 
 
@@ -124,3 +131,166 @@ def test_seeded_broken_files_match_an_independent_judge():
                 map_trails.read(data)
         else:
             assert map_trails.read(data) == expected, seed
+
+
+@pytest.fixture
+def store():
+    folder = Path(map_trails._STORE.folder()).resolve()
+    assert Path(conftest.TEST_HOME).resolve() in folder.parents, folder
+    shutil.rmtree(folder)
+    folder.mkdir()
+    return folder
+
+
+def test_a_new_trail_is_whole_before_it_takes_its_name(store, monkeypatch):
+    points = [[37.8, -122.4], [38.2, -121.9]]
+    secured = []
+    monkeypatch.setattr(win_acl, "restrict_to_current_user",
+                        lambda path, **_how: secured.append((Path(path), Path(path).read_bytes()))
+                        or True)
+    name = map_trails.save("Morning drive", points)
+    assert name == "Morning_drive.geojson"
+    assert sorted(p.name for p in store.iterdir()) == [name]
+    assert (store / name).read_bytes() == json.dumps(
+        map_trails.to_geojson(points), separators=(",", ":")).encode()
+    assert map_trails.read((store / name).read_bytes()) == [tuple(p) for p in points]
+    assert len(secured) == 1 and secured[0][0].suffix == ".part"
+    assert secured[0][1] == b""
+
+
+def test_an_existing_trail_needs_yes_for_its_exact_name(store):
+    name = map_trails.save("Morning drive", [[1, 2]])
+    before = (store / name).read_bytes()
+    stamp = (store / name).stat().st_mtime_ns
+    for yes in ("", "Other.geojson", "morning drive", True):
+        with pytest.raises(map_trails.NameTaken) as refused:
+            map_trails.save("Morning drive", [[3, 4]], replace_name=yes)
+        assert refused.value.name == name
+        assert (store / name).read_bytes() == before
+        assert (store / name).stat().st_mtime_ns == stamp
+        assert sorted(p.name for p in store.iterdir()) == [name]
+    assert map_trails.save("Morning drive", [[3, 4]], replace_name=name) == name
+    assert map_trails.read((store / name).read_bytes()) == [(3.0, 4.0)]
+
+
+def test_two_saves_of_one_new_name_take_it_once(store, monkeypatch):
+    barrier = threading.Barrier(2)
+    original = map_trails._STORE.take_name
+
+    def together(stem):
+        barrier.wait()
+        return original(stem)
+
+    monkeypatch.setattr(type(map_trails._STORE), "take_name", lambda self, stem: together(stem))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(map_trails.save, "same", [[n, n]]) for n in (1, 2)]
+        results = []
+        for future in futures:
+            try:
+                results.append(future.result())
+            except map_trails.NameTaken as refused:
+                results.append(refused)
+    assert sum(result == "same.geojson" for result in results) == 1
+    assert sum(isinstance(result, map_trails.NameTaken) for result in results) == 1
+    assert sorted(p.name for p in store.iterdir()) == ["same.geojson"]
+    assert map_trails.read((store / "same.geojson").read_bytes()) in (
+        [(1.0, 1.0)], [(2.0, 2.0)])
+
+
+def test_a_failed_part_write_or_move_keeps_the_old_bytes(store, monkeypatch):
+    name = map_trails.save("old", [[1, 2]])
+    old = (store / name).read_bytes()
+    real_open = open
+
+    class BrokenWrite:
+        def __init__(self, file):
+            self.file = file
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return self.file.__exit__(*args)
+
+        def write(self, data):
+            self.file.write(data[:10])
+            raise OSError(28, "No space left on device")
+
+    def broken_open(path, mode):
+        file = real_open(path, mode)
+        return BrokenWrite(file) if str(path).endswith(".part") else file
+
+    monkeypatch.setattr(map_trails, "open", broken_open, raising=False)
+    with pytest.raises(map_trails.NotWritten, match="No space left on device"):
+        map_trails.save("old", [[3, 4]], replace_name=name)
+    monkeypatch.delattr(map_trails, "open")
+    assert (store / name).read_bytes() == old
+    assert sorted(p.name for p in store.iterdir()) == [name]
+
+    real_replace = os.replace
+
+    def broken_replace(_part, _target):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(map_trails.os, "replace", broken_replace)
+    with pytest.raises(map_trails.NotWritten, match="Permission denied"):
+        map_trails.save("old", [[3, 4]], replace_name=name)
+    with pytest.raises(map_trails.NotWritten):
+        map_trails.save("new", [[3, 4]])
+    assert (store / name).read_bytes() == old
+    assert sorted(p.name for p in store.iterdir()) == [name]
+
+    seen = []
+
+    def inspect_replace(part, target):
+        seen.append((Path(part).read_bytes(), Path(target).read_bytes()))
+        return real_replace(part, target)
+
+    monkeypatch.setattr(map_trails.os, "replace", inspect_replace)
+    map_trails.save("old", [[3, 4]], replace_name=name)
+    assert seen == [(json.dumps(map_trails.to_geojson([(3.0, 4.0)]),
+                                separators=(",", ":")).encode(), old)]
+
+
+@pytest.mark.parametrize("name, points, words", [
+    ("", [[1, 2]], "Give the trail"), ("   ", [[1, 2]], "Give the trail"),
+    (".geojson", [[1, 2]], "Give the trail"),
+    ("x" * 81, [[1, 2]], "at most 80"),
+    (5, [[1, 2]], "Give the trail"), ("x", None, "no point"),
+    ("x", {}, "no point"), ("x", [], "no point"),
+    ("x", [[1, 2]] * 5001, "at most 5000"),
+    *[("x", [[1, 2], [3, 4], bad], "Point 3") for bad in
+      ([91, 0], [0, 181], [True, 0], ["1", 0], [1], [1, 2, 3],
+       [float("nan"), 0], [10**400, 0])],
+], ids=["empty-name", "spaces-name", "extension-name", "long-name", "number-name",
+        "none-points", "object-points", "empty-points", "many-points", "latitude",
+        "longitude", "bool", "text", "short", "long", "nan", "huge"])
+def test_a_bad_save_is_refused_whole(store, name, points, words):
+    with pytest.raises(map_trails.NotATrail, match=words):
+        map_trails.save(name, points)
+    assert list(store.iterdir()) == []
+
+
+def test_a_name_cannot_reach_outside_the_store_or_a_device(store, monkeypatch):
+    real_isfile = os.path.isfile
+    real_lexists = os.path.lexists
+    real_open = open
+    real_replace = os.replace
+
+    def safe(path, real):
+        assert not any(piece.upper().split(".")[0] in ("CON", "PRN", "AUX", "NUL", "COM3")
+                       for piece in Path(path).parts)
+        return real(path)
+
+    monkeypatch.setattr(os.path, "isfile", lambda path: safe(path, real_isfile))
+    monkeypatch.setattr(os.path, "lexists", lambda path: safe(path, real_lexists))
+    monkeypatch.setattr(map_trails, "open", lambda path, mode: (safe(path, lambda p: None),
+                                                               real_open(path, mode))[1],
+                        raising=False)
+    monkeypatch.setattr(os, "replace", lambda src, dst: (
+        safe(src, lambda p: None), safe(dst, lambda p: None), real_replace(src, dst))[2])
+    assert map_trails.save("COM3", [[1, 2]]) == "_COM3.geojson"
+    assert map_trails.save("nul.trip", [[1, 2]]) == "_nul.trip.geojson"
+    assert map_trails.save("../../x", [[1, 2]]) == "_.._x.geojson"
+    assert sorted(p.name for p in store.iterdir()) == ["_.._x.geojson", "_COM3.geojson",
+                                                     "_nul.trip.geojson"]
