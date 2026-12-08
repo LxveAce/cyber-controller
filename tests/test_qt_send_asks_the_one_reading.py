@@ -447,3 +447,76 @@ def test_a_network_name_can_add_a_question_to_a_target_action(qapp, monkeypatch,
     no = _answer(monkeypatch, QMessageBox.No)
     assert not gate.fire(join, "COM7", target)
     assert len(no.asked) == 1
+
+
+class _MacroBoard:
+    def __init__(self, device):
+        self._device = device
+        self.conn = _Conn()
+
+    def scan_ports(self):
+        return [self._device]
+
+    def get_device(self, port):
+        return self._device if port == self._device.port else None
+
+    def get_connection(self, port):
+        return self.conn if port == self._device.port else None
+
+
+def _play(qapp, monkeypatch, tmp_path, firmware, macro, answer):
+    """Play *macro* on a board of *firmware*. Gives the arm question's asker and the ``armed`` of
+    every play the engine was handed."""
+    from src.core.macro_recorder import MacroRecorder
+    from src.ui.qt.macro_tab import MacroTab
+
+    recorder = MacroRecorder(macros_dir=tmp_path / "macros")
+    played: list[bool] = []
+    monkeypatch.setattr(recorder, "play", lambda **kw: played.append(kw["armed"]))
+    tab = MacroTab(recorder, _MacroBoard(Device(port="COM7", firmware=firmware, connected=True)))
+    tab._port_combo.setCurrentIndex(tab._port_combo.findData("COM7"))
+    tab._current_macro = macro
+    asker = _answer(monkeypatch, answer)
+    tab._on_play()
+    return asker, played
+
+
+def _recorded(*lines, firmware=""):
+    from src.core.macro_recorder import Macro, MacroStep
+
+    return Macro(name="Recording", device_protocol=firmware,
+                 steps=[MacroStep(command=line) for line in lines])
+
+
+def test_macro_play_asks_a_step_the_ports_board_calls_dangerous(qapp, monkeypatch, tmp_path):
+    asker, played = _play(qapp, monkeypatch, tmp_path, "bluestress", _recorded("START"),
+                          QMessageBox.No)
+    assert len(asker.asked) == 1
+    assert played == []
+
+    asker, played = _play(qapp, monkeypatch, tmp_path, "bluestress", _recorded("START"),
+                          QMessageBox.Yes)
+    assert len(asker.asked) == 1
+    assert played == [True]
+
+
+def test_macro_play_reads_a_step_as_it_is_written(qapp, monkeypatch, tmp_path):
+    asker, played = _play(qapp, monkeypatch, tmp_path, "lxveos",
+                          _recorded("  probes  ", firmware="lxveos"), QMessageBox.No)
+    assert len(asker.asked) == 1
+    assert played == []
+
+
+@pytest.mark.parametrize("file,asked", [("cc_marauder_targeted_deauth_template.json", True),
+                                        ("cc_marauder_ap_scan.json", False)])
+def test_macro_play_asks_the_starter_macros_as_before(qapp, monkeypatch, tmp_path, file, asked):
+    import json
+    from pathlib import Path
+
+    from src.core.macro_recorder import Macro
+
+    starter = Path(__file__).resolve().parent.parent / "src" / "core" / "default_macros" / file
+    macro = Macro.from_dict(json.loads(starter.read_text(encoding="utf-8")))
+    asker, played = _play(qapp, monkeypatch, tmp_path, "marauder", macro, QMessageBox.Yes)
+    assert len(asker.asked) == asked
+    assert played == [asked]

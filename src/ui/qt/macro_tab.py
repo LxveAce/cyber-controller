@@ -27,6 +27,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from src.core import safety
 from src.core.device_manager import DeviceManager
 from src.core.macro_recorder import Macro, MacroRecorder, is_offensive_macro, resolve_macro
 
@@ -481,9 +482,13 @@ class MacroTab(QWidget):
 
         # Resolve once into a detached snapshot; classify and (if offensive) confirm that snapshot,
         # then hand the SAME snapshot to the engine so confirmation, classification and transmission
-        # all target identical strings. Recon macros play ungated.
+        # all target identical strings. Recon macros play ungated. A step is read as it will be
+        # written and by the port's board, as the workspace reads it; the macro's own reading is
+        # kept too, since the engine refuses to play what that reading calls offensive unarmed.
         resolved = resolve_macro(self._current_macro, variables)
-        offensive = is_offensive_macro(resolved)
+        dev = self._dm.get_device(port)
+        offensive = is_offensive_macro(resolved) or any(
+            safety.device_danger(step.command, dev) for step in resolved.steps)
         if offensive and not self._confirm_offensive():
             return
 
