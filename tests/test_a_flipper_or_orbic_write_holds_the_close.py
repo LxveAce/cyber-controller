@@ -15,17 +15,25 @@ not share Flask's ``g``.
 from __future__ import annotations
 
 import contextvars
+import sys
 
 import pytest
 
-from src.core import flash_core, qflipper_tool
+from src.core import flash_core, qflipper_tool, tool_process
 from src.core.backends import adb_backend
 from src.ui.web import server_lifecycle
 from src.ui.web.server_lifecycle import CloseWork
+from tests.test_a_write_is_marked_when_its_tool_starts import (
+    off_the_ways,
+    port_named,
+    the_way_here,
+)
 from tests.test_every_tool_start_is_listed import (
     RESERVED,
     ROOT,
     STARTS,
+    callers_wrong,
+    references,
     sources_under,
     what_is_wrong,
 )
@@ -292,3 +300,66 @@ def test_the_two_starts_are_listed_as_reserved():
         == RESERVED
     assert STARTS["src/ui/web/app.py"]["create_app.api_qflipper_control"].kind == RESERVED
     assert what_is_wrong(sources_under(ROOT), STARTS) == []
+
+
+ADB = "src/core/backends/adb_backend.py"
+WEB = "src/ui/web/app.py"
+#: Expected callers by file, function and count. Passing a function as a value counts as a call.
+#: The qFlipper route starts its own tool. The Rayhunter route calls the installer, which
+#: supplies a default runner.
+CALLED_FROM = {
+    (WEB, "create_app.api_qflipper_control"): {},
+    (ADB, "_default_installer_runner"): {(ADB, "install_orbic_network"): 1},
+    (ADB, "install_orbic_network"): {(WEB, "create_app.api_rayhunter_install"): 1},
+}
+#: The Orbic's address a person names, which is not the installer's own.
+ADDRESS = "192.168.8.1"
+
+
+def test_every_place_that_calls_the_two_writes_is_pinned():
+    assert callers_wrong(sources_under(ROOT), CALLED_FROM) == []
+
+
+def test_the_rayhunter_installer_is_told_the_orbic_the_close_holds(rig, monkeypatch):  # noqa: F811
+    """Follow the requested Orbic address through each caller to the fake installer and
+    its reservation.
+    """
+    rig.start()
+    seen = []
+
+    def run(argv, on_line, **how):
+        seen.append((argv[argv.index("--admin-ip") + 1],
+                     rig.app.extensions["cc_close_hold"].request().work,
+                     the_way_here(sys._getframe(1))))
+        return 0
+
+    monkeypatch.setattr(adb_backend, "find_installer", lambda: "C:/tools/rayhunter-installer.exe")
+    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
+        "conflict": False})
+    monkeypatch.setattr(tool_process, "run", run)
+
+    answer = rig.post("/api/rayhunter/install",
+                      {"admin_password": "a-password-of-a-test", "admin_ip": ADDRESS})
+
+    assert answer.status_code == 200
+    (told, work, way), = seen
+    assert told == ADDRESS
+    assert [item.target for item in work] == [f"the Orbic at {ADDRESS}"]
+    sources = sources_under(ROOT)
+    assert off_the_ways([ref for function in CALLED_FROM
+                         for ref in references(sources, *function)], [way]) == []
+
+
+@pytest.mark.parametrize("op", ["update", "restore", "erase", "wipe"])
+def test_qflipper_cli_is_told_no_board_and_the_close_holds_the_flipper(here, monkeypatch,
+                                                                       tmp_path, op):
+    """qFlipper-cli finds the Flipper itself, so its command names no port, and what is held is
+    the reservation's own: the Flipper over USB."""
+    tool = Tool(here, monkeypatch)
+
+    control(here, op, tmp_path)
+
+    (argv,) = tool.argvs
+    (decision, _work), = tool.seen
+    assert port_named(argv) is None
+    assert [item.target for item in decision.work] == [FLIPPER]
