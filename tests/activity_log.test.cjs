@@ -65,6 +65,17 @@ test('the access gate is told apart from a board\'s Dead Man\'s Switch', () => {
     "Answered the Dead Man's Switch on COM7. The board did not unlock.");
 });
 
+test('an unlock that may have reached the gate says the app cannot tell and that it may have counted', () => {
+  const unsure = ' The write began and then failed, so the app cannot tell whether the password reached ' +
+    'the board, and the gate may have counted it as a wrong attempt.';
+  assert.equal(says('gate_unlock', { ip: '127.0.0.1', user: 'admin', port: 'COM3', not_known: true }),
+    "Tried to answer the Dead Man's Switch on COM3." + unsure);
+  assert.equal(says('gate_unlock', { not_known: true }), "Tried to answer the Dead Man's Switch." + unsure);
+  assert.equal(says('gate_unlock', { port: 'COM3', not_known: 'yes' }), "Answered the Dead Man's Switch on COM3.");
+  assert.equal(says('gate_unlock', { port: 'COM3', unlocked: true, not_known: false }),
+    "Answered the Dead Man's Switch on COM3. The board unlocked.");
+});
+
 test('a start that was refused says why, and a reason with no words is still shown', () => {
   assert.equal(says('access_gate_refused', { why: 'settings unreadable' }),
     "The app did not start: the access gate's settings cannot be read.");
