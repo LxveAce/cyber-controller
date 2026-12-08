@@ -5,18 +5,20 @@ such lookup, including COM3 and LPT1. No share names a real host.
 from __future__ import annotations
 
 import builtins
+import io
 import ntpath
 import os
 import pathlib
 import random
 import re
 import tempfile
+import urllib.request
 from types import SimpleNamespace
 
 import pytest
 
 from src.config import settings as app_settings
-from src.core import crack_pipeline, local_paths
+from src.core import crack_pipeline, local_paths, wardrive_upload
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
@@ -298,6 +300,8 @@ def asked(monkeypatch):
         return real_temporary_file(*args, dir=dir, **kwargs)
 
     monkeypatch.setattr(tempfile, "TemporaryFile", temporary_file)
+    monkeypatch.setattr(wardrive_upload, "open", standing_in(builtins.open, raise_os_error),
+                        raising=False)
     return seen
 
 
@@ -429,3 +433,58 @@ def test_a_vault_folder_on_this_computer_is_made_and_kept(client, tmp_path):
         assert answer.status_code == 200, answer.get_json()
         assert app_settings.load_settings()["vault"]["dir"] == folder
         assert pathlib.Path(folder).is_dir()
+
+
+@pytest.fixture
+def posted(monkeypatch):
+    """A WiGLE token in settings, and a stand-in for the one network call: what it was handed."""
+    settings = app_settings.load_settings()
+    settings["uploads"]["wigle_token"] = "dGVzdDp0b2tlbg=="
+    app_settings.save_settings(settings)
+    bodies = []
+
+    class Reply(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.close()
+
+    def urlopen(request, **_kwargs):
+        bodies.append(request.data)
+        return Reply(b'{"success": true, "results": [{"transid": "stand-in"}]}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return bodies
+
+
+@pytest.mark.parametrize("share", [p.replace("list.txt", "survey.csv") for p in ON_A_SHARE])
+def test_a_network_share_named_for_the_wardrive_upload_is_never_asked(
+        client, asked, posted, share):
+    answer = post(client, "/api/wardrive/upload", {"path": share})
+    assert asked == [], "the wardrive upload asked a network share"
+    assert (answer.status_code, answer.get_json()) == (400, {"ok": False, "error": SHARE})
+    assert posted == []
+
+
+def test_a_device_named_for_the_wardrive_upload_is_never_asked(client, asked, posted, tmp_path):
+    for path in devices_under(tmp_path):
+        answer = post(client, "/api/wardrive/upload", {"path": path})
+        assert (answer.status_code, answer.get_json()) == (
+            400, {"ok": False, "error": local_paths.refusal(path)}), path
+    assert asked == [], "the wardrive upload asked the file system about a device name"
+    assert posted == []
+
+
+def test_a_wardrive_file_on_this_computer_is_read_and_sent_whole(client, posted, tmp_path):
+    survey = ordinary_file(tmp_path, "WigleWifi-1.6,appRelease=1.0\nMAC,SSID\n"
+                                     "aa:bb:cc:dd:ee:ff,Café Ω\n")
+    for path in spelled_both_ways(survey):
+        posted.clear()
+        answer = post(client, "/api/wardrive/upload", {"path": path})
+        assert answer.status_code == 200, answer.get_json()
+        assert answer.get_json()["transid"] == "stand-in"
+        assert len(posted) == 1 and survey.read_bytes() in posted[0]
+        assert f'filename="{ORDINARY[2]}"'.encode() in posted[0]

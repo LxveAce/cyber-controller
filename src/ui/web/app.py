@@ -1859,11 +1859,14 @@ def create_app(
         wardrive_upload's fixed HTTPS endpoint so callers cannot redirect the upload. Return
         only WiGLE's transid and message, never the token or file bytes.
         """
-        from src.core import wardrive_upload
+        from src.core import local_paths, wardrive_upload
         data = _json_body()
         path = str(data.get("path", "")).strip()
         if not path:
             return jsonify({"error": "path is required — pick a WiGLE CSV first"}), 400
+        refused = local_paths.refusal(path)
+        if refused:
+            return jsonify({"ok": False, "error": refused}), 400
         if not os.path.isfile(path):
             return jsonify({"error": "that file doesn't exist (or isn't a file)"}), 400
         token = str(app_settings.load_settings().get("uploads", {}).get("wigle_token", "")).strip()
