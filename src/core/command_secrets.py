@@ -18,6 +18,11 @@ show it, and so would the second word of a password with a space. The words a ta
 command by stay at the start of its line, the name of an AT command too: every such command has
 them.
 
+``lines_without_secrets`` masks the lines of a run it is given at once. A caller that meets the
+lines of a run one at a time keeps one ``Run`` for the run's life: a line is then masked by what
+it and the lines met before it held, and a record already written stays as it was. Nothing is
+kept from one run to the next.
+
 A command is split at every space and, for an AT command, at every comma, whatever quotes it has.
 A firmware that reads quotes sees fewer and longer words than that, never more, so the cut falls
 at the start of the password or before it and never after. A flag joined to its value by an
@@ -40,6 +45,7 @@ from bisect import bisect
 from collections.abc import Iterable, Iterator, Sequence
 from functools import lru_cache
 from itertools import takewhile
+from typing import NamedTuple
 
 from src.protocols import get_protocol, list_protocols
 
@@ -211,6 +217,76 @@ def _values(*taken: str) -> set[str]:
     return {_compared(value) for text in taken for value in (text, *text.split())} - {""}
 
 
+class _Kept(NamedTuple):
+    """What is kept of a line, the fields of that held against the run's passwords, and whether
+    its end went."""
+
+    text: str
+    fields: list[tuple[int, str]]
+    ended: bool
+
+
+class Run:
+    """The lines of one run of commands, masked as one: what was taken out of each line it met,
+    held against every line it meets after, for the run's life and no longer.
+
+    Each line is a command of its own and is cut at its own password. A line that ends where its
+    password is due, after a flag or a name that says one follows, has it in the first word of
+    the next line: that line goes whole, as the rest of a line does after a password in it.
+
+    A whole field of a line that is the same as a password taken out, as ``_compared`` holds them,
+    goes too: a network name typed as its own password, or the password again in a later line.
+    What a cut took is held whole and word by word, and so is the field the cut falls in, from
+    the cut to that field's end: the second word of a password with a space and a second password
+    after the first go wherever they stand. A line that went whole is what was taken of it. A
+    part of a field is kept, and so are the words a table's entry begins with at the start of a
+    line: ``join`` of ``join -a 0 -p join``.
+    """
+
+    def __init__(self) -> None:
+        self._values: set[str] = set()
+        self._before = ""
+
+    def without_secrets(self, line: str) -> tuple[str, bool]:
+        """*line*, the next of the run, as it may be recorded, and whether it lost anything: its
+        end, or a word that is the same as a password of this line or of one met before. A line
+        met before is not met again."""
+        return self._shown(self._met(line))
+
+    def _met(self, line: str) -> _Kept:
+        """What is kept of *line*, the next of the run. What its cut took is held from now on."""
+        before, self._before = self._before, line
+        first = line.split(maxsplit=1)[:1]
+        # Where the word put after the line begins: after the space, or straight after the
+        # comma an AT command ends in.
+        due = _cut(f"{before} {first[0]}") if first else None
+        if due is not None and len(before) <= due[0] <= len(before) + 1:
+            # The field it falls in is read with the line whole: an AT argument may hold a space.
+            self._values |= _values(line, _cut(f"{before} {line}")[1])
+            return _Kept("", [], True)
+        every = _fields(line)
+        # The words a table knows the command by stay: every such command has them.
+        fields = every[max((len(head) for head, _flag, _offset in _starting(every)), default=0):]
+        cut = _cut(line)
+        if cut is None:
+            return _Kept(line, fields, False)
+        at, field = cut
+        self._values |= _values(line[at:], field)
+        return _Kept(line[:at], [(start, text) for start, text in fields
+                                 if start + len(text) <= at], True)
+
+    def _shown(self, kept: _Kept) -> tuple[str, bool]:
+        """*kept* as it may be recorded, every field the same as a password held now taken out,
+        and whether it lost anything."""
+        pieces, after = [], 0
+        for start, field in kept.fields:
+            if _compared(field) in self._values:
+                pieces += [kept.text[after:start], REMOVED]
+                after = start + len(field)
+        shown = "".join([*pieces, kept.text[after:], REMOVED if kept.ended else ""])
+        return shown, kept.ended or bool(pieces)
+
+
 def without_secrets(command: str) -> tuple[str, bool]:
     """*command* as it may be recorded, and whether a password was taken out of it."""
     (recorded,), removed = lines_without_secrets([command])
@@ -220,49 +296,9 @@ def without_secrets(command: str) -> tuple[str, bool]:
 def lines_without_secrets(lines: Sequence[str]) -> tuple[list[str], bool]:
     """The lines of a run as they may be recorded, and whether a password was taken out of one.
 
-    Each line is a command of its own and is cut at its own password. A line that ends where its
-    password is due, after a flag or a name that says one follows, has it in the first word of
-    the next line: that line goes whole, as the rest of a line does after a password in it.
-
-    A whole field of any line of the run that is the same as a password taken out, as
-    ``_compared`` holds them, goes too: a network name typed as its own password, or the
-    password again in a later line. What a cut took is held whole and word by word, and so is
-    the field the cut falls in, from the cut to that field's end: the second word of a password
-    with a space and a second password after the first go wherever they stand. A line that went
-    whole is what was taken of it. A part of a field is kept, and so are the words a table's
-    entry begins with at the start of a line: ``join`` of ``join -a 0 -p join``.
+    The lines are masked as one ``Run`` that meets all of them first, so that a password of a
+    later line is taken out of an earlier one too.
     """
-    # Each line as what is kept of it, the whole fields in that, and whether its end went.
-    kept: list[tuple[str, list[tuple[int, str]], bool]] = []
-    seen: set[str] = set()
-    for before, line in zip(["", *lines], lines):
-        first = line.split(maxsplit=1)[:1]
-        # Where the word put after the line begins: after the space, or straight after the
-        # comma an AT command ends in.
-        due = _cut(f"{before} {first[0]}") if first else None
-        if due is not None and len(before) <= due[0] <= len(before) + 1:
-            kept.append(("", [], True))
-            # The field it falls in is read with the line whole: an AT argument may hold a space.
-            seen |= _values(line, _cut(f"{before} {line}")[1])
-            continue
-        every = _fields(line)
-        # The words a table knows the command by stay: every such command has them.
-        fields = every[max((len(head) for head, _flag, _offset in _starting(every)), default=0):]
-        cut = _cut(line)
-        if cut is None:
-            kept.append((line, fields, False))
-            continue
-        at, field = cut
-        kept.append((line[:at], [(start, text) for start, text in fields
-                                 if start + len(text) <= at], True))
-        seen |= _values(line[at:], field)
-    recorded, removed = [], False
-    for text, fields, ended in kept:
-        pieces, after = [], 0
-        for start, field in fields:
-            if _compared(field) in seen:
-                pieces += [text[after:start], REMOVED]
-                after = start + len(field)
-        recorded.append("".join([*pieces, text[after:], REMOVED if ended else ""]))
-        removed = removed or ended
-    return recorded, removed
+    run = Run()
+    shown = [run._shown(kept) for kept in [run._met(line) for line in lines]]
+    return [text for text, _lost in shown], any(lost for _text, lost in shown)

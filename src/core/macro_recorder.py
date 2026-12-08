@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from src.core.command_secrets import lines_without_secrets, without_secrets
+from src.core.command_secrets import Run, lines_without_secrets
 
 log = logging.getLogger(__name__)
 
@@ -291,6 +291,8 @@ class MacroRecorder:
         self._stop_playback = threading.Event()
 
         self._record_steps: list[MacroStep] = []
+        # The log's record of a step is masked by the passwords of the steps recorded before it.
+        self._record_run = Run()
         self._record_port: str = ""
         self._record_protocol: str = ""
         self._last_timestamp: float = 0.0
@@ -409,7 +411,8 @@ class MacroRecorder:
             self._last_timestamp = now
             step = MacroStep(command=command, delay_ms=delay_ms)
             self._record_steps.append(step)
-        log.debug("Macro recorded: %s (delay=%dms)", without_secrets(command)[0], delay_ms)
+            shown = self._record_run.without_secrets(command)[0]
+        log.debug("Macro recorded: %s (delay=%dms)", shown, delay_ms)
         return True
 
     def stop_recording(self, name: str = "Untitled", description: str = "") -> Macro:
@@ -436,6 +439,7 @@ class MacroRecorder:
                 device_protocol=self._record_protocol,
             )
             self._record_steps = []
+            self._record_run = Run()
         log.info(
             "Macro recording stopped: %s (%d steps)",
             name, len(macro.steps),
