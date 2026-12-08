@@ -434,7 +434,7 @@ def test_an_rx_prompt_raises_a_guard_even_when_record_names_marauder(monkeypatch
         dm.close_connection("COM9")
 
 
-def test_known_limit_a_person_naming_a_node_marauder_allows_a_forged_lift(monkeypatch):
+def test_persons_forced_marauder_name_is_refused_at_a_node_gate(monkeypatch):
     port = Recorder()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
     dm = DeviceManager(identify_on_connect=lambda: False)
@@ -443,9 +443,13 @@ def test_known_limit_a_person_naming_a_node_marauder_allows_a_forged_lift(monkey
         dm.open_connection("COM9")
         printed(port, "LXNODE/1 node role=base fw=0.1.0", rx(PROMPT))
         assert dm.gate("COM9") is not None
-        dm.set_firmware("COM9", "marauder", forced=True)
+        assert dm.gate("COM9").relay is True
+        assert not dm.set_firmware("COM9", "marauder", forced=True)
+        assert dm.get_device("COM9").firmware == ""
+        assert not dm.get_device("COM9").firmware_forced
         printed(port, "BOOTGATE: unlocked")
-        assert dm.gate("COM9") is None
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
     finally:
         dm.close_connection("COM9")
 
