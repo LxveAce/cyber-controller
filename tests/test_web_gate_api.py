@@ -543,6 +543,29 @@ def test_the_route_refuses_the_yes_for_both(home, rig):
     assert home.everything() == before and vault_both_is("waiting")
 
 
+def test_the_way_the_refusal_of_both_names_leads_to_both(home, rig):
+    from pathlib import Path
+    a_waiting_vault(home)
+    said = rig.post("/api/gate/policy", {"policy": "both", "current": "p0"}).get_json()["message"]
+    web = Path(__file__).parents[1] / "src/ui/web"
+    page = (web / "templates/reform.html").read_text("utf-8")
+    card = (web / "static/gate_card.js").read_text("utf-8")
+    settings = page.split('id="view-settings"')[1].split("</section>")[0]
+
+    assert ("In Settings, Access Gate, make a recovery code, type its last four characters back "
+            "to confirm it and choose 'both' again") in said
+    assert '<span class="t">Access Gate</span>' in settings and "gate-card-root" in settings
+    assert '"Make a recovery code"' in card
+    assert '"Type its last four characters to confirm that you have it"' in card
+
+    made = rig.post("/api/gate/recovery-code", {"current": "p0"})
+    assert made.status_code == 200
+    code = made.get_json()["code"]
+    assert rig.post("/api/gate/recovery-code/confirm", {"code": code}).status_code == 200
+    again = rig.post("/api/gate/policy", {"policy": "both", "current": "p0"})
+    assert again.status_code == 200 and vault_both_is("done")
+
+
 @pytest.mark.parametrize("answer", ["no", "YES", "", "true"])
 def test_only_the_word_yes_is_an_answer(home, rig, answer):
     a_waiting_vault(home)

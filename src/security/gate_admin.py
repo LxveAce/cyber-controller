@@ -212,6 +212,12 @@ _LEFT = {
 }
 
 
+#: Where a person makes the recovery code that lets the vault need both, and how they go on.
+WAY_TO_BOTH = ("In Settings, Access Gate, make a recovery code, type its last four characters "
+               "back to confirm it and choose 'both' again, or run cyber-controller "
+               "--gate-policy both and type CODE.")
+
+
 def price(policy: str) -> str:
     """What is said before *policy* takes a way into the vault away and no recovery code was
     seen to open it. For ``password`` and ``key`` the one question, which a yes answers: every
@@ -221,7 +227,7 @@ def price(policy: str) -> str:
         return (f"With 'both' {opens}. No recovery code has been seen to open this vault, so if "
                 f"{lost} were lost, everything in it would be lost for good. The vault is made "
                 "to need both only once a recovery code has been made, typed back and seen to "
-                "open it. Make one first. Nothing was changed.")
+                f"open it. Make one first. {WAY_TO_BOTH} Nothing was changed.")
     return (f"With '{policy}' {opens}. There is no recovery code that was seen to open this "
             f"vault, so if {lost} is ever lost, everything in the vault is lost for good. Make "
             "a recovery code first, or answer yes to go on without one. Nothing was changed.")

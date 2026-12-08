@@ -2062,8 +2062,34 @@ def test_the_words_for_both_offer_no_yes():
         "together. No recovery code has been seen to open this vault, so if either the password "
         "or the key were lost, everything in it would be lost for good. The vault is made to "
         "need both only once a recovery code has been made, typed back and seen to open it. "
-        "Make one first. Nothing was changed.")
+        "Make one first. In Settings, Access Gate, make a recovery code, type its last four "
+        "characters back to confirm it and choose 'both' again, or run cyber-controller "
+        "--gate-policy both and type CODE. Nothing was changed.")
     assert gate_admin.BOTH_WITHOUT_CODE == gate_admin.price("both")
+
+
+def test_the_command_the_refusal_of_both_names_is_one_the_app_takes(home, monkeypatch, capsys):
+    from src.app import _parse_args
+    assert "run cyber-controller --gate-policy both and type CODE." in gate_admin.price("both")
+    assert _parse_args(["--gate-policy", "both"]).gate_policy == "both"
+    a_gate_with_both(home, code=False)
+    monkeypatch.setattr(access_gate, "_CURRENT_VAULT", home.unlock("p0")[1])
+    monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": "p0")
+    asked = []
+
+    def typed(prompt=""):
+        asked.append(prompt)
+        if len(asked) == 1:
+            return "CODE"
+        made = re.search(r"\b(?:[0-9A-Z]{4}-){6}[0-9A-Z]{4}\b", capsys.readouterr().out)
+        return made.group(0)[-4:]
+    monkeypatch.setattr("builtins.input", typed)
+
+    assert access_gate.set_policy_cli("both") == 0
+
+    assert asked == ["  Type CODE to make one first, or anything else to stop: ",
+                     "  Type its last four characters to confirm that you have it: "]
+    assert gate_admin.vault_both() == "done"
 
 
 def test_the_console_unlock_still_offers_the_yes_for_a_kept_slot(home, monkeypatch, capsys):
