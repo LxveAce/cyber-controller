@@ -403,6 +403,31 @@ def test_target_action_asks_a_line_its_board_calls_dangerous(qapp, monkeypatch, 
     assert gate.dispatched == [("Join", "COM7")]
 
 
+@pytest.mark.parametrize("door", DOORS)
+def test_target_action_reads_a_board_known_only_by_its_name(qapp, monkeypatch, door):
+    from src.models.action import ActionCategory, TargetAction
+    from src.models.target import TargetType
+
+    gate = _TargetGate(door, monkeypatch, Device(port="COM7", name="bluestress", connected=True))
+    join = TargetAction("Join", "join -a x;start", "x", ActionCategory.UTILITY)
+    no = _answer(monkeypatch, QMessageBox.No)
+    assert not gate.fire(join, "COM7", _plain_target(TargetType.AP))
+    assert len(no.asked) == 1
+
+
+@pytest.mark.parametrize("door", DOORS)
+def test_target_action_reads_the_lines_before_its_command(qapp, monkeypatch, door):
+    from src.models.action import ActionCategory, TargetAction
+    from src.models.target import TargetType
+
+    gate = _TargetGate(door, monkeypatch, Device(port="COM7", firmware="bluestress",
+                                                 connected=True))
+    join = TargetAction("Join", "STATUS", "x", ActionCategory.UTILITY, pre_commands=["start"])
+    no = _answer(monkeypatch, QMessageBox.No)
+    assert not gate.fire(join, "COM7", _plain_target(TargetType.AP))
+    assert len(no.asked) == 1
+
+
 def _firmwares_with_target_actions():
     from src.protocols import get_protocol_module
 
@@ -520,3 +545,17 @@ def test_macro_play_asks_the_starter_macros_as_before(qapp, monkeypatch, tmp_pat
     asker, played = _play(qapp, monkeypatch, tmp_path, "marauder", macro, QMessageBox.Yes)
     assert len(asker.asked) == asked
     assert played == [asked]
+
+
+def test_macro_play_arms_a_macro_that_calls_itself_an_attack(qapp, monkeypatch, tmp_path):
+    macro = _recorded("scanall", firmware="marauder-attack")
+    asker, played = _play(qapp, monkeypatch, tmp_path, "marauder", macro, QMessageBox.Yes)
+    assert len(asker.asked) == 1
+    assert played == [True]
+
+
+def test_macro_play_asks_when_one_step_of_several_is_dangerous(qapp, monkeypatch, tmp_path):
+    asker, played = _play(qapp, monkeypatch, tmp_path, "bluestress",
+                          _recorded("STATUS", "START"), QMessageBox.No)
+    assert len(asker.asked) == 1
+    assert played == []
