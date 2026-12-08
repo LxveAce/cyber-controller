@@ -222,6 +222,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 
 - Removing a recovery code now needs the encrypted vault open and readable. If it is shut, the app says to open it and try again. You can explicitly remove the code from the gate alone; it then warns that the code may still open the vault's file until the vault is next opened and settled.
 - At unlock, the encrypted vault is called open only after its protected data can be read. If it cannot, the app says it has no repair copy and points to a matching backup of the vault header and data kept by the owner. Recovery-code removal gives the same advice and still offers the separate gate-only choice.
+- Starting a RuView recording adds `_` and six characters to the name you give, so the start cannot write over a recording another program makes under that name at the same moment. Tick Use this exact name to send the name as typed. The server then writes over such a recording and still answers that it started.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -592,6 +593,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
+- A RuView start that the server did not answer says that the recording may have begun and names it, and the view stops naming a recording it can no longer be sure of.
 
 ## [2.0.1] — 2026-09-04
 
