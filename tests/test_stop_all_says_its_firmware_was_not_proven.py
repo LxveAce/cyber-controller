@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.core import broadcast
+from src.core import action_resolver, broadcast
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import GateWatch
 from src.core.device_manager import RELAY_STOP_HELD, Origin, PortRunning, PortState, stop_held
@@ -306,6 +306,31 @@ def test_another_intent_to_a_board_not_proven_says_nothing_of_proof(bench):
     assert account(sent) == (PORT, "sent", "", 1, 1, False)
 
 
+def test_a_result_made_without_a_send_is_not_marked(bench):
+    bench.plug(PORT, "marauder", known=False)
+    engine = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
+
+    (asked,) = engine.dispatch(engine.plan(BroadcastVerb.DEAUTH_ALL), origin=Origin.BROADCAST)
+
+    assert (asked.status, asked.unproven) == ("needs-confirm", False)
+
+
+def test_a_stop_all_that_failed_in_the_app_while_sending_is_not_marked(bench, monkeypatch):
+    board = bench.plug(PORT, "marauder", known=False)
+
+    def fails(*args, **kwargs):
+        raise LookupError("the app went wrong.")
+
+    monkeypatch.setattr(action_resolver, "send_chosen_stop", fails)
+
+    _plan, (failed,) = stop_all(bench)
+
+    assert account(failed) == (PORT, "unknown", (
+        f"The app failed while sending to {PORT}: the app went wrong. It cannot tell which "
+        "commands reached the board."), 0, 1, False)
+    assert board.wire == []
+
+
 #: The keys of the route's answer, as they were before.
 KEYS = {"verb", "label", "sent", "held", "failed", "unknown", "already_stopping", "skipped",
         "results", "skipped_boards"}
@@ -368,6 +393,24 @@ def test_the_record_of_stop_all_marks_only_a_board_whose_firmware_was_not_proven
         "COM11": {**same, "port": "COM11", "command": "", "not_known": "stopscan",
                   "status": "unknown", "written": 0, "of": 1},
     }
+
+def test_the_record_of_a_stop_all_that_failed_in_the_app_is_not_marked(
+        ws, monkeypatch):  # noqa: F811
+    ws.open("COM7", "marauder")
+    ws.start()
+
+    def fails(engine, plan, confirmed=False, *, origin):
+        raise RuntimeError("the app went wrong")
+
+    monkeypatch.setattr(BroadcastEngine, "dispatch", fails)
+
+    assert send(ws, "stop_all").status_code == 200
+
+    assert records(ws) == [{
+        "user": "admin", "port": "COM7", "verb": "stop_all", "label": "STOP ALL",
+        "offensive": False, "status": "unknown", "written": 0, "of": 1, "boards": 1,
+        "command": "", "not_known": "stopscan"}]
+
 
 
 def test_stop_all_to_a_proven_board_through_the_route_answers_as_before(ws):  # noqa: F811
