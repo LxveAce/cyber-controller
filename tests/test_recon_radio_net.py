@@ -585,8 +585,18 @@ def test_the_board_s_progress_through_the_ports_is_handed_on_with_what_is_left()
 def test_progress_with_no_time_spent_yet_gives_nothing_for_what_is_left():
     boards = FakeBoards()
     scanning_ports(boards)
+    # Time passes while the board goes quiet, and stands still from the list on.
+    clock = Clock(step=0.25)
+    send = boards.send
 
-    ran = Job(boards, PORTS, clock=lambda: 100.0, stop_after=1,
+    def still_from_the_list(port: str, command: str) -> None:
+        if command == "list -i":
+            clock.step = 0
+        send(port, command)
+
+    boards.send = still_from_the_list
+
+    ran = Job(boards, PORTS, clock=clock, stop_after=1,
               during=[port_progress("192.168.1.20", 1000), port_open("192.168.1.20", 22)])
 
     assert [(told.task, told.remaining_s) for told in ran.progress] == [

@@ -106,9 +106,9 @@ does.
 
 **Scan the network the board has joined** uses the board as the scanner. Join the network first, in
 the Console of the Operate view: `join -a <number> -p <password>`. Each of these scans begins with
-`stopscan`, and its own command goes only once the board has said that it stopped. That ends
-whatever else the board was doing, such as a survey started from the Console, also when the board
-has joined no network and the scan then does not start.
+`stopscan`, and its own command goes only once the board has said that it stopped and then printed
+nothing for a second. That ends whatever else the board was doing, such as a survey started from
+the Console, also when the board has joined no network and the scan then does not start.
 
 - **Ping sweep** and **ARP sweep**: every address of the board's subnet. ARP finds hosts that
   ignore a ping.
@@ -206,8 +206,9 @@ two scans, an inventory across scans, and import of XML from other machines.
   between the scan's command and its start line, though it had said that it stopped, and a nearby
   device's name can write such lines. The scan's progress says so while it runs. Stop it there, or
   send `stopscan` from the Console when you are done.
-- **"The board did not say that it stopped."** The board may be busy. Send `stopscan` from the
-  Console and try again. The Console also sends the scan's own command.
+- **"The board did not go quiet after stopscan."** It did not say that it stopped, or it went on
+  printing. The board may be busy. Send `stopscan` from the Console and try again. The Console also
+  sends the scan's own command.
 - **A built-in scan finds no host you know is there.** The host does not answer on ports 80, 443 or
   22. Turn off **Find live hosts first**.
 - **"2 scans are already running."** Wait for one or cancel it.

@@ -14,11 +14,11 @@ waits is decided in libraries that are not in that source.
 
 The board prints the names of what it hears byte for byte, and a name with line ends can write
 the echo of a command and a start line whole. So a scan begins with stopscan, and its command
-goes only once the board has said that it stopped (``CommandLine.cpp:374-392``): the rows of
-whatever the board was running are read before the command is written, and the board takes the
-stop before the command, whatever the app read. A name can still write the stop line among rows
-that were on their way. A start that came after other lines is still read, and the app then
-leaves the stop to the person: a stopscan of its own would end whatever else the board runs.
+goes only once the board has said that it stopped (``CommandLine.cpp:374-392``) and then printed
+nothing for ``QUIET_S``: the rows of whatever the board was running are read before the command
+is written, also those behind a stop line that a name in one of them wrote. A start that came
+after other lines is still read, and the app then leaves the stop to the person: a stopscan of
+its own would end whatever else the board runs.
 
 Nothing here ran on a board.
 """
@@ -55,12 +55,18 @@ LIST_WITHIN_S = 2.0
 LAST_PORTS_S = 60.0
 #: An ARP sweep with no length is stopped after twice the firmware's own waits, and this.
 ARP_MARGIN_S = 5.0
+#: How long the board has to print nothing after it said that it stopped before a scan's command
+#: goes. Rows that were on their way come behind the stop line, and a name in one of them can
+#: write that line. The firmware-shaped model the tests use prints a survey's row every 0.4 s, so
+#: this is more than twice the gap between two rows. Each line in it starts it again.
+QUIET_S = 1.0
 _LAST_LINE_AT = 65000
 _PORTS = 65535
 
-NOT_QUIET = ("This app sends stopscan before a scan of the joined network, and the board did not "
-             "say that it stopped. So the scan was not sent. If the board is busy, send stopscan "
-             "from the Console and try again.")
+NOT_QUIET = ("The board did not go quiet after stopscan: it did not say that it stopped, or it "
+             "went on printing. This app sends a scan of the joined network only once the board "
+             f"has said that it stopped and then printed nothing for {QUIET_S:g} s, so the scan "
+             "was not sent. If the board is busy, send stopscan from the Console and try again.")
 STOP_WAS_SENT = ("This app sent stopscan before the scan, so anything else the board was running "
                  "has ended.")
 NOT_JOINED = ("The board did not start the scan. It scans only a network it has joined. Join one "
@@ -245,9 +251,10 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
     """Have *board* scan the network it has joined.
 
     The scan begins with stopscan, which ends whatever else the board was doing, and its own
-    command goes only once the board has said that it stopped. A board that does not say so
-    within ``STOP_WITHIN_S`` is sent nothing more, and the scan fails. Any other failure after
-    that stop says that the stop was sent.
+    command goes only once the board has said that it stopped and then printed nothing for
+    ``QUIET_S``. A board that has not done so within ``STOP_WITHIN_S`` and ``QUIET_S`` together
+    is sent nothing more, and the scan fails. Any other failure after that stop says that the
+    stop was sent.
 
     *on_host* is given a host each time the board says something new of it: when its address
     answers, and again for each of its ports that is open. *seconds* is how long a sweep is
@@ -276,13 +283,13 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
     except RadioRefused as refused:
         return _ended(result, "failed", str(refused))
     try:
-        # Whatever the board was printing ends first, and every line it printed before it said
-        # so is read here, so no name in those lines is taken for the scan's echo, start or list.
+        # Whatever the board was printing ends first, and every line it printed before it went
+        # quiet is read here, so no name in those lines is taken for the scan's echo, start or list.
         try:
             link.send("stopscan")
         except RadioRefused as refused:
             return _ended(result, "failed", str(refused))
-        if link.wait_for(STOPPED, STOP_WITHIN_S) is None:
+        if not _quiet(link):
             return _ended(result, "failed", NOT_QUIET)
         scanned = _scan(link, plan, seconds, result, on_host, on_progress, should_cancel)
         if scanned.state == "failed":
@@ -291,6 +298,23 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
         return scanned
     finally:
         link.close()
+
+
+def _quiet(link: Link) -> bool:
+    """Read the board's lines until it has said that it stopped and then printed nothing for
+    ``QUIET_S``. Each line goes to the output and is nothing more: one after the stop line starts
+    the quiet again. False when that has not happened within ``STOP_WITHIN_S`` and ``QUIET_S``."""
+    deadline = link.clock() + STOP_WITHIN_S + QUIET_S
+    heard_at = None                  # when the last line since the stop line came
+    while True:
+        now = link.clock()
+        if heard_at is not None and now - heard_at >= QUIET_S:
+            return True
+        if now >= deadline:
+            return False
+        event = link.one(min(link.poll_s, deadline - now))
+        if event is not None and (heard_at is not None or event[0] == "scan_stopped"):
+            heard_at = link.clock()
 
 
 @dataclass

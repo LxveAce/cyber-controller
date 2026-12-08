@@ -7,18 +7,20 @@ port.
 """
 from __future__ import annotations
 
+import random
 from pathlib import Path
 
 import pytest
 
 from src.core.recon import radio_net
-from src.core.recon.radio import BoardInfo, RadioRefused
+from src.core.recon.radio import NOT_CONFIRMED, STOP_WITHIN_S, BoardInfo, RadioRefused
 from src.core.recon.radio_net import NetScan
 from tests import test_recon_radio_net as fake
 from tests.recon_fakes import Clock, FakeBoards, echo, listed, net_started, port_progress
 from tests.test_recon_a_joined_scan_through_the_reader import (
     ADDRESS,
     ENDS,
+    LAST_LINE,
     PING,
     SELECTED,
     Job,
@@ -154,9 +156,10 @@ def test_a_board_that_does_not_say_it_stopped_is_sent_nothing_more_and_the_conso
     assert (ran.result.state, ran.result.message) == ("failed", radio_net.NOT_QUIET)
     assert boards.sent == [("SIM7", "stopscan")]
     assert radio_net.NOT_QUIET == (
-        "This app sends stopscan before a scan of the joined network, and the board did not say "
-        "that it stopped. So the scan was not sent. If the board is busy, send stopscan from the "
-        "Console and try again.")
+        "The board did not go quiet after stopscan: it did not say that it stopped, or it went on "
+        "printing. This app sends a scan of the joined network only once the board has said that "
+        "it stopped and then printed nothing for 1 s, so the scan was not sent. If the board is "
+        "busy, send stopscan from the Console and try again.")
 
 
 @pytest.mark.parametrize("end", ENDS.values(), ids=ENDS.keys())
@@ -165,8 +168,8 @@ def test_a_board_that_does_not_say_it_stopped_is_sent_nothing_more_and_the_conso
 def test_a_stop_line_a_name_writes_before_the_board_stops_marks_the_start(
         monkeypatch, form, screen, end):
     # The name's row comes behind the echo of stopscan, in front of the board's own stop line. The
-    # app takes the name's line as the stop and sends its command, and the board's late row and
-    # stop line come behind the note of it.
+    # app takes the name's line as the stop, the board prints nothing more for the quiet wait, and
+    # the board's late row and stop line come behind the note of the command.
     board = Board(monkeypatch)
     board.answers["stopscan"] = b"#stopscan\r\n" + row(written(form, (STOP_LINE,), end),
                                                        screen=screen)
@@ -493,14 +496,274 @@ def test_a_name_can_still_end_the_reading_of_a_scan_after_a_console_command_the_
     assert board.sent == ["stopscan", "pingscan", "stopscan"]
 
 
+class StillPrinting(Board):
+    """A board that took the app's stopscan while a survey it runs still had rows on their way.
+
+    It echoes the first stopscan at once and prints *then* behind the echo. Each of *rows* is a
+    time on the job's clock and what the board prints once that time has come. Its own stop line
+    comes at *stops_at*, or never with None, and the survey prints no row after it. A command
+    written before the stop line is noted in the parser when it is written, as the device manager
+    notes it, and answered after the stop line, as the board takes one command at a time."""
+
+    def __init__(self, monkeypatch, *, then: bytes = b"", rows=(), stops_at=None) -> None:
+        super().__init__(monkeypatch)
+        self.then, self.rows, self.stops_at = then, sorted(rows), stops_at
+        self.ticks = Clock(step=0.05)
+        self.stopped, self.waiting = False, []
+        self.wrote: list[tuple[str, float]] = []
+        self.last_printed = 0.0     # when the board last printed a row or its stop line
+
+    def clock(self) -> float:
+        now = self.ticks()
+        due = [raw for at, raw in self.rows if at <= now]
+        self.rows = [(at, raw) for at, raw in self.rows if at > now]
+        for raw in due:
+            if not self.stopped:
+                self.prints(raw)
+                self.last_printed = now
+        self._stop_when_due(now)
+        return now
+
+    def _stop_when_due(self, now: float) -> None:
+        if self.stopped or self.stops_at is None or now < self.stops_at:
+            return
+        self.stopped = True
+        self.prints(STOP_LINE + b"\r\n")
+        self.last_printed = now
+        for command in self.waiting:
+            self.prints(self.answers[command])
+        self.waiting = []
+
+    def send(self, port: str, command: str) -> None:
+        self.sent.append(command)
+        self.written.append(command)
+        self.wrote.append((command, self.ticks.now))
+        self.ingestor.note_command_writing(PORT, command)
+        if self.sent == ["stopscan"]:
+            self.prints(b"#stopscan\r\n" + self.then)
+            self._stop_when_due(self.ticks.now)
+        elif self.stopped:
+            self.prints(self.answers[command])
+        else:
+            self.waiting.append(command)
+
+    def written_at(self, command: str) -> float:
+        return next(at for wrote, at in self.wrote if wrote == command)
+
+
+# A row that was on its way when the board took stopscan, whose name writes the stop line.
+FORGED_STOP = row(b"Tracker\n" + STOP_LINE + b"\n")
+OTHER_SELECTED = b"StartingSelected: 192.168.1.33. Stop with stopscan"
+# Each way the rows that follow a name's stop line were read as the scan's: what the board prints
+# behind its echo of stopscan, a row that comes later, and the scan.
+SPOOFED = {
+    # The reader has read the first line of the late row when the command is noted, so the name's
+    # echo is the first line after the note, as the board's own would be.
+    "a start the board never made": (FORGED_STOP + b"-60 Device: Late\n",
+                                     b"#pingscan\n" + PING + b"\n\r\n", NetScan("ping")),
+    "a start and a host": (FORGED_STOP, row(b"Late\n#pingscan\n" + PING + b"\n192.168.1.77\n"),
+                           NetScan("ping")),
+    "the row of the list": (FORGED_STOP, row(b"Late\n#list -i\n[1] 192.168.1.20\n"), ADDRESS),
+}
+
+
+def spoofed(monkeypatch, case: str, *, stops_at, more=()) -> StillPrinting:
+    """The board of *case*: its late row half a second in, then *more*. In the case of the list
+    the board has the address asked for under the number 2, and another under the number 1."""
+    then, late, _plan = SPOOFED[case]
+    board = StillPrinting(monkeypatch, then=then, rows=[(0.5, late), *more], stops_at=stops_at)
+    if case == "a start and a host":
+        board.answers["pingscan"] = quiet(b"pingscan", PING) + b"192.168.1.20\r\n"
+    else:
+        board.answers["pingscan"] = b"#pingscan\r\n"            # it has joined no network
+    board.answers["list -i"] = b"#list -i\r\n[1] 192.168.1.33\r\n[2] 192.168.1.20\r\n"
+    board.answers["portscan -a -t 1"] = quiet(b"portscan -a -t 1", OTHER_SELECTED)
+    board.answers["portscan -a -t 2"] = quiet(b"portscan -a -t 2", SELECTED)
+    return board
+
+
+def test_a_start_a_name_wrote_behind_its_stop_line_is_read_before_the_scan_and_stops_nothing(
+        monkeypatch):
+    board = spoofed(monkeypatch, "a start the board never made", stops_at=1.3,
+                    more=[(0.9, row(b"More"))])
+    heard = starts_heard(board)
+
+    ran = Job(board, NetScan("ping"), seconds=5, clock=board.clock)
+
+    assert board.written_at("pingscan") - board.last_printed >= radio_net.QUIET_S
+    assert heard == [], "the name's start was read before the command was written"
+    assert board.sent == ["stopscan", "pingscan"], "no stopscan of the app's own after the start"
+    assert ran.ended == ("failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}", [])
+
+
+def test_a_start_and_a_host_a_name_wrote_behind_its_stop_line_are_no_part_of_the_scan(
+        monkeypatch):
+    board = spoofed(monkeypatch, "a start and a host", stops_at=1.3)
+    heard = starts_heard(board)
+
+    ran = Job(board, NetScan("ping"), seconds=5, clock=board.clock)
+
+    assert board.written_at("pingscan") - board.last_printed >= radio_net.QUIET_S
+    assert heard == [{"scan": "ping"}], "the board's own start, right behind the note"
+    assert board.sent == ["stopscan", "pingscan", "stopscan"]
+    assert ran.ended == ("done", "", [radio_net.SWEEP_END.format(seconds="5 s")])
+    assert hosts_of(ran) == ["192.168.1.20"]
+
+
+def test_a_row_of_the_list_a_name_wrote_behind_its_stop_line_chooses_no_number(monkeypatch):
+    board = spoofed(monkeypatch, "the row of the list", stops_at=1.3)
+
+    ran = Job(board, ADDRESS, looks=3, clock=board.clock)
+
+    assert board.written_at("list -i") - board.last_printed >= radio_net.QUIET_S
+    assert board.sent == ["stopscan", "list -i", "portscan -a -t 2", "stopscan"]
+    assert ran.ended == ("cancelled", radio_net.PORTS_NOT_REACHED, [])
+
+
+@pytest.mark.parametrize("case", SPOOFED)
+def test_a_board_that_goes_on_printing_after_a_stop_line_is_sent_no_scan(monkeypatch, case):
+    # The survey goes on: a row every 0.4 s, for longer than the wait.
+    board = spoofed(monkeypatch, case, stops_at=None,
+                    more=[(0.4 * at, row(b"Row %d" % at)) for at in range(2, 30)])
+
+    ran = Job(board, SPOOFED[case][2], seconds=5, clock=board.clock)
+
+    assert ran.ended == ("failed", radio_net.NOT_QUIET, [])
+    assert board.written == ["stopscan"]
+
+
+def names_in_the_air(seed: int) -> bytes:
+    """A row whose name writes, in an order the seed gives, hosts, a port, a stop, an ARP start
+    and a prompt, whole and in pieces."""
+    pick = random.Random(seed)
+    end = pick.choice([b"\n", b"\r\n", b"\r"])
+    whole = [b"192.168.1.77", b"192.168.1.77: 22", STOP_LINE, b"#arpscan",
+             b"StartingARP Scan. Stop with stopscan", b"> #stopscan"]
+    split = [b"192.168.1.", b"77", b"192.168.1.77:", b" 22", b"Stopping WiFi", b" tran/recv",
+             b"StartingPing", b" Scan. Stop with stopscan", b"> ", b"#stopscan"]
+    random.Random(seed).shuffle(whole)
+    random.Random(seed + 1).shuffle(split)
+    return row(b"Tracker" + end + end.join(whole + split) + end, screen=seed % 2 == 0)
+
+
+ASKED = {"ping": NetScan("ping"), "every port": ADDRESS}
+SWEPT = quiet(b"pingscan", PING) + b"192.168.1.20\r\n"
+# Each ordinary scan: what it is, what the board answers, what it prints at the second look while
+# the scan runs, the seconds asked for, and what came of it before the quiet wait was built.
+ORDINARY = {
+    "a quiet ping sweep with a host": (
+        "ping", {"pingscan": SWEPT}, None, 3,
+        ("done", "", [radio_net.SWEEP_END.format(seconds="3 s")], ["192.168.1.20"],
+         ["stopscan", "pingscan", "stopscan"])),
+    "a board that has joined no network": (
+        "ping", {"pingscan": b"#pingscan\r\n"}, None, 3,
+        ("failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}", [], [],
+         ["stopscan", "pingscan"])),
+    "every port of an address": (
+        "every port", {"list -i": b"#list -i\r\n[1] 192.168.1.20\r\n",
+                       "portscan -a -t 1": quiet(b"portscan -a -t 1", SELECTED)},
+        b"192.168.1.20: 22\r\n" + LAST_LINE, None,
+        ("done", "", [radio_net.PORTS_TAIL.format(seconds="1 min 0 s")], ["192.168.1.20"],
+         ["stopscan", "list -i", "portscan -a -t 1", "stopscan"])),
+    **{f"names in the air, seed {seed}": (
+        "ping", {"pingscan": SWEPT}, names_in_the_air(seed), 3,
+        ("done", "", [NOT_CONFIRMED, radio_net.SWEEP_END.format(seconds="3 s")],
+         ["192.168.1.20", "192.168.1.77"], ["stopscan", "pingscan", "stopscan"]))
+       for seed in (52, 68)},
+}
+
+
+@pytest.mark.parametrize("case", ORDINARY)
+def test_an_ordinary_scan_ends_as_it_did_before_the_quiet_wait(monkeypatch, case):
+    kind, answers, during, seconds, before = ORDINARY[case]
+    board = Board(monkeypatch)
+    board.answers.update(answers)
+
+    ran = Job(board, ASKED[kind], seconds=seconds, at={2: during} if during else None)
+
+    assert (*ran.ended, hosts_of(ran), board.written) == before
+
+
+def test_a_board_that_stops_at_once_gets_its_scan_after_one_quiet_wait(monkeypatch):
+    board = StillPrinting(monkeypatch, stops_at=0.0)
+    board.answers["pingscan"] = quiet(b"pingscan", PING)
+
+    ran = Job(board, NetScan("ping"), seconds=5, clock=board.clock)
+
+    assert radio_net.QUIET_S <= board.written_at("pingscan") < radio_net.QUIET_S + 0.25
+    assert ran.ended == ("done", "", [radio_net.SWEEP_END.format(seconds="5 s")])
+
+
+# The lines a name writes in the rows after its stop line: hosts, ports, the echo and start of a
+# scan, the echo and rows of the list, a stop, a prompt. The board's own hosts are 192.168.1.20.
+AIR = (b"192.168.1.77", b"192.168.1.78: 22", b"192.168.1.20: 22", b"#pingscan", PING,
+       b"> #pingscan", b"#list -i", b"[0] 192.168.1.20", b"[2] 192.168.1.20", b"#stopscan",
+       STOP_LINE, b"Tracker")
+
+
+def a_survey(monkeypatch, seed: int, end: bytes, stops: bool) -> StillPrinting:
+    """Rows a survey prints, a row every 0.05 to 0.5 s. Plain names come first, then the name's
+    stop line within the parser's eight lines of the echo and its first second, then names that
+    write lines of *AIR*. When the board *stops*, its own stop line comes up to half a second
+    after the name's, well within the time a board is given to say that it stopped. Otherwise the
+    rows go on past the wait."""
+    pick = random.Random(seed)
+    at, rows = 0.0, []
+    forged_at = pick.randint(0, 2)
+    for number in range(30):
+        at += pick.uniform(0.05, 0.3 if number <= forged_at else 0.5)
+        if number < forged_at:
+            name = b"Phone"
+        elif number == forged_at:
+            name = end + STOP_LINE + end
+        else:
+            name = end.join(pick.sample(AIR, pick.randint(1, 4))) + end
+        rows.append((at, row(name)))
+    stops_at = rows[forged_at][0] + pick.uniform(0.05, 0.5) if stops else None
+    assert stops_at is None or stops_at < STOP_WITHIN_S - 0.5
+    return StillPrinting(monkeypatch, rows=rows, stops_at=stops_at)
+
+
+@pytest.mark.parametrize("stops", [True, False], ids=["the board stops", "it never stops"])
+@pytest.mark.parametrize("end", ENDS.values(), ids=ENDS.keys())
+@pytest.mark.parametrize("seed", [5, 17, 29])
+@pytest.mark.parametrize("plan", [NetScan("ping"), ADDRESS], ids=["ping", "every port"])
+def test_no_line_a_survey_printed_before_the_board_was_quiet_is_read_as_the_scan_s(
+        monkeypatch, plan, seed, end, stops):
+    board = a_survey(monkeypatch, seed, end, stops)
+    board.answers["pingscan"] = quiet(b"pingscan", PING) + b"192.168.1.20\r\n"
+    board.answers["list -i"] = b"#list -i\r\n[0] 192.168.1.33\r\n[1] 192.168.1.20\r\n"
+    board.answers["portscan -a -t 1"] = quiet(b"portscan -a -t 1", SELECTED)
+    heard = starts_heard(board)
+
+    ran = Job(board, plan, seconds=5, looks=None if plan.kind == "ping" else 3,
+              clock=board.clock)
+
+    if not stops:
+        assert ran.ended == ("failed", radio_net.NOT_QUIET, [])
+        assert board.written == ["stopscan"]
+        return
+    first = "pingscan" if plan.kind == "ping" else "list -i"
+    assert board.written_at(first) - board.last_printed >= radio_net.QUIET_S
+    assert heard == [{"scan": "ping"} if plan.kind == "ping"
+                     else {"scan": "ports", "address": "192.168.1.20"}], "the board's own echo"
+    if plan.kind == "ping":
+        assert board.sent == ["stopscan", "pingscan", "stopscan"]
+        assert ran.ended[:2] == ("done", "") and hosts_of(ran) == ["192.168.1.20"]
+    else:
+        assert board.sent == ["stopscan", "list -i", "portscan -a -t 1", "stopscan"]
+        assert ran.ended[:2] == ("cancelled", radio_net.PORTS_NOT_REACHED)
+        assert hosts_of(ran) == []
+
+
 def test_the_guide_says_a_scan_of_the_joined_network_begins_with_stopscan():
     guide = " ".join((Path(__file__).resolve().parents[1] / "docs" / "RECON.md").read_text(
         encoding="utf-8").split())
 
     assert ("Each of these scans begins with `stopscan`, and its own command goes only once the "
-            "board has said that it stopped. That ends whatever else the board was doing, such as "
-            "a survey started from the Console, also when the board has joined no network and the "
-            "scan then does not start.") in guide
-    assert ("- **\"The board did not say that it stopped.\"** The board may be busy. Send "
-            "`stopscan` from the Console and try again. The Console also sends the scan's own "
-            "command.") in guide
+            "board has said that it stopped and then printed nothing for a second. That ends "
+            "whatever else the board was doing, such as a survey started from the Console, also "
+            "when the board has joined no network and the scan then does not start.") in guide
+    assert ("- **\"The board did not go quiet after stopscan.\"** It did not say that it stopped, "
+            "or it went on printing. The board may be busy. Send `stopscan` from the Console and "
+            "try again. The Console also sends the scan's own command.") in guide
