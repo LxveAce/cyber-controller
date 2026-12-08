@@ -454,9 +454,10 @@ def _scan(link: Link, plan: NetScan, seconds: float | None, result: Scan,
     elif unsure and how != "stopped":
         stop = "held"
     else:
-        stop = "written" if _stop(link, result, take) else "refused"
-    if how != "address":             # the lines of another address are no hosts of this scan
-        result.hosts = found.hosts()
+        # The lines of another address are no hosts of this scan: they are read up to the board's
+        # stop line and taken for nothing, so the page is told none of them.
+        stop = "written" if _stop(link, result, None if how == "address" else take) else "refused"
+    result.hosts = found.hosts()
     return _told(result, _End(how, stop, spent, started.get("address") or "another address"),
                  plan, run, seconds)
 
@@ -502,10 +503,10 @@ def _told(result: Scan, end: _End, plan: NetScan, run: _Run, seconds: float | No
     return _ended(result, state, message)
 
 
-def _stop(link: Link, result: Scan, take: Callable[[tuple[str, dict]], object]) -> bool:
+def _stop(link: Link, result: Scan, take: Callable[[tuple[str, dict]], object] | None) -> bool:
     """Tell the board to stop, and wait for it to say that it did. Lines it printed before it
-    stopped count like the ones before them. Returns whether the stopscan was written: not when
-    the app's send refused it."""
+    stopped go to *take*, like the ones before them, or only to the output with None. Returns
+    whether the stopscan was written: not when the app's send refused it."""
     try:
         link.send("stopscan")
     except RadioRefused as refused:

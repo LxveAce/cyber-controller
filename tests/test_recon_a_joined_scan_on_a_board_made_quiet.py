@@ -16,7 +16,15 @@ from src.core.recon import radio_net
 from src.core.recon.radio import NOT_CONFIRMED, STOP_WITHIN_S, BoardInfo, RadioRefused
 from src.core.recon.radio_net import NetScan
 from tests import test_recon_radio_net as fake
-from tests.recon_fakes import Clock, FakeBoards, echo, listed, net_started, port_progress
+from tests.recon_fakes import (
+    Clock,
+    FakeBoards,
+    echo,
+    listed,
+    net_started,
+    port_open,
+    port_progress,
+)
 from tests.test_recon_a_joined_scan_through_the_reader import (
     ADDRESS,
     ENDS,
@@ -343,6 +351,26 @@ def test_a_board_on_another_address_whose_stop_was_refused_does_not_say_it_was_s
         "failed", radio_net.ON_ANOTHER_ADDRESS.format(
             found="192.168.1.99", address="192.168.1.20") + f" {radio_net.STOP_WAS_SENT}",
         ["The board could not be told to stop: The port is closed."])
+
+
+def test_a_port_of_another_address_printed_while_the_board_stops_is_not_shown_as_a_host():
+    # The board started on another address than the one asked for, and prints a port of it on
+    # its way to the stop line. The scan has failed for the address, and the page is told no
+    # host of it while the board stops.
+    boards = FakeBoards()
+    boards.answers["list -i"] = [echo("list -i"), listed(1, "192.168.1.20")]
+    boards.answers["portscan -a -t 1"] = net_started(
+        "portscan -a -t 1", "ports", address="192.168.1.33")
+    boards.answers["stopscan"] = [echo("stopscan"), port_open("192.168.1.33", 22),
+                                  ("scan_stopped", {}, "Stopping WiFi tran/recv")]
+
+    ran = fake.Job(boards, ADDRESS)
+
+    assert ran.result.state == "failed" and ran.result.hosts == []
+    assert [command for _port, command in boards.sent][-1] == "stopscan"
+    assert ran.told == []
+    # Read and shown in the output, after the stop in front and after the scan's own stop.
+    assert ran.output.count("192.168.1.33: 22") == 2
 
 
 def test_a_scan_that_fails_after_the_stop_in_front_says_the_stop_was_sent():
