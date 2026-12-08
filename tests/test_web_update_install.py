@@ -814,12 +814,14 @@ NO_OFFER = ("The last check offers no update, not the downloaded v9.9.9.{done} C
     ([(TAG,)], STAGED, None, 1),
     ([("v9.10.0",)], OTHER_OFFER.format(done=""), OTHER_OFFER.format(done=NOTHING_DONE), 0),
     ([()], NO_OFFER.format(done=""), NO_OFFER.format(done=NOTHING_DONE), 0),
+    ([("v2.0.1",)], NO_OFFER.format(done=""), NO_OFFER.format(done=NOTHING_DONE), 0),
     ([("v9.10.0",), ()], NO_OFFER.format(done=""), NO_OFFER.format(done=NOTHING_DONE), 0),
     ([(OSError("offline, a stand-in"),)], STAGED, None, 1),
     ([("not-a-version",)], STAGED, None, 1),
     ([("v9.10.0",), (OSError("offline, a stand-in"),)], OTHER_OFFER.format(done=""),
      OTHER_OFFER.format(done=NOTHING_DONE), 0),
-], ids=["offered again", "another offered", "none offered", "another, then none",
+], ids=["offered again", "another offered", "none offered", "up to date at its own tag",
+        "another, then none",
         "offline", "the list not read", "another, then offline"])
 def test_a_restart_hands_over_only_what_the_last_check_offers(home, rig, kept, download, applied,
                                                               hold, checks, said, refused,
@@ -858,6 +860,18 @@ def test_after_the_offer_moved_on_the_new_offer_is_staged_and_handed_over(home, 
     assert applied == [((str(home.exe),
                          str(home.program / "cyber-controller-v9.10.0-windows-x64.exe.new"),
                          "windows-x64"), {})]
+    hold.free.set()
+
+
+def test_after_a_hand_over_a_new_offer_changes_nothing_that_is_said(rig, kept, download, applied,
+                                                                    hold):
+    stage(rig, kept)
+    assert rig.post(RESTART_PATH, RESTART).status_code == 200
+    rig.check("v9.10.0")
+    again = rig.post(RESTART_PATH, RESTART)
+    assert again.status_code == 200
+    assert (again.get_json()["phase"], again.get_json()["said"]) == ("handed_over", HANDED_OVER)
+    assert len(applied) == 1
     hold.free.set()
 
 
@@ -914,9 +928,13 @@ GONE = ("v9.9.9 was not installed: {error}the downloaded update is no longer bes
         "so download it again. The program you are running was not changed.")
 
 
-def test_a_staged_file_that_is_gone_is_not_handed_over(home, rig, kept, download, applied, hold):
+@pytest.mark.parametrize("folder", [False, True], ids=["removed", "a folder in its place"])
+def test_a_staged_file_that_is_gone_is_not_handed_over(home, rig, kept, download, applied, hold,
+                                                       folder):
     stage(rig, kept)
     (home.program / (NAME + ".new")).unlink()
+    if folder:
+        (home.program / (NAME + ".new")).mkdir()
     assert refusal(rig.post(RESTART_PATH, RESTART)) == (409, {
         "error": "staged_gone", "message": GONE.format(error="")})
     assert applied == [] and (hold.begun, hold.asked) == (0, 0)
