@@ -8,13 +8,18 @@ from __future__ import annotations
 import pytest
 
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
-from src.core.device_manager import NotIdentified, Origin, PortState
+from src.core.device_manager import DeviceManager, NotIdentified, Origin, PortState
 from src.models.device import Device
 from tests.support.sim_marauder import HELP
 from tests.test_broadcast import _Bus
 from tests.test_identify_a_name_through_the_reader import PLACES, PORT, answer, identify
+from tests.test_identify_says_when_two_firmwares_answer import two
 from tests.test_stop_chosen_firmware import ChoiceBoard
 from tests.test_target_action_run import Bench
+from tests.test_web_reform import _client, _close_apps, _creds, _ProbeConn  # noqa: F401
+
+# _creds and _close_apps are that file's own fixtures, used here as there: the route's credentials
+# and gate settings stay in a test's own folder, and each app is closed after its test.
 
 MARAUDER = "ESP32 Marauder"
 BW16 = "BW16 (RTL8720DN)"
@@ -123,3 +128,20 @@ def test_limit_a_board_that_kept_its_name_gets_that_name_s_stop_with_no_word_of_
     assert (sent.status, sent.firmware, sent.lines) == ("sent", "ghost-esp", ("stop",))
     assert board.wire == ["help", "status", "stop"]
     assert sent.detail == ""
+
+
+def test_the_identify_route_carries_the_note_to_a_person():
+    dm = DeviceManager()
+    dm.add_device(Device(port=PORT))
+    conn = _ProbeConn(CONTESTED)
+    dm._connections[PORT] = conn
+    client = _client(dm)
+    with client.session_transaction() as session:
+        token = session["csrf"]
+
+    body = client.post("/api/device/identify", json={"port": PORT},
+                       headers={"X-CSRF-Token": token}).get_json()
+
+    assert (body["identified"], body["firmware"], body["state"]) == (False, "", "unknown")
+    assert body["note"] == two(BW16, MARAUDER)
+    assert dm.get_device(PORT).firmware == ""
