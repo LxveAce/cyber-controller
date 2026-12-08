@@ -701,25 +701,49 @@ def test_target_action_question_takes_the_words_of_the_board_it_writes_to():
                                                  safety.LAB_ONLY)
 
 
+#: Qt sends without the preliminary number lookup used by the workspace.
+NOT_ASKED = ("This window does not ask the board which network the number stands for now "
+             "before it sends the action.")
+
+
 def _words_here(route, module) -> str:
-    """The words the old window asks with for the action the workspace lists as *route*, of a
-    board whose firmware's module is *module*: the workspace's, but where the workspace asks the
-    board its number first, without the words that say so, as the old window asks the board
-    nothing."""
     if not route["check"]:
         return route["label"]
     note = module.NUMBER_NOTE.format(index=0) + "\n\n"
     assert note in route["label"]
-    return route["label"].replace(note, "")
+    return route["label"].replace(note, NOT_ASKED + "\n\n")
+
+
+def test_target_action_question_says_the_window_does_not_ask_the_board_its_number():
+    """Replace the workspace lookup notice only where Qt skips that lookup. Preserve other board
+    notes.
+    """
+    from src.core.action_resolver import OfferedAction, PortActions, ask_words_without_check
+    from src.models.action import ActionCategory
+
+    lines = ("select -a 0", "attack -t deauth")
+    note = "The board acts on its own number 0. The app asks it first."
+    warning = safety.lab_only_warning_text("select -a 0 ; attack -t deauth", safety.LAB_ONLY)
+    read = "The board's list read at row 0: Lab"
+
+    def words(check):
+        offered = OfferedAction(name="Deauth AP", category=ActionCategory.ATTACK, description="",
+                                lines=lines, danger=safety.LAB_ONLY, needs_argument=False,
+                                uses_index=True, chain_events=(), doubt="", note=note,
+                                names=((0, "Lab"),), check=check)
+        return ask_words_without_check([PortActions("COM3", "marauder", (offered,))], "COM3",
+                                       "Deauth AP", lines, safety.LAB_ONLY, {})
+
+    assert words("info -a 0") == "\n\n".join((NOT_ASKED, warning, read))
+    assert words("") == "\n\n".join((note, warning, read))
 
 
 @pytest.mark.parametrize("firmware", _firmwares_with_target_actions())
 def test_target_action_is_asked_with_the_workspaces_words_and_writes_what_they_name(
         qapp, monkeypatch, workspace, firmware):
-    """Every action the workspace's list offers on a board of *firmware*, through both doors: the
-    question is the one the workspace asks, its lines in the order they are written; No writes
-    nothing, Yes writes those lines. A firmware whose board the workspace asks its number first
-    is asked without the words that say so: the old window writes with no such question."""
+    """Both tabs must show the planned lines in order. Refusal writes nothing. Confirmation sends
+    those exact lines.
+    """
     from src.core.action_resolver import ActionResolver
     from src.models.target import Target
     from src.protocols import get_protocol_module

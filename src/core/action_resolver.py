@@ -337,17 +337,24 @@ def ask_words(action: OfferedAction) -> str:
     return "\n\n".join(filter(None, (action.doubt, action.note, warning, read)))
 
 
+#: Said in place of the note that the board is asked its number first, by a window that writes
+#: an action with no question to the board (:func:`ask_words_without_check`).
+NOT_ASKED_FIRST = ("This window does not ask the board which network the number stands for now "
+                   "before it sends the action.")
+
+
 def ask_words_without_check(offers: Iterable[PortActions], port: str, name: str,
                             lines: tuple[str, ...], danger: str,
                             settings: dict[str, Any] | None) -> str:
-    """The words a person is asked with before *lines*, of the action *name*, are written to
-    *port* with *danger* and no question to the board first, as :func:`execute_action` writes
-    them, or ``""`` when nothing is asked. The action *offers* give for *port* with these lines
-    is asked about when its row is in doubt, whatever *settings* say, as
-    :func:`run_target_action` asks, and otherwise when *settings* ask for its danger
-    (:func:`safety.should_confirm`). Its words are :func:`ask_words`, less the note that says
-    the board is asked its number first. When *offers* give no such action, as when its lines
-    changed since the list was made, the danger alone decides, with the warning over *lines*."""
+    """Return the confirmation text for :func:`execute_action`, or ``""`` if none is
+    due. Match *port* and *lines* against *offers*. A doubtful row always needs
+    confirmation, as in :func:`run_target_action`. Otherwise *settings* decide by danger
+    (:func:`safety.should_confirm`).
+
+    Use :func:`ask_words` with :data:`NOT_ASKED_FIRST` because the board won't be asked
+    its number. If no offer matches, as when the lines changed, use only the danger
+    warning for *lines*.
+    """
     offered = next((action for offer in offers if offer.port == port
                     for action in offer.actions if action.name == name and action.lines == lines),
                    None)
@@ -356,7 +363,8 @@ def ask_words_without_check(offers: Iterable[PortActions], port: str, name: str,
         return ""
     if offered is None:
         return safety.lab_only_warning_text(as_one(lines), danger)
-    return ask_words(replace(offered, danger=danger, note="" if offered.check else offered.note))
+    return ask_words(replace(offered, danger=danger,
+                             note=NOT_ASKED_FIRST if offered.check else offered.note))
 
 
 #: The most questions whose words the app keeps (:class:`AskedWords`).
