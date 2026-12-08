@@ -352,9 +352,12 @@ def enforce(ui: str | None) -> bool:
 
 #: What the console asks once the owner is in, while the vault still opens with a factor the
 #: policy does not ask for alone and no recovery code is proven. With one proven, the question
-#: is only whether to take the way in away now (PROVEN_QUESTION).
+#: is only whether to take the way in away now (PROVEN_QUESTION). Under ``both`` no yes is
+#: offered: only a code proven to open the vault makes it need the two together.
 STILL_OPENS_QUESTION = ("  Type YES to go on without a recovery code, CODE to make one now, the "
                         "recovery code you have to prove it, or press Enter to leave it for now: ")
+BOTH_QUESTION = ("  Type CODE to make a recovery code now, the recovery code you have to prove "
+                 "it, or press Enter to leave it for now: ")
 PROVEN_QUESTION = "  Type YES to take that way in away now, or press Enter to leave it for now: "
 #: Said, with what still opens the vault, when a recovery code is proven to open it.
 _PROVEN = "The recovery code that was seen to open this vault stays the other way in."
@@ -365,7 +368,8 @@ def _ask_about_what_still_opens(gui: bool, typed: Optional[str]) -> None:
     ask for alone, tell what taking it away costs, and offer the choices. Asked at every
     unlock until it is done. This is the one place an unlock takes such a way in away, and only
     on the answer given here. A recovery code proven to open the vault makes the price needless,
-    and the owner is still asked."""
+    and the owner is still asked. Under ``both`` there is no yes: only a code changes it over,
+    so a window asks nothing and the console asks for the code."""
     still = gate_admin.what_still_opens()
     if not still or _CURRENT_VAULT is None:
         return
@@ -374,7 +378,11 @@ def _ask_about_what_still_opens(gui: bool, typed: Optional[str]) -> None:
         _ask_with_a_proven_code(gui, f"{still} {_PROVEN}", policy, typed)
         return
     price = gate_admin.price(policy)
+    yes_answers = policy != "both"
     if gui:
+        if not yes_answers:
+            # The window has a yes and nothing else to offer; the unlock prompt said what to do.
+            return
         try:
             from src.ui.dialogs import ask_after_unlock
             yes = ask_after_unlock(
@@ -393,9 +401,9 @@ def _ask_about_what_still_opens(gui: bool, typed: Optional[str]) -> None:
               "to finish it.", file=sys.stderr)
         return
     print(price, file=sys.stderr)
-    answer = _answer(STILL_OPENS_QUESTION)
+    answer = _answer(STILL_OPENS_QUESTION if yes_answers else BOTH_QUESTION)
     code = pk.recovery_match(answer)
-    if answer == "YES":
+    if answer == "YES" and yes_answers:
         _finish_the_policy(policy, typed, without_code=True)
     elif answer == "CODE":
         if _new_recovery_code(_CURRENT_VAULT):

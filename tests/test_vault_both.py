@@ -1601,8 +1601,8 @@ def at_the_console(monkeypatch, typed_password, *answers):
     return asked
 
 
-QUESTION = ("  Type YES to go on without a recovery code, CODE to make one now, the recovery "
-            "code you have to prove it, or press Enter to leave it for now: ")
+QUESTION = ("  Type CODE to make a recovery code now, the recovery code you have to prove it, or "
+            "press Enter to leave it for now: ")
 
 
 def test_the_console_unlock_asks_and_leaves_it_on_enter_and_asks_again(home, monkeypatch,
@@ -1621,15 +1621,17 @@ def test_the_console_unlock_asks_and_leaves_it_on_enter_and_asks_again(home, mon
     assert home.header.read_bytes() == before
 
 
-def test_the_console_unlock_goes_on_with_yes(home, monkeypatch, capsys):
+def test_the_console_unlock_takes_yes_as_enter_under_both(home, monkeypatch, capsys):
     a_gate_with_both(home, code=False)
-    at_the_console(monkeypatch, "p0", "YES")
+    before = home.header.read_bytes()
+    asked = at_the_console(monkeypatch, "p0", "YES")
 
     assert access_gate.enforce("console") is True
 
-    assert gate_admin.vault_both() == "waiting"
+    assert asked == [QUESTION] and gate_admin.vault_both() == "waiting"
     said = capsys.readouterr().err
-    assert "Not finished. " + gate_admin.price("both") in said
+    assert "Left as it is. You are asked again at the next unlock." in said
+    assert "Not finished." not in said and home.header.read_bytes() == before
 
 
 def test_the_console_unlock_takes_the_code_typed_as_proof(home, monkeypatch, capsys):
@@ -1692,17 +1694,27 @@ def at_the_window(monkeypatch, answer):
 
 
 @pytest.mark.parametrize("answer", [True, False])
-def test_a_windowed_unlock_asks_in_a_window(home, monkeypatch, answer):
+def test_a_windowed_unlock_offers_no_yes_under_both(home, monkeypatch, answer):
     a_gate_with_both(home, code=False)
     asked = at_the_window(monkeypatch, answer)
 
     assert access_gate.enforce("desktop") is True
 
-    assert asked == [WAITING_WORDS + "\n\n" + gate_admin.price("both")
+    assert asked == [] and gate_admin.vault_both() == "waiting"
+
+
+@pytest.mark.parametrize("answer, gone", [(True, True), (False, False)])
+def test_a_windowed_unlock_still_asks_about_a_kept_slot(home, monkeypatch, answer, gone):
+    an_old_password_policy_gate(home)
+    asked = at_the_window(monkeypatch, answer)
+
+    assert access_gate.enforce("desktop") is True
+
+    assert asked == [ONE_FACTOR_WORDS + "\n\n" + gate_admin.price("password")
                      + "\n\nTo make a recovery code first, choose Not now and make one in "
                      "Settings, Access Gate: once it is confirmed, the next unlock finishes "
                      "this."]
-    assert gate_admin.vault_both() == "waiting"
+    assert reads_what_was_stored({"key": home.key()}) is not gone
 
 
 def test_an_unlock_with_a_proven_code_keeps_a_kept_slot_until_it_is_answered(home):
