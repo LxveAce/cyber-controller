@@ -68,7 +68,8 @@ def test_a_reply_that_does_not_match_ends_the_run_without_the_pattern(tmp_path, 
 
 
 def test_a_reply_that_matches_goes_on_and_the_met_checks_are_said_as_before(tmp_path):
-    steps = [MacroStep(JOIN, expected_response=SECRET), MacroStep("scanall", expected_response="AP")]
+    steps = [MacroStep(JOIN, expected_response=SECRET),
+             MacroStep("scanall", expected_response="AP")]
     replies = iter([f"joined {SECRET}", "AP list"])
 
     sent, _messages, ended = played(tmp_path, steps, read_response=lambda _timeout: next(replies))
