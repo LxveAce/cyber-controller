@@ -1946,3 +1946,38 @@ def test_the_command_asks_the_price_before_it_asks_for_a_secret(home, monkeypatc
                                                  ["answer", "secret"])
     assert (gate_admin.vault_both() == "done") is (answer == "YES")
     capsys.readouterr()
+
+
+def test_a_vault_made_to_need_both_by_an_earlier_yes_is_kept(home, monkeypatch, capsys):
+    _code, opened = a_joint_gate(home)
+    gate_admin.remove_recovery_code(opened, without_code=True)
+    assert slots() == {"both"}
+    access_gate.revoke_current_vault()
+    granted, opened = home.unlock("p0")
+    assert granted and reads_what_was_stored({"password": b"p0", "key": home.key()})
+    no_header_is_written(monkeypatch)
+
+    gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+
+    assert pk.get_policy() == "both" and slots() == {"both"}
+    access_gate.status_cli()
+    assert ("and nothing else does: if either one is lost, everything in it is lost for good"
+            in capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("how", ["at the next unlock with the pair", "by choosing both again"])
+def test_a_joint_change_left_by_an_earlier_yes_is_finished(home, how):
+    _code, opened = an_either_gate(home, code=False)
+    opened.ensure(vault.JOINT, vault.joint_secret(b"p0", home.key()))
+    pk.set_policy("both")
+
+    if how == "by choosing both again":
+        gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+    else:
+        access_gate.revoke_current_vault()
+        home.unlock("p0")
+
+    assert gate_admin.vault_both() == "done" and slots() == {"both"}
+    assert reads_what_was_stored({"password": b"p0", "key": home.key()})
+    assert not reads_what_was_stored({"password": b"p0"})
+    assert not reads_what_was_stored({"key": home.key()})
