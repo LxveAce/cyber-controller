@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.config import settings
-from src.core import flash_core, updater
+from src.core import flash_core, relaunch_args, updater
 from src.core import self_update as su
 from src.core import update_checker as uc
 from src.core.cross_comm import EventBus, TargetPool
@@ -787,3 +787,91 @@ def test_no_answer_promises_a_way_back_to_the_program_it_replaces():
                          re.IGNORECASE)
     for text in words:
         assert not promise.search(text), text
+
+
+NOTICE_PATH = PATH + "/notice"
+
+
+@pytest.fixture
+def leftovers(home):
+    """A notice, a staged update, a part file and launch settings beside the stand-in program."""
+    home.notice.write_bytes(b"update did not apply - a stand-in")
+    files = {home.program / (NAME + ".new"): CHECKED,
+             home.program / (NAME + ".part"): b"part of a download, a stand-in",
+             Path(relaunch_args.sidecar_path(str(home.exe), "a" * 32)): b"[]"}
+    for path, data in files.items():
+        path.write_bytes(data)
+    return files
+
+
+@pytest.mark.parametrize("desktop", [True, False], ids=["window", "browser at this computer"])
+def test_a_dismiss_removes_the_notice_and_nothing_else(home, make, leftovers, desktop):
+    rig = make(desktop=desktop)
+    assert rig.read()["last_update_not_applied"] == "update did not apply - a stand-in"
+    answer = rig.post(NOTICE_PATH, {})
+    assert answer.status_code == 200
+    assert answer.get_json()["last_update_not_applied"] is None
+    assert not home.notice.exists()
+    for path, data in leftovers.items():
+        assert path.read_bytes() == data
+    assert home.exe.read_bytes() == b"the running build, a stand-in that is never run"
+
+
+@pytest.mark.parametrize("options, ask", [
+    ({}, {"addr": "192.0.2.7"}),
+    ({}, {"headers": {"X-Forwarded-For": "203.0.113.9"}}),
+    ({"local": False}, {}),
+])
+def test_a_dismiss_not_asked_at_this_computer_leaves_the_notice(home, make, leftovers,
+                                                              monkeypatch, options, ask):
+    monkeypatch.setattr(su, "clear_failed_update", refuse("the dismiss"))
+    assert refusal(make(**options).post(NOTICE_PATH, {}, **ask)) == (403, {
+        "error": "not_here",
+        "message": "The notice of an update that was not put in place is dismissed only at this "
+                   "computer. It was not dismissed."})
+    assert home.notice.exists()
+
+
+def test_a_source_copy_has_no_notice_to_dismiss(home, rig, leftovers, monkeypatch):
+    monkeypatch.setattr(su, "is_frozen", lambda: False)
+    monkeypatch.setattr(su, "clear_failed_update", refuse("the dismiss"))
+    assert refusal(rig.post(NOTICE_PATH, {})) == (409, {
+        "error": "not_built",
+        "message": "This copy runs from source, and only a built copy has this notice. Nothing "
+                   "was removed."})
+    assert home.notice.exists()
+
+
+@pytest.mark.parametrize("body", [{"notice": "all"}, {"path": str(Path("C:/x.new"))}, [], None])
+def test_a_dismiss_names_nothing(home, rig, leftovers, body):
+    assert refusal(rig.post(NOTICE_PATH, body)) == (400, {
+        "error": "invalid", "message": "Send {}, and nothing else."})
+    assert home.notice.exists()
+
+
+NOTICE_ORDER = ("sign-in", "csrf", "here", "body", "frozen")
+NOTICE_REFUSED = {"sign-in": (401, None), "csrf": (403, None), "here": (403, "not_here"),
+                  "body": (400, "invalid"), "frozen": (409, "not_built")}
+
+
+@pytest.mark.parametrize("level", NOTICE_ORDER)
+def test_each_refusal_of_a_dismiss_answers_before_anything_after_it_is_asked(home, make,
+                                                                           leftovers,
+                                                                           monkeypatch, level):
+    def upto(name):
+        return NOTICE_ORDER.index(level) <= NOTICE_ORDER.index(name)
+
+    rig = make()
+    monkeypatch.setattr(su, "clear_failed_update", refuse("the dismiss"))
+    if upto("csrf"):
+        monkeypatch.setattr(update_install_api.gate_api, "made_here", refuse("made_here"))
+    monkeypatch.setattr(su, "is_frozen", (lambda: False) if level == "frozen"
+                        else refuse("is_frozen"))
+    answer = rig.post(NOTICE_PATH, {"notice": "all"} if upto("body") else {},
+                      csrf=not upto("csrf"), signed_in=level != "sign-in",
+                      addr="192.0.2.7" if upto("here") else "127.0.0.1")
+    status, error = NOTICE_REFUSED[level]
+    assert answer.status_code == status
+    if error is not None:
+        assert answer.get_json()["error"] == error
+    assert home.notice.exists()

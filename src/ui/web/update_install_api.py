@@ -48,6 +48,11 @@ NO_CHECK = ("This run of the app has no update check, so it offers no update. No
 CHECK_AGAIN = "Check for updates again. The last check did not offer {tag}."
 SEND_RESTART = 'Send {"confirm": "restart-to-install"}, and nothing else.'
 NOTHING_STAGED = "Nothing is downloaded yet."
+NOTICE_NOT_HERE = ("The notice of an update that was not put in place is dismissed only at this "
+                   "computer. It was not dismissed.")
+SEND_NOTHING = "Send {}, and nothing else."
+NO_NOTICE = ("This copy runs from source, and only a built copy has this notice. Nothing was "
+             "removed.")
 NOT_HANDED_OVER = ("The update could not be handed over: {error}. {tag} stays downloaded and "
                    "checked, and the program you are running was not changed. You can try again.")
 SAID = {
@@ -220,3 +225,19 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
             log.info("Update %s is handed over", tag)
         close = app.extensions["cc_close_hold"].close_when_safe()
         return jsonify({**state(), "close": asdict(close)})
+
+    @app.route("/api/updates/install/notice", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def update_install_notice():
+        """Dismiss the notice of an update that was not put in place, and remove nothing else.
+        A browser at this computer may: dismissing a notice ends nothing."""
+        if not here():
+            return refused(403, "not_here", NOTICE_NOT_HERE)
+        if request.get_json(silent=True) != {}:
+            return refused(400, "invalid", SEND_NOTHING)
+        if not self_update.is_frozen():
+            return refused(409, "not_built", NO_NOTICE)
+        self_update.clear_failed_update()
+        log.info("The notice of an update that was not put in place was dismissed")
+        return jsonify(state())
