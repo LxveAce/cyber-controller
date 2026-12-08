@@ -1,0 +1,122 @@
+"""Only the runner may receive the original command. Redact passwords from every saved or
+displayed form, including refusals and imported output. A fake process tree stands in for
+Nmap.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import shlex
+from xml.sax.saxutils import quoteattr
+
+import pytest
+
+from src.core.recon.nmap_command import recorded
+from src.core.recon.nmap_xml import parse_nmap_xml
+
+pytest_plugins = ("tests.test_web_recon_api",)
+
+SECRET = "q7R8s9T0u1V2"
+
+
+def exposed(text: str, secret: str = SECRET) -> bool:
+    """Whether *text* holds four characters of *secret* in a row."""
+    return any(secret[at:at + 4] in text for at in range(len(secret) - 3))
+
+
+def nmap_file(line: str) -> bytes:
+    """A whole Nmap XML file with *line* as the command line in its root."""
+    return (f"<nmaprun scanner='nmap' args={quoteattr(line)} version='7.95'>"
+            "<runstats><finished time='1' elapsed='0.1' exit='success'/></runstats>"
+            "</nmaprun>").encode()
+
+
+def nmap_quote(word: str) -> str:
+    """*word* as Nmap writes it into the root of its XML."""
+    escaped = word.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"' if any(char.isspace() for char in word) else escaped
+
+
+def started_records(rig, caplog, command: str, targets: str) -> tuple[dict, str]:
+    """Start an Nmap scan of *command* on *targets* through the route, let it end, and give
+    every record a person can read of it, with the scan's id."""
+    caplog.set_level(logging.DEBUG)
+    body = {"engine": "nmap", "command": command, "targets": targets, "confirm": True}
+    response = rig.post("/api/recon/scans", body)
+    assert response.status_code == 202, response.get_json()
+    scan_id = response.get_json()["scan"]["id"]
+    assert rig.first_call()["command"].args == (*shlex.split(command), *targets.split())
+    rig.finish(scan_id)
+    return {
+        "start": response.get_data(as_text=True),
+        "scan": json.dumps(rig.service.get(scan_id)[0].__dict__),
+        "disk": (rig.root / scan_id / "scan.json").read_text(encoding="utf-8"),
+        "list": rig.get("/api/recon/scans").get_data(as_text=True),
+        "detail": rig.get(f"/api/recon/scans/{scan_id}").get_data(as_text=True),
+        "json": rig.get(f"/api/recon/scans/{scan_id}/export?format=json").get_data(as_text=True),
+        "audit": repr(rig.audit.records),
+        "logs": caplog.text,
+    }, scan_id
+
+
+def imported_records(rig, data: bytes) -> tuple[dict, str]:
+    response = rig.client.post("/api/recon/import?name=imported.xml", data=data,
+                               headers={"X-CSRF-Token": "tok"}, content_type="application/xml")
+    assert response.status_code == 201, response.get_json()
+    scan_id = response.get_json()["scan"]["id"]
+    return {
+        "upload": response.get_data(as_text=True),
+        "disk": (rig.root / scan_id / "scan.json").read_text(encoding="utf-8"),
+        "list": rig.get("/api/recon/scans").get_data(as_text=True),
+        "detail": rig.get(f"/api/recon/scans/{scan_id}").get_data(as_text=True),
+        "json": rig.get(f"/api/recon/scans/{scan_id}/export?format=json").get_data(as_text=True),
+        "audit": repr(rig.audit.records),
+    }, scan_id
+
+
+def raw_export(rig, scan_id: str) -> bytes:
+    answer = rig.get(f"/api/recon/scans/{scan_id}/export?format=xml")
+    data = answer.data
+    answer.close()
+    return data
+
+
+def test_a_bounce_password_is_kept_nowhere_and_nmap_gets_it(rig, caplog):
+    records, scan_id = started_records(rig, caplog, f"-b user:{SECRET}@relay.invalid:21",
+                                       "192.0.2.1")
+
+    assert not {name: text for name, text in records.items() if exposed(text)}
+    assert rig.service.get(scan_id)[0].command == (
+        "nmap -b user:[removed]@relay.invalid:21 192.0.2.1")
+
+
+@pytest.mark.parametrize("args, kept", [
+    (("-b", "user:S3cr3tW0@relay.invalid:21"), "nmap -b user:[removed]@relay.invalid:21"),
+    (("-buser:S3cr3tW0@relay.invalid",), "nmap -buser:[removed]@relay.invalid"),
+    (("-Fb", "user:S3cr3tW0@relay.invalid"), "nmap -Fb user:[removed]@relay.invalid"),
+    (("-b", "a:b:S3cr3tW0@x@relay.invalid"), "nmap -b a:[removed]@relay.invalid"),
+    (("-b", "S3cr3tW0@relay.invalid"), "nmap -b [removed]"),
+    (("-bS3cr3tW0@relay.invalid",), "nmap -b[removed]"),
+    (("-b", "relay.invalid:21"), "nmap -b relay.invalid:21"),
+    (("--", "-b", "u:S3cr3tW0@relay.invalid"), "nmap -- -b u:[removed]@relay.invalid"),
+    (("-sV", "-b", "u:S3cr3tW0@relay.invalid", "192.0.2.2"),
+     "nmap -sV -b u:[removed]@relay.invalid 192.0.2.2"),
+    (("-sV", "-b"), "nmap -sV -b"),
+    (("-vb", "u:S3cr3tW0@relay.invalid"), "nmap -vb u:S3cr3tW0@relay.invalid"),
+])
+def test_the_bounce_value_keeps_its_user_and_host(args, kept):
+    assert recorded(args) == kept
+
+
+@pytest.mark.parametrize("line", [
+    f"nmap -b user:{SECRET}@relay.invalid:21 host.invalid",
+    f"nmap -sV -Fbuser:{SECRET}@relay.invalid host.invalid",
+])
+def test_an_imported_bounce_password_is_kept_nowhere_but_in_the_file(rig, line):
+    assert not exposed(parse_nmap_xml(nmap_file(line)).command)
+    data = nmap_file(line)
+
+    records, scan_id = imported_records(rig, data)
+
+    assert not {name: text for name, text in records.items() if exposed(text)}
+    assert raw_export(rig, scan_id) == data

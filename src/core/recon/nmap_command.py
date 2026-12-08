@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import shlex
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from src.core.command_secrets import REMOVED
 
@@ -189,43 +190,70 @@ _ADDRESS = re.compile(r"(?:^|(?<=[,=]))[A-Za-z][A-Za-z0-9+.-]*://")
 _PASSWORD = re.compile(r"[^/:@]*:(.*)@", re.DOTALL)
 
 
-def _passwords(word: str) -> tuple[str, ...] | None:
-    """The parts of *word* kept around each password written inside an address, alone or in a
-    list joined by commas, or None when it holds none. A password may hold an @ of its own, so
-    it runs to the last @ before the next address."""
+class _Cut(NamedTuple):
+    """A stretch of a word that the record takes out."""
+    start: int
+    end: int
+
+
+def _passwords(word: str) -> tuple[_Cut, ...]:
+    """Each password written inside an address in *word*, alone or in a list joined by commas.
+    A password may hold an @ of its own, so it runs to the last @ before the next address."""
     found = list(_ADDRESS.finditer(word))
     cuts = []
     for address, following in zip(found, [*found[1:], None]):
         password = _PASSWORD.match(word, address.end(),
                                    following.start() if following else len(word))
         if password:
-            cuts += password.span(1)
-    if not cuts:
-        return None
-    edges = [0, *cuts, len(word)]
-    return tuple(word[start:end] for start, end in zip(edges[::2], edges[1::2]))
+            cuts.append(_Cut(*password.span(1)))
+    return tuple(cuts)
 
 
-def _masks(words: list[str] | tuple[str, ...]) -> list[tuple[str, ...] | None]:
-    """For each word, None when the record keeps it, or the parts it keeps of it, with
-    [removed] in place of what lies between them.
+def _bounce(value: str, start: int) -> tuple[_Cut, ...]:
+    """The password in the value of -b, which begins at *start* of its word. Nmap's form is
+    <username>:<password>@<server>:<port>, and <username>:<password>@ may be left out. With an
+    @ and no colon before it, the parts cannot be told, and the whole value goes."""
+    last = value.rfind("@")
+    if last < 0:
+        return ()
+    colon = value.find(":", 0, last)
+    if colon < 0:
+        return (_Cut(start, start + len(value)),)
+    return (_Cut(start + colon + 1, start + last),)
+
+
+def _masks(words: list[str] | tuple[str, ...]) -> list[tuple[_Cut, ...]]:
+    """For each word, the stretches of it the record takes out, none when it keeps it whole.
 
     The value of --script-args goes: a script's password is given there, and where it ends
     inside the value cannot be told without Nmap's own syntax for script arguments, so the
     whole value goes. Nmap reads the next word as the value when none follows =, also when
     that word is a target. After -- the app reads no option, but a person who wrote a password
     there wrote a password, so the record reads those words the same. So it does a password
-    inside an address, <scheme>://<name>:<password>@<rest>, wherever it stands."""
+    inside an address, <scheme>://<name>:<password>@<rest>, wherever it stands, and the
+    password of -b, attached to it, in a group such as -Fb, or the next word."""
     masks = [_passwords(word) for word in words]
-    for index in range(len(words)):
-        name, equals, _value = words[index].partition("=")
+    for index, word in enumerate(words):
+        name, equals, _value = word.partition("=")
         option = _long_name(name)
+        following = index + 1 < len(words)
         if len(option) > len("--script") and "--script-args".startswith(option):
             if equals:
-                masks[index] = (f"{name}=", "")
-            elif index + 1 < len(words):
-                masks[index + 1] = ("", "")
+                masks[index] = (_Cut(len(name) + 1, len(word)),)
+            elif following:
+                masks[index + 1] = (_Cut(0, len(words[index + 1])),)
+        bounce = next((value for letter, value in _short_options(word) if letter == "b"), None)
+        if bounce:
+            masks[index] = _bounce(bounce, len(word) - len(bounce))
+        elif bounce is not None and following:
+            masks[index + 1] = _bounce(words[index + 1], 0)
     return masks
+
+
+def _kept(word: str, cuts: tuple[_Cut, ...]) -> tuple[str, ...]:
+    """The parts of *word* the record keeps around *cuts*."""
+    edges = [0, *(edge for cut in cuts for edge in cut), len(word)]
+    return tuple(word[start:end] for start, end in zip(edges[::2], edges[1::2]))
 
 
 def _masked(kept: tuple[str, ...]) -> str:
@@ -235,8 +263,8 @@ def _masked(kept: tuple[str, ...]) -> str:
 def recorded(args: tuple[str, ...]) -> str:
     """The command as a scan keeps it: ``nmap`` and each word of *args* as ``shlex.join``
     quotes it, with a secret written as [removed]."""
-    return " ".join(("nmap", *(shlex.quote(word) if kept is None else _masked(kept)
-                               for word, kept in zip(args, _masks(args)))))
+    return " ".join(("nmap", *(_masked(_kept(word, cuts)) if cuts else shlex.quote(word)
+                               for word, cuts in zip(args, _masks(args)))))
 
 
 #: A word of the command line Nmap writes into the root of its XML: it ends at whitespace
@@ -254,9 +282,9 @@ def recorded_line(line: str) -> str:
     words = [_LINE_QUOTING.sub(lambda quoting: quoting.group(1) or "", match.group())
              for match in found]
     parts, last = [], 0
-    for match, kept in zip(found, _masks(words)):
-        if kept is not None:
-            parts += [line[last:match.start()], _masked(kept)]
+    for match, word, cuts in zip(found, words, _masks(words)):
+        if cuts:
+            parts += [line[last:match.start()], _masked(_kept(word, cuts))]
             last = match.end()
     return "".join([*parts, line[last:]])
 
