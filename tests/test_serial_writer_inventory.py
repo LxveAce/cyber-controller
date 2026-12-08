@@ -1,13 +1,7 @@
-"""Every place that can put bytes on a board's serial port is known.
-
-A board waiting at a Dead Man's Switch prompt can count any line as a wrong password, so one
-write that skips ``DeviceManager.send_text`` is enough to cost a board an attempt. This test walks
-``src/`` for every use of a serial writer and fails on any that is not in the serial layer, not a
-file or pipe, and not listed below with its reason. A new write site has to be argued for here.
-
-It reads names, so it has one blind spot: a serial connection held in a variable named like one of
-the file handles in ``NOT_A_BOARD`` would pass. The writers only a serial connection has are
-caught whatever the variable is called.
+"""At a Dead Man's Switch prompt, any line can cost a password attempt. Check for serial writes
+outside DeviceManager.send_text and require a reason for each exception. This name-based check
+can miss a connection named like a file in NOT_A_BOARD. Serial-specific writer names are
+always checked.
 """
 from __future__ import annotations
 
@@ -19,9 +13,6 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 WRITERS = {"write", "write_receipt", "write_bytes", "write_bytes_receipt",
            "write_bound_bytes_receipt", "send_interrupt", "send_interrupt_receipt"}
 SERIAL_ONLY = WRITERS - {"write", "write_bytes"}
-
-# The serial layer: the connection itself, the manager that admits every write, and the drivers
-# the manager calls once a write is admitted.
 LAYER = {"core/serial_handler.py", "core/device_manager.py", "core/drivers/__init__.py"}
 
 # What the tree calls its files, pipes, archives and paths today.
@@ -39,6 +30,22 @@ MESH_OWNER_NAMES = {"prepare_mesh_session", "MeshConnectionSession", "MeshWireOw
                     "OrderedSerialBinding"}
 
 ALLOWED = {
+    ("core/device_manager.py", "DeviceManager.unlock_gate.answer", "wire.conn", "write"):
+        "the person's gate answer is the sole write allowed while the gate is held",
+    ("core/device_manager.py", "DeviceManager.send_bytes", "conn", "write_bytes"):
+        "the manager admits raw bytes against the port and gate before this write",
+    ("core/drivers/__init__.py", "TextCliDriver.deliver_text", "conn", "write"):
+        "the text driver's admitted command reaches the connection here",
+    ("core/drivers/__init__.py", "TextCliDriver.deliver_interrupt", "conn", "write_bytes"):
+        "the text driver's admitted interrupt reaches the connection here",
+    ("core/drivers/__init__.py", "StreamDriver.deliver_raw", "conn", "write_bytes"):
+        "the stream driver's admitted raw bytes reach the connection here",
+    ("core/serial_handler.py", "SerialConnection._run_write_payload_attempt",
+     "serial_handle", "write"):
+        "the connection writes the payload already admitted by its caller",
+    ("core/serial_handler.py", "SerialConnection._perform_write_transport_attempt",
+     "serial_handle", "write"):
+        "the connection writes the transport attempt already admitted by its caller",
     ("core/handshake.py", "_probe_write_completed"):
         "the probe's one write of one line. probe_device hands it to the caller's admitted() "
         "wrapper, which is DeviceManager.identify checking the port under its write lock",
@@ -102,12 +109,15 @@ def _sites():
 
 def _unexplained(sites):
     out = []
+    seen = set()
     for rel, function, receiver, writer in sites:
-        if rel in LAYER or rel in QT_WINDOW or rel in NOT_WIRED_IN:
+        if rel in QT_WINDOW or rel in NOT_WIRED_IN:
             continue
-        if writer not in SERIAL_ONLY and receiver in NOT_A_BOARD:
+        if rel not in LAYER and writer not in SERIAL_ONLY and receiver in NOT_A_BOARD:
             continue
-        if (rel, function, receiver, writer) in ALLOWED:
+        site = rel, function, receiver, writer
+        if site in ALLOWED and site not in seen:
+            seen.add(site)
             continue
         # A function nested in an allowed one (a closure that performs the write) is the same site.
         if any((rel, function[:end]) in ALLOWED
@@ -128,12 +138,23 @@ def test_no_write_to_a_board_bypasses_the_device_manager():
 def test_the_inventory_fails_on_a_write_added_outside_the_list():
     tree_sites = _sites()
     for added in (("core/cross_comm_hub.py", "CrossCommHub.send_to_port", "conn", "write"),
+                  ("core/device_manager.py", "DeviceManager.unadmitted", "conn", "write"),
+                  ("core/device_manager.py", "DeviceManager.unadmitted", "f", "write"),
+                  ("core/serial_handler.py", "SerialConnection.unadmitted", "conn", "write"),
+                  ("core/drivers/__init__.py", "Driver.unadmitted", "conn", "write"),
                   ("core/new_feature.py", "poll", "self._conn", "write"),
                   ("core/new_feature.py", "", "link", "write_bytes"),
                   ("core/flock.py", "FlockSession.checkpoint", "f", "write_receipt"),
                   ("ui/web/app.py", "create_app.api_command", "conn", "send_interrupt")):
         flagged = _unexplained(tree_sites + [added])
         assert len(flagged) == 1 and added[0] in flagged[0], added
+
+
+def test_the_inventory_fails_on_a_second_write_at_an_allowed_layer_site():
+    site = ("core/device_manager.py", "DeviceManager.send_bytes", "conn", "write_bytes")
+
+    assert _unexplained(_sites() + [site]) == [
+        "core/device_manager.py  [DeviceManager.send_bytes]  conn.write_bytes"]
 
 
 def test_every_allowance_still_names_a_real_site():
