@@ -2,19 +2,8 @@
 Elsewhere -p and -s may be ports or indices. Mask whole words repeated anywhere in the run,
 ignoring case and quotes, including words withheld because the password's end is unclear.
 
-A flag of a firmware table is read where a person joined its value to it (``join -a 0 -p=x``) as
-where they wrote a space. Only in a command that starts with the table entry's own words: ``-p``
-and ``-s`` are a port or an index in other commands, and those are kept as typed.
-
-A word that is the same as a password taken out, in the same command or in another line of the
-same run, is taken out too, whatever its case and with or without quotes. Only a whole word, and
-the password's first word: a part of a word, or a later word of a password with a space in it,
-is kept.
-
-A diagnostics report reads commands with ``password_start``, which neither rule changes. What it
-found in every line of the tests' lists that holds a word a table's command starts with is kept
-in ``tests/fixtures/password_start_kept_answers.json``, by the line's digest, as the code gave it
-before these rules.
+Diagnostics use password_start independently.
+tests/fixtures/password_start_kept_answers.json records its expected answers by line digest.
 """
 from __future__ import annotations
 
@@ -153,8 +142,8 @@ def test_a_limit_a_word_that_holds_the_password_among_other_letters_is_kept():
         "apcred hunter2-guest [removed]", True)
 
 
-def test_a_limit_a_word_that_is_a_later_word_of_a_password_with_a_space_is_kept():
-    assert without_secrets('wifi add home "my home"') == ("wifi add home [removed]", True)
+def test_a_later_word_of_a_password_with_a_space_is_taken_out_too():
+    assert without_secrets('wifi add home "my home"') == ("wifi add [removed] [removed]", True)
 
 
 def test_a_limit_a_report_still_shows_a_word_that_is_the_same_as_the_password():
