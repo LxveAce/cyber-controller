@@ -93,6 +93,12 @@ def _map_from_header(fields: List[str]) -> Optional[Dict[str, int]]:
     return idx if all(k in idx for k in _REQUIRED) else None
 
 
+def _div_map_from_header(fields: List[str]) -> Optional[Dict[str, int]]:
+    cols = {name.strip().lstrip("﻿").strip().lower(): i
+            for i, name in enumerate(fields)}
+    return cols if {"epoch_ms", "lat", "lon", "ssid", "bssid"} <= cols.keys() else None
+
+
 def _csv_rows(text: str) -> Iterator[List[str]]:
     return csv.reader(io.StringIO(text, newline=""))
 
@@ -247,8 +253,7 @@ def sniff_wardrive_format(text: str) -> str:
         first = fields[0]
         if first.startswith("WigleWifi-"):
             return "wigle"
-        names = {field.strip().lower() for field in fields}
-        if {"epoch_ms", "lat", "lon", "ssid", "bssid"} <= names:
+        if _div_map_from_header(fields) is not None:
             return "div_native"
         if _map_from_header(fields) is not None or _MAC_RE.fullmatch(first):
             return "wigle"
@@ -293,10 +298,11 @@ def div_native_to_points(text: str) -> "list[tuple[float, float, str, str]]":
         for row in reader:
             if not row:
                 continue
+            header = _div_map_from_header(row)
+            if header is not None:
+                cols = header
+                continue
             if cols is None:
-                names = {name.strip().lstrip("﻿").lower(): i for i, name in enumerate(row)}
-                if {"epoch_ms", "lat", "lon", "ssid", "bssid"} <= names.keys():
-                    cols = names
                 continue
             try:
                 lat = float(row[cols["lat"]])
