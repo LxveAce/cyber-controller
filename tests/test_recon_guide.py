@@ -76,7 +76,9 @@ def test_what_the_guide_says_is_added_to_a_command_is_what_is_added():
     assert own == ["nmap", "-oX", "scan.xml", "-sn", "--stats-every", "10s"]
 
 
-@pytest.mark.parametrize("command", ["-oX out.xml", "-oA out", "--resume scan.gnmap"])
+@pytest.mark.parametrize("command", [
+    "-oX out.xml", "-oA out", "-oN out.txt", "-oG out.gnmap", "-oS out.txt", "-oM out.txt",
+    "-oH out.html", "-o out.txt", "-m out.txt", "-open", "--resume scan.gnmap"])
 def test_the_options_the_guide_says_are_refused_are_refused(command):
     assert f"`{command.split()[0]}`" in bullet("What is refused")
     with pytest.raises(NmapCommandError):
@@ -84,7 +86,14 @@ def test_the_options_the_guide_says_are_refused_are_refused(command):
 
 
 def test_nothing_else_is_said_to_be_refused():
-    assert sorted(named(bullet("What is refused"))) == ["--resume", "-oA", "-oX"]
+    assert sorted(named(bullet("What is refused"))) == [
+        "--resume", "-m", "-o", "-oA", "-oG", "-oH", "-oM", "-oN", "-oS", "-oX", "-open"]
+
+
+def test_a_format_the_guide_says_prints_into_output_runs():
+    said = bullet("Nmap's other formats")
+    assert "`-oG -`" in said and "**Output**" in said
+    assert parse_command("-oG -").args == ("-oG", "-")
 
 
 def _asks(label: str) -> list[list[str]]:

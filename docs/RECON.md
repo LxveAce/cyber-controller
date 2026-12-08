@@ -39,7 +39,13 @@ the day you install it.
 - **What is added**: `-oX`, pointing at the scan's own folder, so the results can be read back, and
   `--stats-every 2s` for the progress bar unless you set `--stats-every` yourself.
 - **What is refused**: `-oX` and `-oA`, because the XML is already written and **Export** hands it
-  to you, and `--resume`, which replays another scan's file. Each is refused with the reason.
+  to you; `-oN`, `-oG`, `-oS`, `-oM`, `-oH` and the old one-letter `-o` and `-m`, which would write
+  an output file of their own outside the scan's folder; and `--resume`, which replays another
+  scan's file. Each is refused with the reason. A long option written with one hyphen that Nmap
+  could read as one of those two letters, such as `-open`, is refused too: write it with two
+  hyphens.
+- **Nmap's other formats**: give `-` as the file, as in `-oG -`, and Nmap prints that format into
+  **Output** in place of its usual lines.
 - **Rights**: Nmap runs with the rights Cyber Controller was started with, and Cyber Controller
   asks for no more. A SYN scan or OS detection needs root on Linux and macOS, and Npcap on Windows,
   which the Nmap installer offers. Without them the scan fails with Nmap's own message in
