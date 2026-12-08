@@ -690,6 +690,11 @@ def hold(fake, hook, path, value):
         getattr(fake, hook)[path] = value
 
 
+def stops(rig):
+    return [{key: details[key] for key in ("id", "success")}
+            for action, details in rig.audit.records if action == "ruview_recording_stop"]
+
+
 @pytest.mark.parametrize("hook, value, kind, cause", WENT)
 def test_a_start_whose_answer_was_lost_or_unclear_may_have_begun(
         rig, fake, monkeypatch, hook, value, kind, cause):
@@ -739,6 +744,57 @@ def test_a_start_the_server_answered_it_could_not_do_keeps_what_was_known(rig, f
     assert reply.get_json()["recording"]["id"] == "theirs"
     assert starts(rig) == [{"id": "walk_3f9a2c", "exact": False, "success": False}]
     assert fake.recording_current_id is None
+
+
+@pytest.mark.parametrize("hook, value, kind, cause", WENT)
+def test_a_stop_whose_answer_was_lost_or_unclear_may_have_stopped(
+        rig, fake, hook, value, kind, cause):
+    rig.point_at(fake)
+    started = rig.post("/api/ruview/recording/start", {"id": "walk"}).get_json()["recording_id"]
+    rig.audit.records.clear()
+    hold(fake, hook, "/api/v1/recording/stop", value)
+
+    reply = rig.post("/api/ruview/recording/stop")
+
+    assert reply.status_code == 502
+    assert reply.get_json() == {"error": maybe_stopped(cause),
+                                "problem": {"kind": kind, "message": cause}, "recording": None}
+    assert rig.state()["recording"] is None
+    assert stops(rig) == [{"id": None, "success": None}]
+    assert fake.count("/api/v1/recording/stop") == 1
+    assert fake.recording_current_id == (started if hook == "instead" else None)
+
+
+@pytest.mark.parametrize("hook, value, kind, words", TURNED_AWAY)
+def test_a_stop_the_server_turned_away_keeps_what_was_known(rig, fake, hook, value, kind, words):
+    rig.point_at(fake)
+    started = rig.post("/api/ruview/recording/start", {"id": "walk"}).get_json()["recording_id"]
+    rig.audit.records.clear()
+    hold(fake, hook, "/api/v1/recording/stop", value)
+
+    reply = rig.post("/api/ruview/recording/stop")
+
+    assert reply.status_code == 502 and reply.get_json()["problem"]["kind"] == kind
+    assert words in reply.get_json()["error"] and "cannot tell" not in reply.get_json()["error"]
+    assert "recording" not in reply.get_json()
+    assert stops(rig) == [] and fake.recording_current_id == started
+    assert rig.state()["recording"]["id"] == started
+
+
+def test_a_second_stop_after_a_lost_one_says_nothing_was_recording(rig, fake):
+    rig.point_at(fake)
+    rig.post("/api/ruview/recording/start", {"id": "walk"})
+    fake.lost = {"/api/v1/recording/stop"}
+    assert rig.post("/api/ruview/recording/stop").status_code == 502
+    fake.lost = set()
+
+    again = rig.post("/api/ruview/recording/stop")
+
+    assert again.status_code == 200
+    assert again.get_json()["success"] is False
+    assert again.get_json()["error"] == "no recording in progress"
+    assert again.get_json()["recording"] is None and rig.state()["recording"] is None
+    assert fake.count("/api/v1/recording/stop") == 2
 
 
 def test_a_server_whose_answer_is_lost_in_the_middle_is_not_asked_for_the_rest(rig, fake):

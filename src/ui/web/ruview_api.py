@@ -248,14 +248,23 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
     @requires_auth
     @requires_csrf
     def api_ruview_recording_stop():
-        """Stop whichever recording is active on the server. It cannot be told which one."""
+        """Stop whichever recording is active on the server. It cannot be told which one, and
+        it has no way to ask which one is active. So a stop whose answer was lost forgets the
+        recording the view named and is not sent again: a second stop could end another."""
         target = server()
         if target is None:
             return jsonify({"error": "No RuView server is set up."}), 409
         try:
             reply = client.stop_recording(target)
         except RuViewError as error:
-            return jsonify({"error": str(error), "problem": _problem(error)}), 502
+            if not error.maybe_done:
+                return jsonify({"error": str(error), "problem": _problem(error)}), 502
+            recorder["active"] = None
+            audit("ruview_recording_stop", id=None, success=None)
+            return jsonify({"error": f"{error} The app cannot tell whether the recording "
+                                     "stopped. Press Stop again to stop whatever the server is "
+                                     "recording then.",
+                            "problem": _problem(error), "recording": None}), 502
         if reply["success"] is True or reply["error"] == "no recording in progress":
             recorder["active"] = None
         audit("ruview_recording_stop", id=reply["recording_id"], success=reply["success"] is True)
