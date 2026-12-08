@@ -6,6 +6,8 @@ The serial reader, ingestor and parser operate on simulated bytes. No port opens
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from src.core.recon import radio_net
@@ -393,3 +395,35 @@ def test_a_name_can_still_end_a_scan_after_a_console_stopscan_the_board_never_to
 
     assert board.sent == ["pingscan"] and board.written == ["pingscan", "stopscan"]
     assert ran.ended[:2] == ("done", radio_net.STOPPED_OUTSIDE)
+
+
+def test_a_quiet_start_after_an_echo_cut_off_a_row_is_given_as_before(monkeypatch):
+    board = Board(monkeypatch)
+    heard = starts_heard(board)
+    board.console("pingscan", answer=before_the_echo(
+        "first", forged("at the end of the row", b"pingscan", PING, b"\n"), False, b"pingscan"))
+
+    board.console("pingscan", answer=quiet(b"pingscan", PING))
+
+    assert heard == [{"scan": "ping", "after_other_lines": True}, {"scan": "ping"}]
+
+
+def test_a_board_on_another_address_that_the_app_stopped_says_so():
+    assert radio_net.OTHER_ADDRESS.format(found="192.168.1.99", address="192.168.1.20") == (
+        "The board started on 192.168.1.99, not on 192.168.1.20: its list changed in between. "
+        "The scan was stopped.")
+
+
+def test_the_guide_says_when_the_app_leaves_the_stop_to_the_person():
+    guide = " ".join((Path(__file__).resolve().parents[1] / "docs" / "RECON.md").read_text(
+        encoding="utf-8").split())
+
+    assert ("so Cyber Controller stops it by itself, unless the board printed other lines "
+            "before its start line.") in guide
+    assert ("- **This app did not send stopscan by itself.** The board printed other lines, such "
+            "as the rows of a survey, between the scan's command and its start line, and a nearby "
+            "device's name can write such lines. Stop the board's other scan first, or send "
+            "`stopscan` from the Console when you are done.") in guide
+    assert ("| Knowing when a scan is finished | Yes | Yes | No. An ARP sweep is stopped by its "
+            "timing, and every port of one address a while after the board's line for port "
+            "65,000 |") in guide

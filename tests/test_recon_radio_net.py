@@ -627,6 +627,21 @@ def test_a_slow_board_gets_twice_what_its_last_ports_take_at_the_pace_it_has_had
     assert 214 <= stops[0] - line[0] < 217
 
 
+def test_a_slow_board_is_said_to_have_had_the_time_it_was_given_for_the_last_ports():
+    boards = FakeBoards()
+    scanning_ports(boards)
+    clock = Clock(step=0.25)
+
+    def the_board_takes_its_time() -> None:
+        clock.now += 13_000             # 0.2 s for each of the 65,000 ports so far
+
+    ran = Job(boards, PORTS, clock=clock, during=[
+        the_board_takes_its_time, port_progress("192.168.1.20", 65000)])
+
+    # Twice what 535 ports take at 0.2 s each.
+    assert ran.result.warnings == [radio_net.PORTS_TAIL.format(seconds="3 min 34 s")]
+
+
 def test_every_port_of_one_address_stays_pointed_at_it_when_the_board_prints_its_subnet():
     boards = FakeBoards()
     scanning_ports(boards)
