@@ -1385,12 +1385,13 @@ def create_app(
             release = work.reserve("Rayhunter install", must_finish=True,
                                    kind="Rayhunter install", target=f"the Orbic at {admin_ip}")
         try:
-            rc = adb_backend.install_orbic_network(
+            installed = adb_backend.install_orbic_network(
                 pw, lambda ln: log_lines.append(str(ln)), admin_ip=admin_ip,
                 admin_username=admin_user)
         finally:
             release()
-        return jsonify({"ok": rc == 0, "rc": rc, "conflict": conflict, "log": log_lines})
+        return jsonify({"ok": installed.code == 0, "rc": installed.code,
+                        "wrote": installed.wrote, "conflict": conflict, "log": log_lines})
 
     @app.route("/api/rayhunter/snapshot")
     @requires_auth

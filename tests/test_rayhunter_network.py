@@ -30,7 +30,8 @@ def test_install_orbic_network_argv_and_password_masked(monkeypatch):
         return 0
 
     lines = []
-    rc = a.install_orbic_network("s3cr3t-pw", lines.append, admin_ip="192.168.1.1", runner=fake_runner)
+    rc = a.install_orbic_network("s3cr3t-pw", lines.append, admin_ip="192.168.1.1",
+                                 runner=fake_runner).code
     assert rc == 0
     argv = captured["argv"]
     assert argv[1] == "orbic"
@@ -41,7 +42,7 @@ def test_install_orbic_network_argv_and_password_masked(monkeypatch):
 def test_install_orbic_network_no_installer_fails(monkeypatch):
     monkeypatch.setattr(a, "find_installer", lambda *args, **kw: None)
     lines = []
-    rc = a.install_orbic_network("pw", lines.append, allow_provision=False)
+    rc = a.install_orbic_network("pw", lines.append, allow_provision=False).code
     assert rc == 1
     assert any("not available" in ln for ln in lines)
 
@@ -49,7 +50,7 @@ def test_install_orbic_network_no_installer_fails(monkeypatch):
 def test_install_orbic_network_nonzero_exit_is_failure(monkeypatch):
     monkeypatch.setattr(a, "find_installer", lambda *args, **kw: "installer.exe")
     lines = []
-    rc = a.install_orbic_network("pw", lines.append, runner=lambda argv, on_line: 2)
+    rc = a.install_orbic_network("pw", lines.append, runner=lambda argv, on_line: 2).code
     assert rc == 2
     assert any("ended with an error (exit 2)" in ln for ln in lines)
 

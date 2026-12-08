@@ -301,7 +301,7 @@ def test_a_rayhunter_install_is_named_by_the_close_and_held_until_it_ends(
 
     def installs(password, on_line, *, admin_ip, admin_username):
         seen.append(rig.app.extensions["cc_close_hold"].request())
-        return 0
+        return adb_backend.Installed(0, True)
 
     monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
         "conflict": False})
@@ -328,7 +328,8 @@ def test_a_rayhunter_install_let_in_before_the_close_began_is_not_started(
 
     monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", conflict_as_the_close_begins)
     monkeypatch.setattr(adb_backend, "install_orbic_network",
-                        lambda *args, **kwargs: installed.append(args) or 0)
+                        lambda *args, **kwargs: installed.append(args)
+                        or adb_backend.Installed(0, True))
 
     answer = install(rig)
 
@@ -361,7 +362,7 @@ def test_a_qflipper_write_runs_beside_a_rayhunter_install(here, monkeypatch, tmp
 
     def installs(password, on_line, *, admin_ip, admin_username):
         second.append(apart(lambda: control(here, "wipe", tmp_path)))
-        return 0
+        return adb_backend.Installed(0, True)
 
     monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
         "conflict": False})
