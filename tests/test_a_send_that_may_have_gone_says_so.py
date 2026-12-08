@@ -202,7 +202,8 @@ def test_a_command_the_port_took_none_of_is_still_an_error_with_no_record(rig, m
     assert _records(rig, "serial_command") == []
 
 
-NONE_WRITTEN = WriteReceipt(WriteDisposition.DEFINITELY_NOT_WRITTEN, 5, 0, WriteErrorCode.ZERO_WRITE)
+NONE_WRITTEN = WriteReceipt(
+    WriteDisposition.DEFINITELY_NOT_WRITTEN, 5, 0, WriteErrorCode.ZERO_WRITE)
 UNCERTAIN = WriteReceipt(WriteDisposition.DELIVERY_UNCERTAIN, 5, None, WriteErrorCode.WRITE_ERROR)
 WHOLE = WriteReceipt(WriteDisposition.HOST_WRITE_COMPLETE, 5, 5)
 
@@ -249,16 +250,25 @@ RECEIPTS = {
 }
 
 
+def _never_raising(read, failure):
+    """What *read* makes of *failure*, or the name of what it raised: a reading of a failed
+    write never raises."""
+    try:
+        return read(failure)
+    except Exception as error:
+        return f"raised {type(error).__name__}"
+
+
 @pytest.mark.parametrize("name", RECEIPTS)
 def test_only_a_receipt_of_the_serial_layer_proves_that_no_byte_was_written(name):
     receipt, proves = RECEIPTS[name]
 
-    assert _not_written(_carrying(receipt)) is proves
+    assert _never_raising(_not_written, _carrying(receipt)) is proves
 
 
 def test_a_failure_with_no_receipt_or_one_that_raises_proves_nothing():
-    assert _not_written(OSError("the port went away")) is False
-    assert _not_written(_ReceiptRaises("the port went away")) is False
+    assert _never_raising(_not_written, OSError("the port went away")) is False
+    assert _never_raising(_not_written, _ReceiptRaises("the port went away")) is False
 
 
 LINE = "join -a 3 -p hunter2"
@@ -453,7 +463,8 @@ AFTER_THE_PORT_TOOK_IT = {
     "a short count": lambda: _Port(2),
     "a count that is no count": lambda: _Port(reported=None),
     "a failed flush": lambda: _Port(flush_exc=OSError("the flush failed")),
-    "a ValueError in the flush": lambda: _Port(flush_exc=ValueError("I/O operation on closed file")),
+    "a ValueError in the flush": lambda: _Port(
+        flush_exc=ValueError("I/O operation on closed file")),
 }
 
 
@@ -553,7 +564,7 @@ FAILURES = {
 def test_a_failed_write_is_read_by_its_receipt_before_its_kind(name):
     failure, reading = FAILURES[name]
 
-    assert failed_write(failure()) is reading
+    assert _never_raising(failed_write, failure()) is reading
 
 
 KINDS = (OSError, TimeoutError, ValueError, serial.SerialException, RuntimeError, KeyError)
