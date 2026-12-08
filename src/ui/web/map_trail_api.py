@@ -12,13 +12,10 @@ HERE_ONLY = ("Drive trails are listed, opened and saved only at this computer: i
 
 
 def register(app, *, requires_auth, requires_csrf, body, behind_proxy) -> None:
-    def here():
-        return gate_api.made_here(behind_proxy)
-
     @app.route("/api/maps/trails")
     @requires_auth
     def api_map_trails():
-        if not here():
+        if not gate_api.made_here(behind_proxy):
             return jsonify({"error": HERE_ONLY}), 403
         try:
             trails = map_trails.known()
@@ -46,14 +43,14 @@ def register(app, *, requires_auth, requires_csrf, body, behind_proxy) -> None:
     @app.route("/api/maps/trails", methods=["POST"])
     @requires_auth
     def api_map_trail_save():
-        if not here():
+        if not gate_api.made_here(behind_proxy):
             return jsonify({"error": HERE_ONLY}), 403
         return save_with_csrf()
 
     @app.route("/api/maps/trails/<name>")
     @requires_auth
     def api_map_trail_open(name: str):
-        if not here():
+        if not gate_api.made_here(behind_proxy):
             return jsonify({"error": HERE_ONLY}), 403
         try:
             points = map_trails.load(name)
