@@ -4,19 +4,24 @@ On Windows the first question about a path that names another computer (``\\\\ho
 ``//host/share``, or the two separators in any mix) connects to that host with the person's
 sign-in, and a question about a device name (``COM3``, ``nul.txt``) opens the device. So
 :func:`refusal` reads the text alone and asks the file system nothing. A route that takes a path
-of this computer from a request asks it before anything else.
+of this computer from a request asks it before anything else. On Linux and macOS such a name
+opens nothing, and a folder called ``aux`` or a file called ``nul.txt`` is taken there.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import PureWindowsPath
 
 from src.core.kept_files import is_device_name
 
+#: Whether a device name opens a device here. Asked once, when the module is loaded.
+ON_WINDOWS = os.name == "nt"
+
 
 def refusal(path: str, *, folder: bool = False) -> str | None:
-    """None for a full path on a drive of this computer with no device name in it, otherwise
-    the words that say why it is not taken and what to give instead.
+    """None for a full path on a drive of this computer, on Windows with no device name in it,
+    otherwise the words that say why it is not taken and what to give instead.
 
     A full path is a drive letter, a colon and a separator (``C:\\x``), or a path from ``/``. A
     drive letter the person mapped to a share is taken: that connection is one they made. A
@@ -39,6 +44,8 @@ def refusal(path: str, *, folder: bool = False) -> str | None:
                   and drive[1] == ":" and windows.root)
     if not (on_a_drive or path.startswith("/")):
         return give
+    if not ON_WINDOWS:
+        return None
     for part in windows.parts[1:]:
         if any(is_device_name(piece) for piece in part.split(":")):
             if folder:

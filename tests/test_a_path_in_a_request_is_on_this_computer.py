@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.config import settings as app_settings
-from src.core import crack_pipeline, local_paths, wardrive_upload
+from src.core import crack_pipeline, firmware_vault, local_paths, wardrive_upload
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
@@ -489,3 +489,107 @@ def test_a_wardrive_file_on_this_computer_is_read_and_sent_whole(client, posted,
         assert answer.get_json()["transid"] == "stand-in"
         assert len(posted) == 1 and survey.read_bytes() in posted[0]
         assert f'filename="{ORDINARY[2]}"'.encode() in posted[0]
+
+
+#: Linux and macOS allow ordinary files and folders with Windows device names.
+ELSEWHERE = ["/home/user/aux/words.txt", "/home/user/con/list.txt", "/home/user/lists/nul.txt",
+             "/srv/prn/wigle.csv", "/home/user/com3/a.csv", "/opt/lists/aux.txt",
+             "/home/user/con.d/list.txt", "/home/user/lpt1.log"]
+SURVEY = b"WigleWifi-1.6,appRelease=1.0\nMAC,SSID\naa:bb:cc:dd:ee:ff,Home\n"
+
+
+@pytest.fixture
+def elsewhere(monkeypatch):
+    monkeypatch.setattr(local_paths, "ON_WINDOWS", False)
+
+
+def test_a_device_name_of_windows_is_an_ordinary_name_elsewhere(elsewhere):
+    for folder in (False, True):
+        answers, asked = refused_without_asking(ELSEWHERE, folder=folder)
+        assert asked == []
+        assert dict(zip(ELSEWHERE, answers)) == dict.fromkeys(ELSEWHERE), f"folder={folder}"
+
+
+@pytest.fixture
+def found(monkeypatch, elsewhere):
+    """Simulate ELSEWHERE paths as folders or files containing SURVEY. Record their
+    lookups and pass unrelated paths through.
+    """
+    seen = []
+    there = {(os.path, "isfile"): lambda: True, (os.path, "getsize"): lambda: len(SURVEY),
+             (builtins, "open"): lambda: io.BytesIO(SURVEY)}
+
+    def one_of_them(path) -> bool:
+        return isinstance(path, (str, os.PathLike)) and os.fspath(path) in ELSEWHERE
+
+    def standing_in(owner, name):
+        real = getattr(owner, name)
+
+        def call(path, *args, **kwargs):
+            if not one_of_them(path):
+                return real(path, *args, **kwargs)
+            seen.append(("os." + name if owner is os else name, os.fspath(path)))
+            if (owner, name) not in there:
+                raise OSError(5, "stand-in: not asked")
+            return there[owner, name]()
+        return call
+
+    for owner, name in [*ASKED_THROUGH, (os.path, "getsize")]:
+        monkeypatch.setattr(owner, name, standing_in(owner, name))
+    real_temporary_file = tempfile.TemporaryFile
+
+    def temporary_file(*args, dir=None, **kwargs):
+        if not one_of_them(dir):
+            return real_temporary_file(*args, dir=dir, **kwargs)
+        seen.append(("TemporaryFile", os.fspath(dir)))
+        return io.BytesIO()
+
+    monkeypatch.setattr(tempfile, "TemporaryFile", temporary_file)
+    return seen
+
+
+@pytest.mark.parametrize("route", sorted(WORDLIST_ROUTES))
+def test_a_wordlist_with_a_device_name_of_windows_is_taken_elsewhere(
+        client, found, monkeypatch, route):
+    monkeypatch.setattr(crack_pipeline, "hashline_from_capture", lambda _rec: "")
+    for path in ELSEWHERE:
+        found.clear()
+        answer = post(client, *WORDLIST_ROUTES[route](path))
+        if route == "byo":
+            assert (answer.status_code, answer.get_json()) == (200, {"ok": True, "path": path})
+        else:
+            # Past the wordlist: the capture's line is what stops this run.
+            assert answer.get_json()["error"].startswith(
+                "This capture has nothing this app can crack"), path
+        assert found == [("isfile", path), ("getsize", path)]
+
+
+def test_a_vault_folder_with_a_device_name_of_windows_is_made_elsewhere(
+        client, found, monkeypatch):
+    class Folder(pathlib.PurePosixPath):
+        """A folder of that system, made by the stand-in."""
+
+        def expanduser(self):
+            return self
+
+        def mkdir(self, *_args, **_kwargs):
+            found.append(("mkdir", str(self)))
+
+    monkeypatch.setattr(firmware_vault, "Path", Folder)
+    for folder in ELSEWHERE:
+        found.clear()
+        answer = vault_answer(client, folder)
+        assert answer.status_code == 200, answer.get_json()
+        assert app_settings.load_settings()["vault"]["dir"] == folder
+        assert found == [("mkdir", folder), ("TemporaryFile", folder)]
+
+
+def test_a_wardrive_file_with_a_device_name_of_windows_is_sent_elsewhere(client, found, posted):
+    for path in ELSEWHERE:
+        found.clear()
+        posted.clear()
+        answer = post(client, "/api/wardrive/upload", {"path": path})
+        assert answer.status_code == 200, answer.get_json()
+        assert found == [("isfile", path), ("open", path)]
+        assert len(posted) == 1 and SURVEY in posted[0]
+        assert f'filename="{path.rsplit("/", 1)[1]}"'.encode() in posted[0]
