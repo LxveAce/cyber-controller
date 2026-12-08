@@ -187,7 +187,7 @@ def _read(line: bytes) -> AuditEntry | Unread:
 
     Raises:
         ValueError: the line is no record of any version: it is not JSON, or it does not carry
-            both hashes as nonempty text. A whole final line is kept, and the next append starts
+            both hashes as nonempty text. Such a final line is kept, and the next append starts
             a named segment in a new file. The full chain check still reports the broken line.
     """
     row = _json(line)
@@ -276,14 +276,6 @@ def _holds_a_whole(line: bytes) -> bool:
             if str(unreadable) == "a line nested too deep" and _closed_container(line[at:]):
                 return True
     return False
-
-
-def _broken_whole(line: bytes) -> bool:
-    try:
-        _read(line)
-        return False
-    except ValueError:
-        return _holds_a_whole(line)
 
 
 def _tally(lines) -> tuple[int, int]:
@@ -687,9 +679,9 @@ class AuditTrail:
         because a process died in the middle of its append, mend it, so that no record is joined
         to it. Only under the lock that other processes share (*held*): between the mend's read
         and its replace, a record another process appended would be lost. Without it the file is
-        not rewritten. The torn line stays, the app's log says so, and a line end is appended
-        after it, so that the record begins a line of its own and the chain anew
-        (:meth:`_head`)."""
+        not rewritten, and a line end is appended only after a record that lost it alone. After
+        a line that is no record nothing is written: the next record cannot be written either
+        until the lock is taken, and is counted (:meth:`_append`)."""
         path = self._persist_path
         assert path is not None
         if not (path.exists() and path.stat().st_size):
@@ -703,10 +695,12 @@ class AuditTrail:
             return
         with closing(_lines_from_the_end(path)) as lines:
             last = next(lines, None)
-        if last is not None and _broken_whole(last):
+        if last is None:
             return
-        log.warning("A torn last line of %s was not mended: the file is in use, and the lock "
-                    "other processes share could not be taken. The line is kept.", path.name)
+        try:
+            _read(last)
+        except ValueError:
+            return
         with open(path, "ab") as fh:
             fh.write(b"\n")
 
@@ -714,9 +708,9 @@ class AuditTrail:
         """The hash the next record continues from: the last record's, in this file or in the
         one set aside before it, and whether it is that one's. The next record is then the first
         of this file. A last record this version cannot read is the last record all the same
-        (:class:`Unread`). None says the last line is no record; the caller must name a restart
-        before another record is written. A file the system does not let be read raises: the
-        next record must not continue the chain from another one."""
+        (:class:`Unread`). None says the last line is no record, whatever it holds; the caller
+        must name a restart before another record is written. A file the system does not let be
+        read raises: the next record must not continue the chain from another one."""
         assert self._persist_path is not None
         for path in (self._persist_path, self._older(1)):
             try:
@@ -725,9 +719,7 @@ class AuditTrail:
                     return _read(line).entry_hash, path != self._persist_path
             except ValueError:
                 log.warning("The last record of %s could not be read", path)
-                if _broken_whole(line):
-                    return None, path != self._persist_path
-                break
+                return None, path != self._persist_path
         return _GENESIS_HASH, False
 
     def _continue(self, last: str) -> str:
@@ -744,20 +736,6 @@ class AuditTrail:
                       "This segment cannot be linked to it.",
         }, _GENESIS_HASH)
         self._write(self._persist_path, entry)
-
-    def _restart_broken_tail(self) -> bool:
-        """Set aside a file whose last line has no hash before writing another record."""
-        path = self._persist_path
-        assert path is not None
-        if not path.exists():
-            return True
-        with closing(_lines_from_the_end(path)) as lines:
-            last = next(lines, None)
-        if last is None:
-            return True
-        if not _broken_whole(last):
-            return True
-        return self._room(restart=True)
 
     def _room(self, *, restart: bool = False) -> bool:
         """Whether the log takes another record. At the limit each file up to the lowest empty
@@ -1037,7 +1015,7 @@ class AuditTrail:
                     raise OSError(errno.EBUSY, "The activity log lock is held")
                 if first:
                     self._name_restart()
-                elif not self._restart_broken_tail():
+                elif not self._room(restart=True):
                     raise OSError(errno.ENOSPC, "No older file place remains for an audit restart")
                 last, first = self._head()
                 assert last is not None

@@ -113,7 +113,8 @@ def test_a_line_that_is_not_json_with_a_record_after_it_stays_where_the_check_fi
 
     again = AuditTrail(path)
 
-    assert path.read_bytes().startswith(whole + b"not json, the first\n")
+    assert older(path, 1).read_bytes().startswith(whole + b"not json, the first\n")
+    assert [row["action"] for row in rows(path)] == ["log_chain_restarted", "app_start"]
     assert again.verify_integrity() == (False, 3)
 
 
@@ -434,14 +435,14 @@ def test_after_a_line_that_is_not_json_the_next_record_begins_anew_in_its_own_fi
         if older(path, 1).exists():
             break
         trail.record("flash", {"n": number})
+    set_aside = older(path, 1).read_bytes()
     append(path, b"not json\n")     # once the log is open: nothing mends it
 
     trail.record("app_start")
 
-    *_, before, written = path.read_bytes().splitlines(keepends=True)
-    assert before == b"not json\n", "no record that says the log went on in a new file"
-    assert (json.loads(written)["action"], json.loads(written)["prev_hash"]) == (
-        "app_start", GENESIS)
+    assert older(path, 1).read_bytes().endswith(b"not json\n")
+    assert older(path, 2).read_bytes() == set_aside
+    assert [row["action"] for row in rows(path)] == ["log_chain_restarted", "app_start"]
 
 
 def test_a_later_version_s_record_whose_record_before_was_taken_out_breaks_the_chain(path):
@@ -688,10 +689,6 @@ def a_record_line(action: str) -> bytes:
     return json.dumps(audit_trail.asdict(entry), separators=(",", ":")).encode() + b"\n"
 
 
-NOT_MENDED = ("A torn last line of audit-trail.jsonl was not mended: the file is in use, and "
-              "the lock other processes share could not be taken. The line is kept.")
-
-
 def test_without_the_lock_the_torn_line_stays_and_no_record_appended_meanwhile_is_lost(
         path, monkeypatch):
     whole = records(path)
@@ -708,18 +705,17 @@ def test_without_the_lock_the_torn_line_stays_and_no_record_appended_meanwhile_i
     monkeypatch.setattr(audit_trail, "advisory_lock", not_taken)
     monkeypatch.setattr(audit_trail, "_atomic_write_bytes", meanwhile)
 
-    AuditTrail(path).record("app_start")
+    trail = AuditTrail(path)
+    trail.record("app_start")
 
-    data = path.read_bytes()
-    assert all(line in data for line in appended), "a record another process appended is lost"
-    assert data.startswith(whole + CUT + b"\n"), "the file was rewritten without the lock"
-    written = json.loads(data.splitlines()[-1])
-    assert (written["action"], written["prev_hash"]) == ("app_start", GENESIS)
+    assert path.read_bytes() == whole + CUT, "the file was written without the lock"
+    assert trail.not_written()["records"] == 1
     assert AuditTrail(path).verify_integrity() == (False, 3)
 
 
-def test_without_the_lock_the_torn_line_left_is_said_once(path, monkeypatch, caplog):
-    records(path)
+def test_without_the_lock_a_torn_line_left_is_not_said_mended_and_each_record_is_counted(
+        path, monkeypatch, caplog):
+    whole = records(path)
     append(path, CUT)
     monkeypatch.setattr(audit_trail, "advisory_lock", not_taken)
 
@@ -728,9 +724,9 @@ def test_without_the_lock_the_torn_line_left_is_said_once(path, monkeypatch, cap
         trail.record("app_start")
         trail.record("flash")
 
-    assert said(caplog).count(NOT_MENDED) == 1
-    assert not [line for line in said(caplog) if "taken off" in line]
-    assert [entry.action for entry in trail.entries][-2:] == ["app_start", "flash"]
+    assert not [line for line in said(caplog) if "mended" in line or "taken off" in line]
+    assert trail.not_written()["records"] == 2
+    assert path.read_bytes() == whole + CUT
 
 
 def test_without_the_lock_a_record_that_lost_only_its_line_end_is_kept_and_continued(
