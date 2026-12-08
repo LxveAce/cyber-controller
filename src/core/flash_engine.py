@@ -1353,7 +1353,8 @@ class FlashEngine:
         """Mark the work of this thread as writing, just before a tool gets the board, in one
         step with a look at whether it was asked to stop. So a cancel finds the work writing, or
         stops it before the tool is started, and never both. False when it was asked to stop.
-        A tool that is not *stoppable* cannot be cut by a user's cancel once it has the board.
+        A tool that is not *stoppable* cannot be cut by a user's cancel once it has the board,
+        and the work stays so until it ends, whatever a later mark says.
 
         Work that holds no port has no mark, and nothing can ask it to stop."""
         work = getattr(self._here, "work", None)
@@ -1362,7 +1363,7 @@ class FlashEngine:
         with self._lock:
             if work.stop.is_set():
                 return False
-            work.writing, work.can_stop = True, stoppable
+            work.writing, work.can_stop = True, work.can_stop and stoppable
             return True
 
     @classmethod
