@@ -53,13 +53,19 @@ class AppBoards:
         return found
 
     def send(self, port: str, command: str) -> None:
+        """The send's answer is read by its status and fields. ``status: unknown`` says that
+        the write began and may have reached the board. 4xx is a refusal before the port, and
+        500 a write whose receipt proves that no byte went: both with the send's words. Any
+        other answer is none the send gives, and the board may have taken the command."""
         status, body = self._send(port, command)
-        if status == 500:
-            # The send gives 500 for an error it did not foresee, before the write or after it.
-            raise SendNotKnown(SEND_NOT_KNOWN.format(command=command, port=port))
-        if status != 200:
-            reason = body.get("error") if isinstance(body, dict) else None
-            raise RadioRefused(str(reason or f"The board on {port} took no command."))
+        if status == 200:
+            return
+        said = body.get("error") if isinstance(body, dict) else None
+        if isinstance(body, dict) and body.get("status") == "unknown":
+            raise SendNotKnown(str(said or SEND_NOT_KNOWN.format(command=command, port=port)))
+        if said and 400 <= status <= 500:
+            raise RadioRefused(str(said))
+        raise SendNotKnown(SEND_NOT_KNOWN.format(command=command, port=port))
 
     def watch(self, port: str, heard: Callable[[str, dict, str], None]) -> Callable[[], None]:
         ingestor = self._ingestor()
