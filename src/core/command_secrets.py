@@ -20,7 +20,9 @@ A command is split at every space and, for an AT command, at every comma, whatev
 A firmware that reads quotes sees fewer and longer words than that, never more, so the cut falls
 at the start of the password or before it and never after. A flag joined to its value by an
 equals sign, ``join -a 0 -p=x``, is read as the flag with the value after it, so the password is
-cut there too. A flag joined by a colon is not read so: no table writes one.
+cut there too, but only for a flag the command's own table entry reads: ``apcred -x=Guest`` is a
+network's name and no password. Held against a password, the value of any such flag is a word
+of its own. A flag joined by a colon is not read so: no table writes one.
 
 Not removed: a card key, a Sub-GHz code, the data of an RFID tag, text typed through BadUSB. A
 command that is in no table and names no secret is recorded as typed.
@@ -63,15 +65,17 @@ _PART = re.compile(r"[^\s,=]+")
 _EDGE = re.compile(r"[\s\"']*")
 
 
-def _fields(line: str) -> list[tuple[int, str]]:
+def _fields(line: str, joined: frozenset[str] | None = None) -> list[tuple[int, str]]:
     """*line* as its fields, each with where it starts. An AT command is its name and the
     arguments between its commas. Any other line is its words, and a flag joined to its value by
-    an equals sign (``-p=x``) is two of them, the flag and the value."""
+    an equals sign (``-p=x``) is two of them, the flag and the value: every such flag, or only
+    those of *joined*, in small letters."""
     if not _AT.match(line):
         words = []
         for found in _WORD.finditer(line):
             flag, equals, value = found.group().partition("=")
-            if not (equals and flag.startswith("-") and _NAME.fullmatch(flag)):
+            if not (equals and flag.startswith("-") and _NAME.fullmatch(flag)
+                    and (joined is None or flag.lower() in joined)):
                 words.append((found.start(), found.group()))
                 continue
             words.append((found.start(), flag))
@@ -157,8 +161,23 @@ def password_start(line: str) -> int | None:
     return min(_table_starts(fields, begins), default=None)
 
 
-def _cut(fields: list[tuple[int, str]]) -> int | None:
-    """Where the first password in the command of *fields* starts, or None."""
+def _starting(fields: list[tuple[int, str]]) -> list[Rule]:
+    """The rules of the tables whose words begin the command of *fields*."""
+    return [rule for rule in _rules()
+            if tuple(text.lower() for _start, text in fields[:len(rule[0])]) == rule[0]]
+
+
+def _cut(line: str) -> tuple[int, str] | None:
+    """Where the first password in the command *line* starts, and the rest of the field it
+    starts in, or None.
+
+    A value joined to a flag by an equals sign is a field of its own only for a flag that a rule
+    beginning the line reads: ``join -a 0 -p=x`` is cut at ``x``, and ``apcred -x=Guest`` is a
+    network named ``-x=Guest`` with no password, as the firmware reads it."""
+    fields = _fields(line, frozenset())
+    flags = frozenset(flag for _head, flag, _offset in _starting(fields) if flag)
+    if flags:
+        fields = _fields(line, flags)
     starts = list(_table_starts(fields, (0,)))
     for index, (start, text) in enumerate(fields):
         name, equals, value = text.partition("=")
@@ -168,7 +187,11 @@ def _cut(fields: list[tuple[int, str]]) -> int | None:
             starts.append(start + len(name) + 1)
         elif index + 1 < len(fields):
             starts.append(fields[index + 1][0])
-    return min(starts, default=None)
+    if not starts:
+        return None
+    at = min(starts)
+    return at, next((text[at - start:] for start, text in fields
+                     if start <= at < start + len(text)), "")
 
 
 def _compared(field: str) -> str:
@@ -180,13 +203,10 @@ def _compared(field: str) -> str:
     return field[start:end].casefold()
 
 
-def _values(cut: str, fields: list[tuple[int, str]], at: int) -> set[str]:
-    """What a cut at *at* took out, as it is held against the other fields of its run: *cut*,
-    the text it took, whole and each of its words, and the part of the field of *fields* it falls
-    in from there on, whole and each of its words."""
-    field = next((text[at - start:] for start, text in fields
-                  if start <= at < start + len(text)), "")
-    return {_compared(value) for text in (cut, field) for value in (text, *text.split())} - {""}
+def _values(*taken: str) -> set[str]:
+    """What a cut took out, as it is held against the other fields of its run: each of *taken*
+    whole and each of its words."""
+    return {_compared(value) for text in taken for value in (text, *text.split())} - {""}
 
 
 def without_secrets(command: str) -> tuple[str, bool]:
@@ -216,19 +236,21 @@ def lines_without_secrets(lines: Sequence[str]) -> tuple[list[str], bool]:
         first = line.split(maxsplit=1)[:1]
         # Where the word put after the line begins: after the space, or straight after the
         # comma an AT command ends in.
-        cut = _cut(_fields(f"{before} {first[0]}")) if first else None
-        if cut is not None and len(before) <= cut <= len(before) + 1:
+        due = _cut(f"{before} {first[0]}") if first else None
+        if due is not None and len(before) <= due[0] <= len(before) + 1:
             kept.append(("", [], True))
-            seen |= _values(line, _fields(f"{before} {line}"), cut)
+            # The field it falls in is read with the line whole: an AT argument may hold a space.
+            seen |= _values(line, _cut(f"{before} {line}")[1])
             continue
         fields = _fields(line)
-        cut = _cut(fields)
+        cut = _cut(line)
         if cut is None:
             kept.append((line, fields, False))
             continue
-        kept.append((line[:cut], [(start, text) for start, text in fields
-                                  if start + len(text) <= cut], True))
-        seen |= _values(line[cut:], fields, cut)
+        at, field = cut
+        kept.append((line[:at], [(start, text) for start, text in fields
+                                 if start + len(text) <= at], True))
+        seen |= _values(line[at:], field)
     recorded, removed = [], False
     for text, fields, ended in kept:
         pieces, after = [], 0

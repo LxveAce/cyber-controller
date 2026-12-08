@@ -107,3 +107,28 @@ def test_white_space_of_any_kind_around_a_password_is_left_aside(command):
 def test_a_word_left_out_by_its_folded_case_is_shown_as_typed_around_it():
     assert lines_without_secrets(["join -a 0 -p Straße", "ssid -a -n STRASSE Home"]) == (
         ["join -a 0 -p [removed]", "ssid -a -n [removed] Home"], True)
+
+
+@pytest.mark.parametrize("command", [
+    "apcred -x=Guest", "connect -x=Guest", "wifi add -x=Guest", "crypto encrypt_to_file -x=Guest"])
+def test_a_flag_joined_to_a_value_its_command_does_not_read_keeps_the_line_whole(command):
+    # A firmware that reads "apcred <ssid> <pwd>" reads "-x=Guest" as the network's name.
+    assert without_secrets(command) == (command, False)
+
+
+@pytest.mark.parametrize("command, shown", [
+    ("join -a 4 -p==ZXVALUE", "join -a 4 -p=[removed]"),
+    ("JOIN -A 4 -P=ZXVALUE", "JOIN -A 4 -P=[removed]"),
+    ("ATTACK -S=ZXVALUE", "ATTACK -S=[removed]"),
+    ("ATTACK -G=Guest ZXVALUE", "ATTACK -G=Guest [removed]"),
+    ('AT+CWJAP="Guest","=ZXVALUE"', 'AT+CWJAP="Guest",[removed]'),
+    ("apcred =Guest ZXVALUE", "apcred =Guest [removed]"),
+    ("join -x=foo -a 0 -p foo", "join -x=[removed] -a 0 -p [removed]"),
+])
+def test_a_flag_its_command_reads_is_still_read_where_its_value_is_joined(command, shown):
+    assert without_secrets(command) == (shown, True)
+
+
+def test_a_limit_the_value_of_any_joined_flag_is_held_against_a_password_of_the_run():
+    assert lines_without_secrets(["join -a 0 -p Guest", "apcred -x=Guest"]) == (
+        ["join -a 0 -p [removed]", "apcred -x=[removed]"], True)
