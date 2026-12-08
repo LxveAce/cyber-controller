@@ -257,20 +257,24 @@ def command_danger(command: str, firmware: str = "", relayed: str = "") -> str:
     typing more after a short safe entry (``nfc`` then ``emulate ...``) is not read as that entry.
 
     *relayed* is the firmware a person said runs on the board an LxveNode passes the line on to
-    (:attr:`~src.models.device.Device.relays`). A command that firmware's catalog has is judged
-    as that firmware judges it, as it would be on that board connected directly. Any other line
-    to an LxveNode may reach a board the app does not know, so the most dangerous reading of
-    every firmware's catalog holds, the node's own among them.
+    (:attr:`~src.models.device.Device.relays`). To an LxveNode, a command that firmware's catalog
+    has is judged as that firmware judges it, as it would be on that board connected directly.
+    Any other line to an LxveNode may reach a board the app does not know, so the most dangerous
+    reading of every firmware's catalog holds, the node's own among them. To any other board, a
+    line is judged as the worse of *firmware*'s reading and *relayed*'s, however it is written.
     """
     from src.protocols import get_protocol, resolve_protocol_name
 
-    if relayed:
-        protocol = get_protocol(relayed)
-        if protocol.command_info(command) is not None:
-            return _line_reading(command, protocol)
     if resolve_protocol_name(firmware) == "lxvenode":
+        if relayed:
+            protocol = get_protocol(relayed)
+            if protocol.command_info(command) is not None:
+                return _line_reading(command, protocol)
         return worst_catalog_danger(command)
-    return _line_reading(command, get_protocol(firmware))
+    own = _line_reading(command, get_protocol(firmware))
+    if not relayed:
+        return own
+    return worst_of(own, _line_reading(command, get_protocol(relayed)))
 
 
 def device_danger(command: str, device: Any) -> str:
