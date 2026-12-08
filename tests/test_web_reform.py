@@ -833,7 +833,7 @@ def test_every_mutating_route_is_csrf_gated():
                 action == "web_csrf_fail" and details.get("path") == path
                 for action, details in audit.events)
             assert resp.status_code == 403 and token_refused, (
-                f"Add @requires_csrf to {method} {rule.rule}: answered {resp.status_code} "
+                f"Add @requires_csrf to {method} {rule.rule}: answered {resp.status} "
                 f"without web_csrf_fail for {path}")
             checked += 1
     assert checked >= 90, f"Token sweep reached only {checked} mutating methods"
@@ -865,7 +865,9 @@ def _without_route_token(make, path, method):
 ])
 def test_token_sweep_sees_a_route_without_its_token(monkeypatch, path, method):
     monkeypatch.setitem(globals(), "create_app", _without_route_token(create_app, path, method))
-    with pytest.raises(AssertionError, match=f"Add @requires_csrf to {method} {re.escape(path)}"):
+    with pytest.raises(AssertionError, match=(
+        f"Add @requires_csrf to {method} {re.escape(path)}: "
+        r"answered \d{3} [A-Z ]+ without web_csrf_fail")):
         test_every_mutating_route_is_csrf_gated()
 
 
@@ -895,7 +897,7 @@ def test_every_private_route_requires_sign_in():
             response = c.open(path, method=method)
             assert response.status_code == 401, (
                 f"Add @requires_auth to {method} {rule.rule}: answered "
-                f"{response.status_code} with no session")
+                f"{response.status} with no session")
             checked += 1
     assert checked > 150, f"Sign-in sweep reached only {checked} methods"
 
@@ -918,7 +920,9 @@ def test_sign_in_sweep_sees_a_route_without_its_guard(monkeypatch, path):
         return app, socketio
 
     monkeypatch.setitem(globals(), "create_app", without_sign_in)
-    with pytest.raises(AssertionError, match=f"Add @requires_auth to GET {re.escape(path)}"):
+    with pytest.raises(AssertionError, match=(
+        f"Add @requires_auth to GET {re.escape(path)}: "
+        r"answered \d{3} [A-Z ]+ with no session")):
         test_every_private_route_requires_sign_in()
 
 
