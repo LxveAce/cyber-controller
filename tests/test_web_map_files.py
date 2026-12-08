@@ -4,6 +4,7 @@ import builtins
 import json
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -137,6 +138,62 @@ def test_refuses_entire_file_over_its_named_ceiling(tmp_path, monkeypatch, kind,
     assert "points" not in result
 
 
+def test_text_size_refusal_reads_only_the_header(tmp_path, monkeypatch):
+    path = tmp_path / "large.wiglecsv"
+    path.write_bytes(CSV.encode("utf-8"))
+    monkeypatch.setattr(wardrive_import, "TEXT_FILE_LIMIT", len(CSV.encode()) - 1)
+    original = builtins.open
+    reads = []
+
+    class WatchedFile:
+        def __init__(self, source):
+            self.source = source
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return self.source.__exit__(*args)
+
+        def read(self, amount=-1):
+            reads.append(amount)
+            return self.source.read(amount)
+
+    def watched(name, *args, **kwargs):
+        return WatchedFile(original(name, *args, **kwargs))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(builtins, "open", watched)
+        assert import_file(str(path))["code"] == "too_large"
+    assert reads == [16]
+
+
+def test_database_size_refusal_does_not_open_file(tmp_path, monkeypatch):
+    path = tmp_path / "large.kismet"
+    path.write_bytes(b"SQLite format 3\x00" + b"x" * 20)
+    monkeypatch.setattr(wardrive_import, "DATABASE_FILE_LIMIT", len(path.read_bytes()) - 1)
+    with monkeypatch.context() as patched:
+        patched.setattr(builtins, "open", lambda *_args, **_kwargs: pytest.fail("opened a large DB"))
+        assert import_file(str(path))["code"] == "too_large"
+
+
+def test_text_read_limit_catches_a_file_that_grew_after_stat(tmp_path, monkeypatch):
+    path = tmp_path / "growing.wiglecsv"
+    path.write_bytes(CSV.encode("utf-8"))
+    info = path.lstat()
+    original = Path.lstat
+    monkeypatch.setattr(wardrive_import, "TEXT_FILE_LIMIT", 100)
+
+    def old_size(self):
+        if self == path:
+            return SimpleNamespace(st_mode=info.st_mode, st_size=100)
+        return original(self)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "lstat", old_size)
+        assert import_file(str(path))["code"] == "too_large"
+
+
 def _database(path, count):
     connection = sqlite3.connect(path)
     connection.executescript(
@@ -176,3 +233,15 @@ def test_database_import_leaves_file_bytes_unchanged(tmp_path):
     assert result["format"] == "kismet"
     assert result["count"] == 1
     assert path.read_bytes() == before
+
+
+def test_actual_point_ceiling_accepts_5000_and_refuses_5001(tmp_path):
+    path = tmp_path / "many.wiglecsv"
+    header = CSV.rsplit("\n", 2)[0] + "\n"
+    rows = [f"AA:BB:CC:{number >> 16 & 255:02X}:{number >> 8 & 255:02X}:{number & 255:02X},"
+            "Name,[ESS],2020,6,-40,47.6,-122.3,0,0,WIFI\n"
+            for number in range(5001)]
+    path.write_bytes((header + "".join(rows[:5000])).encode("utf-8"))
+    assert import_file(str(path))["count"] == 5000
+    path.write_bytes((header + "".join(rows)).encode("utf-8"))
+    assert import_file(str(path))["code"] == "too_many_points"
