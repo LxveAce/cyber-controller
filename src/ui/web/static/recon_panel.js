@@ -443,10 +443,10 @@
     return scan.engine === "radio" ? targets || scan.scanner : targets;
   }
 
-  /* The files a scan can be saved as. Only Nmap writes Nmap XML, and an import is one. */
   const XML_EXPORT_NOTE = "The XML export is Nmap's own file. It holds the command as it was " +
     "typed, passwords included.";
 
+  /* The files a scan can be saved as. Only Nmap writes Nmap XML, and an import is one. */
   function exportsOf(scan) {
     return scan.engine === "nmap" || scan.engine === "import" ? ["xml", "json", "csv"]
       : ["json", "csv"];

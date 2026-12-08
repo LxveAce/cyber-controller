@@ -117,6 +117,10 @@ def test_a_bounce_password_is_kept_nowhere_and_nmap_gets_it(rig, caplog):
      "nmap -sV -b u:[removed]@relay.invalid 192.0.2.2"),
     (("-sV", "-b"), "nmap -sV -b"),
     (("-vb", "u:S3cr3tW0@relay.invalid"), "nmap -vb u:S3cr3tW0@relay.invalid"),
+    # A value of --script-args that reads like -b is still that value, and goes whole.
+    (("--script-args", "-bS3cr3tW0"), "nmap --script-args [removed]"),
+    (("--script-args", "-b", "S3cr3tW0"), "nmap --script-args [removed] S3cr3tW0"),
+    (("-b", "--script-args=pass=S3cr3tW0"), "nmap -b --script-args=[removed]"),
 ])
 def test_the_bounce_value_keeps_its_user_and_host(args, kept):
     assert recorded(args) == kept
@@ -145,8 +149,6 @@ def test_an_imported_bounce_password_is_kept_nowhere_but_in_the_file(rig, line):
     assert not {name: text for name, text in records.items() if exposed(text)}
     assert raw_export(rig, scan_id) == data
 
-
-# -- the targets ------------------------------------------------------------------------------------
 
 def audited_targets(rig) -> str:
     action, details = rig.audit.records[-1]
@@ -181,8 +183,6 @@ def test_a_built_in_scan_audits_its_targets_as_they_were_typed(rig):
     assert audited_targets(rig) == "127.0.0.1   127.0.0.2"
 
 
-# -- the check made as a person types ---------------------------------------------------------------
-
 def checked(rig, command: str, targets: str = "192.0.2.1"):
     response = rig.post("/api/recon/check", {"engine": "nmap", "targets": targets,
                                              "command": command})
@@ -206,8 +206,6 @@ def test_the_check_adds_what_the_typed_words_ask_for(rig):
     assert response.get_json()["argv"] == [
         "nmap", "-oX", "nmap.xml", "--script-args", "[removed]", "5s", "192.0.2.1"]
 
-
-# -- the reason a command is refused ----------------------------------------------------------------
 
 def test_a_refusal_through_the_route_names_no_password_typed_with_the_option(rig):
     response = rig.post("/api/recon/scans", {
@@ -238,8 +236,6 @@ def test_a_refusal_names_no_password_typed_with_the_option(text, sentence):
 
     assert str(error.value) == sentence
 
-
-# -- what Nmap prints -------------------------------------------------------------------------------
 
 class PrintingNmap:
     """The process tree of an Nmap that has printed *printed*, written its XML file when
@@ -352,7 +348,8 @@ def test_the_output_route_gives_nmap_s_lines_with_each_value_taken_out(rig):
     (f"--script-args 'pass=\"{SECRET}\"'", f"{SECRET}", "[removed]"),
     # A value of three characters or fewer is not taken out, nor a name.
     ("--script-args user=abc,pass=" + SECRET, "user abc pass", "user abc pass"),
-    ("--script-args vulns.showall=true", "showall true construe", "showall [removed] cons[removed]"),
+    ("--script-args vulns.showall=true", "showall true construe",
+     "showall [removed] cons[removed]"),
     # A password inside an address, and the password of -b.
     (f"--proxies http://u:{SECRET}@proxy.invalid:8080", f"proxy {SECRET} failed",
      "proxy [removed] failed"),
@@ -396,8 +393,6 @@ def test_a_printed_line_with_no_taken_value_is_as_before(tmp_path):
     assert plain_lines == masked_lines == [line.replace("\r\n", "\n") for line in ORDINARY]
     assert plain.message == masked.message == ORDINARY[-1]
 
-
-# -- an imported file's command line ----------------------------------------------------------------
 
 @pytest.mark.parametrize("line, kept", [
     (f"nmap -sV --script-args password={SECRET[:6]} {SECRET[6:]} -p 80 host.invalid",
@@ -520,8 +515,6 @@ def test_every_profile_and_ordinary_command_is_kept_as_before(rig, command):
     line = shlex.join(["nmap", *args, "192.0.2.1"])
     assert recorded_line(line) == line
 
-
-# -- every entry, tried with made-up secrets --------------------------------------------------------
 
 #: Letters that no word of a made-up command holds but a secret, each beside a digit, so that no
 #: four characters of a secret in a row are found in anything else the app writes.

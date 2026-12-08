@@ -249,19 +249,20 @@ def _masks(words: list[str] | tuple[str, ...], *,
     password of -b, attached to it, in a group such as -Fb, or the next word."""
     masks = [_passwords(word) for word in words]
     for index, word in enumerate(words):
-        name, equals, _value = word.partition("=")
-        option = _long_name(name)
-        following = index + 1 < len(words)
-        if len(option) > len("--script") and "--script-args".startswith(option):
-            if equals:
-                masks[index] = (_Cut(len(name) + 1, len(word), pairs=True),)
-            elif following:
-                masks[index + 1] = (_Cut(0, len(words[index + 1]), pairs=True),)
         bounce = next((value for letter, value in _short_options(word) if letter == "b"), None)
         if bounce:
             masks[index] = _bounce(bounce, len(word) - len(bounce), whole_bounce)
-        elif bounce is not None and following:
+        elif bounce is not None and index + 1 < len(words):
             masks[index + 1] = _bounce(words[index + 1], 0, whole_bounce)
+    # Read after -b, so that a value of --script-args that reads like -b still goes whole.
+    for index, word in enumerate(words):
+        name, equals, _value = word.partition("=")
+        option = _long_name(name)
+        if len(option) > len("--script") and "--script-args".startswith(option):
+            if equals:
+                masks[index] = (_Cut(len(name) + 1, len(word), pairs=True),)
+            elif index + 1 < len(words):
+                masks[index + 1] = (_Cut(0, len(words[index + 1]), pairs=True),)
     return masks
 
 
