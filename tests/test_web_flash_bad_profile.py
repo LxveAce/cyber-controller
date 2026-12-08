@@ -2,6 +2,8 @@
 reason shown on that row and leave other profiles usable."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 pytest.importorskip("flask")
@@ -77,6 +79,39 @@ class _Engine(FlashEngine):
     def flash_outcome(self, port, profile, progress_callback=None, **_kw):
         self.flashed.append(profile.name)
         return FlashOutcome(True, wrote=True, verified=True)
+
+
+@pytest.mark.parametrize("params", [["no"], "no"], ids=["list", "string"])
+def test_bad_resolver_params_have_a_refusal_row_without_hiding_healthy_firmware(
+        monkeypatch, tmp_path, params):
+    from conftest import PROFILES_DIR
+
+    engine = _Engine()
+    body = json.dumps({"name": "Corrupt", "resolver": "local", "resolver_params": params})
+    client, token = _make_client(
+        monkeypatch, tmp_path, profile_body=body, engine=engine,
+        more={"bruce.json": (PROFILES_DIR / "bruce.json").read_text(encoding="utf-8")})
+    try:
+        listed = client.get("/api/firmware-list")
+        assert listed.status_code == 200
+        rows = {row["name"]: row for row in listed.get_json()["rows"]}
+        assert set(rows) == {"Corrupt", "Bruce"}
+        assert (rows["Corrupt"]["why"], rows["Corrupt"]["reason"]) == (
+            "unreadable", flash_badges.UNREADABLE)
+        assert rows["Bruce"]["reason"] == ""
+
+        refused = _post_flash(client, token, "Corrupt")
+        assert refused.status_code == 409
+        assert refused.get_json() == {"error": flash_badges.UNREADABLE,
+                                      "why": "unreadable", "key": ""}
+        assert engine.flashed == []
+
+        healthy = _post_flash(client, token, "Bruce")
+        assert healthy.status_code == 200
+        assert engine.flashed == ["Bruce"]
+    finally:
+        client.application.extensions["cc_begin_close"]()
+        client.application.extensions["cc_finish_close"]()
 
 
 @pytest.mark.parametrize("body", CANNOT_BE_READ.values(), ids=CANNOT_BE_READ.keys())

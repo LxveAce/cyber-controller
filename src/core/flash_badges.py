@@ -86,8 +86,11 @@ def tool_installed(backend: str) -> bool:
 
 
 def _source_only_reason(pid: str, profile: dict[str, Any]) -> str | None:
-    """The reason when the project of *profile* publishes no file to flash, else None."""
-    on_error = (profile.get("resolver_params") or {}).get("on_error")
+    """A source-only reason, unreadable params, or None when neither prevents a flash."""
+    params = profile.get("resolver_params") or {}
+    if not isinstance(params, dict):
+        return UNREADABLE
+    on_error = params.get("on_error")
     if on_error == "source_only_empty" and pid not in CONFIRMED_BINARY_FALLBACK:
         return SOURCE_ONLY
     return None
@@ -127,7 +130,7 @@ def _why_not(profile: dict[str, Any], backend: str, record: Backend,
         return "no image", NO_IMAGE, ""
     reason = _source_only_reason(pid, profile)
     if reason is not None:
-        return "source only", reason, ""
+        return ("unreadable" if reason == UNREADABLE else "source only"), reason, ""
     if backend not in BACKENDS:
         return "unknown tool", UNKNOWN_TOOL, ""
     if backend in _NOT_IN_WORKSPACE:
