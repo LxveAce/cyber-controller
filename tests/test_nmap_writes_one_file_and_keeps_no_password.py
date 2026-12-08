@@ -125,6 +125,9 @@ def test_options_that_read_files_or_write_no_file_of_their_own_still_run(text):
     assert parse_command(text).args == tuple(text.split())
 
 
+SECRET = "Zq9vX7wQ"
+
+
 def run_kept(tmp_path, text: str, targets: list[str]) -> tuple[str, tuple[str, ...]]:
     """Compare what the fake engine received with the command retained in the saved scan."""
     handed = []
@@ -167,7 +170,8 @@ def test_a_script_argument_with_no_value_of_its_own_takes_the_first_target(tmp_p
 @pytest.mark.parametrize("text, targets, kept", [
     ("-sV --script http-auth --script-args-file args.txt", ["192.0.2.1"],
      "nmap -sV --script http-auth --script-args-file args.txt 192.0.2.1"),
-    ("-sV -- --script-args", ["192.0.2.1"], "nmap -sV -- --script-args 192.0.2.1"),
+    ("-sV -- -oN --script-args-file", ["192.0.2.1"],
+     "nmap -sV -- -oN --script-args-file 192.0.2.1"),
     ("--script auth --script-args-file=args.txt", ["192.0.2.1"],
      "nmap --script auth --script-args-file=args.txt 192.0.2.1"),
     ("--script 'http-title and safe' -p 80", ["192.0.2.1"],
@@ -177,15 +181,46 @@ def test_the_record_keeps_every_other_word_as_typed(tmp_path, text, targets, kep
     assert run_kept(tmp_path, text, targets)[0] == kept
 
 
+@pytest.mark.parametrize("text, targets, kept", [
+    (f"-- --script-args password={SECRET}", ["192.0.2.1"],
+     "nmap -- --script-args [removed] 192.0.2.1"),
+    (f"-sV -- 192.0.2.9 --script-args=pass={SECRET}", ["192.0.2.1"],
+     "nmap -sV -- 192.0.2.9 --script-args=[removed] 192.0.2.1"),
+    ("-sV -- --script-args", ["192.0.2.1"], "nmap -sV -- --script-args [removed]"),
+])
+def test_a_script_argument_after_the_end_of_the_options_is_recorded_without_its_value(
+        tmp_path, text, targets, kept):
+    store = ScanStore(tmp_path / "scans")
+    handed = []
+
+    def run_nmap(command, _nmap, _folder, **_hooks):
+        handed.append(command.args)
+        return Scan(state="done")
+
+    service = ReconService(store, run_nmap=run_nmap, start_thread=lambda run, _label: run())
+    scan = service.start_nmap(parse_command(text), targets, "", NmapInfo("fake", "7"))
+
+    saved = store.load(scan.id)
+    assert saved.command == kept
+    for record in ((tmp_path / "scans" / scan.id / "scan.json").read_text(encoding="utf-8"),
+                   json.dumps([scan_to_json(item) for item in service.list()]),
+                   json.dumps(scan_to_json(saved))):
+        assert holds_none_of(SECRET, record), record
+    assert handed == [(*shlex.split(text), *targets)]
+
+
+def test_an_imported_script_argument_after_the_end_of_the_options_is_recorded_without_it():
+    scan = nmap_xml.parse_nmap_xml(nmap_file(f"nmap -- --script-args password={SECRET} host"))
+
+    assert scan.command == "nmap -- --script-args [removed] host"
+
+
 @pytest.mark.parametrize("args, kept", [
     (("-sV", "--script-args"), "nmap -sV --script-args"),
     (("--script-args=",), "nmap --script-args=[removed]"),
 ])
 def test_a_script_argument_option_with_nothing_after_it_is_recorded_as_typed(args, kept):
     assert recorded(args) == kept
-
-
-SECRET = "Zq9vX7wQ"
 
 
 def nmap_line(argv: list[str]) -> str:

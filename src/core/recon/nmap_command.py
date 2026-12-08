@@ -187,10 +187,10 @@ def _masks(words: list[str] | tuple[str, ...]) -> list[tuple[str, ...] | None]:
     The value of --script-args goes: a script's password is given there, and where it ends
     inside the value cannot be told without Nmap's own syntax for script arguments, so the
     whole value goes. Nmap reads the next word as the value when none follows =, also when
-    that word is a target."""
-    end = words.index("--") if "--" in words else len(words)
+    that word is a target. After -- the app reads no option, but a person who wrote a password
+    there wrote a password, so the record reads those words the same."""
     masks: list[tuple[str, ...] | None] = [None] * len(words)
-    for index in range(end):
+    for index in range(len(words)):
         name, equals, _value = words[index].partition("=")
         option = _long_name(name)
         if len(option) > len("--script") and "--script-args".startswith(option):
