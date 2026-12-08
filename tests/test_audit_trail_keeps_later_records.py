@@ -683,9 +683,9 @@ def test_nul_bytes_taken_off_after_a_record_are_said_by_their_count(path, caplog
 
 @pytest.mark.parametrize("damage, left", [
     (b"\0 \n", b" \n"), (b"\0\t\r\n", b"\t\r\n"), (b"\0\n\n", b"\n\n"),
-    (b" \t\0\0\n", b" \t\n"), (b" \t\0\0", b" \t\n")],
+    (b" \t\0\0\n", b" \t\n"), (b" \t\0\0", b" \t\n"), (b" \0\0\n", b" \n")],
     ids=["a blank", "a tab and a carriage return", "a second line end", "blanks before",
-         "blanks before and no line end"])
+         "blanks before and no line end", "a blank just before"])
 def test_a_start_takes_off_the_nul_bytes_after_a_record_and_no_other_byte(path, damage, left):
     whole = records(path)
     path.write_bytes(whole[:-1] + damage)
@@ -800,6 +800,32 @@ def test_an_ordinary_record_reads_the_end_of_the_file_twice_and_never_all_of_it(
 
     assert (ends, wholes) == (["rb", "rb"], [])
     assert [entry.action for entry in trail.entries] == ["flash", "flash"]
+
+
+#: Ends of the current file that the mend reads whole and leaves as they are.
+LEFT_AS_THEY_ARE = {"a cut record": CUT, "NUL bytes alone": NULS,
+                    "a NUL byte inside a record": None}
+
+
+@pytest.mark.parametrize("when", ["at a start", "before a record"])
+@pytest.mark.parametrize("end", LEFT_AS_THEY_ARE.values(), ids=list(LEFT_AS_THEY_ARE))
+def test_an_end_the_mend_leaves_as_it_is_is_not_written_again(path, monkeypatch, when, end):
+    whole = records(path)
+    last = whole.splitlines(keepends=True)[-1]
+    damaged = whole + end if end is not None else whole[:-len(last)] + last[:9] + b"\0" + last[9:]
+    path.write_bytes(damaged)
+    opened = AuditTrail(path) if when == "before a record" else None
+    rewritten = []
+    monkeypatch.setattr(audit_trail, "_atomic_write_bytes",
+                        lambda where, data: rewritten.append(Path(where).name))
+
+    if opened is None:
+        AuditTrail(path)
+    else:
+        opened.record("next")
+
+    assert rewritten == []
+    assert (path if opened is None else older(path, 1)).read_bytes() == damaged
 
 
 @contextlib.contextmanager
