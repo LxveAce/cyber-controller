@@ -435,6 +435,12 @@
   function unlocksNotKnown() {
     return Array.isArray(safetyState.unlocks_not_known) ? safetyState.unlocks_not_known : [];
   }
+  // Whether *list* is of the server's shape: a list of entries each with a text port and words.
+  function isUnlocksNotKnown(list) {
+    return Array.isArray(list) && list.every(function (n) {
+      return !!n && typeof n.port === "string" && typeof n.words === "string";
+    });
+  }
   function renderUnlocksNotKnown() {
     if (!unlockNotKnown) return;
     var said = unlocksNotKnown();
@@ -451,8 +457,11 @@
       if (request !== safetyRequest) return;
       // No answer, or one not of the server's shape, keeps the boards at their prompt and what an
       // unlock may have come to, and leaves the lamp NOT SURE. The next device poll asks again.
-      safetyState = state && Array.isArray(state.gates) ? state :
-        { gates: safetyState.gates, unlocks_not_known: safetyState.unlocks_not_known };
+      // What an unlock may have come to is kept on its own: no board answered an unlock here.
+      var kept = safetyState.unlocks_not_known;
+      safetyState = state && Array.isArray(state.gates) ? state : { gates: safetyState.gates };
+      safetyState.unlocks_not_known = state && isUnlocksNotKnown(state.unlocks_not_known) ?
+        state.unlocks_not_known : kept;
       renderGatePanel();
       renderUnlocksNotKnown();
       refreshArmed();
