@@ -75,7 +75,8 @@ def test_a_command_whose_write_failed_after_it_began_may_have_reached_the_board_
 
     assert response.status_code == 502
     assert response.get_json() == {"status": "unknown", "port": "COM7",
-                                   "error": MAY_HAVE_REACHED}
+                                   "error": MAY_HAVE_REACHED,
+                                   "disposition": "delivery_uncertain"}
     assert conn.wire == ["help\n"]
     (record,) = _records(rig, "serial_command")
     assert (record["port"], record["command"], record["not_known"]) == ("COM7", "", "help")
@@ -197,7 +198,8 @@ def test_a_command_the_port_took_none_of_is_still_an_error_with_no_record(rig, m
     response = rig.post("/api/command", {"port": "COM7", "command": "help"})
 
     assert response.status_code == 500
-    assert response.get_json() == {"error": "internal error sending command"}
+    assert response.get_json() == {"error": "internal error sending command",
+                                   "disposition": "definitely_not_written"}
     assert conn.wire == []
     assert _records(rig, "serial_command") == []
 
@@ -405,6 +407,35 @@ def test_each_end_of_a_console_command(rig, monkeypatch, caplog, name):
     assert _kept(rig, "serial_command") == KEPT.get(end.kind, [])
     assert SECRET not in str(rig.audit.records) + caplog.text
     assert end.kind == "sent" or SECRET not in response.get_data(as_text=True)
+
+
+#: How much of its line each kind of end put on the wire, as the send's answer says it.
+WENT = {"sent": WriteDisposition.HOST_WRITE_COMPLETE,
+        "refused": WriteDisposition.DEFINITELY_NOT_WRITTEN,
+        "gated": WriteDisposition.DEFINITELY_NOT_WRITTEN,
+        "not_written": WriteDisposition.DEFINITELY_NOT_WRITTEN,
+        "may_have_gone": WriteDisposition.DELIVERY_UNCERTAIN}
+
+
+@pytest.mark.parametrize("name", ENDS)
+def test_each_end_of_a_console_command_says_how_much_of_its_line_went(rig, monkeypatch, name):
+    end = ENDS[name]
+    _start(rig, monkeypatch, end)
+
+    body = rig.post("/api/command", {"port": "COM7", "command": end.line}).get_json()
+
+    assert body.get("disposition") == WENT[end.kind]
+
+
+def test_a_command_that_waits_for_its_confirmation_says_that_none_of_it_went(rig):
+    conn = rig.open()
+    rig.start()
+
+    response = rig.post("/api/command", {"port": "COM7", "command": "attack -t deauth"})
+
+    assert (response.status_code, response.get_json().get("disposition")) == (
+        403, WriteDisposition.DEFINITELY_NOT_WRITTEN)
+    assert conn.wire == []
 
 
 @pytest.mark.parametrize("name", ENDS)

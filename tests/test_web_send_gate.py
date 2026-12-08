@@ -690,8 +690,10 @@ def test_identify_is_refused_at_a_port_already_at_its_prompt(rig, monkeypatch):
 
     response = rig.post("/api/device/identify", {"port": "COM7"})
     assert response.status_code == 409
-    refused = rig.post("/api/command", {"port": "COM7", "command": "help"})
-    assert response.get_json() == refused.get_json()     # the same body every send gets
+    refused = rig.post("/api/command", {"port": "COM7", "command": "help"}).get_json()
+    # The same body every send gets. A command's also says that none of its line went.
+    assert refused.pop("disposition") == "definitely_not_written"
+    assert response.get_json() == refused
     assert conn.wire == []
 
 
