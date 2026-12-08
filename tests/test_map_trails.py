@@ -16,7 +16,7 @@ from pathlib import Path
 import conftest
 import pytest
 
-from src.core import map_trails
+from src.core import kept_files, map_trails
 from src.security import win_acl
 from src.ui.qt.flock_heatmap_tab import trail_from_geojson, trail_to_geojson
 
@@ -305,6 +305,161 @@ def test_a_recent_dead_holder_does_not_hold_the_name(store, monkeypatch, has_fil
         assert result == name
         assert map_trails.read((store / name).read_bytes()) == [(1.0, 1.0)]
     assert not marker.exists()
+
+
+def test_two_threads_cannot_both_reclaim_one_dead_marker(store, monkeypatch):
+    marker = store / "meet.geojson.taken"
+    marker.write_bytes(b"999999:0")
+    removed = os.remove
+    first_held = threading.Event()
+    count_lock = threading.Lock()
+    calls = 0
+
+    def paused_remove(path):
+        nonlocal calls
+        if Path(path) == marker:
+            with count_lock:
+                calls += 1
+                first = calls == 1
+            if first:
+                assert first_held.wait(5), "the other thread never reached the hold"
+        return removed(path)
+
+    monkeypatch.setattr(kept_files.os, "remove", paused_remove)
+
+    def hold():
+        try:
+            path = map_trails._STORE.hold_name("meet")
+        except FileExistsError:
+            return "under way", None
+        first_held.set()
+        return "held", path
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [future.result(timeout=10) for future in (pool.submit(hold), pool.submit(hold))]
+    assert sorted(kind for kind, _ in results) == ["held", "under way"]
+    assert sorted(p.name for p in store.iterdir()) == [marker.name]
+    assert kept_files._holder_alive(marker.read_bytes())
+    map_trails._STORE.let_go(next(path for kind, path in results if kind == "held"))
+
+
+def test_two_saves_meeting_a_dead_marker_leave_one_whole_trail(store, monkeypatch):
+    marker = store / "meet.geojson.taken"
+    marker.write_bytes(b"999999:0")
+    removed = os.remove
+    question = map_trails._kept_spelling
+    removing = threading.Event()
+    at_question = threading.Event()
+    other_done = threading.Event()
+    count_lock = threading.Lock()
+    calls = 0
+
+    def paused_remove(path):
+        nonlocal calls
+        if Path(path) == marker:
+            with count_lock:
+                calls += 1
+                first = calls == 1
+            if first:
+                removing.set()
+                assert at_question.wait(5), "the other save never held the name"
+        return removed(path)
+
+    def observed_question(folder, name):
+        if removing.is_set():
+            at_question.set()
+        else:
+            assert other_done.wait(5), "the other save did not reach the held name"
+        return question(folder, name)
+
+    def save(point):
+        try:
+            return map_trails.save("meet", [[point, point]])
+        except map_trails.NameInProgress as refused:
+            other_done.set()
+            return refused
+        except map_trails.NameTaken as refused:
+            return refused
+
+    monkeypatch.setattr(kept_files.os, "remove", paused_remove)
+    monkeypatch.setattr(map_trails, "_kept_spelling", observed_question)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [future.result(timeout=10) for future in (pool.submit(save, 1), pool.submit(save, 2))]
+    assert sum(result == "meet.geojson" for result in results) == 1
+    assert sum(isinstance(result, map_trails.NameInProgress) for result in results) == 1
+    assert sorted(p.name for p in store.iterdir()) == ["meet.geojson"]
+    assert map_trails.read((store / "meet.geojson").read_bytes()) in ([(1.0, 1.0)], [(2.0, 2.0)])
+
+
+def test_changed_marker_is_put_back_when_dead_marker_is_renamed(store, monkeypatch):
+    marker = store / "meet.geojson.taken"
+    marker.write_bytes(b"999999:0")
+    live = f"{os.getpid()}:{kept_files.psutil.Process().create_time()}".encode()
+    rename = os.rename
+
+    def changed(source, target):
+        if Path(source) == marker:
+            marker.write_bytes(live)
+        return rename(source, target)
+
+    monkeypatch.setattr(kept_files.os, "rename", changed)
+    with pytest.raises(FileExistsError):
+        map_trails._STORE.hold_name("meet")
+    assert marker.read_bytes() == live
+    assert sorted(p.name for p in store.iterdir()) == [marker.name]
+
+
+def test_a_save_does_not_move_its_part_after_losing_its_marker(store, monkeypatch):
+    name = map_trails.save("meet", [[0, 0]])
+    before = (store / name).read_bytes()
+    marker = store / (name + ".taken")
+    live = f"{os.getpid()}:{kept_files.psutil.Process().create_time()}:other".encode()
+    question = map_trails._kept_spelling
+
+    def changed(folder, typed_name):
+        answer = question(folder, typed_name)
+        marker.write_bytes(live)
+        return answer
+
+    monkeypatch.setattr(map_trails, "_kept_spelling", changed)
+    with pytest.raises(map_trails.NameInProgress):
+        map_trails.save("meet", [[1, 1]], replace_name=name)
+    assert (store / name).read_bytes() == before
+    assert marker.read_bytes() == live
+    assert sorted(p.name for p in store.iterdir()) == [name, marker.name]
+
+
+def test_a_link_stand_in_needs_yes_before_it_is_replaced(store, monkeypatch):
+    path = store / "linked.geojson"
+    path.write_bytes(b"other bytes")
+    islink = os.path.islink
+    monkeypatch.setattr(map_trails.os.path, "islink",
+                        lambda asked: Path(asked) == path or islink(asked))
+    with pytest.raises(map_trails.NameTaken) as refused:
+        map_trails.save("linked", [[1, 2]])
+    assert refused.value.name == path.name
+    assert path.read_bytes() == b"other bytes"
+    assert sorted(p.name for p in store.iterdir()) == [path.name]
+    assert map_trails.save("linked", [[1, 2]], replace_name=path.name) == path.name
+    assert map_trails.read(path.read_bytes()) == [(1.0, 2.0)]
+
+
+def test_a_real_link_needs_yes_before_it_is_replaced(store, tmp_path):
+    target = tmp_path / "elsewhere.txt"
+    target.write_bytes(b"elsewhere")
+    link = store / "linked.geojson"
+    try:
+        os.symlink(target, link)
+    except OSError:
+        pytest.skip("this account cannot make a link here")
+    with pytest.raises(map_trails.NameTaken) as refused:
+        map_trails.save("linked", [[1, 2]])
+    assert refused.value.name == link.name
+    assert link.is_symlink() and target.read_bytes() == b"elsewhere"
+    assert map_trails.save("linked", [[1, 2]], replace_name=link.name) == link.name
+    assert not link.is_symlink()
+    assert target.read_bytes() == b"elsewhere"
+    assert map_trails.read(link.read_bytes()) == [(1.0, 2.0)]
 
 
 def test_a_live_holder_blocks_yes_and_no_yes(store):
