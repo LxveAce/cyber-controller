@@ -513,6 +513,52 @@ def test_target_action_of_one_line_and_no_number_is_asked_as_before(qapp, monkey
     assert no.asked == [safety.lab_only_warning_text("join -a x;start", danger)]
 
 
+def _fallback(monkeypatch):
+    """The Targets tab with no action resolver, on a BlueStress board: the tab and the connection
+    its own fallback writes to."""
+    import src.ui.qt.targets_tab as targets_tab
+
+    gate = _TargetGate("targets", monkeypatch, Device(port="COM3", firmware="bluestress",
+                                                      connected=True))
+    conn = _Conn()
+    monkeypatch.setattr(gate.dm, "get_connection", lambda _port: conn)
+    monkeypatch.setattr(targets_tab, "_HAS_ACTION_RESOLVER", False)
+    return gate.tab, conn
+
+
+def test_targets_fallback_asks_about_the_line_a_network_name_fills_in(qapp, monkeypatch):
+    from src.models.action import ActionCategory, TargetAction
+    from src.models.target import TargetType
+
+    tab, conn = _fallback(monkeypatch)
+    join = TargetAction("Join", "join {ssid}", "x", ActionCategory.UTILITY)
+    target = _plain_target(TargetType.AP, ssid="x;start")
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    tab._execute_action(join, "COM3", target)
+    assert len(no.asked) == 1
+    assert "join x;start" in no.asked[0]
+    assert conn.written == []
+
+    _answer(monkeypatch, QMessageBox.Yes)
+    tab._execute_action(join, "COM3", target)
+    assert conn.written == ["join x;start"]
+
+
+def test_targets_fallback_names_and_writes_the_filled_line(qapp, monkeypatch):
+    from src.models.action import ActionCategory, TargetAction
+    from src.models.target import TargetType
+
+    tab, conn = _fallback(monkeypatch)
+    join = TargetAction("Join", "join {ssid} {channel} {mac}", "x", ActionCategory.ATTACK)
+    yes = _answer(monkeypatch, QMessageBox.Yes)
+    tab._execute_action(join, "COM3", _plain_target(TargetType.AP, ssid="Lab"))
+    assert len(yes.asked) == 1
+    assert "join Lab 6 AA:BB:CC:DD:EE:FF" in yes.asked[0]
+    assert "{" not in yes.asked[0]
+    assert conn.written == ["join Lab 6 AA:BB:CC:DD:EE:FF"]
+
+
 @pytest.fixture
 def workspace(monkeypatch, tmp_path):
     """The workspace over a stand-in port, test credentials set before it is built. Gives a

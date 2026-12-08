@@ -600,7 +600,13 @@ class TargetsTab(QWidget):
             from src.core.action_resolver import action_danger, ask_words_without_check
             _device = self._dm.get_device(port)
             _firmware = (_device.firmware or _device.name) if _device is not None else ""
-            _lines = (*action.pre_commands, action.command_template)
+            _resolved = _HAS_ACTION_RESOLVER and _execute_action_fn is not None
+            # With no resolver the fallback below writes the command alone, its values filled
+            # here so that the question reads the line that is written.
+            _lines = ((*action.pre_commands, action.command_template) if _resolved else (
+                action.command_template.replace("{mac}", target.mac or "")
+                .replace("{ssid}", target.ssid or "")
+                .replace("{channel}", str(target.channel)),))
             _danger = action_danger(_lines, action.category, _firmware)
             if safety.should_confirm(_danger, load_settings()):
                 _offers = self._resolver.offers(target) if self._resolver is not None else ()
@@ -612,26 +618,19 @@ class TargetsTab(QWidget):
                 if reply != QMessageBox.Yes:
                     return
             # Prefer the proper execute_action function from the action_resolver module.
-            if _HAS_ACTION_RESOLVER and _execute_action_fn is not None and self._dm is not None:
+            if _resolved and self._dm is not None:
                 success = _execute_action_fn(
                     action, port, self._dm, event_bus=None, origin=Origin.PERSON,
                 )
                 status = "success" if success else "failed"
                 detail = getattr(action, "command_template", "")
             elif self._dm is not None:
-                # Fallback: send the action's command directly
-                command = getattr(action, "command", None) or getattr(action, "command_template", "")
-                if callable(command):
-                    command = command(target)
-                elif "{" in command:
-                    command = command.replace("{mac}", target.mac or "")
-                    command = command.replace("{ssid}", target.ssid or "")
-                    command = command.replace("{channel}", str(target.channel))
+                # Fallback: send the action's command directly, as it was asked about
                 conn = self._dm.get_connection(port)
                 if conn and conn.is_connected:
-                    conn.write(command)
+                    conn.write(_lines[0])
                     status = "sent"
-                    detail = command
+                    detail = _lines[0]
                 else:
                     status = "failed"
                     detail = f"No active connection on {port}"
