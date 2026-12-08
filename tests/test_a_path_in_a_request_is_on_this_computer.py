@@ -11,6 +11,7 @@ import os
 import pathlib
 import random
 import re
+import sys
 import tempfile
 import urllib.request
 from types import SimpleNamespace
@@ -563,6 +564,23 @@ def test_no_word_about_windows_is_said_elsewhere(elsewhere):
         assert {NOT_FULL_FOLDER if folder else NOT_FULL,
                 PREFIX_FOLDER if folder else PREFIX,
                 SHARE_FOLDER if folder else SHARE} <= set(answers)
+
+
+@pytest.mark.parametrize("name, windows", [("nt", True), ("posix", False)])
+def test_the_module_asks_the_system_whether_it_is_windows(name, windows):
+    """Load the module under each os.name to test the platform check that other cases
+    stub out.
+    """
+    loaded = {"__name__": f"local_paths_on_{name}"}
+    code = compile(pathlib.Path(local_paths.__file__).read_text(encoding="utf-8"),
+                   local_paths.__file__, "exec")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setitem(sys.modules, "os", SimpleNamespace(name=name))
+        exec(code, loaded)
+    assert loaded["ON_WINDOWS"] is windows
+    said = loaded["refusal"]("/home/user/aux/words.txt")
+    assert said == (device("aux") if windows else None)
+    assert loaded["refusal"]("//" + HOST + "/share/a.txt") == SHARE
 
 
 @pytest.fixture
