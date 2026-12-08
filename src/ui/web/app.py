@@ -3184,7 +3184,7 @@ def create_app(
                 "This command transmits. Confirm authorized use to broadcast it.")), 403
 
         results = []
-        sent = 0
+        sent = unknown = 0
         known = _known_ports(ports)
         for port in ports:
             if port not in known:
@@ -3208,12 +3208,17 @@ def create_app(
                     said["note"] = body["note"]
                 results.append(said)
                 sent += 1
+            elif body.get("status") == "unknown":
+                _audit_command("serial_broadcast", [], user=session.get("user"), port=port,
+                               offensive=offensive, not_known=[command])
+                results.append({"port": port, "status": "unknown", "error": body["error"]})
+                unknown += 1
             else:
                 results.append({"port": port, "error": body["error"]})
 
         return jsonify({
-            "command": command, "offensive": offensive,
-            "sent": sent, "failed": len(ports) - sent, "results": results,
+            "command": command, "offensive": offensive, "sent": sent, "unknown": unknown,
+            "failed": len(ports) - sent - unknown, "results": results,
         })
 
     def _json_body() -> dict:

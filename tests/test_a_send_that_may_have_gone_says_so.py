@@ -117,6 +117,40 @@ def test_a_terminal_line_the_port_took_none_of_is_an_error_with_no_record(
     assert _records(rig, "serial_command_ws") == []
 
 
+def test_a_broadcast_keeps_a_board_whose_write_may_have_gone_apart_from_sent_and_failed(
+        rig, monkeypatch):
+    uncertain = rig.open("COM7")
+    plain = rig.open("COM8")
+    rig.start()
+    monkeypatch.setattr(uncertain, "write", _interrupted(uncertain))
+
+    response = rig.post("/api/broadcast", {"ports": ["COM7", "COM8"], "command": "help"})
+
+    body = response.get_json()
+    assert response.status_code == 200
+    assert (body["sent"], body["unknown"], body["failed"]) == (1, 1, 0)
+    assert body["results"] == [
+        {"port": "COM7", "status": "unknown", "error": MAY_HAVE_REACHED},
+        {"port": "COM8", "status": "sent"}]
+    assert uncertain.wire == ["help\n"] and plain.wire == ["help\n"]
+    assert [(d["port"], d["command"], d.get("not_known"), d["offensive"])
+            for d in _records(rig, "serial_broadcast")] == [
+        ("COM7", "", "help", False), ("COM8", "help", None, False)]
+
+
+def test_a_broadcast_still_counts_a_board_the_port_took_none_of_as_failed(rig, monkeypatch):
+    refused = rig.open("COM7")
+    rig.open("COM8")
+    rig.start()
+    monkeypatch.setattr(refused, "write", _refused_before_a_byte(refused))
+
+    body = rig.post("/api/broadcast", {"ports": ["COM7", "COM8"], "command": "help"}).get_json()
+
+    assert (body["sent"], body["unknown"], body["failed"]) == (1, 0, 1)
+    assert body["results"][0] == {"port": "COM7", "error": "internal error sending command"}
+    assert [d["port"] for d in _records(rig, "serial_broadcast")] == ["COM8"]
+
+
 def test_a_command_the_port_took_none_of_is_still_an_error_with_no_record(rig, monkeypatch):
     conn = rig.open()
     rig.start()
