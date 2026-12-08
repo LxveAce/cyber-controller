@@ -3066,6 +3066,9 @@ def create_app(
         status, body = _send(port, command, _confirmed(data))
         if status == 200:
             _audit_command("serial_command", command, user=session.get("user"), port=port)
+        elif body.get("status") == "unknown":
+            _audit_command("serial_command", [], user=session.get("user"), port=port,
+                           not_known=[command])
         return jsonify(body), status
 
     @app.route("/api/device/gate-unlock", methods=["POST"])

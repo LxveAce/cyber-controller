@@ -43,7 +43,7 @@ def test_an_ordinary_command_from_the_page_reaches_the_wire_and_is_recorded_as_s
         ("help", False)]
 
 
-def test_a_command_whose_write_failed_after_it_began_may_have_reached_the_board(
+def test_a_command_whose_write_failed_after_it_began_may_have_reached_the_board_and_is_recorded(
         rig, monkeypatch):
     conn = rig.open()
     rig.start()
@@ -55,6 +55,23 @@ def test_a_command_whose_write_failed_after_it_began_may_have_reached_the_board(
     assert response.get_json() == {"status": "unknown", "port": "COM7",
                                    "error": MAY_HAVE_REACHED}
     assert conn.wire == ["help\n"]
+    (record,) = _records(rig, "serial_command")
+    assert (record["port"], record["command"], record["not_known"]) == ("COM7", "", "help")
+
+
+def test_a_password_in_a_command_that_may_have_gone_is_left_out_of_its_record(
+        rig, monkeypatch):
+    conn = rig.open()
+    rig.start()
+    monkeypatch.setattr(conn, "write", _interrupted(conn))
+
+    response = rig.post("/api/command", {"port": "COM7", "command": "join -a 3 -p hunter2"})
+
+    assert response.status_code == 502
+    (record,) = _records(rig, "serial_command")
+    assert (record["command"], record["not_known"]) == ("", "join -a 3 -p [removed]")
+    assert record["secret_removed"] is True
+    assert "hunter2" not in str(rig.audit.records)
 
 
 def test_a_command_the_port_took_none_of_is_still_an_error_with_no_record(rig, monkeypatch):
