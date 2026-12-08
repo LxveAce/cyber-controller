@@ -669,19 +669,16 @@ class AuditTrail:
         bytes alone, is kept byte for byte, and the next record sets the file aside as it is and
         names the break (:meth:`_append`).
 
-        Only the end of the file is looked at. It is read whole when its last line is not whole,
-        and a mend is then written atomically (temp -> fsync -> replace), never in place: a
-        second crash in the middle of the mending must not cost the records before it."""
+        It runs at the start and before every record, so one read of the file's last piece is
+        all it costs when that piece ends in a line end and holds no NUL byte, as every record
+        leaves it. Otherwise the file is read whole, and a mend is written atomically (temp ->
+        fsync -> replace), never in place: a second crash in the middle of the mending must not
+        cost the records before it."""
         with open(path, "rb") as fh:
-            if not fh.seek(0, os.SEEK_END):
-                return
-            fh.seek(-1, os.SEEK_END)
-            ends = fh.read(1) == b"\n"
-        if ends:
-            with closing(_lines_from_the_end(path)) as lines:
-                last = next(lines, None)
-            if last is None or _holds_a_whole(last):
-                return
+            fh.seek(max(0, fh.seek(0, os.SEEK_END) - _TAIL_BYTES))
+            end = fh.read()
+        if end.endswith(b"\n") and b"\0" not in end:
+            return
         data = path.read_bytes()
         nuls = _padding(data)
         kept = data if nuls is None else data[:nuls.start] + data[nuls.stop:]
@@ -697,25 +694,27 @@ class AuditTrail:
         self._harden_perms(path)  # re-assert 0600 after rewriting the chain
 
     def _end_the_last_line(self, held: bool) -> None:
-        """Before a record is appended: when the last line of the current file has no line end,
-        give it back to a record that lost only that (:meth:`_mend_torn_tail`), so that no
-        record is joined to it. A last line that is no record is left as it is: the next record
-        names a restart in a new file (:meth:`_append`). The mend runs only under the lock that
-        other processes share (*held*): between its read and its replace, a record another
-        process appended would be lost. Without it the file is not rewritten: a line end is
-        appended after a record that lost it alone, and after a line that is no record nothing
-        is written, so the next record is counted until the lock is taken."""
+        """Before a record is appended, mend the current file as a start does
+        (:meth:`_mend_torn_tail`): take off the NUL bytes after a whole record, which a power
+        cut can leave while the log is open too, and give a record that lost only its line end
+        that back, so that no record is joined to it. A last line that is no record is left as
+        it is: the next record names a restart in a new file (:meth:`_append`). The mend runs
+        only under the lock that other processes share (*held*): between its read and its
+        replace, a record another process appended would be lost. Without it the file is not
+        rewritten: a line end is appended after a record that lost it alone, and after a line
+        that is no record nothing is written, so the next record is counted until the lock is
+        taken."""
         path = self._persist_path
         assert path is not None
         if not (path.exists() and path.stat().st_size):
+            return
+        if held:
+            self._mend_torn_tail(path)
             return
         with open(path, "rb") as fh:
             fh.seek(-1, os.SEEK_END)
             if fh.read(1) == b"\n":
                 return
-        if held:
-            self._mend_torn_tail(path)
-            return
         with closing(_lines_from_the_end(path)) as lines:
             last = next(lines, None)
         if last is None:

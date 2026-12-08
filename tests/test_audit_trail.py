@@ -2184,7 +2184,7 @@ WAY = {
         ("fsync", C, "written, not confirmed")]),
     "giving back a lost line end": (with_a_lost_line_end, [
         ("stat", C, "counted"), ("stat", C, "counted"), ("read", C, "counted"),
-        ("read", C, "counted"), ("read whole", C, "counted"),
+        ("read whole", C, "counted"),
         ("open", f"{C}.tmp", "counted"), ("fsync", f"{C}.tmp", "counted"),
         ("move", f"{C}.tmp -> {C}", "counted"),
         ("chmod", C, "written"),

@@ -744,6 +744,64 @@ def test_a_start_takes_off_only_the_nul_bytes_whatever_follows_them(path, seed):
             after)
 
 
+def test_a_record_nul_bytes_follow_while_the_log_is_open_is_still_shown(path):
+    trail = AuditTrail(path)
+    trail.record("before")
+    whole = trail.record("whole")
+    path.write_bytes(path.read_bytes()[:-1] + b"\0\n")
+
+    for number in range(3):
+        trail.record("after", {"n": number})
+
+    assert [entry.action for entry in trail.entries] == ["before", "whole"] + ["after"] * 3
+    assert [entry.entry_hash for entry in trail.entries].count(whole.entry_hash) == 1
+    assert not older(path, 1).exists()
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_the_open_log_takes_off_the_nul_bytes_as_a_start_does(path, seed):
+    chance = random.Random(seed)
+    for number, after in enumerate(AFTER_THE_NULS):
+        case = padded(path.parent / str(number), chance, after)
+
+        later = case.trail.record("later")
+
+        hashes = [entry.entry_hash for entry in case.trail.entries]
+        assert hashes.count(case.hashed) == case.shown and hashes[-1] == later.entry_hash, after
+        assert hashes.count(later.entry_hash) == 1, after
+        # Only a line that is no record takes an older place: the letter's.
+        assert older(case.path, 1).exists() is (b"x" in after), after
+        kept = older(case.path, 1) if b"x" in after else case.path
+        assert kept.read_bytes().startswith(case.left), after
+        assert b"\0" not in b"".join(file.read_bytes() for file in case.trail.files()), after
+
+
+def test_an_ordinary_record_reads_the_end_of_the_file_twice_and_never_all_of_it(
+        path, monkeypatch):
+    trail = AuditTrail(path)
+    trail.record("flash")
+    real_open, real_read_bytes = open, Path.read_bytes
+    ends, wholes = [], []
+
+    def counted_open(file, mode="r", *args, **kwargs):
+        if Path(file) == path and "r" in mode:
+            ends.append(mode)
+        return real_open(file, mode, *args, **kwargs)
+
+    def counted_read_bytes(self):
+        if self == path:
+            wholes.append(self)
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(audit_trail, "open", counted_open, raising=False)
+    monkeypatch.setattr(Path, "read_bytes", counted_read_bytes)
+    trail.record("flash")
+    monkeypatch.undo()
+
+    assert (ends, wholes) == (["rb", "rb"], [])
+    assert [entry.action for entry in trail.entries] == ["flash", "flash"]
+
+
 @contextlib.contextmanager
 def not_taken(lock_path):
     """The lock that other processes share, when it cannot be taken: the body runs without it."""

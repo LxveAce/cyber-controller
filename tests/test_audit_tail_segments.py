@@ -421,11 +421,8 @@ def a_broken_end(chance: random.Random, kind: str, when: str) -> Broken:
         return Broken(kind, whole + b"\0" * chance.randint(1, 64) + ends, written, "a break",
                       count)
     if kind == "NUL bytes after the last record":
-        current = whole[:-1] + b"\0" * chance.randint(1, 64) + ends
-        if when == "after the start" and ends:
-            # Its line ends, so no record waits for a line end: nothing mends it.
-            return Broken(kind, current, written, "a break", count - 1, gone=written[-1:])
-        return Broken(kind, current, written, "a mend", -1, gone=written[-1:], mended=whole)
+        return Broken(kind, whole[:-1] + b"\0" * chance.randint(1, 64) + ends, written,
+                      "a mend", -1, gone=written[-1:], mended=whole)
     if kind == "a lost line end":
         return Broken(kind, whole[:-1], written, "a mend", -1, mended=whole)
     if kind == "two broken ends in a row":
