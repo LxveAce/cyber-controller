@@ -1,12 +1,6 @@
-"""What a record keeps of a command whose password is joined to its flag by an equals sign.
-
-A command typed to a board goes into the activity log through the real app, over the stand-in
-serial port of the send gate's tests. The board is written the command as typed.
-
-A survey shows what the board prints, and the board echoes every command it takes, also one typed
-in the Console while the survey runs. A network's name can write such an echo too, on lines of its
-own. The board's bytes go through ``SerialConnection``'s reader loop and the real ingestor, as in
-``tests/test_recon_a_name_through_the_reader.py``. No port is opened.
+"""The board receives the typed command unchanged. Its echo can reach the survey even from
+another Console session, and a network name can mimic that echo. Check redaction through the
+real reader and ingestor with a fake serial port.
 """
 from __future__ import annotations
 
@@ -36,6 +30,19 @@ def test_a_typed_command_s_record_leaves_out_a_password_joined_to_its_flag(ws): 
     assert conn.wire == ["join -a 0 -p=hunter2\n"]
 
 
+def test_a_typed_command_s_record_leaves_out_a_name_that_is_its_password(ws):  # noqa: F811
+    conn = ws.board()
+    ws.start()
+
+    joined, repeated = typed_records(ws, "join -a 0 -p=hunter2", "apcred hunter2 hunter2")
+
+    assert (joined["command"], joined["secret_removed"]) == ("join -a 0 -p=[removed]", True)
+    assert (repeated["command"], repeated["secret_removed"]) == (
+        "apcred [removed] [removed]", True)
+    assert "hunter2" not in str(ws.audit.records)
+    assert conn.wire == ["join -a 0 -p=hunter2\n", "apcred hunter2 hunter2\n"]
+
+
 ENDS = {"LF": b"\n", "CRLF": b"\r\n", "CR": b"\r"}
 WHERE = {"first": 1, "middle": 3, "last": 6}
 
@@ -51,9 +58,23 @@ def test_an_echo_a_name_writes_shows_no_password_joined_to_its_flag(monkeypatch,
     assert "hunter2" not in str(ran.output)
 
 
-def test_the_same_words_inside_a_scan_row_are_shown_as_the_board_printed_them(monkeypatch):
+@pytest.mark.parametrize("end", ENDS.values(), ids=ENDS.keys())
+@pytest.mark.parametrize("look", WHERE.values(), ids=WHERE.keys())
+def test_an_echo_a_name_writes_shows_no_name_that_is_its_password(monkeypatch, look, end):
     board = Board(monkeypatch)
 
-    ran = Survey(board, {2: row(b"Tracker #join -a 0 -p=hunter2")})
+    ran = Survey(board, {look: row(end + b"#apcred hunter2 hunter2" + end)})
 
-    assert "-60 Device: Tracker #join -a 0 -p=hunter2" in ran.output
+    assert "#apcred [removed] [removed]" in ran.output
+    assert "hunter2" not in str(ran.output)
+
+
+@pytest.mark.parametrize("echo", [b"#join -a 0 -p=hunter2", b"#apcred hunter2 hunter2"],
+                         ids=["joined", "repeated"])
+def test_the_same_words_inside_a_scan_row_are_shown_as_the_board_printed_them(
+        monkeypatch, echo):
+    board = Board(monkeypatch)
+
+    ran = Survey(board, {2: row(b"Tracker " + echo)})
+
+    assert "-60 Device: Tracker " + echo.decode() in ran.output

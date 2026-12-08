@@ -10,8 +10,10 @@ Whatever the firmware, what follows a word that names a secret is taken out too:
 
 The command is cut at the password and ``[removed]`` is put in its place. Everything from there to
 the end goes with it, because a password may hold spaces and where it ends cannot be told. The
-lines of a run are commands of their own, each cleaned on its own, and a line that ends where its
-password is due takes the next line with it.
+lines of a run are commands of their own, each cut at its own password, and a line that ends
+where its password is due takes the next line with it. A word that is the same as a password
+taken out, in its command or in another line of the run, goes too, its case and quotes aside: a
+network name typed as its own password would show it.
 
 A command is split at every space and, for an AT command, at every comma, whatever quotes it has.
 A firmware that reads quotes sees fewer and longer words than that, never more, so the cut falls
@@ -152,9 +154,8 @@ def password_start(line: str) -> int | None:
     return min(_table_starts(fields, begins), default=None)
 
 
-def _cut(command: str) -> int | None:
-    """Where the first password in *command* starts, or None."""
-    fields = _fields(command)
+def _cut(fields: list[tuple[int, str]]) -> int | None:
+    """Where the first password in the command of *fields* starts, or None."""
     starts = list(_table_starts(fields, (0,)))
     for index, (start, text) in enumerate(fields):
         name, equals, value = text.partition("=")
@@ -167,25 +168,60 @@ def _cut(command: str) -> int | None:
     return min(starts, default=None)
 
 
+def _compared(field: str) -> str:
+    """*field* as it is held against a password taken out: its case, and the quotes and blanks at
+    its ends, left aside."""
+    return field.strip("\"' ").lower()
+
+
 def without_secrets(command: str) -> tuple[str, bool]:
     """*command* as it may be recorded, and whether a password was taken out of it."""
-    cut = _cut(command)
-    return (command, False) if cut is None else (command[:cut] + REMOVED, True)
+    (recorded,), removed = lines_without_secrets([command])
+    return recorded, removed
 
 
 def lines_without_secrets(lines: Sequence[str]) -> tuple[list[str], bool]:
     """The lines of a run as they may be recorded, and whether a password was taken out of one.
 
-    Each line is a command of its own and is cleaned on its own. A line that ends where its
+    Each line is a command of its own and is cut at its own password. A line that ends where its
     password is due, after a flag or a name that says one follows, has it in the first word of
     the next line: that line goes whole, as the rest of a line does after a password in it.
+
+    A whole field of any line of the run that is the same as a password taken out, its case and
+    its quotes aside, goes too: a network name typed as its own password, or the password again
+    in a later line. The password is what was taken from its start to the end of that field,
+    or the first word of a line that went whole. A part of a field is kept, and so is a later
+    word of a password with a space in it.
     """
-    kept = []
+    # Each line as what is kept of it, the whole fields in that, and whether its end went.
+    kept: list[tuple[str, list[tuple[int, str]], bool]] = []
+    passwords = []
     for before, line in zip(["", *lines], lines):
         first = line.split(maxsplit=1)[:1]
         # Where the word put after the line begins: after the space, or straight after the
         # comma an AT command ends in.
-        cut = _cut(f"{before} {first[0]}") if first else None
-        due = cut is not None and len(before) <= cut <= len(before) + 1
-        kept.append((REMOVED, True) if due else without_secrets(line))
-    return [line for line, _removed in kept], any(removed for _line, removed in kept)
+        cut = _cut(_fields(f"{before} {first[0]}")) if first else None
+        if cut is not None and len(before) <= cut <= len(before) + 1:
+            kept.append(("", [], True))
+            passwords.append(first[0])
+            continue
+        fields = _fields(line)
+        cut = _cut(fields)
+        if cut is None:
+            kept.append((line, fields, False))
+            continue
+        kept.append((line[:cut], [(start, text) for start, text in fields
+                                  if start + len(text) <= cut], True))
+        passwords.extend(text[cut - start:] for start, text in fields
+                         if start <= cut < start + len(text))
+    seen = {_compared(password) for password in passwords} - {""}
+    recorded, removed = [], False
+    for text, fields, ended in kept:
+        pieces, after = [], 0
+        for start, field in fields:
+            if _compared(field) in seen:
+                pieces += [text[after:start], REMOVED]
+                after = start + len(field)
+        recorded.append("".join([*pieces, text[after:], REMOVED if ended else ""]))
+        removed = removed or ended
+    return recorded, removed

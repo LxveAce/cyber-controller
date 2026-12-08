@@ -13,8 +13,6 @@ import pytest
 from src.core.command_secrets import REMOVED, lines_without_secrets
 
 SEEDS = (48721, 3019, 61553)
-#: The cases the mask does not yet clean.
-NOT_YET = {"same as network name"}
 
 
 def forms() -> list[tuple[str, object]]:
@@ -64,8 +62,7 @@ def cases(seed: int):
         commands = [command.replace("{{PASSWORD}}", secret) for command in build(secret)]
         split = label in ("password with blanks", "password with line end")
         parts = (secret[:8], secret[8:]) if split else (secret,)
-        marks = pytest.mark.xfail(strict=True) if label in NOT_YET else ()
-        yield pytest.param(commands, parts, id=f"{label}, seed {seed}", marks=marks)
+        yield pytest.param(commands, parts, id=f"{label}, seed {seed}")
     first, second = password(), password()
     yield pytest.param([f"join -a 0 -p {first} --token {second}"], (first, second),
                        id=f"two passwords, seed {seed}")
