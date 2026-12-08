@@ -4216,6 +4216,13 @@ def create_app(
         _desktop_close_only()
         return _close_answer(close_hold.status())
 
+    @app.route("/api/desktop-close/request", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def desktop_close_request():
+        _desktop_close_only()
+        return _close_answer(close_hold.quit())
+
     @app.route("/api/desktop-close/when-safe", methods=["POST"])
     @requires_auth
     @requires_csrf

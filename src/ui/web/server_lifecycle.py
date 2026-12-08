@@ -83,6 +83,9 @@ class DesktopCloseHold:
         self._wait_started = False
         self._forced = False
         self._safe_notified = False
+        # Apart from _safe_notified: a quit whose close the window then held must not keep
+        # "Close when this work is safe to leave" from closing it.
+        self._quit_closed = False
         self._on_safe: Callable[[], None] = lambda: None
         self._on_error: Callable[[], None] = lambda: None
 
@@ -115,20 +118,35 @@ class DesktopCloseHold:
 
     def request(self) -> CloseDecision:
         with self._lock:
-            if self._forced:
-                return self._decision()
-            stopped = self._before_request() or []
-            self._stopped += tuple(CloseWork("OS image", target, "stopped",
-                                             "Nothing was written to this drive.", True)
-                                   for target in stopped)
-            if not self._active() and not self._stopped:
-                if self._started:
-                    self._error = ""
-                else:
-                    self._begin()
-            answer = self._decision()
-            self._requested = not answer.may_close
+            return self._request()
+
+    def quit(self) -> CloseDecision:
+        """request(), asked from a page: when the window may close, it is told to, once."""
+        with self._lock:
+            answer = self._request()
+            close = answer.may_close and not self._quit_closed
+            if close:
+                self._quit_closed = True
+        # The window's close asks the hold again, from the window's own thread.
+        if close:
+            self._on_safe()
+        return answer
+
+    def _request(self) -> CloseDecision:
+        if self._forced:
             return self._decision()
+        stopped = self._before_request() or []
+        self._stopped += tuple(CloseWork("OS image", target, "stopped",
+                                         "Nothing was written to this drive.", True)
+                               for target in stopped)
+        if not self._active() and not self._stopped:
+            if self._started:
+                self._error = ""
+            else:
+                self._begin()
+        answer = self._decision()
+        self._requested = not answer.may_close
+        return self._decision()
 
     def dismiss(self) -> CloseDecision:
         with self._lock:
