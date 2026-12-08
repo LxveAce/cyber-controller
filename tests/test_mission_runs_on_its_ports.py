@@ -13,7 +13,8 @@ import serial
 import serial.tools.list_ports
 
 from src.config import settings as app_settings
-from src.core.device_manager import STEPS_WAIT
+from src.core.deadman_auth import GateWatch
+from src.core.device_manager import GATE_SETTLE_SECONDS, STEPS_WAIT
 from src.core.mission_runner import main
 from tests import test_target_action_run as rig
 from tests.support.sim_devices import plug
@@ -220,3 +221,90 @@ def test_a_mission_that_does_not_validate_opens_nothing(tmp_path, capsys, boards
     assert "NOT RUNNABLE" in capsys.readouterr().out
     assert code == 1
     assert listed == []
+
+
+def answers_while_waited_for(monkeypatch, conn) -> None:
+    """Delay the board's reply until the runner waits for the gate."""
+    held: list[str] = []
+    hand = conn._hand
+    conn._hand = held.append
+    wait = GateWatch.wait_for_prompt
+
+    def waited(watch, timeout: float) -> bool:
+        while held:
+            hand(held.pop(0))
+        return wait(watch, timeout)
+
+    monkeypatch.setattr(GateWatch, "wait_for_prompt", waited)
+
+
+def after_line(conn, number: int, then) -> None:
+    write = conn.write
+    lines = []
+
+    def written(text: str) -> None:
+        write(text)
+        lines.append(text)
+        if len(lines) == number:
+            then()
+
+    conn.write = written
+
+
+LINES = (("COM3", "scan"), ("COM3", "stopscan"), ("COM3", "list"))
+
+
+def test_a_silent_gate_answers_the_first_line_before_the_second_is_written(
+        tmp_path, capsys, boards, waits, monkeypatch):
+    gate = Gate("hunter2", max_attempts=5, attempts_before=3)
+    conns = boards(COM3=gate)
+    answers_while_waited_for(monkeypatch, conns["COM3"])
+
+    code = main([mission(tmp_path, *LINES), "--execute"])
+
+    # The gate took the first line for a wrong password. The second would have been another.
+    assert conns["COM3"].written == ["scan\n"]
+    assert gate.attempts_spent == 1 and not gate.erased
+    out = capsys.readouterr().out.splitlines()
+    assert out[:2] == [
+        "  sent           COM3 <- 'scan'",
+        "  failed         COM3 <- 'stopscan'  (PortGated: COM3 is waiting at its Dead Man's "
+        "Switch prompt. Nothing was sent. Unlock the board first.)"]
+    assert code == 1
+    # One wait as the port opened, its length read from the clock, and one for the answer.
+    assert len(waits) == 2 and waits[1] == GATE_SETTLE_SECONDS
+
+
+@pytest.mark.parametrize(("after", "written"), [(1, ["scan\n"]),
+                                                (3, ["scan\n", "stopscan\n", "list\n"])],
+                         ids=["middle", "last"])
+def test_a_name_that_writes_the_gate_s_prompt_after_a_line_stops_only_the_rest(
+        tmp_path, capsys, boards, waits, after, written):
+    conns = boards(COM3=Marauder())
+    conn = conns["COM3"]
+    after_line(conn, after, lambda: feed(SimpleNamespace(port="COM3", prints=conn._hand),
+                                         scan_row("\r\n" + PROMPT)))
+
+    code = main([mission(tmp_path, *LINES), "--execute"])
+
+    assert conn.written == written
+    out = capsys.readouterr().out.splitlines()
+    assert [line.split()[0] for line in out[:len(written) + (after < 3)]] == (
+        ["sent"] * len(written) + ["failed"] * (after < 3))
+    assert code == (1 if after < 3 else 0)
+
+
+def test_a_line_is_not_sent_once_the_link_it_was_checked_on_changed(tmp_path, capsys, boards,
+                                                                    waits):
+    conns = boards(COM3=Marauder())
+    conn = conns["COM3"]
+    # The link drops and comes back, as a board that restarts its USB does.
+    after_line(conn, 1, lambda: (conn.disconnect(), conn.connect()))
+
+    code = main([mission(tmp_path, *LINES[:2]), "--execute"])
+
+    assert conn.written == ["scan\n"]
+    out = capsys.readouterr().out.splitlines()
+    assert out[1] == ("  failed         COM3 <- 'stopscan'  (SendRefused: COM3 is not the "
+                      "connection this was started on. Nothing was sent.)")
+    assert code == 1

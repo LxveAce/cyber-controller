@@ -234,21 +234,34 @@ class MissionRunner:
         return MissionRun(mission_name=plan.mission_name, results=tuple(results))
 
 
-def device_manager_sender(device_manager) -> Sender:
+def device_manager_sender(device_manager,
+                          bindings: Mapping[str, ConnectionBinding] | None = None) -> Sender:
     """Build a :data:`Sender` that writes over the device manager's open serial connections.
 
     Raises ``RuntimeError`` for a port with no open connection so the runner records it as a failed
     step rather than silently dropping the command. A command that went while the board's command
     line was not open gives ``device_manager.FLIPPER_LINE_LOW``.
+
+    With *bindings*, the connection each port was opened and checked on, a line goes only on that
+    connection, and a line after another to the same board waits first for the board's answer
+    (``DeviceManager.wait_for_answer``): a gate that answers a line with its prompt then gets no
+    second one.
     """
+    written: set[str] = set()
 
     def _send(port: str, command: str) -> str:
-        if device_manager.get_connection(port) is None:
-            raise RuntimeError(f"No open connection to {port}")
         # A mission runs because a person started it: each line is a step of their run.
-        if device_manager.send_text(port, command, origin=Origin.STEP):
-            return ""
-        return FLIPPER_LINE_LOW.format(port=port)
+        if bindings is None:
+            if device_manager.get_connection(port) is None:
+                raise RuntimeError(f"No open connection to {port}")
+            went = device_manager.send_text(port, command, origin=Origin.STEP)
+        else:
+            bound = bindings[port]
+            if port in written:
+                device_manager.wait_for_answer(bound)
+            went = device_manager.send_text(port, command, origin=Origin.STEP, bound=bound)
+            written.add(port)
+        return "" if went else FLIPPER_LINE_LOW.format(port=port)
 
     return _send
 
@@ -401,11 +414,12 @@ def main(argv: list[str] | None = None) -> int:
     armed = frozenset(args.arm)
     dm = DeviceManager()
     try:
-        _bindings, said = _open_ports(dm, ports, baud)
+        bindings, said = _open_ports(dm, ports, baud)
         if said:
             print("\n".join([*said, NOTHING_SENT]))
             return 1
-        run = MissionRunner(device_manager_sender(dm), is_armed=lambda p: p in armed).run(plan)
+        run = MissionRunner(device_manager_sender(dm, bindings),
+                            is_armed=lambda p: p in armed).run(plan)
     finally:
         dm.shutdown()
     for r in run.results:
