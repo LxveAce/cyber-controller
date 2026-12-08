@@ -869,6 +869,59 @@ def test_token_sweep_sees_a_route_without_its_token(monkeypatch, path, method):
         test_every_mutating_route_is_csrf_gated()
 
 
+PUBLIC_ROUTES = {
+    "/desktop-auth": "one-time desktop sign-in",
+    "/manifest.webmanifest": "installable app manifest",
+    "/sw.js": "installable app service worker",
+    "/static/<path:filename>": "page assets needed before sign-in",
+}
+
+
+def test_every_private_route_requires_sign_in():
+    app, _sio = create_app(
+        DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+        host_shell_loopback=True, clock=itertools.count(0, 1000).__next__)
+    routes = {rule.rule for rule in app.url_map.iter_rules()}
+    for path, reason in PUBLIC_ROUTES.items():
+        assert path in routes, f"Remove stale public exception {path} ({reason})"
+    c = app.test_client()
+    checked = 0
+    for rule in app.url_map.iter_rules():
+        if rule.rule in PUBLIC_ROUTES:
+            continue
+        path = re.sub(r"<int:[^>]+>", "1", rule.rule)
+        path = re.sub(r"<[^>]+>", "x", path)
+        for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
+            response = c.open(path, method=method)
+            assert response.status_code == 401, (
+                f"Add @requires_auth to {method} {rule.rule}: answered "
+                f"{response.status_code} with no session")
+            checked += 1
+    assert checked > 150, f"Sign-in sweep reached only {checked} methods"
+
+
+@pytest.mark.parametrize("path", [
+    "/api/gate/drives", "/terminal/<port>", "/api/host-shell", "/api/rayhunter/export",
+])
+def test_sign_in_sweep_sees_a_route_without_its_guard(monkeypatch, path):
+    from src.security import physical_key
+
+    monkeypatch.setattr(physical_key, "key_drives", lambda: [])
+    made = create_app
+
+    def without_sign_in(*args, **kwargs):
+        app, socketio = made(*args, **kwargs)
+        rule = next(rule for rule in app.url_map.iter_rules() if rule.rule == path)
+        view = app.view_functions[rule.endpoint]
+        assert "requires_auth" in view.__code__.co_qualname
+        app.view_functions[rule.endpoint] = view.__wrapped__
+        return app, socketio
+
+    monkeypatch.setitem(globals(), "create_app", without_sign_in)
+    with pytest.raises(AssertionError, match=f"Add @requires_auth to GET {re.escape(path)}"):
+        test_every_private_route_requires_sign_in()
+
+
 def test_os_write_routes_refuse_requests_through_a_local_proxy(monkeypatch):
     from src.core.backends import sd_backend
 
