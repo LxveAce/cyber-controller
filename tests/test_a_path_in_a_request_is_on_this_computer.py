@@ -100,8 +100,11 @@ NAMING_A_DEVICE = [
     ("C:" + BS + "x" + BS + "CONIN$", device("CONIN$"), device_folder("CONIN$")),
     ("C:" + BS + "x" + BS + "com3 .log", device("com3 .log"), device_folder("com3 .log")),
     ("C:/x/com3.txt", device("com3.txt"), device_folder("com3.txt")),
-    ("C:/x/COM3:", device("COM3:"), device_folder("COM3:")),
-    ("C:/x/a.txt:COM3", device("a.txt:COM3"), device_folder("a.txt:COM3")),
+    # After a colon comes the name of a stream of the file before it, and that file is a device.
+    ("C:/x/COM3:", device("COM3"), device_folder("COM3")),
+    ("C:" + BS + "x" + BS + "COM3:stream", device("COM3"), device_folder("COM3")),
+    ("C:/x/NUL:x", device("NUL"), device_folder("NUL")),
+    ("C:/x/com3.txt:s", device("com3.txt"), device_folder("com3.txt")),
     ("C:/x/COM3/. ", device("COM3"), device_folder("COM3")),
     ("C:/x/COM3/..", device("COM3"), device_folder("COM3")),
     ("C:" + BS + "COM3" + BS + "list.txt", device("COM3"), device_folder("COM3")),
@@ -161,6 +164,10 @@ TABLE = [
     ("C:" + BS + "a.csv", None, None),
     ("C:/a.csv", None, None),
     ("C:/a.csv:stream", None, None),
+    # a stream named like a device is a stream of the file before the colon
+    ("C:" + BS + "folder" + BS + "file.txt:COM3", None, None),
+    ("C:/folder/file.txt:NUL", None, None),
+    ("C:/folder/a:b:COM3", None, None),
     ("C:" + BS + "Users" + BS + "Zoë Ångström" + BS + "Wörter Ελληνικά 単語" + BS + "list.txt",
      None, None),
     ("D:/Données de Zoë/listes à mots/lista ñ.txt", None, None),
@@ -191,12 +198,11 @@ DEVICE_NAMES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
 
 
 def judged_on_this_computer(path: str) -> bool:
-    """Whether *path* names a place on a drive of this computer and no device, by a rule that
-    leans to "no": a drive must be one ASCII letter and a colon, and a part names a device when
-    any piece of it between colons, up to its first dot, with blanks and dots at its end taken
-    off, is a device name. Windows reads only the last part so, and only after it has taken
-    the blanks and dots off the end of the path and read its "." and ".." parts. Reading every
-    part covers each order in which it may do that."""
+    """Check every component of an absolute path on an ASCII drive. Windows normalizes
+    dots and spaces and resolves . and .. before checking the final component. Checking
+    each one covers different normalization orders. A stream belongs to the file before
+    the colon, whose base name can still denote a device.
+    """
     text = path.replace("/", BS)
     if text.startswith(BS + BS) or text.startswith(BS + "??" + BS):
         return False
@@ -205,9 +211,9 @@ def judged_on_this_computer(path: str) -> bool:
                       and drive[0].isalpha()):
         return False
     for part in text.split(BS):
-        for piece in part.rstrip(" .").split(":"):
-            if piece.split(".", 1)[0].rstrip(" ").upper() in DEVICE_NAMES:
-                return False
+        name = part.split(":", 1)[0].rstrip(" .")
+        if name.split(".", 1)[0].rstrip(" ").upper() in DEVICE_NAMES:
+            return False
     return True
 
 
@@ -277,6 +283,72 @@ def test_no_drawn_path_is_judged_by_the_device_names_of_windows_elsewhere(elsewh
     # The draw reaches both sides, and many of the paths it takes have a device name in them.
     assert sum(judged_elsewhere(p) is False for p in paths) > 1000
     assert sum(judged_elsewhere(p) is True and not judged_on_this_computer(p) for p in paths) > 300
+
+
+SEPARATORS = (BS, "/")
+#: The names the corpus puts in a path: each once as a folder, as a file and after a colon.
+CORPUS_NAMES = ("AUX", "nul.txt", "con. ", "PrN ", "COM3", "LPT1.txt", "COM\u00b9", "COM\u00b2",
+                "lpt\u00b2.", "LPT\u00b3", "COM0", "LPT0")
+
+
+def corpus() -> list[str]:
+    """Mixed separators, namespaces, relative paths, device names, streams and lookalike
+    characters alongside 500 ordinary paths drawn with seed 189.
+    """
+    draw = random.Random(189)
+    rows = set()
+    for first in SEPARATORS:
+        for second in SEPARATORS:
+            lead = first + second
+            for host in (HOST, "198.51.100.9"):
+                rows.add(lead + host + first + "share" + second + "words.txt")
+            for prefix in ("?", "."):
+                rows.add(lead + prefix + second + "COM3")
+                rows.add(lead + prefix + second + "UNC" + first + HOST + second + "share")
+    rows.update((BS + "??" + BS + "C:" + BS + "words.txt", "/??/UNC/" + HOST + "/share/words.txt"))
+    for name in CORPUS_NAMES:
+        for sep in SEPARATORS:
+            for end in ("", ".txt", "...", "   "):
+                rows.add("C:" + sep + "folder" + sep + name + end)
+                rows.add("C:" + sep + name + end + sep + "words.txt")
+                rows.add("/home/user" + sep + name + end)
+        rows.add("C:/folder/file.txt:" + name)
+    rows.update(("C:words.txt", "C:folder" + BS + "words.txt", "/words.txt", "relative/words.txt",
+                 "~" + BS + "words.txt", "C:/folder/a.txt:stream",
+                 *("C:" + BS + "folder" + look_alike + "COM3"
+                   for look_alike in ("\u2215", "\u2044", "\uff0f", "\u2216"))))
+    for _ in range(500):
+        drive = draw.choice("CDEFZ")
+        sep = draw.choice(SEPARATORS)
+        folder = "".join(draw.choices("abcxyz0123456789", k=draw.randint(3, 12)))
+        name = "".join(draw.choices("abcxyz0123456789", k=draw.randint(3, 12)))
+        rows.add(f"{drive}:{sep}{folder}{sep}{name}.txt")
+    return sorted(rows)
+
+
+#: The corpus's streams of an ordinary file, each named like a device.
+STREAMS = ["C:/folder/file.txt:" + name for name in CORPUS_NAMES]
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["on Windows", "elsewhere"])
+def test_every_spelling_of_the_corpus_that_reaches_a_host_or_a_device_is_refused(
+        monkeypatch, windows):
+    monkeypatch.setattr(local_paths, "ON_WINDOWS", windows)
+    paths = corpus()
+    assert len(paths) == 836
+    answers, asked = refused_without_asking(paths)
+    assert asked == []
+    reaching = [p for p in paths
+                if judged_elsewhere(p) is False or (windows and not judged_on_this_computer(p))]
+    assert [p for p, a in zip(paths, answers) if a is None and p in reaching] == []
+    assert len(reaching) > (200 if windows else 20)
+
+
+def test_a_stream_named_like_a_device_is_taken():
+    answers, asked = refused_without_asking(STREAMS)
+    assert asked == []
+    assert dict(zip(STREAMS, answers)) == dict.fromkeys(STREAMS)
+    assert len(STREAMS) == 12
 
 
 @pytest.fixture(autouse=True)

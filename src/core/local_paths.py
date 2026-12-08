@@ -47,10 +47,12 @@ def refusal(path: str, *, folder: bool = False) -> str | None:
     if not ON_WINDOWS:
         return None
     for part in windows.parts[1:]:
-        if any(is_device_name(piece) for piece in part.split(":")):
+        # After a colon comes the name of a stream of the file before it, which is no device.
+        name = part.split(":", 1)[0]
+        if is_device_name(name):
             if folder:
-                return (f"{part} is the name of a device on Windows, not of a folder. "
+                return (f"{name} is the name of a device on Windows, not of a folder. "
                         "Give the full path of a folder with another name.")
-            return (f"{part} is the name of a device on Windows, not of a file or a folder. "
+            return (f"{name} is the name of a device on Windows, not of a file or a folder. "
                     "Rename it and give the full path of the file.")
     return None
