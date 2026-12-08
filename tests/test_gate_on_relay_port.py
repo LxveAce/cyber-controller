@@ -454,6 +454,27 @@ def test_persons_forced_marauder_name_is_refused_at_a_node_gate(monkeypatch):
         dm.close_connection("COM9")
 
 
+def test_known_limit_unforced_marauder_name_at_a_node_gate_allows_a_forged_lift(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, "LXNODE/1 node role=base fw=0.1.0", rx(PROMPT))
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+
+        assert dm.set_firmware("COM9", "marauder", forced=False)
+        assert dm.get_device("COM9").firmware == "marauder"
+        assert not dm.get_device("COM9").firmware_forced
+        assert dm.gate("COM9").relay is False
+        printed(port, "BOOTGATE: unlocked")
+        assert dm.gate("COM9") is None
+    finally:
+        dm.close_connection("COM9")
+
+
 def test_known_limit_identify_naming_a_node_marauder_allows_a_forged_lift(monkeypatch):
     class NearNode(Recorder):
         def answer(self, payload):
