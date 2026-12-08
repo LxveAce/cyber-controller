@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import copy
+import http.client
+import random
 import re
+import socket
 import threading
+from collections import Counter
 from types import SimpleNamespace
 
 import pytest
@@ -840,3 +844,155 @@ def test_what_is_known_about_the_recorder_is_forgotten_with_the_address(rig, fak
     rig.post("/api/ruview/config", {"url": "http://127.0.0.1:1", "token": ""})
 
     assert rig.get("/api/ruview/state").get_json()["recording"] is None
+
+
+COMMAND_ENDS = ["answer"] * 10 + ["broke", "timeout", "500", "500 before", "not json", "a list", "{}"]
+LIST_ENDS = ["answer"] * 6 + ["broke", "timeout", "500"]
+GARBLED = {"500": b"broken", "not json": b"not json", "a list": b"[]", "{}": b"{}"}
+
+
+class Wire:
+    """A connection to the stand-in that opens no socket. Each request runs the stand-in's own
+    handling, and *draw* picks how it ends: refused before it went, answered, or with the
+    answer lost or garbled after the stand-in did the work."""
+
+    fake: FakeRuView
+    draw = None
+
+    def __init__(self, host, port, timeout=None):
+        self.sent = None
+
+    def connect(self):
+        if self.draw("connect") == "refused":
+            raise ConnectionRefusedError
+
+    def request(self, method, path, body=None, headers=None):
+        self.sent = (method, path, body or b"", headers or {})
+
+    def getresponse(self):
+        method, path, body, headers = self.sent
+        end = self.draw(path)
+        if end == "500 before":
+            return SimpleNamespace(status=500, read=lambda size: b"")
+        handler = SimpleNamespace(headers={"Host": "127.0.0.1", **headers})
+        status, _type, reply = self.fake._answer(handler, method, path, body)
+        if end == "broke":
+            raise ConnectionResetError
+        if end == "timeout":
+            raise socket.timeout
+        reply = GARBLED.get(end, reply)
+        return SimpleNamespace(status=500 if end == "500" else status,
+                               read=lambda size: reply[:size])
+
+    def close(self):
+        pass
+
+
+def test_in_drawn_orders_no_start_writes_over_a_listed_recording_and_nothing_done_is_refused(
+        rig, monkeypatch):
+    """Some thousands of steps: the app's starts and stops, each request ended as drawn, and
+    another program that starts, stops, deletes and records in the gap. The judge: no start of
+    the app's writes over a recording that was on the list it read, a default start that could
+    not read the list says so, and nothing the stand-in did is told as refused or not done."""
+    draws = random.Random(7)
+    fake = FakeRuView()
+    endings = [f"{n:06x}" for n in range(12)]
+    listed, overwritten, seen = [], [], Counter()
+
+    def draw(kind):
+        if kind == "connect":
+            return "refused" if draws.random() < 0.03 else "answer"
+        if kind == "/api/v1/recording/list":
+            end = draws.choice(LIST_ENDS)
+            if end == "answer":
+                listed.append(set(fake.recordings))
+            return end
+        return draws.choice(COMMAND_ENDS) if kind in ("/api/v1/recording/start",
+                                                       "/api/v1/recording/stop") else "answer"
+
+    start = fake._start
+
+    def watched_start(sent):
+        there = sent.get("id") in fake.recordings and fake.recording_current_id is None
+        reply = start(sent)
+        if there:
+            overwritten.append(sent["id"])
+        return reply
+
+    def gap(name):
+        def made(_wanted):
+            fake.recordings[name] = {"size_bytes": 433, "frames": 1, "modified_epoch": 1}
+            fake.between = None
+        return made
+
+    monkeypatch.setattr(Wire, "fake", fake, raising=False)
+    monkeypatch.setattr(Wire, "draw", staticmethod(draw))
+    monkeypatch.setattr(http.client, "HTTPConnection", Wire)
+    monkeypatch.setattr(fake, "_start", watched_start)
+    monkeypatch.setattr(ruview_api, "secrets",
+                        SimpleNamespace(token_hex=lambda size: draws.choice(endings)))
+    rig.post("/api/ruview/config", {"url": "http://127.0.0.1:9", "token": ""})
+    theirs = [f"walk_{ending}" for ending in endings[:4]] + ["theirs"]
+
+    for step in range(3000):
+        action = draws.choices(["start", "exact", "stop", "their start", "their stop",
+                                "their delete", "gap", "state"],
+                               weights=[30, 5, 25, 12, 8, 8, 6, 6])[0]
+        before = fake.recording_current_id
+        listed.clear()
+        overwritten.clear()
+        if action in ("start", "exact"):
+            typed = draws.choice(["walk", "sit"])
+            sent = {"id": typed, "exact": True} if action == "exact" else {"id": typed}
+            reply = rig.post("/api/ruview/recording/start", sent)
+            body, now = reply.get_json(), fake.recording_current_id
+            unsure = reply.status_code == 502 and "cannot tell" in body["error"]
+            if before is None and now is not None:
+                said_began = reply.status_code == 200 and body["success"] is True
+                assert said_began or unsure, (step, reply.status_code, body)
+                seen["began, told not known" if unsure else "began"] += 1
+            if reply.status_code == 200 and body["success"] is True:
+                assert now == body["recording_id"] and before is None, (step, body)
+            if reply.status_code == 200 and body["success"] is False and body["recording_id"]:
+                assert now == body["recording_id"] == before, (step, body)
+            for name in overwritten:
+                assert not listed or name not in listed[0], (step, name, "was on the list")
+                seen["written over in the gap" if listed else "written over, unchecked"] += 1
+            if action == "start" and not listed and (reply.status_code == 200 or unsure):
+                assert body["note"] == NOT_CHECKED, (step, body)
+            if reply.status_code == 409 and action == "start":
+                seen["every ending taken"] += 1
+        elif action == "stop":
+            reply = rig.post("/api/ruview/recording/stop")
+            body, now = reply.get_json(), fake.recording_current_id
+            unsure = reply.status_code == 502 and "cannot tell" in body["error"]
+            if before is not None and now is None:
+                said_stopped = reply.status_code == 200 and body["success"] is True
+                assert said_stopped or unsure, (step, reply.status_code, body)
+                seen["stopped, told not known" if unsure else "stopped"] += 1
+            if reply.status_code == 200 and body["success"] is True:
+                assert before is not None and now is None, (step, body)
+            if reply.status_code == 200 and body["error"] == "no recording in progress":
+                assert before is None, (step, body)
+        elif action == "their start":
+            start({"id": draws.choice(theirs)})
+            continue
+        elif action == "their stop":
+            fake._stop()
+            continue
+        elif action == "their delete":
+            if fake.recordings:
+                del fake.recordings[draws.choice(sorted(fake.recordings))]
+            continue
+        elif action == "gap":
+            fake.between = gap(draws.choice(theirs + [f"sit_{ending}" for ending in endings]))
+            continue
+        else:
+            rig.state()
+            continue
+        if unsure:
+            assert rig.state()["recording"] is None, step
+
+    for what in ("began", "began, told not known", "stopped", "stopped, told not known",
+                 "written over, unchecked", "every ending taken"):
+        assert seen[what], (what, seen)
