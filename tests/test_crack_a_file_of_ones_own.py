@@ -213,3 +213,58 @@ def test_a_scratch_folder_that_cannot_be_removed_leaves_the_result_as_it_is(
                            "hashcat", print)
 
     assert result.detail == "key not in wordlist" and result.tree_seen_gone is True
+
+
+NETWORKS = ("first net", "second net", "third net")
+CANDIDATES = 6
+STOP_POINTS = ["before the first line", "during the first name", "between two names",
+               "at the last line"]
+
+
+def native_run(monkeypatch, tmp_path, stop_at="", progress_every=2000):
+    """Simulate derivation and verification. Track work after cancellation and the
+    messages returned.
+    """
+    from src.core import native_crack as nc
+
+    state = {"stop": stop_at == "before the first line", "derived": 0, "after": 0, "checked": 0}
+
+    def derive(_psk, _essid):
+        state["after"] += state["stop"]
+        state["derived"] += 1
+        if stop_at == "during the first name" and state["derived"] == 1:
+            state["stop"] = True
+        return bytes(32)
+
+    def check(_hs, _pmk):
+        state["checked"] += 1
+        if stop_at == "between two names" and state["checked"] == 1:
+            state["stop"] = True
+        if stop_at == "at the last line" and state["checked"] == len(NETWORKS) * (CANDIDATES - 1):
+            state["stop"] = True
+        return False
+
+    monkeypatch.setattr(nc, "pmk", derive)
+    monkeypatch.setattr(nc, "_verify_with_pmk", check)
+    words = tmp_path / "words.txt"
+    words.write_bytes(b"".join(b"candidate-%d\n" % n for n in range(CANDIDATES)))
+    handshakes = [nc.Handshake("pmkid", name, bytes(6), bytes(6), essid_bytes=name.encode(),
+                               pmkid=bytes(16)) for name in NETWORKS]
+    said = []
+    result = nc.crack(handshakes, str(words), said.append, lambda: state["stop"],
+                      progress_every=progress_every)
+    return result, state["after"], said
+
+
+@pytest.mark.parametrize("stop_at", STOP_POINTS)
+def test_stop_ends_the_native_engine_within_one_key(monkeypatch, tmp_path, stop_at):
+    result, after, _said = native_run(monkeypatch, tmp_path, stop_at)
+    assert after <= 1, f"{after} keys were derived after Stop"
+    assert result.detail == "stopped" and result.cracked is False
+
+
+def test_the_native_engine_says_its_progress_every_so_many_lines(monkeypatch, tmp_path):
+    result, _after, said = native_run(monkeypatch, tmp_path, progress_every=2)
+    assert said == [f"[native] scanned {n} lines, tried {n - 1} candidate(s)…"
+                    for n in (2, 4, 6)]
+    assert result.detail == f"key not in wordlist ({CANDIDATES} candidates tried)"

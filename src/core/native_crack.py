@@ -178,8 +178,9 @@ def crack(handshakes: list["Handshake"], wordlist_path: str, on_line: Optional[L
     is exhausted. Returns a :class:`NativeResult`. WPA passphrases are 8..63 raw BYTES —
     shorter/longer candidates can't be a WPA key and are skipped for speed.
 
-    Cooperative: calls ``should_stop()`` periodically so a UI can cancel; streams progress via
-    ``on_line``. Reports a hit ONLY on an exact PMKID/MIC match (verify-never-fake)."""
+    Cooperative: calls ``should_stop()`` before every key it derives and every *progress_every*
+    lines, so a UI can cancel; streams progress via ``on_line`` every *progress_every* lines.
+    Reports a hit ONLY on an exact PMKID/MIC match (verify-never-fake)."""
     log: Line = on_line or (lambda *_a: None)
     stop: Stop = should_stop or (lambda: False)
     if not handshakes:
@@ -205,12 +206,9 @@ def crack(handshakes: list["Handshake"], wordlist_path: str, on_line: Optional[L
     with open(wordlist_path, "rb") as f:
         for raw in _iter_wordlist_lines(f):
             scanned += 1
-            # Honor Stop + emit progress on lines SCANNED, not just valid candidates TRIED. A
-            # wordlist of mostly out-of-range lines (<8 or >63 octets, e.g. a non-passphrase
-            # file picked by mistake) advances `tried` rarely, so gating cancel/progress on
-            # `tried` (old behavior) made the Stop button a no-op and the run look hung while
-            # skipping them. Keying off `scanned` keeps cancellation responsive regardless of
-            # candidate validity; `tried` stays the honest count.
+            # Stop is asked before every key below, so a close waits for one key at most. It is
+            # asked here too, with the progress, on lines SCANNED: a wordlist of mostly
+            # out-of-range lines derives a key rarely.
             if scanned % progress_every == 0:
                 if stop():
                     return NativeResult(tried=tried, detail="stopped")
@@ -225,6 +223,8 @@ def crack(handshakes: list["Handshake"], wordlist_path: str, on_line: Optional[L
                 salt = _octets(hs.essid_bytes or hs.essid)
                 the_pmk = pmk_by_salt.get(salt)
                 if the_pmk is None:
+                    if stop():
+                        return NativeResult(tried=tried, detail="stopped")
                     the_pmk = pmk(psk, salt)
                     pmk_by_salt[salt] = the_pmk
                 if _verify_with_pmk(hs, the_pmk):
