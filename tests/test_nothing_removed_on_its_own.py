@@ -357,7 +357,7 @@ REMOVALS = {
         "_apply_unix": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
                                "The app's own program, replaced by the checked update a person "
                                "chose."),
-        "self_update": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+        "stage": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
                                "A checked update, moved over the staged copy an earlier attempt "
                                "left."),
         "_quiet_remove": Removal(NEVER_FINISHED, {"os.remove": 1},

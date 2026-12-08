@@ -292,25 +292,25 @@ INSTALL = {"confirm": "install-update", "tag": TAG}
 
 
 class Download:
-    """Stands in for self_update.self_update: records each call and stages a few bytes beside
-    the stand-in program."""
+    """Stands in for self_update.stage: records each call, stages a few bytes beside the
+    stand-in program and gives the SHA-256 they were checked against."""
 
     def __init__(self, home):
         self.home, self.calls, self.during = home, [], None
 
-    def __call__(self, result, releases=None, timeout=None, progress=None, restart=True):
-        self.calls.append(SimpleNamespace(result=result, releases=releases, restart=restart))
+    def __call__(self, result, releases=None, timeout=None, progress=None):
+        self.calls.append(SimpleNamespace(result=result, releases=releases))
         if self.during is not None:
             self.during(progress)
         staged = self.home.program / f"cyber-controller-{result.latest_tag}-windows-x64.exe.new"
         staged.write_bytes(CHECKED)
-        return str(staged)
+        return str(staged), hashlib.sha256(CHECKED).hexdigest()
 
 
 @pytest.fixture
 def download(home, monkeypatch):
     stand_in = Download(home)
-    monkeypatch.setattr(su, "self_update", stand_in)
+    monkeypatch.setattr(su, "stage", stand_in)
     return stand_in
 
 
@@ -343,7 +343,7 @@ def test_two_requests_make_one_download_of_the_checked_tag(rig, kept, download):
     (call,) = download.calls
     assert (call.result.status, call.result.latest_tag, call.result.latest_url) == (
         updater.NEWER, TAG, PAGE)
-    assert call.restart is False and call.releases is None
+    assert call.releases is None
     answer = rig.read()
     assert (answer["phase"], answer["tag"]) == ("staged", TAG)
     assert answer["said"] == "v9.9.9 is downloaded and checked. It is not installed yet."
@@ -539,6 +539,21 @@ def test_a_checked_download_is_staged_beside_the_program(home, rig, published):
     assert beside(home) == ["CyberController.exe", NAME + ".new"]
 
 
+@pytest.mark.parametrize("bytes_now, answer", [(GOOD, 200), (GOOD[:-1] + b"!", 409)],
+                         ids=["as checked", "one byte changed"])
+def test_a_checked_download_is_handed_over_only_as_it_was_checked(home, rig, published, applied,
+                                                                  bytes_now, answer):
+    hold = Hold(rig.app)
+    rig.check(TAG)
+    assert rig.start().status_code == 202
+    staged = home.program / (NAME + ".new")
+    staged.write_bytes(bytes_now)
+    assert rig.post(RESTART_PATH, RESTART).status_code == answer
+    assert applied == ([((str(home.exe), str(staged), "windows-x64"), {})] if answer == 200
+                       else [])
+    hold.free.set()
+
+
 def header_refused(path, key):
     raise su.SelfUpdateError(f"{os.path.basename(path)} is not a {key} executable: a stand-in")
 
@@ -705,7 +720,7 @@ def test_each_refusal_of_a_start_answers_before_anything_after_it_is_asked(make,
 
     rig = make(desktop=not upto("window"))
     works = []
-    monkeypatch.setattr(su, "self_update", refuse("self_update"))
+    monkeypatch.setattr(su, "stage", refuse("the download"))
     monkeypatch.setattr(update_install_api, "_start",
                         works.append if level == "busy" else refuse("the download"))
     if level == "busy":
@@ -1114,6 +1129,82 @@ def test_a_staged_file_gone_when_apply_refused_is_not_said_to_stay(home, rig, ke
     assert not staged.exists()
     assert (rig.read()["phase"], rig.read()["said"]) == ("failed", said)
     assert (hold.begun, hold.asked) == (0, 0)
+
+
+CHANGED = ("v9.9.9 was not installed: the downloaded update changed after it was checked, so "
+           "download it again. The program you are running was not changed.")
+
+
+def test_a_staged_file_written_again_with_the_checked_bytes_is_handed_over(home, rig, kept,
+                                                                           download, applied,
+                                                                           hold):
+    stage(rig, kept)
+    staged = home.program / (NAME + ".new")
+    staged.write_bytes(CHECKED)
+    assert rig.post(RESTART_PATH, RESTART).status_code == 200
+    assert applied == [((str(home.exe), str(staged), "windows-x64"), {})]
+    hold.free.set()
+
+
+@pytest.mark.parametrize("bytes_now", [
+    CHECKED[:5] + bytes([CHECKED[5] ^ 1]) + CHECKED[6:],
+    CHECKED[:-1],
+    bytes(reversed(CHECKED)),
+], ids=["one byte changed", "cut short", "replaced by a file of the same size"])
+def test_a_staged_file_that_changed_after_it_was_checked_is_not_handed_over(home, rig, kept,
+                                                                           download, applied,
+                                                                           hold, bytes_now):
+    stage(rig, kept)
+    staged = home.program / (NAME + ".new")
+    staged.write_bytes(bytes_now)
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (409, {"error": "staged_changed",
+                                                              "message": CHANGED})
+    assert applied == [] and (hold.begun, hold.asked) == (0, 0)
+    assert staged.read_bytes() == bytes_now, "nothing is removed on its own"
+    answer = rig.read()
+    assert (answer["phase"], answer["said"]) == ("failed", CHANGED)
+    assert not [entry for entry in started(rig) if entry[0] == "update_handed_over"]
+    assert refusal(rig.post(RESTART_PATH, RESTART))[1]["error"] == "nothing_staged"
+    assert rig.start().status_code == 202
+    kept[-1]()
+    assert rig.post(RESTART_PATH, RESTART).status_code == 200 and len(applied) == 1
+    hold.free.set()
+
+
+def test_a_staged_file_replaced_between_two_restarts_is_not_handed_over(home, rig, kept,
+                                                                       download, monkeypatch,
+                                                                       hold):
+    stage(rig, kept)
+    calls = []
+
+    def refuses(*args, **kwargs):
+        calls.append(args)
+        raise su.SelfUpdateError("could not launch the self-update swap helper: a stand-in; "
+                                 "update staged but not applied")
+
+    monkeypatch.setattr(su, "apply", refuses)
+    assert rig.post(RESTART_PATH, RESTART).get_json()["error"] == "not_handed_over"
+    (home.program / (NAME + ".new")).write_bytes(b"another program, a stand-in")
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (409, {"error": "staged_changed",
+                                                              "message": CHANGED})
+    assert len(calls) == 1 and rig.read()["phase"] == "failed"
+
+
+def test_a_staged_file_that_cannot_be_read_again_is_not_handed_over(home, rig, kept, download,
+                                                                   applied, monkeypatch, hold):
+    stage(rig, kept)
+
+    def unreadable(path, *args):
+        raise PermissionError(13, "a stand-in")
+
+    monkeypatch.setattr(su, "sha256_file", unreadable)
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (409, {
+        "error": "not_handed_over",
+        "message": "The update could not be handed over: it could not be read again ([Errno 13] "
+                   "a stand-in). v9.9.9 stays downloaded, and the program you are running was "
+                   "not changed. You can try again."})
+    assert applied == [] and (hold.begun, hold.asked) == (0, 0)
+    assert rig.read()["phase"] == "staged"
 
 
 @pytest.mark.parametrize("phase", ["idle", "downloading", "failed"])

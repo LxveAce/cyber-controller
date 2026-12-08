@@ -502,19 +502,16 @@ def apply(cur_exe: str, staged: str, key: str, pid: int | None = None,
         _apply_unix(cur_exe, staged, argv if argv is not None else sys.argv)
 
 
-def self_update(result: "updater.CheckResult", releases: list[dict] | None = None,
-                timeout: float = DEFAULT_TIMEOUT, progress: ProgressCb | None = None,
-                restart: bool = True) -> str:
-    """Full download, verify and swap for the release named by *result*.
+def stage(result: "updater.CheckResult", releases: list[dict] | None = None,
+          timeout: float = DEFAULT_TIMEOUT, progress: ProgressCb | None = None) -> tuple[str, str]:
+    """Stage a frozen onefile update beside the running program. Before creating files, require
+    the exact published result.latest_tag, canonical platform asset, valid size and matching
+    entry in the sole SHA256SUMS.txt.
 
-    Steps, each failing CLOSED and every metadata refusal before any file exists: refuse a
-    non-frozen or non-onefile build; pin the exact published release for ``result.latest_tag``;
-    pin this platform's canonical asset by exact name; validate its published size; fetch and
-    strictly parse the one ``SHA256SUMS.txt``; require the digest for that exact name; then
-    download to a sibling ``*.part`` of the running binary (same filesystem, so the later
-    replace is atomic) bounded by the published size; verify SHA-256 (delete and raise on
-    mismatch); validate the executable header; stage as ``*.new``; and, if *restart*, apply and
-    relaunch. Returns the staged path.
+    Bound the .part download by published size. Delete and raise on SHA-256 mismatch.
+    Validate the executable header before staging as .new on the same filesystem for atomic
+    replacement. Return the staged path and verified digest so callers can recheck later.
+    apply does not reread it.
     """
     if not is_frozen():
         raise SelfUpdateError("refusing to self-update a non-frozen (source) build")
@@ -571,8 +568,17 @@ def self_update(result: "updater.CheckResult", releases: list[dict] | None = Non
         _quiet_remove(part)
         raise SelfUpdateError(f"could not stage {name} at {staged}: {exc}") from exc
     log.info("self-update: %s verified + staged at %s", name, staged)
+    return staged, expected
+
+
+def self_update(result: "updater.CheckResult", releases: list[dict] | None = None,
+                timeout: float = DEFAULT_TIMEOUT, progress: ProgressCb | None = None,
+                restart: bool = True) -> str:
+    """:func:`stage` the release named by *result* and, if *restart*, apply it and relaunch.
+    Returns the staged path."""
+    staged, _checked = stage(result, releases, timeout, progress)
     if restart:
-        apply(cur, staged, key)
+        apply(current_exe(), staged, platform_key())
     return staged
 
 

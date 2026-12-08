@@ -64,12 +64,16 @@ NO_NOTICE = ("This copy runs from source, and only a built copy has this notice.
              "removed.")
 NOT_HANDED_OVER = ("The update could not be handed over: {error}. {tag} stays downloaded and "
                    "checked, and the program you are running was not changed. You can try again.")
+NOT_READ_AGAIN = ("The update could not be handed over: it could not be read again ({error}). "
+                  "{tag} stays downloaded, and the program you are running was not changed. You "
+                  "can try again.")
 OFFERS_ANOTHER = ("The last check offers {now}, not the downloaded {tag}.{done} Download {now} to "
                   "install it.")
 OFFERS_NONE = ("The last check offers no update, not the downloaded {tag}.{done} Check for updates "
                "again, and download what it offers.")
 NOTHING_DONE = " Nothing was put in place, and the program you are running was not changed."
 GONE = "the downloaded update is no longer beside the program, so download it again"
+CHANGED = "the downloaded update changed after it was checked, so download it again"
 SAID = {
     "downloading": "Downloading {tag} and checking it.",
     "staged": "{tag} is downloaded and checked. It is not installed yet.",
@@ -81,10 +85,12 @@ SAID = {
 
 @dataclass
 class Install:
-    """This run's install. ``staged`` is the checked update beside the program, once staged."""
+    """This run's install. ``staged`` is the checked update beside the program, once staged,
+    and ``checked`` the SHA-256 the download verified it against."""
     phase: str = "idle"
     tag: str = ""
     staged: str = ""
+    checked: str = ""
     progress: dict | None = None
     error: str = ""
 
@@ -191,16 +197,16 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
                 install.progress = {"done": done, "total": total}
 
         try:
-            staged = self_update.self_update(
+            staged, checked = self_update.stage(
                 updater.CheckResult(status=updater.NEWER, latest_tag=tag, latest_url=release),
-                progress=progress, restart=False)
+                progress=progress)
         except Exception as failed:
             with lock:
                 install.phase, install.error = "failed", str(failed)
             log.info("Update %s was not staged", tag)
             return
         with lock:
-            install.phase, install.staged = "staged", staged
+            install.phase, install.staged, install.checked = "staged", staged, checked
         log.info("Update %s is staged", tag)
 
     @app.route("/api/updates/install")
@@ -241,11 +247,11 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         _start(lambda: download(tag, check.latest_url))
         return jsonify(state()), 202
 
-    def lost(error: str):
-        """The staged update is no longer beside the program: it fails, and has to be downloaded
-        again. Called under the lock."""
+    def lost(error: str, code: str = "staged_gone"):
+        """The staged update is no longer beside the program, or no longer what was checked: it
+        fails, and has to be downloaded again. Called under the lock."""
         install.phase, install.error = "failed", error
-        return refused(409, "staged_gone", install.said())
+        return refused(409, code, install.said())
 
     @app.route("/api/updates/install/restart", methods=["POST"])
     @requires_auth
@@ -268,6 +274,13 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
                     return refused(409, *why)
                 if not os.path.isfile(install.staged):
                     return lost(GONE)
+                try:
+                    now = self_update.sha256_file(install.staged)
+                except OSError as unread:
+                    return refused(409, "not_handed_over",
+                                   NOT_READ_AGAIN.format(error=unread, tag=tag))
+                if now != install.checked:
+                    return lost(CHANGED, "staged_changed")
                 try:
                     self_update.apply(self_update.current_exe(), install.staged,
                                       self_update.platform_key())
