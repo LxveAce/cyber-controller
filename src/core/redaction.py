@@ -379,7 +379,7 @@ def _alone(name: str) -> str:
 #: The BEGIN line of a private key, to the end of its line, also one that lost its closing
 #: dashes. An armored key's ends in ``BLOCK``. An SSH2 key of ssh.com's is written between
 #: lines of four dashes and a blank.
-_KEY_BEGIN = re.compile(r"(?P<head>(?:-{5,}|---- )BEGIN [A-Z0-9 ]*PRIVATE KEY(?P<armored> BLOCK)?"
+_KEY_BEGIN = re.compile(r"(?P<head>(?:(?<!-)-{5,}|---- )BEGIN [A-Z0-9 ]*PRIVATE KEY(?P<armored> BLOCK)?"
                         r"(?:-----| ----)?)[^\r\n]*")
 #: The lines of a key, each with the line end before it: CRLF, CR or LF (RFC 7468, section 3).
 _EOL = r"(?:\r\n|\r|\n)"
