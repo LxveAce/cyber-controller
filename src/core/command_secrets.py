@@ -14,7 +14,9 @@ lines of a run are commands of their own, each cut at its own password, and a li
 where its password is due takes the next line with it. A word that is the same as what was taken
 out, or as one of its words, in its command or in another line of the run, goes too, its case
 and the quotes and white space around it aside: a network name typed as its own password would
-show it, and so would the second word of a password with a space.
+show it, and so would the second word of a password with a space. The words a table knows a
+command by stay at the start of its line, the name of an AT command too: every such command has
+them.
 
 A command is split at every space and, for an AT command, at every comma, whatever quotes it has.
 A firmware that reads quotes sees fewer and longer words than that, never more, so the cut falls
@@ -227,7 +229,8 @@ def lines_without_secrets(lines: Sequence[str]) -> tuple[list[str], bool]:
     password again in a later line. What a cut took is held whole and word by word, and so is
     the field the cut falls in, from the cut to that field's end: the second word of a password
     with a space and a second password after the first go wherever they stand. A line that went
-    whole is what was taken of it. A part of a field is kept.
+    whole is what was taken of it. A part of a field is kept, and so are the words a table's
+    entry begins with at the start of a line: ``join`` of ``join -a 0 -p join``.
     """
     # Each line as what is kept of it, the whole fields in that, and whether its end went.
     kept: list[tuple[str, list[tuple[int, str]], bool]] = []
@@ -242,7 +245,9 @@ def lines_without_secrets(lines: Sequence[str]) -> tuple[list[str], bool]:
             # The field it falls in is read with the line whole: an AT argument may hold a space.
             seen |= _values(line, _cut(f"{before} {line}")[1])
             continue
-        fields = _fields(line)
+        every = _fields(line)
+        # The words a table knows the command by stay: every such command has them.
+        fields = every[max((len(head) for head, _flag, _offset in _starting(every)), default=0):]
         cut = _cut(line)
         if cut is None:
             kept.append((line, fields, False))

@@ -1,20 +1,15 @@
-"""What a record of a run keeps of a word that went out with a password.
-
-A command is cut at its password, and all of it from there to the end goes, because where a
-password with a space in it ends cannot be told. Every word of what went, and the whole of it, is
-then held against the other words of the command and of every line of the same run: such a word
-standing whole elsewhere goes too. That takes out the second word of a password with a space, and
-a second password later in the same command, wherever they stand again.
-
-The price: an ordinary word of a password with a space, or a word after a password in its line,
-goes wherever it stands whole in that run, and so does each word of a line that came after a bare
-password flag.
+"""Passwords can contain spaces, so redact the entire command suffix and matching whole words
+throughout the run. This may hide ordinary words too. Ignore case, surrounding quotes and
+whitespace. Preserve the command prefix and split attached values only for recognized
+flags. Network names can forge command echoes, so the tests feed bytes through the serial
+reader and ingestor without opening a port.
 """
 from __future__ import annotations
 
 import pytest
 
 from src.core.command_secrets import REMOVED, lines_without_secrets, without_secrets
+from tests.test_recon_a_name_through_the_reader import Board, Survey, row
 
 
 def test_each_word_of_a_password_with_a_space_is_withheld_on_a_later_line():
@@ -132,3 +127,58 @@ def test_a_flag_its_command_reads_is_still_read_where_its_value_is_joined(comman
 def test_a_limit_the_value_of_any_joined_flag_is_held_against_a_password_of_the_run():
     assert lines_without_secrets(["join -a 0 -p Guest", "apcred -x=Guest"]) == (
         ["join -a 0 -p [removed]", "apcred -x=[removed]"], True)
+
+
+@pytest.mark.parametrize("lines, shown", [
+    (["join -a 0 -p join"], ["join -a 0 -p [removed]"]),
+    (["JOIN -a 0 -p Join"], ["JOIN -a 0 -p [removed]"]),
+    (['AT+CWJAP="AT+CWJAP","AT+CWJAP"'], ["AT+CWJAP=[removed],[removed]"]),
+    (["unlock unlock"], ["unlock [removed]"]),
+    (["join -a 0 -p wifi", "wifi add Home x"],
+     ["join -a 0 -p [removed]", "wifi add Home [removed]"]),
+    (["join -a 0 -p add", "wifi add Home x"],
+     ["join -a 0 -p [removed]", "wifi add Home [removed]"]),
+], ids=["its own name", "in other cases", "an AT command's name", "a command with no flag",
+        "a later command's name", "the second word of a later command's name"])
+def test_the_name_of_a_command_that_takes_a_password_is_kept(lines, shown):
+    # Every such line has the name, so a reader learns nothing from it.
+    assert lines_without_secrets(lines) == (shown, True)
+
+
+@pytest.mark.parametrize("lines, shown", [
+    (["join -a 0 -p 0"], ["join -a [removed] -p [removed]"]),
+    (["join -a 0 -p ssid", "ssid -a -n Home"], ["join -a 0 -p [removed]", "[removed] -a -n Home"]),
+    (["apcred Home Home"], ["apcred [removed] [removed]"]),
+], ids=["a number", "the first word of a command no rule knows", "a network's name"])
+def test_a_limit_any_other_word_equal_to_a_password_is_withheld(lines, shown):
+    assert lines_without_secrets(lines) == (shown, True)
+
+
+ENDS = {"LF": b"\n", "CRLF": b"\r\n", "CR": b"\r"}
+WHERE = {"first": 1, "middle": 3, "last": 6}
+ECHOES = {
+    "a flag its command does not read": (b"#apcred -x=Guest", "#apcred -x=Guest"),
+    "a password that is its command's name": (b"#join -a 0 -p join", "#join -a 0 -p [removed]"),
+}
+
+
+@pytest.mark.parametrize("echo", ECHOES.values(), ids=ECHOES.keys())
+@pytest.mark.parametrize("end", ENDS.values(), ids=ENDS.keys())
+@pytest.mark.parametrize("look", WHERE.values(), ids=WHERE.keys())
+def test_an_echo_a_name_writes_keeps_what_is_no_password(monkeypatch, look, end, echo):
+    written, shown = echo
+    board = Board(monkeypatch)
+
+    ran = Survey(board, {look: row(end + written + end)})
+
+    assert shown in ran.output
+
+
+@pytest.mark.parametrize("echo", [written for written, _shown in ECHOES.values()],
+                         ids=ECHOES.keys())
+def test_the_same_echo_inside_a_scan_row_is_shown_as_the_board_printed_it(monkeypatch, echo):
+    board = Board(monkeypatch)
+
+    ran = Survey(board, {2: row(b"Tracker " + echo)})
+
+    assert "-60 Device: Tracker " + echo.decode() in ran.output
