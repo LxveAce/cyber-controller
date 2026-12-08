@@ -478,7 +478,8 @@ test('a refusal here shows the words the app sent, with the address that works',
 
 test('a refusal here with no words of its own says where the log is cleared, as before', async () => {
   for (const body of [{ error: 'not_here' }, { error: 'not_here', message: '' }, { error: 'not_here', message: null },
-    { error: 'not_here', message: ['a list'] }]) {
+    { error: 'not_here', message: ['a list'] }, { error: 'not_here', message: 7 },
+    { error: 'not_here', message: { said: 'an object' } }]) {
     assert.deepEqual(footnotes(await clearedWith({ status: 403, body })), [log.ELSEWHERE], JSON.stringify(body));
   }
 });
@@ -500,6 +501,20 @@ test('an answer that is no refusal here leaves the card as it was', async () => 
     assert.equal(note.length, 1, JSON.stringify(answer));
     assert.ok(!note[0].shown, JSON.stringify(answer));
     assert.equal(p.said(), said, JSON.stringify(answer));
+  }
+});
+
+test('only words are taken for what the app said', async () => {
+  for (const message of [7, 0, { said: 'an object' }, ['a list'], true, '']) {
+    const what = JSON.stringify(message);
+    const refused = await clearedWith({ status: 409, body: { error: 'log_busy', message } });
+    assert.equal(refused.said(), 'The app refused and gave no reason.', what);
+
+    const cleared = await clearedWith({ status: 200, body: { ...CLEARED(3).body, message } });
+    assert.equal(cleared.said(), 'The log is cleared. 3 records went. The clear was recorded in the activity log.', what);
+
+    const read = await page({ shown: { ...KEPT, full: true, message } });
+    assert.equal(read.said(), 'The activity log is full. New activity may not be written.', what);
   }
 });
 

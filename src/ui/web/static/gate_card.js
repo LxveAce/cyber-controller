@@ -56,6 +56,9 @@
     "counts toward it. A stick that is not in does not. On a solid-state drive, laboratory tools " +
     "may still recover what was overwritten.";
 
+  // Only server text belongs in a message.
+  const message = value => (typeof value === "string" ? value : "");
+
   /* The wipe warning needs both lists, including what survives. */
   function readDuress(data) {
     const words = list => Array.isArray(list) && list.length > 0 && list.every(item => typeof item === "string" && item);
@@ -450,16 +453,14 @@
     function placed(answer) {
       if (!answer.data) return;
       elsewhere = answer.data.error === "not_here";
-      const message = answer.data.message;
-      elsewhereNote.textContent = elsewhere && typeof message === "string" && message ? message : ELSEWHERE;
+      elsewhereNote.textContent = (elsewhere && message(answer.data.message)) || ELSEWHERE;
     }
 
     function refused(answer) {
       const body = answer.data || {};
       if (body.error === "not_here") return "";
       if (answer.status === 0) return NO_ANSWER;
-      return typeof body.message === "string" && body.message ? body.message :
-        "The app refused the change and gave no reason.";
+      return message(body.message) || "The app refused the change and gave no reason.";
     }
 
     function loadDrives() {

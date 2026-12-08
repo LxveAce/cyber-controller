@@ -182,7 +182,8 @@ test('a refusal here shows the words the app sent, with the address that works',
 
 test('a refusal here with no words of its own says where the gate is changed, as before', async () => {
   for (const body of [{ error: 'not_here' }, { error: 'not_here', message: '' }, { error: 'not_here', message: 7 },
-    { error: 'not_here', message: null }]) {
+    { error: 'not_here', message: null }, { error: 'not_here', message: { said: 'an object' } },
+    { error: 'not_here', message: ['a list'] }]) {
     const p = await page({ state: withPassword(), answers: { '/api/gate/drives': { status: 403, body } } });
     assert.deepEqual(elsewhereShown(p), [gate.ELSEWHERE], JSON.stringify(body));
   }
