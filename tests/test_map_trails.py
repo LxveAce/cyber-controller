@@ -495,8 +495,12 @@ def test_an_own_ended_claim_does_not_block_the_next_save(store, had_file):
     if had_file:
         with pytest.raises(map_trails.NameTaken):
             map_trails.save("meet", [[2, 2]])
-    assert map_trails.save("meet", [[3, 3]],
-                           replace_name="meet.geojson" if had_file else "") == "meet.geojson"
+    try:
+        answer = map_trails.save("meet", [[3, 3]],
+                                 replace_name="meet.geojson" if had_file else "")
+    except Exception as refused:
+        answer = refused
+    assert answer == "meet.geojson"
     assert not marker.exists()
     assert map_trails.read((store / "meet.geojson").read_bytes()) == [(3.0, 3.0)]
 

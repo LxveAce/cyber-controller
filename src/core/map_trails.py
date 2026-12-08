@@ -186,8 +186,11 @@ def save(name, points, *, replace_name: str = "") -> str:
                 raise NameInProgress(file_name)
             os.replace(part, os.path.join(folder, saved_name))
         finally:
-            if _STORE.holds_name(held, owner):
-                _STORE.let_go(held)
+            try:
+                if _STORE.holds_name(held, owner):
+                    _STORE.let_go(held)
+            finally:
+                kept_files.end_name_claim(owner)
     except OSError as refused:
         words = ("The trail could not be written to the disk, so it was not saved. "
                  "Any trail kept under that name before is as it was.")
