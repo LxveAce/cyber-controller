@@ -59,6 +59,12 @@ def test_route_requires_sign_in_and_request_token(tmp_path, monkeypatch):
         assert response.status_code == 200
         assert response.headers["Cache-Control"] == "no-store"
         assert response.get_json() == import_file(str(path))
+        hostile_name = "=1+1\n<script>alert(1)</script>"
+        path.write_bytes(CSV.replace("Home", '"' + hostile_name + '"').encode("utf-8"))
+        hostile = client.post(url, json={"path": str(path)},
+                              headers={"X-CSRF-Token": "test-token"})
+        assert hostile.status_code == 200
+        assert hostile.get_json()["points"][0][2] == hostile_name
         absent = client.post(url, json={"path": str(tmp_path / "absent.csv")},
                              headers={"X-CSRF-Token": "test-token"})
         assert absent.status_code == 404

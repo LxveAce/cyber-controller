@@ -161,7 +161,7 @@ def netxml_to_points(text: str) -> "list[tuple[float, float, str, str]]":
         if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
             continue
         b = bssid.upper()
-        ssid = (net.findtext("SSID/essid") or "").strip()
+        ssid = net.findtext("SSID/essid") or ""
         best.setdefault(b, (lat, lon, ssid, b))  # one point per network (Kismet pre-aggregates)
     return list(best.values())
 
@@ -236,7 +236,7 @@ def div_native_to_points(text: str) -> "list[tuple[float, float, str, str]]":
                 lat = float(row[cols["lat"]])
                 lon = float(row[cols["lon"]])
                 bssid = row[cols["bssid"]].strip()
-                ssid = row[cols["ssid"]].strip()
+                ssid = row[cols["ssid"]]
             except (KeyError, IndexError, ValueError):
                 continue
             if not _MAC_RE.fullmatch(bssid):
@@ -272,7 +272,7 @@ def _kismet_ssid(device_json: str) -> str:
             amap = d11.get("dot11.device.advertised_ssid_map")
             if isinstance(amap, list) and amap:
                 ssid = (amap[0] or {}).get("dot11.advertisedssid.ssid")
-        return str(ssid).strip() if ssid else ""
+        return str(ssid) if ssid else ""
     except Exception:  # noqa: BLE001 — a bad blob blanks the name, never drops the point
         return ""
 
