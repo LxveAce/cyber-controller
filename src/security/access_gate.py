@@ -963,12 +963,15 @@ def set_policy_cli(policy: str) -> int:
     asked = _asked_once(_ask_current_password)
     authority = open_vault_for_change(asked)
     without_code = False
-    # The price is asked before any secret, as the workspace does.
+    # The price is asked before any secret, as the workspace does. Under both only a code
+    # proven to open the vault answers it.
+    yes_answers = policy != "both"
     while not without_code and (question := gate_admin.asks(policy, authority)):
         print(question)
         answer = _answer("  Type YES to go on without a recovery code, CODE to make one "
-                         "first, or anything else to stop: ")
-        if answer == "YES":
+                         "first, or anything else to stop: " if yes_answers else
+                         "  Type CODE to make one first, or anything else to stop: ")
+        if answer == "YES" and yes_answers:
             without_code = True
         elif answer != "CODE" or not _new_recovery_code(authority):
             print("The policy is NOT changed. Nothing was changed.", file=sys.stderr)
