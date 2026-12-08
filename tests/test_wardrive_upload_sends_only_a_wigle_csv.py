@@ -214,6 +214,16 @@ def test_the_bound_holds_for_a_request_made_here(apps, sent, bounded, tmp_path):
     assert sent == []
 
 
+def test_the_bound_is_said_in_mb(sent, monkeypatch, tmp_path):
+    monkeypatch.setattr(wardrive_upload, "MAX_UPLOAD_BYTES", 1024 * 1024)
+    big = tmp_path / "big.csv"
+    big.write_bytes(b"WigleWifi-" + b"x" * (1024 * 1024 - 9))
+    with pytest.raises(wardrive_upload.NotAWardriveFile) as refused:
+        wardrive_upload.upload_csv(str(big), TOKEN)
+    assert str(refused.value).startswith("big.csv is larger than 1 MB, ")
+    assert sent == []
+
+
 def test_one_upload_is_64_mb():
     assert wardrive_upload.MAX_UPLOAD_BYTES == 64 * 1024 * 1024
 
@@ -232,6 +242,16 @@ def test_a_wigle_csv_is_sent_whole_under_its_own_name(sent, tmp_path, name, text
     assert answer["format"] == "WiGLE CSV"
     assert len(sent) == 1 and made.read_bytes() in sent[0]
     assert f'filename="{name}"'.encode() in sent[0]
+
+
+@pytest.mark.parametrize("first_line", ["WigleWifi1.6,appRelease=1", "Wigle survey notes",
+                                        "wiglewifi-1.6,appRelease=1"])
+def test_a_first_line_that_only_looks_like_wigles_is_not_sent(sent, tmp_path, first_line):
+    made = tmp_path / "notes.csv"
+    made.write_text(first_line + "\n" + wardrive.WIGLE_HEADER + "\n", encoding="utf-8")
+    with pytest.raises(wardrive_upload.NotAWigleCsv):
+        wardrive_upload.upload_csv(str(made), TOKEN)
+    assert sent == []
 
 
 def test_a_byte_order_mark_alone_does_not_make_a_wigle_csv(sent, tmp_path):

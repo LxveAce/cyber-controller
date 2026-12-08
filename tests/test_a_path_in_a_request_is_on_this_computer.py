@@ -116,6 +116,7 @@ TABLE = [
     ("COM3", NOT_FULL, NOT_FULL_FOLDER),
     ("CONIN$", NOT_FULL, NOT_FULL_FOLDER),
     ("1:" + BS + "a.txt", NOT_FULL, NOT_FULL_FOLDER),
+    ("Ä:" + BS + "a.txt", NOT_FULL, NOT_FULL_FOLDER),
     # a device name in the path
     ("C:" + BS + "x" + BS + "COM3", device("COM3"), device_folder("COM3")),
     ("C:" + BS + "x" + BS + "nul.txt", device("nul.txt"), device_folder("nul.txt")),
