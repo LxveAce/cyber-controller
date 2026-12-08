@@ -11,7 +11,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from src.core.serial_handler import command_payload
 from src.models.mission import Mission, MissionStep, StepCondition
+
+#: What a plan says of a step that will run whose line the serial writer refuses before any byte
+#: of it. Such a plan is not runnable, so nothing of the mission is sent.
+CONTROL_CHARACTER = ("Step {index}: command {command!r} holds a control character, which a line "
+                     "to a board cannot carry.")
+NOT_UTF8 = "Step {index}: command {command!r} cannot be written as UTF-8."
 
 
 @dataclass(frozen=True)
@@ -86,13 +93,23 @@ def _condition_met(step: MissionStep, ctx: MissionContext, prior_active: bool) -
     return False, f"unknown condition '{cond}'"
 
 
-def plan_mission(mission: Mission, context: MissionContext | None = None) -> MissionPlan:
-    """Resolve *mission* against *context* into an ordered :class:`MissionPlan` (no side effects).
+def _unwritable(index: int, command: str) -> str:
+    """Why the serial writer refuses the line of step *index* before any byte of it, or ``""``
+    when it takes it."""
+    try:
+        command_payload(command)
+    except UnicodeEncodeError:
+        return NOT_UTF8.format(index=index, command=command)
+    except ValueError:
+        return CONTROL_CHARACTER.format(index=index, command=command)
+    return ""
 
-    The step list is expanded ``mission.repeat_count + 1`` times (``repeat_count == 0`` means one
-    pass, per the model). Each expanded step is gated by its condition; skipped steps carry a reason
-    and add no delay. If the mission fails :meth:`Mission.validate`, the returned plan is marked
-    non-``runnable`` and carries those errors (the schedule is still produced for inspection).
+
+def plan_mission(mission: Mission, context: MissionContext | None = None) -> MissionPlan:
+    """Expand repeat_count + 1 passes, including one pass for zero. Resolve conditions in order,
+    keeping skipped steps and their reasons without adding delay. Return the schedule even if
+    validation fails or the serial writer rejects an active line. Include those errors and
+    mark the plan non-runnable. No side effects.
     """
     ctx = context if context is not None else MissionContext()
     errors = tuple(mission.validate())
@@ -122,4 +139,7 @@ def plan_mission(mission: Mission, context: MissionContext | None = None) -> Mis
                 offset += step.delay_after
             seq += 1
 
+    running = sorted({p.step_index for p in planned if p.will_run})
+    errors += tuple(why for index in running
+                    if (why := _unwritable(index, mission.steps[index].command)))
     return MissionPlan(mission_name=mission.name, steps=tuple(planned), errors=errors)
