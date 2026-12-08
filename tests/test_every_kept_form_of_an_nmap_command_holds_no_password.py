@@ -27,8 +27,11 @@ from src.core.recon.nmap_runner import NmapInfo, run_scan
 from src.core.recon.nmap_xml import parse_nmap_xml
 from src.core.recon.scan_store import ScanStore
 from src.core.recon.service import ReconService
+from tests import test_web_recon_api as routes
 
-pytest_plugins = ("tests.test_web_recon_api",)
+# The rig of the Recon route tests, for this module's tests alone. Its autouse fixture keeps the
+# gate's settings in a folder of each test's own.
+_creds, rig, settings = routes._creds, routes.rig, routes.settings
 
 SECRET = "q7R8s9T0u1V2"
 
