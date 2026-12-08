@@ -591,9 +591,9 @@ class TargetsTab(QWidget):
             # A right-click target action here (Deauth AP / Karma Clone / Probe Flood / Rickroll Beacon)
             # is a real attack send, so it must clear the SAME "Confirm before dangerous commands" gate
             # every sibling send surface uses (device_tab._on_send, network_tab._run_target_action) —
-            # otherwise the Targets tab silently bypasses the marketed safety toggle. The action is read
-            # as the workspace offers it: each rendered line by the board's firmware, and an attack at
-            # least lab-only. Inside the try -> a gate error fails closed.
+            # otherwise the Targets tab silently bypasses the marketed safety toggle. The action
+            # is read as the workspace offers it: each rendered line by the board's firmware,
+            # and an attack at least lab-only. Inside the try -> a gate error fails closed.
             from src.config.settings import load_settings
             from src.core import safety
             from src.core.action_resolver import action_danger

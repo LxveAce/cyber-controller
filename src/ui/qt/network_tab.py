@@ -587,8 +587,9 @@ class NetworkTab(QWidget):
             return
         # A target action (Deauth AP / Beacon Clone / Karma evil-twin) is a real attack send, so it must
         # clear the SAME safety gate as _run_device_cmd — otherwise the experimental Network tab is a silent
-        # bypass that fires attack commands with no confirmation. The action is read as the workspace
-        # offers it: each rendered line by the board's firmware, and an attack at least lab-only.
+        # bypass that fires attack commands with no confirmation. The action is read as the
+        # workspace offers it: each rendered line by the board's firmware, and an attack at least
+        # lab-only.
         from src.config.settings import load_settings
         from src.core import safety
         from src.core.action_resolver import action_danger
