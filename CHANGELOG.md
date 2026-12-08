@@ -593,6 +593,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
+- A wardrive CSV keeps its points when a network name looks like an XML element. XML is recognized from the file's first content, so a later name cannot turn a list into an XML file.
+- A headerless WiGLE list that names version 1.4 or 1.6 uses that version's columns. Rows that do not fit those columns are not plotted at a guessed location; a column header still sets its own order.
+- Joined DIV wardrive logs use each complete header's column order, so a later log with reordered latitude and longitude places its points where its own columns say.
 
 ## [2.0.1] — 2026-09-04
 
