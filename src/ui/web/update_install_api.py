@@ -10,7 +10,8 @@ A download is asked for at this computer, in the app's own window, and only for 
 app's own last completed check offered: a request names no release, asset or address. A second
 yes hands the checked update to the swap helper, which waits for this process to end, and asks
 the desktop close hold to close the app when no work would be cut. It is handed over only while
-the last check that read the list of releases still offers it.
+the last check that read the list of releases still offers it, as a release a download would
+take.
 """
 from __future__ import annotations
 
@@ -43,7 +44,7 @@ BUILT = {
                "Download the new build from the release page.",
 }
 NOT_STABLE = ("{tag} is not marked as a stable release, and the app puts only a stable release in "
-              "place itself. Download it from the release page.")
+              "place itself.{done} Download it from the release page.")
 NOT_HERE = "An update is installed only at this computer, in the app's own window."
 SEND_INSTALL = ('Send {"confirm": "install-update", "tag": the tag the last check offered}, and '
                 'nothing else.')
@@ -112,10 +113,11 @@ def not_in_place(desktop: bool) -> str | None:
     return None
 
 
-def not_stable(check) -> str | None:
+def not_stable(check, done: str = "") -> str | None:
     """Why the release *check* offers is not put in place, when a download would refuse it as not
     stable, or None. The check asked the download's own rule of it."""
-    return NOT_STABLE.format(tag=check.latest_tag) if check and not check.stable else None
+    return (NOT_STABLE.format(tag=check.latest_tag, done=done) if check and not check.stable
+            else None)
 
 
 def refused(status: int, error: str, message: str, **also):
@@ -143,11 +145,16 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
             return None
         return finished.result
 
-    def offered_now() -> str | None:
-        """The tag the last check of this run that read the list offers, or None. Asked only
-        once an update is staged, which a check that read the list has offered."""
+    def not_handed(tag: str, done: str = "") -> tuple[str, str] | None:
+        """For a staged update, return an error and message or None. The last check to read the
+        release list this run must still offer *tag* and allow the download.
+        """
         answered = availability.checker.latest_answered().result
-        return answered.latest_tag if answered.state == AVAILABLE else None
+        now = answered.latest_tag if answered.state == AVAILABLE else None
+        if now != tag:
+            return "offer_changed", no_longer_offered(tag, now, done)
+        reason = not_stable(answered, done)
+        return None if reason is None else ("not_in_place", reason)
 
     def release_page() -> str:
         check = offered()
@@ -158,8 +165,8 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         with lock:
             phase, tag, progress, said = (install.phase, install.tag or None, install.progress,
                                           install.said())
-        if phase == "staged" and (now := offered_now()) != tag:
-            said = no_longer_offered(tag, now)
+        if phase == "staged" and (why := not_handed(tag)) is not None:
+            said = why[1]
         return {
             "build": self_update.installed_kind(),
             "in_place": reason is None,
@@ -253,9 +260,8 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         with lock:
             handed, tag = install.phase == "staged", install.tag
             if handed:
-                if (now := offered_now()) != tag:
-                    return refused(409, "offer_changed",
-                                   no_longer_offered(tag, now, NOTHING_DONE))
+                if (why := not_handed(tag, NOTHING_DONE)) is not None:
+                    return refused(409, *why)
                 if not os.path.isfile(install.staged):
                     return lost(GONE)
                 try:

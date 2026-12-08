@@ -844,19 +844,52 @@ NO_OFFER = ("The last check offers no update, not the downloaded v9.9.9.{done} C
             "again, and download what it offers.")
 
 
+def no_longer_taken(tag, done=""):
+    """What is said of the staged *tag* when the last check marks it as a release the download
+    would refuse as not stable."""
+    return (f"{tag} is not marked as a stable release, and the app puts only a stable release in "
+            f"place itself.{done} Download it from the release page.")
+
+
+def changed(message):
+    return {"error": "offer_changed", "message": message}
+
+
+def not_taken(message):
+    return {"error": "not_in_place", "message": message}
+
+
+UNMARKED = without(release(TAG), "prerelease")
+
+
 @pytest.mark.parametrize("checks, said, refused, applies", [
     ([(TAG,)], STAGED, None, 1),
-    ([("v9.10.0",)], OTHER_OFFER.format(done=""), OTHER_OFFER.format(done=NOTHING_DONE), 0),
-    ([()], NO_OFFER.format(done=""), NO_OFFER.format(done=NOTHING_DONE), 0),
-    ([("v2.0.1",)], NO_OFFER.format(done=""), NO_OFFER.format(done=NOTHING_DONE), 0),
-    ([("v9.10.0",), ()], NO_OFFER.format(done=""), NO_OFFER.format(done=NOTHING_DONE), 0),
+    ([("v9.10.0",)], OTHER_OFFER.format(done=""), changed(OTHER_OFFER.format(done=NOTHING_DONE)),
+     0),
+    ([()], NO_OFFER.format(done=""), changed(NO_OFFER.format(done=NOTHING_DONE)), 0),
+    ([("v2.0.1",)], NO_OFFER.format(done=""), changed(NO_OFFER.format(done=NOTHING_DONE)), 0),
+    ([("v9.10.0",), ()], NO_OFFER.format(done=""), changed(NO_OFFER.format(done=NOTHING_DONE)), 0),
     ([(OSError("offline, a stand-in"),)], STAGED, None, 1),
     ([("not-a-version",)], STAGED, None, 1),
     ([("v9.10.0",), (OSError("offline, a stand-in"),)], OTHER_OFFER.format(done=""),
-     OTHER_OFFER.format(done=NOTHING_DONE), 0),
+     changed(OTHER_OFFER.format(done=NOTHING_DONE)), 0),
+    ([({**release(TAG), "prerelease": True},)], NO_OFFER.format(done=""),
+     changed(NO_OFFER.format(done=NOTHING_DONE)), 0),
+    ([(UNMARKED,)], no_longer_taken(TAG), not_taken(no_longer_taken(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "prerelease": None},)], no_longer_taken(TAG),
+     not_taken(no_longer_taken(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "prerelease": 0},)], no_longer_taken(TAG),
+     not_taken(no_longer_taken(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "prerelease": ""},)], no_longer_taken(TAG),
+     not_taken(no_longer_taken(TAG, NOTHING_DONE)), 0),
+    ([(UNMARKED,), (OSError("offline, a stand-in"),)], no_longer_taken(TAG),
+     not_taken(no_longer_taken(TAG, NOTHING_DONE)), 0),
+    ([(UNMARKED,), (TAG,)], STAGED, None, 1),
 ], ids=["offered again", "another offered", "none offered", "up to date at its own tag",
         "another, then none",
-        "offline", "the list not read", "another, then offline"])
+        "offline", "the list not read", "another, then offline",
+        "marked a pre-release", "no longer marked stable", "marked none", "marked zero",
+        "marked empty", "not marked, then offline", "not marked, then marked stable"])
 def test_a_restart_hands_over_only_what_the_last_check_offers(home, rig, kept, download, applied,
                                                               hold, checks, said, refused,
                                                               applies):
@@ -875,9 +908,27 @@ def test_a_restart_hands_over_only_what_the_last_check_offers(home, rig, kept, d
         assert applied == [((str(home.exe), str(home.program / (NAME + ".new")), "windows-x64"),
                             {})]
     else:
-        assert refusal(answer) == (409, {"error": "offer_changed", "message": refused})
+        assert refusal(answer) == (409, refused)
         assert (rig.read()["phase"], hold.asked) == ("staged", 0)
         assert not [entry for entry in started(rig) if entry[0] == "update_handed_over"]
+    hold.free.set()
+
+
+@pytest.mark.parametrize("flag", [True, "true", 1], ids=["marked so", "by a word", "by a number"])
+def test_a_beta_marked_a_pre_release_after_it_was_staged_is_not_handed_over(make, kept, download,
+                                                                           applied, flag):
+    rig = make(version="2.0.1-beta.1")
+    hold = Hold(rig.app)
+    rig.check(release(BETA))
+    assert rig.start(BETA).status_code == 202
+    kept[-1]()
+    assert rig.check({**release(BETA), "prerelease": flag}).latest_tag == BETA
+    assert rig.read()["said"] == no_longer_taken(BETA)
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (
+        409, not_taken(no_longer_taken(BETA, NOTHING_DONE)))
+    assert applied == [] and (rig.read()["phase"], hold.asked) == ("staged", 0)
+    rig.check(release(BETA))
+    assert rig.post(RESTART_PATH, RESTART).status_code == 200 and len(applied) == 1
     hold.free.set()
 
 
