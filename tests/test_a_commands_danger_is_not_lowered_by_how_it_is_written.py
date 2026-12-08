@@ -1,20 +1,114 @@
-"""A command reads at least as dangerous as the catalog entry it spells, however it is written.
-
-Written in another case or with blanks around it or inside it, a command reads as its catalog
-entry. What a firmware does with a command written that way is not known, so the careful reading
-holds for every firmware: a yes is asked, and the yes sends the line as typed. The line as it is
-written is still read as before, so no line reads lower, and a line as the catalog writes it
-reads exactly as before.
+"""Case and whitespace must never lower a command's danger rating. Firmware may interpret
+separators differently, so keep the highest rating across the original line and the parts
+split at ;, & and the pipe character. Confirmation sends the original text. Exact catalog
+entries keep their ratings.
 """
 from __future__ import annotations
+
+import random
+from types import SimpleNamespace
 
 import pytest
 
 from src.core import safety
-from src.protocols import PROTOCOLS, get_protocol
+from src.protocols import PROTOCOLS, get_protocol, resolve_protocol_name
 from src.protocols.base import _normalized
 
 CATALOGS = {firmware: get_protocol(firmware).cached_commands() for firmware in PROTOCOLS}
+SEEDS = (150, 9150, 7)
+RANK = {"": 0, "lab-only": 1, "illegal-tx": 2}
+
+
+def _catalog_level(line, firmware):
+    norm = " ".join(line.split()).casefold()
+    for info in PROTOCOLS[firmware]().get_commands():
+        if " ".join(info.name.split()).casefold() == norm:
+            return info.danger
+    return ""
+
+
+def _judge(line, device):
+    relevant = [device.firmware] if device.firmware else []
+    named = resolve_protocol_name(device.name)
+    if not device.firmware and named:
+        relevant.append(named)
+    segments = [part.strip() for part in line.split(";")]
+    levels = [_catalog_level(part, firmware) for part in segments for firmware in relevant]
+    return max((RANK.get(level, 0) for level in levels), default=0)
+
+
+def test_a_marked_line_written_another_way_reads_no_lower_than_its_entry():
+    marked = [(name, info.name) for name, cls in PROTOCOLS.items()
+              for info in cls().get_commands()
+              if info.danger and "<" not in info.name and "[" not in info.name]
+    harmless = ("help", "status", "version")
+    tested = 0
+    misses = []
+    kinds = {"exact": [0, 0], "case": [0, 0], "blanks": [0, 0],
+             "second": [0, 0], "harmless": [0, 0]}
+    for seed in SEEDS:
+        rng = random.Random(seed)
+        for _ in range(500):
+            firmware, command = rng.choice(marked)
+            name = rng.choice((firmware, "not-a-firmware", "bluestress"))
+            set_firmware = rng.choice((firmware, ""))
+            device = SimpleNamespace(firmware=set_firmware, name=name, relays="")
+            kind, line = rng.choice((("exact", command), ("case", command.upper()),
+                                     ("blanks", f"  {command}  "),
+                                     ("second", f"help; {command}"),
+                                     ("harmless", rng.choice(harmless))))
+            expected_rank = _judge(line, device)
+            actual_rank = RANK[safety.device_danger(line, device)]
+            if actual_rank < expected_rank:
+                misses.append((seed, vars(device), line, expected_rank, actual_rank))
+                kinds[kind][1] += 1
+            kinds[kind][0] += 1
+            tested += 1
+    print(f"GENERATOR seeds={SEEDS} cases={tested} misses={len(misses)} kinds={kinds}")
+    for case in misses[:20]:
+        print(f"MISS {case}")
+    assert not misses, f"{len(misses)} of {tested} catalog-labelled lines read below the table"
+
+
+@pytest.mark.parametrize(("line", "firmware", "danger"), [
+    ("help; factory_reset", "bruce", "lab-only"),
+    ("help;factory_reset", "bruce", "lab-only"),
+    ("help && factory_reset", "bruce", "lab-only"),
+    ("help | factory_reset", "bruce", "lab-only"),
+    ("help & factory_reset", "bruce", "lab-only"),
+    ("help || factory_reset", "bruce", "lab-only"),
+    ("factory_reset; help", "bruce", "lab-only"),
+    ("help; status; factory_reset", "bruce", "lab-only"),
+    ("blescan -ds;help", "ghost-esp", "lab-only"),
+    ("help; START", "bluestress", "illegal-tx"),
+    ("STATUS; start", "bluestress", "illegal-tx"),
+    ("subghz rx; subghz tx 433920000", "flipper", "lab-only"),
+    ('ssid -a -n "x;probe"', "marauder", "lab-only"),
+    ("help; factory_reset", "lxvenode", "lab-only"),
+])
+def test_a_second_command_after_a_separator_is_read_too(line, firmware, danger):
+    assert safety.command_danger(line, firmware) == danger
+
+
+def test_a_line_to_a_relayed_board_is_read_part_by_part():
+    assert safety.command_danger("help; factory_reset", "lxvenode", "bruce") == "lab-only"
+
+
+def test_a_board_the_app_does_not_know_reads_every_part():
+    assert safety.worst_catalog_danger("help; factory_reset") == "lab-only"
+    assert safety.worst_catalog_danger("help; Start") == "illegal-tx"
+
+
+@pytest.mark.parametrize(("line", "firmware"), [
+    ("help; scanall", "marauder"),
+    ("nfc; emulate", "flipper"),
+    ('AT+CWJAP="a;b","pw"', "esp_at"),
+    ("help;", "bruce"),
+    (";;help", "bruce"),
+    ("scanall | ", "marauder"),
+])
+def test_ordinary_parts_still_read_harmless(line, firmware):
+    assert safety.command_danger(line, firmware) == ""
 
 
 @pytest.mark.parametrize(("line", "firmware", "danger"), [

@@ -39,6 +39,7 @@ Design notes / invariants (reliability-first):
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from src.protocols.base import BaseProtocol, CommandInfo, _normalized
@@ -299,12 +300,19 @@ def worst_catalog_danger(command: str) -> str:
     return worst_of(*(_line_reading(command, cls()) for cls in dict.fromkeys(PROTOCOLS.values())))
 
 
+#: Where a shell may end one command and start another. No firmware's table or parser says which
+#: of them its command line takes, so a line is cut at every one.
+_SEPARATORS = re.compile(r"[;&|]")
+
+
 def _line_reading(command: str, protocol: BaseProtocol) -> str:
-    """Danger class of *command* under *protocol*'s catalog: the worse of the line read as it is
-    written and read as the command it spells in another case or with other blanks. Whether a
-    firmware runs a command written that way is not known, so the reading takes the worse."""
+    """Danger class of *command* under *protocol*'s catalog: the worst of the line read as it is
+    written and each part of it, cut at ``;``, ``&`` and ``|``, read as the command it spells in
+    another case or with other blanks. Whether a firmware runs a command written that way, or a
+    second command after a separator, is not known, so the reading takes the worst."""
+    parts = [part for part in _SEPARATORS.split(command) if part.strip()]
     return worst_of(_reading(command, protocol.command_info(command)),
-                    _reading(command, protocol.folded_command_info(command)))
+                    *(_reading(part, protocol.folded_command_info(part)) for part in parts))
 
 
 def _reading(command: str, info: CommandInfo | None) -> str:
