@@ -712,17 +712,72 @@ def what_is_wrong(found: dict, listed: dict) -> list[str]:
     return wrong
 
 
-def gives_the_count(source: str, count: str) -> bool:
-    """True when *source* adds to *count* (``self._dropped += 1``) and gives what went under
-    the key ``dropped``."""
+def gives_the_count(source: str, count: str, place: str = "", kind: str = "") -> bool:
+    """Find a count at its removal site and a report of that count in the same class."""
     tree = ast.parse(source)
-    counted = any(isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add) and (
-        getattr(node.target, "id", None) == count or getattr(node.target, "attr", None) == count)
-        for node in ast.walk(tree))
-    given = any(isinstance(node, ast.Dict) and any(
-        isinstance(key, ast.Constant) and key.value == "dropped" for key in node.keys)
-        for node in ast.walk(tree))
-    return counted and given
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    module = ast.Module(body=[node for node in tree.body if not isinstance(node, ast.ClassDef)],
+                        type_ignores=[])
+    scopes = [classes[place.split(".")[0]]] if place and "." in place and (
+        place.split(".")[0] in classes) else ([module] if place else [module, *classes.values()])
+
+    def counts(node):
+        return isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add) and (
+            getattr(node.target, "id", None) == count
+            or getattr(node.target, "attr", None) == count)
+
+    def reported(scope):
+        for method in ast.walk(scope):
+            if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
+                continue
+            aliases = {count}
+            for node in ast.walk(method):
+                if not isinstance(node, ast.Assign):
+                    continue
+                targets = node.targets[0].elts if len(node.targets) == 1 and isinstance(
+                    node.targets[0], ast.Tuple) else node.targets
+                values = node.value.elts if isinstance(node.value, ast.Tuple) else [node.value]
+                for target, value in zip(targets, values):
+                    if any(getattr(part, "id", None) == count
+                           or getattr(part, "attr", None) == count
+                           for part in ast.walk(value)) and isinstance(target, ast.Name):
+                        aliases.add(target.id)
+            for node in ast.walk(method):
+                if not isinstance(node, ast.Dict):
+                    continue
+                for key, value in zip(node.keys, node.values):
+                    if isinstance(key, ast.Constant) and key.value == "dropped" and any(
+                            getattr(part, "id", None) in aliases or
+                            getattr(part, "attr", None) == count for part in ast.walk(value)):
+                        return True
+        return False
+
+    for scope in scopes:
+        methods = [node for node in scope.body if isinstance(node, (ast.FunctionDef,
+                                                                    ast.AsyncFunctionDef))]
+        site = next((node for node in methods if node.name == place.rsplit(".", 1)[-1]), None)
+        if place and site is None:
+            continue
+        if site is not None and kind != "maxlen":
+            if not any(kind in _kinds_of(node) for node in ast.walk(site)):
+                continue
+            counted = any(counts(node) for node in ast.walk(site))
+        elif site is not None:
+            bounded = {ast.unparse(node.target if isinstance(node, ast.AnnAssign)
+                                   else node.targets[0]) for node in ast.walk(site)
+                       if isinstance(node, (ast.Assign, ast.AnnAssign))
+                       and (isinstance(node, ast.AnnAssign) or len(node.targets) == 1)
+                       and node.value is not None
+                       and any(kind in _kinds_of(call) for call in ast.walk(node.value))}
+            counted = any(any(counts(node) for node in ast.walk(method)) and any(
+                isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "append" and ast.unparse(node.func.value) in bounded
+                for node in ast.walk(method)) for method in methods)
+        else:
+            counted = any(counts(node) for node in ast.walk(scope))
+        if counted and reported(scope):
+            return True
+    return False
 
 
 def test_every_way_the_app_removes_or_drops_is_listed_with_its_reason():
@@ -747,7 +802,8 @@ def test_a_live_list_counts_what_went_and_gives_the_count():
              for place, entry in places.items() if entry.reason == A_LIVE_LIST]
 
     without = [(file, place, count) for file, place, count in lists
-               if not gives_the_count((ROOT / file).read_text(encoding="utf-8"), count)]
+               if not gives_the_count((ROOT / file).read_text(encoding="utf-8"), count, place,
+                                      next(iter(REMOVALS[file][place].kinds)))]
 
     assert not without, f"a live list with no count of what went, given as 'dropped': {without}"
     assert len(lists) == 4, "targets, BLE reports, Meshtastic messages and survey sightings"
@@ -878,7 +934,7 @@ def test_a_live_list_with_no_count_is_known():
     counted = "class L:\n    def add(self):\n        self._dropped += 1\n"
     given = "class G:\n    def state(self):\n        return {'dropped': self._dropped}\n"
 
-    assert gives_the_count(counted + given, "_dropped")
+    assert not gives_the_count(counted + given, "_dropped")
     assert gives_the_count("held.dropped += 1\nd = {'dropped': held.dropped}\n", "dropped")
     assert gives_the_count("dropped = 0\ndropped += 1\nd = {'dropped': dropped}\n", "dropped")
     assert not gives_the_count(counted, "_dropped"), "counted and not given"
@@ -886,6 +942,21 @@ def test_a_live_list_with_no_count_is_known():
     assert not gives_the_count(counted + given, "_gone"), "another count"
     assert not gives_the_count(counted.replace("+=", "-=") + given, "_dropped")
     assert not gives_the_count(counted + given.replace("'dropped'", "'gone'"), "_dropped")
+
+
+def test_a_count_in_another_method_does_not_cover_the_removal():
+    source = ("class L:\n"
+              "    def remove(self):\n"
+              "        self.rows.pop(0)\n"
+              "    def unrelated(self):\n"
+              "        self._dropped += 1\n"
+              "    def state(self):\n"
+              "        return {'dropped': self._dropped}\n")
+
+    assert not gives_the_count(source, "_dropped", "L.remove", "pop(0)")
+    assert gives_the_count(source.replace("        self.rows.pop(0)\n",
+                                         "        self.rows.pop(0)\n        self._dropped += 1\n"),
+                           "_dropped", "L.remove", "pop(0)")
 
 
 #: The file that is copied, and its place that removes one file.
