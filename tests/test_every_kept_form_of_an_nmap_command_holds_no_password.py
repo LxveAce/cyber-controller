@@ -17,9 +17,11 @@ import pytest
 
 from src.core.recon.nmap_command import (
     OWN_OUTPUT_FILE,
+    PROFILES,
     NmapCommandError,
     parse_command,
     recorded,
+    recorded_line,
 )
 from src.core.recon.nmap_runner import NmapInfo, run_scan
 from src.core.recon.nmap_xml import parse_nmap_xml
@@ -472,3 +474,164 @@ def test_entities_and_line_ends_in_an_imported_line_take_the_value_out():
             f'--script-args=pass={SECRET} host.invalid')
 
     assert not exposed(parse_nmap_xml(nmap_file(line)).command)
+
+
+def finished(rig, body: dict, state: str = "done") -> tuple[dict, tuple[str, ...]]:
+    """Start a scan through the route and let it end. Gives the scan's detail and the words
+    the engine was handed."""
+    calls = len(rig.engine.calls)
+    scan_id = rig.start(body)["scan"]["id"]
+    scan = rig.finish(scan_id, state=state)
+    assert len(rig.engine.calls) == calls + 1
+    return scan, rig.engine.calls[-1]["command"].args
+
+
+def test_an_address_shaped_word_with_an_at_in_its_path_is_masked_as_before(rig):
+    # Not a password, but it is written as one would be: the record cannot tell.
+    word = "http://host.invalid:8080/path@x"
+    scan, handed = finished(rig, {"engine": "nmap", "command": f"--data-string {word}",
+                                  "targets": "192.0.2.1", "confirm": True})
+
+    assert handed == ("--data-string", word, "192.0.2.1")
+    assert scan["command"] == "nmap --data-string http://host.invalid:[removed]@x 192.0.2.1"
+    assert recorded_line(f"nmap --data-string {word} 192.0.2.1") == (
+        "nmap --data-string http://host.invalid:[removed]")
+
+
+CUSTOM = ["-sV", "-sn", "-A", "-sT -p-", "-sU --top-ports 20", "-sC", "--traceroute",
+          "-Pn -p 22", "-F --open", "--min-rate 100", "--script http-title",
+          "-p 80,443 --reason", "-O --osscan-guess", "-T4 -v", "--webxml", "--stylesheet xsl",
+          "--proxies http://host.invalid:8080", "-- -strange-host", "-p 443 host.invalid"]
+
+
+@pytest.mark.parametrize("command", [" ".join(profile.args) for profile in PROFILES] + CUSTOM)
+def test_every_profile_and_ordinary_command_is_kept_as_before(rig, command):
+    args = shlex.split(command)
+
+    scan, handed = finished(rig, {"engine": "nmap", "command": command, "targets": "192.0.2.1",
+                                  "confirm": True})
+
+    assert handed == (*args, "192.0.2.1")
+    assert scan["command"] == shlex.join(["nmap", *args, "192.0.2.1"])
+    assert scan["targets"] == ["192.0.2.1"]
+    assert rig.audit.records[-1][1]["targets"] == "192.0.2.1"
+    assert checked(rig, command).get_json()["argv"] == [
+        "nmap", "-oX", "nmap.xml", "--stats-every", "2s", *args, "192.0.2.1"]
+    line = shlex.join(["nmap", *args, "192.0.2.1"])
+    assert recorded_line(line) == line
+
+
+# -- every entry, tried with made-up secrets --------------------------------------------------------
+
+#: Letters that no word of a made-up command holds but a secret, each beside a digit, so that no
+#: four characters of a secret in a row are found in anything else the app writes.
+MARKS = "JKQXZ"
+SPELLINGS = ["--script-args", "-script-args", "--script-arg", "--script-a"]
+REFUSED = ["-oXhttp://u:{}@host.invalid", "-oNu:{}@relay.invalid", "--oX=ftp://u:{}@host.invalid",
+           "--oA=ftp://u:{}@host.invalid", "--resume=http://u:{}@host.invalid"]
+
+
+def a_secret(rng: random.Random) -> str:
+    return "".join(rng.choice(MARKS) + rng.choice("0123456789") for _ in range(rng.randint(2, 5)))
+
+
+def a_covered_form(rng: random.Random, secret: str, last: bool) -> tuple[list[str], list[str]]:
+    """Words of a command that hold *secret* in a form the record covers, and the targets that
+    go with them. Only the *last* form may end the command with -b or --script-args, whose
+    value is then the first target."""
+    kind = rng.randrange(11 if last else 9)
+    if kind < 3:
+        value = [secret, f"user=adm1n,pass={secret}", f"pass='{secret}'"][kind]
+        spelling = rng.choice(SPELLINGS)
+        words = [f"{spelling}={value}"] if rng.randrange(2) else [spelling, value]
+        return (["--", *words] if last and rng.randrange(2) else words), []
+    if kind == 3:
+        return ["--proxies", f"http://u:{secret}@proxy.invalid:8080"], []
+    if kind == 4:
+        return [f"--proxies=socks4://u:{secret}@proxy.invalid:1080"], []
+    if kind == 5:
+        return ["--proxies", f"http://proxy.invalid:1,socks4://v:{secret}@b.invalid:9"], []
+    if kind == 6:
+        return [rng.choice(["-b", "-Fb"]), f"user:{secret}@relay.invalid:21"], []
+    if kind == 7:
+        return [rng.choice(["-b", "-Fb"]) + f"user:{secret}@relay.invalid"], []
+    if kind == 8:
+        return [], [f"http://user:{secret}@host.invalid"]
+    if kind == 9:
+        return ["-b"], [f"user:{secret}@relay.invalid"]
+    return [rng.choice(SPELLINGS)], [secret]
+
+
+def a_made_up_command(rng: random.Random) -> tuple[list[str], list[str], list[str]]:
+    """The words of a command, its targets and the secrets they hold."""
+    words, targets, secrets = [rng.choice(["-sV", "-Pn", "-T4", "-p", "80"])], [], []
+    count = rng.randint(1, 2)
+    for at in range(count):
+        secret = a_secret(rng)
+        more_words, more_targets = a_covered_form(rng, secret, last=at == count - 1)
+        words += more_words
+        targets = [*more_targets, *targets]     # the last form's value is the first target
+        secrets.append(secret)
+    return words, [*targets, "192.0.2.1"], secrets
+
+
+def a_hostile_line(rng: random.Random, secret: str) -> str:
+    """A command line no Nmap writes: a value with a blank in it that is not quoted."""
+    cut = rng.randint(1, len(secret) - 1)
+    return rng.choice([f"nmap -sV --script-args pass={secret[:cut]} {secret[cut:]} -p 80 "
+                       "host.invalid",
+                       f"nmap -b user:{secret[:cut]} {secret[cut:]}@relay.invalid host.invalid",
+                       f"nmap -Fbuser:{secret[:cut]} {secret[cut:]}@relay.invalid host.invalid"])
+
+
+def leaks(records: dict, secrets: list[str]) -> dict:
+    return {name: text for name, text in records.items()
+            if any(exposed(text, secret) for secret in secrets)}
+
+
+@pytest.mark.parametrize("seed", [20261208, 7, 4242])
+def test_no_kept_or_shown_field_holds_a_made_up_secret(rig, caplog, seed):
+    caplog.set_level(logging.DEBUG)
+    rng = random.Random(seed)
+    for _ in range(8):
+        words, targets, secrets = a_made_up_command(rng)
+        command = shlex.join(words)
+
+        handed = []
+        rig.service._run_nmap = nmap_printing(
+            "".join(f"bad value: {secret}\nfailed to resolve {secret}.\n"
+                    for secret in secrets).encode(), handed=handed)
+        response = rig.post("/api/recon/scans", {"engine": "nmap", "command": command,
+                                                 "targets": " ".join(targets), "confirm": True})
+        assert response.status_code == 202, (words, targets, response.get_json())
+        scan_id = response.get_json()["scan"]["id"]
+        rig.finish(scan_id, state="failed")
+        assert handed[0][-len(words) - len(targets):] == [*words, *targets]
+        records = {
+            "start": response.get_data(as_text=True),
+            "disk": (rig.root / scan_id / "scan.json").read_text(encoding="utf-8"),
+            "list": rig.get("/api/recon/scans").get_data(as_text=True),
+            "detail": rig.get(f"/api/recon/scans/{scan_id}").get_data(as_text=True),
+            "json": rig.get(f"/api/recon/scans/{scan_id}/export?format=json").get_data(
+                as_text=True),
+            "output": rig.get(f"/api/recon/scans/{scan_id}/output").get_data(as_text=True),
+            "output.txt": (rig.root / scan_id / "output.txt").read_text(encoding="utf-8"),
+            "audit": repr(rig.audit.records),
+            "logs": caplog.text,
+            "check": checked(rig, command, " ".join(targets)).get_data(as_text=True),
+        }
+        assert not leaks(records, secrets), (words, targets, leaks(records, secrets))
+
+        refused = rng.choice(REFUSED).format(secrets[0])
+        response = rig.post("/api/recon/scans", {
+            "engine": "nmap", "command": shlex.join([refused, *words]),
+            "targets": " ".join(targets), "confirm": True})
+        assert response.status_code == 400
+        assert not leaks({"refusal": response.get_data(as_text=True)}, secrets), refused
+
+        for line in (" ".join(nmap_quote(word) for word in ["nmap", *words, *targets]),
+                     a_hostile_line(rng, secrets[0])):
+            data = nmap_file(line)
+            imported, imported_id = imported_records(rig, data)
+            assert not leaks(imported, secrets), (line, leaks(imported, secrets))
+            assert raw_export(rig, imported_id) == data
