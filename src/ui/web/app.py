@@ -2845,11 +2845,15 @@ def create_app(
         # session mustn't turn a session cookie into a reusable password, especially
         # over cleartext HTTP.
         reveal = bool(host_shell_loopback) and gate_api.made_here(bool(trusted_proxy_ips))
+        withheld = creds.generated_password is not None and not reveal
         return jsonify({
             "username": creds.username,
             "password": (creds.generated_password if reveal else None),
             "generated": creds.generated_password is not None,
             "revealed": reveal and creds.generated_password is not None,
+            "message": (gate_api.only_here("The generated web password is shown",
+                                           bool(trusted_proxy_ips), bool(host_shell_loopback))
+                        if withheld else None),
             "source": getattr(creds, "source", "env"),
             "lan_ip": lan_ip,
             "port": port,
@@ -2869,9 +2873,9 @@ def create_app(
         ``{"reset": true}`` deletes the saved password so CC reverts to CC_WEB_PASS or a one-time
         password on next start."""
         if not gate_api.made_here(bool(trusted_proxy_ips)):
-            return jsonify({"error": "The web login password is changed only at this computer: in "
-                                     "the app's own window, or in a browser on it. Nothing was "
-                                     "changed."}), 403
+            return jsonify({"error": gate_api.only_here("The web login password is changed",
+                                                        bool(trusted_proxy_ips))
+                            + " Nothing was changed."}), 403
         from src.security import web_auth
         data = _json_body()
         if bool(data.get("reset")):
@@ -4020,10 +4024,8 @@ def create_app(
             if not _socket_authed():
                 return
             if not gate_api.made_here(bool(trusted_proxy_ips)):
-                emit("host_shell_output", {"text": (
-                    "[The host shell opens only at this computer: in the app's own window, or in "
-                    "a browser on it. This connection came another way, so no shell was "
-                    "started.]\r\n")})
+                refused = gate_api.only_here("The host shell opens", bool(trusted_proxy_ips))
+                emit("host_shell_output", {"text": f"[{refused} No shell was started.]\r\n"})
                 emit("host_shell_status", {"open": False})
                 return
             sid = request.sid

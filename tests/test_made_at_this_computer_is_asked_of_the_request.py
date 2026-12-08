@@ -53,6 +53,9 @@ class Form:
     host: str | None = "localhost"
     headers: dict = dataclasses.field(default_factory=dict)
     peer: str = "127.0.0.1"
+    #: Whether 127.0.0.1 would take the same request: it came from this computer, with no
+    #: proxy set and no forwarded header, and only its Host kept it from being taken.
+    address_works: bool = False
 
 
 #: A proxy on this computer that says whom it speaks for.
@@ -60,10 +63,10 @@ FORWARDED = Form("forwarded", {}, headers={"X-Forwarded-For": "198.51.100.9"})
 #: A proxy the app was told to trust: behind it every request comes from this computer.
 BEHIND_A_PROXY = Form("behind a trusted proxy", {"trusted_proxies": ["127.0.0.1"]})
 #: A relay on this computer that adds nothing: the browser still wrote the address it reached.
-RELAYED = Form("relayed", {}, host="192.168.1.20:5000")
+RELAYED = Form("relayed", {}, host="192.168.1.20:5000", address_works=True)
 #: An HTTP/1.0 request handed on by a relay from the loopback address, with no Host at all.
 #: Werkzeug then gives the address the server listens on as the request's host.
-HEADERLESS = Form("no Host", {}, host=None)
+HEADERLESS = Form("no Host", {}, host=None, address_works=True)
 MADE_HERE = Form("made here", {})
 #: Another device, with the app open to the network.
 FROM_THE_NETWORK = Form("from the network", {"host_shell_loopback": False},
@@ -392,9 +395,22 @@ def flash_file_at_a_place(asked):
     return refused_as_not_here(answer)
 
 
-#: What the host shell's pane is told when a socket was not made here.
-REFUSED = ("[The host shell opens only at this computer: in the app's own window, or in a "
-           "browser on it. This connection came another way, so no shell was started.]\r\n")
+#: What a person at this computer who reached the app by another name, or by none, is told.
+USE_THE_ADDRESS = "On this computer, use 127.0.0.1 or localhost with the same port."
+
+
+def refusal(what: str, form: Form, *, alone: bool) -> str:
+    """Offer 127.0.0.1 only if changing the address alone would admit this request. Some routes
+    also require a local-only bind.
+    """
+    tail = " while the app is open to this computer alone." if alone else "."
+    words = f"{what} only at this computer: in the app's own window, or in a browser on it{tail}"
+    told = form.address_works and not (alone and form.app.get("host_shell_loopback") is False)
+    return words + (" " + USE_THE_ADDRESS if told else "")
+
+
+def shell_words(form: Form) -> str:
+    return "[" + refusal("The host shell opens", form, alone=False) + " No shell was started.]\r\n"
 
 
 def shell_stand_in(monkeypatch, reached):
@@ -424,7 +440,7 @@ def host_shell_open(asked):
     shell_stand_in(asked.monkeypatch, asked.reached)
     sio = asked.make().socket()
     sio.emit("host_shell_open")
-    return said(sio) == [("host_shell_output", {"text": REFUSED}),
+    return said(sio) == [("host_shell_output", {"text": shell_words(asked.form)}),
                          ("host_shell_status", {"open": False})]
 
 
@@ -438,9 +454,8 @@ def generated_password(asked):
     return body["password"] is None and body["revealed"] is False
 
 
-#: What a person who is refused the choice of the Nmap program reads.
-NMAP_WORDS = ("The Nmap program is chosen only at this computer: in the app's own window, or in "
-              "a browser on it while the app is open to this computer alone.")
+def nmap_words(form: Form) -> str:
+    return refusal("The Nmap program is chosen", form, alone=True)
 
 
 def choose_nmap(r):
@@ -450,12 +465,11 @@ def choose_nmap(r):
 def nmap_program(asked):
     answer = choose_nmap(asked.make())
     return answer.status_code == 403 and answer.get_json() == {
-        "error": "local_only", "message": NMAP_WORDS}
+        "error": "local_only", "message": nmap_words(asked.form)}
 
 
-#: What a person who is refused a change of the web login password reads.
-PASSWORD_WORDS = ("The web login password is changed only at this computer: in the app's own "
-                  "window, or in a browser on it. Nothing was changed.")
+def password_words(form: Form) -> str:
+    return refusal("The web login password is changed", form, alone=False) + " Nothing was changed."
 SET = {"new_password": "a-new-pass-456", "username": "admin"}
 FORGET = {"reset": True}
 
@@ -474,7 +488,7 @@ def watch_the_password_store(monkeypatch, reached):
 def web_password(asked):
     watch_the_password_store(asked.monkeypatch, asked.reached)
     answer = asked.make().ask("/api/web-password", "POST", json=SET)
-    return answer.status_code == 403 and answer.get_json() == {"error": PASSWORD_WORDS}
+    return answer.status_code == 403 and answer.get_json() == {"error": password_words(asked.form)}
 
 
 HELD = [gate_drives, gate_password, os_choices, diagnostics_report, activity_log_clear,
@@ -557,7 +571,7 @@ def test_a_shell_is_not_started_for_a_socket_not_made_here(rig, reached, monkeyp
     sio = rig(form).socket()
 
     sio.emit("host_shell_open")
-    assert said(sio) == [("host_shell_output", {"text": REFUSED}),
+    assert said(sio) == [("host_shell_output", {"text": shell_words(form)}),
                          ("host_shell_status", {"open": False})]
     sio.emit("host_shell_input", {"data": "whoami\n"})
     assert said(sio) == [("host_shell_output", {"text": "[host shell not open]\r\n"})]
@@ -603,7 +617,7 @@ def test_the_nmap_program_is_chosen_only_by_a_request_made_here(rig, reached, fo
     answer = choose_nmap(r)
 
     assert answer.status_code == 403
-    assert answer.get_json() == {"error": "local_only", "message": NMAP_WORDS}
+    assert answer.get_json() == {"error": "local_only", "message": nmap_words(form)}
     assert reached == [], "a program was run to see whether it is Nmap"
     assert "recon" not in app_settings.load_settings()
     assert "recon_nmap_path" not in records.made
@@ -620,8 +634,123 @@ def test_the_web_login_password_is_changed_only_by_a_request_made_here(
 
     answer = r.ask("/api/web-password", "POST", json=change)
 
-    assert answer.status_code == 403 and answer.get_json() == {"error": PASSWORD_WORDS}
+    assert answer.status_code == 403 and answer.get_json() == {"error": password_words(form)}
     assert reached == []
     assert r.creds.verify("admin", PASS) and r.creds.generation == generation
     assert not (tmp_path / "web_auth.json").exists()
     assert r.ask("/api/health", client=other).status_code == 200, "another session was signed out"
+
+# TAKEN means the route accepts the request. NOT_OFFERED means the shell is unavailable on that
+# bind, so nothing answers.
+
+TAKEN, NOT_OFFERED = "taken", "not offered"
+OPEN_TO_THE_NETWORK = {"host_shell_loopback": False}
+WHY = [
+    Form("the app is open to the network", OPEN_TO_THE_NETWORK),
+    BEHIND_A_PROXY,
+    FORWARDED,
+    Form("the peer is not loopback", {}, peer="192.168.1.50"),
+    Form("the Host is another name", {}, host="my-computer:5000", address_works=True),
+    HEADERLESS,
+    Form("the app is open to the network and the Host is another name", OPEN_TO_THE_NETWORK,
+         host="my-computer:5000", address_works=True),
+]
+
+
+def read_at_the_gate(r, monkeypatch, reached):
+    monkeypatch.setattr(pk, "key_drives", noted(reached, "key drives", []))
+    answer = r.ask("/api/gate/drives")
+    return answer.get_json()["message"] if answer.status_code == 403 else TAKEN
+
+
+def read_at_the_os_writer(r, monkeypatch, reached):
+    monkeypatch.setattr(OSWorkService, "choices", noted(reached, "drives offered", []))
+    answer = r.ask("/api/os/choices")
+    return answer.get_json()["message"] if answer.status_code == 403 else TAKEN
+
+
+def read_at_the_nmap_choice(r, monkeypatch, reached):
+    answer = choose_nmap(r)
+    return answer.get_json()["message"] if answer.status_code == 403 else TAKEN
+
+
+def read_at_the_generated_password(r, monkeypatch, reached):
+    r.creds.generated_password = GENERATED
+    body = r.ask("/api/remote-access").get_json()
+    if body["revealed"]:
+        assert body["message"] is None, "words of a refusal beside a password that is shown"
+        return TAKEN
+    return body["message"]
+
+
+@pytest.mark.parametrize("form", [RELAYED, MADE_HERE], ids=lambda form: form.name)
+def test_no_words_are_given_where_no_generated_password_is_held_back(rig, form):
+    """A password set by the owner is never shown."""
+    r = rig(form)
+    r.creds.generated_password = None
+
+    assert r.ask("/api/remote-access").get_json()["message"] is None
+
+
+def read_at_the_web_password(r, monkeypatch, reached):
+    answer = r.ask("/api/web-password", "POST", json=SET)
+    return answer.get_json()["error"] if answer.status_code == 403 else TAKEN
+
+
+def read_at_the_host_shell(r, monkeypatch, reached):
+    sio = r.socket()
+    sio.emit("host_shell_open")
+    events = said(sio)
+    if not events:
+        return NOT_OFFERED
+    if events == [("host_shell_status", {"open": True})]:
+        return TAKEN
+    assert events[1:] == [("host_shell_status", {"open": False})]
+    return events[0][1]["text"]
+
+
+#: Each place that refuses, how a person is answered there, and the words it refuses with.
+SITES = {
+    read_at_the_gate: lambda form: refusal("The access gate is changed", form, alone=True),
+    read_at_the_os_writer: lambda form: refusal("The OS writer is used", form, alone=True),
+    read_at_the_nmap_choice: nmap_words,
+    read_at_the_generated_password:
+        lambda form: refusal("The generated web password is shown", form, alone=True),
+    read_at_the_web_password: password_words,
+    read_at_the_host_shell: shell_words,
+}
+
+
+def expected(site, form):
+    if form.app is OPEN_TO_THE_NETWORK and site is read_at_the_host_shell:
+        return NOT_OFFERED
+    if form.app is OPEN_TO_THE_NETWORK and site is read_at_the_web_password:
+        # The route asks the request alone, and a browser here at localhost is made here.
+        return TAKEN if form.host == "localhost" else password_words(form)
+    return SITES[site](form)
+
+
+def _named(site) -> str:
+    return site.__name__.replace("_", " ")
+
+
+@pytest.mark.parametrize("form", WHY, ids=lambda form: form.name)
+@pytest.mark.parametrize("site", list(SITES), ids=_named)
+def test_a_refusal_names_the_address_that_works_only_where_it_works(
+        rig, reached, monkeypatch, site, form):
+    shell_stand_in(monkeypatch, reached)
+    r = rig(form)
+
+    assert site(r, monkeypatch, reached) == expected(site, form)
+
+
+@pytest.mark.parametrize("site, form", [
+    pytest.param(site, form, id=f"{_named(site)}, {form.name}")
+    for site in SITES for form in WHY if USE_THE_ADDRESS in expected(site, form)])
+def test_the_address_a_refusal_names_takes_the_same_request(
+        rig, reached, monkeypatch, site, form):
+    """Where the words send a person to 127.0.0.1, the same request made there is taken."""
+    shell_stand_in(monkeypatch, reached)
+    r = rig(dataclasses.replace(form, host="127.0.0.1:5000"))
+
+    assert site(r, monkeypatch, reached) == TAKEN

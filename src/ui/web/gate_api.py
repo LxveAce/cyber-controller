@@ -100,7 +100,27 @@ def made_here(behind_proxy: bool) -> bool:
     that reaches its own ``localhost`` through a forwarded port, such as an SSH tunnel. A
     program that is not a browser can write any Host."""
     return (from_loopback() and not behind_proxy and _names_this_computer(_host_carried())
-            and not any(name in request.headers for name in _FORWARDED))
+            and not _forwarded())
+
+
+def _forwarded() -> bool:
+    return any(name in request.headers for name in _FORWARDED)
+
+
+def only_here(what: str, behind_proxy: bool, local_only: bool | None = None) -> str:
+    """The words that refuse *what* to a request not made at this computer. *local_only* is
+    how the app is open, for a route that also asks that, and None for one that does not.
+
+    They name the address that works only when the request came from this computer with no
+    proxy set and no forwarded header, and the app is open as the route asks: then only its
+    Host kept it from being taken, and the same request at 127.0.0.1 is. Anything else would be
+    refused there too. A request from the network learns from them nothing that ``SECURITY.md``
+    does not say."""
+    alone = "" if local_only is None else " while the app is open to this computer alone"
+    words = f"{what} only at this computer: in the app's own window, or in a browser on it{alone}."
+    if local_only is not False and from_loopback() and not behind_proxy and not _forwarded():
+        words += " On this computer, use 127.0.0.1 or localhost with the same port."
+    return words
 
 
 def asked_here(local_only: bool, behind_proxy: bool,
@@ -112,8 +132,7 @@ def asked_here(local_only: bool, behind_proxy: bool,
     *behind_proxy* means.
     """
     if not (local_only and made_here(behind_proxy)):
-        raise _Refused(403, "not_here", f"{what} only at this computer: in the app's own window, "
-                       "or in a browser on it while the app is open to this computer alone.")
+        raise _Refused(403, "not_here", only_here(what, behind_proxy, local_only))
 
 
 def sent(*fields: str) -> dict:

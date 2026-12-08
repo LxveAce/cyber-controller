@@ -417,10 +417,8 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
             raise _invalid(
                 "path", "Send the path of the Nmap program, or an empty path to clear it.")
         if not (local_only and gate_api.made_here(behind_proxy)):
-            return jsonify({"error": "local_only", "message":
-                            "The Nmap program is chosen only at this computer: in the app's own "
-                            "window, or in a browser on it while the app is open to this "
-                            "computer alone."}), 403
+            return jsonify({"error": "local_only", "message": gate_api.only_here(
+                "The Nmap program is chosen", behind_proxy, local_only)}), 403
         path = _text(data, "path", limit=_MAX_TEXT, required=False).strip()
         if path:
             if not _local_program_path(path):
