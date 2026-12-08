@@ -25,6 +25,7 @@ from src.ui.web import app as webapp
 from tests.ports import identified
 from tests.support.sim_gate import PROMPT
 from tests.test_identify_flipper import WORD, FlipperPort, Quiet, Recorder
+from tests.test_port_identity import Board
 from tests.test_web_send_gate import HDR
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 
@@ -1082,6 +1083,41 @@ def test_a_name_no_person_chose_that_names_no_other_firmware_is_taken_on_a_node(
         assert dm.set_firmware("COM9", "marauder", forced=False)
         assert what_the_record_holds(dm)[:2] == ("marauder", False)
     finally:
+        dm.close_connection("COM9")
+
+
+def test_a_persons_choice_on_a_port_that_showed_a_node_keeps_a_prompt_split_across_frames(
+        monkeypatch):
+    port, dm = _node_port(monkeypatch)
+    try:
+        printed(port, NODE_LINE, rx("suicide-gate: en"))
+        assert choose(dm, "marauder")
+        printed(port, rx("ter 'unlock <password>' to continue", 2))
+
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+
+
+@pytest.mark.parametrize("gateway", [False, True], ids=["on its own", "behind a node"])
+def test_a_node_links_own_answer_names_the_board_behind_it(monkeypatch, gateway):
+    port, dm = _node_port(monkeypatch)
+    try:
+        printed(port, NODE_LINE)
+        link = Board(port="NODE1", answers={"help": ["scanall"]})
+        if gateway:
+            link.gateway_port = "COM9"
+        link.connect()
+        dm.attach_connection(Device(port="NODE1"), link)
+
+        result = dm.identify("NODE1", origin=Origin.PERSON, timeout=0, settle=0)
+
+        assert result.identified and result.firmware == "marauder" and result.note == ""
+        assert dm.get_device("NODE1").firmware == "marauder"
+        assert dm._wires["COM9"].watch.showed_node is True
+    finally:
+        dm.close_connection("NODE1")
         dm.close_connection("COM9")
 
 
