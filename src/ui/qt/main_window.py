@@ -1393,6 +1393,19 @@ class CyberControllerWindow(QMainWindow):
                 '<span style="color:#f85149;">[No connected devices -- connect a device first]</span>'
             )
             return
+        # The line is read by each board it goes to, as every other send of the window reads
+        # it, and the worst reading asks once: a No writes it to none of them.
+        from src.config.settings import load_settings
+        from src.core import safety
+        danger = safety.worst_of(*(safety.device_danger(cmd, self._dm.get_device(port))
+                                   for port in targets))
+        if safety.should_confirm(danger, load_settings()):
+            reply = QMessageBox.warning(
+                self, "Confirm dangerous command", safety.lab_only_warning_text(cmd, danger),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                return
         for port in targets:
             conn = self._pterm_conns[port]
             color = self._pterm_port_colors.get(port, "#58a6ff")
@@ -1849,8 +1862,22 @@ class CyberControllerWindow(QMainWindow):
         if ok and cmd.strip():
             # Try to write to the active connection in the device tab
             if hasattr(self._device_tab, '_active_conn') and self._device_tab._active_conn:
+                # Read by the board it goes to, as every other send of the window reads it.
+                from src.config.settings import load_settings
+                from src.core import safety
+                line = cmd.strip()
+                danger = safety.device_danger(
+                    line, self._dm.get_device(self._device_tab._active_port))
+                if safety.should_confirm(danger, load_settings()):
+                    reply = QMessageBox.warning(
+                        self, "Confirm dangerous command",
+                        safety.lab_only_warning_text(line, danger),
+                        QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                    )
+                    if reply != QMessageBox.Yes:
+                        return
                 try:
-                    self._device_tab._active_conn.write(cmd.strip())
+                    self._device_tab._active_conn.write(line)
                     if hasattr(self._device_tab, '_terminal'):
                         self._device_tab._terminal.append(f"> {cmd.strip()}")
                 except Exception as exc:

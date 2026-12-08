@@ -602,6 +602,163 @@ def test_target_action_is_asked_with_the_workspaces_words_and_writes_what_they_n
     assert seen
 
 
+def _terminal(*devices):
+    """Keep each connection so the test can check which port received the line."""
+    from types import SimpleNamespace
+
+    from PyQt5.QtWidgets import QComboBox, QLineEdit, QTextEdit
+
+    dm = DeviceManager()
+    for device in devices:
+        dm.add_device(device)
+    conns = {device.port: _Conn() for device in devices}
+    target = QComboBox()
+    target.addItem("Device(s)", "serial")
+    window = SimpleNamespace(
+        _pterm_input=QLineEdit(), _pterm_target=target, _pterm_tool_proc=None,
+        _pterm_conns=conns, _pterm_port_colors={}, _pterm_checked_ports=lambda: [],
+        _resolve_pterm_send_targets=lambda checked, connected: list(connected),
+        _pterm_output=QTextEdit(), _dm=dm)
+    return window, conns
+
+
+def _terminal_send(window, line):
+    from src.ui.qt.main_window import CyberControllerWindow
+
+    window._pterm_input.setText(line)
+    CyberControllerWindow._pterm_on_send(window)
+
+
+def _quick_send(monkeypatch, device):
+    from types import SimpleNamespace
+
+    from PyQt5.QtWidgets import QInputDialog, QTextEdit
+
+    from src.ui.qt.main_window import CyberControllerWindow
+
+    dm = DeviceManager()
+    dm.add_device(device)
+    conn = _Conn()
+    window = SimpleNamespace(_dm=dm, _device_tab=SimpleNamespace(
+        _active_conn=conn, _active_port=device.port, _terminal=QTextEdit()))
+
+    def send(line):
+        monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *_a: (line, True)))
+        CyberControllerWindow._on_quick_send_command(window)
+    return send, conn
+
+
+@pytest.mark.parametrize("firmware,line", MISSED)
+def test_terminal_asks_a_line_its_board_calls_dangerous(qapp, monkeypatch, firmware, line):
+    window, conns = _terminal(Device(port="COM3", firmware=firmware, connected=True))
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    _terminal_send(window, line)
+    assert len(no.asked) == 1
+    assert conns["COM3"].written == []
+
+    yes = _answer(monkeypatch, QMessageBox.Yes)
+    _terminal_send(window, line)
+    assert yes.asked == no.asked
+    assert conns["COM3"].written == [line]
+
+
+def test_terminal_asks_once_by_the_worst_board_and_no_writes_to_none(qapp, monkeypatch):
+    window, conns = _terminal(Device(port="COM3", firmware="marauder", connected=True),
+                              Device(port="COM4", firmware="bluestress", connected=True))
+    assert safety.device_danger("start", Device(port="COM3", firmware="marauder")) == ""
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    _terminal_send(window, "start")
+    assert len(no.asked) == 1
+    assert conns["COM3"].written == conns["COM4"].written == []
+
+    _answer(monkeypatch, QMessageBox.Yes)
+    _terminal_send(window, "start")
+    assert conns["COM3"].written == conns["COM4"].written == ["start"]
+
+
+@pytest.mark.parametrize("firmware,line", MISSED)
+def test_quick_send_asks_a_line_its_board_calls_dangerous(qapp, monkeypatch, firmware, line):
+    send, conn = _quick_send(monkeypatch, Device(port="COM3", firmware=firmware, connected=True))
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    send(line)
+    assert len(no.asked) == 1
+    assert conn.written == []
+
+    yes = _answer(monkeypatch, QMessageBox.Yes)
+    send(line)
+    assert yes.asked == no.asked
+    assert conn.written == [line]
+
+
+def _spellings(firmware, seed):
+    """Vary case and whitespace and join each complete command to help in both orders."""
+    import random
+    import re
+
+    names = [ci.name for ci in _no_arg_names(firmware) if ci.name.strip()]
+    rng = random.Random(seed)
+    lines = set(names)
+    for name in names:
+        mixed = "".join((ch.upper() if rng.getrandbits(1) else ch.lower()) if ch.isalpha() else ch
+                        for ch in name)
+        spaced = re.sub(r" +", lambda _m: " " * rng.randint(2, 4), name)
+        lines.update((name.lower(), name.upper(), mixed, spaced, f"  {name}  "))
+        for joint in ";&|":
+            lines.update((f"help {joint} {name}", f"{name} {joint} help"))
+    return sorted(lines)
+
+
+@pytest.mark.parametrize("seed", [1729, 4242])
+def test_terminal_and_quick_send_ask_exactly_what_the_typed_route_asks(qapp, monkeypatch,
+                                                                       tmp_path, seed):
+    """Both send paths trim surrounding whitespace before checking the command."""
+    from tests.test_web_send_gate import Rig
+
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    tick = [0.0]
+
+    def clock():
+        tick[0] += 1.0
+        return tick[0]
+
+    apps: list = []
+    yes = _answer(monkeypatch, QMessageBox.Yes)
+    wrong = []
+    try:
+        for firmware in FIRMWARES:
+            route = Rig(monkeypatch, apps)
+            route.open("COM3", firmware)
+            route.start(clock=clock)
+            device = Device(port="COM3", firmware=firmware, connected=True)
+            window, conns = _terminal(device)
+            quick, quick_conn = _quick_send(monkeypatch, device)
+            for line in _spellings(firmware, seed):
+                written = line.strip()
+                reply = route.post("/api/command", {"port": "COM3", "command": written})
+                assert reply.status_code in (200, 403), (firmware, line, reply.get_json())
+                asks = reply.status_code == 403 and reply.get_json().get("needs_confirm") is True
+                for door, send, conn in (("terminal", lambda: _terminal_send(window, line),
+                                          conns["COM3"]),
+                                         ("quick send", lambda: quick(line), quick_conn)):
+                    yes.asked.clear()
+                    conn.written.clear()
+                    send()
+                    if bool(yes.asked) != asks or conn.written != [written]:
+                        wrong.append((door, firmware, line, asks, len(yes.asked),
+                                      list(conn.written)))
+    finally:
+        for app in apps:
+            app.extensions["cc_begin_close"]()
+        for app in apps:
+            app.extensions["cc_finish_close"]()
+    assert wrong == []
+
+
 class _MacroBoard:
     def __init__(self, device):
         self._device = device
