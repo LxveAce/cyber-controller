@@ -599,6 +599,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A mission with a step whose command holds a control character, or cannot be written as UTF-8, is no longer run at all, and its plan and dry run name the step and why. Such a mission used to send the steps before that one and then stop, telling that step as one that may have reached its board. Mend the step to run the mission.
 - When a line of a command-line mission may have reached its board, the last words also say how to find out whether it did: connect the board in the workspace and read what it prints, or look at the board's own screen, before running the mission again.
 - A command-line mission opens no port when one of its ports is missing, and none after an open that failed. It names the port that failed, says of each port opened before it that its board may have restarted, and of each one after it that it was not tried. One run now names at most one port that could not be opened.
+- A command-line mission opens its ports one at a time: each is opened, given its settle time and checked before the next is opened. A board at its Dead Man's Switch prompt, or a connection that closed, now stops the opening there, so no board after it is opened, and perhaps restarted, for a run that sends nothing; each one after it is named as not tried. The wait before the first line grows by the settle time of each port after the first, 1.5 seconds each.
+- When the connection to a port of a command-line mission is gone before its first line, the command now says "The connection to COM3 closed before the mission could send a line." It used to say that the connection closed while it was being opened, also when it closed later.
+- The help of `--execute` in the mission command now says that on Linux and macOS the command cannot tell whether another program, a flash among them, is using the port.
 
 ## [2.0.1] — 2026-09-04
 
