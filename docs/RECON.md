@@ -122,7 +122,7 @@ Read a board's result differently from the other engines:
   for the seconds you set, and the scan says that it cannot tell whether every address was reached.
   For a ping sweep and a service sweep, a board with a screen shows Done there. An ARP sweep with
   no length is the exception: its timing is fixed in the firmware, so Cyber Controller stops it by
-  itself.
+  itself, unless the board printed other lines before its start line.
 - **The board is on the network and it transmits.** A sweep pings, sends ARP requests or opens TCP
   connections to every address of the subnet the board has joined.
 
@@ -199,6 +199,10 @@ two scans, an inventory across scans, and import of XML from other machines.
   first.
 - **"The board does not have 192.168.1.20 in its list of addresses."** Run a ping sweep or an ARP
   sweep first. Every port of one address works only on an address the board itself found.
+- **This app did not send stopscan by itself.** The board printed other lines, such as the rows of
+  a survey, between the scan's command and its start line, and a nearby device's name can write
+  such lines. Stop the board's other scan first, or send `stopscan` from the Console when you are
+  done.
 - **A built-in scan finds no host you know is there.** The host does not answer on ports 80, 443 or
   22. Turn off **Find live hosts first**.
 - **"2 scans are already running."** Wait for one or cancel it.

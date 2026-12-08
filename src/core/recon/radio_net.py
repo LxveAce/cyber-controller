@@ -12,6 +12,11 @@ survey does. Only the ARP sweep has a length that can be worked out, because all
 are in the firmware's own source (``WiFiScan.cpp:11636-11710``). How long a ping or a connect
 waits is decided in libraries that are not in that source.
 
+The board prints the names of what it hears byte for byte, and a name with line ends can write
+the echo of a command and a start line whole. A start that came after other lines is still read,
+and the app then leaves the stop to the person: a stopscan of its own would end whatever else
+the board runs.
+
 Nothing here ran on a board.
 """
 from __future__ import annotations
@@ -55,8 +60,9 @@ NOT_JOINED = ("The board did not start the scan. It scans only a network it has 
 NOT_LISTED = ("The board does not have {address} in its list of addresses. It tries every port "
               "only of an address in that list, which a ping sweep or an ARP sweep fills. Run a "
               "sweep first.")
-OTHER_ADDRESS = ("The board started on {found}, not on {address}: its list changed in between. "
-                 "The scan was stopped.")
+ON_ANOTHER_ADDRESS = ("The board started on {found}, not on {address}: its list changed in "
+                      "between.")
+OTHER_ADDRESS = ON_ANOTHER_ADDRESS + " The scan was stopped."
 REPLACED = "Another scan was started on the board from outside this one, which ended it."
 STOPPED_OUTSIDE = "A stopscan was sent to this board from outside this scan."
 SWEEP_END = ("The board does not say when a sweep is finished, so this app cannot tell whether "
@@ -69,6 +75,10 @@ PORTS_NOT_REACHED = "Stopped before the board said how far it was."
 NO_PORT = "No port of {address} took a connection."
 WAITING = ("The board prints nothing when a sweep is finished. This one is stopped when its "
            "time is up.")
+UNSURE_START = ("The start line came after other lines the board printed once the command was "
+                "sent, and a name from the air can write such lines. So this app did not send "
+                "stopscan by itself: it would end whatever else the board runs. If the board is "
+                "still scanning, send stopscan from the Console.")
 
 
 @dataclass(frozen=True)
@@ -219,6 +229,11 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
     A sweep that was stopped is ``done``: being stopped is how a sweep finishes, and its
     warning says that the app cannot know whether every address was reached. Every port of one
     address that was stopped early is ``cancelled``.
+
+    A start line that came after other lines the board printed may have been written by a name
+    from the air. On such a start the app sends no stopscan by itself: not when the time is up,
+    not after the last ports and not when the board started on another address. The job ends
+    there all the same, keeps what it found and says why. The person's stop still sends one.
     """
     result = Scan(engine="radio", label=plan.label, command=plan.command, scanner=board.scanner,
                   targets=plan.targets)
@@ -311,11 +326,19 @@ def _scan(link: Link, plan: NetScan, seconds: float | None, result: Scan,
                     run.last_wait = max(LAST_PORTS_S, 2 * (left or 0.0))
         return ""
 
+    # The start came after other lines the board printed, and a name from the air can write it.
+    # A stopscan the app sends by itself would then end whatever else the board runs, so only
+    # the person's Stop sends one.
+    unsure = started.get("after_other_lines") is True
     if plan.kind == "ports" and started.get("address") != plan.address:
         # The board's list changed between the two commands, and it is on another address.
+        found_at = started.get("address") or "another address"
+        if unsure:
+            result.warnings.append(UNSURE_START)
+            return _ended(result, "failed", ON_ANOTHER_ADDRESS.format(
+                found=found_at, address=plan.address))
         _stop(link, result, take)
-        return _ended(result, "failed", OTHER_ADDRESS.format(
-            found=started.get("address") or "another address", address=plan.address))
+        return _ended(result, "failed", OTHER_ADDRESS.format(found=found_at, address=plan.address))
 
     how, told_at = "", run.began
     while not how:
@@ -338,26 +361,34 @@ def _scan(link: Link, plan: NetScan, seconds: float | None, result: Scan,
             how = take(event) if event is not None else ""
 
     spent = clock() - run.began      # before the board is told to stop and waited for
-    if how in ("stopped", "time", "finished"):
+    held = unsure and how in ("time", "finished")       # the app's own stop, not sent
+    if how == "stopped" or (how in ("time", "finished") and not held):
         _stop(link, result, take)
     result.hosts = found.hosts()
     if how == "replaced":
         return _ended(result, "interrupted", REPLACED)
     if plan.kind == "ports":
         if how == "finished":
-            return _ended(result, "done", "" if result.hosts else NO_PORT.format(
-                address=plan.address))
-        where = PORTS_STOPPED.format(port=f"{run.reached:,}") if run.reached else PORTS_NOT_REACHED
-        return _ended(result, "cancelled",
-                      f"{STOPPED_OUTSIDE} {where}" if how == "elsewhere" else where)
-    # A sweep. Being stopped is how it finishes.
-    if how == "time" and plan.kind == "arp" and seconds is None:
-        result.warnings.append(ARP_END.format(
-            seconds=_span(run.limit or 0), margin=_span(ARP_MARGIN_S),
-            addresses=f"{run.swept:,} address" + ("" if run.swept == 1 else "es")))
+            state, message = "done", "" if result.hosts else NO_PORT.format(address=plan.address)
+        else:
+            where = (PORTS_STOPPED.format(port=f"{run.reached:,}") if run.reached
+                     else PORTS_NOT_REACHED)
+            state = "cancelled"
+            message = f"{STOPPED_OUTSIDE} {where}" if how == "elsewhere" else where
     else:
-        result.warnings.append(SWEEP_END.format(seconds=_span(spent)))
-    return _ended(result, "done", STOPPED_OUTSIDE if how == "elsewhere" else "")
+        # A sweep. Being stopped is how it finishes.
+        if how == "time" and plan.kind == "arp" and seconds is None:
+            end = ARP_END.format(
+                seconds=_span(run.limit or 0), margin=_span(ARP_MARGIN_S),
+                addresses=f"{run.swept:,} address" + ("" if run.swept == 1 else "es"))
+        else:
+            end = SWEEP_END.format(seconds=_span(spent))
+        result.warnings.append(end.replace(" was stopped after ", " ended after ") if held
+                               else end)
+        state, message = "done", STOPPED_OUTSIDE if how == "elsewhere" else ""
+    if held:
+        result.warnings.append(UNSURE_START)
+    return _ended(result, state, message)
 
 
 def _stop(link: Link, result: Scan, take: Callable[[tuple[str, dict]], object]) -> None:
