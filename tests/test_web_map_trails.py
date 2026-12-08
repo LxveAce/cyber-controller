@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import time
 from pathlib import Path
 
 import conftest
 import pytest
 
-from src.core import map_trails
+from src.core import kept_files, map_trails
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
@@ -167,6 +169,52 @@ def test_routes_end_a_wordless_disk_error_before_the_system_said(rig, monkeypatc
     opened = client.get(f"{TRAILS}/one.geojson")
     assert opened.status_code == 500
     assert opened.get_json()["error"] == "one.geojson could not be read."
+
+
+def test_a_dead_mark_the_system_cannot_clear_has_its_own_route_refusal(
+        rig, an_empty_store, monkeypatch):
+    client = rig()
+    marker = an_empty_store / "meet.geojson.taken"
+    marker.write_bytes(b"999999:0")
+    then = time.time() - 60
+    os.utime(marker, (then, then))
+    monkeypatch.setattr(kept_files, "_holder_alive", lambda _owner: False)
+    remove = os.remove
+
+    def refused(path):
+        if Path(path) == marker:
+            raise PermissionError(13, "Access is denied", path)
+        return remove(path)
+
+    monkeypatch.setattr(kept_files.os, "remove", refused)
+    response = client.post(TRAILS, json={"name": "meet", "points": [[1, 2]]}, headers=TOKEN)
+    assert response.status_code == 409
+    assert set(response.get_json()) == {"error"}
+    words = response.get_json()["error"]
+    for piece in ("earlier save", "cut off", "could not clear", "nothing was saved",
+                  "another name", "Access is denied"):
+        assert piece in words
+    assert str(marker) not in words
+    assert sorted(p.name for p in an_empty_store.iterdir()) == [marker.name]
+
+
+@pytest.mark.parametrize("name", [
+    "C:%5Cprivate.geojson", "C:private.geojson", "folder%5Cchild.geojson",
+    "NUL.geojson", "note.txt", "x:stream.geojson",
+])
+def test_open_hides_a_name_that_cannot_name_a_trail(rig, name):
+    client = rig()
+    response = client.get(f"{TRAILS}/{name}")
+    assert response.status_code == 404
+    assert response.get_json() == {"error": "There is no drive trail under that name."}
+
+
+def test_open_keeps_the_plain_missing_name_in_its_answer(rig):
+    client = rig()
+    response = client.get(f"{TRAILS}/missing.geojson")
+    assert response.status_code == 404
+    assert response.get_json() == {
+        "error": "There is no drive trail called missing.geojson."}
 
 
 @pytest.mark.parametrize("form", ["forwarded", "proxy", "network"])
