@@ -640,7 +640,9 @@ const PRICE = "With 'password' only the admin password opens the encrypted vault
 const BOTH_REFUSAL = "With 'both' the encrypted vault opens only with the admin password and the key together. " +
   'No recovery code has been seen to open this vault, so if either the password or the key were lost, ' +
   'everything in it would be lost for good. The vault is made to need both only once a recovery code has ' +
-  'been made, typed back and seen to open it. Make one first. Nothing was changed.';
+  'been made, typed back and seen to open it. Make one first. In Settings, Access Gate, make a recovery ' +
+  "code, type its last four characters back to confirm it and choose 'both' again, or run cyber-controller " +
+  '--gate-policy both and type CODE. Nothing was changed.';
 const LAST_WAY_OUT = 'The encrypted vault opens only with the admin password and the key together, and the ' +
   'recovery code is the one other way in. Without it, if either the password or the key is ever lost, ' +
   'everything in the vault is lost for good. Answer yes to remove it all the same. Nothing was changed.';
