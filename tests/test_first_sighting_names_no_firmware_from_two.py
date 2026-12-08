@@ -20,6 +20,7 @@ from tests.test_identify_a_name_through_the_reader import (
     answer,
     identify,
 )
+from tests.test_identify_names_no_firmware_without_a_command_line import asked, row
 from tests.test_identify_says_when_two_firmwares_answer import two
 from tests.test_stop_chosen_firmware import ChoiceBoard
 from tests.test_target_action_run import Bench
@@ -53,6 +54,26 @@ def test_a_board_known_as_ghostesp_keeps_it_unproven(monkeypatch, end, place):
     assert (result.identified, result.firmware, result.not_sure) == (False, "", "two")
     assert result.note == kept(first, second, "Ghost ESP")
     assert (device.firmware, device.fw_banner) == ("ghost-esp", "")
+
+
+#: What a board is known as when no firmware is known for it, in any case of letters.
+NOT_KNOWN = ["generic", "raw", "unknown", "Generic"]
+
+
+@pytest.mark.parametrize("had", NOT_KNOWN)
+def test_a_board_known_only_as_generic_is_named_nothing_and_told_it_was_not_named(had):
+    device = Device(port=PORT, firmware=had)
+    result, _ = asked(device, "AT+", *HELP)
+    assert (result.identified, result.firmware, result.not_sure) == (False, "", "two")
+    assert result.note == two(MARAUDER, BW16)
+    assert device.firmware == had
+
+
+@pytest.mark.parametrize("had", NOT_KNOWN)
+def test_a_board_known_only_as_generic_is_named_by_a_firmware_with_no_command_line(had):
+    device = Device(port=PORT, firmware=had)
+    result, _ = asked(device, row("[DIV]"))
+    assert (result.identified, result.firmware, device.firmware) == (True, "esp32-div", "esp32-div")
 
 
 def test_a_firmware_chosen_by_hand_gets_its_own_note_and_not_the_two(monkeypatch):
