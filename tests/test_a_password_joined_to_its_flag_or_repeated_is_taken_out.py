@@ -82,6 +82,12 @@ def test_a_flag_joined_to_what_is_no_password_keeps_its_line_whole(command):
     assert without_secrets(command) == (command, False)
 
 
+@pytest.mark.parametrize("command", ["apcred my=net hunter2", "apcred -1=net hunter2"])
+def test_a_word_with_an_equals_sign_that_is_no_flag_is_one_word(command):
+    # A name may hold an equals sign. Read as two words, it would move where the password is.
+    assert without_secrets(command) == (command.replace("hunter2", REMOVED), True)
+
+
 @pytest.mark.parametrize("lines, shown", [
     (["join -a 0 -p=", "hunter2"], ["join -a 0 -p=", REMOVED]),
     (["join -a 0 -p=", "scanall"], ["join -a 0 -p=", REMOVED]),
@@ -109,6 +115,7 @@ def test_a_report_takes_out_a_password_joined_to_its_flag():
     ('connect "hunter2" hunter2', "connect [removed] [removed]"),
     ("wifi add hunter2 hunter2", "wifi add [removed] [removed]"),
     ('AT+CWJAP="hunter2","hunter2"', "AT+CWJAP=[removed],[removed]"),
+    ('AT+CWJAP="hunter2", "hunter2"', "AT+CWJAP=[removed],[removed]"),
     ("join -a 0 -p 0", "join -a [removed] -p [removed]"),
 ])
 def test_a_word_that_is_the_same_as_the_password_taken_out_is_taken_out_too(command, shown):
@@ -155,3 +162,24 @@ def test_a_limit_a_report_still_shows_a_word_that_is_the_same_as_the_password():
 
     assert text.startswith("12:00:01 sent to the board: apcred hunter2 ")
     assert text.count("hunter2") == 1
+
+
+#: What a person reads of these rules, at the end of Fixed under Unreleased.
+CHANGELOG_LINE = (
+    "- A password typed straight after its flag with an equals sign, as in "
+    "`join -a 0 -p=<password>`, is now left out of the activity log, the audit records, the log "
+    "file and a survey's output, as `join -a 0 -p=[removed]`. So is a word of a command, or of "
+    "another line of the same run, that is the same as its password, in any case and with or "
+    "without quotes, such as a network name used as its own password. It is shown as "
+    "`[removed]` too, also where it was only an index or a name. A password joined to its flag "
+    "with a colon, the second word of a password that has a space in it, and a password inside "
+    "a longer word are still shown. A diagnostics report already left out the first and still "
+    "shows the second. The board gets every command as typed.")
+
+
+def test_the_changelog_says_what_a_record_now_leaves_out_and_what_it_still_shows():
+    changelog = (Path(__file__).parent.parent / "CHANGELOG.md").read_text("utf-8")
+    unreleased = changelog.split("\n## [")[1]
+    fixed = unreleased.split("\n### Fixed\n")[1].split("\n### ")[0]
+
+    assert CHANGELOG_LINE in fixed.splitlines()
