@@ -1,24 +1,11 @@
-"""Each write is marked at the moment its tool is started.
+"""test_every_tool_start_is_listed.py checks source order. A skipped mark or an ignored
+refusal can still pass that check. At each fake tool start, verify the thread's reservation,
+write mark, cancellation policy and actual target. TOLD covers tools that discover their own
+board and UF2 copies to a detected drive.
 
-``tests/test_every_tool_start_is_listed.py`` reads the source: it finds every start of a tool
-and holds that the function named for a write calls the mark before the start, in the text.
-These tests run each write. For each write the list names, the engine's own entry for it is
-driven with the start of its tool stood in for, and the stand-in notes, as it is called, what
-the work of its thread is: held on its port, marked as writing, and whether a cancel can stop
-it. So a mark that is skipped, or whose refusal is not heard, fails here where the reading of
-the text passes.
-
-The stand-in is called in the place of the runner the list names for the write, and it notes
-only a call made from the function the list names: the same runner answers the rest of the
-work (a reading of the board, a copy into the work's folder) as the bench of each write has it.
-
-Every place of the app that calls the function of a write is pinned with its row
-(``CALLED_FROM``), as the reading of the source finds it, and each is gone through by one of the
-row's ways as it runs. So a second caller of a function that writes, beside the first, fails by
-its name, and a place no way runs fails too. A call through ``getattr`` is not seen.
-
-No tool is started and no port is opened. The benches are those of the tests of a cancel, and
-for a firmware of the list that of the flash of an app alone.
+Only calls from the listed function count. Other calls use the test bench's runner.
+CALLED_FROM tracks direct callers and requires a test path through each. It cannot see
+getattr calls. No tool runs and no port opens.
 """
 from __future__ import annotations
 
@@ -62,6 +49,10 @@ class Seen(NamedTuple):
     held: bool
     writing: bool
     can_stop: bool
+    #: What the work holds: the port, or the name a flash with no port is held under.
+    reserved: str | None
+    #: Target from the tool arguments, or None for automatic discovery.
+    told: str | None
 
 
 class Row(NamedTuple):
@@ -198,7 +189,7 @@ def a_copy_to_a_uf2_drive(port: str = PORT):
     def way(monkeypatch, tmp_path):
         name, make = OTHERS["uf2"]
         make(tmp_path / name)
-        drive = tmp_path / "a drive"
+        drive = tmp_path / UF2_DRIVE
         drive.mkdir()
         (drive / "INFO_UF2.TXT").write_text("Model: a board of the test\n", encoding="utf-8")
         engine = FlashEngine()
@@ -234,6 +225,20 @@ WITH_THE_WORK_ID = "with the page's work id"
 NO_PORT = {f"{backend}, with no port as the page asks": backend
            for backend in ("dfu", "hackrf_spiflash", "uf2")}
 HELD_AS = {way: flash_backends.held_as(backend) for way, backend in NO_PORT.items()}
+#: The folder of the test's own a UF2 copy finds its drive in.
+UF2_DRIVE = "a drive"
+#: USB tools discover the board themselves, so their commands name no port. A UF2 copy targets a
+#: drive while the reservation covers the port or tool name.
+TOLD = {"dfu": None, "hackrf_spiflash": None, "qflipper": None, "a copy": UF2_DRIVE,
+        **{way: UF2_DRIVE if backend == "uf2" else None for way, backend in NO_PORT.items()}}
+
+
+def told_as(way: str, reserved: str, tmp_path: Path) -> str | None:
+    """What the tool of *way* is to be told to write: the board its work holds, *reserved*,
+    unless ``TOLD`` says otherwise."""
+    if way not in TOLD:
+        return reserved
+    return None if TOLD[way] is None else str(tmp_path / TOLD[way])
 
 #: Each write of kind WRITES in the list, by its file and place there.
 ROWS = {
@@ -346,6 +351,28 @@ RUNNER_AT = {
 }
 
 
+def port_named(argv) -> str | None:
+    """The port a tool's command names: the word after ``--port`` or ``-p``, as esptool,
+    cc2538-bsl and nrfutil take it. None for a command that names none."""
+    words = [str(word) for word in argv]
+    for option in ("--port", "-p"):
+        if option in words:
+            return words[words.index(option) + 1]
+    return None
+
+
+#: How the board a write goes to is read out of what each runner is started with. The AmebaD
+#: ImageTool is handed its bundle and then the port (``rtl8720_backend.flash_ambd``), a copy
+#: goes into the drive's folder, and dd is handed the device.
+TOLD_BY = {
+    "flash_core._run_stream": lambda argv, on_line, **how: port_named(argv),
+    "tool_process.run": lambda argv, on_line, **how: port_named(argv),
+    "rtl8720_backend._run_stream": lambda argv, on_line, limit: str(argv[2]),
+    "shutil.copyfile": lambda source, target: str(Path(target).parent),
+    "sd_backend._write_dd": lambda image, device, *how, **more: device,
+}
+
+
 def runner_of(file: str, place: str) -> str:
     if (file, place) in COPIES:
         return DONE_BY[(file, place)]
@@ -379,7 +406,8 @@ def stand_in(monkeypatch, engine: FlashEngine, file: str,
     """Record calls and their stacks only at the listed write site. Delegate all other
     calls to the existing runner.
     """
-    module, name, ended = RUNNER_AT[runner_of(file, place)]
+    runner = runner_of(file, place)
+    module, name, ended = RUNNER_AT[runner]
     before, seen, ways = getattr(module, name), [], []
 
     def tool(*args, **kwargs):
@@ -390,7 +418,9 @@ def stand_in(monkeypatch, engine: FlashEngine, file: str,
         work = getattr(engine._here, "work", None)
         seen.append(Seen(held=work is not None and engine._busy_ports.get(work.port) is work,
                          writing=work is not None and work.writing,
-                         can_stop=work is not None and work.can_stop))
+                         can_stop=work is not None and work.can_stop,
+                         reserved=None if work is None else work.port,
+                         told=TOLD_BY[runner](*args, **kwargs)))
         ways.append(the_way_here(caller))
         return ended(*args, **kwargs)
 
@@ -442,10 +472,12 @@ def test_a_write_is_marked_when_its_tool_is_started(monkeypatch, tmp_path, file,
     row = {**ROWS, **COPIES}[(file, place)]
     engine, start = row.ways[way](monkeypatch, tmp_path)
     seen, _ways = stand_in(monkeypatch, engine, file, place)
+    reserved = HELD_AS.get(way, PORT)
 
     start()
 
-    assert seen == [Seen(held=True, writing=True, can_stop=row.can_stop)]
+    assert seen == [Seen(held=True, writing=True, can_stop=row.can_stop, reserved=reserved,
+                         told=told_as(way, reserved, tmp_path))]
 
 
 @pytest.mark.parametrize("file, place, way", EACH_WAY, ids=[
