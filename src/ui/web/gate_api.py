@@ -3,8 +3,9 @@ removing the gate.
 
 Every route here changes what protects the app. So every one is refused unless it is asked at
 this computer: the app open to this computer alone, and the request made here, as
-:func:`made_here` says, with what it cannot tell. A signed-in device on the network reads the
-gate's state (``/api/gate-status``) and nothing more.
+:func:`made_here` says, with what it cannot tell. A signed-in device on the network whose request
+reaches the app under that device's own address, or under a name that is not ``localhost`` or a
+loopback address, reads the gate's state (``/api/gate-status``) and nothing more.
 
 A gate that is set is asked again before it is changed: the current admin password, the key in
 its drive, or the recovery code. A wrong answer is a failed attempt for the gate's cooldown. It

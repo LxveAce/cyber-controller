@@ -62,7 +62,9 @@ is appreciated.
   at this computer too. Two cases cannot be told from a request made here: a relay on this computer
   that writes a loopback name as the Host and adds no forwarded header, and a browser on another
   computer that reaches its own `localhost` through a forwarded port, such as an SSH tunnel. A
-  program that is not a browser can write any Host. A device on the network reads the gate's state and nothing more, and cannot reach its failure count.
+  program that is not a browser can write any Host. A device on the network whose request reaches
+  the app under that device's own address, or under a name that is not `localhost` or a loopback
+  address, reads the gate's state and nothing more, and cannot reach its failure count.
   A gate that is set is asked again before a change: the password, the key in its drive or the recovery
   code. A wrong answer there counts toward the lockout and not toward the duress wipe, because the
   session is already open.

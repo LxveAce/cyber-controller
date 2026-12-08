@@ -9,6 +9,7 @@ import dataclasses
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -809,3 +810,25 @@ def test_the_settings_card_shows_the_words_the_route_gives(rig):
 
     words = told(answer, "The generated web password is shown")
     assert "password " + words in page_shows("settings", answer)["read"]
+
+
+#: What a device on the network reads of the gate, where a reader looks for it. A relay on this
+#: computer that writes a loopback Host cannot be told from a request made here, so it is said of
+#: a request that reaches the app under the device's own address or under another name.
+WHAT_THE_NETWORK_READS = {
+    "the gate's module": "A signed-in device on the network whose request reaches the app under "
+    "that device's own address, or under a name that is not ``localhost`` or a loopback address, "
+    "reads the gate's state (``/api/gate-status``) and nothing more.",
+    "SECURITY.md": "A device on the network whose request reaches the app under that device's "
+    "own address, or under a name that is not `localhost` or a loopback address, reads the "
+    "gate's state and nothing more, and cannot reach its failure count.",
+}
+
+
+def test_what_a_device_on_the_network_reads_is_said_only_of_what_is_held():
+    texts = {"the gate's module": gate_api.__doc__,
+             "SECURITY.md": (Path(__file__).parents[1] / "SECURITY.md").read_text(encoding="utf-8")}
+    for name, text in texts.items():
+        said = [sentence.strip() for sentence in
+                re.findall(r"[^.]*reads the gate's state[^.]*\.", " ".join(text.split()))]
+        assert said == [WHAT_THE_NETWORK_READS[name]], name
