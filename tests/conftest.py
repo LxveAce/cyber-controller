@@ -293,6 +293,46 @@ def _device_tool_asked(words: list):
     return None
 
 
+def _shell_tool(words: list) -> str:
+    """Read the command handed to a shell, refusing a form whose child is not visible."""
+    shell = _program(words[0])
+    # The host-shell tests start an interactive cmd; its later stdin is outside this guard.
+    if shell == "cmd" and len(words) == 1:
+        return ""
+    if shell == "cmd":
+        markers = ("/c", "/k")
+    elif shell in ("powershell", "pwsh"):
+        markers = ("-command", "-c")
+    else:
+        markers = ("-c",)
+    at = next((i for i, word in enumerate(words[1:], 1)
+               if word.lower() in markers), None)
+    if at is None or at + 1 == len(words):
+        return f"{shell} with an unreadable command"
+    command = " ".join(words[at + 1:])
+    parts = _words(command)
+    if not parts:
+        return f"{shell} with an unreadable command"
+    if shell in ("powershell", "pwsh") and any(
+            phrase in command.lower() for phrase in _POWERSHELL_REFUSED):
+        phrase = next(phrase for phrase in _POWERSHELL_REFUSED if phrase in command.lower())
+        return f"powershell with {phrase}"
+    for word in parts:
+        program = _program(word.strip(";&|()"))
+        if program in _DEVICE_TOOLS:
+            return program
+    if re.search(r"[%$`;\n&]|\|\|", command) or (shell == "cmd" and "|" in command):
+        return f"{shell} with an unreadable command"
+    first = parts[0].strip("\"'()")
+    if shell == "cmd" and first.lower() == "mklink":
+        return ""
+    if shell in ("powershell", "pwsh") and (first.lower() == "get-disk" or
+            command.lower() in ("(get-mppreference).puaprotection",
+                                "(get-mpcomputerstatus).realtimeprotectionenabled")):
+        return ""
+    return f"{shell} with an unreadable command"
+
+
 def device_tool(args, executable=None) -> str:
     """The reason a test does not start a command, or "" when it may.
 
@@ -309,11 +349,8 @@ def device_tool(args, executable=None) -> str:
         asked = _device_tool_asked(reading)
         if asked and (not asked[1] or asked[1][0] not in _DEVICE_TOOLS[asked[0]]):
             return asked[0]
-    if words and _program(words[0]) in ("powershell", "pwsh"):
-        told = " ".join(words).lower()
-        for phrase in _POWERSHELL_REFUSED:
-            if phrase in told:
-                return f"powershell with {phrase}"
+    if words and _program(words[0]) in ("cmd", "powershell", "pwsh", "bash", "sh"):
+        return _shell_tool(words)
     return ""
 
 
