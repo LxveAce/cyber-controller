@@ -400,7 +400,7 @@ KEY_REACH = 32
 
 
 def _private_keys(text: str) -> Iterator[Found]:
-    """Possible key lines after the first BEGIN in this source."""
+    """Whole lines guarded after the first BEGIN in this source."""
     if begin := _KEY_BEGIN.search(text):
         yield from _key(text, begin)
 
