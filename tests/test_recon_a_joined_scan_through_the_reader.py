@@ -261,3 +261,135 @@ def test_a_quiet_start_through_the_reader_is_stopped_when_its_time_is_up(monkeyp
 
     assert board.sent == ["pingscan", "stopscan"]
     assert ran.ended == ("done", "", [radio_net.SWEEP_END.format(seconds="5 s")])
+
+
+STOP_LINE = b"Stopping WiFi tran/recv"                                 # CommandLine.cpp:392
+SWEEP, SSH = NetScan("ping"), NetScan("service", service="ssh")
+ADDRESS = NetScan("ports", address="192.168.1.20")
+# Where a name puts a line: in the text of its row, where the line is only part of the row's
+# line, on a line of its own after the name's own text, and on lines of its own after an empty
+# name. A line of more than one is written with the name's line end between them.
+WRITTEN = ("in the name's text", "inside its row", "whole")
+LOOKS = {"first": 1, "middle": 3, "last": 6}
+
+
+def written(form: str, lines: tuple[bytes, ...], end: bytes) -> bytes:
+    if form == "in the name's text":
+        return b" ".join(lines) + end
+    text = end.join(lines) + end
+    return {"inside its row": b"Tracker" + end + text, "whole": end + text}[form]
+
+
+def scanning(board: Board, plan: NetScan) -> None:
+    """A joined board that starts *plan* at once and prints its lease."""
+    if plan.kind == "ports":
+        board.answers["list -i"] = LISTED
+        board.answers["portscan -a -t 1"] = quiet(b"portscan -a -t 1", SELECTED)
+    else:
+        board.answers[plan.command] = quiet(plan.command.encode(), STARTS[plan.command][0])
+
+
+def hosts(ran: Job) -> list:
+    return [(host.key, [port.port for port in host.ports]) for host in ran.result.hosts]
+
+
+# Each line the scan reads while it runs: the scan, what of the result shows the line, and what
+# that is when the line stands whole and when it is only part of a name's row. The person stops
+# the scan at its seventh look.
+DURING = {
+    "a bare address": ((b"192.168.1.77",), SWEEP, hosts, [("192.168.1.77", [])], []),
+    "an address and a port": ((b"192.168.1.77: 22",), SSH, hosts, [("192.168.1.77", [22])], []),
+    "the progress line for port 65,000": (
+        (b"Checking IP: 192.168.1.20 Port: 65000",), ADDRESS, lambda ran: ran.result.message,
+        "Stopped at port 65,000 of 65,535.", "Stopped before the board said how far it was."),
+    "the board's netmask": ((b"Netmask: 255.255.0.0",), SWEEP, lambda ran: ran.result.targets,
+                            ["192.168.0.0/16"], ["192.168.1.0/24"]),
+    "the board's address": ((b"IP address: 10.0.0.5",), SWEEP, lambda ran: ran.result.targets,
+                            ["10.0.0.0/24"], ["192.168.1.0/24"]),
+    "the board's gateway": ((b"Gateway: 10.0.0.1",), SWEEP, lambda ran: ran.result.targets,
+                            ["192.168.1.0/24"], ["192.168.1.0/24"]),
+    "the board's hardware address": ((b"MAC: 02:00:00:99:99:99",), SWEEP,
+                                     lambda ran: ran.result.targets, ["192.168.1.0/24"],
+                                     ["192.168.1.0/24"]),
+    "the echo and start of another scan": ((b"#arpscan", ARP), SWEEP, lambda ran: ran.ended[:2],
+                                           ("done", ""), ("done", "")),
+    "the echo of stopscan and the stop line": ((b"#stopscan", STOP_LINE), SWEEP,
+                                               lambda ran: ran.ended[:2], ("done", ""),
+                                               ("done", "")),
+}
+
+
+@pytest.mark.parametrize("end", ENDS.values(), ids=ENDS.keys())
+@pytest.mark.parametrize("screen", [True, False], ids=["a screen", "no screen"])
+@pytest.mark.parametrize("look", LOOKS.values(), ids=LOOKS.keys())
+@pytest.mark.parametrize("form", WRITTEN)
+@pytest.mark.parametrize("line", DURING)
+def test_what_a_name_that_writes_a_line_of_a_running_scan_does(
+        monkeypatch, line, form, look, screen, end):
+    # Only a line of its own is read as the board's. A host, an open port, the progress and the
+    # board's lease are taken from it as they are from the board. An echo answers no command the
+    # app wrote, so the start and the stop behind it are no start and no stop.
+    lines, plan, shown, as_a_line, as_text = DURING[line]
+    board = Board(monkeypatch)
+    scanning(board, plan)
+
+    ran = Job(board, plan, at={look: row(written(form, lines, end), screen=screen)}, looks=6)
+
+    assert ran.asked == ran.looks + 1, "the scan ended before the person stopped it"
+    assert shown(ran) == (as_text if form == "in the name's text" else as_a_line)
+    assert board.sent[-1] == "stopscan" and board.written == board.sent
+
+
+@pytest.mark.parametrize("end", ENDS.values(), ids=ENDS.keys())
+@pytest.mark.parametrize("screen", [True, False], ids=["a screen", "no screen"])
+@pytest.mark.parametrize("form", WRITTEN)
+def test_a_list_row_a_name_writes_before_the_board_s_own_list_is_read_as_the_board_s(
+        monkeypatch, form, screen, end):
+    # The board has another address under the number 1. A name writes the echo of list -i and a
+    # row before the board's own list. The scan sends that number, and the board starts on the
+    # other address, which the scan stops as it does whenever the list changed.
+    board = Board(monkeypatch)
+    name = written(form, (b"#list -i", b"[1] 192.168.1.20"), end)
+    board.answers["list -i"] = row(name, screen=screen) + (
+        b"#list -i\r\n[0] 192.168.1.7\r\n[1] 192.168.1.33\r\n")
+    board.answers["portscan -a -t 1"] = quiet(
+        b"portscan -a -t 1", b"StartingSelected: 192.168.1.33. Stop with stopscan")
+
+    ran = Job(board, ADDRESS, looks=6)
+
+    if form == "in the name's text":
+        assert board.sent == ["list -i"]
+        assert ran.ended[:2] == ("failed", radio_net.NOT_LISTED.format(address="192.168.1.20"))
+    else:
+        assert board.sent == ["list -i", "portscan -a -t 1", "stopscan"]
+        assert ran.ended[:2] == ("failed", radio_net.OTHER_ADDRESS.format(
+            found="192.168.1.33", address="192.168.1.20"))
+
+
+@pytest.mark.parametrize("form", ["whole", "inside its row"])
+def test_a_name_can_still_replace_a_scan_after_a_console_command_the_board_never_took(
+        monkeypatch, form):
+    # A person sent arpscan from the Console and the board did not take it. A name then writes
+    # its echo and start line. Nothing in those lines tells them from the board's. The scan ends
+    # and sends no stop of its own: the other scan is somebody else's.
+    board = Board(monkeypatch)
+    scanning(board, SWEEP)
+    name = forged(form, b"arpscan", ARP, b"\n")
+
+    ran = Job(board, SWEEP, at={3: lambda: board.console("arpscan", answer=row(name))})
+
+    assert board.sent == ["pingscan"] and board.written == ["pingscan", "arpscan"]
+    assert ran.ended[:2] == ("interrupted", radio_net.REPLACED)
+
+
+@pytest.mark.parametrize("form", ["whole", "inside its row"])
+def test_a_name_can_still_end_a_scan_after_a_console_stopscan_the_board_never_took(
+        monkeypatch, form):
+    board = Board(monkeypatch)
+    scanning(board, SWEEP)
+    name = forged(form, b"stopscan", STOP_LINE, b"\n")
+
+    ran = Job(board, SWEEP, at={3: lambda: board.console("stopscan", answer=row(name))})
+
+    assert board.sent == ["pingscan"] and board.written == ["pingscan", "stopscan"]
+    assert ran.ended[:2] == ("done", radio_net.STOPPED_OUTSIDE)
