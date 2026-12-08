@@ -1,0 +1,463 @@
+"""The native engine reads synthetic captures in place. no_real_tool fails the test if an
+external program would run. Events control background work. Timeouts only catch hangs."""
+from __future__ import annotations
+
+import builtins
+import logging
+import os
+import tempfile
+import threading
+
+import pytest
+
+pytest.importorskip("flask")
+
+from src.core import crack_pipeline, local_paths, tool_process
+from src.core.capture_store import CaptureStore
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
+from src.models.capture import CaptureRecord
+from src.ui.web.app import create_app
+from tests import capture_vectors as vectors
+from tests.test_a_path_in_a_request_is_on_this_computer import judged_on_this_computer
+
+HEADERS = {"X-CSRF-Token": "tok"}
+AP, STA = bytes.fromhex("02aabbccdd01"), bytes.fromhex("02aabbccdd02")
+PASSPHRASE = vectors.PASSPHRASE.decode()
+TOOLS = {name: crack_pipeline.ToolStatus(name, path=f"{name}-stand-in")
+         for name in (crack_pipeline.CONVERTER, crack_pipeline.HASHCAT, crack_pipeline.AIRCRACK)}
+CONSENT = "per-run authorized-use consent is required"
+
+
+@pytest.fixture(autouse=True)
+def _creds(monkeypatch, tmp_path):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+
+
+@pytest.fixture(autouse=True)
+def no_real_tool(monkeypatch):
+    monkeypatch.setattr(crack_pipeline, "detect_tools",
+                        lambda: pytest.fail("the real tools were looked for and asked"))
+    monkeypatch.setattr(tool_process, "capture",
+                        lambda *a, **k: pytest.fail("a real tool was started"))
+
+
+@pytest.fixture
+def scratch(monkeypatch, tmp_path):
+    folder = tmp_path / "temp"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
+class Records:
+    def __init__(self):
+        self.made = []
+
+    def record(self, action, details):
+        self.made.append((action, details))
+
+
+class Rig:
+    """The app, a signed-in client and its socket. Work the app starts runs in the request,
+    or on a thread of its own with ``threads=True``."""
+
+    def __init__(self, monkeypatch, store=None, threads=False, **options):
+        self.records = Records()
+        self.store = store if store is not None else CaptureStore()
+        self.app, self.socketio = create_app(
+            DeviceManager(), FlashEngine(), EventBus(), TargetPool(), audit=self.records,
+            capture_store=self.store, **options)
+        self.threads, self.started, self.work, self.closed = threads, [], [], False
+        monkeypatch.setattr(self.socketio, "start_background_task", self._start)
+        self.client = self.app.test_client()
+        with self.client.session_transaction() as sess:
+            sess["authenticated"] = True
+            sess["cred_gen"] = self.app.extensions["cc_web_credentials"].generation
+            sess["csrf"] = "tok"
+            sess["user"] = "admin"
+        self.socket = self.socketio.test_client(self.app, flask_test_client=self.client,
+                                                auth={"csrf": "tok"})
+
+    def _start(self, target, *args, **how):
+        self.started.append(target)
+        if not self.threads:
+            return target(*args, **how)
+        thread = threading.Thread(target=target, args=args, kwargs=how, daemon=True)
+        thread.start()
+        self.work.append(thread)
+        return thread
+
+    def crack(self, data, **how):
+        return self.client.post("/api/crack/file", json=data, headers=HEADERS, **how)
+
+    def received(self):
+        got = self.socket.get_received()
+        return ([e["args"][0]["line"] for e in got if e["name"] == "crack_log"],
+                [e["args"][0] for e in got if e["name"] == "crack_done"])
+
+    def begin_close(self):
+        self.closed = True
+        self.app.extensions["cc_begin_close"]()
+
+    def join(self):
+        for thread in self.work:
+            thread.join(30)
+            assert not thread.is_alive(), "the work did not end"
+
+
+def running(rig) -> list:
+    return [entry.label for entry in rig.app.extensions["cc_runtime_work"].snapshot()]
+
+
+@pytest.fixture
+def rigs(monkeypatch):
+    made = []
+
+    def make(**options):
+        rig = Rig(monkeypatch, **options)
+        made.append(rig)
+        return rig
+
+    yield make
+    for rig in made:
+        rig.join()
+        if not rig.closed:
+            rig.begin_close()
+        rig.app.extensions["cc_finish_close"]()
+
+
+def asked_for(path, wordlist, engine="native", consent=True) -> dict:
+    return {"consent": consent, "path": str(path), "wordlist": str(wordlist), "engine": engine}
+
+
+def capture(tmp_path, *, name=b"Lab net", passphrase=vectors.PASSPHRASE, file="own.pcap"):
+    net = vectors.Network(ap=AP, sta=STA, name=name, passphrase=passphrase)
+    path = tmp_path / file
+    path.write_bytes(vectors.pcap([net]).data)
+    return path
+
+
+def wordlist(tmp_path, *lines, file="words.txt"):
+    path = tmp_path / file
+    path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+    return path
+
+
+def saved_capture(name="Lab net") -> CaptureStore:
+    net = vectors.Network(ap=AP, sta=STA, name=name.encode(), passphrase=vectors.PASSPHRASE)
+    store = CaptureStore()
+    store.add(CaptureRecord(bssid="02:aa:bb:cc:dd:01", ssid=name, capture_type="pmkid",
+                            device_source="board", hc22000_line=vectors.hc22000_lines([net])[0]))
+    return store
+
+
+def test_a_file_of_ones_own_is_cracked_by_its_path(rigs, tmp_path):
+    rig = rigs(store=saved_capture())
+    path = capture(tmp_path)
+    before = path.read_bytes()
+    words = wordlist(tmp_path, "not the passphrase", PASSPHRASE)
+
+    answer = rig.crack(asked_for(path, words))
+
+    assert answer.status_code == 202 and answer.get_json() == {"started": True}
+    lines, (done,) = rig.received()
+    assert done["cracked"] is True and done["key"] == ""
+    assert done["password"] == PASSPHRASE and done["ssid"] == "Lab net"
+    assert lines[0] == "[consent affirmed] own.pcap · words.txt · engine=native"
+    assert f"RECOVERED -> Lab net: {PASSPHRASE}" in lines
+    (record,) = rig.store.all()
+    assert record.crack_status != "cracked" and record.password == ""
+    assert path.read_bytes() == before
+
+
+def full(text: str) -> bool:
+    return text.startswith("/") or (len(text) > 2 and text[1] == ":" and text[2] in "\\/")
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """Stand-ins for the calls through which the route asks the file system about a path. A
+    path of a shape under test (two separators at its start, a device name in a part, or not
+    full) is recorded and never handed to the real call."""
+    seen = []
+
+    def standing_in(real, answer):
+        def call(path, *args, **kwargs):
+            if isinstance(path, (str, bytes, os.PathLike)):
+                text = os.fsdecode(path)
+                if not (judged_on_this_computer(text) and full(text)):
+                    seen.append(text)
+                    return answer()
+            return real(path, *args, **kwargs)
+        return call
+
+    def raise_os_error():
+        raise OSError(5, "stand-in: not asked")
+
+    monkeypatch.setattr(os.path, "isfile", standing_in(os.path.isfile, lambda: False))
+    monkeypatch.setattr(os.path, "getsize", standing_in(os.path.getsize, raise_os_error))
+    monkeypatch.setattr(os, "stat", standing_in(os.stat, raise_os_error))
+    monkeypatch.setattr(builtins, "open", standing_in(builtins.open, raise_os_error))
+    return seen
+
+
+BS = "\\"
+NOT_HERE = [BS + BS + "198.51.100.9" + BS + "share" + BS + "c.pcap",
+            "//198.51.100.9/share/c.pcap",
+            "/" + BS + "198.51.100.9" + BS + "share" + BS + "c.pcap",
+            BS + BS + "." + BS + "COM3",
+            "c.pcap"]
+
+
+@pytest.mark.parametrize("consent", [None, "true", 1, False])
+def test_nothing_is_asked_before_consent(rigs, asked, tmp_path, consent):
+    rig = rigs()
+    data = asked_for(BS + BS + "198.51.100.9" + BS + "share" + BS + "c.pcap",
+                     tmp_path / "COM3", consent=consent)
+    if consent is None:
+        del data["consent"]
+
+    answer = rig.crack(data)
+
+    assert answer.status_code == 403 and answer.get_json() == {"error": CONSENT}
+    assert asked == [] and rig.started == []
+
+
+def devices(tmp_path):
+    return [str(tmp_path / "COM3"), str(tmp_path / "nul.pcap"),
+            str(tmp_path / "LPT1" / "c.pcap")]
+
+
+def test_a_capture_off_this_computer_is_refused_before_it_is_asked(rigs, asked, tmp_path):
+    rig = rigs()
+    words = wordlist(tmp_path, PASSPHRASE)
+    for path in NOT_HERE + devices(tmp_path):
+        answer = rig.crack(asked_for(path, words))
+        assert answer.status_code == 400, path
+        assert answer.get_json() == {"error": local_paths.refusal(path)}, path
+    assert asked == [] and rig.started == []
+
+
+def test_a_wordlist_off_this_computer_is_refused_before_it_is_asked(rigs, asked, tmp_path):
+    rig = rigs()
+    path = capture(tmp_path)
+    for words in NOT_HERE + devices(tmp_path):
+        answer = rig.crack(asked_for(path, words))
+        assert answer.status_code == 400, words
+        assert answer.get_json() == {"error": local_paths.refusal(words)}, words
+    assert asked == [] and rig.started == []
+
+
+def refused_words(call, *args) -> str:
+    with pytest.raises(ValueError) as refused:
+        call(*args)
+    return str(refused.value)
+
+
+def test_an_input_the_engine_cannot_read_starts_nothing(rigs, scratch, tmp_path):
+    rig = rigs()
+    pcap = capture(tmp_path)
+    hashes = tmp_path / "own.hc22000"
+    hashes.write_text("WPA*01*00\n", encoding="utf-8")
+    text = tmp_path / "own.txt"
+    text.write_text("not a capture", encoding="utf-8")
+    missing = tmp_path / "missing.pcap"
+    words = wordlist(tmp_path, PASSPHRASE)
+    empty = wordlist(tmp_path, file="empty.txt")
+    check, lists = crack_pipeline.validate_crack_input, crack_pipeline.validate_wordlist
+    cases = [
+        (asked_for(hashes, words, "aircrack"), refused_words(check, str(hashes), "aircrack")),
+        (asked_for(missing, words), refused_words(check, str(missing), "native")),
+        (asked_for(text, words), refused_words(check, str(text), "native")),
+        (asked_for(pcap, words, "brute"), "Choose the native, hashcat or aircrack engine."),
+        (asked_for(pcap, empty), refused_words(lists, str(empty))),
+        ({"consent": True, "path": str(pcap)}, refused_words(lists, "")),
+    ]
+    for data, words_said in cases:
+        answer = rig.crack(data)
+        assert answer.status_code == 400, data
+        assert answer.get_json() == {"error": words_said}, data
+    assert rig.started == [] and list(scratch.iterdir()) == []
+    assert rig.crack(asked_for(pcap, words)).status_code == 202
+
+
+def test_an_engine_named_in_other_letters_is_the_engine(rigs, tmp_path):
+    rig = rigs()
+    answer = rig.crack(asked_for(capture(tmp_path), wordlist(tmp_path, PASSPHRASE), " Native "))
+    assert answer.status_code == 202
+    lines, (done,) = rig.received()
+    assert lines[0].endswith("engine=native") and done["cracked"] is True
+
+
+@pytest.fixture
+def installed(tmp_path, monkeypatch):
+    folder = tmp_path / "wordlists"
+    folder.mkdir()
+    monkeypatch.setenv("CC_WORDLIST_DIR", str(folder))
+    path = folder / "list.txt"
+    path.write_text(PASSPHRASE + "\n", encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def held(monkeypatch):
+    """The native engine held until the test lets it go."""
+    entered, release = threading.Event(), threading.Event()
+
+    def run_native(capture, wordlist, on_line, bssid="", should_stop=None):
+        entered.set()
+        assert release.wait(30), "the test never let the crack go"
+        return crack_pipeline.CrackResult(detail="let go")
+
+    monkeypatch.setattr(crack_pipeline, "run_native", run_native)
+    return entered, release
+
+
+def test_a_saved_crack_and_a_file_crack_are_one_at_a_time(rigs, held, installed, tmp_path):
+    entered, release = held
+    store = saved_capture()
+    rig = rigs(store=store, threads=True)
+    path = capture(tmp_path)
+    key = store.all()[0].key
+    saved = {"consent": True, "capture_key": key, "wordlist": str(installed)}
+
+    assert rig.crack(asked_for(path, installed)).status_code == 202
+    assert entered.wait(30)
+    try:
+        assert rig.client.post("/api/crack/run", json=saved, headers=HEADERS).status_code == 409
+        assert rig.crack(asked_for(path, installed)).status_code == 409
+        deleted = rig.client.delete("/api/wordlists/list.txt", headers=HEADERS)
+        assert deleted.status_code == 409 and installed.exists()
+    finally:
+        release.set()
+        rig.join()
+
+    entered.clear()
+    release.clear()
+    assert rig.client.post("/api/crack/run", json=saved, headers=HEADERS).status_code == 202
+    assert entered.wait(30)
+    try:
+        assert rig.crack(asked_for(path, installed)).status_code == 409
+    finally:
+        release.set()
+        rig.join()
+    assert rig.crack(asked_for(path, installed)).status_code == 202
+    rig.join()
+    _lines, done = rig.received()
+    assert [event["key"] for event in done] == ["", key, ""]
+
+
+def test_a_request_admitted_before_the_close_began_starts_no_crack(rigs, monkeypatch,
+                                                                    tmp_path):
+    rig = rigs()
+    check = crack_pipeline.validate_wordlist
+
+    def close_begins_meanwhile(path):
+        rig.begin_close()
+        return check(path)
+
+    monkeypatch.setattr(crack_pipeline, "validate_wordlist", close_begins_meanwhile)
+    answer = rig.crack(asked_for(capture(tmp_path), wordlist(tmp_path, PASSPHRASE)))
+    assert answer.status_code == 503
+    assert answer.get_json() == {"error": "Cyber Controller is closing, so this was not started."}
+    assert rig.started == []
+    assert "crack" not in running(rig)
+
+
+@pytest.mark.parametrize("action", ["stop", "close"])
+def test_stop_and_close_reach_a_file_crack(rigs, scratch, monkeypatch, tmp_path, action):
+    rig = rigs(threads=True)
+    registered, release = threading.Event(), threading.Event()
+    handles, started_with = [], []
+
+    def convert_capture(capture, out, on_line, tools=None, on_proc=None):
+        handle = tool_process.CaptureHandle()
+        handles.append(handle)
+        on_proc(handle)
+        registered.set()
+        assert release.wait(30), "the test never let the converter go"
+        return 1
+
+    def capture_stand_in(argv, *, whole, handle):
+        started_with.append(handle.is_cancelled())
+        return tool_process.CaptureResult(tool_process.CANCELLED, "", "", True)
+
+    monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: TOOLS)
+    monkeypatch.setattr(crack_pipeline, "convert_capture", convert_capture)
+    monkeypatch.setattr(tool_process, "capture", capture_stand_in)
+    words = wordlist(tmp_path, PASSPHRASE)
+
+    assert rig.crack(asked_for(capture(tmp_path), words, "hashcat")).status_code == 202
+    try:
+        assert registered.wait(30)
+        assert "crack" in running(rig)
+        if action == "stop":
+            stopped = rig.client.post("/api/crack/stop", json={}, headers=HEADERS)
+            assert stopped.status_code == 200
+        else:
+            rig.begin_close()
+        assert handles[0].is_cancelled()
+    finally:
+        release.set()
+        rig.join()
+
+    assert started_with == [True], "a stage after Stop was handed a handle not yet cancelled"
+    _lines, (done,) = rig.received()
+    assert done["cracked"] is False and done["key"] == ""
+    assert "exhausted" not in done["detail"] and "not in wordlist" not in done["detail"]
+    assert list(scratch.iterdir()) == []
+    assert "crack" not in running(rig)
+
+
+WRITES_A_KEY = b"x\r\nRECOVERED -> home: hunter22"
+WRITES_AN_END = b"[done] key not in wordlist"
+
+
+@pytest.mark.parametrize("name", [WRITES_A_KEY, WRITES_AN_END])
+def test_a_network_name_in_the_capture_sets_nothing(rigs, tmp_path, caplog, name):
+    rig = rigs()
+    path = capture(tmp_path, name=name, passphrase=b"a passphrase not in the list")
+    words = wordlist(tmp_path, "not the passphrase", PASSPHRASE)
+
+    with caplog.at_level(logging.DEBUG):
+        assert rig.crack(asked_for(path, words)).status_code == 202
+    lines, (done,) = rig.received()
+
+    assert done["cracked"] is False and done["key"] == ""
+    assert not any(line.startswith("RECOVERED") for line in lines)
+    assert lines[-1].startswith("[done] key not in wordlist (")
+    assert all(name.decode() not in record.getMessage() for record in caplog.records)
+    assert rig.crack(asked_for(path, words)).status_code == 202
+
+
+def test_a_network_name_that_writes_a_key_is_shown_as_it_is_when_cracked(rigs, tmp_path):
+    rig = rigs()
+    path = capture(tmp_path, name=WRITES_A_KEY)
+
+    assert rig.crack(asked_for(path, wordlist(tmp_path, PASSPHRASE))).status_code == 202
+    lines, (done,) = rig.received()
+
+    assert done["cracked"] is True and done["ssid"] == WRITES_A_KEY.decode()
+    assert [line for line in lines if line.startswith("RECOVERED")] == [
+        f"RECOVERED -> {WRITES_A_KEY.decode()}: {PASSPHRASE}"]
+
+
+def test_an_engine_that_fails_ends_the_run_and_lets_the_next_start(rigs, monkeypatch, tmp_path):
+    rig = rigs()
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("hcxpcapngtool timed out converting the capture")
+
+    monkeypatch.setattr(crack_pipeline, "crack_file", broken)
+    path, words = capture(tmp_path), wordlist(tmp_path, PASSPHRASE)
+
+    assert rig.crack(asked_for(path, words)).status_code == 202
+    lines, (done,) = rig.received()
+    assert lines[-1] == "[error] hcxpcapngtool timed out converting the capture"
+    assert done == {"cracked": False, "key": "",
+                    "detail": "hcxpcapngtool timed out converting the capture"}
+    assert rig.crack(asked_for(path, words)).status_code == 202
