@@ -134,6 +134,36 @@ def test_list_and_open_report_disk_refusals_without_a_path(rig, monkeypatch):
         "error": "one.geojson could not be read. The system said: Input/output error."}
 
 
+def test_yes_refuses_a_name_held_by_another_save(rig, an_empty_store):
+    client = rig()
+    marker = an_empty_store / "meet.geojson.taken"
+    marker.write_bytes(b"held")
+    response = client.post(TRAILS, json={"name": "meet", "points": [[1, 2]],
+                                         "replace": "meet.geojson"}, headers=TOKEN)
+    assert response.status_code == 409
+    assert set(response.get_json()) == {"error"}
+    assert "another save of that name is under way" in response.get_json()["error"]
+    assert "nothing was saved" in response.get_json()["error"]
+    assert "try again" in response.get_json()["error"]
+    assert sorted(p.name for p in an_empty_store.iterdir()) == [marker.name]
+
+
+def test_routes_end_a_wordless_disk_error_before_the_system_said(rig, monkeypatch):
+    client = rig()
+
+    def refused(*_args):
+        raise OSError()
+
+    monkeypatch.setattr(map_trails, "known", refused)
+    listed = client.get(TRAILS)
+    assert listed.status_code == 500
+    assert listed.get_json()["error"] == "The drive trails could not be listed."
+    monkeypatch.setattr(map_trails, "load", refused)
+    opened = client.get(f"{TRAILS}/one.geojson")
+    assert opened.status_code == 500
+    assert opened.get_json()["error"] == "one.geojson could not be read."
+
+
 @pytest.mark.parametrize("form", ["forwarded", "proxy", "network"])
 def test_each_route_checks_who_asks_before_the_store(rig, an_empty_store, monkeypatch, form):
     def touched(*_args, **_kwargs):

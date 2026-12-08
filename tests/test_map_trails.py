@@ -7,6 +7,7 @@ import os
 import random
 import shutil
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -50,6 +51,13 @@ def test_the_reader_keeps_good_points_and_refuses_whole_over_a_bound():
         map_trails.read(padded + b" ")
     with pytest.raises(map_trails.NotATrail, match="at most 5000"):
         map_trails.read(_bytes([(1.0, 2.0)] * 5001))
+
+
+def test_the_reader_says_only_the_point_count_it_knows():
+    with pytest.raises(map_trails.NotATrail) as refused:
+        map_trails.read(_bytes([(1.0, 2.0)] * 5002))
+    assert "more than 5000 points" in str(refused.value)
+    assert "5001 points" not in str(refused.value)
 
 
 @pytest.mark.parametrize("data, words", [
@@ -210,6 +218,125 @@ def test_two_saves_of_one_new_name_take_it_once(store, monkeypatch):
     assert sorted(p.name for p in store.iterdir()) == ["same.geojson"]
     assert map_trails.read((store / "same.geojson").read_bytes()) in (
         [(1.0, 1.0)], [(2.0, 2.0)])
+
+
+def _run_two_saves(first, second, held, release_first):
+    start_second = threading.Barrier(2)
+    results = {}
+
+    def run(label, save):
+        if label == "second":
+            start_second.wait(10)
+        try:
+            results[label] = save()
+        except Exception as refused:
+            results[label] = refused
+
+    one = threading.Thread(target=run, args=("first", first), name="first")
+    two = threading.Thread(target=run, args=("second", second), name="second")
+    one.start()
+    assert held.wait(10)
+    two.start()
+    start_second.wait(10)
+    two.join(10)
+    try:
+        assert not two.is_alive()
+    finally:
+        release_first.set()
+        one.join(10)
+    assert not one.is_alive()
+    return results
+
+
+def test_yes_cannot_enter_while_a_new_name_is_held(store, monkeypatch):
+    held = threading.Event()
+    release = threading.Event()
+    take = map_trails._STORE.take_name
+
+    def pause(self, stem):
+        path = take(stem)
+        if threading.current_thread().name == "first":
+            held.set()
+            assert release.wait(10)
+        return path
+
+    monkeypatch.setattr(type(map_trails._STORE), "take_name", pause)
+    results = _run_two_saves(
+        lambda: map_trails.save("meet", [[1, 1]]),
+        lambda: map_trails.save("meet", [[2, 2]], replace_name="meet.geojson"), held,
+        release)
+    assert results["first"] == "meet.geojson"
+    assert type(results["second"]).__name__ == "NameInProgress"
+    assert map_trails.read((store / "meet.geojson").read_bytes()) == [(1.0, 1.0)]
+    assert sorted(p.name for p in store.iterdir()) == ["meet.geojson"]
+
+
+def test_new_name_cannot_enter_while_yes_is_held(store, monkeypatch):
+    held = threading.Event()
+    release = threading.Event()
+    move = os.replace
+
+    def pause(part, path):
+        if threading.current_thread().name == "first":
+            held.set()
+            assert release.wait(10)
+        return move(part, path)
+
+    monkeypatch.setattr(map_trails.os, "replace", pause)
+    results = _run_two_saves(
+        lambda: map_trails.save("meet", [[1, 1]], replace_name="meet.geojson"),
+        lambda: map_trails.save("meet", [[2, 2]]), held, release)
+    assert results["first"] == "meet.geojson"
+    assert isinstance(results["second"], map_trails.NameTaken)
+    assert map_trails.read((store / "meet.geojson").read_bytes()) == [(1.0, 1.0)]
+    assert sorted(p.name for p in store.iterdir()) == ["meet.geojson"]
+
+
+def test_two_yes_saves_never_share_the_name(store, monkeypatch):
+    map_trails.save("meet", [[0, 0]])
+    held = threading.Event()
+    release = threading.Event()
+    move = os.replace
+
+    def pause(part, path):
+        if threading.current_thread().name == "first":
+            held.set()
+            assert release.wait(10)
+        return move(part, path)
+
+    monkeypatch.setattr(map_trails.os, "replace", pause)
+    results = _run_two_saves(
+        lambda: map_trails.save("meet", [[1, 1]], replace_name="meet.geojson"),
+        lambda: map_trails.save("meet", [[2, 2]], replace_name="meet.geojson"), held,
+        release)
+    assert results["first"] == "meet.geojson"
+    assert type(results["second"]).__name__ == "NameInProgress"
+    assert map_trails.read((store / "meet.geojson").read_bytes()) == [(1.0, 1.0)]
+    assert sorted(p.name for p in store.iterdir()) == ["meet.geojson"]
+
+
+def test_yes_recovers_a_day_old_marker_from_a_stopped_program(store, monkeypatch):
+    name = map_trails.save("meet", [[0, 0]])
+    marker = store / (name + ".taken")
+    marker.write_bytes(b"stopped")
+    then = time.time() - 25 * 3600
+    os.utime(marker, (then, then))
+    monkeypatch.setattr(map_trails.kept_files, "_holder_alive", lambda _owner: False)
+    assert map_trails.save("meet", [[1, 1]], replace_name=name) == name
+    assert map_trails.read((store / name).read_bytes()) == [(1.0, 1.0)]
+    assert sorted(p.name for p in store.iterdir()) == [name]
+
+
+def test_a_disk_error_without_words_ends_before_the_system_said(store, monkeypatch):
+    def refused(*_args):
+        raise OSError()
+
+    monkeypatch.setattr(map_trails.os, "replace", refused)
+    with pytest.raises(map_trails.NotWritten) as failed:
+        map_trails.save("meet", [[1, 1]])
+    assert "The system said" not in str(failed.value)
+    assert str(failed.value).endswith("as it was.")
+    assert list(store.iterdir()) == []
 
 
 def test_a_failed_part_write_or_move_keeps_the_old_bytes(store, monkeypatch):
