@@ -30,6 +30,8 @@ NOT_ON_DISK = ("The activity log cannot keep its count of unwritten records on d
                "said: {}.")
 HELD = ("The activity log could not write its last record: a file of the log was held by "
         "another program. Closing that program lets the log record again.")
+#: Append the system's explanation only when it reported the lock.
+HELD_SAID = " The system said: {}."
 REFUSED = ("The activity log could not write its last record: a file of the log could not be "
            "written. The system said: {}.")
 OURS = "The activity log could not write its last record. {}."
@@ -65,7 +67,10 @@ def _last_refused(refusal: audit_trail.Refusal | None,
     """
     if refusal is None:
         return []
-    said = HELD if refusal.held else (OURS if refusal.ours else REFUSED).format(refusal.said)
+    if refusal.held:
+        said = HELD + ("" if refusal.ours else HELD_SAID.format(refusal.said))
+    else:
+        said = (OURS if refusal.ours else REFUSED).format(refusal.said)
     return [said] if counted is None else [f"{said} {_not_written(counted)}"]
 
 

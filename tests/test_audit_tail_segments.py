@@ -586,6 +586,47 @@ def test_a_record_the_system_refuses_is_still_said_with_what_the_system_said(
         "written.")
 
 
+#: The words a person reads when a file of the log was held by another program.
+HELD = ("The activity log could not write its last record: a file of the log was held by "
+        "another program. Closing that program lets the log record again.")
+SHARING = "The process cannot access the file because it is being used by another process"
+
+
+@pytest.mark.parametrize("system", ["win32", "linux"])
+def test_a_file_the_system_says_another_program_holds_is_told_in_the_system_s_words(
+        path, monkeypatch, system):
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+    monkeypatch.setattr(audit_trail.sys, "platform", system)
+
+    def held(target, entry):
+        if system == "win32":
+            raise OSError(errno.EACCES, SHARING, str(target), 32)
+        raise OSError(errno.EBUSY, SHARING, str(target))
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(trail, "_write", held)
+        trail.record("next")
+
+    assert trail.refusal == audit_trail.Refusal(True, SHARING)
+    message = the_log_s_answer(trail).get_json()["message"]
+    assert message == f"{HELD} The system said: {SHARING}. 1 record was not written."
+
+
+def test_a_lock_another_program_holds_is_told_without_words_of_the_system(path, monkeypatch):
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+    path.write_bytes(path.read_bytes() + CUT)
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(trail, "_locked", lambda: _refused_lock())
+        trail.record("next")
+
+    assert trail.refusal is not None and trail.refusal.held and trail.refusal.ours
+    message = the_log_s_answer(trail).get_json()["message"]
+    assert message == f"{HELD} 1 record was not written."
+
+
 @pytest.mark.parametrize("system", ["win32", "linux"])
 def test_a_log_a_broken_end_stopped_is_not_said_to_be_held_by_another_program(
         path, monkeypatch, system):

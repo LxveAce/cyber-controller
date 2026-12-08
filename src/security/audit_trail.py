@@ -429,9 +429,12 @@ class Refusal:
     ours: bool = False
 
 
-class NoPlace(OSError):
-    """The app refuses a record, not the system: no older file place remains to set aside a
-    current file whose last line is no record."""
+class OwnRefusal(OSError):
+    """The app refuses a record, not the system. Its text is the app's own."""
+
+
+class NoPlace(OwnRefusal):
+    """No older file place remains to set aside a current file whose last line is no record."""
 
 
 #: A file of the log: its name, its size, the times of its first and of its last record, and the
@@ -1008,7 +1011,7 @@ class AuditTrail:
                         # made a whole change of them: this record stands in none.
                         self._refusal = Refusal(
                             (not held and refused.errno == errno.EBUSY) or _a_hold(refused),
-                            refused.strerror, isinstance(refused, NoPlace))
+                            refused.strerror, isinstance(refused, OwnRefusal))
                         return self._count(action, details, self.not_written())
             except Exception:
                 log.exception("Failed to append audit entry to %s", self._persist_path)
@@ -1051,7 +1054,7 @@ class AuditTrail:
             last, first = self._head()
             if last is None:
                 if not held:
-                    raise OSError(errno.EBUSY, "The activity log lock is held")
+                    raise OwnRefusal(errno.EBUSY, "The activity log lock is held")
                 if first:
                     self._name_restart()
                 elif not self._room(restart=True):
