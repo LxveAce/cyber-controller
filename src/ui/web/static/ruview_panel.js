@@ -477,14 +477,22 @@
     });
     function recorderCall(path, body, started) {
       recorderStatus.textContent = started ? "Starting…" : "Stopping…";
+      if (started) exact.input.checked = false;      // one tick is one request
       postJSON(path, body).then(result => {
         const data = result.data;
-        if (!result.ok) { recorderStatus.textContent = text(data && data.error) || "The server could not be asked."; return; }
-        recorderStatus.textContent = recorderOutcome(data, started) + (text(data.note) ? " " + data.note : "");
+        // A failure that may have started or stopped a recording carries what the app now knows of it.
+        const unknown = !result.ok && isRecord(data) && "recording" in data;
+        if (!result.ok && !unknown) { recorderStatus.textContent = text(data && data.error) || "The server could not be asked."; return; }
+        recorderStatus.textContent = unknown ? text(data.error) || UNREADABLE :
+          recorderOutcome(data, started) + (text(data.note) ? " " + data.note : "");
         const known = part(data.recording);
         view.recording = known && text(known.id) ? { id: known.id, startedHere: known.started_here === true, watermark: text(known.watermark) } : null;
-        if (started && data.success === true) { name.input.value = ""; exact.input.checked = false; }
+        if (started && data.success === true) name.input.value = "";
         render();
+        if (unknown) {
+          if (timer !== null) deps.clearTimeout(timer);
+          poll();
+        }
         return loadRecordings();
       }).catch(() => { recorderStatus.textContent = "The request failed. Nothing is known about what the server did."; });
     }
