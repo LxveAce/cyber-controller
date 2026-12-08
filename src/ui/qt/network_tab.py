@@ -509,7 +509,7 @@ class NetworkTab(QWidget):
 
         def _leaf(ci) -> "tuple[str, Callable[[], None]]":
             name = getattr(ci, "name", str(ci))
-            return (name, lambda c=name, p=port, info=ci: self._run_device_cmd(p, c, info))
+            return (name, lambda c=name, p=port: self._run_device_cmd(p, c))
 
         # Group long lists by category so every item stays reachable.
         if len(sendable) <= _FLAT_MENU_MAX:
@@ -540,13 +540,13 @@ class NetworkTab(QWidget):
             out.append(("(no actions — connect the discovering device)", lambda: None))
         return out
 
-    def _run_device_cmd(self, port: str, cmd: str, ci=None) -> None:
+    def _run_device_cmd(self, port: str, cmd: str) -> None:
         if self._send_cmd is None or not port:
             return
         # Device commands need the same confirmation checks here as in Devices and Operate.
         from src.config.settings import load_settings
         from src.core import safety
-        danger = safety.classify(cmd, ci)
+        danger = safety.device_danger(cmd, self._dm.get_device(port))
         if safety.should_confirm(danger, load_settings()):
             from PyQt5.QtWidgets import QMessageBox
             reply = QMessageBox.warning(

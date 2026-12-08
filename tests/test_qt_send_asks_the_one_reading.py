@@ -278,3 +278,56 @@ def test_operate_asks_on_an_unarmed_board_and_sends_on_yes(qapp, monkeypatch):
     assert len(yes.asked) == 1
     assert not _refused(tab)
     assert conn.written == [line]
+
+
+def _network_tab(qapp, *devices):
+    from src.core.action_resolver import ActionResolver
+    from src.core.cross_comm import EventBus, TargetPool
+    from src.ui.qt.network_tab import NetworkTab
+
+    dm = DeviceManager()
+    for device in devices:
+        dm.add_device(device)
+    sent: list[tuple[str, str]] = []
+    tab = NetworkTab(dm, TargetPool(EventBus()), ActionResolver(dm),
+                     lambda port, line: sent.append((port, line)))
+    return tab, sent
+
+
+@pytest.mark.parametrize("firmware,line", MISSED)
+def test_network_command_asks_a_line_its_board_calls_dangerous(qapp, monkeypatch, firmware, line):
+    tab, sent = _network_tab(qapp, Device(port="COM7", firmware=firmware, connected=True))
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    tab._run_device_cmd("COM7", line)
+    assert len(no.asked) == 1
+    assert sent == []
+
+    yes = _answer(monkeypatch, QMessageBox.Yes)
+    tab._run_device_cmd("COM7", line)
+    assert len(yes.asked) == 1
+    assert sent == [("COM7", line)]
+
+
+def _menu_leaves(entries):
+    """The commands of a board's menu, its submenus opened: (label, what a click does)."""
+    for label, action in entries:
+        if callable(action):
+            yield label, action
+        else:
+            yield from _menu_leaves(action)
+
+
+@pytest.mark.parametrize("firmware", FIRMWARES)
+def test_network_menu_asks_a_catalog_command_as_before(qapp, monkeypatch, firmware):
+    device = Device(port="COM7", firmware=firmware, connected=True)
+    tab, sent = _network_tab(qapp, device)
+    entries = {ci.name: ci for ci in _no_arg_names(firmware)}
+    leaves = [(label, click) for label, click in _menu_leaves(tab._device_actions(device))
+              if label in entries]
+    assert {name for name, _click in leaves} == set(entries)
+    for name, click in leaves:
+        yes = _answer(monkeypatch, QMessageBox.Yes)
+        click()
+        assert len(yes.asked) == bool(safety.classify(name, entries[name])), name
+        assert sent[-1] == ("COM7", name)
