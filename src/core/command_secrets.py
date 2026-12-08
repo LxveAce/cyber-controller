@@ -15,7 +15,9 @@ password is due takes the next line with it.
 
 A command is split at every space and, for an AT command, at every comma, whatever quotes it has.
 A firmware that reads quotes sees fewer and longer words than that, never more, so the cut falls
-at the start of the password or before it and never after.
+at the start of the password or before it and never after. A flag joined to its value by an
+equals sign, ``join -a 0 -p=x``, is read as the flag with the value after it, so the password is
+cut there too. A flag joined by a colon is not read so: no table writes one.
 
 Not removed: a card key, a Sub-GHz code, the data of an RFID tag, text typed through BadUSB. A
 command that is in no table and names no secret is recorded as typed.
@@ -58,9 +60,19 @@ _PART = re.compile(r"[^\s,=]+")
 
 def _fields(line: str) -> list[tuple[int, str]]:
     """*line* as its fields, each with where it starts. An AT command is its name and the
-    arguments between its commas. Any other line is its words."""
+    arguments between its commas. Any other line is its words, and a flag joined to its value by
+    an equals sign (``-p=x``) is two of them, the flag and the value."""
     if not _AT.match(line):
-        return [(found.start(), found.group()) for found in _WORD.finditer(line)]
+        words = []
+        for found in _WORD.finditer(line):
+            flag, equals, value = found.group().partition("=")
+            if not (equals and flag.startswith("-") and _NAME.fullmatch(flag)):
+                words.append((found.start(), found.group()))
+                continue
+            words.append((found.start(), flag))
+            if value:
+                words.append((found.start() + len(flag) + 1, value))
+        return words
     name, equals, arguments = line.partition("=")
     fields = [(len(name) - len(name.lstrip()), name.strip())]
     start = len(name) + 1
