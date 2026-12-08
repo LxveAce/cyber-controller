@@ -4229,7 +4229,9 @@ def create_app(
     @requires_auth
     @requires_csrf
     def desktop_close_request():
-        _desktop_close_only()
+        # Without a window, accepting a close would block new work but leave the app running.
+        if not close_hold.has_window:
+            abort(404)
         return _close_answer(close_hold.quit())
 
     @app.route("/api/desktop-close/when-safe", methods=["POST"])

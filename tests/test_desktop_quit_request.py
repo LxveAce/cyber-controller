@@ -12,8 +12,12 @@ from test_web_close_path import desktop as desktop_fixture  # noqa: F401
 from test_web_close_path import isolated_auth  # noqa: F401
 from webview_double import fake_webview
 
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
 from src.core.os_work import _Job
-from src.ui.web import desktop, desktop_qt
+from src.ui.web import desktop, desktop_qt, server_lifecycle
+from src.ui.web.app import create_app
 from src.ui.web.server_lifecycle import CloseWork, DesktopCloseHold
 
 # A failure guard only: every wait below ends by an event long before it.
@@ -171,6 +175,57 @@ def test_the_pywebview_window_is_destroyed_once_on_an_idle_quit():
     assert closing.handlers[0]() is True
     hold.quit()
     assert destroyed == [True]
+
+
+@pytest.fixture
+def browser_launch():
+    """The browser launch on this computer: a desktop token, a signed-in tab and no window."""
+    apps = []
+
+    def open_launch():
+        bus = EventBus()
+        app, _socketio = create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
+                                    desktop_token="synthetic-token")
+        apps.append(app)
+        client = app.test_client()
+        assert client.get("/desktop-auth?token=synthetic-token").status_code == 302
+        with client.session_transaction() as session:
+            csrf = session["csrf"]
+        return SimpleNamespace(
+            app=app, client=client,
+            post=lambda path: client.post(path, json={}, headers={"X-CSRF-Token": csrf}))
+
+    yield open_launch
+    for app in apps:
+        app.extensions["cc_begin_close"]()
+        app.extensions["cc_finish_close"]()
+
+
+def test_a_quit_with_no_window_to_close_is_not_found_and_fences_nothing(browser_launch):
+    launch = browser_launch()
+    response = launch.post("/api/desktop-close/request")
+    assert response.status_code == 404
+    assert launch.app.extensions["cc_close_hold"].status().requested is False
+    assert launch.post("/api/backup").status_code != 503
+
+
+def test_a_quit_with_no_window_never_asks_the_hold(browser_launch, monkeypatch):
+    asked = []
+
+    class Unasked(server_lifecycle.DesktopCloseHold):
+        def asked(self, *_args):
+            asked.append(True)
+            raise AssertionError("the close hold was asked with no window to close")
+
+        quit = request = status = close_when_safe = dismiss = end_now = asked
+
+    monkeypatch.setattr(server_lifecycle, "DesktopCloseHold", Unasked)
+    launch = browser_launch()
+    assert launch.post("/api/desktop-close/request").status_code == 404
+    signed_out = launch.app.test_client().post("/api/desktop-close/request", json={})
+    assert signed_out.status_code == 401
+    assert asked == []
+    assert launch.post("/api/backup").status_code != 503
 
 
 class World:

@@ -86,11 +86,18 @@ class DesktopCloseHold:
         # Apart from _safe_notified: a quit whose close the window then held must not keep
         # "Close when this work is safe to leave" from closing it.
         self._quit_closed = False
+        self._has_window = False
         self._on_safe: Callable[[], None] = lambda: None
         self._on_error: Callable[[], None] = lambda: None
 
     def on_safe(self, callback: Callable[[], None]) -> None:
         self._on_safe = callback
+        self._has_window = True
+
+    @property
+    def has_window(self) -> bool:
+        """Whether a window has given the hold its close. The browser launch has none."""
+        return self._has_window
 
     def on_error(self, callback: Callable[[], None]) -> None:
         self._on_error = callback
