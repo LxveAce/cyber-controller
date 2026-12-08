@@ -95,7 +95,7 @@ def macro_danger(macro: Macro, firmware: str, relayed: str = "") -> str:
     declared = macro.device_protocol.endswith("-attack") or macro.name.startswith("[TEMPLATE")
     return safety.worst_of(
         safety.LAB_ONLY if declared else safety.SAFE,
-        *(safety.command_danger(step.command.strip(), firmware, relayed) for step in macro.steps),
+        *(safety.command_danger(step.command, firmware, relayed) for step in macro.steps),
     )
 
 
