@@ -337,6 +337,27 @@ def test_a_save_decides_and_moves_while_it_holds_the_names(store, monkeypatch):
     assert not _names_held(store)
 
 
+def test_the_lock_is_let_go_before_its_file_is_closed(store, monkeypatch):
+    """Windows can defer releasing a lock after closing a handle. Unlock explicitly so the next
+    save can start immediately.
+    """
+    close = os.close
+    seen, looking = [], []
+
+    def closing(fd):
+        if not looking:
+            looking.append(True)
+            try:
+                seen.append(_names_held(store))
+            finally:
+                looking.pop()
+        return close(fd)
+
+    monkeypatch.setattr(kept_files.os, "close", closing)
+    assert map_trails.save("meet", [[1, 1]]) == "meet.geojson"
+    assert seen == [False]
+
+
 def test_two_handles_of_this_process_are_held_apart_by_the_system(store):
     """On this system the lock of one handle refuses a second handle of the same process."""
     path = str(store / NAMES_LOCK)
