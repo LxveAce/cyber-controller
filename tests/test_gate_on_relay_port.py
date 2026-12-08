@@ -10,6 +10,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager, Origin, PortGated, SendRefused, Stop
 from src.core.flash_engine import FlashEngine
+from src.core.handshake import NAMES_TWO_TOOK_NEITHER
 from src.models.device import Device
 from src.ui.web import app as webapp
 from tests.ports import identified
@@ -475,7 +476,7 @@ def test_known_limit_unforced_marauder_name_at_a_node_gate_allows_a_forged_lift(
         dm.close_connection("COM9")
 
 
-def test_known_limit_identify_naming_a_node_marauder_allows_a_forged_lift(monkeypatch):
+def test_identify_answer_claimed_by_two_firmwares_keeps_the_relay_gate(monkeypatch):
     class NearNode(Recorder):
         def answer(self, payload):
             if payload.strip() == b"help":
@@ -489,12 +490,16 @@ def test_known_limit_identify_naming_a_node_marauder_allows_a_forged_lift(monkey
     try:
         dm.open_connection("COM9")
         printed(port, "LXNODE/1 node role=base fw=0.1.0")
-        dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
-        assert dm.get_device("COM9").firmware == "marauder"
+        result = dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+        assert dm.get_device("COM9").firmware == ""
+        assert dm.get_device("COM9").firmware != "marauder"
+        assert result.note == NAMES_TWO_TOOK_NEITHER.format(
+            port="COM9", first="ESP32 Marauder", second="lxvenode")
         printed(port, rx(PROMPT))
         assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
         printed(port, "BOOTGATE: unlocked")
-        assert dm.gate("COM9") is None
+        assert dm.gate("COM9") is not None
     finally:
         dm.close_connection("COM9")
 
