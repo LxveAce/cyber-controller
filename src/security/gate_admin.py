@@ -46,8 +46,9 @@ Under the policy ``both``, with a password and a key, the vault has no slot for 
 one for the pair, ``both`` (see vault.joint_secret). A new password or key is a new pair, made
 the way above: the second slot is ``both-next``, wrapped by the new password and the key that is
 in, or by the password typed and the new key. A vault made before that slot existed is changed
-over at an unlock with the pair, in one replace of its header (vault.Vault.join), once a
-confirmed recovery code opens it or the user said yes to going on without one.
+over at an unlock with the pair, or by choosing ``both`` again, in one replace of its header
+(vault.Vault.join), once a confirmed recovery code was seen to open it. No answer stands in for
+that code: if the password or the key were lost, the code is the one way left in.
 
 A change of policy::
 
@@ -213,14 +214,20 @@ _LEFT = {
 
 def price(policy: str) -> str:
     """What is said before *policy* takes a way into the vault away and no recovery code was
-    seen to open it. The one question: every surface asks it in these words."""
+    seen to open it. For ``password`` and ``key`` the one question, which a yes answers: every
+    surface asks it in these words. For ``both`` the refusal, which no answer changes."""
     opens, lost = _LEFT[policy]
+    if policy == "both":
+        return (f"With 'both' {opens}. No recovery code has been seen to open this vault, so if "
+                f"{lost} were lost, everything in it would be lost for good. The vault is made "
+                "to need both only once a recovery code has been made, typed back and seen to "
+                "open it. Make one first. Nothing was changed.")
     return (f"With '{policy}' {opens}. There is no recovery code that was seen to open this "
             f"vault, so if {lost} is ever lost, everything in the vault is lost for good. Make "
             "a recovery code first, or answer yes to go on without one. Nothing was changed.")
 
 
-#: What is said before the vault is left with no way in but the password and the key together.
+#: Why the vault is not made to need the password and the key together yet.
 BOTH_WITHOUT_CODE = price("both")
 
 #: What is said before the recovery code of a vault that needs both is removed.
@@ -650,16 +657,17 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
     to be written needs its secret: *password* is the admin password as typed, and the key is
     read from *drives* or the system's key drives. *authority* is the open vault.
 
-    A change that takes a way into the vault away (``both`` from one slot for each factor, or
-    ``password`` or ``key`` from a slot of the other factor) is refused with the price
-    (:func:`price`, :class:`NeedsAnswer`) before anything else is asked, unless a recovery code
-    was seen to open the vault (:func:`way_out`) or *without_code* is the user's yes. Choosing
-    the policy again finishes such a change of a vault that waits for it.
+    A change that takes a way into the vault away is refused before anything else is asked,
+    unless a recovery code was seen to open the vault (:func:`way_out`). ``both`` from one slot
+    for each factor is refused with :func:`price` whatever *without_code* says. ``password`` or
+    ``key`` from a slot of the other factor is asked about (:class:`NeedsAnswer`), and goes on
+    when *without_code* is the user's yes. Choosing the policy again finishes such a change of a
+    vault that waits for it.
 
     Raises:
         ValueError: no such policy, or one that asks for a factor the gate does not have.
-        Refused: this copy was wiped, the vault is not open, or a secret it needs is missing.
-            Nothing was changed.
+        Refused: this copy was wiped, the vault is not open, a secret it needs is missing, or
+            ``both`` has no recovery code seen to open the vault. Nothing was changed.
         NeedsAnswer: see above. Nothing was changed.
         Unfinished: the gate has the new policy and the vault could not yet drop its old slots.
     """
@@ -671,6 +679,8 @@ def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
         _write_policy(policy)
         return
     question = asks(policy, authority)
+    if question and wanted == {vault.JOINT}:
+        raise Refused(question)
     if question and not without_code:
         raise NeedsAnswer(question)
     if wanted == {vault.JOINT}:
@@ -930,8 +940,8 @@ def _slots_now(cfg: dict) -> set[str]:
 def _change_over(handle: "vault.Vault", joint: bytes) -> None:
     """Change the vault over to the joint slot, after an unlock with the password and the key.
 
-    Only when the price of it was told: a confirmed recovery code opens the vault, or a joint
-    slot is there already, put there by a change of policy that was answered. Otherwise the
+    Only when a confirmed recovery code opens the vault, or a joint slot is there already, put
+    there by a change of policy that was cut short. Otherwise the
     vault waits, and still opens with one factor. A failure leaves it as it was, and it is
     tried again at the next such unlock.
     """
