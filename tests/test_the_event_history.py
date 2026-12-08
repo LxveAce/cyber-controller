@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.config import settings as app_settings
-from src.core import serial_handler
+from src.core import cross_comm, serial_handler
 from src.core.action_resolver import execute_action
 from src.core.cross_comm import EventBus, EventHistory, RoutingRule, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
@@ -50,7 +50,8 @@ FROM = {"source": ("device_source",), "type": ("target_type",), "key": ("mac",),
         "name": ("ssid",), "rssi": ("rssi",), "count": ("count",), "rule": ("rule",),
         "port": ("port",), "reason": ("reason",), "words": ("words",)}
 FROM_A_FIRE = {"source": ("source",), "type": ("target", "type"), "key": ("target", "key")}
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+#: What no kept text holds: a control character or anything some reader takes for a line end.
+CONTROL = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
 
 
 @pytest.fixture
@@ -171,6 +172,88 @@ def test_a_long_rule_name_is_cut_and_its_words_too(hub):
     [record] = _records(hub)
     assert record["rule"] == "R" * SHORT
     assert record["words"] == f"Rule '{rule}"[:LONG]
+
+
+#: Characters that some readers take for the end of a line, beside the control characters.
+BREAKS = "lab\x85one\u2028two\u2029three"
+
+
+def _every_text(topic, text):
+    """A payload of *topic* with *text* in each text field its record keeps."""
+    payload = {}
+    for field, bound in FIELDS[topic].items():
+        if bound is not None:
+            *outer, last = _path_of(topic, field)
+            inner = payload
+            for key in outer:
+                inner = inner.setdefault(key, {})
+            inner[last] = text
+    return payload
+
+
+def _texts(record):
+    return {field: record[field] for field, bound in FIELDS[record["topic"]].items()
+            if bound is not None}
+
+
+@pytest.fixture
+def alone():
+    """A history on a bus of its own, with no rule and no target list to read what it hears."""
+    bus, history = EventBus(), EventHistory(lambda: CLOCK)
+    for topic in EventHistory.TOPICS:
+        bus.subscribe(topic, history.record)
+    return SimpleNamespace(bus=bus, events=history)
+
+
+def test_no_kind_of_line_break_is_in_any_text_a_record_keeps(alone):
+    for topic in FIELDS:
+        alone.bus.publish(topic, _every_text(topic, BREAKS))
+
+    kept = _records(alone)
+    assert [r["topic"] for r in kept] == list(FIELDS)
+    for record in kept:
+        assert set(_texts(record).values()) <= {"labonetwothree"}, record
+
+
+def test_a_rule_s_command_still_carries_the_name_with_its_breaks(hub, monkeypatch):
+    # On the wire they end no line, and taking them out would change which network a rule's
+    # command names. Only what the history keeps is one line.
+    sent = []
+    monkeypatch.setattr(hub.dm, "send_text",
+                        lambda _port, command, **_fields: sent.append(command))
+    hub.router.add_rule(RoutingRule(name="r", device_port=PORT, cooldown=0.0, confirmed=True,
+                                    command_template="join -s {ssid}"))
+
+    hub.pool.add(Target(mac="AA:BB:CC:DD:EE:01", target_type=TargetType.AP, ssid=BREAKS,
+                        rssi=-50, channel=6, device_source=SOURCE))
+
+    assert cross_comm._sanitize_value(BREAKS) == BREAKS
+    assert cross_comm._safe_render("join -s {ssid}", "", BREAKS, 6) == "join -s " + BREAKS
+    assert sent == ["join -s " + BREAKS]
+    assert [r["name"] for r in _records(hub) if r["topic"] == "target.added"] == [
+        "labonetwothree"]
+
+
+#: Names as people give them: letters of several scripts, blanks and punctuation.
+LETTERS = ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+           "абвгдеёжзийклмнопрстуфхцчшщыэюяАБВГД", "αβγδεζηθικλμνξοπρστυφχψωΩ",
+           "あいうえおかきくけこさしすせそ", "名前無線網路研究室", "ابتثجحخدذرزسشصضطظعغ",
+           "ąčęėįšųūžäöüßñçåø", "   ", "-_.'!?&()#@+,:;/")
+
+
+def test_ordinary_names_are_kept_as_they_were_given(alone):
+    rng = random.Random(20)
+    topics = [topic for topic in FIELDS if topic != "target.cleared"]
+    given = []
+    for n in range(200):
+        name = "".join(rng.choice(rng.choice(LETTERS)) for _ in range(rng.randrange(1, SHORT + 3)))
+        topic = topics[n % len(topics)]
+        alone.bus.publish(topic, _every_text(topic, name))
+        given.append(name)
+
+    for record, name in zip(_records(alone), given, strict=True):
+        assert _texts(record) == {field: name[:bound] for field, bound
+                                  in FIELDS[record["topic"]].items() if bound is not None}
 
 
 class _Raises:

@@ -528,16 +528,24 @@ _KEPT_OF = {
 }
 
 
+#: What some readers take for the end of a line beside the control characters. A record is one
+#: line wherever it is shown, so the history takes these out too. A command for a board keeps
+#: them: there they end no line, and taking them out would change which network it names.
+_LINE_BREAKS = str.maketrans("", "", "\x85\u2028\u2029")
+
+
 def _kept(payload: Any, path: tuple[str, ...], bound: int | None) -> str | int | None:
     """The value at *path* in *payload*, as a record keeps it: text with no control character
-    and at most *bound* characters, or with no *bound* a whole number. Anything else, and a
-    value that is not there, is ``""`` or ``None``."""
+    and no line break of any kind, at most *bound* characters, or with no *bound* a whole
+    number. Anything else, and a value that is not there, is ``""`` or ``None``."""
     value = payload
     for key in path:
         value = value.get(key) if isinstance(value, dict) else None
     if bound is None:
         return value if type(value) is int else None
-    return _sanitize_value(value, bound) if type(value) is str else ""
+    if type(value) is not str:
+        return ""
+    return _sanitize_value(value.translate(_LINE_BREAKS), bound)
 
 
 #: How many records of the target list and of the rules are kept. They are kept apart because a
