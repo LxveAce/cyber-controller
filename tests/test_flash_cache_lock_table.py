@@ -38,6 +38,16 @@ def test_every_path_asked_keeps_its_one_lock_for_the_run():
     assert len(table) == 4096
 
 
+def test_path_lock_reads_the_shared_table_under_its_guard(monkeypatch):
+    class GuardedTable(dict):
+        def get(self, key, default=None):
+            assert flash_core._cache_locks_guard.locked()
+            return super().get(key, default)
+
+    monkeypatch.setattr(flash_core, "_cache_path_locks", GuardedTable())
+    flash_core._path_lock(os.path.join(downloads.folder(), "fw.bin"))
+
+
 @pytest.mark.parametrize("taken_before_churn", [False, True], ids=["given", "taken"])
 def test_a_path_has_one_lock_while_a_caller_holds_or_waits_for_it(taken_before_churn):
     path = os.path.join(downloads.folder(), "fw.bin")
