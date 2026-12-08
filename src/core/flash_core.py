@@ -1085,8 +1085,11 @@ _downloaded_paths: Dict[str, str] = {}
 
 
 def _path_lock(path: str) -> threading.Lock:
-    """Return a stable per-path lock so concurrent downloads of the same dest serialize. On a
-    system that reads a name in any case, a path has one lock however its letters are written."""
+    """Serialize downloads to each destination, folding case on case-insensitive
+    systems. Keep locks for the process lifetime because replacing one as a caller
+    acquires it could let two writers through. Only profile builds and store filenames
+    need entries.
+    """
     path = os.path.normcase(path)
     with _cache_locks_guard:
         lk = _cache_path_locks.get(path)
