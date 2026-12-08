@@ -710,7 +710,9 @@ def test_the_real_help_lookups_are_packed_for_the_wheel():
         help_files.update(path.relative_to(ROOT).as_posix() for path in files)
 
     assert not unreadable
-    assert help_files <= set(packed), f"Help looks up unpacked documents: {help_files - set(packed)}"
+    assert help_files <= set(packed), (
+        f"Help looks up unpacked documents: {help_files - set(packed)}"
+    )
 
 
 def test_every_file_looked_up_is_one_the_source_has_and_the_wheel_is_checked_for():

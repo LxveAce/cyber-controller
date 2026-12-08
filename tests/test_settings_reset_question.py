@@ -10,7 +10,10 @@ from src.config import settings
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 REFORM = SRC / "ui" / "web" / "static" / "reform.js"
-PRIVATE_NAME = re.compile(r"(?:^|_)(?:token|key|password|secret|path|folder|address|url|dir)(?:_|$)")
+PRIVATE_NAME = re.compile(
+    r"(?:^|_)(?:token|key|password|secret|path|folder|address|url|dir)"
+    r"(?:_|$)"
+)
 QUESTION_WORDS = {
     "uploads.wigle_token": "WiGLE token",
     "uploads.wdgwars_token": "WDG Wars token",
@@ -53,7 +56,9 @@ def _extra_fields_saved_in_source():
                      for node in tree.body if isinstance(node, ast.Assign)
                      for target in node.targets if isinstance(target, ast.Name)}
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and _call_name(node.func) in {"patch_settings", "save_settings"}:
+            if isinstance(node, ast.Call) and _call_name(node.func) in {
+                "patch_settings", "save_settings"
+            }:
                 if node.args:
                     fields.update(_fields_in_literal(node.args[0]))
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -83,7 +88,9 @@ def _extra_fields_saved_in_source():
                 elif (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
                       and isinstance(value.func.value, ast.Name) and value.func.value.id in tracked
                       and value.func.attr == "setdefault" and value.args and key):
-                    section = _literal(value.args[0]) or constants.get(getattr(value.args[0], "id", None))
+                    section = _literal(value.args[0]) or constants.get(
+                        getattr(value.args[0], "id", None)
+                    )
                     if section:
                         fields.add(f"{section}.{key}")
     return fields
