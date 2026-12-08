@@ -18,7 +18,7 @@ forwards command strings the mission already contains.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -97,6 +97,10 @@ NOTHING_SENT = "Nothing was sent to any board."
 MAY_RUN = ("Lines went, or may have gone, to {ports}. A board may still be running what it was "
            "sent. This command does not stop it: unplug the board, or connect it in the "
            "workspace and stop it there.")
+#: Said after :data:`MAY_RUN` when a line may have gone: how a person learns whether it did.
+FIND_OUT = ("To learn whether a line that may have gone reached its board, connect the board in "
+            "the workspace and read what it prints, or look at the board's own screen, before "
+            "running the mission again: a second run sends the line a second time.")
 #: Said before :data:`MAY_RUN`, or before :data:`NOTHING_SENT` when no line went, when Ctrl+C
 #: stopped the run.
 STOPPED = "The mission was stopped part way. "
@@ -309,8 +313,8 @@ def device_manager_sender(device_manager,
     """Build a :data:`Sender` that writes over the device manager's open serial connections.
 
     Raises ``SendRefused`` for a port with no open connection, before anything is written, so the
-    runner records it as a failed step rather than silently dropping the command. A command that went while the board's command
-    line was not open gives ``device_manager.FLIPPER_LINE_LOW``.
+    runner records it as a failed step rather than silently dropping the command. A command that
+    went while the board's command line was not open gives ``device_manager.FLIPPER_LINE_LOW``.
 
     With *bindings*, the connection each port was opened and checked on, a line goes only on that
     connection.
@@ -503,7 +507,8 @@ def main(argv: list[str] | None = None) -> int:
                             is_armed=lambda p: p in armed).run(plan, ends)
     except KeyboardInterrupt:
         if ends:
-            lines = [*_account(plan, ends), STOPPED + (_may_run(ends) or NOTHING_SENT)]
+            last = _last_words(ends) or [NOTHING_SENT]
+            lines = [*_account(plan, ends), STOPPED + last[0], *last[1:]]
         else:
             lines = [STOPPED_EARLY, *(OPENED_STOPPED.format(port=p) for p in begun),
                      NOTHING_SENT]
@@ -511,18 +516,21 @@ def main(argv: list[str] | None = None) -> int:
         return 130
     finally:
         dm.shutdown()
-    for line in [*_account(plan, run.results), _may_run(run.results)]:
-        if line:
-            print(line)
+    for line in [*_account(plan, run.results), *_last_words(run.results)]:
+        print(line)
     return 0 if run.ok else 1
 
 
-def _may_run(results: Iterable[StepResult]) -> str:
+def _last_words(results: Sequence[StepResult]) -> list[str]:
     """What ``--execute`` says last of the ports a line went to, or may have gone to, in
-    *results*: ``""`` when there is none."""
+    *results*, and how to find out whether a line that may have gone did. Nothing when no line
+    went."""
     went = dict.fromkeys(r.port for r in results
                          if r.status in (StepStatus.SENT, StepStatus.NOT_KNOWN))
-    return MAY_RUN.format(ports=", ".join(went)) if went else ""
+    if not went:
+        return []
+    unsure = any(r.status is StepStatus.NOT_KNOWN for r in results)
+    return [MAY_RUN.format(ports=", ".join(went)), *([FIND_OUT] if unsure else [])]
 
 
 if __name__ == "__main__":

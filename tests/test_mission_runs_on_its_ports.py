@@ -413,7 +413,8 @@ def test_a_port_whose_line_may_have_gone_is_named_too(tmp_path, capsys, boards, 
 
     out = capsys.readouterr().out.splitlines()
     assert out[1].startswith("  not-known      COM3 <- 'list'  (The app cannot tell whether")
-    assert out[-1] == MAY_RUN.format("COM4, COM3")
+    assert out[-2] == MAY_RUN.format("COM4, COM3")
+    assert out[-1].startswith("To learn whether a line that may have gone reached its board,")
     assert conns["COM4"].written == ["scan\n"]
     assert code == 1
 
@@ -451,7 +452,10 @@ def test_ctrl_c_during_the_run_names_each_step_and_the_ports_lines_went_to(tmp_p
         "  not-known      COM4 <- 'scan'  (The mission was stopped while this line was being "
         "sent. The app cannot tell whether it reached COM4.)",
         "  not-run        COM3 <- 'list'  (The mission was stopped before this step was sent.)",
-        "The mission was stopped part way. " + MAY_RUN.format("COM3, COM4")]
+        "The mission was stopped part way. " + MAY_RUN.format("COM3, COM4"),
+        "To learn whether a line that may have gone reached its board, connect the board in the "
+        "workspace and read what it prints, or look at the board's own screen, before running "
+        "the mission again: a second run sends the line a second time."]
     assert code == 130
     assert conns["COM3"].written == ["scan\n"]
     assert not conns["COM3"].is_connected and not conns["COM4"].is_connected
@@ -464,7 +468,7 @@ def test_ctrl_c_during_the_run_names_no_port_that_was_sent_nothing(tmp_path, cap
 
     code = main([mission(tmp_path, ("COM3", "scan"), ("COM4", "scan")), "--execute"])
 
-    assert capsys.readouterr().out.splitlines()[-1] == (
+    assert capsys.readouterr().out.splitlines()[-2] == (
         "The mission was stopped part way. " + MAY_RUN.format("COM3"))
     assert code == 130
     assert conns["COM3"].written == ["scan\n"] and conns["COM4"].written == []

@@ -413,6 +413,9 @@ STOPPED_IN_RUN = "The mission was stopped part way. "
 MAY_RUN = ("Lines went, or may have gone, to {}. A board may still be running what it was sent. "
            "This command does not stop it: unplug the board, or connect it in the workspace and "
            "stop it there.")
+FIND_OUT = ("To learn whether a line that may have gone reached its board, connect the board in "
+            "the workspace and read what it prints, or look at the board's own screen, before "
+            "running the mission again: a second run sends the line a second time.")
 #: A line to PORT1, a second one to it after a delay, and one to PORT2.
 COMMAND_STEPS = (MissionStep("PORT1", "scan", delay_after=1.0), MissionStep("PORT1", "list"),
                  MissionStep("PORT2", "scan"))
@@ -438,12 +441,12 @@ STOPS = {
         *_ran(("sent", "PORT1", "scan", ""),
               ("not-known", "PORT1", "list", STOPPED_SENDING.format(port="PORT1")),
               ("not-run", "PORT2", "scan", STOPPED_BEFORE)),
-        STOPPED_IN_RUN + MAY_RUN.format("PORT1")]),
+        STOPPED_IN_RUN + MAY_RUN.format("PORT1"), FIND_OUT]),
     ("send-after", "list"): ([("PORT1", "scan"), ("PORT1", "list")], [
         *_ran(("sent", "PORT1", "scan", ""),
               ("not-known", "PORT1", "list", STOPPED_SENDING.format(port="PORT1")),
               ("not-run", "PORT2", "scan", STOPPED_BEFORE)),
-        STOPPED_IN_RUN + MAY_RUN.format("PORT1")]),
+        STOPPED_IN_RUN + MAY_RUN.format("PORT1"), FIND_OUT]),
     ("delay", None): ([("PORT1", "scan")], [
         *_ran(("sent", "PORT1", "scan", ""), ("not-run", "PORT1", "list", STOPPED_BEFORE),
               ("not-run", "PORT2", "scan", STOPPED_BEFORE)),
@@ -503,3 +506,30 @@ def test_ctrl_c_in_the_run_before_any_line_names_no_port(tmp_path, monkeypatch, 
         *_ran(("not-run", "PORT1", "scan", STOPPED_BEFORE),
               ("not-run", "PORT2", "list", STOPPED_BEFORE)),
         STOPPED_IN_RUN + NOTHING_SENT]
+
+
+def test_where_a_line_may_have_gone_the_last_words_say_how_to_find_out(tmp_path, monkeypatch,
+                                                                     capsys):
+    class Partial(Manager):
+        def send_text(self, port, command, *, origin, bound):
+            self.writes.append((port, command))
+            raise OSError("write stopped after some bytes")
+
+    manager = Partial(["PORT1"])
+
+    code = run_command(monkeypatch, tmp_path, manager, MissionStep("PORT1", "scan"))
+
+    assert code == 1 and manager.closed and manager.writes == [("PORT1", "scan")]
+    out = capsys.readouterr().out
+    assert out.splitlines()[-2:] == [MAY_RUN.format("PORT1"), FIND_OUT]
+    assert "run the mission again" not in out
+
+
+def test_where_every_line_went_the_last_words_do_not_ask_to_find_out(tmp_path, monkeypatch,
+                                                                     capsys):
+    manager = Manager(["PORT1"])
+
+    code = run_command(monkeypatch, tmp_path, manager, MissionStep("PORT1", "scan"))
+
+    assert code == 0
+    assert capsys.readouterr().out.splitlines()[-1] == MAY_RUN.format("PORT1")
