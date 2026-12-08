@@ -2079,14 +2079,10 @@ def test_a_current_file_a_run_left_without_its_first_record_still_checks_once_it
     assert again.verify_integrity() == (True, -1)
 
 
-@pytest.mark.parametrize("emptied", ["removed by hand", "its only line torn"])
-def test_the_first_record_of_an_emptied_current_file_says_the_log_goes_on(path, emptied):
+def test_the_first_record_of_a_current_file_removed_by_hand_says_the_log_goes_on(path):
     trail = small(path)
     until(path.with_name("audit-trail.1.jsonl").exists, lambda _number: trail.record("flash"))
-    if emptied == "removed by hand":
-        path.unlink()
-    else:
-        path.write_bytes(b'{"timestamp": "torn')
+    path.unlink()
     last = trail.entries[-1].entry_hash     # the last record of the file before
     again = small(path)
 
@@ -2423,7 +2419,55 @@ def test_a_record_is_written_or_counted_whatever_call_on_its_way_the_system_refu
     assert again == tried + 2 if not unknown else again <= tried + 2
 
 
-ENDINGS = [(way, at) for way, (_made, calls) in WAY.items() for at in range(len(calls))]
+ENDINGS = [(way, at) for way, (_made, calls) in WAY.items() for at in range(len(calls))
+           if calls[at][0] != "write"]
+#: The writes of a record's line, which the app can end half way through.
+HALVES = [(way, at) for way, (_made, calls) in WAY.items() for at in range(len(calls))
+          if calls[at][0] == "write"]
+
+
+@pytest.mark.parametrize("way, at", HALVES, ids=[
+    f"{way}, {at} {WAY[way][1][at][0]} {WAY[way][1][at][1]}" for way, at in HALVES])
+def test_a_line_the_app_ends_half_way_through_is_kept_and_nothing_before_it_is_lost(
+        path, monkeypatch, way, at):
+    made, _calls = WAY[way]
+    trail = made(path)
+    before = {file.name: file.read_bytes() for file in trail.files()}
+    shown = [entry.entry_hash for entry in trail.entries]
+    tried = tried_so_far(trail)
+    with monkeypatch.context() as patch:
+        TheSystem(patch, (at, "ended"))
+        with pytest.raises(Ended):
+            trail.record("flash", {"case": way})
+    ended = {file.name: file.read_bytes() for file in trail.files()}
+    assert kept_as_they_were(before, ended) == []
+    again = AuditTrail(path, max_bytes=2000, kept_files=trail._kept_files)
+    assert {file.name: file.read_bytes() for file in again.files()} == ended, (
+        "the start took the half line off")
+    assert not full_with_a_place_empty(again)
+
+    again.record("app_start")
+
+    now = [entry.entry_hash for entry in again.entries]
+    assert [hashed for hashed in now if hashed in shown] == shown, "a record was lost"
+    files = {file.name: file.read_bytes() for file in again.files()}
+    if again.refusal is None:
+        # Each file one place along, oldest first, the half line's file in the first place.
+        assert list(files.values())[:-1] == list(ended.values()), "a file is not kept whole"
+        assert files["audit-trail.1.jsonl"] == ended[C]
+        assert actions(again)[-2:] == [audit_trail.RESTARTED, "app_start"]
+    else:
+        assert again.refusal == Refusal(False, audit_trail.NO_PLACE)
+        assert files == ended and again.not_written() is not None
+    said = [entry.details["mark"] for entry in again.entries
+            if entry.action == audit_trail.UNWRITTEN]
+    counted = again.not_written()
+    assert len(said) == len(set(said)) and (counted is None or counted["mark"] not in said), (
+        "a count said twice")
+    counts, unknown = accounted(again)
+    assert not unknown and tried + 1 <= counts <= tried + 2, "a count too small, or said twice"
+    assert not full_with_a_place_empty(again)
+    assert not list(path.parent.glob("*.tmp*")), "a temporary file is left"
 
 
 @pytest.mark.parametrize("way, at", ENDINGS, ids=[
