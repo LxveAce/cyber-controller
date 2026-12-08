@@ -1304,8 +1304,9 @@ def create_app(
         # A backup only reads the Flipper. Every other op writes it, so the close names it and
         # waits for it, and a second write is refused: what qFlipper-cli does with two is not
         # known.
+        writes = op != "backup"
         release = None
-        if op != "backup":
+        if writes:
             with _start_lock:
                 if _closing.is_set():
                     return _closing_answer()
@@ -1323,10 +1324,12 @@ def create_app(
         finally:
             if release is not None:
                 release()
-        outcome = flash_core.tool_ended(run.code, cli, seen_gone=run.seen_gone)
+        outcome = flash_core.tool_ended(run.code, cli, seen_gone=run.seen_gone,
+                                        writes_board=writes)
         if not outcome.ok:
             log_lines.append(f"[error] {outcome.message}")
-        return jsonify({"ok": outcome.ok, "op": op, "rc": run.code, "log": log_lines})
+        return jsonify({"ok": outcome.ok, "op": op, "rc": run.code, "wrote": outcome.wrote,
+                        "log": log_lines})
 
     @app.route("/api/rayhunter")
     @requires_auth
