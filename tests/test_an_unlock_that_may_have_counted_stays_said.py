@@ -270,6 +270,23 @@ def test_each_failed_write_leaves_the_connection_its_words_describe(rig, opened,
         assert _state(rig)["unlocks_not_known"] == [{"port": "COM3", "words": MAY_HAVE_COUNTED}]
 
 
+@pytest.mark.parametrize("kind", [OSError, ValueError])
+def test_a_transport_that_raises_before_it_took_a_byte_is_still_said_to_have_maybe_counted(
+        rig, opened, kind):
+    # The fake took no bytes, but the exception gives the serial layer no count. The attempt may
+    # have counted.
+    board = _connect(rig, opened)
+    _raises(kind, 0)(board, bytearray())
+
+    response = _unlock(rig, "guess")
+
+    assert board.written() == b""
+    assert (response.status_code, response.get_json()) == (
+        502, {"status": "unknown", "error": MAY_HAVE_COUNTED})
+    assert [details["not_known"] for action, details in rig.audit.records
+            if action == "gate_unlock"] == [True]
+
+
 NO_BYTE_SENT = ("No byte of the password was sent to COM3. Check the connection, then try "
                 "again.")
 
