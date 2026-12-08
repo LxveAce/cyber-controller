@@ -1413,11 +1413,14 @@ class DeviceTab(QWidget):
         if resolved is None:
             return
         cmd = resolved
-        # Safety gate: LABEL + warn on dangerous commands; never block. "Yes" always
-        # proceeds, and Settings -> "Suppress all safety warnings" turns this off.
-        # Reloaded each send so a settings change takes effect immediately.
+        # Read the warning settings on every send. Use the stricter classification from the
+        # device and the firmware selector because the device record may lack a firmware.
+        # Warnings allow confirmation and can be suppressed.
         settings = load_settings()
-        danger = safety.classify(cmd, ci)
+        danger = safety.worst_of(
+            safety.device_danger(cmd, self._dm.get_device(self._active_port)),
+            safety.command_danger(cmd, self._selected_protocol().protocol_name),
+        )
         if safety.should_confirm(danger, settings):
             from PyQt5.QtWidgets import QMessageBox
             reply = QMessageBox.warning(
