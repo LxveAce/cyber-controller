@@ -25,6 +25,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
+from src.core import flash_badges, flash_core
+from src.core.flash_engine import FirmwareProfile, FlashEngine
+
 ROOT = Path(__file__).resolve().parent.parent
 
 #: The app's own runner of a tool. Its callers are listed in their turn.
@@ -38,7 +41,9 @@ WRITES = "WRITES"
 #: It runs with no board work, so no mark can exist for it: a close neither lists it nor
 #: waits for it.
 NO_BOARD_WORK = "NO_BOARD_WORK"
-#: It writes a board, and no other file of the app names it, so nothing runs it today.
+#: It writes a board, and nothing of the app reaches it today: no other file names it. The
+#: qFlipper write of a core profile is reached by no name but by a firmware's profile, and
+#: ``firmwares_that_reach_the_qflipper_write`` holds that way shut.
 NOT_CALLED = "NOT_CALLED"
 KINDS = (RUNNER, READS, ON_THIS_COMPUTER, WRITES, NO_BOARD_WORK, NOT_CALLED)
 
@@ -141,9 +146,10 @@ STARTS = {
         "FirmwareProfile.flash_assets": Start(WRITES, {"_run_stream": 1},
                                               "esptool writes a firmware of the list.",
                                               (BEFORE_AN_ESPTOOL_WRITE,)),
-        "_qflipper_install": Start(WRITES, {"_run_stream": 1},
-                                   "qFlipper writes a Flipper, reached only as a Flipper "
-                                   "profile's flash_assets.", (BEFORE_AN_ESPTOOL_WRITE,)),
+        "_qflipper_install": Start(NOT_CALLED, {"_run_stream": 1},
+                                   "qFlipper writes a Flipper as a core profile's flash_assets, "
+                                   "and the engine hands every Flipper firmware to _tool_writes "
+                                   "and none to esptool's flash."),
         "flash_suicide": Start(NOT_CALLED, {"_run_stream": 1},
                                "esptool writes a Suicide Marauder bundle, and nothing calls "
                                "it."),
@@ -400,6 +406,55 @@ def test_each_entry_has_one_of_the_kinds_and_a_sentence():
         for place, entry in places.items():
             assert entry.kind in KINDS, (file, place)
             assert entry.why.endswith("."), (file, place)
+
+
+def firmwares_that_reach_the_qflipper_write(paths) -> list[str]:
+    """Find profiles routed through the esptool path whose flash_assets call actually writes
+    with qFlipper.
+    """
+    engine = FlashEngine()
+    reach = []
+    for path in paths:
+        profile = FirmwareProfile.from_file(path)
+        core = flash_core.PROFILES.get(profile.core_id)
+        if (engine._backends.get(engine._backend_for(profile)) == engine._flash_esptool
+                and getattr(core, "backend", "") == "qflipper"):
+            reach.append(path.name)
+    return reach
+
+
+def test_no_firmware_of_the_app_reaches_the_qflipper_write_of_a_core_profile():
+    assert firmwares_that_reach_the_qflipper_write(flash_badges.profiles().values()) == []
+
+
+def test_a_firmware_written_by_esptool_with_a_qflipper_core_reaches_the_qflipper_write(
+        monkeypatch, tmp_path):
+    """Confirm that the profile reaches qFlipper through flash_assets."""
+    path = tmp_path / "a-flipper-flashed-by-esptool.json"
+    path.write_text('{"id": "flipper_momentum", "name": "A Flipper flashed by esptool", '
+                    '"backend": "esptool"}', encoding="utf-8")
+    core, written = flash_core.PROFILES["momentum"], []
+
+    def download(build, cache, on_line):
+        package = tmp_path / build["name"]
+        package.write_bytes(b"\x1f\x8b" + bytes(64))
+        return str(package)
+
+    def qflipper_install(app_path, on_line):
+        written.append(Path(app_path).name)
+        return 0
+
+    monkeypatch.setattr(flash_core, "read_board", lambda port, on_line: flash_core.Board(
+        "esp32", 4))
+    monkeypatch.setattr(core, "latest_release", lambda: ("v1", [
+        {"name": "flipper-z-f7-update.tgz", "url": "https://example.invalid/f7.tgz",
+         "chip": "flipper"}]))
+    monkeypatch.setattr(flash_core, "download_variant_image", download)
+    monkeypatch.setattr(flash_core, "_qflipper_install", qflipper_install)
+
+    assert firmwares_that_reach_the_qflipper_write([path]) == [path.name]
+    FlashEngine().flash_outcome("PORT-OF-A-TEST", FirmwareProfile.from_file(path))
+    assert written == ["flipper-z-f7-update.tgz"]
 
 
 def test_the_end_of_a_flash_that_was_asked_to_stop_makes_the_mark():
