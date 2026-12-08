@@ -192,6 +192,84 @@ def test_one_ports_answer_does_not_end_the_others(rig, opened):
     assert _state(rig)["unlocks_not_known"] == []
 
 
+def _closed(board, wire):
+    board.is_open = False
+
+
+def _takes_none(board, wire):
+    board.write = lambda payload: 0
+
+
+def _takes_three(board, wire):
+    def write(payload):
+        wire.extend(payload[:3])
+        return 3
+    board.write = write
+
+
+def _flush_fails(board, wire):
+    def write(payload):
+        wire.extend(payload)
+        return len(payload)
+
+    def flush():
+        raise OSError("flush broke")
+    board.write, board.flush = write, flush
+
+
+def _raises(kind, taken):
+    def breaks(board, wire):
+        def write(payload):
+            wire.extend(payload[:taken])
+            raise kind("transport broke")
+        board.write = write
+    return breaks
+
+
+LINE = b"unlock guess\n"
+# Each way the review found the write to fail, what the stand-in's wire then held, the answer's
+# code, and the connection after it: its state, and whether the safety state lists its gate.
+FAILED_WRITES = {
+    "port closed before the write": (_closed, b"", 500, "CONNECTED", True),
+    "the port takes none": (_takes_none, b"", 500, "ERROR", False),
+    "the port takes three bytes": (_takes_three, LINE[:3], 502, "ERROR", False),
+    "flush fails after all": (_flush_fails, LINE, 502, "ERROR", False),
+    "OSError after none": (_raises(OSError, 0), b"", 502, "ERROR", False),
+    "OSError after three bytes": (_raises(OSError, 3), LINE[:3], 502, "ERROR", False),
+    "OSError after all": (_raises(OSError, len(LINE)), LINE, 502, "ERROR", False),
+    "ValueError after none": (_raises(ValueError, 0), b"", 502, "ERROR", False),
+    "ValueError after three bytes": (_raises(ValueError, 3), LINE[:3], 502, "ERROR", False),
+    "ValueError after all": (_raises(ValueError, len(LINE)), LINE, 502, "ERROR", False),
+}
+MAY_HAVE_COUNTED = (
+    "The password may have reached the Dead Man's Switch gate on COM3, and the gate may have "
+    "counted it as a wrong attempt. The write began and then failed, so the app cannot tell. "
+    "The gate erases the board after " + MOST_WRONG + " wrong ones. Do not type the password "
+    "again yet. The connection to COM3 failed with the write, and the app shows no gate for "
+    "COM3 until it is connected again. Connect COM3 again and read what the board prints first: "
+    "its prompt again, or the attempts it has left. If it prints nothing, check the board "
+    "itself before you try again.")
+
+
+@pytest.mark.parametrize("failure", list(FAILED_WRITES))
+def test_each_failed_write_leaves_the_connection_its_words_describe(rig, opened, failure):
+    breaks, wire_held, status, state, gate_listed = FAILED_WRITES[failure]
+    board = _connect(rig, opened)
+    wire = bytearray()
+    breaks(board, wire)
+
+    response = _unlock(rig, "guess")
+
+    assert (response.status_code, bytes(wire)) == (status, wire_held)
+    conn = rig.dm.get_connection("COM3")
+    assert (conn.state.name, conn.is_connected) == (state, state == "CONNECTED")
+    assert bool(_state(rig)["gates"]) is gate_listed
+    if status == 502:
+        assert response.get_json() == {"status": "unknown", "error": MAY_HAVE_COUNTED}
+        assert _state(rig)["unlocks_not_known"] == [{"port": "COM3", "words": MAY_HAVE_COUNTED}]
+        assert "Wait for the board's next line" not in MAY_HAVE_COUNTED
+
+
 GATE = {"port": "COM3", "prompt": PROMPT_LINE, "notice": "", "attempts_left": None,
         "erase_asked": False, "sure": True, "why": ""}
 NOT_SHOWING = "COM3 is not waiting at a Dead Man's Switch prompt."

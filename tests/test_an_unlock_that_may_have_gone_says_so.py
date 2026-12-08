@@ -1,8 +1,8 @@
 """An unlock of a Dead Man's Switch whose write began and then failed may have reached the gate.
 
 A gate counts a wrong password it read toward erasing its board. So the workspace says that the
-attempt may have counted, how few wrong ones erase the board, and to wait for the board's next
-line, and the activity log keeps the attempt without the password. An unlock that certainly did
+attempt may have counted, how few wrong ones erase the board, and to connect the port again and
+read what the board prints, and the activity log keeps the attempt without the password. An unlock that certainly did
 not go is never told so: it stays an error, or a refusal that says nothing was sent.
 
 The boards stand in on COM3: a stand-in connection, or the app's real serial connection over a
@@ -50,8 +50,10 @@ MAY_HAVE_COUNTED = (
     "The password may have reached the Dead Man's Switch gate on COM3, and the gate may have "
     "counted it as a wrong attempt. The write began and then failed, so the app cannot tell. "
     "The gate erases the board after " + MOST_WRONG + " wrong ones. Do not type the password "
-    "again yet. Wait for the board's next line: its prompt again, or the attempts it has left. "
-    "If the board prints nothing, check the board itself before you try again.")
+    "again yet. The connection to COM3 failed with the write, and the app shows no gate for "
+    "COM3 until it is connected again. Connect COM3 again and read what the board prints first: "
+    "its prompt again, or the attempts it has left. If it prints nothing, check the board "
+    "itself before you try again.")
 NOT_SENT = "internal error sending the unlock"
 CANNOT_BE_SENT = ("The password has a character that cannot be sent to the board. Nothing was "
                   "sent.")

@@ -117,14 +117,16 @@ _MAX_CONTENT_LENGTH = 256 * 1024
 _MAX_COMMAND_LEN = 256
 SENT_NOT_KNOWN = ("The command may have reached {port}. The write began and then failed, so the "
                   "app cannot tell. Check the board before you send it again.")
-#: An unlock whose write raised after the port may have taken some of it. A gate counts a wrong
-#: password it read toward erasing its board.
+#: A failed write may still count toward erasing the board. The failure also
+#: puts the connection in an error state, so the gate disappears until reconnect.
 GATE_NOT_KNOWN = (
     "The password may have reached the Dead Man's Switch gate on {port}, and the gate may have "
     "counted it as a wrong attempt. The write began and then failed, so the app cannot tell. "
     "The gate erases the board after {most} wrong ones. Do not type the password again yet. "
-    "Wait for the board's next line: its prompt again, or the attempts it has left. If the "
-    "board prints nothing, check the board itself before you try again.")
+    "The connection to {port} failed with the write, and the app shows no gate for {port} "
+    "until it is connected again. Connect {port} again and read what the board prints first: "
+    "its prompt again, or the attempts it has left. If it prints nothing, check the board "
+    "itself before you try again.")
 _MAX_LABEL_LEN = 64
 
 
