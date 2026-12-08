@@ -148,6 +148,20 @@ def test_a_read_error_that_repeats_the_step_says_its_kind_and_not_its_text(tmp_p
     assert pieces(messages, ended, logged(caplog)) == []
 
 
+@pytest.mark.parametrize("reply, words", [
+    (lambda _timeout: "something else", "the reply did not match what this step expects"),
+    (lambda _timeout: 1 / 0, "the reply could not be read"),
+], ids=["a reply that does not match", "a reply that cannot be read"])
+def test_a_failed_check_names_its_step_and_the_count_of_steps(tmp_path, reply, words):
+    steps = [MacroStep("scanall"), MacroStep(JOIN, expected_response=SECRET),
+             MacroStep("stopscan")]
+
+    sent, _messages, ended = played(tmp_path, steps, read_response=reply)
+
+    assert sent == ["scanall", JOIN]
+    assert ended == [(False, f"Step 2 of 3: {words}. The macro stopped here.")]
+
+
 @pytest.mark.parametrize("failure", ["send", "read"])
 def test_an_error_that_repeats_the_step_through_the_workspace_shows_no_password(
         web, monkeypatch, caplog, failure):
