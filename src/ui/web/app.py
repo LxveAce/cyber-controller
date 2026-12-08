@@ -1264,15 +1264,22 @@ def create_app(
     @requires_csrf
     def api_qflipper_control():
         """Run one qFlipper-cli device-management op on a connected Flipper: update (official firmware),
-        backup / restore (internal storage), erase, wipe. Destructive ops (erase/wipe, and update which
-        overwrites custom firmware) require ``confirm: true``. qFlipper-cli finds the Flipper over USB
-        itself, so no COM port is passed. Never reports success on a no-op."""
+        backup / restore (internal storage), erase, wipe. Destructive ops (restore, erase, wipe,
+        and update which overwrites custom firmware) require ``confirm: true``. A backup or restore
+        names a folder of this computer, so it is taken only from a request made at it.
+        qFlipper-cli finds the Flipper over USB itself, so no COM port is passed. Never reports
+        success on a no-op."""
         from src.core import flash_core, qflipper_tool
         data = _json_body()
         op = str(data.get("op", "")).strip()
         meta = qflipper_tool.CONTROL_OPS.get(op)
         if meta is None:
             return jsonify({"error": f"unknown qFlipper op: {op or '(none)'}"}), 400
+        # Only a local user may choose a backup or restore folder on this computer.
+        if op in ("backup", "restore") and not gate_api.made_here(bool(trusted_proxy_ips)):
+            return jsonify({"error": "not_here", "message": (
+                "A Flipper is backed up to, or restored from, a folder only at this computer: "
+                "in the app's own window, or in a browser on it.")}), 403
         tools = qflipper_tool.find_qflipper()
         if not tools.cli:
             return jsonify({"error": "qFlipper-cli not installed — use Get qFlipper first"}), 409
