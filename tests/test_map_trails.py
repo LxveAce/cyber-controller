@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -386,6 +387,74 @@ def test_a_second_save_waits_for_the_first_and_decides_on_what_it_left(
         assert isinstance(answer, map_trails.NameTaken) and answer.name == "meet.geojson"
         assert map_trails.load("meet.geojson") == [(1.0, 1.0)]
     assert _trails(store) == ["meet.geojson"]
+
+
+class HeldClock:
+    """A clock that moves only when the save sleeps."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps = 0
+
+    def sleep(self, seconds):
+        self.sleeps += 1
+        self.now += seconds
+
+
+BUSY_WORDS = ("Another save of a trail kept the trails folder busy, so meet.geojson was not "
+              "saved. Any trail kept under that name is as it was. You can try again.")
+
+
+@contextlib.contextmanager
+def _held_elsewhere(store):
+    """The folder's lock, held as another copy of the app holds it."""
+    fd = os.open(str(store / NAMES_LOCK), os.O_RDWR | os.O_CREAT)
+    try:
+        _lock_raw(fd)
+        try:
+            yield
+        finally:
+            _unlock_raw(fd)
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.parametrize("yes", ["", "meet.geojson"])
+def test_names_held_past_the_wait_save_nothing_and_say_so(store, monkeypatch, yes):
+    map_trails.save("meet", [[0, 0]])
+    before = (store / "meet.geojson").read_bytes()
+    clock = HeldClock()
+    monkeypatch.setattr(kept_files, "names_locked", _given(clock=lambda: clock.now,
+                                                           sleep=clock.sleep))
+    with _held_elsewhere(store):
+        with pytest.raises(map_trails.NameInProgress) as refused:
+            map_trails.save("meet", [[1, 1]], replace_name=yes)
+    assert str(refused.value) == BUSY_WORDS
+    assert kept_files.NAMES_WAIT_SECONDS == 10.0
+    assert 10.0 <= clock.now < 10.0 + 2 * kept_files._NAMES_TRY_EVERY
+    assert (store / "meet.geojson").read_bytes() == before
+    assert _trails(store) == ["meet.geojson"]
+    assert not _names_held(store)
+    assert map_trails.save("meet", [[2, 2]], replace_name="meet.geojson") == "meet.geojson"
+
+
+def test_names_let_go_within_the_wait_are_taken(store, monkeypatch):
+    clock = HeldClock()
+    fd = os.open(str(store / NAMES_LOCK), os.O_RDWR | os.O_CREAT)
+    try:
+        _lock_raw(fd)
+
+        def sleep(seconds):
+            clock.sleep(seconds)
+            if clock.sleeps == 3:
+                _unlock_raw(fd)
+
+        monkeypatch.setattr(kept_files, "names_locked", _given(clock=lambda: clock.now,
+                                                               sleep=sleep))
+        assert map_trails.save("meet", [[1, 1]]) == "meet.geojson"
+    finally:
+        os.close(fd)
+    assert clock.sleeps == 3
 
 
 OLD_MARKS = {

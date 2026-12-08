@@ -28,12 +28,12 @@ class NameTaken(Exception):
 
 
 class NameInProgress(Exception):
-    """Another save holds this trail's exact name."""
+    """Another save held the trails folder for longer than a save waits."""
 
     def __init__(self, name: str):
-        super().__init__(f"A trail called {name} is held because another save of that name "
-                         "is under way, so nothing was saved. The trail kept under that name "
-                         "is as it was. You can try again.")
+        super().__init__(f"Another save of a trail kept the trails folder busy, so {name} was "
+                         "not saved. Any trail kept under that name is as it was. You can try "
+                         "again.")
 
 
 class NameMarkLeft(Exception):
@@ -168,16 +168,19 @@ def save(name, points, *, replace_name: str = "") -> str:
             kept_files.secure_file(part)
             f.write(content)
         typed = os.path.join(folder, file_name)
-        with kept_files.names_locked(folder):
-            kept_name = _kept_spelling(folder, file_name)
-            if kept_name is not None and replace_name != kept_name:
-                raise NameTaken(kept_name)
-            if (kept_name is None and os.path.lexists(typed)
-                    and (os.path.islink(typed) or not os.path.isdir(typed))
-                    and replace_name != file_name):
-                raise NameTaken(file_name)
-            saved_name = kept_name or file_name
-            os.replace(part, os.path.join(folder, saved_name))
+        try:
+            with kept_files.names_locked(folder):
+                kept_name = _kept_spelling(folder, file_name)
+                if kept_name is not None and replace_name != kept_name:
+                    raise NameTaken(kept_name)
+                if (kept_name is None and os.path.lexists(typed)
+                        and (os.path.islink(typed) or not os.path.isdir(typed))
+                        and replace_name != file_name):
+                    raise NameTaken(file_name)
+                saved_name = kept_name or file_name
+                os.replace(part, os.path.join(folder, saved_name))
+        except kept_files.NamesBusy:
+            raise NameInProgress(file_name) from None
     except OSError as refused:
         words = ("The trail could not be written to the disk, so it was not saved. "
                  "Any trail kept under that name before is as it was.")

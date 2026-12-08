@@ -215,6 +215,33 @@ def test_a_copy_ended_while_it_holds_the_names_holds_nothing_after(store, copies
     assert _trails(store) == sorted([left[0], "meet.geojson"])
 
 
+def test_a_copy_that_keeps_the_names_past_the_wait_leaves_the_trail_as_it_was(
+        store, copies, monkeypatch):
+    map_trails.save("meet", [[0, 0]])
+    before = (store / "meet.geojson").read_bytes()
+    copies.start("A", "meet", [[1, 1]], yes="meet.geojson", pause="before-move")
+    copies.at("A-decided")
+    now = [0.0]
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr(kept_files, "names_locked",
+                        _given(kept_files.names_locked, clock=lambda: now[0], sleep=sleep))
+    with pytest.raises(map_trails.NameInProgress) as refused:
+        map_trails.save("meet", [[2, 2]], replace_name="meet.geojson")
+    assert str(refused.value) == (
+        "Another save of a trail kept the trails folder busy, so meet.geojson was not saved. "
+        "Any trail kept under that name is as it was. You can try again.")
+    assert now[0] >= kept_files.NAMES_WAIT_SECONDS
+    assert (store / "meet.geojson").read_bytes() == before
+    assert [p for p in _trails(store) if p.endswith(".part")] != []
+    copies.started["A"].kill()
+    copies.started["A"].communicate()
+    assert (store / "meet.geojson").read_bytes() == before
+    assert map_trails.load("meet.geojson") == [(0.0, 0.0)]
+
+
 def _given(names_locked, **how):
     def locked(folder):
         return names_locked(folder, **how)

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
 import conftest
 import pytest
 
-from src.core import map_trails
+from src.core import kept_files, map_trails
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
@@ -132,6 +133,38 @@ def test_list_and_open_report_disk_refusals_without_a_path(rig, monkeypatch):
     assert opened.status_code == 500
     assert opened.get_json() == {
         "error": "one.geojson could not be read. The system said: Input/output error."}
+
+
+def test_a_save_that_waited_too_long_for_the_folder_says_so(rig, an_empty_store, monkeypatch):
+    client = rig()
+    name = map_trails.save("meet", [[0, 0]])
+    before = (an_empty_store / name).read_bytes()
+    names_locked = kept_files.names_locked
+    now = [0.0]
+
+    def past_the_wait(folder):
+        def sleep(seconds):
+            now[0] += seconds
+        return names_locked(folder, clock=lambda: now[0], sleep=sleep)
+
+    monkeypatch.setattr(kept_files, "names_locked", past_the_wait)
+    fd = os.open(str(an_empty_store / "names.lock"), os.O_RDWR | os.O_CREAT)
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        response = client.post(TRAILS, json={"name": "meet", "points": [[1, 2]],
+                                             "replace": name}, headers=TOKEN)
+    finally:
+        os.close(fd)
+    assert response.status_code == 409
+    assert response.get_json() == {"error": (
+        "Another save of a trail kept the trails folder busy, so meet.geojson was not saved. "
+        "Any trail kept under that name is as it was. You can try again.")}
+    assert (an_empty_store / name).read_bytes() == before
 
 
 def test_routes_end_a_wordless_disk_error_before_the_system_said(rig, monkeypatch):
