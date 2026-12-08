@@ -66,6 +66,7 @@ def test_save_list_open_and_replace_one_kept_trail(rig, an_empty_store, monkeypa
     again = client.post(TRAILS, json={"name": "Morning drive", "points": [[5, 6]]},
                         headers=TOKEN)
     assert again.status_code == 409
+    assert "exists" in again.get_json()
     assert again.get_json()["exists"] == name
     assert "nothing was saved" in again.get_json()["error"]
     assert (an_empty_store / name).read_bytes() == old

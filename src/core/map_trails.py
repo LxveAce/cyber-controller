@@ -94,7 +94,7 @@ def _stem(name) -> str:
     return stem
 
 
-def _validated(points) -> list[tuple[float, float]]:
+def _validated(points) -> list[tuple[int | float, int | float]]:
     if not isinstance(points, list) or not points:
         raise NotATrail("The trail has no point, so nothing was saved.")
     if len(points) > MOST_POINTS:
@@ -106,7 +106,7 @@ def _validated(points) -> list[tuple[float, float]]:
                 and _in_range(point[0], point[1])):
             raise NotATrail(f"Point {place} of the trail is not a latitude and a longitude, "
                            "so nothing was saved.")
-        checked.append((float(point[0]), float(point[1])))
+        checked.append((point[0], point[1]))
     return checked
 
 

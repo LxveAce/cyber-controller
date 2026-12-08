@@ -38,7 +38,7 @@ def test_the_reader_keeps_good_points_and_refuses_whole_over_a_bound():
     coords = doc["features"][0]["geometry"]["coordinates"]
     coords[1:1] = [[2, 1, 100], ["x", 2], [True, 2], [None, 2],
                    [float("nan"), 2], [float("inf"), 2], [-float("inf"), 2],
-                   [10**400, 2], [0, 91], [181, 0], [2]]
+                   [0, 91], [181, 0], [10**400, 2], [2]]
     doc["features"].append(trail_to_geojson([(5.0, 6.0)])["features"][0])
     assert map_trails.read(json.dumps(doc).encode()) == [(1.0, 2.0), (1.0, 2.0),
                                                           (3.0, 4.0), (5.0, 6.0)]
@@ -104,7 +104,7 @@ def test_seeded_broken_files_match_an_independent_judge():
                                 for _ in range(rng.randint(1, 60))])
         data = json.dumps(doc).encode()
         for _ in range(rng.randint(1, 3)):
-            choice = rng.randrange(10)
+            choice = rng.randrange(11)
             if choice == 0:
                 data = data[:rng.randrange(len(data) + 1)]
             elif choice == 1:
@@ -119,12 +119,15 @@ def test_seeded_broken_files_match_an_independent_judge():
             elif choice == 6:
                 data = data.replace(b'"LineString"', b'"Point"')
             elif choice == 7:
-                data = data.replace(b'"features": [', b'"features": 1, "old": [')
+                value = rng.choice([b"1", b"{}", b'"x"'])
+                data = data.replace(b'"features": [', b'"features": ' + value + b', "old": [')
             elif choice == 8:
                 data = (b"\xef\xbb\xbf" + data if rng.randrange(2)
                         else data.decode(errors="replace").encode("utf-16"))
-            else:
+            elif choice == 9:
                 data = data.ljust(1024 * 1024 + 1, b" ")
+            else:
+                data = _bytes([(1.0, 2.0)] * 5001)
         expected = _judge(data)
         if expected is None:
             with pytest.raises(map_trails.NotATrail):
@@ -157,6 +160,13 @@ def test_a_new_trail_is_whole_before_it_takes_its_name(store, monkeypatch):
     assert len(secured) == 1 and secured[0][0].suffix == ".part"
     assert secured[0][0].parent == store
     assert secured[0][1] == b""
+
+
+def test_saved_numbers_keep_the_geojson_format_the_page_sent(store):
+    points = [[1, 2], [3.5, 4.5]]
+    name = map_trails.save("numbers", points)
+    assert (store / name).read_bytes() == json.dumps(
+        map_trails.to_geojson(points), separators=(",", ":")).encode()
 
 
 def test_an_existing_trail_needs_yes_for_its_exact_name(store):
@@ -226,6 +236,7 @@ def test_a_failed_part_write_or_move_keeps_the_old_bytes(store, monkeypatch):
     with pytest.raises(map_trails.NotWritten, match="No space left on device"):
         map_trails.save("old", [[3, 4]], replace_name=name)
     monkeypatch.delattr(map_trails, "open")
+    assert (store / name).exists()
     assert (store / name).read_bytes() == old
     assert sorted(p.name for p in store.iterdir()) == [name]
 
@@ -239,6 +250,7 @@ def test_a_failed_part_write_or_move_keeps_the_old_bytes(store, monkeypatch):
         map_trails.save("old", [[3, 4]], replace_name=name)
     with pytest.raises(map_trails.NotWritten):
         map_trails.save("new", [[3, 4]])
+    assert (store / name).exists()
     assert (store / name).read_bytes() == old
     assert sorted(p.name for p in store.iterdir()) == [name]
 
@@ -250,7 +262,7 @@ def test_a_failed_part_write_or_move_keeps_the_old_bytes(store, monkeypatch):
 
     monkeypatch.setattr(map_trails.os, "replace", inspect_replace)
     map_trails.save("old", [[3, 4]], replace_name=name)
-    assert seen == [(json.dumps(map_trails.to_geojson([(3.0, 4.0)]),
+    assert seen == [(json.dumps(map_trails.to_geojson([[3, 4]]),
                                 separators=(",", ":")).encode(), old)]
 
 
