@@ -359,21 +359,28 @@ def test_reset_report_and_write_use_one_locked_snapshot(store, monkeypatch):
     writer_attempted = threading.Event()
     reset_id = []
     writer_id = []
+    lock_depth = {}
+    snapshot_locked = []
     real_lock = settings._WRITE_LOCK
     real_load = settings.load_settings
 
     class ObservedLock:
         def __enter__(self):
-            if threading.get_ident() in writer_id:
+            ident = threading.get_ident()
+            if ident in writer_id:
                 writer_attempted.set()
             real_lock.acquire()
+            lock_depth[ident] = lock_depth.get(ident, 0) + 1
 
         def __exit__(self, *_error):
+            ident = threading.get_ident()
+            lock_depth[ident] -= 1
             real_lock.release()
 
     def held_load():
         current = real_load()
         if threading.get_ident() in reset_id:
+            snapshot_locked.append(lock_depth.get(threading.get_ident(), 0) > 0)
             reset_id.clear()
             entered.set()
             assert release.wait(10)
@@ -403,6 +410,7 @@ def test_reset_report_and_write_use_one_locked_snapshot(store, monkeypatch):
             settle(second, write_outcome)
     assert result[1] == ["uploads.wigle_token"]
     assert result[2] == 0
+    assert snapshot_locked == [True]
     assert settings.load_settings()["future"]["token"] == "new-token"
 
 
