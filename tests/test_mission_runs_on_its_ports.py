@@ -122,10 +122,13 @@ def test_the_port_of_a_skipped_step_is_not_opened(tmp_path, boards, waits):
 
 def test_a_port_that_is_not_there_stops_every_line(tmp_path, capsys, boards, waits):
     conns = boards(COM3=Marauder())
+    opened = []
+    connect = conns["COM3"].connect
+    conns["COM3"].connect = lambda: (opened.append("COM3"), connect())
 
     code = main([mission(tmp_path, ("COM3", "scan"), ("COM9", "scan")), "--execute"])
 
-    assert conns["COM3"].written == []
+    assert conns["COM3"].written == [] and opened == []
     assert capsys.readouterr().out.splitlines() == [
         "COM9 is not among this computer's serial ports.", NOTHING_SENT]
     assert code == 1
@@ -144,6 +147,7 @@ def test_a_port_that_cannot_be_opened_stops_every_line(tmp_path, capsys, boards,
 
     assert conns["COM3"].written == [] and conns["COM4"].written == []
     assert capsys.readouterr().out.splitlines() == [
+        "COM3 was opened and closed again. Its board may have restarted.",
         "COM4 could not be opened: Access is denied. Another program, the app among them, may "
         "be using it.", NOTHING_SENT]
     assert code == 1

@@ -533,3 +533,43 @@ def test_where_every_line_went_the_last_words_do_not_ask_to_find_out(tmp_path, m
 
     assert code == 0
     assert capsys.readouterr().out.splitlines()[-1] == MAY_RUN.format("PORT1")
+
+
+MISSING = "{port} is not among this computer's serial ports."
+NOT_OPENED = ("{port} could not be opened: Access is denied. Another program, the app among "
+              "them, may be using it.")
+REOPENED = "{port} was opened and closed again. Its board may have restarted."
+NOT_TRIED = "{port} was not tried."
+FOUR = tuple(MissionStep(f"PORT{n}", "scan") for n in range(1, 5))
+
+
+def _opened(manager: Manager) -> list[str]:
+    return [event[1] for event in manager.events if event[0] == "open"]
+
+
+def test_a_port_that_is_not_there_is_named_and_no_port_is_opened(tmp_path, monkeypatch, capsys):
+    manager = Manager(["PORT1", "PORT3"])
+
+    code = run_command(monkeypatch, tmp_path, manager, *FOUR)
+
+    assert _opened(manager) == [] and manager.writes == []
+    assert capsys.readouterr().out.splitlines() == [
+        MISSING.format(port="PORT2"), MISSING.format(port="PORT4"), NOTHING_SENT]
+    assert code == 1 and manager.closed
+
+
+@pytest.mark.parametrize("failed", [1, 2, 4])
+def test_an_open_that_fails_stops_the_opens_after_it(tmp_path, monkeypatch, capsys, failed):
+    names = [f"PORT{n}" for n in range(1, 5)]
+    manager = Manager(names, fail_open=(f"PORT{failed}",))
+
+    code = run_command(monkeypatch, tmp_path, manager, *FOUR)
+
+    assert _opened(manager) == names[:failed] and manager.writes == []
+    assert not any(event[0] == "listen" for event in manager.events)
+    assert capsys.readouterr().out.splitlines() == [
+        *(REOPENED.format(port=name) for name in names[:failed - 1]),
+        NOT_OPENED.format(port=f"PORT{failed}"),
+        *(NOT_TRIED.format(port=name) for name in names[failed:]),
+        NOTHING_SENT]
+    assert code == 1 and manager.closed

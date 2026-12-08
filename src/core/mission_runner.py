@@ -92,6 +92,9 @@ NOT_OPENED = ("{port} could not be opened: {error}. Another program, the app amo
 AT_GATE = ("{port} shows its Dead Man's Switch prompt. Unlock it in the workspace, then run the "
            "mission again.")
 CLOSED = "The connection to {port} closed while it was being opened."
+#: Said, after an open that failed, of each port opened before it and of each one after it.
+REOPENED = "{port} was opened and closed again. Its board may have restarted."
+NOT_TRIED = "{port} was not tried."
 NOTHING_SENT = "Nothing was sent to any board."
 #: What ``--execute`` says last of the ports lines went to, or may have gone to.
 MAY_RUN = ("Lines went, or may have gone, to {ports}. A board may still be running what it was "
@@ -416,24 +419,26 @@ def _open_ports(dm: DeviceManager, ports: list[str], baud: int,
     """Open each of *ports* at *baud*, then give each its settle time to show a Dead Man's
     Switch prompt. Nothing is written. Gives the binding of each port that opened and shows no
     prompt, and what is said of every other one. Each port goes into *begun* as its open begins,
-    so that a caller this is cut short in knows which boards an open may have restarted."""
+    so that a caller this is cut short in knows which boards an open may have restarted.
+
+    An open can restart a board, so none is opened when a port is missing from the scan, and
+    none after an open that failed."""
     scanned = {device.port: device for device in dm.scan_ports()}
-    opened: list[str] = []
-    said: list[str] = []
-    for port in ports:
-        if port not in scanned:
-            said.append(MISSING.format(port=port))
-            continue
+    missing = [MISSING.format(port=port) for port in ports if port not in scanned]
+    if missing:
+        return {}, missing
+    for index, port in enumerate(ports):
         dm.add_device(scanned[port])
         begun.append(port)
         try:
             dm.open_connection(port, baud)
         except Exception as error:  # noqa: BLE001 - the system's reason is told as it is
-            said.append(NOT_OPENED.format(port=port, error=str(error).rstrip(".")))
-            continue
-        opened.append(port)
+            return {}, [*(REOPENED.format(port=before) for before in ports[:index]),
+                        NOT_OPENED.format(port=port, error=str(error).rstrip(".")),
+                        *(NOT_TRIED.format(port=after) for after in ports[index + 1:])]
     bindings: dict[str, ConnectionBinding] = {}
-    for port in opened:
+    said: list[str] = []
+    for port in ports:
         state = dm.listen(port)
         bound = dm.bind(port)
         if state is PortState.GATED:
