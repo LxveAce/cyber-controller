@@ -9,19 +9,25 @@ import pytest
 
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.device_manager import DeviceManager, NotIdentified, Origin, PortState
+from src.core.serial_handler import ConnectionState, SerialConnection
 from src.models.device import Device
+from src.protocols import PROTOCOL_DISPLAY_NAMES, driver_type_for
 from tests.support.sim_marauder import HELP
 from tests.test_broadcast import _Bus
+from tests.test_bytes_are_heard import _Reads
 from tests.test_identify_a_name_through_the_reader import (
     END_IDS,
     ENDS,
     PLACES,
     PORT,
     answer,
+    crlf,
     identify,
+    placed,
 )
+from tests.test_identify_names_every_kept_answer_as_before import TABLE
 from tests.test_identify_names_no_firmware_without_a_command_line import asked, row
-from tests.test_identify_says_when_two_firmwares_answer import two
+from tests.test_identify_says_when_two_firmwares_answer import kept, two
 from tests.test_stop_chosen_firmware import ChoiceBoard
 from tests.test_target_action_run import Bench
 from tests.test_web_reform import _client, _close_apps, _creds, _ProbeConn  # noqa: F401
@@ -36,13 +42,6 @@ CLEAN = ("#help", *HELP)
 CONTESTED = (*CLEAN, "AT+", "AT+", "AT+")
 #: A second board, named Marauder by its clean answer.
 NAMED = "OTHER-PORT-FOR-A-TEST"
-
-
-def kept(first: str, second: str, had: str) -> str:
-    """What a board known to run *had* is told when *first* and *second* claim its lines."""
-    return (f"{PORT} printed lines that name both {first} and {second}. A device nearby can send "
-            f"a name that looks like a firmware's own line, so the app took neither and kept "
-            f"{had}. This answer does not prove it.")
 
 
 @pytest.mark.parametrize("place", PLACES)
@@ -87,17 +86,23 @@ def test_a_firmware_chosen_by_hand_gets_its_own_note_and_not_the_two(monkeypatch
 
 
 class _Answers(ChoiceBoard):
-    """A board that answers ``help`` with *lines* as it is written, and nothing else."""
+    """A board that answers ``help`` with *data* as it is written, and nothing else. The app's
+    own serial reader cuts the bytes into lines, as it cuts what a board prints."""
 
-    def __init__(self, port: str, lines) -> None:
+    def __init__(self, port: str, data: bytes) -> None:
         super().__init__(port)
-        self.lines = lines
+        self.data = data
+        self._reader = SerialConnection(port)
+        self._reader._serial = _Reads(self._reader, [])
+        self._reader._set_state(ConnectionState.CONNECTED)
+        self._reader.on_line(self.prints)
 
     def write(self, text: str) -> None:
         super().write(text)
         if text.strip() == "help":
-            for line in self.lines:
-                self.prints(line)
+            self._reader._serial._reads.append(self.data)
+            self._reader._stop_event.clear()
+            self._reader._reader_loop()
 
 
 @pytest.fixture
@@ -108,7 +113,7 @@ def bench(monkeypatch):
 @pytest.mark.parametrize("origin", [Origin.PERSON, Origin.IDENTIFY_ON_CONNECT])
 def test_identify_through_the_manager_leaves_a_contested_board_unknown(bench, origin):
     bench.dm._identify_on_connect = lambda: True
-    board = bench.plug(PORT, "", board=_Answers(PORT, CONTESTED), known=False)
+    board = bench.plug(PORT, "", board=_Answers(PORT, crlf(*CONTESTED)), known=False)
 
     result = bench.dm.identify(PORT, origin=origin, settle=0)
 
@@ -129,8 +134,8 @@ def stop_all(bench):
 
 
 def test_stop_all_sends_nothing_to_a_board_a_forged_first_answer_left_unnamed(bench):
-    named = bench.plug(NAMED, "", board=_Answers(NAMED, CLEAN), known=False)
-    forged = bench.plug(PORT, "", board=_Answers(PORT, CONTESTED), known=False)
+    named = bench.plug(NAMED, "", board=_Answers(NAMED, crlf(*CLEAN)), known=False)
+    forged = bench.plug(PORT, "", board=_Answers(PORT, crlf(*CONTESTED)), known=False)
     assert bench.dm.identify(NAMED, origin=Origin.PERSON, settle=0).firmware == "marauder"
     assert bench.dm.identify(PORT, origin=Origin.PERSON, settle=0).not_sure == "two"
 
@@ -146,7 +151,7 @@ def test_stop_all_sends_nothing_to_a_board_a_forged_first_answer_left_unnamed(be
 def test_limit_a_board_that_kept_its_name_gets_that_name_s_stop_with_no_word_of_doubt(bench):
     # Set when it was connected, not by a person. Its own line is not in the answer, so the
     # answer proves nothing, and STOP ALL still sends GhostESP's stop as for any such board.
-    board = bench.plug(PORT, "ghost-esp", board=_Answers(PORT, CONTESTED), known=False)
+    board = bench.plug(PORT, "ghost-esp", board=_Answers(PORT, crlf(*CONTESTED)), known=False)
     result = bench.dm.identify(PORT, origin=Origin.PERSON, settle=0)
     assert (result.identified, result.not_sure) == (False, "two")
     assert bench.dm.port_state(PORT) is PortState.UNKNOWN
@@ -174,3 +179,96 @@ def test_the_identify_route_carries_the_note_to_a_person():
     assert (body["identified"], body["firmware"], body["state"]) == (False, "", "unknown")
     assert body["note"] == two(BW16, MARAUDER)
     assert dm.get_device(PORT).firmware == ""
+
+
+#: For each firmware with a command line that a kept answer names, the answer its board gave and
+#: the one line of it that names it (the banner the table keeps for that answer). The kept
+#: answers hold no more of ESP-AT's and LxveNode's than that one line, so it is their answer.
+OWN = {
+    "marauder": (HELP, "scanall"),
+    "ghost-esp": (("GhostESP v1.0.0", "  scanwifi", "  stopscan", "  help"), "GhostESP v1.0.0"),
+    "bruce": (("COMMAND: info", "Bruce v1.17", "# COMMAND: help"), "Bruce v1.17"),
+    "lxveos": (("LXVEOS/1 status board=cyd fw=0.1.0 arm=safe caps=0x3", "lxveos> "),
+               "LXVEOS/1 status board=cyd fw=0.1.0 arm=safe caps=0x3"),
+    "lxvenode": (("LXNODE/1 link tier=lora",), "LXNODE/1 link tier=lora"),
+    "bw16": (("AT+SCAN", "AT+DEAUTHIDX=ALL", "RTL_HalBleMacInit", "rltk_wlan_init: ok",
+              "hci_read_rom_check", "AmebaD booting...", "[Vampire Deauther Ready]"), "AT+SCAN"),
+    "esp_at": (("ready",), "ready"),
+}
+#: A board remembered as the first, not chosen; whose own lines it prints; whose one line a
+#: name writes. Its own lines are the remembered firmware's, or the other's, which is the case
+#: of a board written with another firmware since it was last seen.
+CASES = [(had, runs, written) for had in OWN for other in OWN if other != had
+         for runs, written in ((had, other), (other, had))]
+
+
+def shown(firmware: str) -> str:
+    return PROTOCOL_DISPLAY_NAMES.get(firmware, firmware)
+
+
+def heard(runs: str, written: str, end: bytes, place: str) -> bytes:
+    """What a board running *runs* prints in answer to ``help``, with a network's row whose name
+    holds the line of *written* whole, cut by *end*, first, in the middle or last."""
+    lines, _ = OWN[runs]
+    first, middle, last = placed(end + OWN[written][1].encode() + end, place)
+    half = len(lines) // 2
+    return first + crlf(*lines[:half]) + middle + crlf(*lines[half:]) + last
+
+
+def test_each_answer_is_a_kept_one_that_names_its_firmware_by_its_line():
+    named = {entry["unknown"][0] for entry in TABLE.values()
+             if entry["unknown"][1] and len(entry["unknown"]) == 5}
+    assert set(OWN) == {firmware for firmware in named if driver_type_for(firmware) == "text-cli"}
+    for firmware, (lines, line) in OWN.items():
+        result, _ = asked(Device(port=PORT), *lines)
+        assert (result.firmware, result.banner) == (firmware, line)
+
+
+@pytest.mark.parametrize("place", ["first", "middle", "last"])
+@pytest.mark.parametrize("end", ENDS, ids=END_IDS)
+@pytest.mark.parametrize("had, runs, written", CASES)
+def test_a_contested_answer_proves_nothing_for_the_firmware_a_board_was_known_to_run(
+        bench, had, runs, written, end, place):
+    board = bench.plug(PORT, had, board=_Answers(PORT, heard(runs, written, end, place)),
+                       known=False)
+
+    result = bench.dm.identify(PORT, origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert board.wire == ["help", "status"]
+    assert OWN[written][1] in result.lines
+    assert (result.identified, result.firmware, result.not_sure) == (False, "", "two")
+    assert bench.dm.port_state(PORT) is PortState.UNKNOWN
+    assert bench.dm._wires[PORT].proven_at is None
+    device = bench.dm.get_device(PORT)
+    assert (device.firmware, device.firmware_forced, device.fw_banner) == (had, False, "")
+    both = shown(runs), shown(written)
+    assert result.note in (kept(*both, shown(had)), kept(*both[::-1], shown(had)))
+
+
+@pytest.mark.parametrize("firmware", OWN)
+def test_a_board_known_to_run_the_firmware_its_own_answer_names_is_proven_by_it(bench, firmware):
+    lines, line = OWN[firmware]
+    bench.plug(PORT, firmware, board=_Answers(PORT, crlf(*lines)), known=False)
+
+    result = bench.dm.identify(PORT, origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert (result.identified, result.firmware, result.banner, result.note) == (
+        True, firmware, line, "")
+    assert bench.dm.port_state(PORT) is PortState.IDENTIFIED
+
+
+@pytest.mark.parametrize("end", ENDS, ids=END_IDS)
+@pytest.mark.parametrize("had, runs, written", CASES)
+def test_a_firmware_chosen_by_hand_is_proven_by_its_own_line_in_a_contested_answer(
+        bench, had, runs, written, end):
+    bench.plug(PORT, had, board=_Answers(PORT, heard(runs, written, end, "middle")),
+               known=False)
+    bench.dm.set_firmware(PORT, had, forced=True)
+
+    result = bench.dm.identify(PORT, origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert (result.identified, result.firmware, result.not_sure, result.note) == (
+        True, had, "", "")
+    assert bench.dm.port_state(PORT) is PortState.IDENTIFIED
+    assert (bench.dm.get_device(PORT).firmware, bench.dm.get_device(PORT).firmware_forced) == (
+        had, True)

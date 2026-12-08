@@ -22,7 +22,7 @@ from src.models.device import Device
 from src.protocols import driver_type_for, get_protocol
 from tests.support.sim_marauder import HELP
 from tests.test_bytes_are_heard import _Reads
-from tests.test_identify_says_when_two_firmwares_answer import two
+from tests.test_identify_says_when_two_firmwares_answer import kept, two
 from tests.test_lxveos_read_as_printed import _Devices, _Kept
 
 PORT = "NO-SUCH-PORT-FOR-A-TEST"
@@ -248,18 +248,27 @@ def test_a_name_that_writes_marauder_while_ghostesp_answers_names_neither(monkey
     assert result.note == two("ESP32 Marauder", "Ghost ESP")
 
 
-def test_a_ghostesp_board_known_as_such_keeps_it_undoubted(monkeypatch):
+def test_a_ghostesp_board_known_as_such_keeps_it_unproven(monkeypatch):
+    # Its own line is there, and so is the name's: the answer proves neither.
     result, device, _ = identify(monkeypatch, GHOST_HELP + HEAD + b"Marauder" + TAIL, b"",
                                  device=Device(port=PORT, firmware="ghost-esp"))
-    assert (result.firmware, result.not_sure, device.firmware) == ("ghost-esp", "", "ghost-esp")
-    assert result.banner == "Ghost ESP Command Categories:"
+    assert (result.firmware, result.not_sure, device.firmware) == ("", "two", "ghost-esp")
+    assert result.note == kept("ESP32 Marauder", "Ghost ESP", "Ghost ESP")
+    assert result.banner == ""
 
 
 def test_a_board_known_as_marauder_keeps_it_whatever_a_name_writes(monkeypatch):
-    # A line of a firmware with no command line is said, and Marauder is kept.
+    # A line of a firmware with no command line is said, and Marauder is kept, proven. A line of
+    # another firmware with a command line leaves Marauder kept and unproven.
     for claim, _, whole in CLAIMS:
         result, device, _ = identify(monkeypatch, *answer(b"\n" + claim.encode() + b"\n", "first"),
                                      device=Device(port=PORT, firmware="marauder"))
-        said = "no-cli" if whole and driver_type_for(whole) != "text-cli" else ""
-        assert (result.firmware, result.not_sure, device.firmware) == ("marauder", said, "marauder")
-        assert result.note.endswith(" The app kept ESP32 Marauder.") == bool(said)
+        firmware, said = "marauder", ""
+        if whole and driver_type_for(whole) != "text-cli":
+            said = "no-cli"
+        elif whole not in ("", "marauder"):
+            firmware, said = "", "two"
+        assert (result.firmware, result.not_sure, device.firmware) == (firmware, said, "marauder")
+        assert result.note.endswith(" The app kept ESP32 Marauder.") == (said == "no-cli")
+        assert result.note.endswith(
+            " and kept ESP32 Marauder. This answer does not prove it.") == (said == "two")

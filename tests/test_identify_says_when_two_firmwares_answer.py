@@ -1,15 +1,8 @@
-"""When a board's answer has lines of two firmwares with a command line, Identify names neither
-and says why.
-
-A board that scans prints names other devices chose, and a name with a line end in it writes a
-whole line of another firmware's. Counting lines cannot tell which of them is the board's own, so
-a board not known yet is named nothing. STOP ALL then sends it nothing and says so at every skip.
-The result names the two it saw: the one most lines name, then the one most of the rest name,
-ties to the first in the registry. A firmware the board already had, whose own line is in the
-answer, is kept as before and is not doubted.
-
-Marauder's answer to ``help`` is the one of ``tests/support/sim_marauder.py`` (CommandLine.cpp
-:263-369, v1.20.0), in which ``scanall`` and ``sniffpmkid`` are Marauder's own lines.
+"""A nearby name can supply a whole firmware line, so counting lines cannot settle conflicting CLI
+replies. Counts and registry order only decide which names appear first in the report. A known
+firmware stays unconfirmed. An unknown board stays unnamed and STOP ALL reports the skip. A
+manual choice limits the probe to that firmware. The Marauder reply follows v1.20.0
+(CommandLine.cpp:263-369).
 """
 from __future__ import annotations
 
@@ -37,6 +30,13 @@ def two(first: str, second: str) -> str:
             "a name that looks like a firmware's own line, so the app took neither. STOP ALL "
             "sends this board nothing until it is named. Identify can name it when its answer "
             "names one firmware.")
+
+
+def kept(first: str, second: str, had: str) -> str:
+    """What a board known to run *had* is told when *first* and *second* claim its lines."""
+    return (f"{PORT} printed lines that name both {first} and {second}. A device nearby can send "
+            f"a name that looks like a firmware's own line, so the app took neither and kept "
+            f"{had}. This answer does not prove it.")
 
 
 @pytest.mark.parametrize("line, firmware, display", OTHERS, ids=IDS)
@@ -70,12 +70,13 @@ def test_the_other_firmware_named_is_the_one_of_most_lines():
 
 
 @pytest.mark.parametrize("line, firmware, display", OTHERS, ids=IDS)
-def test_a_firmware_the_board_had_and_whose_line_is_there_is_kept_undoubted(
+def test_a_firmware_the_board_had_and_whose_line_is_there_is_kept_unproven(
         line, firmware, display):
     device = Device(port=PORT, firmware="marauder")
     result, _ = asked(device, line, line, line, *HELP)
-    assert (result.identified, result.firmware, result.banner) == (True, "marauder", "scanall")
-    assert (result.not_sure, result.note) == ("", "")
+    assert (result.identified, result.firmware, result.banner) == (False, "", "")
+    assert (result.not_sure, result.note) == ("two", kept(display, MARAUDER, MARAUDER))
+    assert device.firmware == "marauder"
 
 
 def test_a_firmware_chosen_by_hand_is_kept_undoubted():
