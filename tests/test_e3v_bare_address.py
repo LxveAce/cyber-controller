@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import threading
+import time
+from types import SimpleNamespace
+
 import pytest
 
 from src.core import action_resolver
@@ -25,11 +29,21 @@ def feed_reader(conn, printed):
 def test_airborne_bssid_line_asks_until_the_scan_stops_then_yes_sends(ws, monkeypatch):
     conn, body = m.split_row_action(ws)
     forged = m.printed(m.B, f"cut\nBSSID: {m.B}\n", kept=False)
-    monkeypatch.setattr(action_resolver.time, "sleep", lambda _seconds: feed_reader(conn, forged))
+    fed = []
+
+    def hand_over(_seconds):
+        fed.append(True)
+        feed_reader(conn, forged)
+
+    monkeypatch.setattr(action_resolver, "time", SimpleNamespace(sleep=hand_over))
+    unrelated = threading.Thread(target=lambda: time.sleep(0))
+    unrelated.start()
+    unrelated.join()
 
     assert ws.post("/api/targets/action", body).status_code == 403
     question = ws.post("/api/targets/action", {**body, "confirm": True})
     assert question.status_code == 403
+    assert fed == [True]
     assert question.get_json().get("number_doubt") is True
     assert all(part in question.get_json()["label"] for part in (m.B, m.C, "stopscan"))
     assert not any(line.startswith("select -a") for line in conn.wire)
@@ -42,7 +56,7 @@ def test_airborne_bssid_line_asks_until_the_scan_stops_then_yes_sends(ws, monkey
     assert not any(line.startswith("select -a") for line in conn.wire)
 
     assert ws.post("/api/command", {"port": "COM7", "command": "stopscan"}).status_code == 200
-    monkeypatch.setattr(action_resolver.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(action_resolver, "time", SimpleNamespace(sleep=lambda _seconds: None))
     sent = ws.post("/api/targets/action", {**body, "acknowledge_number_doubt": True})
     assert sent.status_code == 200
     assert m.ROW_SENT in sent.get_json()["note"]
