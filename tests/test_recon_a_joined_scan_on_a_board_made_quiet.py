@@ -380,11 +380,11 @@ def test_a_scan_that_fails_after_the_stop_in_front_says_the_stop_was_sent():
 
     assert (ran.result.state, ran.result.message) == (
         "failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}")
-    # What the app sent and what the board answered, and no more: what else stopscan ends on a
-    # board is not known here.
-    assert radio_net.STOP_WAS_SENT == ("This app sent stopscan before the scan's command, and the "
-                                       "board answered that it stopped and then printed nothing "
-                                       "more.")
+    # What the app sent and what it read, and no more: what else stopscan ends on a board, and
+    # whether the board printed the stop line, is not known here.
+    assert radio_net.STOP_WAS_SENT == ("This app sent stopscan before the scan's command, read a "
+                                       "line from the board that says it stopped, and then read no "
+                                       "byte from it for 1 s.")
 
 
 def test_a_scan_whose_stop_in_front_was_refused_does_not_say_the_stop_was_sent():
@@ -985,14 +985,30 @@ def test_the_guide_says_a_scan_of_the_joined_network_begins_with_stopscan():
     guide = " ".join((Path(__file__).resolve().parents[1] / "docs" / "RECON.md").read_text(
         encoding="utf-8").split())
 
-    assert ("Each of these scans begins with `stopscan`, and its own command goes only once the "
-            "board has said that it stopped and then printed nothing for a second. That ends a "
-            "survey the board is running, such as one started from the Console, also when the "
-            "board has joined no network and the scan then does not start. What else `stopscan` "
-            "ends on a board has not been checked on hardware.") in guide
-    assert ("- **\"The board did not go quiet after stopscan.\"** It did not say that it stopped, "
-            "or it went on printing. The board may be busy. Send `stopscan` from the Console and "
-            "try again. The Console also sends the scan's own command.") in guide
+    assert ("Each of these scans begins with `stopscan`, and its own command goes only once Cyber "
+            "Controller has read a line from the board that says it stopped and then no byte from "
+            "the board for a second. That ends a survey the board is running, such as one started "
+            "from the Console, also when the board has joined no network and the scan then does "
+            "not start. What else `stopscan` ends on a board has not been checked on "
+            "hardware.") in guide
+    assert ("- **\"This app sent stopscan and read no line from the board that says it "
+            "stopped.\"** The board may be busy. Send `stopscan` from the Console and try again. "
+            "The Console also sends the scan's own command.") in guide
+    assert ("- **\"This app sent stopscan and read a line from the board that says it stopped, and "
+            "then bytes kept coming from it.\"** The board went on printing after that line, for "
+            "two seconds with no pause of one. Send `stopscan` from the Console, wait until the "
+            "board is quiet and try again.") in guide
+    assert ("- **\"The board's list of addresses named 192.168.1.20 or its number twice.\"** No "
+            "board lists an address twice, and a device in range can make the board print a line "
+            "that reads as a row of its list. Send `list -i` from the Console to see the list, and "
+            "start the scan again.") in guide
+    # The guide quotes the start of what the scan says.
+    assert radio_net.NOT_STOPPED.startswith(
+        "This app sent stopscan and read no line from the board that says it stopped")
+    assert radio_net.NOT_QUIET.startswith("This app sent stopscan and read a line from the board "
+                                          "that says it stopped, and then bytes kept coming from it")
+    assert radio_net.LIST_IN_DOUBT.format(address="192.168.1.20").startswith(
+        "The board's list of addresses named 192.168.1.20 or its number twice.")
 
 
 def test_the_guide_says_once_where_a_joined_scan_s_rows_come_from_and_what_the_app_can_do():
@@ -1001,8 +1017,14 @@ def test_the_guide_says_once_where_a_joined_scan_s_rows_come_from_and_what_the_a
     limit = ("- **The rows of a scan of the joined network are what the board's port printed.** "
              "This firmware prints the names it hears from the air as they are, so a device in "
              "range can print a line that reads as a row. Cyber Controller reads a scan's rows "
-             "only once the board has said that it stopped and then printed nothing, and that is "
-             "all it can do from outside the board.")
+             "only once it has read a line that says the board stopped and then no byte from the "
+             "board for a second. For every port of one address it reads the board's whole list "
+             "first, and it sends nothing when the list names the address or its number twice. "
+             "A second of silence does not prove who wrote the stop line: a device in range whose "
+             "name holds that line, heard by a board that then prints nothing for a second, gets "
+             "Cyber Controller to send the scan's command while the board still runs what it was "
+             "running. Only the firmware could mark the lines it prints itself, and that is "
+             "outside this app.")
 
     assert guide.count(limit) == 1
     assert guide.index(limit) < guide.index("## Results"), "said where a board's result is read"

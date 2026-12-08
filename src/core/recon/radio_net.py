@@ -14,11 +14,13 @@ waits is decided in libraries that are not in that source.
 
 The board prints the names of what it hears byte for byte, and a name with line ends can write
 the echo of a command and a start line whole. So a scan begins with stopscan, and its command
-goes only once the board has said that it stopped (``CommandLine.cpp:374-392``) and then printed
-nothing for ``QUIET_S``: the rows of whatever the board was running are read before the command
-is written, also those behind a stop line that a name in one of them wrote. A start that came
-after other lines is still read, and the app then leaves the stop to the person: a stopscan of
-its own would end whatever else the board runs.
+goes only once the board has said that it stopped (``CommandLine.cpp:374-392``) and then its
+port read no byte for ``QUIET_S``: the rows of whatever the board was running are read before
+the command is written, also those behind a stop line that a name in one of them wrote. That
+silence does not prove who wrote the stop line: a name that holds it, heard by a board that then
+prints nothing, gets the command sent while the board runs what it ran. Only the firmware could
+mark its own lines. A start that came after other lines is still read, and the app then leaves
+the stop to the person: a stopscan of its own would end whatever else the board runs.
 
 Nothing here ran on a board.
 """
@@ -82,8 +84,8 @@ NOT_QUIET = ("This app sent stopscan and read a line from the board that says it
              f"never {QUIET_S:g} s without one. This app sends a scan of the joined network only "
              "after such a quiet, so the scan was not sent. If the board is busy, send stopscan "
              "from the Console and try again.")
-STOP_WAS_SENT = ("This app sent stopscan before the scan's command, and the board answered that it "
-                 "stopped and then printed nothing more.")
+STOP_WAS_SENT = ("This app sent stopscan before the scan's command, read a line from the board "
+                 f"that says it stopped, and then read no byte from it for {QUIET_S:g} s.")
 NOT_JOINED = ("The board did not start the scan. It scans only a network it has joined. Join one "
               "from the Console first: join -a <number> -p <password>.")
 NOT_LISTED = ("The board does not have {address} in its list of addresses. It tries every port "

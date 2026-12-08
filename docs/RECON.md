@@ -106,10 +106,10 @@ does.
 
 **Scan the network the board has joined** uses the board as the scanner. Join the network first, in
 the Console of the Operate view: `join -a <number> -p <password>`. Each of these scans begins with
-`stopscan`, and its own command goes only once the board has said that it stopped and then printed
-nothing for a second. That ends a survey the board is running, such as one started from the
-Console, also when the board has joined no network and the scan then does not start. What else
-`stopscan` ends on a board has not been checked on hardware.
+`stopscan`, and its own command goes only once Cyber Controller has read a line from the board that
+says it stopped and then no byte from the board for a second. That ends a survey the board is
+running, such as one started from the Console, also when the board has joined no network and the
+scan then does not start. What else `stopscan` ends on a board has not been checked on hardware.
 
 - **Ping sweep** and **ARP sweep**: every address of the board's subnet. ARP finds hosts that
   ignore a ping.
@@ -131,8 +131,13 @@ Read a board's result differently from the other engines:
   connections to every address of the subnet the board has joined.
 - **The rows of a scan of the joined network are what the board's port printed.** This firmware
   prints the names it hears from the air as they are, so a device in range can print a line that
-  reads as a row. Cyber Controller reads a scan's rows only once the board has said that it stopped
-  and then printed nothing, and that is all it can do from outside the board.
+  reads as a row. Cyber Controller reads a scan's rows only once it has read a line that says the
+  board stopped and then no byte from the board for a second. For every port of one address it
+  reads the board's whole list first, and it sends nothing when the list names the address or its
+  number twice. A second of silence does not prove who wrote the stop line: a device in range whose
+  name holds that line, heard by a board that then prints nothing for a second, gets Cyber
+  Controller to send the scan's command while the board still runs what it was running. Only the
+  firmware could mark the lines it prints itself, and that is outside this app.
 
 The board jobs were written against the ESP32 Marauder source at v1.20.0 and tested with a
 simulated board. They have not been confirmed on hardware yet. **Output** always has what the board
@@ -213,9 +218,15 @@ two scans, an inventory across scans, and import of XML from other machines.
   between the scan's command and its start line, though it had said that it stopped, and a nearby
   device's name can write such lines. The scan's progress says so while it runs. Stop it there, or
   send `stopscan` from the Console when you are done.
-- **"The board did not go quiet after stopscan."** It did not say that it stopped, or it went on
-  printing. The board may be busy. Send `stopscan` from the Console and try again. The Console also
-  sends the scan's own command.
+- **"This app sent stopscan and read no line from the board that says it stopped."** The board may
+  be busy. Send `stopscan` from the Console and try again. The Console also sends the scan's own
+  command.
+- **"This app sent stopscan and read a line from the board that says it stopped, and then bytes kept
+  coming from it."** The board went on printing after that line, for two seconds with no pause of
+  one. Send `stopscan` from the Console, wait until the board is quiet and try again.
+- **"The board's list of addresses named 192.168.1.20 or its number twice."** No board lists an
+  address twice, and a device in range can make the board print a line that reads as a row of its
+  list. Send `list -i` from the Console to see the list, and start the scan again.
 - **A built-in scan finds no host you know is there.** The host does not answer on ports 80, 443 or
   22. Turn off **Find live hosts first**.
 - **"2 scans are already running."** Wait for one or cancel it.
