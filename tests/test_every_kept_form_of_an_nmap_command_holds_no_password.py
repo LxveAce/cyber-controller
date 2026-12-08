@@ -165,3 +165,29 @@ def test_a_built_in_scan_audits_its_targets_as_they_were_typed(rig):
     rig.start({"engine": "builtin", "targets": "127.0.0.1   127.0.0.2"})
 
     assert audited_targets(rig) == "127.0.0.1   127.0.0.2"
+
+
+# -- the check made as a person types ---------------------------------------------------------------
+
+def checked(rig, command: str, targets: str = "192.0.2.1"):
+    response = rig.post("/api/recon/check", {"engine": "nmap", "targets": targets,
+                                             "command": command})
+    assert response.status_code == 200, response.get_json()
+    return response
+
+
+def test_the_check_answers_with_the_command_as_it_will_be_kept(rig):
+    response = checked(rig, f"--script-args password={SECRET}")
+
+    assert not exposed(response.get_data(as_text=True))
+    assert response.get_json()["argv"] == [
+        "nmap", "-oX", "nmap.xml", "--stats-every", "2s", "--script-args", "[removed]",
+        "192.0.2.1"]
+
+
+def test_the_check_adds_what_the_typed_words_ask_for(rig):
+    # --stats-every is read from the typed words: here it is the value of --script-args.
+    response = checked(rig, "--script-args --stats-every 5s")
+
+    assert response.get_json()["argv"] == [
+        "nmap", "-oX", "nmap.xml", "--script-args", "[removed]", "5s", "192.0.2.1"]

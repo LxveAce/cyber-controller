@@ -97,7 +97,11 @@ class _Plan:
         body: dict[str, Any] = {"level": self.level, "reasons": self.reasons, "notes": self.notes}
         if self.command is not None:
             full = dataclasses.replace(self.command, args=(*self.command.args, *self.nmap_targets))
-            body["argv"] = nmap_command.build_argv(full, "nmap", "nmap.xml")
+            # What the app adds is read from the typed words; the person's own words are shown
+            # as the scan will keep them.
+            argv = nmap_command.build_argv(full, "nmap", "nmap.xml")
+            body["argv"] = [*argv[:len(argv) - len(full.args)],
+                            *nmap_command.kept_words(full.args)]
         if self.estimate is not None:
             body["estimate"] = self.estimate
         return body
