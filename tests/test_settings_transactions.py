@@ -353,6 +353,59 @@ def test_reset_removes_unknowns_and_replacement_api_stays_replacement(store):
     assert settings.load_settings()["interface"]["touch_mode"] == "auto"
 
 
+def test_reset_report_and_write_use_one_locked_snapshot(store, monkeypatch):
+    settings.save_settings({"uploads": {"wigle_token": "old-token"}})
+    entered, release = threading.Event(), threading.Event()
+    writer_attempted = threading.Event()
+    reset_id = []
+    writer_id = []
+    real_lock = settings._WRITE_LOCK
+    real_load = settings.load_settings
+
+    class ObservedLock:
+        def __enter__(self):
+            if threading.get_ident() in writer_id:
+                writer_attempted.set()
+            real_lock.acquire()
+
+        def __exit__(self, *_error):
+            real_lock.release()
+
+    def held_load():
+        current = real_load()
+        if threading.get_ident() in reset_id:
+            reset_id.clear()
+            entered.set()
+            assert release.wait(10)
+        return current
+
+    monkeypatch.setattr(settings, "_WRITE_LOCK", ObservedLock())
+    monkeypatch.setattr(settings, "load_settings", held_load)
+
+    def reset():
+        reset_id.append(threading.get_ident())
+        return settings.reset_settings()
+
+    def write():
+        writer_id.append(threading.get_ident())
+        return settings.patch_settings({"future": {"token": "new-token"}})
+
+    first, reset_outcome = start_call(reset)
+    second = write_outcome = None
+    try:
+        assert entered.wait(10)
+        second, write_outcome = start_call(write)
+        assert writer_attempted.wait(10)
+    finally:
+        release.set()
+        result = settle(first, reset_outcome)
+        if second is not None:
+            settle(second, write_outcome)
+    assert result[1] == ["uploads.wigle_token"]
+    assert result[2] == 0
+    assert settings.load_settings()["future"]["token"] == "new-token"
+
+
 @pytest.mark.parametrize("reset", [False, True])
 def test_failed_web_write_preserves_disk_and_next_request_can_save(app, store, monkeypatch, reset):
     settings.save_settings({"serial": {"default_baud": 9600}})

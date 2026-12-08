@@ -294,6 +294,27 @@ def patch_settings(changes: dict[str, Any], *, reset: bool = False) -> dict[str,
         return committed
 
 
+def reset_settings() -> tuple[dict[str, Any], list[str], int]:
+    """Reset from one locked snapshot and return changed field names, never their values."""
+    with _WRITE_LOCK:
+        before = load_settings()
+        committed = patch_settings({"_disclaimer_ack": bool(before["_disclaimer_ack"])}, reset=True)
+        names = []
+        for section, old in before.items():
+            new = committed.get(section)
+            if isinstance(old, dict):
+                if not old and section not in committed:
+                    names.append(section)
+                else:
+                    for key, value in old.items():
+                        if not isinstance(new, dict) or key not in new or value != new[key]:
+                            names.append(f"{section}.{key}")
+            elif section not in committed or old != new:
+                names.append(section)
+        names.sort()
+        return committed, [name[:80] for name in names[:64]], max(0, len(names) - 64)
+
+
 def _save_settings_unlocked(settings: dict[str, Any]) -> None:
     merged = _deep_merge(DEFAULTS, settings)
     # Windows needs an owner-only ACL because chmod cannot enforce these permissions.

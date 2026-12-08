@@ -146,6 +146,48 @@ def test_settings_reset_restores_defaults(_isolate):
     assert r.get_json()["settings"]["serial"]["default_baud"] == 115200
 
 
+def test_settings_reset_reports_changed_names_without_saved_values(_isolate):
+    saved_values = ["synthetic-wigle-secret", "synthetic-wars-secret", "https://fixture.invalid",
+                    "synthetic-ruview-secret", "C:/fixture/nmap.exe", "synthetic-future-secret"]
+    app_settings.save_settings({
+        "uploads": {"wigle_token": saved_values[0], "wdgwars_token": saved_values[1]},
+        "ruview": {"url": saved_values[2], "token": saved_values[3]},
+        "recon": {"nmap_path": saved_values[4]},
+        "future": {"token": saved_values[5], "also_key": "serial.timeout"},
+        "serial": {"default_baud": 9600},
+    })
+    response = _client().post("/api/settings", json={"reset": True},
+                              headers={"X-CSRF-Token": "tok"})
+    assert response.status_code == 200
+    body = response.get_json()
+    assert set(body["removed"]) == {
+        "uploads.wigle_token", "uploads.wdgwars_token", "ruview.url", "ruview.token",
+        "recon.nmap_path", "future.token", "future.also_key", "serial.default_baud"}
+    assert body["removed_more"] == 0
+    for value in saved_values + ["serial.timeout"]:
+        assert value not in response.get_data(as_text=True)
+    assert "future" not in app_settings.load_settings()
+
+
+def test_settings_reset_from_defaults_reports_no_removed_fields(_isolate):
+    response = _client().post("/api/settings", json={"reset": True},
+                              headers={"X-CSRF-Token": "tok"})
+    assert response.status_code == 200
+    assert response.get_json()["removed"] == []
+    assert response.get_json()["removed_more"] == 0
+
+
+def test_settings_reset_bounds_extra_names(_isolate):
+    extra = {f"field_{i:03d}_" + "x" * 90: i for i in range(70)}
+    app_settings.save_settings({"future": extra})
+    response = _client().post("/api/settings", json={"reset": True},
+                              headers={"X-CSRF-Token": "tok"})
+    assert response.status_code == 200
+    assert len(response.get_json()["removed"]) == 64
+    assert all(len(name) <= 80 for name in response.get_json()["removed"])
+    assert response.get_json()["removed_more"] == 6
+
+
 def test_depth_defaults_to_pro_and_is_saved_through_settings(_isolate):
     c = _client()
     assert c.get("/api/settings").get_json()["settings"]["interface"] == {
