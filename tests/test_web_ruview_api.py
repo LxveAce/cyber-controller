@@ -391,6 +391,27 @@ def test_the_exact_name_is_sent_only_on_a_yes(rig, fake):
         rig.post("/api/ruview/recording/stop")
 
 
+def test_the_exact_name_on_a_yes_is_sent_as_typed_and_its_risk_is_kept(rig, fake):
+    """What the page posts when its box is ticked reaches the server as typed. A recording
+    another program makes under that name after the list is written over, as the page says."""
+    rig.point_at(fake)
+    fake.between = lambda wanted: fake.recordings.update(
+        {"walk-01": {"size_bytes": 52011, "frames": 120, "modified_epoch": 1}})
+
+    started = rig.post("/api/ruview/recording/start", {"id": "walk-01", "exact": True})
+
+    assert started.status_code == 200 and started.get_json()["success"] is True
+    assert started.get_json()["recording_id"] == "walk-01"
+    assert fake.recording_current_id == "walk-01"
+    assert fake.recordings["walk-01"]["frames"] == 0, "the server wrote over it"
+    rig.post("/api/ruview/recording/stop")
+    fake.between = None
+    rig.post("/api/ruview/recording/start", {"id": "walk-02", "exact": "yes"})
+    assert [(details["id"], details["exact"]) for action, details in rig.audit.records
+            if action == "ruview_recording_start"] == [
+        ("walk-01", True), (fake.recording_current_id, False)]
+
+
 def test_the_exact_name_takes_its_full_length(rig, fake):
     rig.point_at(fake)
 

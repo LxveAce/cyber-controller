@@ -205,7 +205,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             # Someone else's recording. This is the one way the server tells which is active.
             recorder["active"] = {"id": reply["recording_id"], "started_here": False,
                                   "watermark": None}
-        audit("ruview_recording_start", id=name, success=reply["success"] is True)
+        audit("ruview_recording_start", id=name, exact=exact, success=reply["success"] is True)
         return jsonify({**reply, "recording": recorder["active"]})
 
     @app.route("/api/ruview/recording/stop", methods=["POST"])

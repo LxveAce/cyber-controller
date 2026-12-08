@@ -339,6 +339,11 @@
     const recorder = el("form", "ruview-form");
     const name = field("Name for a new recording", "ruview-recording-id", "text");
     name.input.maxLength = 64;
+    const exact = field("Use this exact name", "ruview-recording-exact", "checkbox");
+    const exactNote = el("div", "footnote", "Without it, the app adds _ and six characters to the name, so the start " +
+      "cannot write over a recording another program makes under the same name at the same moment. " +
+      "With it, the name goes as typed. If another program records under that name at the same moment, " +
+      "the server writes over that recording and still answers that it started.");
     const start = el("button", "btn sm", "Start");
     start.type = "submit";
     const stop = el("button", "btn sm", "Stop recording");
@@ -346,6 +351,7 @@
     const refresh = el("button", "btn sm", "Refresh list");
     refresh.type = "button";
     recorder.appendChild(name.wrap);
+    recorder.appendChild(exact.wrap);
     recorder.appendChild(start);
     recorder.appendChild(stop);
     recorder.appendChild(refresh);
@@ -355,6 +361,7 @@
     const recordingsNote = el("div", "footnote");
     const recordingsTable = table("Recordings", ["Name", "Frames", "Size", "Last written"]);
     recordings.box.appendChild(recorder);
+    recordings.box.appendChild(exactNote);
     recordings.box.appendChild(stopNote);
     recordings.box.appendChild(recorderStatus);
     recordings.box.appendChild(recordingsNote);
@@ -475,14 +482,15 @@
         recorderStatus.textContent = recorderOutcome(data, started);
         const known = part(data.recording);
         view.recording = known && text(known.id) ? { id: known.id, startedHere: known.started_here === true, watermark: text(known.watermark) } : null;
-        if (started && data.success === true) name.input.value = "";
+        if (started && data.success === true) { name.input.value = ""; exact.input.checked = false; }
         render();
         return loadRecordings();
       }).catch(() => { recorderStatus.textContent = "The request failed. Nothing is known about what the server did."; });
     }
     recorder.addEventListener("submit", event => {
       event.preventDefault();
-      recorderCall("/api/ruview/recording/start", { id: name.input.value }, true);
+      recorderCall("/api/ruview/recording/start",
+        exact.input.checked ? { id: name.input.value, exact: true } : { id: name.input.value }, true);
     });
     stop.addEventListener("click", () => recorderCall("/api/ruview/recording/stop", {}, false));
     refresh.addEventListener("click", () => { loadRecordings(); });

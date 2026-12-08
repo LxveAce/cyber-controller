@@ -424,6 +424,55 @@ test('start names the recording, stop says which one, and the list is read again
   assert.deepEqual(p.cells('Recordings')[1].slice(0, 3), ['walk-01', '120', '50.8 KB']);
 });
 
+test('the exact name is a box of its own, with the risk said, and each tick is one start', async () => {
+  const sent = [];
+  const answer = body => {
+    sent.push(body);
+    const id = body.exact === true ? body.id : body.id + '_3f9a2c';
+    return { success: true, recording_id: id, watermark: null, error: null, duration_secs: null,
+      recording: { id, started_here: true, watermark: null } };
+  };
+  const p = page({ states: [good()], posts: { '/api/ruview/recording/start': answer } });
+  p.view.syncVisibility();
+  await settle();
+  const box = byId(p.root, 'ruview-recording-exact');
+  assert.equal(box.type, 'checkbox');
+  assert.equal(box.checked, false);
+  assert.ok(tagged(p.root, 'label').some(label => label.htmlFor === box.id && label.textContent === 'Use this exact name'));
+  assert.ok(p.texts().includes('Without it, the app adds _ and six characters to the name, so the start cannot write ' +
+    'over a recording another program makes under the same name at the same moment. With it, the name goes as typed. ' +
+    'If another program records under that name at the same moment, the server writes over that recording and still ' +
+    'answers that it started.'));
+
+  byId(p.root, 'ruview-recording-id').value = 'walk-01';
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+  assert.match(p.texts().join('\n'), /Recording walk-01_3f9a2c\./);
+
+  byId(p.root, 'ruview-recording-id').value = 'walk-01';
+  box.checked = true;
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+
+  assert.deepEqual(sent, [{ id: 'walk-01' }, { id: 'walk-01', exact: true }]);
+  assert.equal(box.checked, false, 'a started exact name asks again next time');
+});
+
+test('a refused exact start leaves the box ticked', async () => {
+  const p = page({ states: [good()], posts: {
+    '/api/ruview/recording/start': { status: 409, body: { error: 'A recording named "walk-01" is already on the server. Starting it again would overwrite it.' } } } });
+  p.view.syncVisibility();
+  await settle();
+  byId(p.root, 'ruview-recording-id').value = 'walk-01';
+  byId(p.root, 'ruview-recording-exact').checked = true;
+
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+
+  assert.equal(byId(p.root, 'ruview-recording-exact').checked, true);
+  assert.deepEqual(p.calls.find(c => c.url === '/api/ruview/recording/start').body, { id: 'walk-01', exact: true });
+});
+
 test('a refusal of the recorder is shown in the server\'s words', async () => {
   const p = page({ states: [good()], posts: {
     '/api/ruview/recording/start': { status: 409, body: { error: 'A recording named "walk-01" is already on the server. Starting it again would overwrite it.' } },
@@ -446,7 +495,7 @@ test('every control has a label and the connection line is announced politely', 
   const p = page();
   const inputs = tagged(p.root, 'input');
   const labels = tagged(p.root, 'label');
-  assert.equal(inputs.length, 3);
+  assert.equal(inputs.length, 4);
   for (const input of inputs) assert.ok(labels.some(label => label.htmlFor === input.id && label.textContent), input.id);
   assert.equal(byId(p.root, 'ruview-token').type, 'password');
   const status = all(p.root, node => node.className.split(' ').includes('ruview-connection'))[0];
