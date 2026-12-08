@@ -362,6 +362,16 @@ def test_a_full_list_takes_the_new_and_lets_one_go_and_no_more(hub):
     assert after["targets"]["dropped"] == 1 and after["rules"]["dropped"] == 1
 
 
+def test_a_cursor_past_the_newest_record_is_told_the_newest(hub):
+    # A cursor from before a restart may exceed the latest sequence number. The page needs that
+    # number to reset its cursor.
+    _flood(hub, added=3, refused=1, updated=0)
+
+    answer = hub.events.read(5000)
+
+    assert answer["records"] == [] and answer["latest"] == 4
+
+
 @pytest.mark.parametrize("added, refused, words", [
     (1000, 200, None),
     (1001, 200, "The event history keeps the newest 1,000 events of the target list and the "
