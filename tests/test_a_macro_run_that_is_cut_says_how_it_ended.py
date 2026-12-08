@@ -227,9 +227,11 @@ class HeldStop:
 ], ids=["the progress of step 2", "the reply to step 2", "the progress of the end",
         "the delay before step 2"])
 def test_a_run_cut_between_sends_says_how_many_steps_were_sent_and_the_cut_goes_on(
-        tmp_path, where, sent, rest):
+        tmp_path, caplog, where, sent, rest):
+    caplog.set_level(logging.DEBUG)
     player = Player(tmp_path)
-    raised = Cut()
+    # An exception's text can repeat a step, password and all.
+    raised = Cut(f"join -a 0 -p {SECRET}")
     commands = ["scanall", "list -a", "stopscan"]
     steps = [MacroStep("scanall"),
              MacroStep("list -a", delay_ms=1 if where.startswith("the delay") else 0,
@@ -255,6 +257,7 @@ def test_a_run_cut_between_sends_says_how_many_steps_were_sent_and_the_cut_goes_
     assert player.sent == commands[:sent]
     assert player.ends == [(False, interrupted(sent, 3, rest))]
     assert not player.recorder.is_playing
+    assert [text for text in logged(caplog) if SECRET in text] == []
 
 
 def test_a_run_cut_at_its_first_step_names_every_step_as_not_sent(tmp_path):
