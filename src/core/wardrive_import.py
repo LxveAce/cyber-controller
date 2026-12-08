@@ -16,8 +16,8 @@ The point of the seam is version tolerance. The WigleWifi CSV ships in two colum
 that assumes one layout silently mis-reads the other — and this app used to require 14 columns outright,
 so it dropped every row of a 1.4 file. The fix is to read the column-HEADER row and map each field by
 NAME, so 1.4, 1.6, Kismet's .wiglecsv (either version), and reordered/extra columns all read correctly.
-Without a usable header, a row is read only when its length and fields identify one layout.
-An ambiguous row is omitted rather than plotted at a guessed place.
+Without a usable header, a named WiGLE version binds its layout. A bare row must identify one layout;
+an ambiguous bare row is omitted rather than plotted at a guessed place.
 
 Awareness-only: this reads already-captured broadcast metadata and transmits nothing.
 """
@@ -63,6 +63,8 @@ _DEFAULT_INDEX: Dict[str, int] = {
 }
 _INDEX_14 = {**_DEFAULT_INDEX, "rssi": 5, "lat": 6, "lon": 7, "alt": 8,
              "accuracy": 9, "type": 10}
+_VERSION_INDEX = {"WigleWifi-1.4": (_INDEX_14, 11),
+                  "WigleWifi-1.6": (_DEFAULT_INDEX, 14)}
 
 # WiGLE column-header name (upper, stripped, BOM-stripped) -> canonical field.
 _HEADER_NAME: Dict[str, str] = {
@@ -95,6 +97,19 @@ def _csv_rows(text: str) -> Iterator[List[str]]:
     return csv.reader(io.StringIO(text, newline=""))
 
 
+def _fits_layout(row: List[str], idx: Dict[str, int], size: int) -> bool:
+    if len(row) < size:
+        return False
+    try:
+        rssi = float(row[idx["rssi"]])
+        lat, lon = float(row[idx["lat"]]), float(row[idx["lon"]])
+    except (IndexError, ValueError):
+        return False
+    return (math.isfinite(rssi) and -200 <= rssi <= 0 and
+            math.isfinite(lat) and math.isfinite(lon) and
+            -90 <= lat <= 90 and -180 <= lon <= 180)
+
+
 def _first_text_row(text: str) -> Optional[List[str]]:
     at = 0
     while at < len(text) and (text[at].isspace() or text[at] == "﻿"):
@@ -124,10 +139,12 @@ def iter_wigle_rows(text: str) -> Iterator[Dict[str, str]]:
     Always yields exactly the ``_YIELD`` keys; a field the active layout doesn't carry comes back "".
     Callers keep their own ``int()``/``float()`` parsing and try/except, so tolerance is unchanged. The
     A column header binds fields by name before a data row is checked, including when MAC is not first.
-    Without a header, a row must fit just one known layout. Short rows never raise; an out-of-range
-    field yields "".
+    Without a header, a known version binds its layout; otherwise a row must fit one known layout.
+    Short rows never raise; an out-of-range field yields "".
     """
     idx: Dict[str, int] | None = None
+    first_row = _first_text_row(text)
+    named_layout = _VERSION_INDEX.get(first_row[0]) if first_row else None
     first = True
     for row in _csv_rows(text):
         if first:
@@ -142,21 +159,15 @@ def iter_wigle_rows(text: str) -> Iterator[Dict[str, str]]:
             continue
         row_idx = idx
         if row_idx is None and _MAC_RE.fullmatch(row[0].strip()):
-            candidates = []
-            for candidate, size in ((_INDEX_14, 11), (_DEFAULT_INDEX, 14)):
-                if len(row) < size:
-                    continue
-                try:
-                    rssi = float(row[candidate["rssi"]])
-                    lat, lon = float(row[candidate["lat"]]), float(row[candidate["lon"]])
-                except (IndexError, ValueError):
-                    continue
-                if (math.isfinite(rssi) and -200 <= rssi <= 0 and
-                        math.isfinite(lat) and math.isfinite(lon) and
-                        -90 <= lat <= 90 and -180 <= lon <= 180):
-                    candidates.append(candidate)
-            if len(candidates) == 1:
-                row_idx = candidates[0]
+            if named_layout is not None:
+                candidate, size = named_layout
+                if _fits_layout(row, candidate, size):
+                    row_idx = candidate
+            else:
+                candidates = [candidate for candidate, size in _VERSION_INDEX.values()
+                              if _fits_layout(row, candidate, size)]
+                if len(candidates) == 1:
+                    row_idx = candidates[0]
         if (row_idx is not None and row_idx["mac"] < len(row) and
                 _MAC_RE.fullmatch(row[row_idx["mac"]].strip())):
             yield {k: (row[row_idx[k]] if (row_idx.get(k) is not None and

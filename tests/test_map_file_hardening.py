@@ -335,7 +335,7 @@ def test_reordered_header_places_point_at_named_coordinates(tmp_path, kind):
     assert wi.import_file(str(path)).get("points") == [[47.6, -122.3, "Name", MAC]]
 
 
-def test_headerless_wigle_1_4_is_placed_and_ambiguous_row_is_refused(tmp_path):
+def test_named_wigle_1_4_layout_places_rows_without_column_names(tmp_path):
     path = tmp_path / "headerless.csv"
     row = f"{MAC},Name,[ESS],2020,6,-40,47.6,-122.3,0,0,WIFI\n"
     path.write_text("WigleWifi-1.4\n" + row, encoding="utf-8")
@@ -343,8 +343,7 @@ def test_headerless_wigle_1_4_is_placed_and_ambiguous_row_is_refused(tmp_path):
     ambiguous = f"{MAC},Name,[ESS],2020,6,-40,-50,47.6,-70.01,0,WIFI,extra,extra,WIFI\n"
     path.write_text("WigleWifi-1.4\n" + ambiguous, encoding="utf-8")
     answer = wi.import_file(str(path))
-    assert answer.get("code") == "unsupported"
-    assert "header" in answer["message"].lower()
+    assert answer["points"] == [[-50.0, 47.6, "Name", MAC]]
 
 
 @pytest.mark.parametrize("kind", ["wigle", "div"])
