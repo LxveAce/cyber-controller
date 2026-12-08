@@ -407,10 +407,16 @@ def _a_hold(refused: OSError) -> bool:
 @dataclass(frozen=True)
 class Refusal:
     """Why the last record the log tried was not written: whether another program held a file
-    of the log, and what the system said."""
+    of the log, and what was said, by the system or, when *ours*, by the app itself."""
 
     held: bool
     said: str
+    ours: bool = False
+
+
+class NoPlace(OSError):
+    """The app refuses a record, not the system: no older file place remains to set aside a
+    current file whose last line is no record."""
 
 
 #: A file of the log: its name, its size, the times of its first and of its last record, and the
@@ -801,9 +807,9 @@ class AuditTrail:
 
     @property
     def refusal(self) -> Refusal | None:
-        """Why the system did not let the last record be written, or None when that record was
-        written or counted because the log was full. It is said of that record: whether it
-        holds now is known only once the next record is tried."""
+        """Why the system, or the app itself, did not let the last record be written, or None
+        when that record was written or counted because the log was full. It is said of that
+        record: whether it holds now is known only once the next record is tried."""
         with self._lock:
             return self._refusal
 
@@ -969,7 +975,7 @@ class AuditTrail:
                         # made a whole change of them: this record stands in none.
                         self._refusal = Refusal(
                             (not held and refused.errno == errno.EBUSY) or _a_hold(refused),
-                            refused.strerror)
+                            refused.strerror, isinstance(refused, NoPlace))
                         return self._count(action, details, self.not_written())
             except Exception:
                 log.exception("Failed to append audit entry to %s", self._persist_path)
@@ -1016,7 +1022,7 @@ class AuditTrail:
                 if first:
                     self._name_restart()
                 elif not self._room(restart=True):
-                    raise OSError(errno.ENOSPC, NO_PLACE)
+                    raise NoPlace(errno.ENOSPC, NO_PLACE)
                 last, first = self._head()
                 assert last is not None
             if first:   # a run that ended, a torn line or a hand left this file empty

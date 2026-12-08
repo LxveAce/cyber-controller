@@ -538,26 +538,49 @@ def stopped(path: Path) -> AuditTrail:
     return trail
 
 
-def test_a_log_a_broken_end_stopped_says_so_and_how_to_make_room(path):
+def the_log_s_answer(trail: AuditTrail):
     from flask import Flask
 
     from src.ui.web import activity_api
 
-    trail = stopped(path)
     app = Flask(__name__)
     activity_api.register(app, requires_auth=lambda route: route,
                           requires_csrf=lambda route: route, trail=trail,
                           local_only=True, behind_proxy=False)
+    return app.test_client().get("/api/activity-log")
 
-    shown = app.test_client().get("/api/activity-log").get_json()
 
+def test_a_log_a_broken_end_stopped_says_so_in_its_own_words_and_how_to_make_room(path):
+    trail = stopped(path)
+
+    answer = the_log_s_answer(trail)
+
+    shown, whole = answer.get_json(), answer.get_data(as_text=True)
     assert (shown["full"], shown["not_written"]["records"]) == (False, 1)
     assert shown["message"] == (
+        "The activity log could not write its last record. No older file place remains to set "
+        "aside the activity log's current file, whose last line is no record. Nothing more is "
+        "written to the log until its oldest older file is deleted or it is cleared with Clear "
+        "on the activity card. 1 record was not written.")
+    assert whole.count(audit_trail.NO_PLACE) == 1 and "The system said" not in whole
+
+
+def test_a_record_the_system_refuses_is_still_said_with_what_the_system_said(
+        path, monkeypatch):
+    trail = AuditTrail(path, max_bytes=4096)
+    trail.record("first")
+
+    def full_disk(target, entry):
+        raise OSError(errno.ENOSPC, "There is not enough space on the disk")
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(trail, "_write", full_disk)
+        trail.record("next")
+
+    assert the_log_s_answer(trail).get_json()["message"] == (
         "The activity log could not write its last record: a file of the log could not be "
-        "written. The system said: No older file place remains to set aside the activity log's "
-        "current file, whose last line is no record. Nothing more is written to the log until "
-        "its oldest older file is deleted or it is cleared with Clear on the activity card. "
-        "1 record was not written.")
+        "written. The system said: There is not enough space on the disk. 1 record was not "
+        "written.")
 
 
 @pytest.mark.parametrize("system", ["win32", "linux"])
@@ -568,7 +591,7 @@ def test_a_log_a_broken_end_stopped_is_not_said_to_be_held_by_another_program(
 
     trail.record("again")
 
-    assert trail.refusal == audit_trail.Refusal(False, audit_trail.NO_PLACE)
+    assert trail.refusal == audit_trail.Refusal(False, audit_trail.NO_PLACE, ours=True)
     assert counted(trail) == 2
 
 

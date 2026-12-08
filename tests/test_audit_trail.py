@@ -2457,7 +2457,7 @@ def test_a_line_the_app_ends_half_way_through_is_kept_and_nothing_before_it_is_l
         assert files["audit-trail.1.jsonl"] == ended[C]
         assert actions(again)[-2:] == [audit_trail.RESTARTED, "app_start"]
     else:
-        assert again.refusal == Refusal(False, audit_trail.NO_PLACE)
+        assert again.refusal == Refusal(False, audit_trail.NO_PLACE, ours=True)
         assert files == ended and again.not_written() is not None
     said = [entry.details["mark"] for entry in again.entries
             if entry.action == audit_trail.UNWRITTEN]

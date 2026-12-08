@@ -32,6 +32,7 @@ HELD = ("The activity log could not write its last record: a file of the log was
         "another program. Closing that program lets the log record again.")
 REFUSED = ("The activity log could not write its last record: a file of the log could not be "
            "written. The system said: {}.")
+OURS = "The activity log could not write its last record. {}."
 UNCONFIRMED = ("The activity log wrote its last record, and the system did not confirm that it "
                "is on the disk. The system said: {}.")
 COPY_LEFT = ("The activity log was cleared, and a copy of it that the app made to mend it could "
@@ -49,11 +50,12 @@ def _change_words(action: str, recorded: str) -> str | None:
 
 def _last_refused(refusal: audit_trail.Refusal | None,
                   counted: audit_trail.NotWritten | None) -> list[str]:
-    """The words for a last record the system refused, with how many records were not
-    written: none when it refused none."""
+    """The last refusal by the system or app and the unwritten count if known. Empty if neither
+    refused a record.
+    """
     if refusal is None:
         return []
-    said = HELD if refusal.held else REFUSED.format(refusal.said)
+    said = HELD if refusal.held else (OURS if refusal.ours else REFUSED).format(refusal.said)
     if counted is None:
         return [said]
     if counted["records"] is None:
