@@ -4,6 +4,7 @@ such lookup, including COM3 and LPT1. No share names a real host.
 """
 from __future__ import annotations
 
+import ast
 import builtins
 import io
 import ntpath
@@ -712,7 +713,8 @@ def here():
     bus = EventBus()
     recorded = _Recorded()
     app, _socketio = webapp.create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
-                                       audit=recorded, host_shell_loopback=True)
+                                       audit=recorded, capture_store=_Captures(),
+                                       host_shell_loopback=True)
     made = app.test_client()
     with made.session_transaction() as sess:
         sess["authenticated"] = True
@@ -827,6 +829,66 @@ def test_a_flipper_folder_on_this_computer_is_handed_to_the_tool_as_before(clien
     assert answer.status_code == 200, answer.get_json()
     assert (answer.get_json()["ok"], answer.get_json()["op"]) == (True, op)
     assert flipper_tool.started == [[QFLIPPER_CLI, "-d", "1", op, folder]]
+
+
+#: Routes that pass a user path to the file system or a tool must validate it first. Exclude
+#: names resolved in the app's own tables, such as backup names and catalog IDs.
+ROUTES_THAT_TAKE_A_PATH = {
+    "/api/crack/run": (lambda path: {"consent": True, "capture_key": "cap1", "wordlist": path},
+                       False),
+    "/api/wordlists/byo": (lambda path: {"path": path}, False),
+    "/api/wordlists/byo/validate": (lambda path: {"paths": [path]}, False),
+    "/api/settings": (lambda path: {"vault": {"dir": path}}, True),
+    "/api/wardrive/upload": (lambda path: {"path": path}, False),
+    "/api/recon/engines/nmap": (lambda path: {"path": path}, False),
+    "/api/qflipper/control": (lambda path: {"op": "backup", "path": path}, True),
+}
+#: Routes can check directly or through the wordlist and vault helpers.
+ASKS_THE_CHECK = ("local_paths.refusal(", "validate_wordlist(", "register_byo(",
+                  "vault_dir_problem(")
+
+
+def strings_in(body) -> list[str]:
+    if isinstance(body, dict):
+        return [s for value in body.values() for s in strings_in(value)]
+    if isinstance(body, list):
+        return [s for value in body for s in strings_in(value)]
+    return [body] if isinstance(body, str) else []
+
+
+@pytest.mark.parametrize("path", [BS + BS + HOST + BS + "share" + BS + "nmap.exe",
+                                  "C:" + BS + "COM3" + BS + "nmap.exe"], ids=["share", "device"])
+@pytest.mark.parametrize("route", sorted(ROUTES_THAT_TAKE_A_PATH))
+def test_every_route_that_takes_a_path_asks_the_check_first(here, asked, nmap_looked_for,
+                                                           flipper_tool, posted, route, path):
+    body, folder = ROUTES_THAT_TAKE_A_PATH[route]
+    answer = post(here, route, body(path))
+    assert asked == [] and nmap_looked_for == [] and flipper_tool.started == []
+    assert posted == []
+    words = local_paths.refusal(path, folder=folder)
+    if route == "/api/wordlists/byo/validate":
+        # It answers which of the page's wordlists it keeps, and keeps none of these.
+        assert answer.get_json() == {"valid": []}
+    else:
+        assert answer.status_code == 400
+        assert [s for s in strings_in(answer.get_json()) if words in s], answer.get_json()
+
+
+def test_the_list_of_routes_that_take_a_path_is_every_route_that_asks_the_check():
+    """Check both directions to catch new routes and missing validation."""
+    asking = set()
+    for source in pathlib.Path(webapp.__file__).parent.glob("*.py"):
+        text = source.read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(text)):
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            routes = [decorator.args[0].value for decorator in node.decorator_list
+                      if isinstance(decorator, ast.Call)
+                      and getattr(decorator.func, "attr", "") == "route"]
+            handler = ast.get_source_segment(text, node)
+            if routes and any(call in handler for call in ASKS_THE_CHECK):
+                asking.update(routes)
+    assert asking == set(ROUTES_THAT_TAKE_A_PATH)
 
 
 def test_a_wardrive_file_on_this_computer_is_read_and_sent_whole(client, posted, tmp_path):
