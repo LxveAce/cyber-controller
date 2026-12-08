@@ -592,6 +592,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
+- A scan of the network a Marauder board has joined no longer sends stopscan by itself when the board printed other lines between the scan's command and its start line, such as the rows of a survey, where a nearby device's name can write the start line. The result says so, and the scan's Stop button or stopscan in the Console still stops the board. A name can still write a whole start line in the moment the command is written; the app then stops the scan as before.
+- Every port of one address no longer says that no port took a connection when the board went quiet after its line for port 65,000. It says how long the board was given for the ports after that, and that the app cannot tell whether every one was tried.
 
 ## [2.0.1] — 2026-09-04
 
