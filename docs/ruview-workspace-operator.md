@@ -1,144 +1,55 @@
 # Use the RuView workspace
 
-Use this workspace to inspect a configured receive-only sensing source and its enabled controls. Check the provider and current status before acting. A control can stay unavailable even when the source reports support.
+The RuView view shows what your own RuView sensing server reports and works its recorder. RuView is a Wi-Fi sensing server that you run yourself, on this computer or on your network. The view reads it and starts and stops its recordings. It does nothing else to the server.
 
-## Open help
+## Connect to your server
 
-Select **Help** to browse the topics. Select **Start walkthrough** to follow all 14 steps. Contextual **Help** buttons beside workspace sections and command forms open the relevant topic.
+1. Enter the server's address in **RuView server address**, for example `http://127.0.0.1:8080`. Only an address on this computer or a private network is taken.
+2. If the server was started with a token, enter it in **Token, if the server wants one**.
+3. Select **Save**.
 
-Use the search field to find a topic. Use **Previous**, **Next**, or a related topic to navigate. The walkthrough ends with **Finish walkthrough**. Help makes no connection, calibration, recording or deletion request.
+The app keeps the token and shows it masked. The page is never sent the token itself. An empty address removes the server and its token. A token is not carried over to another address.
 
-Use **Tab** to move through the controls. In the topic list, **Up Arrow**, **Down Arrow**, **Home** and **End** move focus. Activate a topic with **Enter** or **Space**. Press **Escape** while focus is in help to close it and return to the invoking control. Help is a nonmodal region, so focus can also move into the workspace.
+## Read what the server reports
 
-Select **Show workspace section** to close help and move keyboard focus to that section. If the section is absent, the button stays unavailable.
+The view asks the server every two seconds while it is shown. It says which source the server reads from: "Simulation" for generated data, "Live" only when the server calls its source live and verified, and "Unknown" with the server's own word for a source state the app does not know.
 
-## Choose the intended profile
+A value the server did not report is shown as unknown, not as zero. When the server stops answering, the last values stay, and after ten seconds they are marked stale. A stale value is not a new reading. Vital signs, when the server gives them, are the server's estimates. They are not a diagnosis.
 
-1. Load the configured profile list in the connection controls.
-2. Select the intended enabled profile.
-3. Connect and wait for a current connected status.
-4. Check the selected provider and source mode.
+## Start a recording
 
-A disabled or missing profile cannot be used here. Ask the person who manages Cyber Controller to configure it. Do not enter an arbitrary service URL, path, password or token in the browser.
+1. Type a name in **Name for a new recording**. It starts with a letter or a digit and has letters, digits, dots, underscores or hyphens. Blanks at the ends are removed before it is sent.
+2. Select **Start**.
 
-Attaching a configured service does not establish that a sensor, model or capability is available.
+The app adds `_` and six characters that no recording on the server's list has, so `walk` is started as a name like `walk_3f9a2c`. The answer names the recording as it was started. With these seven characters a name can have up to 57 characters. The app reads the server's list just before the start. A recording another program starts under the same name between that look and the start can still be written over, and only the server could rule that out. If the list cannot be read, the start still goes and the answer says the name was not checked.
 
-## Read capability and source labels
+To send the name as typed, tick **Use this exact name**. The name can then have up to 64 characters, and a name already on the server's list is refused. If another program records under that name at the same moment, the server writes over that recording and still answers that it started. The box is unticked with every start, so each tick is for one start.
 
-**Available** means the source reports the capability available now. The corresponding control must also be enabled.
+The server records one recording at a time. If it is already recording, the answer names that recording and nothing new is started.
 
-**Unavailable** means the capability is known but cannot be used now. **Unsupported** means this provider does not offer it. Missing status does not establish support or availability.
+## Stop a recording
 
-RuView upstream and CC-native CSI are separate providers. Switching the viewing provider does not give native CSI the upstream provider's capabilities.
+Select the Stop button. It reads **Stop recording**, or Stop with the name of the recording the app knows of. The server stops whatever it is recording at that moment. It cannot be told which recording to stop, and it has no way to say what it is recording, so the name on the button is only what the app last learned from a start or a stop.
 
-CC-native CSI does not support pose, imaging, through-wall imaging, biometric identification, multi-person separation or metric tracking. Upstream estimates do not remove those limits.
+## When the app cannot tell what happened
 
-## Distinguish sensing from a scan
+A start or a stop can end with no answer the app can read: the connection broke, the server did not answer in time, or the reply was not one a RuView server sends. The server may have done what was asked. The app does not send the request again by itself.
 
-This view displays receive-only sensing. It does not scan for networks or devices, identify people, or transmit radio signals.
+- After a start, the answer says that the app cannot tell whether the server began recording, and names the recording as it was sent. Select **Refresh list** and look for that name before you start again. A recording that is still being written is on the list too.
+- After a stop, the answer says that the app cannot tell whether the recording stopped. The list cannot tell you either, since a recording still being written is listed as well. If nothing should be recording, select **Stop recording** again. The server then stops whatever it is recording, which can be a recording another program started in the meantime. If it is recording nothing, it says so, and that is not an error.
 
-Check the source mode.
+In both cases the Stop button goes back to **Stop recording** until the app learns more.
 
-- **Live** describes data reported by the current source.
-- **Replay** shows recorded data.
-- **Simulation** shows generated data.
-- An unknown mode does not establish a live observation.
+## Recordings on the server
 
-Pose and vital-sign views, when supplied by RuView upstream, are non-diagnostic estimates. They are not identity, health or accuracy results.
+The list shows each recording with its frames, its size and when it was last written. It is read when the view opens, and again after a start or a stop unless the server could not be reached or turned the request away. Select **Refresh list** to read it again. It is not read on every poll, because the server reads every recording file to make it. A list that could not be read says why. It is not an empty list.
 
-A missing reading is not a zero. A stale reading is not a new observation.
+This app does not delete recordings and keeps no limits on them. Recordings are kept, deleted and limited on the RuView server, with its own tools, by the person who runs it. The server version this app was written for cannot delete a recording on request and sets no limit on the number or size of recordings.
 
-## Choose models deliberately
+## Leave
 
-1. Check the provider and model capability.
-2. Choose an existing reported model or configured profile.
-3. Use an enabled action.
-4. Wait for the reported result and inspect the resulting model status.
-
-An accepted click is not proof that weights loaded or a profile changed. Some load, activation, deletion or training controls can remain unavailable. Help cannot enable them, download weights, browse arbitrary files or create a training-job interface.
-
-## Calibrate the intended setup
-
-1. Confirm the connected source, room setup and sensor selection.
-2. Start calibration only when its control is enabled.
-3. Wait for the reported calibration state.
-4. Finalize or cancel the intended calibration through its own control.
-
-Do not guess missing setup or session details. A restarted service or changed sensor setup can make an earlier calibration unsuitable.
-
-Finalizing, cancelling unfinished calibration and resetting saved calibration are different actions. Read the confirmation before resetting. Calibration does not add an unsupported capability.
-
-## Start and stop the same recording
-
-1. Confirm that the intended upstream source is connected and current.
-2. Review the local retention policy and capacity.
-3. Start recording once.
-4. Wait for the confirmed start result and keep its recording identity.
-5. Stop that same recording through its enabled Stop control.
-6. Wait for the final result and inspect the retained list.
-
-If a request times out, inspect state before retrying. A retry must keep the original recording identity. Never retarget a delayed stop to whichever recording is active now.
-
-If the screen cannot establish the recording identity, retention policy or safe current state, leave the affected control unavailable. Starting another recording does not resolve an uncertain earlier result.
-
-Stopping a local wait, closing help, disconnecting a view or closing the page is not confirmation that capture stopped.
-
-## Inspect retained recordings
-
-1. Inspect the current reported retained list.
-2. Match the recording to its confirmed start and stop results.
-3. Check its status before replay or deletion.
-
-An unavailable list is not an empty store. A stale list can describe an earlier state. Refresh before deciding that a recording is missing.
-
-Help does not inspect raw filesystem paths or export recordings.
-
-## Delete one recording manually
-
-1. Inspect the current retained list.
-2. Select the exact recording you intend to remove.
-3. Read the confirmation.
-4. Explicitly confirm that target.
-5. Wait for the result and refresh the list.
-
-Deletion is permanent. Do not guess a missing target or delete a recording to resolve an uncertain stop. If the retained identity cannot be established, leave deletion unavailable.
-
-Recordings remain local until explicit manual deletion. There is no automatic capture, export, expiry or deletion.
-
-## Respond to capacity limits
-
-The product limits are 64 retained recordings and 1 GiB of retained data in total. Each recording is bounded by 128 MiB, 100,000 frames and 15 minutes.
-
-The first reached limit can stop or reject capture. A completed recording can report that capacity was reached. A capacity limit never authorizes automatic deletion of an older recording.
-
-Inspect the retained list and manually delete only recordings you no longer need. Confirm each exact target. Repeated Start requests do not make space.
-
-## Recover current state
-
-1. Check the browser connection and workspace status.
-2. Refresh and wait for a current provider observation.
-3. Inspect the affected operation before repeating it.
-
-Last-known values can remain visible while updates are unavailable. Do not interpret them as current results.
-
-If Cyber Controller requires authentication, sign in again and reload the page. If the sensing source reports an authentication error, check the configured profile with the person who manages it. Do not paste a token into a browser field.
-
-If current state remains unavailable, leave affected actions unavailable. Do not bypass a disabled control or manufacture a missing result.
-
-## Finish and leave
-
-1. Check for a recording or calibration still in progress.
-2. Stop the exact confirmed recording, or finish or cancel the intended calibration.
-3. Wait for the reported result.
-4. Inspect retained recordings if needed.
-5. Disconnect the intended upstream profile.
-6. Close the workspace.
-
-Disconnecting does not delete recordings or shut down an independently operated sensing service. Closing help only closes help.
+Closing the page, leaving the view or changing the server address does not stop a recording. Stop it first if it should not go on.
 
 ## Keep private information private
 
-Use only a source you are authorized to observe. Keep service credentials in private configuration and out of browser content, screenshots and shared logs.
-
-The help feature stores no walkthrough progress, profile choice or search text in browser storage. It sends no telemetry or product commands. Closing the workspace removes its help interface and listeners.
-
+Use only a source you are allowed to observe. Keep the server's token out of screenshots and shared logs.
