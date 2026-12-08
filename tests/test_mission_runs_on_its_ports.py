@@ -230,6 +230,55 @@ def test_a_mission_that_does_not_validate_opens_nothing(tmp_path, capsys, boards
     assert listed == []
 
 
+def test_a_port_whose_connection_closed_while_it_was_listened_to_stops_every_line(
+        tmp_path, capsys, boards, waits, monkeypatch):
+    conns = boards(COM3=Marauder())
+    wait = GateWatch.wait_for_prompt
+
+    def closes(watch, timeout: float) -> bool:
+        conns["COM3"].disconnect()
+        return wait(watch, timeout)
+
+    monkeypatch.setattr(GateWatch, "wait_for_prompt", closes)
+
+    code = main([mission(tmp_path, ("COM3", "scan")), "--execute"])
+
+    assert conns["COM3"].written == []
+    assert capsys.readouterr().out.splitlines() == [
+        "The connection to COM3 closed while it was being opened.", NOTHING_SENT]
+    assert code == 1
+
+
+def test_the_help_says_what_execute_opens_and_when_it_sends(capsys):
+    with pytest.raises(SystemExit) as ended:
+        main(["--help"])
+
+    assert ended.value.code == 0
+    assert ("--execute Open the port of each step that will run, at the saved serial baud, and "
+            "send. Nothing is sent unless every one of them opens and shows no Dead Man's Switch "
+            "prompt. Close the port in the app first.") in " ".join(capsys.readouterr().out.split())
+
+
+@pytest.mark.parametrize("arm", [[], ["--arm", "COM3"]], ids=["unarmed", "armed"])
+def test_an_armed_port_alone_gets_its_dangerous_line_and_the_step_after_it(tmp_path, capsys,
+                                                                          boards, waits, arm):
+    conns = boards(COM3=Marauder())
+
+    code = main([mission(tmp_path, ("COM3", "attack -t deauth"),
+                         ("COM3", "scan", "previous_success")), "--execute", *arm])
+
+    out = capsys.readouterr().out.splitlines()
+    if arm:
+        assert conns["COM3"].written == ["attack -t deauth\n", "scan\n"]
+        assert [line.split()[0] for line in out[:2]] == ["sent", "sent"]
+    else:
+        assert conns["COM3"].written == []
+        assert out[0].startswith("  refused-unsafe COM3 <- 'attack -t deauth'  (")
+        assert out[1:] == ["  not-run        COM3 <- 'scan'  (The step before it was refused, "
+                           "so this step was not sent.)"]
+    assert code == 0
+
+
 def answers_while_waited_for(monkeypatch, conn) -> None:
     """Delay the board's reply until the runner waits for the gate."""
     held: list[str] = []
@@ -315,6 +364,18 @@ def test_a_line_is_not_sent_once_the_link_it_was_checked_on_changed(tmp_path, ca
     assert out[1] == ("  failed         COM3 <- 'stopscan'  (SendRefused: COM3 is not the "
                       "connection this was started on. Nothing was sent.)")
     assert code == 1
+
+
+def test_a_line_waits_only_for_the_answer_of_its_own_board(tmp_path, boards, waits):
+    conns = boards(COM3=Marauder(), COM4=Marauder())
+
+    main([mission(tmp_path, ("COM4", "scan"), ("COM3", "scan"), ("COM4", "stopscan")),
+          "--execute"])
+
+    assert conns["COM4"].written == ["scan\n", "stopscan\n"]
+    assert conns["COM3"].written == ["scan\n"]
+    # A wait as each port opened, then one for COM4's answer before its second line.
+    assert len(waits) == 3 and waits[2] == GATE_SETTLE_SECONDS
 
 
 MAY_RUN = ("Lines went, or may have gone, to {}. A board may still be running what it was sent. "

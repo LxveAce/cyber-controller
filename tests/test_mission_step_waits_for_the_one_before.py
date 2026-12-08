@@ -97,3 +97,15 @@ def test_the_dry_run_shows_a_step_after_a_refused_one_as_not_run():
     assert lines[4].endswith("'list'  [NOT RUN (the step before it will not run)]")
     assert lines[5].endswith("'stopscan'  [send]")
     assert lines[6].endswith("'info'  [send]")
+
+
+def test_the_dry_run_sends_a_step_after_an_armed_one_that_follows_a_refusal():
+    mission = _mission(MissionStep("COM3", "deauth 0"), MissionStep("COM7", "deauth 0"),
+                       MissionStep("COM7", "scan", condition=AFTER))
+
+    lines = format_plan(plan_mission(mission), armed_ports=["COM7"], firmware_by_port={
+        "COM3": ("marauder", ""), "COM7": ("marauder", "")}).splitlines()
+
+    assert "REFUSED (" in lines[2]
+    assert ", ARMED]" in lines[3]
+    assert lines[4].endswith("'scan'  [send]")
