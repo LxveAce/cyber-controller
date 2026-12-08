@@ -656,7 +656,7 @@ def register(app, socketio, *, requires_auth):
 """
 
 
-@pytest.mark.parametrize("call", sorted(ASKING))
+@pytest.mark.parametrize("call", ["made_here", "asked_here", "only_here", "here", "local_request"])
 def test_a_route_added_that_asks_and_has_no_row_is_found(call):
     sources = {**route_sources(), "new_api.py": A_ROUTE_THAT_ASKS.format(call=call)}
 
