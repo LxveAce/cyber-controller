@@ -234,6 +234,44 @@ def test_a_rule_s_command_still_carries_the_name_with_its_breaks(hub, monkeypatc
         "labonetwothree"]
 
 
+#: How far into a text the history reads, as a multiple of the field's bound.
+READS = 4
+
+
+def test_a_long_text_is_read_only_four_times_as_far_as_its_bound(alone, monkeypatch):
+    given = []
+    clean = cross_comm._sanitize_value
+
+    def counted(value, bound):
+        given.append((len(value), bound))
+        return clean(value, bound)
+
+    monkeypatch.setattr(cross_comm, "_sanitize_value", counted)
+    long = "y\x00\u2028<é名>!" * (1 << 17)
+
+    for topic in FIELDS:
+        alone.bus.publish(topic, _every_text(topic, long))
+    whole = [_texts(r) for r in _records(alone)]
+    for topic in FIELDS:
+        alone.bus.publish(topic, _every_text(topic, long[:READS * LONG]))
+
+    assert len(long) == 1 << 20
+    assert given and all(length <= READS * bound for length, bound in given)
+    assert whole == [_texts(r) for r in _records(alone)[len(FIELDS):]]
+    assert whole[0]["name"] == ("y<é名>!" * 20)[:SHORT]
+
+
+def test_a_text_that_begins_with_much_that_is_taken_out_is_kept_shorter(alone):
+    # What reading a bounded piece gives up: a reader of the history sees that it was cut.
+    for topic in FIELDS:
+        alone.bus.publish(topic, {key: "\x00" * (READS * bound - 10) + "z" * 100
+                                  for key, bound in (("ssid", SHORT), ("words", LONG))})
+
+    texts = [_texts(r) for r in _records(alone)]
+    assert texts[0]["name"] == "z" * 10
+    assert texts[-1]["words"] == "z" * 10
+
+
 #: Names as people give them: letters of several scripts, blanks and punctuation.
 LETTERS = ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
            "абвгдеёжзийклмнопрстуфхцчшщыэюяАБВГД", "αβγδεζηθικλμνξοπρστυφχψωΩ",

@@ -531,13 +531,20 @@ _KEPT_OF = {
 #: What some readers take for the end of a line beside the control characters. A record is one
 #: line wherever it is shown, so the history takes these out too. A command for a board keeps
 #: them: there they end no line, and taking them out would change which network it names.
-_LINE_BREAKS = str.maketrans("", "", "\x85\u2028\u2029")
+_LINE_BREAKS = re.compile(r"[\x85\u2028\u2029]")
+
+
+#: History runs on the board reader thread, where an untrusted name can fill a line. Scan at
+#: most four times the field limit (8,000 characters at most). If filtering removes more than
+#: three quarters, keep the shorter result.
+_READ_OF_BOUND = 4
 
 
 def _kept(payload: Any, path: tuple[str, ...], bound: int | None) -> str | int | None:
     """The value at *path* in *payload*, as a record keeps it: text with no control character
-    and no line break of any kind, at most *bound* characters, or with no *bound* a whole
-    number. Anything else, and a value that is not there, is ``""`` or ``None``."""
+    and no line break of any kind, read no further than :data:`_READ_OF_BOUND` times *bound*
+    and kept to *bound* characters, or with no *bound* a whole number. Anything else, and a
+    value that is not there, is ``""`` or ``None``."""
     value = payload
     for key in path:
         value = value.get(key) if isinstance(value, dict) else None
@@ -545,7 +552,7 @@ def _kept(payload: Any, path: tuple[str, ...], bound: int | None) -> str | int |
         return value if type(value) is int else None
     if type(value) is not str:
         return ""
-    return _sanitize_value(value.translate(_LINE_BREAKS), bound)
+    return _sanitize_value(_LINE_BREAKS.sub("", value[:_READ_OF_BOUND * bound]), bound)
 
 
 #: How many records of the target list and of the rules are kept. They are kept apart because a
