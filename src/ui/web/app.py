@@ -118,6 +118,9 @@ _MAX_COMMAND_LEN = 256
 SENT_NOT_KNOWN = ("The command may have reached {port}. The write began and then failed, so the "
                   "app cannot tell. Check what the board printed in the Terminal. Do not send "
                   "the command again until you know the board's state.")
+#: Only a serial receipt showing zero bytes makes it safe to suggest a retry.
+NOTHING_SENT = ("The app failed while sending to {port}, before any of the command reached the "
+                "port. The command was not sent. You can send it again.")
 _MAX_LABEL_LEN = 64
 
 
@@ -3026,7 +3029,7 @@ def create_app(
                 return 400, {"error": str(failure)}
             log.exception("serial command failed on %s", port)
             if end is FailedWrite.NOT_WRITTEN:
-                return 500, {"error": "internal error sending command"}
+                return 500, {"error": NOTHING_SENT.format(port=port)}
             return 502, {"status": "unknown", "port": port,
                          "error": SENT_NOT_KNOWN.format(port=port)}
         # Record only after sending. A recorder fault mustn't invite the user to
@@ -4001,8 +4004,6 @@ def create_app(
         elif body.get("needs_confirm"):
             emit("confirm_required", {"port": port, "command": command,
                                       "danger": body["danger"], "label": body["label"]})
-        elif status == 500:
-            emit("serial_output", {"port": port, "line": "[Error sending command]"})
         else:
             emit("serial_output", {"port": port, "line": f"[{body['error']}]"})
 

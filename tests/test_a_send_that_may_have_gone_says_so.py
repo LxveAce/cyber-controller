@@ -33,6 +33,8 @@ from tests.test_web_target_actions import run_body, safety_settings, ws  # noqa:
 MAY_HAVE_REACHED = ("The command may have reached COM7. The write began and then failed, so the "
                     "app cannot tell. Check what the board printed in the Terminal. Do not send "
                     "the command again until you know the board's state.")
+NOTHING_SENT = ("The app failed while sending to COM7, before any of the command reached the "
+                "port. The command was not sent. You can send it again.")
 
 
 def _interrupted(conn):
@@ -137,7 +139,7 @@ def test_a_terminal_line_the_port_took_none_of_is_an_error_with_no_record(
                          monkeypatch)
 
     assert conn.wire == []
-    assert emitted == [("serial_output", {"port": "COM7", "line": "[Error sending command]"})]
+    assert emitted == [("serial_output", {"port": "COM7", "line": f"[{NOTHING_SENT}]"})]
     assert _records(rig, "serial_command_ws") == []
 
 
@@ -171,7 +173,7 @@ def test_a_broadcast_still_counts_a_board_the_port_took_none_of_as_failed(rig, m
     body = rig.post("/api/broadcast", {"ports": ["COM7", "COM8"], "command": "help"}).get_json()
 
     assert (body["sent"], body["unknown"], body["failed"]) == (1, 0, 1)
-    assert body["results"][0] == {"port": "COM7", "error": "internal error sending command"}
+    assert body["results"][0] == {"port": "COM7", "error": NOTHING_SENT}
     assert [d["port"] for d in _records(rig, "serial_broadcast")] == ["COM8"]
 
 
@@ -199,7 +201,7 @@ def test_a_command_the_port_took_none_of_is_still_an_error_with_no_record(rig, m
     response = rig.post("/api/command", {"port": "COM7", "command": "help"})
 
     assert response.status_code == 500
-    assert response.get_json() == {"error": "internal error sending command"}
+    assert response.get_json() == {"error": NOTHING_SENT}
     assert conn.wire == []
     assert _records(rig, "serial_command") == []
 
@@ -401,7 +403,7 @@ def test_each_end_of_a_console_command(rig, monkeypatch, caplog, name):
         "sent": (200, "sent", None),
         "refused": (400, None, end.words),
         "gated": (409, None, GATED),
-        "not_written": (500, None, "internal error sending command"),
+        "not_written": (500, None, NOTHING_SENT),
         "may_have_gone": (502, "unknown", NOT_SURE),
     }[end.kind]
     assert _kept(rig, "serial_command") == KEPT.get(end.kind, [])
@@ -422,7 +424,7 @@ def test_each_end_of_a_terminal_line(rig, socket_handlers, monkeypatch, caplog, 
         "sent": f"> {end.line}",
         "refused": f"[{end.words}]",
         "gated": f"[{GATED}]",
-        "not_written": "[Error sending command]",
+        "not_written": f"[{NOTHING_SENT}]",
         "may_have_gone": f"[{NOT_SURE}]",
     }[end.kind]})]
     assert _kept(rig, "serial_command_ws") == KEPT.get(end.kind, [])
@@ -445,7 +447,7 @@ def test_each_end_of_a_broadcast_board(rig, monkeypatch, caplog, name):
         "sent": (200, None, 1, 0, 0, [{**row, "status": "sent"}]),
         "refused": (200, None, 0, 0, 1, [{**row, "error": end.words}]),
         "gated": (409, BROADCAST_GATED, None, None, None, None),
-        "not_written": (200, None, 0, 0, 1, [{**row, "error": "internal error sending command"}]),
+        "not_written": (200, None, 0, 0, 1, [{**row, "error": NOTHING_SENT}]),
         "may_have_gone": (200, None, 0, 1, 0, [{**row, "status": "unknown", "error": NOT_SURE}]),
     }[end.kind]
     assert _kept(rig, "serial_broadcast") == KEPT.get(end.kind, [])
@@ -629,7 +631,7 @@ def _console_kind(rig, line, _patch, _handlers):
 def _terminal_kind(rig, line, patch, handlers):
     emitted = rig.socket(handlers["send_command"], {"port": "COM7", "command": line}, patch)
     (said,) = [data["line"] for event, data in emitted if event == "serial_output"]
-    return ("sent" if said == f"> {line}" else "not_written" if said == "[Error sending command]"
+    return ("sent" if said == f"> {line}" else "not_written" if said == f"[{NOTHING_SENT}]"
             else "may_have_gone" if said == f"[{NOT_SURE}]" else "refused")
 
 
@@ -637,7 +639,7 @@ def _broadcast_kind(rig, line, _patch, _handlers):
     (row,) = rig.post("/api/broadcast", {"ports": ["COM7"], "command": line}).get_json()["results"]
     return ("sent" if row.get("status") == "sent" else "may_have_gone"
             if row.get("status") == "unknown" else "not_written"
-            if row["error"] == "internal error sending command" else "refused")
+            if row["error"] == NOTHING_SENT else "refused")
 
 
 ROUTES = {"serial_command": _console_kind, "serial_command_ws": _terminal_kind,
@@ -926,3 +928,52 @@ def test_each_end_of_an_action_s_write_by_its_receipt_first(ws, name):
     assert answer.status_code == status
     assert any(record.get("not_known") == FIRST_LINE
                for record in _target_records(ws)) is (status == 502)
+
+
+NOTHING_SENT_ON_COM3 = NOTHING_SENT.replace("COM7", "COM3")
+
+
+def _console(rig, _handlers, _monkeypatch):
+    response = rig.post("/api/command", {"port": "COM3", "command": "help"})
+    return response.status_code, response.get_json()
+
+
+def _terminal(rig, handlers, monkeypatch):
+    return rig.socket(handlers["send_command"], {"port": "COM3", "command": "help"}, monkeypatch)
+
+
+def _broadcast(rig, _handlers, _monkeypatch):
+    body = rig.post("/api/broadcast", {"ports": ["COM3"], "command": "help"}).get_json()
+    return body["sent"], body["unknown"], body["failed"], body["results"]
+
+
+#: Each surface that sends a typed command, and what it says of one the port took no byte of.
+SURFACES = {
+    "the Console": (_console, (500, {"error": NOTHING_SENT_ON_COM3})),
+    "the terminal": (_terminal, [("serial_output", {
+        "port": "COM3", "line": f"[{NOTHING_SENT_ON_COM3}]"})]),
+    "Broadcast": (_broadcast, (0, 0, 1, [{"port": "COM3", "error": NOTHING_SENT_ON_COM3}])),
+}
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_command_the_port_took_no_byte_of_says_so(rig, socket_handlers, monkeypatch, surface):
+    send, said = SURFACES[surface]
+    port = _Port(0)
+    _on_com3(rig, monkeypatch, port)
+
+    assert send(rig, socket_handlers, monkeypatch) == said
+    assert port.writes == [b""]
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_command_the_port_took_one_byte_of_is_never_said_to_be_unsent(
+        rig, socket_handlers, monkeypatch, surface):
+    send, _said = SURFACES[surface]
+    port = _Port(1, write_exc=OSError("the port went away"))
+    _on_com3(rig, monkeypatch, port)
+
+    said = str(send(rig, socket_handlers, monkeypatch))
+
+    assert port.writes == [b"h"]
+    assert "may have reached COM3" in said and "before any of the command" not in said
