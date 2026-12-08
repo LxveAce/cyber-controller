@@ -108,7 +108,8 @@ def test_a_command_that_reaches_a_device_is_known_for_one(command, tool):
     [sys.executable, "-m"], [sys.executable, "-W", "ignore"],
     ["pypy3", "notes.py"], ["esptool.txt", "erase_flash"], ["pythonista", "-m", "esptool"],
     # The ones the suite does start.
-    ["git", "status"], ["node", "harness.js"], ["cmd", "/c", "mklink", "/J", "a", "b"],
+    ["git", "status"], ["node", "harness.js"], ["cmd"],
+    ["cmd", "/c", "mklink", "/J", "a", "b"],
     ["lsblk", "-J"], ["gpg", "--verify", "a.sig", "a"], ["aircrack-ng", "--help"],
     ["hashcat", "--version"], ["hcxpcapngtool", "--version"],
     ["powershell", "-NoProfile", "-Command", "Get-Disk | ConvertTo-Json -Compress"],
@@ -180,6 +181,47 @@ def test_a_program_named_apart_from_its_words_is_refused_too(_no_tool_near_a_dev
         subprocess.Popen(["a-harmless-name", "--port", PORT, "chip_id"], -1, "esptool")
 
     assert _no_tool_near_a_device == [f"esptool --port {PORT} chip_id"] * 2
+    _no_tool_near_a_device.clear()
+
+
+@pytest.mark.parametrize("command", [
+    ["cmd", "/c", "adb version"],
+    ["powershell", "-Command", "adb version"],
+    ["pwsh", "-Command", "& adb version"],
+    ["bash", "-c", "adb version"],
+    ["sh", "-c", "adb version"],
+])
+def test_a_device_tool_inside_a_shell_is_refused_without_starting_it(
+        _no_tool_near_a_device, monkeypatch, command):
+    reached = []
+    monkeypatch.setitem(conftest._device_guards(), "start",
+                        lambda *args, **kwargs: reached.append(args))
+
+    with pytest.raises(FileNotFoundError, match="does not start adb near a device"):
+        subprocess.Popen.__init__(object(), command)
+
+    assert reached == []
+    assert _no_tool_near_a_device == [" ".join(command)]
+    _no_tool_near_a_device.clear()
+
+
+@pytest.mark.parametrize("command", [
+    ["cmd", "/c", ""],
+    ["cmd", "/c", "%CC_COMMAND%"],
+    ["cmd", "/c", "mklink /J a b & inert-script.bat"],
+    ["powershell", "-EncodedCommand", "inert-encoded-text"],
+])
+def test_a_shell_command_the_guard_cannot_read_is_refused(
+        _no_tool_near_a_device, monkeypatch, command):
+    reached = []
+    monkeypatch.setitem(conftest._device_guards(), "start",
+                        lambda *args, **kwargs: reached.append(args))
+
+    with pytest.raises(FileNotFoundError, match="unreadable command"):
+        subprocess.Popen.__init__(object(), command)
+
+    assert reached == []
+    assert _no_tool_near_a_device == [" ".join(command)]
     _no_tool_near_a_device.clear()
 
 
