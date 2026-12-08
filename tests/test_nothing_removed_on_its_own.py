@@ -263,6 +263,9 @@ REMOVALS = {
                                        "Markers more than a day old whose holder has ended."),
         "Kept.take_name": Removal(NEVER_FINISHED, {"os.remove": 1},
                                   "Its own marker, for a name another file has."),
+        "Kept.hold_name": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                  "The marker an earlier trail save left after its holder "
+                                  "ended, before a new save claims the same name."),
         "Kept.let_go": Removal(NEVER_FINISHED, {"os.remove": 1}, "The marker of a held name."),
         "Kept.delete": Removal(A_PERSONS_ACT, {"os.remove": 1},
                                "The files beside one a person deletes by its route."),

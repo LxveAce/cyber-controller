@@ -422,7 +422,7 @@ def _run_two_saves(first, second, held, release_first, start_second):
 def test_yes_cannot_enter_while_a_new_name_is_held(store, monkeypatch):
     held = threading.Event()
     release = threading.Event()
-    take = map_trails._STORE.take_name
+    take = map_trails._STORE.hold_name
 
     def pause(self, stem):
         path = take(stem)
@@ -433,7 +433,7 @@ def test_yes_cannot_enter_while_a_new_name_is_held(store, monkeypatch):
         return path
 
     start_second = threading.Barrier(2)
-    monkeypatch.setattr(type(map_trails._STORE), "take_name", pause)
+    monkeypatch.setattr(type(map_trails._STORE), "hold_name", pause)
     results = _run_two_saves(
         lambda: map_trails.save("meet", [[1, 1]]),
         lambda: map_trails.save("meet", [[2, 2]], replace_name="meet.geojson"), held,

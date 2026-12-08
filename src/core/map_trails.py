@@ -36,6 +36,17 @@ class NameInProgress(Exception):
                          "is as it was. You can try again.")
 
 
+class NameMarkLeft(Exception):
+    """An earlier save ended, but its name marker could not be cleared."""
+
+    def __init__(self, name: str, system_words: str | None):
+        words = (f"An earlier save of {name} was cut off. The app could not clear the mark "
+                 "it left, so nothing was saved. Save the trail under another name.")
+        if system_words:
+            words += f" The system said: {system_words}."
+        super().__init__(words)
+
+
 class NotWritten(Exception):
     """The system refused a write. The words are for the person."""
 
@@ -119,8 +130,20 @@ def _validated(points) -> list[tuple[int | float, int | float]]:
     return checked
 
 
+def _kept_spelling(folder: str, typed_name: str) -> str | None:
+    typed_path = os.path.join(folder, typed_name)
+    if not os.path.isfile(typed_path) or os.path.islink(typed_path):
+        return None
+    names = sorted(os.listdir(folder), key=lambda name: (name != typed_name, name))
+    for name in names:
+        path = _STORE.path_of(name)
+        if path is not None and os.path.samefile(path, typed_path):
+            return name
+    return None
+
+
 def save(name, points, *, replace_name: str = "") -> str:
-    """Write the whole trail to a part file before taking or replacing its name."""
+    """Write a whole part, hold its exact name, then decide what it may replace."""
     stem = _stem(name)
     checked = _validated(points)
     content = json.dumps(to_geojson(checked), separators=(",", ":")).encode("utf-8")
@@ -128,21 +151,33 @@ def save(name, points, *, replace_name: str = "") -> str:
     part = None
     try:
         folder = _STORE.folder()
-        part = os.path.join(folder, secrets.token_hex(8) + ".part")
-        with open(part, "wb") as f:
+        for _ in range(3):
+            candidate = os.path.join(folder, secrets.token_hex(8) + ".part")
+            try:
+                f = open(candidate, "xb")
+            except FileExistsError:
+                continue
+            part = candidate
+            break
+        else:
+            raise NotWritten("The trail could not be written after three part names were "
+                             "already in use, so it was not saved. Any trail kept under that "
+                             "name before is as it was.")
+        with f:
             kept_files.secure_file(part)
             f.write(content)
-        if replace_name == file_name:
-            try:
-                held = _STORE.hold_name(stem)
-            except FileExistsError:
-                raise NameInProgress(file_name) from None
-        else:
-            held = _STORE.take_name(stem)
         try:
-            if os.path.basename(held) != file_name:
-                raise NameTaken(file_name)
-            os.replace(part, held)
+            held = _STORE.hold_name(stem)
+        except FileExistsError:
+            raise NameInProgress(file_name) from None
+        except kept_files.MarkNotCleared as refused:
+            raise NameMarkLeft(file_name, refused.system_words) from None
+        try:
+            kept_name = _kept_spelling(folder, file_name)
+            if kept_name is not None and replace_name != kept_name:
+                raise NameTaken(kept_name)
+            saved_name = kept_name or file_name
+            os.replace(part, os.path.join(folder, saved_name))
         finally:
             _STORE.let_go(held)
     except OSError as refused:
@@ -159,7 +194,7 @@ def save(name, points, *, replace_name: str = "") -> str:
                 pass
             except OSError:
                 pass
-    return file_name
+    return saved_name
 
 
 

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
+
 from flask import jsonify
 
-from src.core import map_trails
+from src.core import kept_files, map_trails
 from src.ui.web import gate_api
 
 HERE_ONLY = ("Drive trails are listed, opened and saved only at this computer: in the app's "
@@ -40,6 +42,8 @@ def register(app, *, requires_auth, requires_csrf, body, behind_proxy) -> None:
             return jsonify({"error": str(refused), "exists": refused.name}), 409
         except map_trails.NameInProgress as refused:
             return jsonify({"error": str(refused)}), 409
+        except map_trails.NameMarkLeft as refused:
+            return jsonify({"error": str(refused)}), 409
         except map_trails.NotWritten as refused:
             return jsonify({"error": str(refused)}), 500
         return jsonify({"name": name, "count": len(sent["points"])})
@@ -56,6 +60,9 @@ def register(app, *, requires_auth, requires_csrf, body, behind_proxy) -> None:
     def api_map_trail_open(name: str):
         if not gate_api.made_here(behind_proxy):
             return jsonify({"error": HERE_ONLY}), 403
+        if (not name.endswith(".geojson") or name != os.path.basename(name)
+                or ":" in name or kept_files.is_device_name(name)):
+            return jsonify({"error": "There is no drive trail under that name."}), 404
         try:
             points = map_trails.load(name)
         except map_trails.NotATrail as refused:

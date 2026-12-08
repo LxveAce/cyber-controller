@@ -7,6 +7,7 @@ and no page is handed one.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import time
@@ -35,6 +36,14 @@ _KEPT_TO_THE_ACCOUNT: set = set()
 class NotDeleted(Exception):
     """A kept file was not deleted, because the system refused. What it says is for the
     person."""
+
+
+class MarkNotCleared(Exception):
+    """A dead holder's marker could not be removed."""
+
+    def __init__(self, system_words: str | None):
+        self.system_words = system_words
+        super().__init__("A dead holder's marker could not be removed.")
 
 
 def is_device_name(name: str) -> bool:
@@ -114,6 +123,14 @@ def _holder_alive(owner: bytes) -> bool:
     except psutil.AccessDenied:
         return True
     except (psutil.NoSuchProcess, ValueError, UnicodeError):
+        return False
+
+
+def _names_a_holder(owner: bytes) -> bool:
+    try:
+        pid, started = owner.decode("ascii").split(":")
+        return int(pid) > 0 and math.isfinite(float(started))
+    except (ValueError, UnicodeError):
         return False
 
 
@@ -199,8 +216,44 @@ class Kept(NamedTuple):
         folder = self.folder()
         _remove_old_markers(folder, time.time())
         path = os.path.join(folder, stem + self.ending)
-        with open(path + _MARKER, "xb") as fh:
-            fh.write(f"{os.getpid()}:{psutil.Process().create_time()}".encode("ascii"))
+        marker = path + _MARKER
+        owner = f"{os.getpid()}:{psutil.Process().create_time()}".encode("ascii")
+
+        def claim():
+            with open(marker, "xb") as fh:
+                fh.write(owner)
+
+        try:
+            claim()
+        except FileExistsError:
+            try:
+                with open(marker, "rb") as fh:
+                    earlier = fh.read(80)
+            except FileNotFoundError:
+                claim()
+                return path
+            except OSError as refused:
+                raise MarkNotCleared(refused.strerror) from None
+            if _names_a_holder(earlier):
+                if _holder_alive(earlier):
+                    raise
+            else:
+                try:
+                    young = time.time() - os.path.getmtime(marker) <= _MARKER_KEPT_SECONDS
+                except FileNotFoundError:
+                    claim()
+                    return path
+                except OSError as refused:
+                    raise MarkNotCleared(refused.strerror) from None
+                if young:
+                    raise
+            try:
+                os.remove(marker)
+            except FileNotFoundError:
+                pass
+            except OSError as refused:
+                raise MarkNotCleared(refused.strerror) from None
+            claim()
         return path
 
     def let_go(self, path: str) -> None:
