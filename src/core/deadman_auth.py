@@ -363,6 +363,12 @@ class GateWatch:
         """Whether no device was known to print others' lines on this port."""
         return not self.doubt and not self.relay
 
+    @property
+    def showed_node(self) -> bool:
+        """Whether the port showed itself a node on this connection: it printed a line while the
+        record named a node, or a node's own line while it named nothing."""
+        return self._showed_node
+
     def _take(self, kind: Optional[str], line: str, passed_on: str,
               doubt: tuple[str, ...]) -> None:
         """Move the gate for one classified line. *doubt* is what the air rule named for a line

@@ -310,6 +310,22 @@ def _dtr_for(dev: Device, wire: _Wire) -> bool:
         dev.firmware_forced or wire.answered_on == wire.epoch)
 
 
+def _names_a_node(firmware: str) -> bool | None:
+    """How a port's gate is read by the *firmware* its record names: a node's (True), another
+    firmware's (False), or no firmware named (None)."""
+    from src.protocols import resolve_protocol_name
+
+    return None if not firmware.strip() else resolve_protocol_name(firmware) == "lxvenode"
+
+
+def _not_taken(wire: _Wire | None, conn: Any, firmware: str) -> bool:
+    """Whether a name no person chose for *conn*'s port is not taken: *firmware* is another
+    firmware than a node's, and the port showed itself a node on this connection, where a nearby
+    device can write the answer that would name it."""
+    return (wire is not None and wire.conn is conn and wire.watch.showed_node
+            and _names_a_node(firmware) is False)
+
+
 def can_choose_firmware(firmware: str) -> bool:
     """A web choice needs a line based protocol with a STOP ALL command."""
     from src.core.broadcast import BroadcastVerb, broadcast_capability
@@ -544,11 +560,8 @@ class DeviceManager:
 
     def _relay_on_port(self, port: str) -> bool | None:
         """Read node, named plain, or unnamed without waiting on the reader thread."""
-        from src.protocols import resolve_protocol_name
         device = self._devices.get(port)
-        if device is None or not device.firmware.strip():
-            return None
-        return resolve_protocol_name(device.firmware) == "lxvenode"
+        return None if device is None else _names_a_node(device.firmware)
 
     def _give_back(self, device: Device) -> None:
         """Give *device*, the record of the board on a port that is there again, what was kept
@@ -731,11 +744,9 @@ class DeviceManager:
             own_wire.answered_on = None
         dev.firmware = firmware
         dev.firmware_forced = forced
-        from src.protocols import resolve_protocol_name
         wire = self._wires.get(port)
         if wire is not None:
-            wire.watch.use_record(
-                None if not firmware.strip() else resolve_protocol_name(firmware) == "lxvenode")
+            wire.watch.use_record(_names_a_node(firmware))
         return changed or drop_proof
 
     def stop_selection(self, port: str) -> FirmwareSelection | None:
@@ -1450,6 +1461,10 @@ class DeviceManager:
         result's ``note`` is :data:`IDENTIFY_OVERTAKEN`. An identify that is refused takes no
         other's place.
 
+        On a port that showed itself a node on this connection (``GateWatch.showed_node``), an
+        answer that names another firmware is not taken: a nearby device can write it. The
+        result shows what the board printed and is not identified, and the record keeps its name.
+
         The port first gets its settle time to show a prompt, and each probe line is admitted on
         its own, so a refusal that answers ``help`` stops ``status``.
 
@@ -1580,6 +1595,12 @@ class DeviceManager:
                     if self._state(conn, wire) is PortState.GATED:
                         # The gate answered the probe. Nothing the board said counts as a banner.
                         return result.at_gate()
+                    if result.identified and _not_taken(wire, conn, result.firmware):
+                        # What the board printed is shown. Its health follows, and nothing that
+                        # a taken answer would name or prove.
+                        changed = dev.health != candidate.health
+                        dev.health = candidate.health
+                        return result.not_taken()
                     fields = ["health", "fw_banner"] + (["protocol"] if result.identified else [])
                     changed = any(getattr(dev, name) != getattr(candidate, name) for name in fields)
                     for name in fields:

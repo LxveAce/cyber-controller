@@ -76,6 +76,12 @@ class HandshakeResult:
         """The result for a probe the gate answered: nothing it printed is a banner or proof."""
         return HandshakeResult(health="gated", lines=self.lines, gated=True, sent=self.sent)
 
+    def not_taken(self) -> "HandshakeResult":
+        """The result for an answer the app did not take as the board's name: what the board
+        printed, and nothing it would prove."""
+        return HandshakeResult(health=self.health, lines=self.lines, alive=self.alive,
+                               sent=self.sent)
+
 
 def _protocol_for(device):
     fw = getattr(device, "firmware", "") or ""
