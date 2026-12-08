@@ -19,7 +19,7 @@ pytest.importorskip("flask")
 
 from src.core import serial_handler
 from src.core.deadman_auth import MOST_WRONG
-from src.core.device_manager import DeviceManager
+from src.core.device_manager import DeviceManager, UnlockMayHaveCounted
 from src.core.serial_handler import (
     IncompleteSerialWrite,
     WriteDisposition,
@@ -389,9 +389,9 @@ def scanning(monkeypatch):
 def _unlock_that_broke(port, dm):
     """A person's unlock whose write broke after the port took it, as the route calls it."""
     port.write = _takes_then_fails(port, OSError("transport lost after write"))
-    with pytest.raises(OSError) as raised:
+    with pytest.raises(UnlockMayHaveCounted) as raised:
         dm.unlock_gate("COM3", "guess", timeout=60, settle=0)    # 60: a way to fail
-    assert raised.value.receipt.disposition is WriteDisposition.DELIVERY_UNCERTAIN
+    assert raised.value.__cause__.receipt.disposition is WriteDisposition.DELIVERY_UNCERTAIN
     assert port.written() == b"unlock guess\n"
 
 

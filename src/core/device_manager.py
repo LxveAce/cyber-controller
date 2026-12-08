@@ -14,7 +14,16 @@ from typing import Any, Callable, Iterator
 import serial.tools.list_ports
 from serial.tools.list_ports_common import ListPortInfo
 
-from src.core.deadman_auth import MOST_WRONG, EraseAsked, GateNotShowing, GateWatch, RelayGateMemory
+from src.core.deadman_auth import (
+    ERASE_ASKED,
+    MOST_WRONG,
+    REFUSED,
+    UNLOCKED,
+    EraseAsked,
+    GateNotShowing,
+    GateWatch,
+    RelayGateMemory,
+)
 from src.core.drivers import driver_for
 from src.core.serial_handler import SerialConnection
 from src.models.device import BoardType, Device
@@ -225,6 +234,23 @@ def _not_showing_refusal(port: str, *, relay: bool = False) -> SendRefused:
     return SendRefused(f"{port} is not waiting at a Dead Man's Switch prompt.")
 
 
+class UnlockNotKnown(Enum):
+    """How an unlock broke after its line may have reached the Dead Man's Switch gate, which
+    counts a wrong password it read toward erasing its board."""
+
+    #: The write of its line began and then failed.
+    WRITE_BROKE = "write-broke"
+
+
+class UnlockMayHaveCounted(Exception):
+    """An unlock broke after its line may have reached the gate (*how*), so the app cannot tell
+    whether the gate counted it. Its cause is the failure."""
+
+    def __init__(self, how: UnlockNotKnown) -> None:
+        super().__init__(how.value)
+        self.how = how
+
+
 #: Why the app wrote nothing on its own to a board whose gate the watch lifted with nothing
 #: typed (``GateWatch.lifted_untyped``).
 NOTHING_ON_ITS_OWN = (
@@ -392,6 +418,9 @@ class DeviceManager:
         # Ports a run of several lines holds (see hold()), and the word that a run let one go.
         self._held: set[str] = set()
         self._released = threading.Condition(self._lock)
+        # port -> how its last unlock broke after its line may have reached the gate, until the
+        # board answers an unlock of that port. Kept while the app runs, connected or not.
+        self._unlocks_not_known: dict[str, UnlockNotKnown] = {}
 
         self._callback_lock = threading.Lock()
         self._on_connected: list[DeviceCallback] = []
@@ -1063,9 +1092,14 @@ class DeviceManager:
         """Answer the Dead Man's Switch prompt on *port* with *password*. This is the one write a
         gated port accepts. Returns what the device said (see :meth:`GateWatch.unlock`).
 
+        The port keeps that this unlock may have counted (:meth:`unlocks_not_known`) when it
+        broke after its write began, until the board answers an unlock of the port: taken, the
+        erase question, or a refusal that says the attempts left.
+
         Raises:
             SendRefused: The port is not waiting at a prompt, or its board is asking to confirm
                 an erase and the password would erase it. Nothing was written.
+            UnlockMayHaveCounted: It broke after its line may have reached the gate.
         """
         with self._lock:
             wire = self._wire_for(port)
@@ -1073,8 +1107,10 @@ class DeviceManager:
             raise _not_showing_refusal(
                 port, relay=wire.watch.relay if wire is not None else self._relay_on_port(port))
         epoch = wire.epoch
+        began = False
 
         def answer(text: str) -> None:
+            nonlocal began
             # Under the wire lock like every other write, and released before the wait for the
             # board's answer: the reader thread needs it to report a refusal.
             with wire.lock:
@@ -1094,15 +1130,41 @@ class DeviceManager:
                 if wire.watch.erase_asked:
                     # The question was read while this waited for the port.
                     raise _erase_refusal(port, relay=wire.watch.relay)
+                began = True
                 wire.conn.write(text)
 
         try:
-            return wire.watch.unlock(password, answer, timeout, settle)
+            told = wire.watch.unlock(password, answer, timeout, settle)
         except GateNotShowing:
             # It waited its turn behind an unlock that worked. The board has booted.
             raise _not_showing_refusal(port, relay=wire.watch.relay) from None
         except EraseAsked:
             raise _erase_refusal(port, relay=wire.watch.relay) from None
+        except Exception as failure:
+            from src.core.action_resolver import _not_written  # it imports this module
+
+            # A ValueError with no receipt is the serial layer's refusal of a character before
+            # the port. A failure of the port's own write carries the write's receipt.
+            if not began or _not_written(failure) or (
+                    isinstance(failure, ValueError) and not hasattr(failure, "receipt")):
+                raise
+            with self._lock:
+                self._unlocks_not_known[port] = UnlockNotKnown.WRITE_BROKE
+            raise UnlockMayHaveCounted(UnlockNotKnown.WRITE_BROKE) from failure
+        # Only the board's own answer says where the gate stands. A refusal says it with the
+        # attempts left; the prompt again alone does not.
+        if told in (UNLOCKED, ERASE_ASKED) or (
+                told == REFUSED and (gate := self.gate(port)) is not None
+                and gate.attempts_left is not None):
+            with self._lock:
+                self._unlocks_not_known.pop(port, None)
+        return told
+
+    def unlocks_not_known(self) -> dict[str, UnlockNotKnown]:
+        """Each port whose last unlock may have reached its gate and counted, and how it broke,
+        whether or not the port is connected or gated now."""
+        with self._lock:
+            return dict(self._unlocks_not_known)
 
     def _on_connect(self, origin: Origin) -> bool:
         """Whether *origin* is the probe on connect and the person's setting lets it write. The

@@ -54,7 +54,8 @@ from src.core.action_resolver import _not_written
 from src.core.channel_survey import survey_channels
 from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
-from src.core.device_manager import DeviceManager
+from src.core.deadman_auth import MOST_WRONG
+from src.core.device_manager import DeviceManager, UnlockMayHaveCounted, UnlockNotKnown
 from src.core.flash_engine import CRACK_SCRATCH_FOLDER, FlashEngine
 from src.core.lifecycle import CallbackScope, ScopeClosedError, dispatch_owned
 from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, MacroNotFound
@@ -128,6 +129,7 @@ GATE_NOT_KNOWN = (
     "its prompt again, or the attempts it has left. If it prints nothing, check the board "
     "itself before you try again.")
 GATE_NOT_SENT = "No byte of the password was sent to {port}. Check the connection, then try again."
+UNLOCK_WORDS = {UnlockNotKnown.WRITE_BROKE: GATE_NOT_KNOWN}
 _MAX_LABEL_LEN = 64
 
 
@@ -3082,10 +3084,8 @@ def create_app(
                            not_known=[command])
         return jsonify(body), status
 
-    #: For each port whose last unlock broke after its write began, what a person is told of it.
-    #: Kept until an unlock of the port gets the board's own answer, and only while the app runs:
-    #: the activity log keeps the record.
-    unlocks_not_known: dict[str, str] = {}
+    def _unlock_words(port: str, how: UnlockNotKnown) -> str:
+        return UNLOCK_WORDS[how].format(port=port, most=MOST_WRONG)
 
     @app.route("/api/device/gate-unlock", methods=["POST"])
     @requires_auth
@@ -3102,7 +3102,8 @@ def create_app(
         printed answer, or ``erase-asked`` when the board took the line for a request to erase
         and now asks for the password to confirm it. A board already asking gets nothing: 409.
         A write that began and then failed is ``unknown``, 502: the gate may have counted it, and
-        the safety state says so for the port until the board answers an unlock of it."""
+        the safety state says so for the port, as the device manager keeps it, until the board
+        answers an unlock of it."""
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
@@ -3117,35 +3118,30 @@ def create_app(
         if flash_engine.is_port_busy(port):
             return jsonify({"error": flash_engine.busy_words(
                 port, f"Port {port} is busy with a flash operation")}), 409
-        from src.core.deadman_auth import ERASE_ASKED, MOST_WRONG, REFUSED, UNLOCKED
+        from src.core.deadman_auth import UNLOCKED
 
         try:
             answer = device_manager.unlock_gate(port, password)
         except SendRefused as refusal:
             return jsonify({"error": str(refusal)}), 409
+        except UnlockMayHaveCounted as broke:
+            # Name the failure without its text or traceback, so nothing typed here reaches the log.
+            log.error("gate unlock failed on %s (%s)", port, type(broke.__cause__).__name__)
+            _audit("gate_unlock", user=session.get("user"), port=port, not_known=True)
+            return jsonify({"status": "unknown", "error": _unlock_words(port, broke.how)}), 502
         except Exception as exc:  # noqa: BLE001
             if isinstance(exc, ValueError) and not hasattr(exc, "receipt"):
                 # A refusal can quote the offending characters. Keep them out of the reply.
                 # Transport errors carry a receipt for the write.
                 return jsonify({"error": "The password has a character that cannot be sent to "
                                          "the board. Nothing was sent."}), 400
-            # Name the failure without its text or traceback, so nothing typed here reaches the log.
             log.error("gate unlock failed on %s (%s)", port, type(exc).__name__)
-            if _not_written(exc):
-                return jsonify({"error": GATE_NOT_SENT.format(port=port)}), 500
-            _audit("gate_unlock", user=session.get("user"), port=port, not_known=True)
-            words = GATE_NOT_KNOWN.format(port=port, most=MOST_WRONG)
-            unlocks_not_known[port] = words
-            return jsonify({"status": "unknown", "error": words}), 502
+            # The device manager says when the line may have reached the gate. Else no byte went.
+            return jsonify({"error": GATE_NOT_SENT.format(port=port)}), 500
         unlocked = answer == UNLOCKED
         _audit("gate_unlock", user=session.get("user"), port=port, unlocked=unlocked)
-        gate = _gate_body(port)
-        # Only the board's own answer tells a person where the gate stands. A refusal says it
-        # with the attempts left; the prompt again alone does not.
-        if answer in (UNLOCKED, ERASE_ASKED) or (
-                answer == REFUSED and gate is not None and gate["attempts_left"] is not None):
-            unlocks_not_known.pop(port, None)
-        return jsonify({"status": answer or "no-answer", "unlocked": unlocked, "gate": gate})
+        return jsonify({"status": answer or "no-answer", "unlocked": unlocked,
+                        "gate": _gate_body(port)})
 
     @app.route("/api/safety-state")
     @requires_auth
@@ -3167,8 +3163,9 @@ def create_app(
         armed = (bool(armed_rules) or any(b["state"] == "armed" for b in boards["armed_boards"])
                  or bool(boards["still_running"]) or not sure)
         return jsonify({"armed": armed, "sure": sure, "armed_rules": armed_rules, "gates": gates,
-                        "unlocks_not_known": [{"port": port, "words": words} for port, words
-                                              in list(unlocks_not_known.items())],
+                        "unlocks_not_known": [
+                            {"port": port, "words": _unlock_words(port, how)}
+                            for port, how in device_manager.unlocks_not_known().items()],
                         **boards})
 
     @app.route("/api/broadcast", methods=["POST"])
