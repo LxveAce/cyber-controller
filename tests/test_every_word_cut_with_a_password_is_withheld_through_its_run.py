@@ -42,8 +42,10 @@ def test_a_second_password_in_what_was_cut_is_withheld_on_an_earlier_line():
     (['AT+CWJAP="Guest",', '"my home",1', "ssid -a -n home"],
      ['AT+CWJAP="Guest",[removed]', REMOVED, "ssid -a -n [removed]"]),
     (['wifi add home "my home"'], ["wifi add [removed] [removed]"]),
+    (['AT+CWJAP="my home","my home"'], ["AT+CWJAP=[removed],[removed]"]),
 ], ids=["a line after a bare flag", "a word of an AT argument",
-        "an AT argument on the next line", "in its own command"])
+        "an AT argument on the next line", "in its own command",
+        "an AT argument with a space, whole"])
 def test_a_word_of_what_was_cut_is_withheld_wherever_it_stands_in_the_run(lines, shown):
     assert lines_without_secrets(lines) == (shown, True)
 
@@ -105,7 +107,9 @@ def test_a_word_left_out_by_its_folded_case_is_shown_as_typed_around_it():
 
 
 @pytest.mark.parametrize("command", [
-    "apcred -x=Guest", "connect -x=Guest", "wifi add -x=Guest", "crypto encrypt_to_file -x=Guest"])
+    "apcred -x=Guest", "connect -x=Guest", "wifi add -x=Guest", "crypto encrypt_to_file -x=Guest",
+    # Flags that another command's entry reads.
+    "apcred -s=Guest", "connect -p=Guest", "wifi add -g=Guest"])
 def test_a_flag_joined_to_a_value_its_command_does_not_read_keeps_the_line_whole(command):
     # A firmware that reads "apcred <ssid> <pwd>" reads "-x=Guest" as the network's name.
     assert without_secrets(command) == (command, False)
@@ -129,6 +133,12 @@ def test_a_limit_the_value_of_any_joined_flag_is_held_against_a_password_of_the_
         ["join -a 0 -p [removed]", "apcred -x=[removed]"], True)
 
 
+@pytest.mark.parametrize("word", ["my=Guest", "-1=Guest"])
+def test_a_word_with_an_equals_sign_that_is_no_flag_is_held_whole(word):
+    assert lines_without_secrets(["join -a 0 -p Guest", f"ssid -a -n {word}"]) == (
+        ["join -a 0 -p [removed]", f"ssid -a -n {word}"], True)
+
+
 @pytest.mark.parametrize("lines, shown", [
     (["join -a 0 -p join"], ["join -a 0 -p [removed]"]),
     (["JOIN -a 0 -p Join"], ["JOIN -a 0 -p [removed]"]),
@@ -149,7 +159,9 @@ def test_the_name_of_a_command_that_takes_a_password_is_kept(lines, shown):
     (["join -a 0 -p 0"], ["join -a [removed] -p [removed]"]),
     (["join -a 0 -p ssid", "ssid -a -n Home"], ["join -a 0 -p [removed]", "[removed] -a -n Home"]),
     (["apcred Home Home"], ["apcred [removed] [removed]"]),
-], ids=["a number", "the first word of a command no rule knows", "a network's name"])
+    (["join -a 0 -p Home", "wigle Home"], ["join -a 0 -p [removed]", "wigle [removed]"]),
+], ids=["a number", "the first word of a command no rule knows", "a network's name",
+        "a word after a rule's first word that is not its second"])
 def test_a_limit_any_other_word_equal_to_a_password_is_withheld(lines, shown):
     assert lines_without_secrets(lines) == (shown, True)
 
