@@ -264,6 +264,11 @@ def test_each_answer_of_the_send_is_read_by_its_disposition_alone(name):
     assert _answered(status, body) == expected
 
 
+def test_a_command_held_back_with_no_words_of_the_send_names_the_command_and_the_port():
+    assert _answered(500, {"disposition": NONE}) == (
+        RadioRefused, "scanall was not sent to the board on COM3.")
+
+
 #: Answers no send gives, none of which says how much of the line went.
 WITHOUT_A_DISPOSITION = {
     "a 500 with no body": (500, None),

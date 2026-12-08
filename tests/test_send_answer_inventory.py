@@ -140,8 +140,17 @@ def test_a_value_that_is_not_one_of_the_three_does_not_count():
     none = SEND.replace("WriteDisposition.HOST_WRITE_COMPLETE", "None")
     word = SEND.replace("WriteDisposition.HOST_WRITE_COMPLETE", '"host_write_complete"')
 
+    other = SEND.replace("WriteDisposition.HOST_WRITE_COMPLETE", "WriteDisposition.WHOLE")
+
     assert Inventory(none).without("_send") == [14]
     assert Inventory(word).without("_send") == [14]
+    assert Inventory(other).without("_send") == [14]
+
+
+def test_a_choice_of_two_answers_needs_the_field_in_both():
+    one = SEND.replace('{**sent, "note": "low"}', '{"note": "low"}')
+
+    assert Inventory(one).without("_send") == [14]
 
 
 def test_a_return_that_is_no_pair_is_named():
