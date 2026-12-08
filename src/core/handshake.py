@@ -36,6 +36,15 @@ def _safe_probe_log(level: int, message: str, *args: object) -> None:
 #: What an ``admitted`` wrapper returns when it did not run the write it was given.
 NOT_WRITTEN = object()
 
+#: Identify's note for an answer that named another firmware on a port that showed itself an
+#: LxveNode on this connection (:meth:`HandshakeResult.not_taken`).
+NODE_KEPT_ITS_NAME = (
+    "{port} showed itself an LxveNode on this connection: it printed a node's own line, or "
+    "printed while the app knew it as a node. Identify's answer looked like another firmware, "
+    "and the app did not take it as the board's name, because a nearby device can write such an "
+    "answer. The board is not identified. If you put other firmware on this board, choose that "
+    "firmware for it, then disconnect and connect.")
+
 
 @dataclass
 class HandshakeResult:
@@ -76,11 +85,11 @@ class HandshakeResult:
         """The result for a probe the gate answered: nothing it printed is a banner or proof."""
         return HandshakeResult(health="gated", lines=self.lines, gated=True, sent=self.sent)
 
-    def not_taken(self) -> "HandshakeResult":
-        """The result for an answer the app did not take as the board's name: what the board
-        printed, and nothing it would prove."""
+    def not_taken(self, port: str) -> "HandshakeResult":
+        """The result for an answer that named another firmware on *port*, which showed itself
+        an LxveNode: what the board printed, nothing it would prove, and why."""
         return HandshakeResult(health=self.health, lines=self.lines, alive=self.alive,
-                               sent=self.sent)
+                               sent=self.sent, note=NODE_KEPT_ITS_NAME.format(port=port))
 
 
 def _protocol_for(device):

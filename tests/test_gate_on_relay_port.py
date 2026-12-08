@@ -19,7 +19,7 @@ from src.core.device_manager import (
     Stop,
 )
 from src.core.flash_engine import FlashEngine
-from src.core.handshake import NAMES_TWO_TOOK_NEITHER, HandshakeResult
+from src.core.handshake import NAMES_TWO_TOOK_NEITHER, NODE_KEPT_ITS_NAME, HandshakeResult
 from src.models.device import BoardType, Device, Protocol
 from src.ui.web import app as webapp
 from tests.ports import identified
@@ -582,6 +582,7 @@ def answer_not_taken(dm, result, before):
     assert not result.identified
     assert result.firmware == "" and result.banner == ""
     assert result.alive and result.lines
+    assert result.note == NODE_KEPT_ITS_NAME.format(port="COM9")
     assert what_the_record_holds(dm) == before
     assert dm.get_device("COM9").health == "alive"
     assert dm._wires["COM9"].proven_at is None
@@ -668,6 +669,26 @@ def name_answers(form):
 def test_an_answer_a_name_writes_does_not_name_a_new_node(monkeypatch, answer, unlock):
     _identify_keeps_the_name_and_the_gate_stays_a_relays(
         monkeypatch, name_answers(answer), unlock)
+
+
+def test_the_identify_button_says_why_a_node_kept_its_name(page):
+    port, dm, _hub, client = page
+    port.answer = lambda payload: port.print(
+        "  user='\nscanall\n' pass='hunter2'\n" if payload.strip() == b"help" else "")
+
+    response = client.post("/api/device/identify", json={"port": "COM9"}, headers=HDR)
+
+    body = response.get_json()
+    assert response.status_code == 200
+    assert body["identified"] is False
+    assert body["selected_firmware"] == "lxvenode"
+    assert body["note"] == (
+        "COM9 showed itself an LxveNode on this connection: it printed a node's own line, or "
+        "printed while the app knew it as a node. Identify's answer looked like another "
+        "firmware, and the app did not take it as the board's name, because a nearby device "
+        "can write such an answer. The board is not identified. If you put other firmware on "
+        "this board, choose that firmware for it, then disconnect and connect.")
+    assert "scanall" not in body["note"] and "hunter2" not in body["note"]
 
 
 def test_a_board_that_showed_no_node_is_named_by_identify_as_before(monkeypatch):

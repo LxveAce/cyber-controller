@@ -1600,7 +1600,7 @@ class DeviceManager:
                         # a taken answer would name or prove.
                         changed = dev.health != candidate.health
                         dev.health = candidate.health
-                        return result.not_taken()
+                        return result.not_taken(port)
                     fields = ["health", "fw_banner"] + (["protocol"] if result.identified else [])
                     changed = any(getattr(dev, name) != getattr(candidate, name) for name in fields)
                     for name in fields:
