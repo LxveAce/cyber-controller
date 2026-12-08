@@ -12,7 +12,14 @@ from src.core.device_manager import DeviceManager, NotIdentified, Origin, PortSt
 from src.models.device import Device
 from tests.support.sim_marauder import HELP
 from tests.test_broadcast import _Bus
-from tests.test_identify_a_name_through_the_reader import PLACES, PORT, answer, identify
+from tests.test_identify_a_name_through_the_reader import (
+    END_IDS,
+    ENDS,
+    PLACES,
+    PORT,
+    answer,
+    identify,
+)
 from tests.test_identify_says_when_two_firmwares_answer import two
 from tests.test_stop_chosen_firmware import ChoiceBoard
 from tests.test_target_action_run import Bench
@@ -38,8 +45,9 @@ def kept(first: str, second: str, had: str) -> str:
 
 
 @pytest.mark.parametrize("place", PLACES)
-def test_a_board_known_as_ghostesp_keeps_it_unproven(monkeypatch, place):
-    result, device, _ = identify(monkeypatch, *answer(b"\nAT+\n", place),
+@pytest.mark.parametrize("end", ENDS, ids=END_IDS)
+def test_a_board_known_as_ghostesp_keeps_it_unproven(monkeypatch, end, place):
+    result, device, _ = identify(monkeypatch, *answer(end + b"AT+" + end, place),
                                  device=Device(port=PORT, firmware="ghost-esp"))
     first, second = (BW16, MARAUDER) if place == "in all three" else (MARAUDER, BW16)
     assert (result.identified, result.firmware, result.not_sure) == (False, "", "two")
