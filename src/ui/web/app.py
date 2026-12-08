@@ -2841,12 +2841,9 @@ def create_app(
                 s.close()
         except OSError:
             lan_ip = ""
-        # Only reveal the generated password when the server is bound to LOOPBACK (the desktop deployment)
-        # and the request was made at this computer, which is exactly the use case: the operator on THIS
-        # machine reads it here to type on their phone. If the server is LAN-exposed, or the request came
-        # through a proxy or a tunnel, never echo it: over the network it's a reusable credential handed to
-        # anyone who got one session, and without TLS it's cleartext on the wire. host_shell_loopback carries
-        # the bind's loopback-ness (set by the launcher).
+        # Require both a loopback bind and a request made here. A proxy, tunnel or LAN
+        # session mustn't turn a session cookie into a reusable password, especially
+        # over cleartext HTTP.
         reveal = bool(host_shell_loopback) and gate_api.made_here(bool(trusted_proxy_ips))
         return jsonify({
             "username": creds.username,
