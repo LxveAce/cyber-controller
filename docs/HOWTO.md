@@ -133,15 +133,16 @@ the key or the recovery code.
 With both a password and a key, the policy `both` means the two together open the app and the
 encrypted vault, and a recovery code, if you made one, is the one other way in. Without a recovery
 code, losing either the password or the key loses everything in the vault for good. So the app tells
-you that before it makes the vault need both, and offers to make a code first; it goes on without
-one only when you answer yes. A vault from an earlier version still opens with either factor alone
-until it is changed over: at the next unlock with the password and the key once a recovery code is
-confirmed, or when you choose `both` again (`--gate-policy both`, or Apply in Settings) and answer.
-`--gate-status`, the Settings card and the unlock prompt say which it is, and the unlock asks
-what to do at every start until it is done. A copy of the vault's files made before then still
-opens with one factor. A recovery code counts as the way out only once it has opened this vault:
-confirm it when you make it, or unlock with it once. A policy that asks for the password alone or
-the key alone keeps the other factor's way into the vault until you answer the same question. A new password then needs the key in its drive, and a new key needs the
+you that, and makes the vault need both only once a recovery code has been made, typed back and
+seen to open it. No yes stands in for the code: make one first. A vault from an earlier version
+still opens with either factor alone until it is changed over: at the next unlock with the password
+and the key once a recovery code is confirmed, or when you choose `both` again (`--gate-policy both`,
+or Apply in Settings) after that. `--gate-status`, the Settings card and the unlock prompt say which
+it is, and an unlock at a console asks for the code at every start until it is done. A copy of the
+vault's files made before then still opens with one factor. A recovery code counts as the way out
+only once it has opened this vault: confirm it when you make it, or unlock with it once. A policy
+that asks for the password alone or the key alone keeps the other factor's way into the vault until
+you have such a code, or are told what removing it costs and answer yes. A new password then needs the key in its drive, and a new key needs the
 current password. If the password is forgotten and the key is lost, unlock with the recovery code and
 run `--set-admin-password`, or use Set it as the only thing asked in Settings: the new password
 becomes the one thing the app asks for. For a

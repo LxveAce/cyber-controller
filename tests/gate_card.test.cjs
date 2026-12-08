@@ -127,7 +127,8 @@ test('a vault that waits says that one factor still opens it, and a copy too', (
   const waiting = set({ has_key: true, key_id: 'CCK-1', vault_factors: ['key', 'password'], vault_both: 'waiting' });
   const said = card.summary({ ...waiting, both_needs_answer: true });
   assert.match(said, / The encrypted vault still opens with the password alone or the key alone, until it is changed over to need both\. A copy of its files made before then opens that way too, and nothing can make that copy secret again\./);
-  assert.match(said, / Apply the password and the key together to change it over: after a recovery code is confirmed, or with your yes to going on without one\./);
+  assert.match(said, / Apply the password and the key together to change it over, after a recovery code is confirmed\./);
+  assert.doesNotMatch(said, /yes/);
   assert.doesNotMatch(said, /together open/);
   assert.match(card.summary({ ...waiting, both_needs_answer: false }),
     / It is changed over at the next unlock with the password and the key\./);

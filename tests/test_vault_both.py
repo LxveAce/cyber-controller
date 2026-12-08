@@ -1160,8 +1160,8 @@ def test_the_status_of_a_vault_that_waits_says_one_factor_still_opens_it(home, c
     out = capsys.readouterr().out
     for line in WAITING_LINES:
         assert line + "\n" in out
-    assert ("               choose 'both' again (--gate-policy both) to change it over: after "
-            "a recovery code is confirmed, or with your yes to going on without one\n") in out
+    assert ("               choose 'both' again (--gate-policy both) to change it over, after "
+            "a recovery code is confirmed\n") in out
     assert "together open" not in out
     assert "vault needs both: not yet" in access_gate.state_line()
 
@@ -1572,6 +1572,7 @@ ONE_FACTOR_WORDS = ("The encrypted vault still opens with the key alone too, tho
                     "only for the password.")
 CHOICES_WORDS = ("Once you are in you are asked about it: make or prove a recovery code, "
                  "answer yes to go on without one, or leave it for now.")
+BOTH_CHOICES_WORDS = "Once you are in, make or prove a recovery code, or leave it for now."
 
 
 def test_a_waiting_vault_is_named_at_the_unlock_prompt(home):
@@ -1581,7 +1582,7 @@ def test_a_waiting_vault_is_named_at_the_unlock_prompt(home):
     said = gate_prompt.Unlock().asks.policy
 
     assert said == ("Enter the admin password AND insert the physical key. " + WAITING_WORDS
-                    + " " + CHOICES_WORDS)
+                    + " " + BOTH_CHOICES_WORDS)
 
 
 def test_a_slot_kept_beside_a_one_factor_policy_is_named_at_the_unlock_prompt(home):
