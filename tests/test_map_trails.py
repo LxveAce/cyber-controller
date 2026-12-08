@@ -148,9 +148,13 @@ def store():
 def test_a_new_trail_is_whole_before_it_takes_its_name(store, monkeypatch):
     points = [[37.8, -122.4], [38.2, -121.9]]
     secured = []
-    monkeypatch.setattr(win_acl, "restrict_to_current_user",
-                        lambda path, **_how: secured.append((Path(path), Path(path).read_bytes()))
-                        or True)
+
+    def secure(path, **_how):
+        assert not list(store.glob("*.taken"))
+        secured.append((Path(path), Path(path).read_bytes()))
+        return True
+
+    monkeypatch.setattr(win_acl, "restrict_to_current_user", secure)
     name = map_trails.save("Morning drive", points)
     assert name == "Morning_drive.geojson"
     assert sorted(p.name for p in store.iterdir()) == [name]
