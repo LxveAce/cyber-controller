@@ -891,12 +891,12 @@ def test_what_one_connection_showed_is_not_known_to_the_next():
     assert second.relay is False
 
 
-def _again(monkeypatch, dm, how):
+def _again(monkeypatch, dm, how, replacement=None):
     if how == "disconnect":
         dm.close_connection("COM9", owner="web", clear_gate=True)
     else:
         dm.close_connection("COM9")
-    replacement = Recorder()
+    replacement = replacement or Recorder()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
     dm.open_connection("COM9", owner="web" if how == "disconnect" else None)
     return replacement
@@ -962,6 +962,57 @@ def test_another_board_after_an_unplug_is_read_by_its_own_record(monkeypatch):
 
         assert dm.gate("COM9") is None
         assert dm._wires["COM9"].watch.relay is False
+    finally:
+        dm.close_connection("COM9")
+
+
+def choose(dm, firmware):
+    """A person's firmware choice, as the workspace's choice route makes it."""
+    return dm.set_firmware("COM9", firmware, forced=True, require_live=True, require_direct=True)
+
+
+@pytest.mark.parametrize("unlock", UNLOCK_FORMS)
+@pytest.mark.parametrize("node", NODE_FORMS + ["remembered"])
+def test_a_persons_choice_names_a_port_that_showed_a_node_and_its_gate_stays_a_relays(
+        monkeypatch, node, unlock):
+    port, dm = _node_port(monkeypatch, firmware="lxvenode" if node == "remembered" else "")
+    try:
+        if node == "remembered":
+            printed(port, "scanall")
+        else:
+            node_line_printed(port, node)
+
+        assert choose(dm, "marauder")
+        assert what_the_record_holds(dm)[:2] == ("marauder", True)
+        printed(port, rx(PROMPT))
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+        unlock_printed(port, unlock)
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+
+
+@pytest.mark.parametrize("how", ["disconnect", "flash"])
+def test_a_former_node_given_other_firmware_is_named_by_a_persons_choice_and_a_new_connection(
+        monkeypatch, how):
+    port, dm = _node_port(monkeypatch, owner="web" if how == "disconnect" else None,
+                          firmware="lxvenode")
+    try:
+        printed(port, "scanall")
+        identify_keeps_the_name(dm)
+        assert choose(dm, "marauder")
+        replacement = _again(monkeypatch, dm, how, NameAnswers("scanall\n"))
+
+        assert what_the_record_holds(dm)[:2] == ("marauder", True)
+        result = dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+        assert result.identified and result.firmware == "marauder"
+        assert dm.port_state("COM9") is PortState.IDENTIFIED
+        printed(replacement, PROMPT)
+        assert dm.gate("COM9").relay is False
+        printed(replacement, "BOOTGATE: unlocked")
+        assert dm.gate("COM9") is None
     finally:
         dm.close_connection("COM9")
 
