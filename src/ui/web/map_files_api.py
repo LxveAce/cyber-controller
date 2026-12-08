@@ -17,4 +17,6 @@ def register(app, requires_auth, requires_csrf) -> None:
         result = wardrive_import.import_file(path)
         response = jsonify(result)
         response.headers["Cache-Control"] = "no-store"
-        return response, 200 if result["ok"] else 422
+        status = {"invalid_path": 400, "not_file": 400, "not_found": 404,
+                  "unreadable": 403, "too_large": 413}.get(result.get("code"), 422)
+        return response, 200 if result["ok"] else status

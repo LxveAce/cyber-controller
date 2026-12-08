@@ -26,11 +26,17 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
+import stat
+from pathlib import Path
 from typing import Dict, Iterator, List, Optional
 
 from src.core.wardrive import (
     _MAC_RE,  # a row is DATA iff field 0 is a colon MAC — reuse the one validator
 )
+
+TEXT_FILE_LIMIT = 16 * 1024 * 1024
+DATABASE_FILE_LIMIT = 256 * 1024 * 1024
 
 # Canonical field -> its index in the WigleWifi-1.6 / 14-col layout. This is the positional FALLBACK used
 # until (and unless) a real column-header row rebinds the mapping.
@@ -352,17 +358,54 @@ def kismet_db_to_points(path: str) -> "list[tuple[float, float, str, str]]":
 
 def import_file(path: str) -> dict:
     """Read one local wardrive file and return points for the web map."""
-    with open(path, "rb") as source:
-        head = source.read(16)
-        if head == b"SQLite format 3\x00":
-            fmt = "kismet"
-            points = kismet_db_to_points(path)
-        else:
-            text = (head + source.read()).decode("utf-8", "replace")
-            fmt = sniff_wardrive_format(text)
-            if fmt == "unknown":
-                return {"ok": False, "code": "unsupported", "message": "Unsupported wardrive format."}
-            points = wardrive_points(text)
+    if not isinstance(path, str) or not path or "\x00" in path or path.startswith(("\\\\", "//")):
+        return {"ok": False, "code": "invalid_path", "message": "Choose a local file path."}
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", path) and not re.match(r"^[a-zA-Z]:[\\/]", path):
+        return {"ok": False, "code": "invalid_path", "message": "Choose a local file path."}
+    reserved = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {
+        f"LPT{i}" for i in range(1, 10)}
+    if any(part.rstrip(" .").split(".", 1)[0].rstrip(" ").upper() in reserved
+           for part in re.split(r"[\\/]", path)):
+        return {"ok": False, "code": "invalid_path", "message": "Choose a local file path."}
+    chosen = Path(path)
+    try:
+        info = chosen.lstat()
+    except FileNotFoundError:
+        return {"ok": False, "code": "not_found", "message": "That file was not found."}
+    except OSError:
+        return {"ok": False, "code": "unreadable", "message": "The app cannot read that file."}
+    if not stat.S_ISREG(info.st_mode):
+        return {"ok": False, "code": "not_file", "message": "Choose a regular file."}
+    if info.st_size > DATABASE_FILE_LIMIT:
+        return {"ok": False, "code": "too_large",
+                "message": f"File exceeds {DATABASE_FILE_LIMIT} bytes (256 MiB)."}
+    try:
+        with open(chosen, "rb") as source:
+            head = source.read(16)
+            if head == b"SQLite format 3\x00":
+                if info.st_size > DATABASE_FILE_LIMIT:
+                    return {"ok": False, "code": "too_large",
+                            "message": f"Database exceeds {DATABASE_FILE_LIMIT} bytes (256 MiB)."}
+                fmt = "kismet"
+                points = kismet_db_to_points(path)
+            else:
+                if info.st_size > TEXT_FILE_LIMIT:
+                    return {"ok": False, "code": "too_large",
+                            "message": f"Text file exceeds {TEXT_FILE_LIMIT} bytes (16 MiB)."}
+                body = head + source.read(TEXT_FILE_LIMIT - len(head) + 1)
+                if len(body) > TEXT_FILE_LIMIT:
+                    return {"ok": False, "code": "too_large",
+                            "message": f"Text file exceeds {TEXT_FILE_LIMIT} bytes (16 MiB)."}
+                text = body.decode("utf-8", "replace")
+                fmt = sniff_wardrive_format(text)
+                if fmt == "unknown":
+                    return {"ok": False, "code": "unsupported",
+                            "message": "Unsupported wardrive format."}
+                points = wardrive_points(text)
+    except OSError:
+        return {"ok": False, "code": "unreadable", "message": "The app cannot read that file."}
+    except Exception:
+        return {"ok": False, "code": "parse_error", "message": "The file could not be parsed."}
     if not points:
         return {"ok": False, "code": "no_points", "message": "No mappable points found."}
     return {"ok": True, "format": fmt, "count": len(points),
