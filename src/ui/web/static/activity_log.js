@@ -498,7 +498,15 @@
       }));
     }
 
-    refreshButton.addEventListener("click", () => { checked.textContent = ""; say(""); refresh(); });
+    refreshButton.addEventListener("click", () => {
+      // A read works remotely too, so it cannot establish permission to clear.
+      // Keep a refusal until refresh, then let the next clear ask again.
+      elsewhere = false;
+      elsewhereNote.textContent = ELSEWHERE;
+      checked.textContent = "";
+      say("");
+      refresh();
+    });
     checkButton.addEventListener("click", () => {
       doing(() => ask("/api/activity-log/check", {}).then(answer => {
         checked.textContent = answer.ok ? verdict(answer.data) : refusal(answer);

@@ -503,6 +503,50 @@ test('an answer that is no refusal here leaves the card as it was', async () => 
   }
 });
 
+const fixedSentence = p => all(p.root, node => node.className === 'footnote' && node.own === log.ELSEWHERE);
+
+test('Refresh after a refusal here lets Clear ask again, and the next refusal says its own words', async () => {
+  let clear = { status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } };
+  const p = await page({ answers: { '/api/activity-log/clear': () => clear } });
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.deepEqual(footnotes(p), [HERE_BY_ANOTHER_NAME]);
+
+  await p.press('Refresh');
+  assert.deepEqual(footnotes(p), []);
+  assert.ok(p.shown('Clear the log…'));
+  assert.equal(fixedSentence(p).length, 1, 'the note does not hold its own sentence again');
+
+  clear = { status: 403, body: { error: 'not_here' } };
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.deepEqual(footnotes(p), [log.ELSEWHERE]);
+
+  await p.press('Refresh');
+  clear = { status: 403, body: { error: 'not_here', message: 'Another refusal.' } };
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.deepEqual(footnotes(p), ['Another refusal.']);
+  assert.ok(!p.shown('Clear the log…'));
+
+  await p.press('Refresh');
+  clear = CLEARED(3);
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.equal(p.said(), 'The log is cleared. 3 records went. The clear was recorded in the activity log.');
+  assert.deepEqual(footnotes(p), []);
+});
+
+test('a read of the log the page makes on its own leaves a refusal here as it was', async () => {
+  // The log is read from anywhere, and its answer does not say where it was asked.
+  const p = await clearedWith({ status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } });
+  p.world.log = { ...KEPT, records: [] };
+  await p.card.refresh();
+  assert.deepEqual(p.rows(), []);
+  assert.deepEqual(footnotes(p), [HERE_BY_ANOTHER_NAME]);
+  assert.ok(!p.shown('Clear the log…'));
+});
+
 test('a log cleared only in part says what the app said', async () => {
   // The route's own words, as activity_api.py writes them around what the system said.
   const before = 'The activity log was cleared only in part. The system said: ';
