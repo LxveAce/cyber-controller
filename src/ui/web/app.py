@@ -3026,10 +3026,12 @@ def create_app(
         try:
             # Every path through here starts at a person's own request.
             heard = device_manager.send_text(port, command, origin=origin)
-        except PortGated:
-            return _none_of_it_went(_gated(port))
         except Exception as failure:
             end = failed_write(failure)
+            # Report a gate refusal only if no bytes went out. Otherwise the write may
+            # have reached the board.
+            if isinstance(failure, PortGated) and end is not FailedWrite.MAY_HAVE_GONE:
+                return _none_of_it_went(_gated(port))
             if end is FailedWrite.REFUSED:
                 # Pre-write refusals identify the problem without exposing command text.
                 return 400, {"error": str(failure),

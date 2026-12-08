@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.core.device_manager import SendRefused
+from src.core.device_manager import PortGated, SendRefused
 from src.core.recon import radio
 from src.core.recon.radio import MODES, SEND_NOT_KNOWN, BoardInfo, RadioRefused, SendNotKnown
 from src.core.serial_handler import WriteDisposition, nothing_written
@@ -16,6 +16,7 @@ from tests.test_a_send_that_may_have_gone_says_so import (
     GATED,
     MAY_HAVE_REACHED,
     NO_CHANNEL,
+    _gate_shows_as_the_line_goes,
     _Port,
     _raising,
     _through_the_serial_layer,
@@ -106,6 +107,10 @@ ENDS = {
     "a timeout after one byte": ("may_have_gone", _through_the_serial_layer(
         lambda: _Port(1, write_exc=TimeoutError("the write timed out"))), 1),
     "the whole line, then an OSError": ("may_have_gone", _taken_then_lost, None),
+    "the device layer found the gate before the port": (
+        "gated", _gate_shows_as_the_line_goes, 0),
+    "a gate raised after two bytes": ("may_have_gone", _through_the_serial_layer(
+        lambda: _Port(2, write_exc=PortGated("COM7"))), 2),
 }
 #: What the send's answer says for each end that sent nothing for sure, and for one that may
 #: have gone.
