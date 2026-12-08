@@ -1,24 +1,8 @@
-"""Every kept answer that named a firmware before names it still.
-
-``tests/fixtures/identify_kept_answers.json`` holds, for every list of lines written in these
-tests that named a firmware when Identify read it as a board's answer to ``help``, what the code
-before the rules on firmwares with no command line made of it: the firmware, whether it was
-identified, the health, the banner and the firmware left on the device. Once on a board not
-yet known, once on a board known as Marauder. The table was made by running that code itself
-over the same texts. A text is found by the digest of its lines: one moved is still held, one
-edited since is not.
-
-The table names each text that is not held to what it gave, with its kind:
-
-- ``cli``: a firmware with a command line claims a line of it, and it named a firmware with
-  none, whose lines outnumbered. A firmware with no command line cannot answer ``help``, and a
-  name another device sent can hold its line. Now it names the firmware with a command line.
-- ``kept``: on a board known as Marauder it named a firmware with no command line, and no
-  firmware with a command line claims a line of it. Such lines never rename a board known to run
-  a firmware with a command line: Marauder is kept, and it is not proven.
-- ``two``: two firmwares with a command line each claim a line of it. A name another device
-  sent can hold a line, so on a board not yet known the count cannot say which line is the
-  board's own, and it names nothing.
+"""The fixture indexes replies by digest so moving a list between tests preserves the comparison.
+Each entry records the result on an unknown board and on a known Marauder. A nearby device can
+supply a line in its name. The cli cases therefore prefer a firmware that can answer help. The
+kept cases retain Marauder without confirming it. In the 'two' cases, competing CLI replies
+prove neither identity.
 """
 from __future__ import annotations
 
@@ -104,8 +88,10 @@ def test_every_kept_answer_names_what_it_named_before():
                 assert result.note.startswith(f"{PORT} printed lines that name both "), where
                 assert result.note.endswith(
                     ". A device nearby can send a name that looks like a firmware's own line, so "
-                    "the app took neither. STOP ALL sends this board nothing until it is named. "
-                    "Identify can name it when its answer names one firmware."), where
+                    + ("the app took neither and kept ESP32 Marauder. This answer does not prove "
+                       "it." if had else
+                       "the app took neither. STOP ALL sends this board nothing until it is "
+                       "named. Identify can name it when its answer names one firmware.")), where
                 assert device.firmware == had, where
             else:
                 kinds["kept"] += 1
@@ -115,4 +101,21 @@ def test_every_kept_answer_names_what_it_named_before():
                 assert (device.firmware, device.driver_type) == ("marauder", "text-cli"), where
     assert len(held) == len(TABLE) == 172
     assert kinds["kept"] >= 30
-    assert kinds["two"] == 2
+    assert kinds["two"] == 4
+
+
+def test_a_board_known_to_run_the_firmware_a_kept_answer_names_is_proven_by_it_as_before():
+    proven = set()
+    for lines in kept_texts():
+        entry = TABLE.get(digest(lines))
+        if entry is None or digest(lines) in proven:
+            continue
+        firmware, identified, health, banner, left, *kind = entry["unknown"]
+        if kind or not identified or driver_type_for(firmware) != "text-cli":
+            continue
+        proven.add(digest(lines))
+        result, device = identify(lines, firmware)
+        assert (result.firmware, result.identified, result.health, result.banner,
+                device.firmware) == (firmware, identified, health, banner, left), entry["where"]
+        assert result.not_sure != "two", entry["where"]
+    assert len(proven) == 139

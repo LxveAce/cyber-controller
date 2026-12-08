@@ -152,14 +152,18 @@ def _said(lines, sent) -> "list[str]":
 def firmware_proof(lines, device, sent=()) -> "tuple[str, str]":
     """Pure. ``(firmware, banner)`` when a reply line proves what the board runs, else ``("", "")``.
 
-    Proof is a line a firmware's own ``protocol.identify()`` claims. The firmware already set on
-    the device is asked first. If a person picked it by hand it is the only one asked: the choice
-    is kept and still has to be proven. Otherwise :func:`detect_firmware` names the board, so a
-    firmware remembered from an earlier connection gives way to what the board says now, but
-    never to a firmware with no command line when the one remembered has one. A line that only
-    repeats a probe command is an echo, not an answer."""
+    Proof is a line a firmware's own ``protocol.identify()`` claims. If a person picked the
+    device's firmware by hand it is the only one asked: the choice is kept and still has to be
+    proven. Otherwise an answer whose lines two firmwares with a command line claim proves
+    nothing, whatever the board was known to run: a name another device sent can hold either
+    line. Else the firmware already set on the device is asked first, and then
+    :func:`detect_firmware` names the board, so a firmware remembered from an earlier connection
+    gives way to what the board says now, but never to a firmware with no command line when the
+    one remembered has one. A line that only repeats a probe command is an echo, not an
+    answer."""
     said = _said(lines, sent)
-    if not said:
+    chosen = getattr(device, "firmware_forced", False)
+    if not said or not chosen and _contested(_claims(said)):
         return ("", "")
 
     def claimed_by(proto, name: str) -> str:
@@ -178,7 +182,7 @@ def firmware_proof(lines, device, sent=()) -> "tuple[str, str]":
         banner = claimed_by(proto, known) if proto is not None else ""
         if banner:
             return (known, banner)
-        if getattr(device, "firmware_forced", False):
+        if chosen:
             return ("", "")
     detected = detect_firmware(said)
     if not detected or (known and _has_a_command_line(known)
@@ -222,18 +226,23 @@ def _has_a_command_line(firmware: str) -> bool:
     return driver_type_for(firmware) == "text-cli"
 
 
+def _contested(named: "dict[str, int]") -> bool:
+    """Pure. Whether two or more firmwares with a command line are among those that claimed lines
+    (*named*): a name can hold either line, and the count cannot tell which is the board's own."""
+    return sum(_has_a_command_line(name) for name in named) > 1
+
+
 def detect_firmware(lines) -> "str | None":
     """The firmware the probe-reply *lines* name: the one whose ``identify()`` claims the most
     lines, ties to the first in ``PROTOCOLS``, or ``None``. This is how a shared-VID ESP32 board
     is identified from what it actually prints, instead of trusting the USB VID alone. A firmware
     with no command line cannot answer a probe, and a name another device sent can hold its line,
     so its lines count only when no firmware with a command line claims a line. Lines of two
-    firmwares with a command line name neither: a name can hold either line, and the count cannot
-    tell which is the board's own."""
+    firmwares with a command line name neither (:func:`_contested`)."""
     named = _claims(lines)
-    with_cli = {name: n for name, n in named.items() if _has_a_command_line(name)}
-    if len(with_cli) > 1:
+    if _contested(named):
         return None
+    with_cli = {name: n for name, n in named.items() if _has_a_command_line(name)}
     counted = with_cli or named
     return max(counted, key=counted.__getitem__) if counted else None
 
@@ -242,9 +251,10 @@ def _doubt(named: "dict[str, int]", firmware: str, *, had: str, chosen: bool,
            port: str) -> "tuple[str, str]":
     """Pure. Why an answer whose lines *named* these firmwares, and that proved *firmware* on a
     board that had *had*, *chosen* by a person or not, is doubtful, and the sentence for a
-    person: ``("", "")`` when it is not. An answer that proved nothing while two firmwares with a
-    command line claim its lines names both, the one most lines name first, and says that the
-    app took neither, and that the board kept what it had if it had one. A firmware a person
+    person: ``("", "")`` when it is not. An answer whose lines two firmwares with a command line
+    claim proved nothing on a board no person chose a firmware for (:func:`firmware_proof`): it
+    names both, the one most lines name first, and says that the app took neither, and that the
+    board kept what it had if it had one. A firmware a person
     chose has its own note. A board that keeps what it had, proven or not, was known to run a
     firmware with a command line: lines of a firmware with none did not rename it, and that is
     said. So is such a line beside the lines of a firmware with a command line that the app
@@ -260,8 +270,8 @@ def _doubt(named: "dict[str, int]", firmware: str, *, had: str, chosen: bool,
         name = most(of)
         return PROTOCOL_DISPLAY_NAMES.get(name, name)
 
-    with_cli = [name for name in named if _has_a_command_line(name)]
-    if not firmware and len(with_cli) > 1 and not chosen:
+    if not chosen and _contested(named):
+        with_cli = [name for name in named if _has_a_command_line(name)]
         first = most(with_cli)
         both = {"port": port, "first": shown([first]),
                 "second": shown([name for name in with_cli if name != first])}
