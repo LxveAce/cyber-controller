@@ -13,10 +13,14 @@ from __future__ import annotations
 import os
 from pathlib import PureWindowsPath
 
-from src.core.kept_files import is_device_name
-
 #: Whether a device name opens a device here. Asked once, when the module is loaded.
 ON_WINDOWS = os.name == "nt"
+
+#: The names Windows keeps for a device in every folder (Microsoft, "Naming Files, Paths, and
+#: Namespaces"), and the two of the console that Python's own list adds. Ports count from 1:
+#: a folder called COM0 is a folder.
+DEVICE_NAMES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(
+    port + n for port in ("COM", "LPT") for n in "123456789¹²³")})
 
 
 def refusal(path: str, *, folder: bool = False) -> str | None:
@@ -49,7 +53,8 @@ def refusal(path: str, *, folder: bool = False) -> str | None:
     for part in windows.parts[1:]:
         # After a colon comes the name of a stream of the file before it, which is no device.
         name = part.split(":", 1)[0]
-        if is_device_name(name):
+        # NUL.txt and NUL.tar.gz are NUL, and so is NUL with blanks at its end.
+        if name.split(".", 1)[0].rstrip(" ").upper() in DEVICE_NAMES:
             if folder:
                 return (f"{name} is the name of a device on Windows, not of a folder. "
                         "Give the full path of a folder with another name.")

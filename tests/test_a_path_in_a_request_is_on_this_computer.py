@@ -23,6 +23,7 @@ from src.core import (
     crack_pipeline,
     firmware_vault,
     flash_core,
+    kept_files,
     local_paths,
     qflipper_tool,
     wardrive_upload,
@@ -189,12 +190,10 @@ def test_each_spelling_is_answered_from_its_text_alone(monkeypatch, windows, pat
     assert answer == folder_words
 
 
-# -- the one check, against a judge written apart from it ---------------------------------------
-
-#: Every name Windows keeps for a device (Microsoft, "Naming Files, Paths, and Namespaces"),
-#: typed here and not taken from the module the test holds.
+#: Keep this list independent of the app. Microsoft lists the reserved names in "Naming Files,
+#: Paths, and Namespaces". Python adds two console names. Port numbers start at 1.
 DEVICE_NAMES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
-                *(f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789\u00b9\u00b2\u00b3")}
+                *(f"{port}{n}" for port in ("COM", "LPT") for n in "123456789\u00b9\u00b2\u00b3")}
 
 
 def judged_on_this_computer(path: str) -> bool:
@@ -349,6 +348,77 @@ def test_a_stream_named_like_a_device_is_taken():
     assert asked == []
     assert dict(zip(STREAMS, answers)) == dict.fromkeys(STREAMS)
     assert len(STREAMS) == 12
+
+
+#: The corpus's paths with a folder COM0 or LPT0 in the middle: no name Windows keeps.
+MIDDLE_PORTS_OF_NONE = ["C:" + sep + name + end + sep + "words.txt"
+                        for name in ("COM0", "LPT0") for sep in SEPARATORS
+                        for end in ("", ".txt", "...", "   ")]
+
+
+def full(path: str) -> bool:
+    return bool(re.match(r"[A-Za-z]:[/\\]", path) or path.startswith("/"))
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["on Windows", "elsewhere"])
+def test_no_spelling_of_the_corpus_is_refused_without_a_reason(monkeypatch, windows):
+    monkeypatch.setattr(local_paths, "ON_WINDOWS", windows)
+    paths = corpus()
+    answers, asked = refused_without_asking(paths)
+    assert asked == []
+    refused = {p for p, a in zip(paths, answers) if a is not None}
+    reaching = {p for p in paths
+                if judged_elsewhere(p) is False or (windows and not judged_on_this_computer(p))}
+    assert refused == reaching | {p for p in paths if not full(p)}
+    assert not refused & set(MIDDLE_PORTS_OF_NONE)
+    assert len(MIDDLE_PORTS_OF_NONE) == 16
+
+
+#: kept_files.is_device_name can be stricter for names the app chooses. A user may have a
+#: legitimate folder called COM0.
+TAKEN_HERE_REFUSED_FOR_A_KEPT_FILE = {"COM0", "LPT0"}
+
+
+def names_to_compare() -> list[str]:
+    """Each name of the list in each case, with an ending, blanks and dots, every COM and LPT
+    with any one of the first 12288 characters after it, and names near the list."""
+    names = set()
+    for name in DEVICE_NAMES | TAKEN_HERE_REFUSED_FOR_A_KEPT_FILE:
+        names.update((name, name.lower(), name.title(), name + ".txt", name + " .log",
+                      name + ". ", name + ".tar.gz"))
+    names.update(f"{port}{chr(code)}" for port in ("COM", "lpt") for code in range(1, 0x3000))
+    names.update(("COM10", "LPT10", "CLOCK$", "CONIN", "CONOUT", "CON$", "NULL", "AUXX",
+                  "console", "aux2", "COM\u2074", "COM\u2070", "\u00b9COM"))
+    return sorted(names)
+
+
+def test_a_name_windows_keeps_for_a_device_is_refused_in_every_part():
+    for name in sorted(DEVICE_NAMES):
+        for spelled in (name, name.lower(), name + ".txt", name + " .log", name + ". "):
+            paths = ["C:" + BS + "x" + BS + spelled, "C:/" + spelled + "/list.txt"]
+            answers, asked = refused_without_asking(paths)
+            assert asked == []
+            assert answers == [device(spelled)] * 2, spelled
+
+
+def test_the_check_parts_from_the_names_of_kept_files_only_where_the_list_says():
+    names = names_to_compare()
+    paths = ["C:" + BS + "x" + BS + name for name in names]
+    answers, asked = refused_without_asking(paths)
+    assert asked == []
+    differ = {name for name, answer in zip(names, answers)
+              if (answer is not None) != kept_files.is_device_name(name)}
+    assert {name.split(".", 1)[0].rstrip(" ").upper() for name in differ} == (
+        TAKEN_HERE_REFUSED_FOR_A_KEPT_FILE)
+    assert all(kept_files.is_device_name(name) for name in differ)
+
+
+@pytest.mark.parametrize("folder", ["COM0", "aux2", "console", "LPT0", "COM10"])
+def test_a_folder_named_near_a_device_is_taken(folder):
+    paths = ["C:" + BS + folder + BS + "list.txt", "C:/x/" + folder]
+    for as_folder in (False, True):
+        answers, asked = refused_without_asking(paths, folder=as_folder)
+        assert asked == [] and answers == [None, None]
 
 
 @pytest.fixture(autouse=True)
