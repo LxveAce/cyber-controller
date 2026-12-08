@@ -406,6 +406,86 @@ def test_a_record_is_made_before_the_history_s_lock_is_taken(hub):
     assert len(_records(hub)) == 1
 
 
+@pytest.fixture
+def web(hub, monkeypatch, tmp_path, request):
+    """The real app with *hub* as the web runtime puts it, and a signed-in client."""
+    from src.core.flash_engine import FlashEngine
+    from src.core.lifecycle import CallbackScope
+    from src.ui.web.app import create_app
+
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    scope = CallbackScope()
+    request.addfinalizer(scope.close)
+    app, _sio = create_app(hub.dm, FlashEngine(), hub.bus, hub.pool, lifecycle=scope)
+    app.config["cc_hub"] = hub
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["authenticated"] = True
+        session["cred_gen"] = app.extensions["cc_web_credentials"].generation
+    return SimpleNamespace(app=app, client=client)
+
+
+def test_a_signed_in_session_reads_the_history_after_its_cursor(hub, web, monkeypatch):
+    hub.pool.add(_ap("AA:BB:CC:DD:EE:01"))
+    hub.pool.add(_ap("AA:BB:CC:DD:EE:02"))
+    heard = []
+    hub.bus.subscribe("*", lambda topic, _payload: heard.append(topic))
+    monkeypatch.setattr(hub.dm, "send_text",
+                        lambda *_a, **_f: pytest.fail("a read of the history sent a line"))
+
+    assert web.app.test_client().get("/api/event-log").status_code == 401
+    whole = web.client.get("/api/event-log")
+    assert whole.status_code == 200
+    answer = whole.get_json()
+    assert [(r["sequence"], r["topic"], r["key"]) for r in answer["records"]] == [
+        (1, "target.added", "AA:BB:CC:DD:EE:01"), (2, "target.added", "AA:BB:CC:DD:EE:02")]
+    assert answer == {"kept": True, "records": answer["records"], "latest": 2,
+                      "targets": {"limit": 1000, "dropped": 0, "gap": False},
+                      "rules": {"limit": 200, "dropped": 0, "gap": False}, "message": None}
+    newer = web.client.get("/api/event-log?after=1").get_json()
+    assert [r["sequence"] for r in newer["records"]] == [2]
+    assert web.client.get("/api/event-log?after=" + "9" * 20).get_json()["records"] == []
+    assert heard == []
+
+
+@pytest.mark.parametrize("after", ["-1", "x", "1.5", "9" * 21, "", " 1", "1\n", "+1",
+                                   "١"])
+def test_a_cursor_that_is_not_a_whole_number_from_0_is_refused(web, after):
+    answer = web.client.get("/api/event-log", query_string={"after": after})
+
+    assert answer.status_code == 400
+    assert answer.get_json() == {
+        "error": "after is the number of the last record the page holds: a whole number from 0."}
+
+
+def test_with_no_hub_the_route_says_nothing_is_kept(web):
+    web.app.config["cc_hub"] = None
+
+    assert web.client.get("/api/event-log").get_json() == {"kept": False}
+
+
+def test_no_password_reaches_the_route_s_answer(hub, web, monkeypatch):
+    hub.router.add_rule(RoutingRule(name="armed", device_port=PORT, cooldown=0.0,
+                                    command_template=f"join -a {{channel}} -p {PASSWORD}",
+                                    confirmed=True))
+    hub.pool.add(_ap("AA:BB:CC:DD:EE:01"))
+    monkeypatch.setattr(hub.dm, "send_text", lambda *_args, **_fields: True)
+    hub.pool.add(_ap("AA:BB:CC:DD:EE:02"))
+    action = TargetAction(name="Join", description="", command_template=f"join -p {PASSWORD}")
+    execute_action(action, PORT, StandIn(), hub.bus, origin=Origin.PERSON)
+    capture = CaptureRecord(bssid="aa:bb:cc:dd:ee:01", capture_type="pmkid", ssid="lab-ap")
+    hub.captures.add(capture)
+    hub.captures.mark_cracked(capture.key, PASSWORD)
+
+    answer = web.client.get("/api/event-log")
+
+    assert [r["topic"] for r in answer.get_json()["records"]] == [
+        "target.added", "route.refused", "target.added", "route.fired"]
+    assert _four_in_a_row(PASSWORD, answer.get_data(as_text=True)) == []
+
+
 AP = "AP: {name} BSSID: {mac} Ch: 6 RSSI: -42"
 FORGED = AP.format(name="forged", mac="DE:AD:BE:EF:00:99")
 
