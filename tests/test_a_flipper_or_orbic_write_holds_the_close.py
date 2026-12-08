@@ -132,6 +132,25 @@ def test_a_qflipper_backup_is_named_by_the_close_and_held_until_it_ends(here, mo
     assert nothing_reserved(here)
 
 
+@pytest.mark.parametrize("op", ["update", "restore", "erase", "wipe", "backup"])
+def test_a_close_wait_that_runs_out_names_the_qflipper_op_it_waited_for(here, monkeypatch,
+                                                                       tmp_path, op):
+    """The close's error, which the close notice shows, names the op by its own name."""
+    ran_out = []
+
+    def wait_runs_out():
+        with pytest.raises(TimeoutError) as error:
+            here.app.extensions["cc_runtime_work"].close(0, 0)
+        ran_out.append(str(error.value))
+
+    Tool(here, monkeypatch, wait_runs_out)
+
+    answer = control(here, op, tmp_path)
+
+    assert answer.status_code == 200
+    assert ran_out == [f"still running after the close wait: qFlipper {op}"]
+
+
 def test_the_close_waits_for_a_qflipper_backup_on_another_thread(here, monkeypatch, tmp_path):
     """The test controls when the backup ends. The timeout must outlast it."""
     monkeypatch.setattr(server_lifecycle, "FLASH_WAIT_SECONDS", 120)
@@ -485,6 +504,11 @@ WITNESSES = {
     (ADB, "_default_installer_runner"): {"a Rayhunter install": a_rayhunter_install},
 }
 EACH_WITNESS = [(file, place, way) for (file, place), ways in WITNESSES.items() for way in ways]
+
+
+def test_every_qflipper_op_has_its_witness():
+    assert sorted(WITNESSES[(WEB, "create_app.api_qflipper_control")]) == sorted(
+        f"a qFlipper {op}" for op in qflipper_tool.CONTROL_OPS)
 
 
 def test_every_reserved_start_has_its_witness():

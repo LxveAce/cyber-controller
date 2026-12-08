@@ -68,19 +68,29 @@ def test_the_answer_says_what_the_log_says_was_written(orbic, monkeypatch, endin
     assert errors == ([] if last is None else [last])
 
 
-def test_an_install_with_no_installer_wrote_nothing(orbic, monkeypatch):
+def not_fetched(on_line):
+    raise RuntimeError("no network in a test")
+
+
+#: The two ways an installer cannot be had: its fetch fails, or it gives none.
+NO_INSTALLER = {
+    "its fetch fails": (not_fetched, "[error] could not get the rayhunter installer: no "
+                                     "network in a test"),
+    "its fetch gives none": (lambda on_line: None, "[error] rayhunter installer not available "
+                             "- enable provisioning or install it manually"),
+}
+
+
+@pytest.mark.parametrize("way", NO_INSTALLER)
+def test_an_install_with_no_installer_wrote_nothing(orbic, monkeypatch, way):
+    fetch, last = NO_INSTALLER[way]
     monkeypatch.setattr(adb_backend, "find_installer", lambda: None)
-
-    def not_fetched(on_line):
-        raise RuntimeError("no network in a test")
-
-    monkeypatch.setattr(adb_backend, "provision_installer", not_fetched)
+    monkeypatch.setattr(adb_backend, "provision_installer", fetch)
 
     body = orbic.post("/api/rayhunter/install", BODY).get_json()
 
     assert (body["ok"], body["rc"], body["wrote"]) == (False, 1, False)
-    assert body["log"][-1] == ("[error] could not get the rayhunter installer: no network in "
-                               "a test")
+    assert body["log"][-1] == last
 
 
 def test_a_second_install_while_one_runs_is_refused_and_wrote_nothing(orbic, monkeypatch):

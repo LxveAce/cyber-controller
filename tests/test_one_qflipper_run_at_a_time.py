@@ -243,3 +243,33 @@ def test_a_flash_refused_for_a_run_on_the_flipper_leaves_no_folder_of_its_own(
     assert refused(FLASH, answer, "wipe")
     (folder,) = made
     assert folder.parent == flipper.temp and not folder.exists()
+
+
+class TakenAtTheLock:
+    """Another run takes the Flipper just before this one acquires the lock."""
+
+    def __init__(self):
+        self.lock, self.entered = threading.Lock(), 0
+
+    def __enter__(self):
+        self.lock.acquire()
+        self.entered += 1
+        if self.entered == 1:
+            qflipper_tool._RUNNING = "qFlipper wipe"
+
+    def __exit__(self, *exc):
+        self.lock.release()
+
+
+def test_the_hold_is_looked_at_and_taken_under_its_lock(monkeypatch):
+    """Checking and claiming the Flipper must happen under the same lock."""
+    at_the_lock = TakenAtTheLock()
+    monkeypatch.setattr(qflipper_tool, "_RUNNING_LOCK", at_the_lock)
+    try:
+        with pytest.raises(qflipper_tool.FlipperBusy) as refused:
+            with qflipper_tool.the_flipper("firmware flash"):
+                pytest.fail("the second run was let through the hold")
+        assert str(refused.value) == busy("wipe")
+        assert at_the_lock.entered == 1
+    finally:
+        qflipper_tool._RUNNING = ""
