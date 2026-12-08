@@ -95,6 +95,30 @@ def _csv_rows(text: str) -> Iterator[List[str]]:
     return csv.reader(io.StringIO(text, newline=""))
 
 
+def _first_text_row(text: str) -> Optional[List[str]]:
+    for fields in _csv_rows(text):
+        if not fields:
+            continue
+        first = fields[0].strip().lstrip("﻿").strip()
+        if len(fields) == 1 and not first:
+            continue
+        fields[0] = first
+        return fields
+    return None
+
+
+def _without_leading_marks_and_blanks(body: bytes) -> bytes:
+    at = 0
+    while at < len(body):
+        if body.startswith(b"\xef\xbb\xbf", at):
+            at += 3
+        elif body[at] in b" \t\r\n":
+            at += 1
+        else:
+            break
+    return body[at:]
+
+
 def iter_wigle_rows(text: str) -> Iterator[Dict[str, str]]:
     """Yield one dict per DATA row of a WiGLE CSV, keyed by canonical field name -> raw string value.
 
@@ -205,18 +229,17 @@ def sniff_wardrive_format(text: str) -> str:
     if "<detection-run" in head or "<wireless-network" in head:
         return "netxml"
     try:
-        for fields in _csv_rows(head):
-            if not fields:
-                continue
-            first = fields[0].strip().lstrip("﻿").strip()
-            if first.startswith("WigleWifi-"):
-                return "wigle"
-            names = {field.strip().lower() for field in fields}
-            if {"epoch_ms", "lat", "lon", "ssid", "bssid"} <= names:
-                return "div_native"
-            if _map_from_header(fields) is not None or _MAC_RE.fullmatch(first):
-                return "wigle"
-            break  # the first non-empty row settles it
+        fields = _first_text_row(head)
+        if fields is None:
+            return "unknown"
+        first = fields[0]
+        if first.startswith("WigleWifi-"):
+            return "wigle"
+        names = {field.strip().lower() for field in fields}
+        if {"epoch_ms", "lat", "lon", "ssid", "bssid"} <= names:
+            return "div_native"
+        if _map_from_header(fields) is not None or _MAC_RE.fullmatch(first):
+            return "wigle"
     except csv.Error:
         return "unknown"
     return "unknown"
@@ -511,10 +534,11 @@ def import_file(path: str) -> dict:
                 if len(body) > TEXT_FILE_LIMIT:
                     return {"ok": False, "code": "too_large",
                             "message": f"Text file exceeds {TEXT_FILE_LIMIT} bytes (16 MiB)."}
+                body = _without_leading_marks_and_blanks(body)
                 try:
                     text = body.decode("utf-8-sig")
                 except UnicodeDecodeError:
-                    text = body.removeprefix(b"\xef\xbb\xbf").decode("latin-1")
+                    text = body.decode("latin-1")
                 fmt = sniff_wardrive_format(text)
                 if fmt == "unknown":
                     return {"ok": False, "code": "unsupported",
