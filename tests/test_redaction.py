@@ -1494,6 +1494,16 @@ def test_a_private_lines_header_with_no_line_of_a_key_after_it_stays(text):
     check(text, Known(), text, {})
 
 
+def test_a_line_ending_in_signs_in_a_begin_s_dress_stays_past_the_reach():
+    # The PuTTY header format distinguishes private data followed by punctuation from a word at
+    # the end of a sentence.
+    text = f"> {BEGIN}\n" + "> x y\n" * 40 + "> done."
+    done = redact(text, Known())
+    same = done.text == "<key>\n" * 33 + "> x y\n" * 8 + "> done."
+    assert same
+    assert done.key_lines == 33
+
+
 SSH2 = ("---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\n"
         'Comment: "rsa-key-20261124 a comment that runs over the end of its l\\\n'
         'ine and on"\n'
@@ -2374,6 +2384,9 @@ def test_each_line_of_a_source_is_read_once_by_the_key_scan(shape, monkeypatch):
         monkeypatch.setattr(redaction, name, noting(getattr(redaction, name),
                                                     _AtMost(name, most * len(shape))))
     list(redaction._key_lines(_LookedBack(shape, _AtMost("rfind", 0))))
+    if "Private-Lines" not in shape:
+        # A source with no PuTTY header pays nothing for the test of a header's private lines.
+        assert redaction._LAST_RUN.handed == []
     # Once for each line, and once more where the last line has no line end after it.
     assert len(redaction._KEY_LINE.handed) <= len(redaction._LINE_END.findall(shape)) + 2
 
@@ -2390,6 +2403,30 @@ class _LookedBack(str):
         end = len(self) if end is None else end
         self.handed.append(end - start)
         return super().rfind(sub, start, end)
+
+
+class _Calls(list):
+    """The calls a pattern is handed, which fail the test as soon as there are more than *most*:
+    a reading that never ends would otherwise never fail."""
+
+    def __init__(self, most: int):
+        super().__init__()
+        self.most = most
+
+    def append(self, letters: int) -> None:
+        super().append(letters)
+        assert len(self) <= self.most, f"read more than {self.most} lines"
+
+
+@pytest.mark.parametrize("text, marks", [
+    ("", 0), ("\n", 0), ("\r\n", 0), ("x", 0), ("x\r", 0), (BEGIN, 1), (BEGIN + "\n", 1),
+    (BEGIN + "\r\n", 1), (BEGIN + "\r", 1), (BEGIN + "\nx\n", 2), (BEGIN + "\n\n", 2),
+    ("Private-Lines: 1\r\n", 1)])
+def test_an_empty_source_and_a_last_line_end_make_no_line(text, marks, monkeypatch):
+    # Each line is read once, and once more where the text ends: the reading ends there.
+    monkeypatch.setattr(redaction, "_KEY_LINE", _Handed(
+        redaction._KEY_LINE, _Calls(len(redaction._LINE_END.findall(text)) + 2)))
+    assert len(list(redaction._key_lines(text))) == marks
 
 
 class _AtMost(list):
