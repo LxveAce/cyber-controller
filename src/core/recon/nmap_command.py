@@ -168,9 +168,11 @@ def parse_command(text: str) -> NmapCommand:
         if token == "--":
             break
         name = _long_name(token)
-        if token.startswith("-oX") or name == "--oX":
+        # With anything attached to one hyphen, -oXscan.xml is the old -o and its own file.
+        whole = token.startswith("--") or token in {"-oX", "-oA"}
+        if whole and name == "--oX":
             raise NmapCommandError(f"Option {token} is reserved for CC's XML output; use Export.")
-        if token.startswith("-oA") or name == "--oA":
+        if whole and name == "--oA":
             raise NmapCommandError(f"Option {token} would replace CC's scan output; use Export.")
         if _writes_output_file(args, index):
             raise NmapCommandError(OWN_OUTPUT_FILE.format(token=token))

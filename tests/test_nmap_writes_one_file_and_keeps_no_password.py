@@ -91,12 +91,29 @@ def test_a_format_printed_into_output_still_runs(text):
     ("--oX=-", "Option --oX=- is reserved for CC's XML output; use Export."),
     ("-oA -", "Option -oA would replace CC's scan output; use Export."),
     ("--oA -", "Option --oA would replace CC's scan output; use Export."),
+    ("-sV -oX scan.xml", "Option -oX is reserved for CC's XML output; use Export."),
+    ("--oX scan.xml", "Option --oX is reserved for CC's XML output; use Export."),
+    ("--oA=base", "Option --oA=base would replace CC's scan output; use Export."),
 ])
 def test_the_app_s_own_output_options_keep_their_reasons(text, sentence):
     with pytest.raises(NmapCommandError) as error:
         parse_command(text)
 
     assert str(error.value) == sentence
+
+
+# Guide: with no space after -oX, Nmap reads the old -o with a normal output file named
+# Xscan.xml. With one hyphen and =, the guide says nothing: -o with a file X=-, or oX by name.
+@pytest.mark.parametrize("text, token", [
+    ("-oXscan.xml", "-oXscan.xml"), ("-oAbase", "-oAbase"), ("-oX=-", "-oX=-"),
+    ("-sV -oA=base 192.0.2.1", "-oA=base"), ("-oX- 192.0.2.1", "-oX-"),
+])
+def test_the_app_s_own_output_option_with_its_file_attached_writes_a_file_of_its_own(
+        text, token):
+    with pytest.raises(NmapCommandError) as error:
+        parse_command(text)
+
+    assert str(error.value) == writes_a_file(token)
 
 
 @pytest.mark.parametrize("text", [

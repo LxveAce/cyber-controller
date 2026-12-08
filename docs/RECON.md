@@ -32,8 +32,8 @@ yourself.
 | Default scripts | `-sC` | Runs Nmap's default script set |
 | Trace routes | `--traceroute` | Records the route to responding hosts |
 
-A profile only fills in the **Command** field. That field takes any options your Nmap accepts.
-Cyber Controller keeps no list of allowed options, so an option added to Nmap next year works here
+A profile only fills in the **Command** field. That field takes the options your Nmap accepts,
+except those listed under **What is refused** below. Cyber Controller keeps no list of allowed options, so an option added to Nmap next year works here
 the day you install it.
 
 - **What is added**: `-oX`, pointing at the scan's own folder, so the results can be read back, and

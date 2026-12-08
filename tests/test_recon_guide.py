@@ -85,6 +85,16 @@ def test_the_options_the_guide_says_are_refused_are_refused(command):
         parse_command(command)
 
 
+def test_the_guide_says_the_command_field_takes_all_but_what_is_refused():
+    text = " ".join(section("Scanning with Nmap").split())
+    said = next(sentence for sentence in re.split(r"(?<=\.) ", text)
+                if sentence.startswith("That field takes"))
+
+    assert said == ("That field takes the options your Nmap accepts, except those listed under "
+                    "**What is refused** below.")
+    assert "- **What is refused**" in GUIDE
+
+
 def test_nothing_else_is_said_to_be_refused():
     assert sorted(named(bullet("What is refused"))) == [
         "--resume", "-m", "-o", "-oA", "-oG", "-oH", "-oM", "-oN", "-oS", "-oX", "-open"]
