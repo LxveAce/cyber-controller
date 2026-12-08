@@ -7,6 +7,7 @@ import shlex
 
 import pytest
 
+from src.core.recon import nmap_xml
 from src.core.recon.model import Scan
 from src.core.recon.nmap_command import NmapCommandError, build_argv, parse_command
 from src.core.recon.nmap_runner import NmapInfo
@@ -167,3 +168,86 @@ def test_a_script_argument_with_no_value_of_its_own_takes_the_first_target(tmp_p
 ])
 def test_the_record_keeps_every_other_word_as_typed(tmp_path, text, targets, kept):
     assert run_kept(tmp_path, text, targets)[0] == kept
+
+
+def host_xml(address: str) -> bytes:
+    return f"<host><address addr='{address}' addrtype='ipv4'/></host>".encode()
+
+
+def addresses(hosts) -> list[str]:
+    return [host.addresses[0].addr for host in hosts]
+
+
+def test_a_full_nmap_host_list_keeps_the_first_hosts_and_counts_the_rest(monkeypatch):
+    monkeypatch.setattr(nmap_xml, "MAX_HOSTS", 2)
+    feed = nmap_xml.NmapXmlFeed()
+
+    assert addresses(feed.feed(b"<nmaprun>" + host_xml("192.0.2.1"))) == ["192.0.2.1"]
+    assert addresses(feed.feed(host_xml("192.0.2.2"))) == ["192.0.2.2"]
+    assert feed.feed(host_xml("192.0.2.3")) == []
+    assert feed.feed(host_xml("192.0.2.4")) == []
+    assert feed.feed(b"<runstats><finished/></runstats></nmaprun>") == []
+    scan = feed.close()
+
+    assert addresses(scan.hosts) == ["192.0.2.1", "192.0.2.2"]
+    assert scan.state == "done"
+    assert scan.warnings == [
+        "The host limit of 2 was reached. The first 2 hosts are kept. Hosts not kept: 2."]
+
+
+def test_a_host_list_that_is_just_full_says_nothing(monkeypatch):
+    monkeypatch.setattr(nmap_xml, "MAX_HOSTS", 2)
+    scan = nmap_xml.parse_nmap_xml(b"<nmaprun>" + host_xml("192.0.2.1") + host_xml("192.0.2.2")
+                                   + b"<runstats><finished/></runstats></nmaprun>")
+
+    assert addresses(scan.hosts) == ["192.0.2.1", "192.0.2.2"]
+    assert scan.warnings == []
+
+
+def test_the_limit_is_written_with_its_thousands(monkeypatch):
+    monkeypatch.setattr(nmap_xml, "MAX_HOSTS", 1000)
+    scan = nmap_xml.parse_nmap_xml(
+        b"<nmaprun>" + b"".join(host_xml(f"10.0.{n // 256}.{n % 256}") for n in range(2234))
+        + b"<runstats><finished/></runstats></nmaprun>")
+
+    assert len(scan.hosts) == 1000
+    assert scan.warnings == [
+        "The host limit of 1,000 was reached. The first 1,000 hosts are kept. "
+        "Hosts not kept: 1,234."]
+
+
+def test_an_imported_file_over_the_host_limit_says_how_many_hosts_it_did_not_keep(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(nmap_xml, "MAX_HOSTS", 1)
+    store = ScanStore(tmp_path / "scans")
+    data = (b"<nmaprun args='nmap -sn 192.0.2.0/30'>" + host_xml("192.0.2.1")
+            + host_xml("192.0.2.2") + b"<host><address addr='192.0.2.3' addrtype='ipv4'/>")
+
+    scan = ReconService(store).import_xml(data, "imported")
+    saved = store.load(scan.id)
+
+    assert addresses(saved.hosts) == ["192.0.2.1"]
+    assert saved.state == "interrupted"
+    assert ("The host limit of 1 was reached. The first 1 hosts are kept. Hosts not kept: 2."
+            in saved.warnings)
+
+
+def test_a_scan_that_ran_saves_how_many_hosts_it_did_not_keep(tmp_path, monkeypatch):
+    monkeypatch.setattr(nmap_xml, "MAX_HOSTS", 1)
+
+    def run_nmap(command, nmap, folder, *, on_host, **_hooks):
+        feed = nmap_xml.NmapXmlFeed()
+        for chunk in (b"<nmaprun>", host_xml("192.0.2.1"), host_xml("192.0.2.2"),
+                      b"<runstats><finished/></runstats></nmaprun>"):
+            for host in feed.feed(chunk):
+                on_host(host)
+        return feed.close()
+
+    store = ScanStore(tmp_path / "scans")
+    service = ReconService(store, run_nmap=run_nmap, start_thread=lambda run, _label: run())
+    scan = service.start_nmap(parse_command("-sn"), ["192.0.2.0/30"], "", NmapInfo("fake", "7"))
+    saved = store.load(scan.id)
+
+    assert addresses(saved.hosts) == ["192.0.2.1"]
+    assert saved.warnings == [
+        "The host limit of 1 was reached. The first 1 hosts are kept. Hosts not kept: 1."]
