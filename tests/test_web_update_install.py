@@ -833,6 +833,60 @@ def test_two_restarts_racing_a_new_offer_hand_over_only_what_was_offered_when_as
     hold.free.set()
 
 
+GONE = ("v9.9.9 was not installed: {error}the downloaded update is no longer beside the program, "
+        "so download it again. The program you are running was not changed.")
+
+
+def test_a_staged_file_that_is_gone_is_not_handed_over(home, rig, kept, download, applied, hold):
+    stage(rig, kept)
+    (home.program / (NAME + ".new")).unlink()
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (409, {
+        "error": "staged_gone", "message": GONE.format(error="")})
+    assert applied == [] and (hold.begun, hold.asked) == (0, 0)
+    answer = rig.read()
+    assert (answer["phase"], answer["said"]) == ("failed", GONE.format(error=""))
+    assert refusal(rig.post(RESTART_PATH, RESTART))[1]["error"] == "nothing_staged"
+    assert rig.start().status_code == 202
+
+
+def test_a_staged_file_gone_after_a_refused_hand_over_is_not_tried_again(home, rig, kept,
+                                                                         download, monkeypatch,
+                                                                         hold):
+    stage(rig, kept)
+    calls = []
+
+    def refuses(*args, **kwargs):
+        calls.append(args)
+        raise su.SelfUpdateError("could not launch the self-update swap helper: a stand-in; "
+                                 "update staged but not applied")
+
+    monkeypatch.setattr(su, "apply", refuses)
+    first = rig.post(RESTART_PATH, RESTART).get_json()
+    assert first["error"] == "not_handed_over" and "v9.9.9 stays downloaded" in first["message"]
+    (home.program / (NAME + ".new")).unlink()
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (409, {
+        "error": "staged_gone", "message": GONE.format(error="")})
+    assert len(calls) == 1 and rig.read()["phase"] == "failed"
+
+
+def test_a_staged_file_gone_when_apply_refused_is_not_said_to_stay(home, rig, kept, download,
+                                                                  monkeypatch, hold):
+    stage(rig, kept)
+    staged = home.program / (NAME + ".new")
+
+    def removed_and_refused(cur_exe, path, key):
+        os.remove(path)
+        raise su.SelfUpdateError(f"could not inspect {os.path.basename(path)}, a stand-in")
+
+    monkeypatch.setattr(su, "apply", removed_and_refused)
+    said = GONE.format(error=f"could not inspect {NAME}.new, a stand-in, and ")
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (409, {
+        "error": "staged_gone", "message": said})
+    assert not staged.exists()
+    assert (rig.read()["phase"], rig.read()["said"]) == ("failed", said)
+    assert (hold.begun, hold.asked) == (0, 0)
+
+
 @pytest.mark.parametrize("phase", ["idle", "downloading", "failed"])
 def test_nothing_is_handed_over_before_a_checked_update_is_staged(rig, kept, download, hold,
                                                                   phase):

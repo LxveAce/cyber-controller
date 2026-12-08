@@ -15,6 +15,7 @@ the last check that read the list of releases still offers it.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from dataclasses import asdict, dataclass
 
@@ -61,6 +62,7 @@ OFFERS_ANOTHER = ("The last check offers {now}, not the downloaded {tag}.{done} 
 OFFERS_NONE = ("The last check offers no update, not the downloaded {tag}.{done} Check for updates "
                "again, and download what it offers.")
 NOTHING_DONE = " Nothing was put in place, and the program you are running was not changed."
+GONE = "the downloaded update is no longer beside the program, so download it again"
 SAID = {
     "downloading": "Downloading {tag} and checking it.",
     "staged": "{tag} is downloaded and checked. It is not installed yet.",
@@ -213,6 +215,12 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         _start(lambda: download(tag, check.latest_url))
         return jsonify(state()), 202
 
+    def lost(error: str):
+        """The staged update is no longer beside the program: it fails, and has to be downloaded
+        again. Called under the lock."""
+        install.phase, install.error = "failed", error
+        return refused(409, "staged_gone", install.said())
+
     @app.route("/api/updates/install/restart", methods=["POST"])
     @requires_auth
     @requires_csrf
@@ -233,10 +241,14 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
                 if (now := offered_now()) != tag:
                     return refused(409, "offer_changed",
                                    no_longer_offered(tag, now, NOTHING_DONE))
+                if not os.path.isfile(install.staged):
+                    return lost(GONE)
                 try:
                     self_update.apply(self_update.current_exe(), install.staged,
                                       self_update.platform_key())
                 except self_update.SelfUpdateError as failed:
+                    if not os.path.isfile(install.staged):
+                        return lost(f"{failed}, and {GONE}")
                     return refused(409, "not_handed_over",
                                    NOT_HANDED_OVER.format(error=failed, tag=tag))
                 install.phase = "handed_over"
