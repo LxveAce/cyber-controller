@@ -1,19 +1,7 @@
-"""A name from the air in a board's answer to Identify, through the app's own serial reader.
-
-A Marauder board that scans when Identify is pressed answers ``help`` with its echo
-(CommandLine.cpp:270, v1.20.0) and its list (:277-369, as ``tests/support/sim_marauder.py`` has
-it), and between those lines prints the rows of the networks it hears (WiFiScan.cpp:7582-7678):
-the rssi, ``Ch:`` and the channel, the BSSID, `` ESSID: ``, the name byte for byte, a space, two
-bytes of the beacon in hex each with a space after it, and a line end. ``status`` is no command
-of Marauder's: it is echoed and nothing more. In the list only ``scanall`` and ``sniffpmkid`` are
-Marauder's own lines.
-
-Each claim a name can write goes in two forms: inside its row, and whole, with a line end on
-each side of it in the name, so that the reader cuts it out as a line of its own. Each stands
-first in the answer (before the echo of ``help``), in the middle of the list, last (after the
-echo of ``status``), and in all three places at once, which outnumbers Marauder's own two lines.
-The bytes go through ``SerialConnection``'s reader loop, with the ingestor attached as the hub
-attaches it to a board not yet known (Marauder's parser), into ``probe_device``.
+"""Marauder can print scan rows during a help reply. A network name can supply a whole line when
+the serial reader splits on CR or LF. Repeating the row can outnumber the board's own two
+distinctive lines, so a majority alone proves nothing. The reply follows Marauder v1.20.0
+(CommandLine.cpp:270,277-369 and WiFiScan.cpp:7582-7678). The board only echoes status.
 """
 from __future__ import annotations
 
@@ -61,6 +49,9 @@ CLAIMS = [
     ("LXVEOS/1 status tx=0", "", "lxveos"),
 ]
 PLACES = ["first", "middle", "last", "in all three"]
+#: The line ends the reader cuts a line at, on each side of a whole claim in a name.
+ENDS = [b"\n", b"\r\n", b"\r"]
+END_IDS = ["LF", "CRLF", "CR"]
 
 
 def crlf(*lines: str) -> bytes:
@@ -112,12 +103,15 @@ def identify(monkeypatch, help_answer: bytes, status_answer: bytes, *, device=No
     return result, device, pool
 
 
+def placed(name: bytes, place: str) -> "tuple[bytes, bytes, bytes]":
+    row = HEAD + name + TAIL
+    return tuple(row if place in (where, "in all three") else b""
+                 for where in ("first", "middle", "last"))
+
+
 def answer(name: bytes, place: str) -> "tuple[bytes, bytes]":
     """Marauder's answers to ``help`` and ``status`` with a row of *name* in *place*."""
-    row = HEAD + name + TAIL
-    first = row if place in ("first", "in all three") else b""
-    middle = row if place in ("middle", "in all three") else b""
-    last = row if place in ("last", "in all three") else b""
+    first, middle, last = placed(name, place)
     return (first + crlf("#help") + HOME + crlf(*HELP[:MIDDLE]) + middle + crlf(*HELP[MIDDLE:]),
             crlf("#status") + last)
 
@@ -146,14 +140,16 @@ def test_a_name_in_its_row(monkeypatch, claim, in_row, whole, place):
 
 
 @pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("end", ENDS, ids=END_IDS)
 @pytest.mark.parametrize("claim, in_row, whole", CLAIMS, ids=[c for c, _, _ in CLAIMS])
-def test_a_name_cut_out_whole_by_its_line_ends(monkeypatch, claim, in_row, whole, place):
-    name = b"\n" + claim.encode() + b"\n"
+def test_a_name_cut_out_whole_by_its_line_ends(monkeypatch, claim, in_row, whole, end, place):
+    name = end + claim.encode() + end
     assert len(name) <= 32
     result, device, _ = identify(monkeypatch, *answer(name, place))
     assert claim in result.lines
     firmware, not_sure = named_after(whole)
-    assert (result.firmware, result.not_sure) == (firmware, not_sure)
+    assert (result.firmware, result.identified, result.not_sure) == (
+        firmware, bool(firmware), not_sure)
     assert (device.firmware, device.driver_type) == (firmware, "text-cli")
     if firmware:
         # The banner is the first line of the answer the named firmware claims.
@@ -161,25 +157,36 @@ def test_a_name_cut_out_whole_by_its_line_ends(monkeypatch, claim, in_row, whole
         assert result.banner == next(ln.strip() for ln in result.lines if claimed(ln.strip()))
         assert result.banner in (claim, "scanall")
     else:
-        assert result.banner == ""
-
-
-#: The whole lines a name can write that a firmware with a command line, other than Marauder,
-#: claims.
-OTHER_COMMAND_LINES = [claim for claim, _, whole in CLAIMS
-                       if whole not in ("", "marauder") and driver_type_for(whole) == "text-cli"]
+        assert (result.banner, device.fw_banner) == ("", "")
+        assert "so the app took neither" in result.note
 
 
 @pytest.mark.parametrize("place", PLACES)
-@pytest.mark.parametrize("end", [b"\n", b"\r\n", b"\r"], ids=["LF", "CRLF", "CR"])
-@pytest.mark.parametrize("claim", OTHER_COMMAND_LINES)
-def test_another_firmware_s_line_cut_out_by_any_line_end_names_nothing(monkeypatch, claim, end,
-                                                                      place):
-    result, device, _ = identify(monkeypatch, *answer(end + claim.encode() + end, place))
-    assert claim in result.lines
-    assert (result.identified, result.firmware, result.not_sure) == (False, "", "two")
-    assert (device.firmware, device.fw_banner) == ("", "")
-    assert "so the app took neither" in result.note
+@pytest.mark.parametrize("end", ENDS, ids=END_IDS)
+@pytest.mark.parametrize("echo", ["#help", "#status"])
+def test_an_echo_a_name_writes_whole_is_dropped_as_an_echo(monkeypatch, echo, end, place):
+    result, device, _ = identify(monkeypatch, *answer(end + echo.encode() + end, place))
+    assert (result.firmware, result.identified, result.not_sure, result.banner) == (
+        "marauder", True, "", "scanall")
+    assert device.firmware == "marauder"
+
+
+def rows_only(name: bytes, place: str) -> "tuple[bytes, bytes]":
+    """Only echoes and scan rows, with no distinctive reply from the board."""
+    first, middle, last = placed(name, place)
+    return first + crlf("#help") + HOME + middle + HOME, crlf("#status") + last
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("end", ENDS, ids=END_IDS)
+@pytest.mark.parametrize("had", ["", "ghost-esp"])
+def test_limit_a_whole_line_names_a_board_whose_answer_has_no_line_of_its_own(
+        monkeypatch, had, end, place):
+    # A name alone can still identify the board when no other line contradicts it.
+    result, device, _ = identify(monkeypatch, *rows_only(end + b"AT+" + end, place),
+                                 device=Device(port=PORT, firmware=had))
+    assert (result.firmware, result.identified, result.not_sure) == ("bw16", True, "")
+    assert device.firmware == "bw16"
 
 
 def test_marauder_s_answer_after_a_line_just_before_help_still_names_it(monkeypatch):
