@@ -599,6 +599,87 @@ test('the box is unticked after every start, whatever its answer', async () => {
   assert.equal(answers.length, 0);
 });
 
+const NAME_NOTE = 'Up to 57 characters, or 64 with Use this exact name. Blanks at the ends are removed.';
+const TOO_LONG = 'With the seven characters the app adds, a name can have up to 57 characters. ' +
+  'Shorten it, or tick Use this exact name.';
+
+test('the name field says its limit and that blanks at the ends are removed, and the box raises the limit', async () => {
+  const p = page({ states: [good()] });
+  p.view.syncVisibility();
+  await settle();
+  const [field, box] = [byId(p.root, 'ruview-recording-id'), byId(p.root, 'ruview-recording-exact')];
+
+  assert.ok(p.texts().includes(NAME_NOTE));
+  assert.equal(field.maxLength, 57);
+  box.checked = true;
+  box.fire('change');
+  assert.equal(field.maxLength, 64);
+  box.checked = false;
+  box.fire('change');
+  assert.equal(field.maxLength, 57);
+});
+
+test('a name over the limit is refused on the page and nothing is sent', async () => {
+  const sent = [];
+  const p = page({ states: [good()], posts: { '/api/ruview/recording/start': body => {
+    sent.push(body);
+    return { success: true, recording_id: body.id, watermark: null, error: null, duration_secs: null, recording: null };
+  } } });
+  p.view.syncVisibility();
+  await settle();
+  const [field, box] = [byId(p.root, 'ruview-recording-id'), byId(p.root, 'ruview-recording-exact')];
+  const submit = async () => { tagged(p.root, 'form')[1].fire('submit'); await settle(); };
+
+  field.value = 'x'.repeat(58);
+  await submit();
+  assert.ok(p.texts().includes(TOO_LONG));
+  assert.deepEqual(sent, []);
+
+  box.checked = true;
+  field.value = 'x'.repeat(65);
+  await submit();
+  assert.ok(p.texts().includes('A recording name can have up to 64 characters.'));
+  assert.equal(box.checked, true, 'nothing was sent, so the yes stands');
+  field.value = 'x'.repeat(64);
+  await submit();
+  field.value = 'x'.repeat(57);
+  await submit();
+  assert.deepEqual(sent, [{ id: 'x'.repeat(64), exact: true }, { id: 'x'.repeat(57) }]);
+});
+
+test('blanks at the ends of a name are removed before it is sent', async () => {
+  const sent = [];
+  const p = page({ states: [good()], posts: { '/api/ruview/recording/start': body => {
+    sent.push(body);
+    return { status: 409, body: { error: 'refused' } };
+  } } });
+  p.view.syncVisibility();
+  await settle();
+  const field = byId(p.root, 'ruview-recording-id');
+  for (const typed of ['  walk  ', ' ' + 'x'.repeat(57) + '\t']) {
+    field.value = typed;
+    tagged(p.root, 'form')[1].fire('submit');
+    await settle();
+  }
+  assert.deepEqual(sent, [{ id: 'walk' }, { id: 'x'.repeat(57) }]);
+});
+
+test('a ticked start that is sent takes the limit back to 57', async () => {
+  const p = page({ states: [good()], posts: { '/api/ruview/recording/start': { status: 409, body: { error: 'refused' } } } });
+  p.view.syncVisibility();
+  await settle();
+  const [field, box] = [byId(p.root, 'ruview-recording-id'), byId(p.root, 'ruview-recording-exact')];
+  box.checked = true;
+  box.fire('change');
+  field.value = 'walk';
+
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+
+  assert.equal(box.checked, false);
+  assert.equal(field.maxLength, 57);
+});
+
 test('a refusal of the recorder is shown in the server\'s words', async () => {
   const p = page({ states: [good()], posts: {
     '/api/ruview/recording/start': { status: 409, body: { error: 'A recording named "walk-01" is already on the server. Starting it again would overwrite it.' } },

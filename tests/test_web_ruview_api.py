@@ -497,6 +497,18 @@ def test_the_exact_name_on_a_yes_is_sent_as_typed_and_its_risk_is_kept(rig, fake
         ("walk-01", True), (fake.recording_current_id, False)]
 
 
+def test_blanks_at_the_ends_are_removed_and_the_answer_names_the_name_sent(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    endings(monkeypatch, "3f9a2c")
+
+    made = rig.post("/api/ruview/recording/start", {"id": " walk\t"}).get_json()
+    rig.post("/api/ruview/recording/stop")
+    exact = rig.post("/api/ruview/recording/start", {"id": " walk ", "exact": True}).get_json()
+
+    assert made["recording_id"] == "walk_3f9a2c" and exact["recording_id"] == "walk"
+    assert sorted(fake.recordings) == ["walk", "walk_3f9a2c"]
+
+
 def test_the_exact_name_takes_its_full_length(rig, fake):
     rig.point_at(fake)
 
