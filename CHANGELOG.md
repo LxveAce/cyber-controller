@@ -593,6 +593,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
 - An automatic rule now judges its command by the board's name when the board's firmware is not set, as a typed command is judged. A rule that was enabled as safe no longer sends a command that the named firmware marks dangerous, such as BlueStress's START, unless it was armed. The board's terminal says the rule did not fire. To arm it, disable the rule and enable it again.
+- A command written in another case, with blanks around it or inside it, or after a ;, & or | now asks for a yes as the command it spells does. For example SINKHOLE START to a Ghost ESP, start to a BlueStress and help; factory_reset to Bruce went out with no question before. The app does not know whether a board runs a command written that way, and asks either way. Nothing is refused: a yes still sends it. A rule that writes a network's name does not fire when that name now reads as a dangerous command, as it already did not for a dangerous name written as its command is.
 
 ## [2.0.1] — 2026-09-04
 
