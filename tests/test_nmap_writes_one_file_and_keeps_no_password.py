@@ -9,7 +9,7 @@ import pytest
 
 from src.core.recon import nmap_xml
 from src.core.recon.model import Scan
-from src.core.recon.nmap_command import NmapCommandError, build_argv, parse_command
+from src.core.recon.nmap_command import NmapCommandError, build_argv, parse_command, recorded
 from src.core.recon.nmap_runner import NmapInfo
 from src.core.recon.scan_store import ScanStore
 from src.core.recon.service import ReconService
@@ -29,6 +29,7 @@ def writes_a_file(token: str) -> str:
 WRITES_A_FILE = [
     ("-oN outside.txt", "-oN"),          # guide: normal output to outside.txt
     ("-oNoutside.txt", "-oNoutside.txt"),  # guide: the old -o, a normal file Noutside.txt
+    ("-oNoutside.txt -", "-oNoutside.txt"),  # guide: the same file, - is then a word of its own
     ("-oN=outside.txt", "-oN=outside.txt"),  # not stated: oN read as a long name
     ("--oN outside.txt", "--oN"),        # not stated: two hyphens
     ("--oN=outside.txt", "--oN=outside.txt"),  # not stated
@@ -62,8 +63,8 @@ def test_an_option_that_writes_an_output_file_is_refused(text, token):
 
 
 @pytest.mark.parametrize("text", [
-    "-oG -", "--oG=-", "--oG -", "-oN -", "-oS -", "-oM -", "-oH -", "-sV -oG - 192.0.2.1",
-    "-sV -- -oNliteral", "-sV -- -o out.txt -m out.txt",
+    "-oG -", "--oG=-", "--oN=-", "--oG -", "-oN -", "-oS -", "-oM -", "-oH -",
+    "-sV -oG - 192.0.2.1", "-sV -- -oNliteral", "-sV -- -o out.txt -m out.txt",
 ])
 def test_a_format_printed_into_output_still_runs(text):
     command = parse_command(text)
@@ -168,6 +169,14 @@ def test_a_script_argument_with_no_value_of_its_own_takes_the_first_target(tmp_p
 ])
 def test_the_record_keeps_every_other_word_as_typed(tmp_path, text, targets, kept):
     assert run_kept(tmp_path, text, targets)[0] == kept
+
+
+@pytest.mark.parametrize("args, kept", [
+    (("-sV", "--script-args"), "nmap -sV --script-args"),
+    (("--script-args=",), "nmap --script-args=[removed]"),
+])
+def test_a_script_argument_option_with_nothing_after_it_is_recorded_as_typed(args, kept):
+    assert recorded(args) == kept
 
 
 def host_xml(address: str) -> bytes:
