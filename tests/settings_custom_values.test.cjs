@@ -71,6 +71,9 @@ function setup() {
     getElementById(id) { return els[id] || (els[id] = makeEl()); },
     createElement() { return makeOption("", ""); },
   };
+  Object.defineProperty(document.getElementById("set-status"), "innerHTML", {
+    set() { throw new Error("settings status must show names as text"); },
+  });
   const ctx = vm.createContext({
     document,
     window: { confirm(question) { questions.push(question); return true; } },
@@ -122,6 +125,50 @@ test("reset question names stored fields and the possible loss", async () => {
   assert.match(question, /files.*remain|files.*stay/i);
   assert.match(question, /remote recordings.*remain|remote recordings.*stay/i);
   assert.equal(f.posts().length, 1);
+});
+
+async function resetWith(reply) {
+  const f = await loaded(settings(115200, null));
+  f.el("set-reset").fire("click");
+  assert.equal(f.posts().length, 1);
+  f.posts()[0].res(reply);
+  await flush();
+  return f;
+}
+
+test("reset answer names removed fields as text, including markup and line breaks", async () => {
+  const hostile = "future.<img src=x onerror=alert(1)>\nsecond line";
+  const f = await resetWith({ ...settings(115200, null), reset: true,
+    removed: ["uploads.wigle_token", "uploads.wdgwars_token", hostile], removed_more: 0 });
+  assert.match(f.status(), /^Settings reset/);
+  for (const name of ["uploads.wigle_token", "uploads.wdgwars_token", hostile]) {
+    assert.ok(f.status().includes(name), name);
+  }
+});
+
+test("reset answer with no changed fields does not claim lost tokens", async () => {
+  const f = await resetWith({ ...settings(115200, null), reset: true,
+    removed: [], removed_more: 0 });
+  assert.match(f.status(), /^Settings reset/);
+  assert.doesNotMatch(f.status(), /token/i);
+});
+
+test("run-only reset says the saved file was not changed", async () => {
+  const f = await resetWith({ ...settings(115200, null), reset: true,
+    removed: ["uploads.wigle_token"], removed_more: 0, run_only: true,
+    problem: "The settings file could not be opened." });
+  assert.match(f.status(), /Settings reset/);
+  assert.match(f.status(), /uploads\.wigle_token/);
+  assert.match(f.status(), /saved file was not changed/i);
+  assert.match(f.status(), /until the app closes/i);
+  assert.equal(f.el("set-status").getAttribute("data-run-only"), "true");
+});
+
+test("an unconfirmed reset keeps the reload advice without claiming removal", async () => {
+  const f = await resetWith({ ...settings(115200, null), reset: true });
+  assert.match(f.status(), /could not confirm reset/);
+  assert.match(f.status(), /reload to check/);
+  assert.doesNotMatch(f.status(), /Settings reset/);
 });
 
 test("a stored baud the page does not list loads an enabled form and shows as a custom value", async () => {
