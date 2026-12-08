@@ -76,6 +76,29 @@ def refused_without_asking(paths, *, folder=False):
     return answers, asked
 
 
+@pytest.fixture(autouse=True)
+def _on_windows(monkeypatch):
+    """Default to Windows even on other hosts so device checks run everywhere."""
+    monkeypatch.setattr(local_paths, "ON_WINDOWS", True)
+
+
+#: The spellings whose only fault is a device name. On a system that is not Windows each is taken.
+NAMING_A_DEVICE = [
+    ("C:" + BS + "x" + BS + "COM3", device("COM3"), device_folder("COM3")),
+    ("C:" + BS + "x" + BS + "nul.txt", device("nul.txt"), device_folder("nul.txt")),
+    ("C:/x/LPT1", device("LPT1"), device_folder("LPT1")),
+    ("C:" + BS + "x" + BS + "CONIN$", device("CONIN$"), device_folder("CONIN$")),
+    ("C:" + BS + "x" + BS + "com3 .log", device("com3 .log"), device_folder("com3 .log")),
+    ("C:/x/com3.txt", device("com3.txt"), device_folder("com3.txt")),
+    ("C:/x/COM3:", device("COM3:"), device_folder("COM3:")),
+    ("C:/x/a.txt:COM3", device("a.txt:COM3"), device_folder("a.txt:COM3")),
+    ("C:/x/COM3/. ", device("COM3"), device_folder("COM3")),
+    ("C:/x/COM3/..", device("COM3"), device_folder("COM3")),
+    ("C:" + BS + "COM3" + BS + "list.txt", device("COM3"), device_folder("COM3")),
+    ("/home/me/NUL", device("NUL"), device_folder("NUL")),
+    ("/./COM3", device("COM3"), device_folder("COM3")),
+]
+
 #: Each path has separate file and folder answers. Cover both orders of mixed separators.
 TABLE = [
     # another computer
@@ -118,19 +141,7 @@ TABLE = [
     ("1:" + BS + "a.txt", NOT_FULL, NOT_FULL_FOLDER),
     ("Ä:" + BS + "a.txt", NOT_FULL, NOT_FULL_FOLDER),
     # a device name in the path
-    ("C:" + BS + "x" + BS + "COM3", device("COM3"), device_folder("COM3")),
-    ("C:" + BS + "x" + BS + "nul.txt", device("nul.txt"), device_folder("nul.txt")),
-    ("C:/x/LPT1", device("LPT1"), device_folder("LPT1")),
-    ("C:" + BS + "x" + BS + "CONIN$", device("CONIN$"), device_folder("CONIN$")),
-    ("C:" + BS + "x" + BS + "com3 .log", device("com3 .log"), device_folder("com3 .log")),
-    ("C:/x/com3.txt", device("com3.txt"), device_folder("com3.txt")),
-    ("C:/x/COM3:", device("COM3:"), device_folder("COM3:")),
-    ("C:/x/a.txt:COM3", device("a.txt:COM3"), device_folder("a.txt:COM3")),
-    ("C:/x/COM3/. ", device("COM3"), device_folder("COM3")),
-    ("C:/x/COM3/..", device("COM3"), device_folder("COM3")),
-    ("C:" + BS + "COM3" + BS + "list.txt", device("COM3"), device_folder("COM3")),
-    ("/home/me/NUL", device("NUL"), device_folder("NUL")),
-    ("/./COM3", device("COM3"), device_folder("COM3")),
+    *NAMING_A_DEVICE,
     # on a drive of this computer
     ("C:" + BS + "Users" + BS + "me" + BS + "list.txt", None, None),
     ("C:/Users/me/list.txt", None, None),
@@ -146,8 +157,13 @@ TABLE = [
 ]
 
 
+@pytest.mark.parametrize("windows", [True, False], ids=["on Windows", "elsewhere"])
 @pytest.mark.parametrize("path, words, folder_words", TABLE, ids=[repr(r[0]) for r in TABLE])
-def test_each_spelling_is_answered_from_its_text_alone(path, words, folder_words):
+def test_each_spelling_is_answered_from_its_text_alone(monkeypatch, windows, path, words,
+                                                       folder_words):
+    monkeypatch.setattr(local_paths, "ON_WINDOWS", windows)
+    if not windows and (path, words, folder_words) in NAMING_A_DEVICE:
+        words = folder_words = None
     (answer,), asked = refused_without_asking([path])
     assert asked == [], f"{path!r} was asked of the file system: {asked}"
     assert answer == words
@@ -219,6 +235,38 @@ def test_no_drawn_path_it_lets_through_is_off_this_computer(seed):
     assert len(taken) > 50
     said = {re.sub(r"^.* is the name of a device", "device", a) for a in answers if a}
     assert {SHARE, PREFIX, NOT_FULL} <= said and any(s.startswith("device") for s in said)
+
+
+@pytest.fixture
+def elsewhere(monkeypatch):
+    monkeypatch.setattr(local_paths, "ON_WINDOWS", False)
+
+
+def judged_elsewhere(path: str) -> bool | None:
+    """Off Windows, reject remote paths and namespace prefixes with either separator.
+    Accept other rooted paths even with Windows device names. Leave relative cases to
+    the table.
+    """
+    text = path.replace("/", BS)
+    if text.startswith(BS + BS) or text.startswith(BS + "??" + BS):
+        return False
+    return True if path.startswith("/") else None
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3, 4])
+def test_no_drawn_path_is_judged_by_the_device_names_of_windows_elsewhere(elsewhere, seed):
+    drawn = list(drawn_paths(seed, 3000))
+    # Each draw once more from /, where every path is full on such a system.
+    paths = drawn + ["/" + p for p in drawn]
+    for folder in (False, True):
+        answers, asked = refused_without_asking(paths, folder=folder)
+        assert asked == []
+        judged = [(p, a, judged_elsewhere(p)) for p, a in zip(paths, answers)]
+        assert [p for p, a, j in judged if a is None and j is False] == []
+        assert [(p, a) for p, a, j in judged if a is not None and j] == []
+    # The draw reaches both sides, and many of the paths it takes have a device name in them.
+    assert sum(judged_elsewhere(p) is False for p in paths) > 1000
+    assert sum(judged_elsewhere(p) is True and not judged_on_this_computer(p) for p in paths) > 300
 
 
 @pytest.fixture(autouse=True)
@@ -496,11 +544,6 @@ ELSEWHERE = ["/home/user/aux/words.txt", "/home/user/con/list.txt", "/home/user/
              "/srv/prn/wigle.csv", "/home/user/com3/a.csv", "/opt/lists/aux.txt",
              "/home/user/con.d/list.txt", "/home/user/lpt1.log"]
 SURVEY = b"WigleWifi-1.6,appRelease=1.0\nMAC,SSID\naa:bb:cc:dd:ee:ff,Home\n"
-
-
-@pytest.fixture
-def elsewhere(monkeypatch):
-    monkeypatch.setattr(local_paths, "ON_WINDOWS", False)
 
 
 def test_a_device_name_of_windows_is_an_ordinary_name_elsewhere(elsewhere):
