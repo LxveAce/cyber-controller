@@ -174,6 +174,7 @@ function page({ states = [], config = { url: '', token_set: false }, recordings 
       if (url === '/api/ruview/config') return reply(true, world.config);
       if (url === '/api/ruview/recordings') return reply(true, world.recordings);
       if (world.states.length) last = world.states.shift();
+      if (last && typeof last.then === 'function') return last.then(data => ({ ok: true, json: () => Promise.resolve(data) }));
       return last === 'broken' ? Promise.reject(new Error('offline')) : reply(true, last);
     },
   });
@@ -471,6 +472,7 @@ test('the exact name is a box of its own, with the risk said, and each tick is o
   p.view.syncVisibility();
   await settle();
   const box = byId(p.root, 'ruview-recording-exact');
+  assert.ok(box, 'the box is on the page');
   assert.equal(box.type, 'checkbox');
   assert.equal(box.checked, false);
   assert.ok(tagged(p.root, 'label').some(label => label.htmlFor === box.id && label.textContent === 'Use this exact name'));
@@ -703,6 +705,26 @@ test('a stop the page lost from a neutral label keeps it neutral until the recor
   assert.match(p.texts().join('\n'), /The server said: no recording in progress/);
   await p.tick();
   assert.ok(button(p.root, 'Stop theirs'), 'once the recorder answered, what the app knows names the button again');
+});
+
+test('a lost start drops the label at once while a poll is still out, and the poll does not bring it back', async () => {
+  let answer;
+  const held = new Promise(resolve => { answer = resolve; });
+  const p = page({ states: [good({ recording: THEIRS }), held], posts: { '/api/ruview/recording/start': 'broken' } });
+  p.view.syncVisibility();
+  await settle();
+  await p.tick();
+  assert.ok(button(p.root, 'Stop theirs'), 'the poll that is out has not answered');
+  byId(p.root, 'ruview-recording-id').value = 'walk';
+
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+
+  assert.ok(p.texts().includes(LOST_MADE));
+  assert.ok(button(p.root, 'Stop recording'), 'the neutral label before the poll that is out answers');
+  answer(good({ recording: THEIRS }));
+  await settle();
+  assert.ok(button(p.root, 'Stop recording'));
 });
 
 test('a hint from before a start that may have begun does not name the button again', async () => {
