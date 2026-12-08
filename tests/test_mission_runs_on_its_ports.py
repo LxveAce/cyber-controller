@@ -435,7 +435,8 @@ def test_a_run_that_sent_nothing_names_no_port(tmp_path, capsys, boards, waits, 
     assert conns["COM3"].written == []
 
 
-def test_ctrl_c_during_the_run_names_every_port_it_opened(tmp_path, capsys, boards, waits):
+def test_ctrl_c_during_the_run_names_each_step_and_the_ports_lines_went_to(tmp_path, capsys,
+                                                                          boards, waits):
     conns = boards(COM3=Marauder(), COM4=Marauder())
     raises_at_write(conns["COM4"], KeyboardInterrupt())
 
@@ -446,7 +447,25 @@ def test_ctrl_c_during_the_run_names_every_port_it_opened(tmp_path, capsys, boar
         pytest.fail("Ctrl+C left the command with no word of what may still run")
 
     assert capsys.readouterr().out.splitlines() == [
+        "  sent           COM3 <- 'scan'",
+        "  not-known      COM4 <- 'scan'  (The mission was stopped while this line was being "
+        "sent. The app cannot tell whether it reached COM4.)",
+        "  not-run        COM3 <- 'list'  (The mission was stopped before this step was sent.)",
         "The mission was stopped part way. " + MAY_RUN.format("COM3, COM4")]
     assert code == 130
     assert conns["COM3"].written == ["scan\n"]
+    assert not conns["COM3"].is_connected and not conns["COM4"].is_connected
+
+
+def test_ctrl_c_during_the_run_names_no_port_that_was_sent_nothing(tmp_path, capsys, boards,
+                                                                  waits):
+    conns = boards(COM3=Marauder(), COM4=Marauder())
+    raises_at_write(conns["COM3"], KeyboardInterrupt())
+
+    code = main([mission(tmp_path, ("COM3", "scan"), ("COM4", "scan")), "--execute"])
+
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "The mission was stopped part way. " + MAY_RUN.format("COM3"))
+    assert code == 130
+    assert conns["COM3"].written == ["scan\n"] and conns["COM4"].written == []
     assert not conns["COM3"].is_connected and not conns["COM4"].is_connected

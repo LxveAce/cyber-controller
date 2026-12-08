@@ -97,8 +97,14 @@ NOTHING_SENT = "Nothing was sent to any board."
 MAY_RUN = ("Lines went, or may have gone, to {ports}. A board may still be running what it was "
            "sent. This command does not stop it: unplug the board, or connect it in the "
            "workspace and stop it there.")
-#: Said before :data:`MAY_RUN`, naming every port it opened, when Ctrl+C stopped the run.
+#: Said before :data:`MAY_RUN`, or before :data:`NOTHING_SENT` when no line went, when Ctrl+C
+#: stopped the run.
 STOPPED = "The mission was stopped part way. "
+#: What ``--execute`` says when Ctrl+C stopped it before the run began, with each port whose
+#: open had begun, and then :data:`NOTHING_SENT`.
+STOPPED_EARLY = "The mission was stopped before its first line."
+OPENED_STOPPED = ("{port} was opened, or was being opened, and is closed again. Opening a port "
+                  "can restart its board.")
 
 
 class MissionRefused(Exception):
@@ -400,11 +406,12 @@ def _account(plan: MissionPlan, results: Iterable[StepResult]) -> list[str]:
               + (f"  ({r.detail})" if r.detail else "") for r in results), *_skipped(plan)]
 
 
-def _open_ports(dm: DeviceManager, ports: list[str],
-                baud: int) -> tuple[dict[str, ConnectionBinding], list[str]]:
+def _open_ports(dm: DeviceManager, ports: list[str], baud: int,
+                begun: list[str]) -> tuple[dict[str, ConnectionBinding], list[str]]:
     """Open each of *ports* at *baud*, then give each its settle time to show a Dead Man's
     Switch prompt. Nothing is written. Gives the binding of each port that opened and shows no
-    prompt, and what is said of every other one."""
+    prompt, and what is said of every other one. Each port goes into *begun* as its open begins,
+    so that a caller this is cut short in knows which boards an open may have restarted."""
     scanned = {device.port: device for device in dm.scan_ports()}
     opened: list[str] = []
     said: list[str] = []
@@ -413,6 +420,7 @@ def _open_ports(dm: DeviceManager, ports: list[str],
             said.append(MISSING.format(port=port))
             continue
         dm.add_device(scanned[port])
+        begun.append(port)
         try:
             dm.open_connection(port, baud)
         except Exception as error:  # noqa: BLE001 - the system's reason is told as it is
@@ -481,28 +489,39 @@ def main(argv: list[str] | None = None) -> int:
     baud = int(settings.load_settings().get("serial", {}).get("default_baud", 115200))
     armed = frozenset(args.arm)
     dm = DeviceManager()
+    begun: list[str] = []
+    ends: list[StepResult] = []
     try:
-        bindings, said = _open_ports(dm, ports, baud)
+        bindings, said = _open_ports(dm, ports, baud, begun)
         if said:
             print("\n".join([*said, NOTHING_SENT]))
             return 1
-        try:
-            # A gate that answers a line with its prompt then gets no second one.
-            run = MissionRunner(device_manager_sender(dm, bindings),
-                                wait_for_answer=lambda p: dm.wait_for_answer(bindings[p]),
-                                is_armed=lambda p: p in armed).run(plan)
-        except KeyboardInterrupt:
-            print(STOPPED + MAY_RUN.format(ports=", ".join(bindings)))
-            return 130
+        # A gate that answers a line with its prompt then gets no second one.
+        run = MissionRunner(device_manager_sender(dm, bindings),
+                            wait_for_answer=lambda p: dm.wait_for_answer(bindings[p]),
+                            is_armed=lambda p: p in armed).run(plan, ends)
+    except KeyboardInterrupt:
+        if ends:
+            lines = [*_account(plan, ends), STOPPED + (_may_run(ends) or NOTHING_SENT)]
+        else:
+            lines = [STOPPED_EARLY, *(OPENED_STOPPED.format(port=p) for p in begun),
+                     NOTHING_SENT]
+        print("\n".join(lines))
+        return 130
     finally:
         dm.shutdown()
-    for line in _account(plan, run.results):
-        print(line)
-    went = dict.fromkeys(r.port for r in run.results
-                         if r.status in (StepStatus.SENT, StepStatus.NOT_KNOWN))
-    if went:
-        print(MAY_RUN.format(ports=", ".join(went)))
+    for line in [*_account(plan, run.results), _may_run(run.results)]:
+        if line:
+            print(line)
     return 0 if run.ok else 1
+
+
+def _may_run(results: Iterable[StepResult]) -> str:
+    """What ``--execute`` says last of the ports a line went to, or may have gone to, in
+    *results*: ``""`` when there is none."""
+    went = dict.fromkeys(r.port for r in results
+                         if r.status in (StepStatus.SENT, StepStatus.NOT_KNOWN))
+    return MAY_RUN.format(ports=", ".join(went)) if went else ""
 
 
 if __name__ == "__main__":

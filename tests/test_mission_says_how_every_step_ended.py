@@ -335,3 +335,171 @@ def test_a_write_cut_with_an_uncertain_receipt_may_have_gone():
             plan_mission(mission), ends)
 
     assert [end.status.value for end in ends] == ["sent", "not-known", "not-run", "not-run"]
+
+
+class Manager:
+    """A stand-in for the command's ``DeviceManager``, with no port behind it. *stop* is
+    raised at one point: ``("scan", None)``, ``("open", port)``, ``("listen", port)``,
+    ``("wait", port)``, ``("send-before", command)`` before the line's first byte, with nothing
+    said of its bytes, or ``("send-after", command)`` once its bytes went."""
+
+    def __init__(self, names, *, at=None, stop: BaseException | None = None, fail_open=()):
+        self.names, self.at, self.stop, self.fail_open = names, at, stop, fail_open
+        self.events: list = []
+        self.writes: list = []
+        self.closed = False
+
+    def _point(self, *where) -> None:
+        if where == self.at:
+            raise self.stop
+
+    def scan_ports(self):
+        self.events.append(("scan",))
+        self._point("scan", None)
+        return [type("Found", (), {"port": name})() for name in self.names]
+
+    def add_device(self, device):
+        self.events.append(("add", device.port))
+
+    def open_connection(self, port, baud):
+        self.events.append(("open", port))
+        self._point("open", port)
+        if port in self.fail_open:
+            raise OSError("Access is denied.")
+
+    def listen(self, port):
+        self.events.append(("listen", port))
+        self._point("listen", port)
+        from src.core.device_manager import PortState
+
+        return PortState.UNKNOWN
+
+    def bind(self, port):
+        return port
+
+    def wait_for_answer(self, bound):
+        self.events.append(("wait", bound))
+        self._point("wait", bound)
+
+    def send_text(self, port, command, *, origin, bound):
+        assert bound == port
+        self._point("send-before", command)
+        self.writes.append((port, command))
+        self._point("send-after", command)
+        return True
+
+    def shutdown(self):
+        self.events.append(("shutdown",))
+        self.closed = True
+
+
+def run_command(monkeypatch, tmp_path, manager, *steps: MissionStep, slept=None):
+    """Run the CLI with a fake device manager and record the requested delays."""
+    import time
+
+    monkeypatch.setattr(mr, "DeviceManager", lambda: manager)
+    monkeypatch.setattr(time, "sleep", slept or (lambda _s: None))
+    path = tmp_path / "mission.json"
+    mission = Mission("m", devices=sorted({s.device_port for s in steps}), steps=list(steps))
+    path.write_text(json.dumps(mission.to_dict()), encoding="utf-8")
+    return mr.main([str(path), "--execute"])
+
+
+STOPPED_EARLY = "The mission was stopped before its first line."
+OPENED_STOPPED = ("{port} was opened, or was being opened, and is closed again. Opening a port "
+                  "can restart its board.")
+NOTHING_SENT = "Nothing was sent to any board."
+STOPPED_IN_RUN = "The mission was stopped part way. "
+MAY_RUN = ("Lines went, or may have gone, to {}. A board may still be running what it was sent. "
+           "This command does not stop it: unplug the board, or connect it in the workspace and "
+           "stop it there.")
+#: A line to PORT1, a second one to it after a delay, and one to PORT2.
+COMMAND_STEPS = (MissionStep("PORT1", "scan", delay_after=1.0), MissionStep("PORT1", "list"),
+                 MissionStep("PORT2", "scan"))
+
+
+def _ran(*ends: tuple[str, str, str, str]) -> list[str]:
+    return [f"  {status:14} {port} <- {command!r}" + (f"  ({words})" if words else "")
+            for status, port, command, words in ends]
+
+
+STOPS = {
+    ("scan", None): ([], [STOPPED_EARLY, NOTHING_SENT]),
+    ("open", "PORT1"): ([], [STOPPED_EARLY, OPENED_STOPPED.format(port="PORT1"), NOTHING_SENT]),
+    ("open", "PORT2"): ([], [STOPPED_EARLY, OPENED_STOPPED.format(port="PORT1"),
+                             OPENED_STOPPED.format(port="PORT2"), NOTHING_SENT]),
+    ("listen", "PORT1"): ([], [STOPPED_EARLY, OPENED_STOPPED.format(port="PORT1"),
+                               OPENED_STOPPED.format(port="PORT2"), NOTHING_SENT]),
+    ("wait", "PORT1"): ([("PORT1", "scan")], [
+        *_ran(("sent", "PORT1", "scan", ""), ("not-run", "PORT1", "list", STOPPED_BEFORE),
+              ("not-run", "PORT2", "scan", STOPPED_BEFORE)),
+        STOPPED_IN_RUN + MAY_RUN.format("PORT1")]),
+    ("send-before", "list"): ([("PORT1", "scan")], [
+        *_ran(("sent", "PORT1", "scan", ""),
+              ("not-known", "PORT1", "list", STOPPED_SENDING.format(port="PORT1")),
+              ("not-run", "PORT2", "scan", STOPPED_BEFORE)),
+        STOPPED_IN_RUN + MAY_RUN.format("PORT1")]),
+    ("send-after", "list"): ([("PORT1", "scan"), ("PORT1", "list")], [
+        *_ran(("sent", "PORT1", "scan", ""),
+              ("not-known", "PORT1", "list", STOPPED_SENDING.format(port="PORT1")),
+              ("not-run", "PORT2", "scan", STOPPED_BEFORE)),
+        STOPPED_IN_RUN + MAY_RUN.format("PORT1")]),
+    ("delay", None): ([("PORT1", "scan")], [
+        *_ran(("sent", "PORT1", "scan", ""), ("not-run", "PORT1", "list", STOPPED_BEFORE),
+              ("not-run", "PORT2", "scan", STOPPED_BEFORE)),
+        STOPPED_IN_RUN + MAY_RUN.format("PORT1")]),
+}
+
+
+@pytest.mark.parametrize("at", list(STOPS), ids=[f"{a}-{b}" for a, b in STOPS])
+def test_ctrl_c_anywhere_in_the_command_says_how_it_ended_and_closes_every_port(
+        tmp_path, monkeypatch, capsys, at):
+    manager = Manager(["PORT1", "PORT2"], at=at, stop=KeyboardInterrupt())
+
+    def slept(_seconds: float) -> None:
+        if at == ("delay", None):
+            raise KeyboardInterrupt()
+
+    try:
+        code = run_command(monkeypatch, tmp_path, manager, *COMMAND_STEPS, slept=slept)
+    except KeyboardInterrupt:
+        pytest.fail("Ctrl+C left the command with no word of how it ended")
+
+    written, words = STOPS[at]
+    assert code == 130
+    assert manager.writes == written
+    assert capsys.readouterr().out.splitlines() == words
+    assert manager.closed and manager.events[-1] == ("shutdown",)
+
+
+@pytest.mark.parametrize("at", list(STOPS), ids=[f"{a}-{b}" for a, b in STOPS])
+def test_an_exit_anywhere_in_the_command_goes_on_and_closes_every_port(tmp_path, monkeypatch,
+                                                                       capsys, at):
+    raised = SystemExit(3)
+    manager = Manager(["PORT1", "PORT2"], at=at, stop=raised)
+
+    def slept(_seconds: float) -> None:
+        if at == ("delay", None):
+            raise raised
+
+    with pytest.raises(SystemExit) as left:
+        run_command(monkeypatch, tmp_path, manager, *COMMAND_STEPS, slept=slept)
+
+    assert left.value is raised
+    assert manager.writes == STOPS[at][0]
+    assert manager.closed and manager.events[-1] == ("shutdown",)
+    assert capsys.readouterr().out == ""
+
+
+def test_ctrl_c_in_the_run_before_any_line_names_no_port(tmp_path, monkeypatch, capsys):
+    stop = rig_nothing_written(KeyboardInterrupt(), "scan")
+    manager = Manager(["PORT1", "PORT2"], at=("send-before", "scan"), stop=stop)
+
+    code = run_command(monkeypatch, tmp_path, manager, MissionStep("PORT1", "scan"),
+                       MissionStep("PORT2", "list"))
+
+    assert code == 130 and manager.writes == [] and manager.closed
+    assert capsys.readouterr().out.splitlines() == [
+        *_ran(("not-run", "PORT1", "scan", STOPPED_BEFORE),
+              ("not-run", "PORT2", "list", STOPPED_BEFORE)),
+        STOPPED_IN_RUN + NOTHING_SENT]
