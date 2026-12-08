@@ -307,6 +307,12 @@ def _kismet_ssid(device_json: str) -> str:
 _KISMET_AP_TYPES = frozenset({"Wi-Fi AP", "Wi-Fi WDS AP", "Wi-Fi Ad-Hoc"})
 
 
+def _device_bytes_sql(sqlite_version: tuple[int, int, int]) -> str:
+    if sqlite_version >= (3, 43, 0):
+        return "octet_length(device)"
+    return "length(CAST(device AS BLOB))"
+
+
 def kismet_db_to_points(path: str, *, max_points: Optional[int] = None,
                         strict: bool = False, stats: dict | None = None
                         ) -> "list[tuple[float, float, str, str]]":
@@ -343,9 +349,10 @@ def kismet_db_to_points(path: str, *, max_points: Optional[int] = None,
         version_row = con.execute("SELECT db_version FROM KISMET LIMIT 1").fetchone()
         db_version = (int(version_row[0]) if version_row and version_row[0] is not None
                       else None)
+        device_bytes = _device_bytes_sql(sqlite3.sqlite_version_info)
         cursor = con.execute(
             "SELECT rowid, devmac, avg_lat, avg_lon, type, "
-            "octet_length(device) FROM devices WHERE phyname = ?",
+            f"{device_bytes} FROM devices WHERE phyname = ?",
             ("IEEE802.11",))
         while True:
             row = cursor.fetchone()
