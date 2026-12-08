@@ -18,6 +18,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.models.capture import CaptureRecord
+from src.ui.web import crack_file_api
 from src.ui.web.app import create_app
 from tests import capture_vectors as vectors
 from tests.test_a_path_in_a_request_is_on_this_computer import judged_on_this_computer
@@ -499,6 +500,111 @@ def test_a_file_is_cracked_by_its_path_only_at_this_computer(rigs, tmp_path, for
     assert read == [], "a file of this computer was asked about for a request made elsewhere"
     assert rig.started == [] and rig.records.made == []
     assert rig.received() == ([], [])
+
+
+def socket_at(rig, address, host, **headers):
+    """A signed-in socket of *rig*'s app whose handshake came from *address*, with *host* as its
+    Host and *headers* besides."""
+    client = rig.app.test_client()
+    client.environ_base.update(REMOTE_ADDR=address, HTTP_HOST=host)
+    with client.session_transaction(headers={"Host": host}) as sess:
+        sess["authenticated"] = True
+        sess["cred_gen"] = rig.app.extensions["cc_web_credentials"].generation
+        sess["csrf"] = "tok"
+        sess["user"] = "admin"
+    socket = rig.socketio.test_client(rig.app, flask_test_client=client, auth={"csrf": "tok"},
+                                      headers={"Host": host, **headers})
+    assert socket.is_connected()
+    return socket
+
+
+ELSEWHERE = {
+    "from the network": ("198.51.100.9", "host.invalid", {}),
+    "on loopback with another Host": ("127.0.0.1", "host.invalid", {}),
+    "on loopback with a forwarded header": ("127.0.0.1", "localhost",
+                                            {"X-Forwarded-For": "198.51.100.9"}),
+}
+
+
+def said(socket) -> list:
+    return [(event["name"], event["args"][0]) for event in socket.get_received()]
+
+
+def run_said(start: str, key: str) -> list:
+    """What a native run of ``capture`` with ``words.txt`` says, begun with *start*."""
+    return [
+        ("crack_log", {"line": f"[consent affirmed] {start} · words.txt · engine=native"}),
+        ("crack_log", {"line": "[native] 1 crackable PMKID/handshake(s) in this capture"}),
+        ("crack_log", {"line": f"[native] KEY FOUND for Lab net: {PASSPHRASE}"}),
+        ("crack_log", {"line": f"RECOVERED -> Lab net: {PASSPHRASE}"}),
+        ("crack_done", {"cracked": True, "key": key, "ssid": "Lab net", "password": PASSPHRASE,
+                        "password_hex": "", "detail": "key recovered (native)"}),
+    ]
+
+
+def test_a_file_run_is_told_only_to_sockets_made_at_this_computer(rigs, tmp_path):
+    store = saved_capture()
+    rig = rigs(store=store)
+    elsewhere = {name: socket_at(rig, address, host, **headers)
+                 for name, (address, host, headers) in ELSEWHERE.items()}
+    words = wordlist(tmp_path, PASSPHRASE)
+
+    answer = rig.crack(asked_for(capture(tmp_path), words))
+
+    assert answer.status_code == 202 and answer.get_json() == {"started": True}
+    assert said(rig.socket) == run_said("own.pcap", "")
+    for name, socket in elsewhere.items():
+        assert said(socket) == [], name
+
+    key = store.all()[0].key
+    saved = {"consent": True, "capture_key": key, "wordlist": str(words)}
+    assert rig.client.post("/api/crack/run", json=saved, headers=HEADERS).status_code == 202
+    for name, socket in {"made here": rig.socket, **elsewhere}.items():
+        assert said(socket) == run_said("Lab net", key), name
+        assert socket.is_connected(), name
+
+
+def test_behind_a_trusted_proxy_no_socket_is_told_a_file_run(rigs, tmp_path):
+    store = saved_capture()
+    rig = rigs(store=store, trusted_proxies=["127.0.0.1"])
+    words = wordlist(tmp_path, PASSPHRASE)
+
+    rig.socketio.emit("crack_log", {"line": "a file run"}, to=crack_file_api.HERE)
+    assert said(rig.socket) == []
+
+    key = store.all()[0].key
+    saved = {"consent": True, "capture_key": key, "wordlist": str(words)}
+    assert rig.client.post("/api/crack/run", json=saved, headers=HEADERS).status_code == 202
+    assert said(rig.socket) == run_said("Lab net", key)
+
+
+def test_a_socket_that_connects_during_a_file_run_is_told_the_rest_only_if_made_here(
+        rigs, monkeypatch, tmp_path):
+    rig = rigs(threads=True)
+    entered, release = threading.Event(), threading.Event()
+
+    def crack_file(capture, wordlist, engine, on_line, *, should_stop=None, on_proc=None):
+        on_line("before")
+        entered.set()
+        assert release.wait(30), "the test never let the crack go"
+        on_line("after")
+        return crack_pipeline.CrackResult(detail="let go")
+
+    monkeypatch.setattr(crack_pipeline, "crack_file", crack_file)
+    assert rig.crack(asked_for(capture(tmp_path), wordlist(tmp_path, PASSPHRASE))).status_code == 202
+    try:
+        assert entered.wait(30)
+        here = socket_at(rig, "127.0.0.1", "localhost")
+        network = socket_at(rig, "198.51.100.9", "host.invalid")
+    finally:
+        release.set()
+        rig.join()
+
+    rest = [("crack_log", {"line": "after"}), ("crack_log", {"line": "[done] let go"}),
+            ("crack_done", {"cracked": False, "key": "", "detail": "let go"})]
+    assert said(here) == rest
+    assert said(network) == []
+    assert said(rig.socket)[1:] == [("crack_log", {"line": "before"}), *rest]
 
 
 @pytest.mark.parametrize("data", [[], "consent", 7])

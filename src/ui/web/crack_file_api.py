@@ -10,7 +10,9 @@ its disk and the key of a network a file holds. So the route is taken only from 
 here (:func:`gate_api.made_here`), asked before the body is read.
 
 A run of a file belongs to no saved capture. Its events carry ``"key": ""``, and nothing of
-Captured Handshakes is changed by it.
+Captured Handshakes is changed by it. They name the file and the wordlist and carry the key, so
+they go only to the sockets made at this computer (:data:`HERE`). A run of a saved capture is
+told to every signed-in socket: a device that may start it may read its key in the captures.
 """
 from __future__ import annotations
 
@@ -27,6 +29,8 @@ from src.ui.web import gate_api
 ONLY_HERE = ("A capture file is cracked by its path only at this computer: in the app's own "
              "window, or in a browser on it. Nothing was read on this computer. A capture in "
              "Captured Handshakes can still be cracked from this device.")
+#: The room of the sockets made at this computer, joined at their connect.
+HERE = "made-at-this-computer"
 
 
 def register(app, socketio, *, requires_auth, requires_csrf, owner: dict,
@@ -44,7 +48,7 @@ def register(app, socketio, *, requires_auth, requires_csrf, owner: dict,
     def api_crack_file():
         """Start a dictionary crack of the capture file at ``path`` with ``engine`` (native,
         hashcat or aircrack) and ``wordlist``, streamed on ``crack_log`` and ended with one
-        ``crack_done``. Refused without ``consent: true``."""
+        ``crack_done``, both to :data:`HERE`. Refused without ``consent: true``."""
         if not gate_api.made_here(behind_proxy):
             return jsonify({"error": ONLY_HERE}), 403
         data = request.get_json(force=True, silent=True)
@@ -74,7 +78,10 @@ def register(app, socketio, *, requires_auth, requires_csrf, owner: dict,
             owner.update(busy=True, stop=False, key="", wordlist=wordlist)
 
         def emit(line: str) -> None:
-            socketio.emit("crack_log", {"line": str(line)})
+            socketio.emit("crack_log", {"line": str(line)}, to=HERE)
+
+        def done(result: dict) -> None:
+            socketio.emit("crack_done", result, to=HERE)
 
         def register_proc(handle: tool_process.CaptureHandle) -> None:
             with owner_lock:
@@ -93,17 +100,14 @@ def register(app, socketio, *, requires_auth, requires_csrf, owner: dict,
                 if res.cracked:
                     shown = crack_pipeline.recovered_key_text(res.password, res.password_hex)
                     emit(f"RECOVERED -> {res.ssid or res.bssid}: {shown}")
-                    socketio.emit("crack_done", {"cracked": True, "key": "", "ssid": res.ssid,
-                                                 "password": res.password,
-                                                 "password_hex": res.password_hex,
-                                                 "detail": res.detail})
+                    done({"cracked": True, "key": "", "ssid": res.ssid, "password": res.password,
+                          "password_hex": res.password_hex, "detail": res.detail})
                 else:
                     emit(f"[done] {res.detail}")
-                    socketio.emit("crack_done", {"cracked": False, "key": "",
-                                                 "detail": res.detail})
+                    done({"cracked": False, "key": "", "detail": res.detail})
             except Exception as exc:  # noqa: BLE001 -- said in the log, never taken for a result
                 emit(f"[error] {exc}")
-                socketio.emit("crack_done", {"cracked": False, "key": "", "detail": str(exc)})
+                done({"cracked": False, "key": "", "detail": str(exc)})
 
         release = reserve("crack")
 
