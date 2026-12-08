@@ -507,8 +507,8 @@ def gate_state() -> dict:
     ``corrupt``. ``vault`` is ``absent``, ``ok`` or ``corrupt``, and vault data without a
     header that can be read is ``corrupt``. ``vault_both`` is ``gate_admin.vault_both()``: for a
     gate that asks for its password and key together, whether the vault needs the two together
-    yet. ``both_needs_answer`` says that its change-over waits for a confirmed recovery code or
-    the user's yes.
+    yet. ``both_needs_answer`` says that its change-over waits for a recovery code to be
+    confirmed and seen to open the vault.
     """
     both = gate_admin.vault_both()
     state, cfg = pk.config_state(), pk.load_config()
@@ -588,8 +588,8 @@ def _both_lines(state: dict) -> list[str]:
     else:
         said = [f"  both       : NOT YET. The encrypted vault still opens with "
                 f"{_alone_words(factors)}, until it is changed over to need both",
-                "               choose 'both' again (--gate-policy both) to change it over: after "
-                "a recovery code is confirmed, or with your yes to going on without one"
+                "               choose 'both' again (--gate-policy both) to change it over, after "
+                "a recovery code is confirmed"
                 if state["both_needs_answer"] else
                 "               it is changed over at the next unlock with the password and the "
                 "key"]

@@ -114,8 +114,7 @@
     if (state.vault_both !== "waiting") return [];
     return ["The encrypted vault still opens with " + opensAlone(state) + ", until it is changed over to need both.",
       COPY_NOTE, state.both_needs_answer === true ?
-        "Apply the password and the key together to change it over: after a recovery code is confirmed, or with " +
-          "your yes to going on without one." :
+        "Apply the password and the key together to change it over, after a recovery code is confirmed." :
         "It is changed over at the next unlock with the password and the key."];
   }
 
