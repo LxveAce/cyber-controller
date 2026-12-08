@@ -275,6 +275,11 @@ def test_a_failure_with_no_receipt_or_one_that_raises_proves_nothing():
     assert _never_raising(_not_written, _ReceiptRaises("the port went away")) is False
 
 
+def test_a_refusal_before_the_port_is_no_receipt_of_a_write_of_no_byte():
+    assert _never_raising(_not_written, ValueError(CONTROL)) is False
+    assert _never_raising(_not_written, SendRefused(NO_CHANNEL)) is False
+
+
 LINE = "join -a 3 -p hunter2"
 SECRET = "hunter2"
 MASKED = "join -a 3 -p [removed]"
