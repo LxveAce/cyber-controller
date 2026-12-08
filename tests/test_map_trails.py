@@ -210,7 +210,17 @@ def test_yes_must_name_the_spelling_the_disk_kept(store):
         assert refused.value.name == name
         assert name in str(refused.value)
         assert (store / name).read_bytes() == before
-    assert map_trails.save("case", [[5, 6]], replace_name=name) == name
+    move = os.replace
+    targets = []
+
+    def kept_target(part, target):
+        targets.append(Path(target).name)
+        return move(part, target)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(map_trails.os, "replace", kept_target)
+        assert map_trails.save("case", [[5, 6]], replace_name=name) == name
+    assert targets == [name]
     assert sorted(p.name for p in store.iterdir()) == [name]
     assert map_trails.read((store / name).read_bytes()) == [(5.0, 6.0)]
 
@@ -226,12 +236,28 @@ def test_distinct_case_names_stay_distinct_on_a_case_sensitive_disk(store):
     assert map_trails.read(typed.read_bytes()) == [(3.0, 4.0)]
 
 
+def test_the_kept_spelling_is_checked_while_the_name_is_held(store, monkeypatch):
+    name = map_trails.save("meet", [[0, 0]])
+    question = map_trails._kept_spelling
+    asked = []
+
+    def under_hold(folder, typed_name):
+        assert (Path(folder) / (typed_name + ".taken")).exists()
+        asked.append(typed_name)
+        return question(folder, typed_name)
+
+    monkeypatch.setattr(map_trails, "_kept_spelling", under_hold)
+    assert map_trails.save("meet", [[1, 1]], replace_name=name) == name
+    assert asked == [name]
+
+
 def test_a_part_name_collision_keeps_the_other_part(store, monkeypatch):
     other = store / "fixed.part"
     other.write_bytes(b"another save's unfinished bytes")
     names = iter(("fixed", "fresh"))
     monkeypatch.setattr(map_trails.secrets, "token_hex", lambda _size: next(names))
     assert map_trails.save("new", [[1, 2]]) == "new.geojson"
+    assert other.exists()
     assert other.read_bytes() == b"another save's unfinished bytes"
     assert map_trails.read((store / "new.geojson").read_bytes()) == [(1.0, 2.0)]
     assert sorted(p.name for p in store.iterdir()) == ["fixed.part", "new.geojson"]
@@ -250,6 +276,7 @@ def test_three_part_name_collisions_leave_every_other_part(store, monkeypatch):
     with pytest.raises(map_trails.NotWritten):
         map_trails.save("new", [[1, 2]])
     assert draws == ["fixed"] * 3
+    assert other.exists()
     assert other.read_bytes() == b"another save's unfinished bytes"
     assert sorted(p.name for p in store.iterdir()) == ["fixed.part"]
 
@@ -271,7 +298,11 @@ def test_a_recent_dead_holder_does_not_hold_the_name(store, monkeypatch, has_fil
         assert refused.value.name == name
         assert map_trails.read((store / name).read_bytes()) == [(0.0, 0.0)]
     else:
-        assert map_trails.save("meet", [[1, 1]], replace_name=name if yes else "") == name
+        try:
+            result = map_trails.save("meet", [[1, 1]], replace_name=name if yes else "")
+        except Exception as refused:
+            result = refused
+        assert result == name
         assert map_trails.read((store / name).read_bytes()) == [(1.0, 1.0)]
     assert not marker.exists()
 
@@ -287,6 +318,20 @@ def test_a_live_holder_blocks_yes_and_no_yes(store):
             assert sorted(p.name for p in store.iterdir()) == [marker.name]
     finally:
         map_trails._STORE.let_go(path)
+
+
+def test_a_busy_name_is_refused_without_waiting(store, monkeypatch):
+    held = map_trails._STORE.hold_name("meet")
+
+    def waited(_seconds):
+        raise AssertionError("a busy save waited for its name")
+
+    monkeypatch.setattr(time, "sleep", waited)
+    try:
+        with pytest.raises(map_trails.NameInProgress):
+            map_trails.save("meet", [[1, 2]])
+    finally:
+        map_trails._STORE.let_go(held)
 
 
 @pytest.mark.parametrize("yes", [False, True])
