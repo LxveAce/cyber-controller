@@ -801,6 +801,19 @@ def test_the_guide_says_a_scan_of_the_joined_network_begins_with_stopscan():
             "try again. The Console also sends the scan's own command.") in guide
 
 
+def test_the_guide_says_once_where_a_joined_scan_s_rows_come_from_and_what_the_app_can_do():
+    text = (Path(__file__).resolve().parents[1] / "docs" / "RECON.md").read_text(encoding="utf-8")
+    guide = " ".join(text.split())
+    limit = ("- **The rows of a scan of the joined network are what the board's port printed.** "
+             "This firmware prints the names it hears from the air as they are, so a device in "
+             "range can print a line that reads as a row. Cyber Controller reads a scan's rows only "
+             "once the board has said that it stopped and then printed nothing, and that is all it "
+             "can do from outside the board.")
+
+    assert guide.count(limit) == 1
+    assert guide.index(limit) < guide.index("## Results"), "said where a board's result is read"
+
+
 def test_the_guide_names_every_way_a_scan_ends_interrupted():
     guide = " ".join((Path(__file__).resolve().parents[1] / "docs" / "RECON.md").read_text(
         encoding="utf-8").split())

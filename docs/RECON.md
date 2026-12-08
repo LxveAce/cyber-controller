@@ -129,6 +129,10 @@ Read a board's result differently from the other engines:
   itself, unless the board printed other lines before its start line.
 - **The board is on the network and it transmits.** A sweep pings, sends ARP requests or opens TCP
   connections to every address of the subnet the board has joined.
+- **The rows of a scan of the joined network are what the board's port printed.** This firmware
+  prints the names it hears from the air as they are, so a device in range can print a line that
+  reads as a row. Cyber Controller reads a scan's rows only once the board has said that it stopped
+  and then printed nothing, and that is all it can do from outside the board.
 
 The board jobs were written against the ESP32 Marauder source at v1.20.0 and tested with a
 simulated board. They have not been confirmed on hardware yet. **Output** always has what the board
