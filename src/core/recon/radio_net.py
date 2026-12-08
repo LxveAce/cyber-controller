@@ -61,6 +61,8 @@ _PORTS = 65535
 NOT_QUIET = ("This app sends stopscan before a scan of the joined network, and the board did not "
              "say that it stopped. So the scan was not sent. If the board is busy, send stopscan "
              "from the Console and try again.")
+STOP_WAS_SENT = ("This app sent stopscan before the scan, so anything else the board was running "
+                 "has ended.")
 NOT_JOINED = ("The board did not start the scan. It scans only a network it has joined. Join one "
               "from the Console first: join -a <number> -p <password>.")
 NOT_LISTED = ("The board does not have {address} in its list of addresses. It tries every port "
@@ -239,7 +241,8 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
 
     The scan begins with stopscan, which ends whatever else the board was doing, and its own
     command goes only once the board has said that it stopped. A board that does not say so
-    within ``STOP_WITHIN_S`` is sent nothing more, and the scan fails.
+    within ``STOP_WITHIN_S`` is sent nothing more, and the scan fails. Any other failure after
+    that stop says that the stop was sent.
 
     *on_host* is given a host each time the board says something new of it: when its address
     answers, and again for each of its ports that is open. *seconds* is how long a sweep is
@@ -268,7 +271,19 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
     except RadioRefused as refused:
         return _ended(result, "failed", str(refused))
     try:
-        return _scan(link, plan, seconds, result, on_host, on_progress, should_cancel)
+        # Whatever the board was printing ends first, and every line it printed before it said
+        # so is read here, so no name in those lines is taken for the scan's echo, start or list.
+        try:
+            link.send("stopscan")
+        except RadioRefused as refused:
+            return _ended(result, "failed", str(refused))
+        if link.wait_for(STOPPED, STOP_WITHIN_S) is None:
+            return _ended(result, "failed", NOT_QUIET)
+        scanned = _scan(link, plan, seconds, result, on_host, on_progress, should_cancel)
+        if scanned.state == "failed":
+            # The board's other work has ended, and the scan it was ended for did not run.
+            scanned.message = f"{scanned.message} {STOP_WAS_SENT}"
+        return scanned
     finally:
         link.close()
 
@@ -309,14 +324,6 @@ def _scan(link: Link, plan: NetScan, seconds: float | None, result: Scan,
           on_host: Callable[[Host], None], on_progress: Callable[[Progress], None],
           should_cancel: Callable[[], bool]) -> Scan:
     clock = link.clock
-    # Whatever the board was printing ends first, and every line it printed before it said so is
-    # read here, so no name in those lines is taken for the scan's echo, start or list.
-    try:
-        link.send("stopscan")
-    except RadioRefused as refused:
-        return _ended(result, "failed", str(refused))
-    if link.wait_for(STOPPED, STOP_WITHIN_S) is None:
-        return _ended(result, "failed", NOT_QUIET)
     try:
         if plan.kind == "ports":
             # The number is read and used at once. A sweep started in between would change it.

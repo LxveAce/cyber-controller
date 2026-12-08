@@ -44,8 +44,6 @@ class Surveying(Board):
         super().console(command, rows + (self.answers[command] if answer is None else answer))
 
 
-# -- the stop in front of the scan ------------------------------------------------------------------
-
 def test_a_name_written_in_the_moment_of_the_command_meets_a_board_this_app_already_stopped(
         monkeypatch):
     # The board was running sniffbt and has joined no network. The app's note of pingscan falls
@@ -130,7 +128,8 @@ def test_a_list_row_a_name_wrote_during_a_survey_is_read_before_the_list_is_aske
     ran = Job(board, ADDRESS, looks=6, clock=Clock(step=0.01))
 
     assert board.sent == ["stopscan", "list -i"]
-    assert ran.ended[:2] == ("failed", radio_net.NOT_LISTED.format(address="192.168.1.20"))
+    assert ran.ended[:2] == ("failed", radio_net.NOT_LISTED.format(
+        address="192.168.1.20") + f" {radio_net.STOP_WAS_SENT}")
 
 
 def test_a_stop_in_front_that_the_app_s_send_refuses_fails_the_scan_and_sends_nothing():
@@ -193,8 +192,6 @@ def test_a_stop_line_a_name_writes_before_the_board_s_echo_of_stopscan_is_no_sto
     assert board.sent == ["stopscan"]
     assert ran.ended == ("failed", radio_net.NOT_QUIET, [])
 
-
-# -- the end of a scan says what became of its stop -------------------------------------------------
 
 def test_a_start_a_name_wrote_on_a_board_that_joined_no_network_is_not_said_to_be_done(
         monkeypatch):
@@ -338,6 +335,35 @@ def test_a_board_on_another_address_whose_stop_was_refused_does_not_say_it_was_s
     ran = fake.Job(boards, ADDRESS, stop_after=0)
 
     assert (ran.result.state, ran.result.message, ran.result.warnings) == (
-        "failed", radio_net.ON_ANOTHER_ADDRESS.format(found="192.168.1.99",
-                                                      address="192.168.1.20"),
+        "failed", radio_net.ON_ANOTHER_ADDRESS.format(
+            found="192.168.1.99", address="192.168.1.20") + f" {radio_net.STOP_WAS_SENT}",
         ["The board could not be told to stop: The port is closed."])
+
+
+def test_a_scan_that_fails_after_the_stop_in_front_says_the_stop_was_sent():
+    boards = FakeBoards()
+    boards.answers["pingscan"] = [echo("pingscan")]
+
+    ran = fake.Job(boards, fake.PING, stop_after=0)
+
+    assert (ran.result.state, ran.result.message) == (
+        "failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}")
+    assert radio_net.STOP_WAS_SENT == ("This app sent stopscan before the scan, so anything else "
+                                       "the board was running has ended.")
+
+
+def test_a_scan_whose_stop_in_front_was_refused_does_not_say_the_stop_was_sent():
+    boards = fake.joined()
+    boards.refuse["stopscan"] = "The port is closed."
+
+    ran = fake.Job(boards, fake.PING, stop_after=0)
+
+    assert (ran.result.state, ran.result.message) == ("failed", "The port is closed.")
+
+
+def test_a_scan_that_started_and_ended_does_not_say_the_stop_was_sent():
+    ran = fake.Job(fake.joined(), fake.PING, seconds=5, clock=Clock(step=0.25))
+
+    assert ran.result.state == "done"
+    assert not any(radio_net.STOP_WAS_SENT in words
+                   for words in [ran.result.message, *ran.result.warnings])

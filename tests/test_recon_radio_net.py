@@ -160,7 +160,8 @@ def test_a_board_that_has_joined_no_network_fails_the_scan_and_gets_no_stop_afte
 
     ran = Job(boards, PING, stop_after=0)
 
-    assert (ran.result.state, ran.result.message) == ("failed", radio_net.NOT_JOINED)
+    assert (ran.result.state, ran.result.message) == (
+        "failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}")
     assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "pingscan")] and ran.result.hosts == []
     assert boards.watched() == 0
 
@@ -176,7 +177,8 @@ def test_the_start_of_another_scan_is_not_the_start_of_this_one(plan, answer):
 
     ran = Job(boards, plan, stop_after=0)
 
-    assert (ran.result.state, ran.result.message) == ("failed", radio_net.NOT_JOINED)
+    assert (ran.result.state, ran.result.message) == (
+        "failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}")
 
 
 def test_a_start_that_the_app_s_send_refuses_fails_the_scan_with_the_reason():
@@ -186,7 +188,7 @@ def test_a_start_that_the_app_s_send_refuses_fails_the_scan_with_the_reason():
     ran = Job(boards, PING, stop_after=0)
 
     assert (ran.result.state, ran.result.message) == (
-        "failed", "This board is at its Dead Man's Switch prompt.")
+        "failed", f"This board is at its Dead Man's Switch prompt. {radio_net.STOP_WAS_SENT}")
     assert boards.sent == [("SIM7", "stopscan")]
 
 
@@ -512,7 +514,8 @@ def test_an_address_the_board_does_not_list_is_refused_and_nothing_is_scanned():
     ran = Job(boards, PORTS, stop_after=0, clock=Clock(step=0.1))
 
     assert (ran.result.state, ran.result.message) == (
-        "failed", radio_net.NOT_LISTED.format(address="192.168.1.20"))
+        "failed",
+        f"{radio_net.NOT_LISTED.format(address='192.168.1.20')} {radio_net.STOP_WAS_SENT}")
     assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "list -i")]
 
 
@@ -534,7 +537,7 @@ def test_a_board_that_started_on_another_address_is_stopped_and_the_scan_fails()
     ran = Job(boards, PORTS, stop_after=0)
 
     assert (ran.result.state, ran.result.message) == ("failed", radio_net.OTHER_ADDRESS.format(
-        found="192.168.1.99", address="192.168.1.20"))
+        found="192.168.1.99", address="192.168.1.20") + f" {radio_net.STOP_WAS_SENT}")
     assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "list -i"),
                            ("SIM7", "portscan -a -t 1"), ("SIM7", "stopscan")]
     assert ran.result.hosts == []
@@ -546,7 +549,8 @@ def test_a_list_that_cannot_be_asked_for_fails_the_scan():
 
     ran = Job(boards, PORTS, stop_after=0)
 
-    assert (ran.result.state, ran.result.message) == ("failed", "The port is closed.")
+    assert (ran.result.state, ran.result.message) == (
+        "failed", f"The port is closed. {radio_net.STOP_WAS_SENT}")
 
 
 def test_the_board_s_progress_through_the_ports_is_handed_on_with_what_is_left():

@@ -487,7 +487,8 @@ def test_an_address_the_board_has_not_found_is_not_scanned(bench):
     answer = run_to_the_end(rig, net("ports", address="192.168.1.17"))
 
     assert answer["scan"]["state"] == "failed"
-    assert answer["scan"]["message"] == radio_net.NOT_LISTED.format(address="192.168.1.17")
+    assert answer["scan"]["message"] == radio_net.NOT_LISTED.format(
+        address="192.168.1.17") + f" {radio_net.STOP_WAS_SENT}"
     assert rig.conns["SIM7"].written == ["stopscan\n", "list -i\n"]
     assert rig.conns["SIM7"].board.scanning is False
 
@@ -499,7 +500,8 @@ def test_a_board_that_has_joined_no_network_is_said_so_and_gets_no_stop_after_th
 
     answer = run_to_the_end(rig, net("ping"))
 
-    assert (answer["scan"]["state"], answer["scan"]["message"]) == ("failed", radio_net.NOT_JOINED)
+    assert (answer["scan"]["state"], answer["scan"]["message"]) == (
+        "failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}")
     assert rig.conns["SIM7"].written == ["stopscan\n", "pingscan\n"]
 
 

@@ -236,7 +236,8 @@ def test_a_marked_start_on_another_address_fails_and_is_not_told_to_stop(monkeyp
 
     assert board.sent == ["stopscan", "list -i", "portscan -a -t 1"]
     assert ran.ended == ("failed", "The board started on 192.168.1.99, not on 192.168.1.20: its "
-                         "list changed in between.", [radio_net.UNSURE_START])
+                         f"list changed in between. {radio_net.STOP_WAS_SENT}",
+                         [radio_net.UNSURE_START])
 
 
 def test_the_person_s_stop_still_stops_a_marked_scan(monkeypatch):
@@ -358,11 +359,12 @@ def test_a_list_row_a_name_writes_before_the_board_s_own_list_is_read_as_the_boa
 
     if form == "in the name's text":
         assert board.sent == ["stopscan", "list -i"]
-        assert ran.ended[:2] == ("failed", radio_net.NOT_LISTED.format(address="192.168.1.20"))
+        assert ran.ended[:2] == ("failed", radio_net.NOT_LISTED.format(
+            address="192.168.1.20") + f" {radio_net.STOP_WAS_SENT}")
     else:
         assert board.sent == ["stopscan", "list -i", "portscan -a -t 1", "stopscan"]
         assert ran.ended[:2] == ("failed", radio_net.OTHER_ADDRESS.format(
-            found="192.168.1.33", address="192.168.1.20"))
+            found="192.168.1.33", address="192.168.1.20") + f" {radio_net.STOP_WAS_SENT}")
 
 
 @pytest.mark.parametrize("form", ["whole", "inside its row"])
