@@ -91,6 +91,10 @@ def _map_from_header(fields: List[str]) -> Optional[Dict[str, int]]:
     return idx if all(k in idx for k in _REQUIRED) else None
 
 
+def _csv_rows(text: str) -> Iterator[List[str]]:
+    return csv.reader(io.StringIO(text, newline=""))
+
+
 def iter_wigle_rows(text: str) -> Iterator[Dict[str, str]]:
     """Yield one dict per DATA row of a WiGLE CSV, keyed by canonical field name -> raw string value.
 
@@ -102,7 +106,7 @@ def iter_wigle_rows(text: str) -> Iterator[Dict[str, str]]:
     """
     idx: Dict[str, int] | None = None
     first = True
-    for row in csv.reader(io.StringIO(text, newline="")):
+    for row in _csv_rows(text):
         if first:
             first = False
             if row and row[0][:1] == "﻿":
@@ -200,19 +204,21 @@ def sniff_wardrive_format(text: str) -> str:
     head = text[:4096]
     if "<detection-run" in head or "<wireless-network" in head:
         return "netxml"
-    for line in io.StringIO(head):
-        s = line.strip().lstrip("﻿").strip()
-        if not s:
-            continue
-        if s.startswith("WigleWifi-"):
-            return "wigle"
-        fields = next(csv.reader([s]))
-        names = {field.strip().lower() for field in fields}
-        if {"epoch_ms", "lat", "lon", "ssid", "bssid"} <= names:
-            return "div_native"
-        if _map_from_header(fields) is not None or _MAC_RE.fullmatch(fields[0].strip()):
-            return "wigle"
-        break  # the first non-empty line settles it
+    try:
+        for fields in _csv_rows(head):
+            if not fields:
+                continue
+            first = fields[0].strip().lstrip("﻿").strip()
+            if first.startswith("WigleWifi-"):
+                return "wigle"
+            names = {field.strip().lower() for field in fields}
+            if {"epoch_ms", "lat", "lon", "ssid", "bssid"} <= names:
+                return "div_native"
+            if _map_from_header(fields) is not None or _MAC_RE.fullmatch(first):
+                return "wigle"
+            break  # the first non-empty row settles it
+    except csv.Error:
+        return "unknown"
     return "unknown"
 
 
@@ -243,12 +249,11 @@ def div_native_to_points(text: str) -> "list[tuple[float, float, str, str]]":
     Columns resolve BY HEADER NAME. Same guards as the sibling readers (in-range, non-Null-Island,
     valid BSSID, deduped by BSSID); tolerant -- a malformed file yields ``[]``, never raises.
     """
-    import csv
     import math
 
     best: Dict[str, tuple] = {}
     try:
-        reader = csv.reader(io.StringIO(text, newline=""))
+        reader = _csv_rows(text)
         cols: Optional[Dict[str, int]] = None
         for row in reader:
             if not row:
@@ -444,7 +449,7 @@ def _same_file(first, second) -> bool:
 
 def _has_wigle_header(text: str) -> bool:
     return any(_map_from_header(row) is not None
-               for row in csv.reader(io.StringIO(text, newline="")))
+               for row in _csv_rows(text))
 
 
 def import_file(path: str) -> dict:
@@ -509,7 +514,7 @@ def import_file(path: str) -> dict:
                 try:
                     text = body.decode("utf-8-sig")
                 except UnicodeDecodeError:
-                    text = body.decode("latin-1")
+                    text = body.removeprefix(b"\xef\xbb\xbf").decode("latin-1")
                 fmt = sniff_wardrive_format(text)
                 if fmt == "unknown":
                     return {"ok": False, "code": "unsupported",
