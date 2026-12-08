@@ -2118,18 +2118,15 @@ def create_app(
                 availability.checker.set_enabled(committed["updates"]["enabled"])
 
         if data.get("reset") is True:
-            # The authorized-use notice is shown once. Restoring defaults is not a reason to show it
-            # again, and it must not accept the notice for a user who has not seen it.
-            kept = {safety.KEY_DISCLAIMER_ACK:
-                    not safety.needs_first_run_disclaimer(app_settings.load_settings())}
             try:
-                committed = app_settings.patch_settings(kept, reset=True)
+                committed, removed, removed_more = app_settings.reset_settings()
             except Exception:
                 log.exception("settings reset failed")
                 return jsonify({"ok": False, "errors": ["write_failed"]}), 500
             _follow_auto_check(committed)
             _audit("web_settings_reset")
             return jsonify(_with_problem({"ok": True, "reset": True,
+                                          "removed": removed, "removed_more": removed_more,
                                           "settings": _settings_public(committed)}, changed=True))
 
         from src.core.firmware_vault import vault_dir_problem
