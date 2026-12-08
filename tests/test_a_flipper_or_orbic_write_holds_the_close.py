@@ -5,7 +5,8 @@ qFlipper command may run at once.
 The web qFlipper control and the Rayhunter install run their tool on the request's own thread,
 outside the engine's board work. Each reserves itself as work that must finish, so that a close
 asked while it runs names it and waits for it, instead of saying nothing is running. A qFlipper
-backup only reads the Flipper and is not reserved. One qFlipper write runs at a time.
+backup only reads the Flipper and is not reserved. One run of qFlipper-cli runs at a time, a
+backup among them.
 
 Every tool is stood in for, and the stand-in asks the close from inside the run. No program is
 started, no port is opened and nothing is fetched. A second request made while one runs is made
@@ -187,28 +188,30 @@ def test_a_qflipper_write_is_taken_once_the_one_before_has_ended(here, monkeypat
                           qflipper_tool.build_official_update_argv(CLI, "release")]
 
 
-def test_a_backup_runs_beside_a_qflipper_write(here, monkeypatch, tmp_path):
+def test_a_backup_is_refused_while_a_qflipper_write_runs(here, monkeypatch, tmp_path):
     second = []
     tool = Tool(here, monkeypatch, inside=lambda: second.append(
         apart(lambda: control(here, "backup", tmp_path))))
 
     control(here, "wipe", tmp_path)
 
-    assert [answer.status_code for answer in second] == [200]
-    assert tool.argvs == [qflipper_tool.build_wipe_argv(CLI),
-                          qflipper_tool.build_backup_argv(CLI, str(tmp_path))]
+    assert [(answer.status_code, answer.get_json()) for answer in second] == [(409, {
+        "error": "A qFlipper wipe is running on the Flipper. Wait for it to end, then try "
+                 "again."})]
+    assert tool.argvs == [qflipper_tool.build_wipe_argv(CLI)]
 
 
-def test_a_qflipper_write_runs_beside_a_backup(here, monkeypatch, tmp_path):
+def test_a_qflipper_write_is_refused_while_a_backup_runs(here, monkeypatch, tmp_path):
     second = []
     tool = Tool(here, monkeypatch, inside=lambda: second.append(
         apart(lambda: control(here, "wipe", tmp_path))))
 
     control(here, "backup", tmp_path)
 
-    assert [answer.status_code for answer in second] == [200]
-    assert tool.argvs == [qflipper_tool.build_backup_argv(CLI, str(tmp_path)),
-                          qflipper_tool.build_wipe_argv(CLI)]
+    assert [(answer.status_code, answer.get_json()) for answer in second] == [(409, {
+        "error": "A qFlipper backup is running on the Flipper. Wait for it to end, then try "
+                 "again."})]
+    assert tool.argvs == [qflipper_tool.build_backup_argv(CLI, str(tmp_path))]
     assert nothing_reserved(here)
 
 
@@ -278,7 +281,8 @@ def test_a_rayhunter_install_that_raises_is_let_go(rig, monkeypatch):  # noqa: F
 
 
 def test_a_qflipper_write_runs_beside_a_rayhunter_install(here, monkeypatch, tmp_path):
-    """Only a qFlipper write keeps another from starting: other work that must finish does not."""
+    """Only a run of qFlipper-cli keeps another from starting: other work that must finish does
+    not."""
     tool, second = Tool(here, monkeypatch), []
 
     def installs(password, on_line, *, admin_ip, admin_username):

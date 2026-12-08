@@ -2238,8 +2238,15 @@ class FlashEngine:
             return self._refused(progress, _no_firmware_in(ready.name, exc))
         qflipper_tool.say_what_the_cli_leaves_out(ready.path, on_line)
         on_line(f"[qflipper] using {ready.tool}")
-        return self._tool_writes(ready.tool, qflipper_tool.build_firmware_argv(ready.tool, dfu),
-                                 on_line, progress)
+        # The firmware taken out of the package is in this flash's own folder, which goes
+        # when the flash ends, refused or not.
+        try:
+            with qflipper_tool.the_flipper("firmware flash"):
+                return self._tool_writes(ready.tool,
+                                         qflipper_tool.build_firmware_argv(ready.tool, dfu),
+                                         on_line, progress)
+        except qflipper_tool.FlipperBusy as busy:
+            return self._refused(progress, f"Nothing was written. {busy}")
 
     @_in_a_folder_of_its_own(_A_BUILD)
     def _flash_dfu(
