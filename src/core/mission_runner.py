@@ -105,7 +105,7 @@ NOT_OPENED = ("{port} could not be opened: {error}. Another program, the app amo
               "be using it.")
 AT_GATE = ("{port} shows its Dead Man's Switch prompt. Unlock it in the workspace, then run the "
            "mission again.")
-CLOSED = "The connection to {port} closed while it was being opened."
+CLOSED = "The connection to {port} closed before the mission could send a line."
 #: Said, after a port that could not be opened, shows a prompt or closed, of each port opened
 #: before it and of each one after it.
 REOPENED = "{port} was opened and closed again. Its board may have restarted."

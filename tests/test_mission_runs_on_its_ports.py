@@ -255,7 +255,7 @@ def test_a_port_whose_connection_closed_while_it_was_listened_to_stops_every_lin
 
     assert conns["COM3"].written == []
     assert capsys.readouterr().out.splitlines() == [
-        "The connection to COM3 closed while it was being opened.", NOTHING_SENT]
+        "The connection to COM3 closed before the mission could send a line.", NOTHING_SENT]
     assert code == 1
 
 

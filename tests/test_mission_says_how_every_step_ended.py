@@ -606,9 +606,10 @@ def test_an_open_that_fails_stops_the_opens_after_it(tmp_path, monkeypatch, caps
 
 AT_GATE = ("{port} shows its Dead Man's Switch prompt. Unlock it in the workspace, then run the "
            "mission again.")
+CLOSED = "The connection to {port} closed before the mission could send a line."
 #: What a port can do when its turn comes, and what is said of it then.
 FAULTS = {"missing": MISSING, "not opening": NOT_OPENED, "at its gate": AT_GATE,
-          "closed in its settle time": mr.CLOSED, "closed when bound": mr.CLOSED}
+          "closed in its settle time": CLOSED, "closed when bound": CLOSED}
 POSITIONS = {2: ("first", "last"), 3: ("first", "middle", "last")}
 TABLE = [(count, index, fault) for count in POSITIONS for index in range(count)
          for fault in FAULTS]
