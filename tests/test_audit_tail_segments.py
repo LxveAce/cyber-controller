@@ -560,6 +560,32 @@ def test_a_log_a_broken_end_stopped_says_so_and_how_to_make_room(path):
         "1 record was not written.")
 
 
+@pytest.mark.parametrize("system", ["win32", "linux"])
+def test_a_log_a_broken_end_stopped_is_not_said_to_be_held_by_another_program(
+        path, monkeypatch, system):
+    trail = stopped(path)
+    monkeypatch.setattr(audit_trail.sys, "platform", system)
+
+    trail.record("again")
+
+    assert trail.refusal == audit_trail.Refusal(False, audit_trail.NO_PLACE)
+    assert counted(trail) == 2
+
+
+def test_without_the_lock_a_record_follows_a_file_of_blanks_with_no_line_end(path, monkeypatch):
+    AuditTrail(path, max_bytes=4096)
+    path.write_bytes(b"   ")
+    trail = AuditTrail(path, max_bytes=4096)
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(trail, "_locked", lambda: _refused_lock())
+        trail.record("next")
+
+    assert path.read_bytes().startswith(b"   ") and path.read_bytes().count(b"\n") == 1
+    assert [entry.action for entry in trail.entries] == ["next"]
+    assert trail.not_written() is None
+
+
 @pytest.mark.parametrize("way", ["Clear", "the delete of the oldest older file"])
 def test_each_way_the_words_name_lets_the_log_write_again(path, way):
     trail = stopped(path)
