@@ -13,9 +13,12 @@ are in the firmware's own source (``WiFiScan.cpp:11636-11710``). How long a ping
 waits is decided in libraries that are not in that source.
 
 The board prints the names of what it hears byte for byte, and a name with line ends can write
-the echo of a command and a start line whole. A start that came after other lines is still read,
-and the app then leaves the stop to the person: a stopscan of its own would end whatever else
-the board runs.
+the echo of a command and a start line whole. So a scan begins with stopscan, and its command
+goes only once the board has said that it stopped (``CommandLine.cpp:374-392``): the rows of
+whatever the board was running are read before the command is written, and the board takes the
+stop before the command, whatever the app read. A name can still write the stop line among rows
+that were on their way. A start that came after other lines is still read, and the app then
+leaves the stop to the person: a stopscan of its own would end whatever else the board runs.
 
 Nothing here ran on a board.
 """
@@ -55,6 +58,9 @@ ARP_MARGIN_S = 5.0
 _LAST_LINE_AT = 65000
 _PORTS = 65535
 
+NOT_QUIET = ("This app sends stopscan before a scan of the joined network, and the board did not "
+             "say that it stopped. So the scan was not sent. If the board is busy, send stopscan "
+             "from the Console and try again.")
 NOT_JOINED = ("The board did not start the scan. It scans only a network it has joined. Join one "
               "from the Console first: join -a <number> -p <password>.")
 NOT_LISTED = ("The board does not have {address} in its list of addresses. It tries every port "
@@ -223,6 +229,10 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
                  clock: Callable[[], float] = time.monotonic, poll_s: float = POLL_S) -> Scan:
     """Have *board* scan the network it has joined.
 
+    The scan begins with stopscan, which ends whatever else the board was doing, and its own
+    command goes only once the board has said that it stopped. A board that does not say so
+    within ``STOP_WITHIN_S`` is sent nothing more, and the scan fails.
+
     *on_host* is given a host each time the board says something new of it: when its address
     answers, and again for each of its ports that is open. *seconds* is how long a sweep is
     left to run. With none it runs until it is stopped, and an ARP sweep until twice the time
@@ -271,6 +281,14 @@ def _scan(link: Link, plan: NetScan, seconds: float | None, result: Scan,
           on_host: Callable[[Host], None], on_progress: Callable[[Progress], None],
           should_cancel: Callable[[], bool]) -> Scan:
     clock = link.clock
+    # Whatever the board was printing ends first, and every line it printed before it said so is
+    # read here, so no name in those lines is taken for the scan's echo, start or list.
+    try:
+        link.send("stopscan")
+    except RadioRefused as refused:
+        return _ended(result, "failed", str(refused))
+    if link.wait_for(STOPPED, STOP_WITHIN_S) is None:
+        return _ended(result, "failed", NOT_QUIET)
     try:
         if plan.kind == "ports":
             # The number is read and used at once. A sweep started in between would change it.

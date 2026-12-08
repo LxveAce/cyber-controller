@@ -193,7 +193,7 @@ def test_a_marked_sweep_whose_time_is_up_is_not_told_to_stop_by_the_app(monkeypa
 
     ran = Job(board, NetScan("ping"), seconds=5)
 
-    assert board.sent == ["pingscan"]
+    assert board.sent == ["stopscan", "pingscan"]
     assert ran.ended == ("done", "", [
         "The board does not say when a sweep is finished, so this app cannot tell whether every "
         "address was reached. This sweep ended after 5 s.", radio_net.UNSURE_START])
@@ -210,7 +210,7 @@ def test_a_marked_arp_sweep_is_not_told_to_stop_when_the_firmware_s_waits_are_ov
 
     ran = Job(board, NetScan("arp"))
 
-    assert board.sent == ["arpscan"]
+    assert board.sent == ["stopscan", "arpscan"]
     assert ran.ended == ("done", "", [
         "The board does not say when a sweep is finished. This one ended after 1 min 10 s: twice "
         "as long as the firmware's own waits take for 253 addresses, and 5 s more.",
@@ -224,7 +224,7 @@ def test_every_port_of_a_marked_start_is_not_told_to_stop_after_the_last_ports(m
 
     ran = Job(board, NetScan("ports", address="192.168.1.20"), at={2: LAST_LINE})
 
-    assert board.sent == ["list -i", "portscan -a -t 1"]
+    assert board.sent == ["stopscan", "list -i", "portscan -a -t 1"]
     assert ran.ended == ("done", "The board reported no open port of 192.168.1.20.", [
         radio_net.PORTS_TAIL.format(seconds="1 min 0 s"), radio_net.UNSURE_START])
 
@@ -237,7 +237,7 @@ def test_a_marked_start_on_another_address_fails_and_is_not_told_to_stop(monkeyp
 
     ran = Job(board, NetScan("ports", address="192.168.1.20"))
 
-    assert board.sent == ["list -i", "portscan -a -t 1"]
+    assert board.sent == ["stopscan", "list -i", "portscan -a -t 1"]
     assert ran.ended == ("failed", "The board started on 192.168.1.99, not on 192.168.1.20: its "
                          "list changed in between.", [radio_net.UNSURE_START])
 
@@ -248,7 +248,7 @@ def test_the_person_s_stop_still_stops_a_marked_scan(monkeypatch):
 
     ran = Job(board, NetScan("ping"), looks=3)
 
-    assert board.sent == ["pingscan", "stopscan"]
+    assert board.sent == ["stopscan", "pingscan", "stopscan"]
     (warning,) = ran.result.warnings
     assert warning.startswith("The board does not say when a sweep is finished, so this app "
                               "cannot tell whether every address was reached. This sweep was "
@@ -261,7 +261,7 @@ def test_a_quiet_start_through_the_reader_is_stopped_when_its_time_is_up(monkeyp
 
     ran = Job(board, NetScan("ping"), seconds=5)
 
-    assert board.sent == ["pingscan", "stopscan"]
+    assert board.sent == ["stopscan", "pingscan", "stopscan"]
     assert ran.ended == ("done", "", [radio_net.SWEEP_END.format(seconds="5 s")])
 
 
@@ -360,10 +360,10 @@ def test_a_list_row_a_name_writes_before_the_board_s_own_list_is_read_as_the_boa
     ran = Job(board, ADDRESS, looks=6)
 
     if form == "in the name's text":
-        assert board.sent == ["list -i"]
+        assert board.sent == ["stopscan", "list -i"]
         assert ran.ended[:2] == ("failed", radio_net.NOT_LISTED.format(address="192.168.1.20"))
     else:
-        assert board.sent == ["list -i", "portscan -a -t 1", "stopscan"]
+        assert board.sent == ["stopscan", "list -i", "portscan -a -t 1", "stopscan"]
         assert ran.ended[:2] == ("failed", radio_net.OTHER_ADDRESS.format(
             found="192.168.1.33", address="192.168.1.20"))
 
@@ -380,7 +380,8 @@ def test_a_name_can_still_replace_a_scan_after_a_console_command_the_board_never
 
     ran = Job(board, SWEEP, at={3: lambda: board.console("arpscan", answer=row(name))})
 
-    assert board.sent == ["pingscan"] and board.written == ["pingscan", "arpscan"]
+    assert board.sent == ["stopscan", "pingscan"]
+    assert board.written == ["stopscan", "pingscan", "arpscan"]
     assert ran.ended[:2] == ("interrupted", radio_net.REPLACED)
 
 
@@ -393,7 +394,8 @@ def test_a_name_can_still_end_a_scan_after_a_console_stopscan_the_board_never_to
 
     ran = Job(board, SWEEP, at={3: lambda: board.console("stopscan", answer=row(name))})
 
-    assert board.sent == ["pingscan"] and board.written == ["pingscan", "stopscan"]
+    assert board.sent == ["stopscan", "pingscan"]
+    assert board.written == ["stopscan", "pingscan", "stopscan"]
     assert ran.ended[:2] == ("done", radio_net.STOPPED_OUTSIDE)
 
 
