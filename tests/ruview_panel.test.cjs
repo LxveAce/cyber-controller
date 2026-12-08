@@ -424,6 +424,34 @@ test('start names the recording, stop says which one, and the list is read again
   assert.deepEqual(p.cells('Recordings')[1].slice(0, 3), ['walk-01', '120', '50.8 KB']);
 });
 
+const EXACT_NOTE = 'Without it, the app adds _ and six characters that no recording on the server\'s list has. ' +
+  'A recording another program starts under that same name between the app\'s look at the list and the start can ' +
+  'still be written over: only the server could rule that out. With it, the name goes as typed, and a name already ' +
+  'on the list is refused. If another program records under that name at the same moment, the server writes over ' +
+  'that recording and still answers that it started.';
+
+test('a start whose name could not be checked against the list says so', async () => {
+  const note = 'The app could not read the server\'s list of recordings, so the name was not checked against it.';
+  const p = page({ states: [good()], posts: { '/api/ruview/recording/start': { success: true, recording_id: 'walk_3f9a2c',
+    watermark: null, error: null, duration_secs: null, recording: { id: 'walk_3f9a2c', started_here: true, watermark: null }, note } } });
+  p.view.syncVisibility();
+  await settle();
+  byId(p.root, 'ruview-recording-id').value = 'walk';
+
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+
+  assert.ok(p.texts().includes('Recording walk_3f9a2c. ' + note));
+});
+
+test('no word on the page says a recording cannot be written over', async () => {
+  const p = page({ states: [good()] });
+  p.view.syncVisibility();
+  await settle();
+  assert.match(p.texts().join('\n'), /Use this exact name/);
+  assert.doesNotMatch(p.texts().join('\n'),/cannot write over|cannot be overwritten|never writes? over|never overwrites?/i);
+});
+
 test('the exact name is a box of its own, with the risk said, and each tick is one start', async () => {
   const sent = [];
   const answer = body => {
@@ -439,10 +467,7 @@ test('the exact name is a box of its own, with the risk said, and each tick is o
   assert.equal(box.type, 'checkbox');
   assert.equal(box.checked, false);
   assert.ok(tagged(p.root, 'label').some(label => label.htmlFor === box.id && label.textContent === 'Use this exact name'));
-  assert.ok(p.texts().includes('Without it, the app adds _ and six characters to the name, so the start cannot write ' +
-    'over a recording another program makes under the same name at the same moment. With it, the name goes as typed. ' +
-    'If another program records under that name at the same moment, the server writes over that recording and still ' +
-    'answers that it started.'));
+  assert.ok(p.texts().includes(EXACT_NOTE));
 
   byId(p.root, 'ruview-recording-id').value = 'walk-01';
   tagged(p.root, 'form')[1].fire('submit');

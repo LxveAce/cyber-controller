@@ -345,7 +345,7 @@ def test_a_start_keeps_a_recording_another_program_made_under_the_typed_name_aft
     assert started["recording"]["id"] == sent
     assert [details["id"] for action, details in rig.audit.records
             if action == "ruview_recording_start"] == [sent]
-    assert fake.count("/api/v1/recording/list") == 0, "a list cannot see the gap"
+    assert fake.count("/api/v1/recording/list") == 1, "the list was read and could not see the gap"
 
 
 def test_two_starts_of_one_typed_name_are_sent_under_two_names(rig, fake):
@@ -358,6 +358,91 @@ def test_two_starts_of_one_typed_name_are_sent_under_two_names(rig, fake):
     assert first["success"] is True and second["success"] is True
     assert first["recording_id"] != second["recording_id"]
     assert sorted(fake.recordings) == sorted([first["recording_id"], second["recording_id"]])
+
+
+def endings(monkeypatch, *drawn):
+    """The endings the app draws, in this order. A draw past them fails the test."""
+    left = list(drawn)
+
+    def token_hex(size):
+        assert size == 3
+        assert left, "the app drew more endings than it may"
+        return left.pop(0)
+
+    monkeypatch.setattr(ruview_api, "secrets", SimpleNamespace(token_hex=token_hex))
+    return left
+
+
+LIST = ("GET", "/api/v1/recording/list")
+START = ("POST", "/api/v1/recording/start")
+NOT_CHECKED = ("The app could not read the server's list of recordings, so the name was not "
+               "checked against it.")
+
+
+def test_a_default_start_reads_the_list_once_and_then_starts(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    endings(monkeypatch, "3f9a2c")
+
+    started = rig.post("/api/ruview/recording/start", {"id": "walk-01"}).get_json()
+
+    assert started["success"] is True and started["recording_id"] == "walk-01_3f9a2c"
+    assert "note" not in started
+    assert fake.requests == [LIST, START]
+
+
+def test_a_made_name_already_on_the_list_is_drawn_again(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    fake.recordings["walk_abcdef"] = {"size_bytes": 52011, "frames": 120, "modified_epoch": 1}
+    endings(monkeypatch, "abcdef", "123456")
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 200 and reply.get_json()["recording_id"] == "walk_123456"
+    assert fake.recordings["walk_abcdef"]["frames"] == 120
+    assert fake.requests == [LIST, START]
+
+
+def test_an_ending_drawn_twice_does_not_write_over_the_first_start(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    endings(monkeypatch, "abcdef", "abcdef", "123456")
+    first = rig.post("/api/ruview/recording/start", {"id": "walk"}).get_json()
+    rig.post("/api/ruview/recording/stop")
+    fake.recordings["walk_abcdef"]["frames"] = 120
+
+    second = rig.post("/api/ruview/recording/start", {"id": "walk"}).get_json()
+
+    assert first["recording_id"] == "walk_abcdef" and second["recording_id"] == "walk_123456"
+    assert second["success"] is True and fake.recordings["walk_abcdef"]["frames"] == 120
+
+
+def test_when_every_ending_drawn_is_taken_nothing_is_started(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    fake.recordings["walk_abcdef"] = {"size_bytes": 52011, "frames": 120, "modified_epoch": 1}
+    left = endings(monkeypatch, *["abcdef"] * ruview_api.ENDING_DRAWS)
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 409
+    assert reply.get_json()["error"] == (
+        "Every ending the app drew for \"walk\" made a name already on the server's list, so "
+        "nothing was started. Start again to draw new endings.")
+    assert left == [] and fake.requests == [LIST]
+    assert fake.recordings["walk_abcdef"]["frames"] == 120 and starts(rig) == []
+
+
+@pytest.mark.parametrize("unreadable", ["lost", "broken"])
+def test_a_default_start_whose_list_could_not_be_read_still_goes_and_says_so(
+        rig, fake, monkeypatch, unreadable):
+    rig.point_at(fake)
+    setattr(fake, unreadable, {"/api/v1/recording/list"})
+    endings(monkeypatch, "3f9a2c")
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 200 and reply.get_json()["success"] is True
+    assert reply.get_json()["recording_id"] == "walk_3f9a2c" == fake.recording_current_id
+    assert reply.get_json()["note"] == NOT_CHECKED
+    assert fake.requests == [LIST, START]
 
 
 def test_a_typed_name_too_long_for_the_made_ending_is_refused_before_the_server_is_asked(rig, fake):

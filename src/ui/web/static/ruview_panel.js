@@ -340,10 +340,11 @@
     const name = field("Name for a new recording", "ruview-recording-id", "text");
     name.input.maxLength = 64;
     const exact = field("Use this exact name", "ruview-recording-exact", "checkbox");
-    const exactNote = el("div", "footnote", "Without it, the app adds _ and six characters to the name, so the start " +
-      "cannot write over a recording another program makes under the same name at the same moment. " +
-      "With it, the name goes as typed. If another program records under that name at the same moment, " +
-      "the server writes over that recording and still answers that it started.");
+    const exactNote = el("div", "footnote", "Without it, the app adds _ and six characters that no recording on the " +
+      "server's list has. A recording another program starts under that same name between the app's look at the list " +
+      "and the start can still be written over: only the server could rule that out. " +
+      "With it, the name goes as typed, and a name already on the list is refused. If another program records under " +
+      "that name at the same moment, the server writes over that recording and still answers that it started.");
     const start = el("button", "btn sm", "Start");
     start.type = "submit";
     const stop = el("button", "btn sm", "Stop recording");
@@ -479,7 +480,7 @@
       postJSON(path, body).then(result => {
         const data = result.data;
         if (!result.ok) { recorderStatus.textContent = text(data && data.error) || "The server could not be asked."; return; }
-        recorderStatus.textContent = recorderOutcome(data, started);
+        recorderStatus.textContent = recorderOutcome(data, started) + (text(data.note) ? " " + data.note : "");
         const known = part(data.recording);
         view.recording = known && text(known.id) ? { id: known.id, startedHere: known.started_here === true, watermark: text(known.watermark) } : null;
         if (started && data.success === true) { name.input.value = ""; exact.input.checked = false; }

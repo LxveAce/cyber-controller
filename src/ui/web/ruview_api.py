@@ -23,7 +23,11 @@ log = logging.getLogger(__name__)
 MAX_TOKEN = 512
 #: Leave room in the 64-character ID for an underscore and six random characters.
 MAX_TYPED_RECORDING_ID = 57
+#: Limit retries if the server already has a recording with the chosen ID.
+ENDING_DRAWS = 8
 _MASK = frozenset("•*·")
+_NOT_CHECKED = ("The app could not read the server's list of recordings, so the name was not "
+                "checked against it.")
 
 
 class _Rounds:
@@ -57,6 +61,16 @@ class _Rounds:
 
 def _problem(error: RuViewError) -> dict:
     return {"kind": error.kind, "message": str(error)}
+
+
+def _unlisted_name(typed: str, listed: set[str]) -> str | None:
+    """*typed* with ``_`` and six characters, drawn until no name in *listed* has them, or
+    ``None`` when every draw is taken."""
+    for _ in range(ENDING_DRAWS):
+        name = f"{typed}_{secrets.token_hex(3)}"
+        if name not in listed:
+            return name
+    return None
 
 
 def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
@@ -172,33 +186,43 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
     @requires_csrf
     def api_ruview_recording_start():
         """Start a recording. The server writes over a recording of the same name without a
-        word, and reading its list first cannot see one that another program makes between the
-        list and the start. So the name sent is the typed one with ``_`` and six characters the
-        app made, which no other program has. The typed name itself is sent only when ``exact``
-        is true, after a list read that refuses a name already there and cannot see the gap."""
+        word. So the name sent is the typed one with ``_`` and six characters the app drew
+        until no recording on the server's list had them. A recording another program starts
+        under that name between the list and the start can still be written over: only the
+        server could rule that out. When the list cannot be read the start goes all the same and
+        the answer says the name was not checked. The typed name itself is sent only when
+        ``exact`` is true, after a list read that refuses a name already there."""
         target = server()
         if target is None:
             return jsonify({"error": "No RuView server is set up."}), 409
         data = body()
         try:
-            name = client.check_recording_id(data.get("id", ""))
+            typed = client.check_recording_id(data.get("id", ""))
         except ValueError as refused:
             return jsonify({"error": str(refused)}), 400
         exact = data.get("exact") is True
-        if not exact and len(name) > MAX_TYPED_RECORDING_ID:
+        if not exact and len(typed) > MAX_TYPED_RECORDING_ID:
             return jsonify({"error": "With the seven characters the app adds, a name can have up "
                                      f"to {MAX_TYPED_RECORDING_ID} characters. Shorten it, or "
                                      "tick Use this exact name."}), 400
-        if not exact:
-            name = f"{name}_{secrets.token_hex(3)}"
-        else:
-            try:
-                listed = client.list_recordings(target)
-            except RuViewError as error:
+        try:
+            listed = {row["id"] for row in client.list_recordings(target)}
+        except RuViewError as error:
+            if exact:
                 return jsonify({"error": str(error), "problem": _problem(error)}), 502
-            if any(row["id"] == name for row in listed):
-                return jsonify({"error": f"A recording named \"{name}\" is already on the "
+            listed = None
+        if exact:
+            if typed in listed:
+                return jsonify({"error": f"A recording named \"{typed}\" is already on the "
                                          "server. Starting it again would overwrite it."}), 409
+            name = typed
+        else:
+            name = _unlisted_name(typed, listed or set())
+            if name is None:
+                return jsonify({"error": f"Every ending the app drew for \"{typed}\" made a name "
+                                         "already on the server's list, so nothing was started. "
+                                         "Start again to draw new endings."}), 409
+        note = {} if listed is not None else {"note": _NOT_CHECKED}
         try:
             reply = client.start_recording(target, name)
         except RuViewError as error:
@@ -218,7 +242,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             recorder["active"] = {"id": reply["recording_id"], "started_here": False,
                                   "watermark": None}
         audit("ruview_recording_start", id=name, exact=exact, success=reply["success"] is True)
-        return jsonify({**reply, "recording": recorder["active"]})
+        return jsonify({**reply, "recording": recorder["active"], **note})
 
     @app.route("/api/ruview/recording/stop", methods=["POST"])
     @requires_auth
