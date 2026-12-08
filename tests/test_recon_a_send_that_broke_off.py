@@ -253,6 +253,12 @@ def test_each_answer_of_the_send_is_read_by_its_status_and_fields(name):
     assert _answered(status, body) == expected
 
 
+def test_an_answer_the_send_does_not_give_says_the_app_cannot_tell_and_where_to_stop_a_scan():
+    assert _answered(503, {"error": "Not there."}) == (SendNotKnown, (
+        "Sending scanall to the board on COM3 broke off with an error, so this app cannot tell "
+        "whether the board took it. If the board is scanning, send stopscan from the Console."))
+
+
 def test_a_send_that_answers_sent_raises_nothing():
     boards = AppBoards(None, lambda _port, _command: (200, {"status": "sent"}), lambda: None)
 
