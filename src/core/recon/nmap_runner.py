@@ -4,7 +4,6 @@ import codecs
 import io
 import os
 import re
-import shlex
 import shutil
 import time
 from dataclasses import dataclass
@@ -13,7 +12,7 @@ from pathlib import Path
 from src.core import flash_core, tool_process
 
 from .model import Scan
-from .nmap_command import build_argv
+from .nmap_command import build_argv, recorded
 from .nmap_xml import NmapXmlError, NmapXmlFeed
 
 
@@ -45,12 +44,12 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
     argv = build_argv(command, nmap.path, str(xml_path))
     started = clock()
     if should_cancel():
-        return Scan(id=Path(scan_dir).name, engine="nmap", command=shlex.join(argv),
+        return Scan(id=Path(scan_dir).name, engine="nmap", command=recorded(command.args),
                     state="cancelled", message="The Nmap scan was cancelled before it started.")
     try:
         tree = start_tree(argv, None, split=False)
     except OSError:
-        return Scan(id=Path(scan_dir).name, engine="nmap", command=shlex.join(argv),
+        return Scan(id=Path(scan_dir).name, engine="nmap", command=recorded(command.args),
                     state="failed", message="The Nmap scan could not be started.")
     process = tree.process
     try:
@@ -177,7 +176,7 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
         scan.message = last_line or f"Nmap exited with status {code}."
     scan.id = Path(scan_dir).name
     scan.engine = "nmap"
-    scan.command = shlex.join(argv)
+    scan.command = recorded(command.args)
     if scan.elapsed_s is None:
         scan.elapsed_s = max(0.0, clock() - started)
     return scan

@@ -4,15 +4,19 @@ hosts dropped at capacity. A fake engine runs in temporary directories without s
 from __future__ import annotations
 
 import json
+import os
 import shlex
+from pathlib import Path
+from types import SimpleNamespace
 from xml.sax.saxutils import quoteattr
 
 import pytest
 
 from src.core.recon import nmap_xml
+from src.core.recon import service as service_module
 from src.core.recon.model import Scan, scan_to_json
 from src.core.recon.nmap_command import NmapCommandError, build_argv, parse_command, recorded
-from src.core.recon.nmap_runner import NmapInfo
+from src.core.recon.nmap_runner import NmapInfo, run_scan
 from src.core.recon.scan_store import ScanStore
 from src.core.recon.service import ReconService
 
@@ -241,6 +245,74 @@ def test_a_saved_import_shows_no_script_argument_value_anywhere(tmp_path, args):
                  json.dumps(scan_to_json(store.load(scan.id)))):
         assert holds_none_of(SECRET, text), text
     assert (tmp_path / "scans" / scan.id / "nmap.xml").read_bytes() == data
+
+
+class EndedNmap:
+    """The fake process writes the command in the XML root and leaves stdout empty."""
+
+    def __init__(self, argv: list[str]):
+        Path(argv[argv.index("-oX") + 1]).write_bytes(nmap_file(nmap_line(argv)))
+        self.output, write_end = os.pipe()
+        os.close(write_end)
+        self.process = SimpleNamespace(poll=lambda: 0)
+
+    def gone(self) -> bool:
+        return True
+
+    def end(self) -> bool:
+        return True
+
+    def close(self) -> None:
+        os.close(self.output)
+
+
+@pytest.mark.parametrize("started_empty", [False, True])
+def test_a_scan_that_ran_keeps_no_script_argument_value_in_any_record(
+        tmp_path, monkeypatch, started_empty):
+    # With the command recorded at the start made empty, what the scan keeps is the run's own.
+    if started_empty:
+        monkeypatch.setattr(service_module, "recorded", lambda _args: "")
+    handed = []
+
+    def start_tree(argv, _env, *, split):
+        handed.append(argv)
+        return EndedNmap(argv)
+
+    store = ScanStore(tmp_path / "scans")
+    service = ReconService(
+        store, start_thread=lambda run, _label: run(),
+        run_nmap=lambda command, nmap, folder, **hooks: run_scan(
+            command, nmap, folder, start_tree=start_tree, **hooks))
+    text = f"-sV --script-args password={SECRET} -p 80"
+
+    scan = service.start_nmap(parse_command(text), ["192.0.2.1"], "",
+                              NmapInfo("C:/Nmap/nmap.exe", "7.95"))
+
+    saved = store.load(scan.id)
+    assert saved.state == "done"
+    assert saved.command == "nmap -sV --script-args [removed] -p 80 192.0.2.1"
+    for kept in ((tmp_path / "scans" / scan.id / "scan.json").read_text(encoding="utf-8"),
+                 json.dumps([scan_to_json(item) for item in service.list()]),
+                 json.dumps(scan_to_json(saved))):
+        assert holds_none_of(SECRET, kept), kept
+    assert f"password={SECRET}" in handed[0]
+
+
+def not_started(_argv, _env, *, split):
+    raise OSError("no such program")
+
+
+@pytest.mark.parametrize("cancelled, start_tree, state", [
+    (True, EndedNmap, "cancelled"), (False, not_started, "failed")])
+def test_a_scan_that_never_ran_keeps_no_script_argument_value(
+        tmp_path, cancelled, start_tree, state):
+    command = parse_command(f"--script-args password={SECRET} 192.0.2.1")
+
+    scan = run_scan(command, NmapInfo("C:/Nmap/nmap.exe", "7.95"), tmp_path,
+                    on_output=print, on_host=print, on_progress=print,
+                    should_cancel=lambda: cancelled, start_tree=start_tree)
+
+    assert (scan.state, scan.command) == (state, "nmap --script-args [removed] 192.0.2.1")
 
 
 @pytest.mark.parametrize("args", [
