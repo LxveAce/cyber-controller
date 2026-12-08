@@ -103,6 +103,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `GET /api/analyzers` gives a signed-in, read-only BLE and Wi-Fi analysis snapshot with device and network rows, recent BLE signal samples, Wi-Fi channel counts and reported security grades. The workspace page does not offer it yet. A name printed by a board can forge a whole observation row, so the reported identities are not verified.
 - Settings has one Theme choice, Dark. It is saved with the other settings and read back on a new start. The workspace already uses Dark; choosing it changes no colors. If the settings file cannot be written, Save and Reset say the changes hold only until the app closes.
 - Serial Defaults offers 19200, 38400 and 57600 baud alongside the five existing rates. A selected rate is saved and used on the next connection. If the settings file cannot be opened, the card says the change holds only until the app closes.
+- A signed-in session can read what the target list and the routing rules did, at `/api/event-log`: the newest 1,000 target events and 200 rule events since the app started, kept in memory, with how many older ones went. Names and addresses are as the boards reported them, and a device nearby can choose them. The workspace page does not show it yet.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
