@@ -34,6 +34,7 @@ from src.models.device import Device
 from src.protocols import driver_type_for, get_protocol
 from tests.support.sim_marauder import HELP
 from tests.test_bytes_are_heard import _Reads
+from tests.test_identify_says_when_two_firmwares_answer import two
 from tests.test_lxveos_read_as_printed import _Devices, _Kept
 
 PORT = "NO-SUCH-PORT-FOR-A-TEST"
@@ -121,13 +122,15 @@ def answer(name: bytes, place: str) -> "tuple[bytes, bytes]":
             crlf("#status") + last)
 
 
-def named_after(claimant: str, place: str) -> "tuple[str, str]":
-    """The firmware Identify names and why it is not sure, for a name *claimant* claims."""
+def named_after(claimant: str) -> "tuple[str, str]":
+    """Conflicting lines from two command interpreters leave a new board unidentified, regardless
+    of their order.
+    """
     if not claimant or claimant == "marauder":
         return "marauder", ""
     if driver_type_for(claimant) != "text-cli":
         return "marauder", "no-cli"
-    return (claimant if place == "in all three" else "marauder"), "two"
+    return "", "two"
 
 
 @pytest.mark.parametrize("place", PLACES)
@@ -136,7 +139,7 @@ def test_a_name_in_its_row(monkeypatch, claim, in_row, whole, place):
     name = claim.encode()
     assert len(name) <= 32
     result, device, pool = identify(monkeypatch, *answer(name, place))
-    firmware, not_sure = named_after(in_row, place)
+    firmware, not_sure = named_after(in_row)
     assert (result.firmware, result.not_sure) == (firmware, not_sure)
     assert (device.firmware, device.driver_type) == (firmware, "text-cli")
     assert len(pool) >= 1
@@ -149,13 +152,34 @@ def test_a_name_cut_out_whole_by_its_line_ends(monkeypatch, claim, in_row, whole
     assert len(name) <= 32
     result, device, _ = identify(monkeypatch, *answer(name, place))
     assert claim in result.lines
-    firmware, not_sure = named_after(whole, place)
+    firmware, not_sure = named_after(whole)
     assert (result.firmware, result.not_sure) == (firmware, not_sure)
     assert (device.firmware, device.driver_type) == (firmware, "text-cli")
-    # The banner is the first line of the answer the named firmware claims.
-    claimed = get_protocol(firmware).identify
-    assert result.banner == next(ln.strip() for ln in result.lines if claimed(ln.strip()))
-    assert result.banner in (claim, "scanall")
+    if firmware:
+        # The banner is the first line of the answer the named firmware claims.
+        claimed = get_protocol(firmware).identify
+        assert result.banner == next(ln.strip() for ln in result.lines if claimed(ln.strip()))
+        assert result.banner in (claim, "scanall")
+    else:
+        assert result.banner == ""
+
+
+#: The whole lines a name can write that a firmware with a command line, other than Marauder,
+#: claims.
+OTHER_COMMAND_LINES = [claim for claim, _, whole in CLAIMS
+                       if whole not in ("", "marauder") and driver_type_for(whole) == "text-cli"]
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("end", [b"\n", b"\r\n", b"\r"], ids=["LF", "CRLF", "CR"])
+@pytest.mark.parametrize("claim", OTHER_COMMAND_LINES)
+def test_another_firmware_s_line_cut_out_by_any_line_end_names_nothing(monkeypatch, claim, end,
+                                                                      place):
+    result, device, _ = identify(monkeypatch, *answer(end + claim.encode() + end, place))
+    assert claim in result.lines
+    assert (result.identified, result.firmware, result.not_sure) == (False, "", "two")
+    assert (device.firmware, device.fw_banner) == ("", "")
+    assert "so the app took neither" in result.note
 
 
 def test_marauder_s_answer_after_a_line_just_before_help_still_names_it(monkeypatch):
@@ -186,9 +210,12 @@ def test_a_known_marauder_cannot_claim_scanall_inside_a_flock_you_line(monkeypat
         "", "no-cli", "marauder")
 
 
-def test_limit_air_supplied_at_lines_still_name_a_first_time_marauder_bw16(monkeypatch):
+def test_air_supplied_at_lines_name_no_firmware_on_a_first_sighting(monkeypatch):
+    # Three whole lines of BW16's from a name outnumber Marauder's own two.
     result, device, _ = identify(monkeypatch, *answer(b"\nAT+\n", "in all three"))
-    assert (result.firmware, device.firmware) == ("bw16", "bw16")
+    assert (result.identified, result.firmware, result.not_sure) == (False, "", "two")
+    assert device.firmware == ""
+    assert result.note == two("BW16 (RTL8720DN)", "ESP32 Marauder")
 
 
 # GhostESP v2.2.2 answers a bare `help` with its categories (cmd_help.c:893-927), a build with
@@ -207,12 +234,11 @@ GHOST_HELP = b"".join(line.encode() + b"\n" for line in (
     "", "Type 'help <category>' for details on that category.", ""))
 
 
-def test_a_name_that_writes_marauder_while_ghostesp_answers_is_said_not_closed(monkeypatch):
-    # GhostESP's own line and the name's tie, and the tie goes to Marauder, first in the
-    # registry, as before. The board is still renamed; the result now says so.
+def test_a_name_that_writes_marauder_while_ghostesp_answers_names_neither(monkeypatch):
+    # GhostESP's own line and the name's tie. Marauder, first in the registry, is said first.
     result, device, _ = identify(monkeypatch, GHOST_HELP + HEAD + b"Marauder" + TAIL, b"")
-    assert (result.firmware, result.not_sure, device.firmware) == ("marauder", "two", "marauder")
-    assert "both ESP32 Marauder and Ghost ESP" in result.note
+    assert (result.firmware, result.not_sure, device.firmware) == ("", "two", "")
+    assert result.note == two("ESP32 Marauder", "Ghost ESP")
 
 
 def test_a_ghostesp_board_known_as_such_keeps_it_undoubted(monkeypatch):
