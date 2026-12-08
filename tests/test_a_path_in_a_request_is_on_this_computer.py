@@ -19,7 +19,14 @@ from types import SimpleNamespace
 import pytest
 
 from src.config import settings as app_settings
-from src.core import crack_pipeline, firmware_vault, local_paths, wardrive_upload
+from src.core import (
+    crack_pipeline,
+    firmware_vault,
+    flash_core,
+    local_paths,
+    qflipper_tool,
+    wardrive_upload,
+)
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
@@ -608,6 +615,59 @@ def test_a_program_on_this_computer_is_set_as_nmap_as_before(here, nmap_looked_f
     assert nmap_path_kept() == path
     action, details = here.recorded.records[-1]
     assert (action, details["path"]) == ("recon_nmap_path", path)
+
+
+QFLIPPER_CLI = "qflipper-cli-stand-in"
+
+
+@pytest.fixture
+def flipper_tool(monkeypatch):
+    """A qFlipper-cli that is installed and never started: every command line built for it, and
+    every one handed to the runner."""
+    seen = SimpleNamespace(built=[], started=[])
+    monkeypatch.setattr(qflipper_tool, "find_qflipper",
+                        lambda: qflipper_tool.QFlipperTools(QFLIPPER_CLI, None, "PATH"))
+    for name in ("build_backup_argv", "build_restore_argv"):
+        def building(*args, _real=getattr(qflipper_tool, name)):
+            seen.built.append(args)
+            return _real(*args)
+        monkeypatch.setattr(qflipper_tool, name, building)
+
+    def run(argv, _on_line, **_kwargs):
+        seen.started.append(argv)
+        if not judged_on_this_computer(argv[-1]):
+            raise OSError(5, "stand-in: the tool is not started")
+        return 0
+
+    monkeypatch.setattr(flash_core, "_run_stream", run)
+    return seen
+
+
+FOLDERS_OFF_THIS_COMPUTER = {
+    "a share": (BS + BS + HOST + BS + "share" + BS + "backup", SHARE_FOLDER),
+    "a device": ("C:" + BS + "backup" + BS + "COM3", device_folder("COM3")),
+}
+
+
+@pytest.mark.parametrize("op", ["backup", "restore"])
+@pytest.mark.parametrize("path, words", FOLDERS_OFF_THIS_COMPUTER.values(),
+                         ids=FOLDERS_OFF_THIS_COMPUTER.keys())
+def test_a_flipper_folder_off_this_computer_is_never_handed_to_the_tool(
+        client, flipper_tool, op, path, words):
+    answer = post(client, "/api/qflipper/control", {"op": op, "path": path})
+    assert flipper_tool.started == [], "qFlipper-cli was handed a folder off this computer"
+    assert flipper_tool.built == [], "a command line was built with a folder off this computer"
+    assert (answer.status_code, answer.get_json()) == (400, {"error": words})
+
+
+@pytest.mark.parametrize("op", ["backup", "restore"])
+def test_a_flipper_folder_on_this_computer_is_handed_to_the_tool_as_before(client, flipper_tool,
+                                                                           op):
+    folder = r"C:\Users\someone\flipper backup"
+    answer = post(client, "/api/qflipper/control", {"op": op, "path": folder})
+    assert answer.status_code == 200, answer.get_json()
+    assert (answer.get_json()["ok"], answer.get_json()["op"]) == (True, op)
+    assert flipper_tool.started == [[QFLIPPER_CLI, "-d", "1", op, folder]]
 
 
 def test_a_wardrive_file_on_this_computer_is_read_and_sent_whole(client, posted, tmp_path):
