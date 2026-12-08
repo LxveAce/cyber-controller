@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 import serial
 
+from src.core import action_resolver
 from src.core.action_resolver import FailedWrite, _not_written, failed_write
 from src.core.device_manager import SendRefused
 from src.core.serial_handler import (
@@ -758,3 +759,105 @@ def test_a_whole_write_is_not_taken_back(rig, monkeypatch):
     response = rig.post("/api/command", {"port": "COM3", "command": "help"})
 
     assert (response.status_code, conn.wire, taken_back) == (200, ["help\n"], [])
+
+
+#: What stands where the serial layer puts a receipt, set on the failure as the layer sets it.
+SET_RECEIPTS = {"a receipt of no byte": NONE_WRITTEN,
+                "a receipt of a write that may have gone": UNCERTAIN,
+                "a receipt of a whole write": WHOLE,
+                "something that is no receipt": SimpleNamespace(
+                    disposition=WriteDisposition.DEFINITELY_NOT_WRITTEN),
+                "None": None}
+
+
+def _read_by_its_class(kind, error):
+    """A failure of *kind* whose class reads its receipt and raises *error* doing it."""
+    class Unreadable(kind):
+        @property
+        def receipt(self):
+            raise error("the receipt cannot be read")
+    return Unreadable("the write broke")
+
+
+def _with_receipt(kind, state):
+    if state == "no receipt":
+        return kind("the write broke")
+    if state.startswith("a receipt whose reading raises"):
+        return _read_by_its_class(kind, AttributeError if "AttributeError" in state
+                                  else RuntimeError)
+    return _carrying(SET_RECEIPTS[state], kind)
+
+
+RECEIPT_STATES = ("no receipt", *SET_RECEIPTS, "a receipt whose reading raises AttributeError",
+                  "a receipt whose reading raises RuntimeError")
+FAILURE_KINDS = {"OSError": OSError, "ValueError": ValueError, "SendRefused": SendRefused,
+                 "RuntimeError": RuntimeError}
+
+
+@pytest.mark.parametrize("state", RECEIPT_STATES)
+@pytest.mark.parametrize("kind", FAILURE_KINDS)
+def test_each_kind_of_failure_by_each_state_of_its_receipt(kind, state):
+    reading = (FailedWrite.NOT_WRITTEN if state == "a receipt of no byte"
+               else FailedWrite.REFUSED if state == "no receipt"
+               and kind in ("ValueError", "SendRefused")
+               else FailedWrite.MAY_HAVE_GONE)
+
+    assert _never_raising(failed_write, _with_receipt(FAILURE_KINDS[kind], state)) is reading
+
+
+@pytest.mark.parametrize("read", [failed_write, _not_written], ids=["failed_write", "_not_written"])
+@pytest.mark.parametrize("state", ["no receipt", "a receipt of no byte",
+                                   "a receipt of a write that may have gone"])
+def test_a_failed_write_s_receipt_is_read_once(monkeypatch, read, state):
+    reads = []
+    real = action_resolver._receipt_of
+    monkeypatch.setattr(action_resolver, "_receipt_of",
+                        lambda failure: reads.append(failure) or real(failure))
+    failure = _with_receipt(ValueError, state)
+
+    read(failure)
+
+    assert reads == [failure]
+
+
+class _HidesItsReceipt(ValueError):
+    """Its own attribute code says it has no receipt."""
+
+    def __getattribute__(self, name):
+        if name == "receipt":
+            raise AttributeError("no receipt here")
+        return super().__getattribute__(name)
+
+
+class _ReceiptChanges(ValueError):
+    """Its own attribute code gives the receipt the serial layer put on it, then one of no
+    byte."""
+
+    def __getattribute__(self, name):
+        if name != "receipt":
+            return super().__getattribute__(name)
+        reads = vars(self).get("reads", 0) + 1
+        vars(self)["reads"] = reads
+        return super().__getattribute__(name) if reads == 1 else NONE_WRITTEN
+
+
+class _HidesItsDictionary(ValueError):
+    """Its class puts something of its own where its dictionary is looked for."""
+
+    __dict__ = property(lambda _self: {})
+
+
+@pytest.mark.parametrize("kind", [_HidesItsReceipt, _ReceiptChanges, _HidesItsDictionary])
+def test_a_failure_s_own_code_cannot_take_back_the_receipt_the_serial_layer_gave_it(
+        rig, monkeypatch, kind):
+    failure = kind("the port went away")
+    port = _Port(2, write_exc=failure)
+    conn = _on_com3(rig, monkeypatch, port)
+
+    response = rig.post("/api/command", {"port": "COM3", "command": "help"})
+
+    assert conn.wire == ["he"]
+    given = BaseException.__dict__["__dict__"].__get__(failure, BaseException)["receipt"]
+    assert given.disposition is WriteDisposition.DELIVERY_UNCERTAIN
+    assert (response.status_code, response.get_json().get("status")) == (502, "unknown")
+    assert [d["not_known"] for d in _records(rig, "serial_command")] == ["help"]
