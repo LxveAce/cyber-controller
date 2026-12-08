@@ -338,15 +338,22 @@ def ask_words(action: OfferedAction) -> str:
 
 
 def ask_words_without_check(offers: Iterable[PortActions], port: str, name: str,
-                            lines: tuple[str, ...], danger: str) -> str:
+                            lines: tuple[str, ...], danger: str,
+                            settings: dict[str, Any] | None) -> str:
     """The words a person is asked with before *lines*, of the action *name*, are written to
     *port* with *danger* and no question to the board first, as :func:`execute_action` writes
-    them: :func:`ask_words` of the action *offers* give for *port* with these lines, less the
-    note that says the board is asked its number first. When *offers* give no such action, as
-    when its lines changed since the list was made, the warning over *lines* alone."""
+    them, or ``""`` when nothing is asked. The action *offers* give for *port* with these lines
+    is asked about when its row is in doubt, whatever *settings* say, as
+    :func:`run_target_action` asks, and otherwise when *settings* ask for its danger
+    (:func:`safety.should_confirm`). Its words are :func:`ask_words`, less the note that says
+    the board is asked its number first. When *offers* give no such action, as when its lines
+    changed since the list was made, the danger alone decides, with the warning over *lines*."""
     offered = next((action for offer in offers if offer.port == port
                     for action in offer.actions if action.name == name and action.lines == lines),
                    None)
+    doubtful = offered is not None and bool(offered.doubt)
+    if not doubtful and not safety.should_confirm(danger, settings):
+        return ""
     if offered is None:
         return safety.lab_only_warning_text(as_one(lines), danger)
     return ask_words(replace(offered, danger=danger, note="" if offered.check else offered.note))

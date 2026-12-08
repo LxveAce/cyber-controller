@@ -609,8 +609,7 @@ def test_targets_fallback_names_and_writes_the_filled_line(qapp, monkeypatch):
 
 @pytest.fixture
 def workspace(monkeypatch, tmp_path):
-    """The workspace over a stand-in port, test credentials set before it is built. Gives a
-    function that puts a board of a firmware on COM3 and starts the app."""
+    """Set test credentials before constructing the workspace with a fake port."""
     from tests.test_web_target_actions import Workspace
 
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
@@ -618,11 +617,16 @@ def workspace(monkeypatch, tmp_path):
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
     apps: list = []
     made: list = []
+    tick = [0.0]
+
+    def clock():
+        tick[0] += 1.0
+        return tick[0]
 
     def start(firmware):
         ws = Workspace(monkeypatch, apps)
         conn = ws.board("COM3", firmware)
-        ws.start()
+        ws.start(clock=clock)
         made.append(ws)
         return ws, conn
 
@@ -692,9 +696,21 @@ def test_target_action_question_takes_the_words_of_the_board_it_writes_to():
 
     offers = [PortActions("COM4", "bw16", (offered("COM4 acts on its own row 0."),)),
               PortActions("COM3", "marauder", (offered(""),))]
-    words = ask_words_without_check(offers, "COM3", "Deauth AP", lines, safety.LAB_ONLY)
+    words = ask_words_without_check(offers, "COM3", "Deauth AP", lines, safety.LAB_ONLY, {})
     assert words == safety.lab_only_warning_text("select -a 0 ; attack -t deauth",
                                                  safety.LAB_ONLY)
+
+
+def _words_here(route, module) -> str:
+    """The words the old window asks with for the action the workspace lists as *route*, of a
+    board whose firmware's module is *module*: the workspace's, but where the workspace asks the
+    board its number first, without the words that say so, as the old window asks the board
+    nothing."""
+    if not route["check"]:
+        return route["label"]
+    note = module.NUMBER_NOTE.format(index=0) + "\n\n"
+    assert note in route["label"]
+    return route["label"].replace(note, "")
 
 
 @pytest.mark.parametrize("firmware", _firmwares_with_target_actions())
@@ -721,11 +737,7 @@ def test_target_action_is_asked_with_the_workspaces_words_and_writes_what_they_n
         rendered = resolver.resolve(target).get("COM3", [])
         assert [a["name"] for a in offered] == [a.name for a in rendered]
         for route, action in zip(offered, rendered):
-            words = route["label"]
-            if route["check"]:
-                note = module.NUMBER_NOTE.format(index=0) + "\n\n"
-                assert note in words
-                words = words.replace(note, "")
+            words = _words_here(route, module)
             for door, fire in _doors_on(ws.dm):
                 conn.wire.clear()
                 no = _answer(monkeypatch, QMessageBox.No)
@@ -741,6 +753,193 @@ def test_target_action_is_asked_with_the_workspaces_words_and_writes_what_they_n
                 assert written == route["lines"], (door, route["name"])
                 seen += 1
     assert seen
+
+
+#: The doubt a BW16's parser gives a row of a scan the app did not see start.
+OUTSIDE = [{"reason": "outside", "numbers": [], "names": []}]
+
+#: The two ways a person turns the questions off.
+WARNINGS_OFF = ({"confirm": False}, {"suppress": True})
+
+
+def _row(doubt=OUTSIDE, mac="AA:BB:CC:DD:EE:FF", kind=None):
+    """Row 0 of the scan of the board on COM3, named Lab, in doubt as *doubt* says or not."""
+    from src.models.target import Target, TargetType
+
+    return Target(mac=mac, target_type=kind or TargetType.AP, ssid="Lab", channel=6,
+                  device_source="COM3", extra={"index": 0, **({"doubt": doubt} if doubt else {})})
+
+
+def _offered(ws, target, name):
+    """The action *name* as the board on COM3 offers it for *target*, and as a click hands it on."""
+    from src.core.action_resolver import ActionResolver
+
+    resolver = ActionResolver(ws.dm)
+    offered = next(action for action in resolver.offers(target)[0].actions if action.name == name)
+    clicked = next(action for action in resolver.resolve(target)["COM3"] if action.name == name)
+    return offered, clicked
+
+
+def _sent(conn) -> list[str]:
+    return [line.removesuffix(conn.line_ending) for line in conn.wire]
+
+
+@pytest.mark.parametrize("off", WARNINGS_OFF, ids=("confirm-off", "suppress-all"))
+@pytest.mark.parametrize("door", DOORS)
+def test_a_doubtful_row_is_asked_about_with_the_questions_turned_off(
+        qapp, monkeypatch, workspace, door, off):
+    """Turning off danger prompts cannot resolve uncertainty about which network a number
+    identifies.
+    """
+    from src.core.action_resolver import ask_words
+
+    ws, conn = workspace("bw16")
+    target = _row()
+    offered, deauth = _offered(ws, target, "Deauth (this index)")
+    assert offered.doubt and offered.lines == ("AT+DEAUTHIDX=0",)
+    fire = dict(_doors_on(ws.dm))[door]
+    _safety(monkeypatch, **off)
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    fire(deauth, target)
+    assert no.asked == [ask_words(offered)]
+    assert offered.doubt in no.asked[0]
+    assert conn.wire == []
+
+    yes = _answer(monkeypatch, QMessageBox.Yes)
+    fire(deauth, target)
+    assert yes.asked == no.asked
+    assert conn.wire == ["AT+DEAUTHIDX=0" + conn.line_ending]
+
+
+@pytest.mark.parametrize("door", DOORS)
+def test_a_doubtful_row_is_asked_once_with_the_doubt_when_the_questions_are_on(
+        qapp, monkeypatch, workspace, door):
+    from src.core.action_resolver import ask_words
+
+    ws, conn = workspace("bw16")
+    target = _row()
+    offered, deauth = _offered(ws, target, "Deauth (this index)")
+    fire = dict(_doors_on(ws.dm))[door]
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    fire(deauth, target)
+    assert no.asked == [ask_words(offered)]
+    assert offered.doubt in no.asked[0] and offered.danger
+    assert conn.wire == []
+
+
+@pytest.mark.parametrize("door", DOORS)
+def test_a_row_in_no_doubt_goes_unasked_with_the_questions_off_as_before(
+        qapp, monkeypatch, workspace, door):
+    ws, conn = workspace("bw16")
+    target = _row(doubt=None)
+    offered, deauth = _offered(ws, target, "Deauth (this index)")
+    assert not offered.doubt and offered.danger
+    fire = dict(_doors_on(ws.dm))[door]
+    _safety(monkeypatch, suppress=True)
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    fire(deauth, target)
+    assert no.asked == []
+    assert conn.wire == ["AT+DEAUTHIDX=0" + conn.line_ending]
+
+
+@pytest.mark.parametrize("door", DOORS)
+def test_a_row_in_no_doubt_is_asked_with_the_questions_on_as_before(
+        qapp, monkeypatch, workspace, door):
+    from src.protocols import bw16
+
+    ws, conn = workspace("bw16")
+    target = _row(doubt=None)
+    offered, deauth = _offered(ws, target, "Deauth (this index)")
+    fire = dict(_doors_on(ws.dm))[door]
+
+    no = _answer(monkeypatch, QMessageBox.No)
+    fire(deauth, target)
+    assert no.asked == ["\n\n".join((
+        bw16.NUMBER_NOTE.format(index=0),
+        safety.lab_only_warning_text("AT+DEAUTHIDX=0", offered.danger),
+        "The board's list read at row 0: Lab"))]
+    assert conn.wire == []
+    _answer(monkeypatch, QMessageBox.Yes)
+    fire(deauth, target)
+    assert conn.wire == ["AT+DEAUTHIDX=0" + conn.line_ending]
+
+
+@pytest.mark.parametrize("door", DOORS)
+def test_an_action_on_no_number_has_no_doubt_on_a_doubtful_row(qapp, monkeypatch, workspace,
+                                                                door):
+    """Beacon Clone uses the network name, so an uncertain row number has no bearing on it."""
+    from src.core.action_resolver import ask_words
+
+    ws, conn = workspace("marauder")
+    target = _row()
+    offered, clone = _offered(ws, target, "Beacon Clone")
+    assert not offered.uses_index and not offered.doubt and offered.danger
+    fire = dict(_doors_on(ws.dm))[door]
+
+    _safety(monkeypatch, suppress=True)
+    off = _answer(monkeypatch, QMessageBox.No)
+    fire(clone, target)
+    assert off.asked == []
+    assert _sent(conn) == list(offered.lines)
+
+    conn.wire.clear()
+    _safety(monkeypatch)
+    on = _answer(monkeypatch, QMessageBox.No)
+    fire(clone, target)
+    assert on.asked == [ask_words(offered)]
+    assert "row" not in on.asked[0]
+    assert conn.wire == []
+
+
+@pytest.mark.parametrize("firmware", _firmwares_with_target_actions())
+def test_target_action_is_asked_where_the_workspace_asks_on_a_doubtful_row_too(
+        qapp, monkeypatch, workspace, firmware):
+    """Use the workspace route as the reference for both tabs, including uncertain scan rows with
+    danger questions disabled.
+    """
+    from src.core.action_resolver import ActionResolver
+    from src.protocols import get_protocol_module
+
+    ws, conn = workspace(firmware)
+    resolver = ActionResolver(ws.dm)
+    module = get_protocol_module(firmware)
+    seen = set()
+    rows = [(kind, doubt) for kind in module.TARGET_ACTIONS for doubt in (OUTSIDE, None)]
+    for n, (kind, doubt) in enumerate(rows):
+        target = _row(doubt=doubt, mac=f"AA:BB:CC:DD:EE:{n:02X}", kind=kind)
+        ws.pool.add(target)
+        boards = ws.actions(target.key).get_json()["boards"]
+        offered = boards[0]["actions"] if boards else []
+        rendered = resolver.resolve(target).get("COM3", [])
+        assert [a["name"] for a in offered] == [a.name for a in rendered]
+        for route, action in zip(offered, rendered):
+            for mode in ("on", "off"):
+                _safety(monkeypatch, suppress=mode == "off")
+                reply = ws.post("/api/targets/action", {
+                    "target": target.key, "port": "COM3", "action": route["name"],
+                    "lines": route["lines"]})
+                asks = reply.status_code == 403 and reply.get_json()["needs_confirm"] is True
+                assert asks is (bool(route["doubt"]) or (mode == "on" and bool(route["danger"])))
+                for door, fire in _doors_on(ws.dm):
+                    case = (door, mode, kind, bool(doubt), route["name"])
+                    conn.wire.clear()
+                    no = _answer(monkeypatch, QMessageBox.No)
+                    fire(action, target)
+                    assert no.asked == ([_words_here(route, module)] if asks else []), case
+                    if asks:
+                        assert conn.wire == [], case
+                    conn.wire.clear()
+                    _answer(monkeypatch, QMessageBox.Yes)
+                    fire(action, target)
+                    assert _sent(conn) == route["lines"], case
+                seen.add((bool(route["doubt"]), mode, asks))
+    assert seen
+    assert (True, "off", True) in seen or not any(
+        "{index}" in line for actions in module.TARGET_ACTIONS.values() for action in actions
+        for line in (*action.pre_commands, action.command_template))
 
 
 def _terminal(*devices):

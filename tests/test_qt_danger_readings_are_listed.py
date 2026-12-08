@@ -2,17 +2,9 @@
 documented exception. READS and NO_READING must match those functions exactly. KEPT records the
 remaining direct calls to safety.classify.
 
-Reads every ``.py`` under ``src/ui/qt`` with ``ast``. Every function that hands text to a writer
-(a call named in ``HANDS_OVER``, or any call given a ``send_command=``) is listed: in ``READS``
-with the reading it takes before the hand-over, or in ``NO_READING`` with why it takes none. A
-function on neither list fails, and so does an entry that names no such function. A function
-that asks a person before a write (it calls ``should_confirm`` or ``_confirm_offensive``) also
-reads the line by the board it goes to. A call of ``safety.classify`` is kept only where
-``KEPT`` names it, with why, and the list only shrinks.
-
-What it cannot see: a call made through another name (``from src.core.safety import classify``,
-an alias, ``getattr``), a writer reached through a name not in ``HANDS_OVER``, and whether the
-reading it finds is the one the question is asked with.
+The AST check recognizes HANDS_OVER names and send_command arguments. Review aliases, dynamic
+calls and unlisted writers by hand. Also check that the confirmation actually uses the verdict
+for the outgoing line.
 """
 from __future__ import annotations
 
@@ -35,8 +27,8 @@ KEPT = {
         "the arm lockout: it refuses with no yes, so it keeps the reading of the catalog entry",
 }
 
-#: Calls that ask a person before a write.
-ASKS = {"should_confirm", "_confirm_offensive"}
+#: Calls that decide whether a person is asked before a write.
+ASKS = {"should_confirm", "_confirm_offensive", "ask_words_without_check"}
 
 #: Calls of the one reading of a line to a board.
 ONE_READING = {"device_danger", "command_danger", "action_danger"}

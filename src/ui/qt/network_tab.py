@@ -586,24 +586,21 @@ class NetworkTab(QWidget):
     def _run_target_action(self, action, port: str, target) -> None:
         if self._dm is None:
             return
-        # A target action (Deauth AP / Beacon Clone / Karma evil-twin) is a real attack send, so it must
-        # clear the SAME safety gate as _run_device_cmd — otherwise the experimental Network tab is a silent
-        # bypass that fires attack commands with no confirmation. The action is read as the
-        # workspace offers it: each rendered line by the board's firmware, and an attack at least
-        # lab-only. The question names every line a yes writes.
+        # Target actions need the same checks as device commands. Classify each rendered line
+        # for its firmware and treat attacks as lab-only at minimum. Show every line in the
+        # confirmation and always ask about uncertain rows.
         from src.config.settings import load_settings
-        from src.core import safety
         from src.core.action_resolver import action_danger, ask_words_without_check
         device = self._dm.get_device(port)
         firmware = (device.firmware or device.name) if device is not None else ""
         lines = (*action.pre_commands, action.command_template)
         danger = action_danger(lines, action.category, firmware)
-        if safety.should_confirm(danger, load_settings()):
+        words = ask_words_without_check(self._resolver.offers(target), port, action.name, lines,
+                                        danger, load_settings())
+        if words:
             from PyQt5.QtWidgets import QMessageBox
             reply = QMessageBox.warning(
-                self, "Confirm dangerous command",
-                ask_words_without_check(self._resolver.offers(target), port, action.name, lines,
-                                        danger),
+                self, "Confirm dangerous command", words,
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
