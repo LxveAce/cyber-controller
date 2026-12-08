@@ -461,14 +461,14 @@ def test_every_marker_a_day_old_is_removed_whatever_its_name_and_nothing_else(mo
 
 def test_a_marker_that_cannot_be_removed_does_not_stop_the_taking(monkeypatch):
     left = made_before("mine.bin" + MARKER, 48 * 3600, time.time())
-    remove = os.remove
+    rename = os.rename
 
-    def held(path):
-        if path == left:
-            raise PermissionError(13, "Access is denied", path)
-        remove(path)
+    def held(source, target):
+        if source == left:
+            raise PermissionError(13, "Access is denied", source)
+        rename(source, target)
 
-    monkeypatch.setattr(kept_files.os, "remove", held)
+    monkeypatch.setattr(kept_files.os, "rename", held)
 
     assert os.path.basename(KEPT.take_name("mine")) == "mine_2.bin"
 

@@ -179,14 +179,14 @@ def test_a_dead_mark_the_system_cannot_clear_has_its_own_route_refusal(
     then = time.time() - 60
     os.utime(marker, (then, then))
     monkeypatch.setattr(kept_files, "_holder_alive", lambda _owner: False)
-    remove = os.remove
+    rename = os.rename
 
-    def refused(path):
-        if Path(path) == marker:
-            raise PermissionError(13, "Access is denied", path)
-        return remove(path)
+    def refused(source, target):
+        if Path(source) == marker:
+            raise PermissionError(13, "Access is denied", source)
+        return rename(source, target)
 
-    monkeypatch.setattr(kept_files.os, "remove", refused)
+    monkeypatch.setattr(kept_files.os, "rename", refused)
     response = client.post(TRAILS, json={"name": "meet", "points": [[1, 2]]}, headers=TOKEN)
     assert response.status_code == 409
     assert set(response.get_json()) == {"error"}

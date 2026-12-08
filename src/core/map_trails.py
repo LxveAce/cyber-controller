@@ -166,8 +166,9 @@ def save(name, points, *, replace_name: str = "") -> str:
         with f:
             kept_files.secure_file(part)
             f.write(content)
+        owner = kept_files.new_owner_mark()
         try:
-            held = _STORE.hold_name(stem)
+            held = _STORE.hold_name(stem, owner=owner)
         except FileExistsError:
             raise NameInProgress(file_name) from None
         except kept_files.MarkNotCleared as refused:
@@ -176,10 +177,17 @@ def save(name, points, *, replace_name: str = "") -> str:
             kept_name = _kept_spelling(folder, file_name)
             if kept_name is not None and replace_name != kept_name:
                 raise NameTaken(kept_name)
+            if (kept_name is None and os.path.lexists(held)
+                    and (os.path.islink(held) or not os.path.isdir(held))
+                    and replace_name != file_name):
+                raise NameTaken(file_name)
             saved_name = kept_name or file_name
+            if not _STORE.holds_name(held, owner):
+                raise NameInProgress(file_name)
             os.replace(part, os.path.join(folder, saved_name))
         finally:
-            _STORE.let_go(held)
+            if _STORE.holds_name(held, owner):
+                _STORE.let_go(held)
     except OSError as refused:
         words = ("The trail could not be written to the disk, so it was not saved. "
                  "Any trail kept under that name before is as it was.")

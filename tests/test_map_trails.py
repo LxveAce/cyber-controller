@@ -314,10 +314,15 @@ def test_two_threads_cannot_both_reclaim_one_dead_marker(store, monkeypatch):
     first_held = threading.Event()
     count_lock = threading.Lock()
     calls = 0
+    alive = kept_files._holder_alive
+
+    def checked_holder(owner):
+        assert kept_files._HOLD_NAME_LOCK.locked()
+        return alive(owner)
 
     def paused_remove(path):
         nonlocal calls
-        if Path(path) == marker:
+        if Path(path) == marker and marker.exists() and marker.read_bytes() == b"999999:0":
             with count_lock:
                 calls += 1
                 first = calls == 1
@@ -326,6 +331,7 @@ def test_two_threads_cannot_both_reclaim_one_dead_marker(store, monkeypatch):
         return removed(path)
 
     monkeypatch.setattr(kept_files.os, "remove", paused_remove)
+    monkeypatch.setattr(kept_files, "_holder_alive", checked_holder)
 
     def hold():
         try:
@@ -339,7 +345,7 @@ def test_two_threads_cannot_both_reclaim_one_dead_marker(store, monkeypatch):
         results = [future.result(timeout=10) for future in (pool.submit(hold), pool.submit(hold))]
     assert sorted(kind for kind, _ in results) == ["held", "under way"]
     assert sorted(p.name for p in store.iterdir()) == [marker.name]
-    assert kept_files._holder_alive(marker.read_bytes())
+    assert alive(marker.read_bytes())
     map_trails._STORE.let_go(next(path for kind, path in results if kind == "held"))
 
 
@@ -356,7 +362,7 @@ def test_two_saves_meeting_a_dead_marker_leave_one_whole_trail(store, monkeypatc
 
     def paused_remove(path):
         nonlocal calls
-        if Path(path) == marker:
+        if Path(path) == marker and marker.exists() and marker.read_bytes() == b"999999:0":
             with count_lock:
                 calls += 1
                 first = calls == 1
@@ -407,6 +413,16 @@ def test_changed_marker_is_put_back_when_dead_marker_is_renamed(store, monkeypat
         map_trails._STORE.hold_name("meet")
     assert marker.read_bytes() == live
     assert sorted(p.name for p in store.iterdir()) == [marker.name]
+
+
+def test_a_cut_off_recovery_name_is_swept_and_never_lists_as_a_trail(store):
+    moved = store / "meet.geojson.taken.recover-left.taken"
+    moved.write_bytes(b"999999:0")
+    then = time.time() - 2 * 86400
+    os.utime(moved, (then, then))
+    assert map_trails.known() == []
+    assert map_trails.save("meet", [[1, 2]]) == "meet.geojson"
+    assert sorted(p.name for p in store.iterdir()) == ["meet.geojson"]
 
 
 def test_a_save_does_not_move_its_part_after_losing_its_marker(store, monkeypatch):
@@ -460,6 +476,15 @@ def test_a_real_link_needs_yes_before_it_is_replaced(store, tmp_path):
     assert not link.is_symlink()
     assert target.read_bytes() == b"elsewhere"
     assert map_trails.read(link.read_bytes()) == [(1.0, 2.0)]
+
+
+def test_a_folder_under_the_typed_name_keeps_the_disk_refusal(store):
+    folder = store / "folder.geojson"
+    folder.mkdir()
+    with pytest.raises(map_trails.NotWritten):
+        map_trails.save("folder", [[1, 2]])
+    assert folder.is_dir()
+    assert sorted(p.name for p in store.iterdir()) == [folder.name]
 
 
 def test_a_live_holder_blocks_yes_and_no_yes(store):
@@ -540,6 +565,25 @@ def test_an_empty_mark_keeps_a_young_claim_only(store, age, blocked):
         assert not marker.exists()
 
 
+def test_a_young_mark_with_a_bad_owner_suffix_stays_held(store):
+    marker = store / "meet.geojson.taken"
+    marker.write_bytes(b"999999:0:not-a-nonce")
+    with pytest.raises(map_trails.NameInProgress):
+        map_trails.save("meet", [[1, 2]])
+    assert marker.read_bytes() == b"999999:0:not-a-nonce"
+    assert sorted(p.name for p in store.iterdir()) == [marker.name]
+
+
+def test_an_old_mark_with_a_bad_owner_suffix_is_swept(store):
+    marker = store / "meet.geojson.taken"
+    owner = f"{os.getpid()}:{kept_files.psutil.Process().create_time()}:bad".encode()
+    marker.write_bytes(owner)
+    then = time.time() - 2 * 86400
+    os.utime(marker, (then, then))
+    assert map_trails.save("meet", [[1, 2]]) == "meet.geojson"
+    assert sorted(p.name for p in store.iterdir()) == ["meet.geojson"]
+
+
 def test_a_dead_mark_the_system_will_not_remove_refuses_both_saves(
         store, monkeypatch):
     name = map_trails.save("meet", [[0, 0]])
@@ -549,14 +593,14 @@ def test_a_dead_mark_the_system_will_not_remove_refuses_both_saves(
     then = time.time() - 60
     os.utime(marker, (then, then))
     monkeypatch.setattr(map_trails.kept_files, "_holder_alive", lambda _owner: False)
-    remove = os.remove
+    rename = os.rename
 
-    def refused(path):
-        if Path(path) == marker:
-            raise PermissionError(13, "Access is denied", path)
-        return remove(path)
+    def refused(source, target):
+        if Path(source) == marker:
+            raise PermissionError(13, "Access is denied", source)
+        return rename(source, target)
 
-    monkeypatch.setattr(map_trails.kept_files.os, "remove", refused)
+    monkeypatch.setattr(map_trails.kept_files.os, "rename", refused)
     for yes in ("", name):
         with pytest.raises(Exception) as error:
             map_trails.save("meet", [[1, 2]], replace_name=yes)
@@ -573,11 +617,12 @@ def test_two_saves_of_one_new_name_take_it_once(store, monkeypatch):
     barrier = threading.Barrier(2)
     original = map_trails._STORE.hold_name
 
-    def together(stem):
+    def together(stem, *, owner):
         barrier.wait()
-        return original(stem)
+        return original(stem, owner=owner)
 
-    monkeypatch.setattr(type(map_trails._STORE), "hold_name", lambda self, stem: together(stem))
+    monkeypatch.setattr(type(map_trails._STORE), "hold_name",
+                        lambda self, stem, *, owner: together(stem, owner=owner))
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(map_trails.save, "same", [[n, n]]) for n in (1, 2)]
         results = []
@@ -624,8 +669,8 @@ def test_yes_cannot_enter_while_a_new_name_is_held(store, monkeypatch):
     release = threading.Event()
     take = map_trails._STORE.hold_name
 
-    def pause(self, stem):
-        path = take(stem)
+    def pause(self, stem, *, owner):
+        path = take(stem, owner=owner)
         if threading.current_thread().name == "first":
             held.set()
             start_second.wait(10)

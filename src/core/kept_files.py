@@ -10,7 +10,9 @@ from __future__ import annotations
 import math
 import os
 import re
+import threading
 import time
+import uuid
 from typing import NamedTuple, Optional
 
 import psutil
@@ -23,6 +25,7 @@ _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9\u00b9\u0
 _MARKER = ".taken"
 #: How old a marker is before it is taken for one that a program which ended left behind.
 _MARKER_KEPT_SECONDS = 24 * 3600
+_HOLD_NAME_LOCK = threading.Lock()
 #: What Windows gives when a program has the file open (ERROR_SHARING_VIOLATION): "The process
 #: cannot access the file because it is being used by another process". To put a file in the
 #: place of such a one gives another code, the one of a file that may not be written.
@@ -115,23 +118,66 @@ def secure_file(path: str) -> None:
         pass
 
 
+def _parse_holder(owner: bytes) -> tuple[int, float] | None:
+    """Read either the older process mark or one claim's process mark."""
+    try:
+        parts = owner.decode("ascii").split(":")
+        if len(parts) not in (2, 3):
+            return None
+        if len(parts) == 3 and not re.fullmatch(r"[0-9a-f]{32}", parts[2]):
+            return None
+        pid, started = int(parts[0]), float(parts[1])
+        return (pid, started) if pid > 0 and math.isfinite(started) else None
+    except (ValueError, UnicodeError):
+        return None
+
+
 def _holder_alive(owner: bytes) -> bool:
     """Whether the process that made a marker is still the same live process."""
+    holder = _parse_holder(owner)
+    if holder is None:
+        return False
     try:
-        pid, started = owner.decode("ascii").split(":")
-        return psutil.Process(int(pid)).create_time() == float(started)
+        pid, started = holder
+        return psutil.Process(pid).create_time() == started
     except psutil.AccessDenied:
         return True
-    except (psutil.NoSuchProcess, ValueError, UnicodeError):
+    except psutil.NoSuchProcess:
         return False
 
 
 def _names_a_holder(owner: bytes) -> bool:
+    return _parse_holder(owner) is not None
+
+
+def new_owner_mark() -> bytes:
+    """A live process and one claim of it, unique even among its threads."""
+    return f"{os.getpid()}:{psutil.Process().create_time()}:{uuid.uuid4().hex}".encode("ascii")
+
+
+def _retire_marker(marker: str, seen: bytes) -> bool:
+    """Move a dead mark aside; retire it only if it is still the mark we read.
+
+    The moved name ends in .taken for the old-marker sweep, but cannot be a kept file's
+    name or a hold on one: it has a recovery suffix before .taken.
+    """
+    moved = marker + ".recover-" + uuid.uuid4().hex + _MARKER
     try:
-        pid, started = owner.decode("ascii").split(":")
-        return int(pid) > 0 and math.isfinite(float(started))
-    except (ValueError, UnicodeError):
+        os.rename(marker, moved)
+    except FileNotFoundError:
         return False
+    with open(moved, "rb") as fh:
+        actual = fh.read(80)
+    if actual != seen:
+        try:
+            with open(marker, "xb") as fh:
+                fh.write(actual)
+        except FileExistsError:
+            pass
+        os.remove(moved)
+        return False
+    os.remove(moved)
+    return True
 
 
 def _remove_old_markers(folder: str, now: float) -> None:
@@ -145,9 +191,10 @@ def _remove_old_markers(folder: str, now: float) -> None:
         try:
             if name.endswith(_MARKER) and now - os.path.getmtime(marker) > _MARKER_KEPT_SECONDS:
                 with open(marker, "rb") as held:
-                    if _holder_alive(held.read(80)):
+                    seen = held.read(80)
+                    if _holder_alive(seen):
                         continue
-                os.remove(marker)
+                _retire_marker(marker, seen)
         except OSError:
             pass
 
@@ -205,56 +252,65 @@ class Kept(NamedTuple):
             count += 1
             path = os.path.join(folder, f"{stem}_{count}{self.ending}")
 
-    def hold_name(self, stem: str) -> str:
+    def hold_name(self, stem: str, *, owner: bytes | None = None) -> str:
         """Hold the exact name for *stem*, including when its file is already there.
 
         Another holder gets FileExistsError instead of waiting or choosing a numbered name.
         The caller lets go of the returned path after its move or refusal.
         """
-        if is_device_name(stem):
-            stem = "_" + stem
-        folder = self.folder()
-        _remove_old_markers(folder, time.time())
-        path = os.path.join(folder, stem + self.ending)
-        marker = path + _MARKER
-        owner = f"{os.getpid()}:{psutil.Process().create_time()}".encode("ascii")
+        with _HOLD_NAME_LOCK:
+            if is_device_name(stem):
+                stem = "_" + stem
+            folder = self.folder()
+            _remove_old_markers(folder, time.time())
+            path = os.path.join(folder, stem + self.ending)
+            marker = path + _MARKER
+            claim_owner = owner if owner is not None else new_owner_mark()
 
-        def claim():
-            with open(marker, "xb") as fh:
-                fh.write(owner)
+            def claim():
+                with open(marker, "xb") as fh:
+                    fh.write(claim_owner)
 
-        try:
-            claim()
-        except FileExistsError:
             try:
-                with open(marker, "rb") as fh:
-                    earlier = fh.read(80)
-            except FileNotFoundError:
                 claim()
-                return path
-            except OSError as refused:
-                raise MarkNotCleared(refused.strerror) from None
-            if _names_a_holder(earlier):
-                if _holder_alive(earlier):
-                    raise
-            else:
+            except FileExistsError:
                 try:
-                    young = time.time() - os.path.getmtime(marker) <= _MARKER_KEPT_SECONDS
+                    with open(marker, "rb") as fh:
+                        earlier = fh.read(80)
                 except FileNotFoundError:
                     claim()
                     return path
                 except OSError as refused:
                     raise MarkNotCleared(refused.strerror) from None
-                if young:
-                    raise
-            try:
-                os.remove(marker)
-            except FileNotFoundError:
-                pass
-            except OSError as refused:
-                raise MarkNotCleared(refused.strerror) from None
-            claim()
-        return path
+                if _names_a_holder(earlier):
+                    if _holder_alive(earlier):
+                        raise
+                else:
+                    try:
+                        young = time.time() - os.path.getmtime(marker) <= _MARKER_KEPT_SECONDS
+                    except FileNotFoundError:
+                        claim()
+                        return path
+                    except OSError as refused:
+                        raise MarkNotCleared(refused.strerror) from None
+                    if young:
+                        raise
+                try:
+                    retired = _retire_marker(marker, earlier)
+                except OSError as refused:
+                    raise MarkNotCleared(refused.strerror) from None
+                if not retired and os.path.lexists(marker):
+                    raise FileExistsError(marker)
+                claim()
+            return path
+
+    def holds_name(self, path: str, owner: bytes) -> bool:
+        """Whether this claim still owns the marker before it moves a file."""
+        try:
+            with open(path + _MARKER, "rb") as fh:
+                return fh.read(len(owner) + 1) == owner
+        except OSError:
+            return False
 
     def let_go(self, path: str) -> None:
         """Let go of the name *path* was held for, by removing its marker. A marker the system
