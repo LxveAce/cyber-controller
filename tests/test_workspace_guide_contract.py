@@ -558,6 +558,10 @@ def test_the_ruview_guide_says_what_the_recorder_does_and_promises_no_more():
 
     for words in RUVIEW_GUIDE_SAYS:
         assert words in text, words
-    for source in (RUVIEW_GUIDE, RUVIEW_PAGE):
-        promise = NO_OVERWRITE_PROMISE.search(source.read_text(encoding="utf-8"))
-        assert promise is None, (source.name, promise and promise.group(0))
+    changelog = (GUIDE.parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
+    for name, said in (("guide", RUVIEW_GUIDE.read_text(encoding="utf-8")),
+                       ("page", RUVIEW_PAGE.read_text(encoding="utf-8")),
+                       ("changelog", "\n".join(line for line in changelog.splitlines()
+                                               if "RuView" in line))):
+        promise = NO_OVERWRITE_PROMISE.search(said)
+        assert promise is None, (name, promise and promise.group(0))
