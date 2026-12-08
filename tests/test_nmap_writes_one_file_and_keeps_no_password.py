@@ -432,7 +432,23 @@ def test_an_imported_file_keeps_no_password_written_inside_an_address():
         "nmap --proxies http://name:[removed]@127.0.0.1:8080 -sV socks4://u:[removed]@192.0.2.1")
 
 
-# -- the two readings of a record, tried with made-up commands --------------------------------------
+@pytest.mark.parametrize("word, kept", [
+    (f"http://name:ab://{SECRET}@host.example", "http://name:[removed]@host.example"),
+    (f"http://name:{SECRET[:4]}\n{SECRET[4:]}@host.example", "http://name:[removed]@host.example"),
+    ("http://host.example/a:b@c", "http://host.example/a:b@c"),
+    ("http://user@host.example:8080/a@b", "http://user@host.example:8080/a@b"),
+    ("http://user@proxy.example:3128", "http://user@proxy.example:3128"),
+])
+def test_an_address_has_a_password_only_between_its_name_and_its_host(word, kept):
+    assert recorded(("--proxies", word)) == f"nmap --proxies {kept}"
+
+
+@pytest.mark.parametrize("blank", list(" \t\n\r\f\v"))
+def test_each_blank_nmap_puts_in_quotes_ends_a_word_of_an_imported_command(blank):
+    line = f"nmap{blank}--script-args{blank}password={SECRET}{blank}-p 80"
+
+    assert recorded_line(line) == f"nmap{blank}--script-args{blank}[removed]{blank}-p 80"
+
 
 #: Letters no word of a made-up command holds but a secret. Every four characters of a secret in
 #: a row hold one of them, so a record that holds none of them holds nothing of a secret.
