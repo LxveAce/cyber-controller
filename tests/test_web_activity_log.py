@@ -1238,11 +1238,10 @@ def test_the_page_is_told_when_the_system_did_not_confirm_the_last_record(rig, m
     assert rig.log()["message"] is None
 
 
-def test_a_torn_line_a_full_disk_keeps_from_being_mended_is_not_said_to_be_held(
+def test_a_lost_line_end_a_full_disk_keeps_from_being_given_back_is_not_said_to_be_held(
         rig, monkeypatch):
     rig.trail.record("app_start")
-    with rig.trail.path.open("ab") as fh:
-        fh.write(b'{"timestamp": "torn')
+    rig.trail.path.write_bytes(rig.trail.path.read_bytes()[:-1])
     real = audit_trail._atomic_write_bytes
 
     def full_disk(where, data):

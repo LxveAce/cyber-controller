@@ -1197,8 +1197,7 @@ def a_copy_another_run_left(path, monkeypatch) -> Path:
     trail = small(path)
     for number in range(3):
         trail.record("flash", {"n": number})
-    with path.open("ab") as fh:
-        fh.write(b'{"timestamp": "torn')
+    path.write_bytes(path.read_bytes()[:-1])
     real_replace, real_unlink = audit_trail.os.replace, audit_trail.os.unlink
 
     def replace(source, target):
@@ -1224,7 +1223,7 @@ def a_copy_another_run_left(path, monkeypatch) -> Path:
 def test_a_copy_of_the_log_that_a_mend_left_is_removed_by_the_next_mend(path, monkeypatch):
     copy = a_copy_another_run_left(path, monkeypatch)
 
-    trail = small(path)     # the start mends the torn line
+    trail = small(path)     # the start gives back the lost line end
 
     assert not copy.exists()
     assert actions(trail) == ["flash", "flash", "flash"]
@@ -1588,11 +1587,10 @@ def test_a_first_record_of_a_new_file_that_cannot_be_written_moves_every_file_ba
     assert trail.verify_integrity() == (True, -1)
 
 
-def test_a_torn_last_line_of_a_held_current_file_counts_the_record(path, monkeypatch, caplog):
+def test_a_lost_line_end_of_a_held_current_file_counts_the_record(path, monkeypatch, caplog):
     trail = small(path)
     trail.record("app_start")
-    with path.open("ab") as fh:
-        fh.write(b'{"timestamp": "torn')
+    path.write_bytes(path.read_bytes()[:-1])
     with monkeypatch.context() as holding:
         held_by_another_program(holding, "audit-trail.jsonl")
         assert written_or_counted(trail, "flash", {"n": 1}) == (False, True)
@@ -1709,12 +1707,11 @@ def test_elsewhere_only_a_busy_file_is_said_to_be_held(monkeypatch):
     assert audit_trail._a_hold(OSError(errno.EACCES, "Permission denied")) is False
 
 
-def test_a_torn_line_a_full_disk_keeps_from_being_mended_is_not_said_to_be_held(
+def test_a_lost_line_end_a_full_disk_keeps_from_being_given_back_is_not_said_to_be_held(
         path, monkeypatch):
     trail = small(path)
     trail.record("app_start")
-    with path.open("ab") as fh:
-        fh.write(b'{"timestamp": "torn')
+    path.write_bytes(path.read_bytes()[:-1])
 
     def full_disk(where, data):
         raise OSError(errno.ENOSPC, "There is not enough space on the disk", str(where))
@@ -1825,8 +1822,7 @@ def test_a_record_counted_while_a_count_that_stands_in_the_log_is_kept_is_counte
         held_by_another_program(holding, count.name)
         trail.record("flash")
     assert actions(trail) == ["app_start", audit_trail.UNWRITTEN, "flash"] and count.exists()
-    with path.open("ab") as fh:
-        fh.write(b'{"timestamp": "torn')
+    path.write_bytes(path.read_bytes()[:-1])
     real = audit_trail._atomic_write_bytes
 
     def full_disk(where, data):
@@ -2143,13 +2139,13 @@ def at_its_size_with_a_count(path) -> AuditTrail:
     return trail
 
 
-def with_a_torn_line(path) -> AuditTrail:
-    """The next record mends a line another process left torn."""
+def with_a_lost_line_end(path) -> AuditTrail:
+    """The next record gives back the line end that another process left its last record
+    without."""
     trail = small(path)
     for number in range(3):
         trail.record("flash", {"n": number})
-    with path.open("ab") as fh:
-        fh.write(b'{"timestamp": "torn')
+    path.write_bytes(path.read_bytes()[:-1])
     return trail
 
 
@@ -2190,7 +2186,7 @@ WAY = {
         ("stat", C, "counted"), ("read", C, "counted"),    # the record
         ("open", C, "counted"), ("write", C, "counted"),
         ("fsync", C, "written, not confirmed")]),
-    "mending a torn line": (with_a_torn_line, [
+    "giving back a lost line end": (with_a_lost_line_end, [
         ("stat", C, "counted"), ("stat", C, "counted"), ("read", C, "counted"),
         ("read", C, "counted"), ("read whole", C, "counted"),
         ("open", f"{C}.tmp", "counted"), ("fsync", f"{C}.tmp", "counted"),
