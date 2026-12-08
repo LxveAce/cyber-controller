@@ -172,15 +172,25 @@ def parse_command(text: str) -> NmapCommand:
         # With anything attached to one hyphen, -oXscan.xml is the old -o and its own file.
         whole = token.startswith("--") or token in {"-oX", "-oA"}
         if whole and name == "--oX":
-            raise NmapCommandError(f"Option {token} is reserved for CC's XML output; use Export.")
+            raise NmapCommandError(
+                f"Option {_refused(args, index)} is reserved for CC's XML output; use Export.")
         if whole and name == "--oA":
-            raise NmapCommandError(f"Option {token} would replace CC's scan output; use Export.")
+            raise NmapCommandError(
+                f"Option {_refused(args, index)} would replace CC's scan output; use Export.")
         if _writes_output_file(args, index):
-            raise NmapCommandError(OWN_OUTPUT_FILE.format(token=token))
+            raise NmapCommandError(OWN_OUTPUT_FILE.format(token=_refused(args, index)))
         if len(name) >= 5 and "--resume".startswith(name):
             raise NmapCommandError(
-                f"Option {token} resumes another scan; start a new scan instead.")
+                f"Option {_refused(args, index)} resumes another scan; start a new scan instead.")
     return classify(tuple(args))
+
+
+def _refused(args: list[str], index: int) -> str:
+    """The word at *index* as a refusal names it: as the record keeps it, and only its leading
+    hyphens and letters when that still holds an @, where a password may stand that the record
+    cannot tell from the rest."""
+    word = kept_words(args)[index]
+    return re.match(r"[-A-Za-z]*", word).group() if "@" in word else word
 
 
 #: Where an address begins in a word: at its start, or after the comma of a list or the = of an
@@ -260,7 +270,7 @@ def _masked(kept: tuple[str, ...]) -> str:
     return REMOVED.join(shlex.quote(part) if part else "" for part in kept)
 
 
-def kept_words(args: tuple[str, ...]) -> list[str]:
+def kept_words(args: list[str] | tuple[str, ...]) -> list[str]:
     """Each word of *args* as the record keeps it, not quoted."""
     return [REMOVED.join(_kept(word, cuts)) for word, cuts in zip(args, _masks(args))]
 

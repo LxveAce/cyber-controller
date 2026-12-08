@@ -11,7 +11,12 @@ from xml.sax.saxutils import quoteattr
 
 import pytest
 
-from src.core.recon.nmap_command import recorded
+from src.core.recon.nmap_command import (
+    OWN_OUTPUT_FILE,
+    NmapCommandError,
+    parse_command,
+    recorded,
+)
 from src.core.recon.nmap_xml import parse_nmap_xml
 
 pytest_plugins = ("tests.test_web_recon_api",)
@@ -191,3 +196,35 @@ def test_the_check_adds_what_the_typed_words_ask_for(rig):
 
     assert response.get_json()["argv"] == [
         "nmap", "-oX", "nmap.xml", "--script-args", "[removed]", "5s", "192.0.2.1"]
+
+
+# -- the reason a command is refused ----------------------------------------------------------------
+
+def test_a_refusal_through_the_route_names_no_password_typed_with_the_option(rig):
+    response = rig.post("/api/recon/scans", {
+        "engine": "nmap", "targets": "192.0.2.1",
+        "command": f"-oXhttp://user:{SECRET}@host.invalid"})
+
+    assert response.status_code == 400
+    assert not exposed(response.get_data(as_text=True))
+    assert response.get_json()["message"] == OWN_OUTPUT_FILE.format(token="-oXhttp")
+
+
+@pytest.mark.parametrize("text, sentence", [
+    (f"-oXhttp://user:{SECRET}@host.invalid", OWN_OUTPUT_FILE.format(token="-oXhttp")),
+    (f"-oNuser:{SECRET}@relay.invalid", OWN_OUTPUT_FILE.format(token="-oNuser")),
+    (f"--oX=ftp://u:{SECRET}@host.invalid",
+     "Option --oX is reserved for CC's XML output; use Export."),
+    (f"--oA=ftp://u:{SECRET}@host.invalid",
+     "Option --oA would replace CC's scan output; use Export."),
+    (f"--resume=http://u:{SECRET}@host.invalid",
+     "Option --resume resumes another scan; start a new scan instead."),
+    (f"--script-args -oNpass={SECRET}", OWN_OUTPUT_FILE.format(token="[removed]")),
+    ("-oNoutside.txt", OWN_OUTPUT_FILE.format(token="-oNoutside.txt")),
+    ("--oX=scan.xml", "Option --oX=scan.xml is reserved for CC's XML output; use Export."),
+])
+def test_a_refusal_names_no_password_typed_with_the_option(text, sentence):
+    with pytest.raises(NmapCommandError) as error:
+        parse_command(text)
+
+    assert str(error.value) == sentence
