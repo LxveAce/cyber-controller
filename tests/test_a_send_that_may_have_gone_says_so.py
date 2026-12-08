@@ -977,3 +977,45 @@ def test_a_command_the_port_took_one_byte_of_is_never_said_to_be_unsent(
 
     assert port.writes == [b"h"]
     assert "may have reached COM3" in said and "before any of the command" not in said
+
+
+REFUSED_ON_COM3 = ("The app refused the line before it reached COM3. The step was not sent to "
+                   "the board, which is as it was before this request.")
+
+
+def _refused_with(failure):
+    def install(rig, _conn, monkeypatch):
+        def send_text(_port, line, **_kwargs):
+            raise failure(line)
+        monkeypatch.setattr(rig.dm, "send_text", send_text)
+    return install
+
+
+#: How an arm step's write is refused before the port, and what the step is answered.
+ARM_REFUSALS = {
+    "a refusal of the device layer": (
+        _refused_with(lambda _line: SendRefused(NO_CHANNEL.replace("COM7", "COM3"))),
+        NO_CHANNEL.replace("COM7", "COM3")),
+    "a ValueError that holds the line": (
+        _refused_with(lambda line: ValueError(f"cannot send {line}")), REFUSED_ON_COM3),
+    "a UnicodeEncodeError that holds the line": (
+        _refused_with(lambda line: UnicodeEncodeError("ascii", line, 0, len(line), "no")),
+        REFUSED_ON_COM3),
+}
+
+
+@pytest.mark.parametrize("name", ["request", "confirm", "disarm"])
+@pytest.mark.parametrize("refusal", ARM_REFUSALS)
+def test_an_arm_step_refused_before_the_port_is_told_in_the_app_s_own_words(
+        rig, monkeypatch, caplog, refusal, name):
+    install, words = ARM_REFUSALS[refusal]
+    conn = rig.open("COM3", firmware="lxveos")
+    rig.start()
+    install(rig, conn, monkeypatch)
+
+    with caplog.at_level(logging.DEBUG):
+        response = rig.post("/api/arm", {"port": "COM3", "step": name, "code": CODE})
+
+    assert (response.status_code, response.get_json()) == (400, {"error": words})
+    assert conn.wire == [] and _records(rig, "arm_step") == []
+    assert CODE not in response.get_data(as_text=True) + caplog.text

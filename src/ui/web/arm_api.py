@@ -28,7 +28,7 @@ from flask import jsonify, request, session
 
 from src.core import arm_gate
 from src.core.action_resolver import FailedWrite, failed_write
-from src.core.device_manager import Origin, PortGated, Stop, stop_held
+from src.core.device_manager import Origin, PortGated, SendRefused, Stop, stop_held
 from src.protocols import resolve_protocol_name
 from src.protocols.lxveos import ANSWER_WAIT_S
 
@@ -48,6 +48,8 @@ NOT_KNOWN = ("The app failed while sending to {port}. It cannot tell whether the
              "the board.")
 NOT_SENT = ("The app failed while sending to {port}, before any of the line reached the port. "
             "The step was not sent to the board, which is as it was before this request.")
+REFUSED = ("The app refused the line before it reached {port}. The step was not sent to the "
+           "board, which is as it was before this request.")
 NOT_DISARMED = (NOT_SENT + " This request did not disarm the board. Send disarm again, or type "
                 + arm_gate.command_for("disarm") + " in its terminal.")
 NO_ANSWER = ("The board did not answer about its arm state. If it says it is locked, type agree "
@@ -160,7 +162,10 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
             except Exception as failure:  # noqa: BLE001 - the line may be on the wire
                 end = failed_write(failure)
                 if end is FailedWrite.REFUSED:
-                    return jsonify({"error": str(failure)}), 400
+                    # Only SendRefused is safe to quote. Other errors may include the code.
+                    words = (str(failure) if isinstance(failure, SendRefused)
+                             else REFUSED.format(port=port))
+                    return jsonify({"error": words}), 400
                 # Log only the exception type so the code stays out of the log.
                 log.error("arm step %s on %s failed in the app (%s)", step, port,
                           type(failure).__name__)
