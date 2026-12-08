@@ -32,7 +32,7 @@ import subprocess
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Optional
 
-from . import flash_core, tool_process
+from . import flash_core, local_paths, tool_process
 
 Line = Callable[[str], None]
 
@@ -249,10 +249,14 @@ def validate_crack_input(path: str, backend: str) -> str:
 
 
 def validate_wordlist(path: str) -> str:
-    """Return *path* if it is an existing, non-empty file; else ValueError. A dictionary attack with
-    a missing/empty wordlist would 'complete' having tried nothing -- honest tools refuse that."""
+    """Return *path* if it is an existing, non-empty file on a drive of this computer; else
+    ValueError. A dictionary attack with a missing/empty wordlist would 'complete' having tried
+    nothing -- honest tools refuse that."""
     if not isinstance(path, str) or not path:
         raise ValueError("no wordlist given (a dictionary attack needs a wordlist)")
+    refused = local_paths.refusal(path)
+    if refused:
+        raise ValueError(refused)
     if not os.path.isfile(path):
         raise ValueError(f"wordlist not found: {path!r}")
     if os.path.getsize(path) == 0:

@@ -9,13 +9,23 @@ import ntpath
 import os
 import random
 import re
+from types import SimpleNamespace
 
 import pytest
 
-from src.core import local_paths
+from src.config import settings as app_settings
+from src.core import crack_pipeline, local_paths
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
+from src.ui.web import app as webapp
 
 BS = "\\"
 HOST = "host.invalid"
+#: A share on an address kept for documentation, so no real host has it.
+ON_A_SHARE = [BS + BS + "198.51.100.9" + BS + "share" + BS + "list.txt",
+              "//198.51.100.9/share/list.txt",
+              "/" + BS + "198.51.100.9" + BS + "share" + BS + "list.txt"]
 
 SHARE = "That path is on another computer. Copy the file to this computer and give its full path."
 SHARE_FOLDER = ("That folder is on another computer. "
@@ -204,3 +214,169 @@ def test_no_drawn_path_it_lets_through_is_off_this_computer(seed):
     assert len(taken) > 50
     said = {re.sub(r"^.* is the name of a device", "device", a) for a in answers if a}
     assert {SHARE, PREFIX, NOT_FULL} <= said and any(s.startswith("device") for s in said)
+
+
+@pytest.fixture(autouse=True)
+def _isolated(monkeypatch, tmp_path):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    monkeypatch.setattr(app_settings, "SETTINGS_DIR", tmp_path)
+    monkeypatch.setattr(app_settings, "SETTINGS_PATH", tmp_path / "settings.json")
+
+
+class _Captures:
+    """One capture, so that a crack run reaches its wordlist."""
+
+    def __init__(self):
+        self.rec = SimpleNamespace(
+            key="cap1", ssid="HomeNet", bssid="aa:bb:cc:dd:ee:ff", capture_type="pmkid",
+            device_source="COM3", captured_at=None, crack_status="", password="",
+            password_hex="", cracked_ssid="")
+
+    def all(self):
+        return [self.rec]
+
+    def get(self, key):
+        return self.rec if key == self.rec.key else None
+
+    def other_keys(self, _key):
+        return []
+
+    def rows_held_apart(self):
+        return []
+
+    def state(self):
+        return {"saved": True, "problem": None}
+
+
+@pytest.fixture
+def client():
+    bus = EventBus()
+    app, _socketio = webapp.create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
+                                       capture_store=_Captures())
+    made = app.test_client()
+    with made.session_transaction() as sess:
+        sess["authenticated"] = True
+        sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
+        sess["csrf"] = "tok"
+    yield made
+    app.extensions["cc_begin_close"]()
+    app.extensions["cc_finish_close"]()
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """Record and intercept nonlocal or device paths before any route can pass them to
+    the real file system.
+    """
+    seen = []
+
+    def standing_in(real, answer):
+        def call(path, *args, **kwargs):
+            text = os.fspath(path)
+            if not judged_on_this_computer(str(text)):
+                seen.append(str(text))
+                return answer()
+            return real(path, *args, **kwargs)
+        return call
+
+    def raise_os_error():
+        raise OSError(5, "stand-in: not asked")
+
+    monkeypatch.setattr(os.path, "isfile", standing_in(os.path.isfile, lambda: False))
+    monkeypatch.setattr(os.path, "getsize", standing_in(os.path.getsize, raise_os_error))
+    return seen
+
+
+def post(client, route, body):
+    return client.post(route, json=body, headers={"X-CSRF-Token": "tok"},
+                       environ_base={"REMOTE_ADDR": "127.0.0.1"})
+
+
+WORDLIST_ROUTES = {
+    "crack-run": lambda path: ("/api/crack/run",
+                               {"consent": True, "capture_key": "cap1", "wordlist": path}),
+    "byo": lambda path: ("/api/wordlists/byo", {"path": path}),
+}
+
+
+@pytest.mark.parametrize("share", ON_A_SHARE)
+@pytest.mark.parametrize("route", sorted(WORDLIST_ROUTES))
+def test_a_network_share_named_as_a_wordlist_is_never_asked(client, asked, route, share):
+    answer = post(client, *WORDLIST_ROUTES[route](share))
+    assert asked == [], f"{route} asked a network share, which signs this computer in to it"
+    assert answer.status_code == 400
+    assert answer.get_json()["error"] == SHARE
+
+
+@pytest.mark.parametrize("share", ON_A_SHARE)
+def test_a_network_share_held_by_the_page_is_left_out_of_the_wordlists_it_keeps(
+        client, asked, share, tmp_path):
+    kept = tmp_path / "kept.txt"
+    kept.write_text("password\n", encoding="utf-8")
+    answer = post(client, "/api/wordlists/byo/validate", {"paths": [share, str(kept)]})
+    assert asked == []
+    assert answer.status_code == 200
+    assert [entry["requested"] for entry in answer.get_json()["valid"]] == [str(kept)]
+
+
+def devices_under(folder) -> list[str]:
+    return ["COM3", str(folder / "COM3"), str(folder / "nul.txt"), BS + BS + "." + BS + "COM3",
+            str(folder / "LPT1" / "list.txt")]
+
+
+@pytest.mark.parametrize("route", sorted(WORDLIST_ROUTES))
+def test_a_device_named_as_a_wordlist_is_never_asked(client, asked, route, tmp_path):
+    for path in devices_under(tmp_path):
+        answer = post(client, *WORDLIST_ROUTES[route](path))
+        assert answer.status_code == 400, path
+        assert answer.get_json()["error"] == local_paths.refusal(path)
+    assert asked == [], f"{route} asked the file system about a device name"
+
+
+def test_a_device_held_by_the_page_is_left_out_of_the_wordlists_it_keeps(client, asked, tmp_path):
+    answer = post(client, "/api/wordlists/byo/validate", {"paths": devices_under(tmp_path)})
+    assert asked == []
+    assert answer.get_json() == {"valid": []}
+
+
+#: A folder and a file name with blanks and letters of other languages in them.
+ORDINARY = ("Zoë Ångström", "Wörter Ελληνικά 単語", "lista ñ.txt")
+
+
+def ordinary_file(tmp_path, text: str):
+    folder = tmp_path.joinpath(*ORDINARY[:2])
+    folder.mkdir(parents=True)
+    made = folder / ORDINARY[2]
+    made.write_text(text, encoding="utf-8")
+    return made
+
+
+def spelled_both_ways(path) -> list[str]:
+    return [str(path), path.as_posix()]
+
+
+def test_a_wordlist_on_this_computer_is_taken_by_every_route(client, monkeypatch, tmp_path):
+    wordlist = ordinary_file(tmp_path, "password\nletmein\n")
+    sized = []
+    real_getsize = os.path.getsize
+
+    def getsize(path):
+        sized.append(os.fspath(path))
+        return real_getsize(path)
+
+    monkeypatch.setattr(os.path, "getsize", getsize)
+    monkeypatch.setattr(crack_pipeline, "hashline_from_capture", lambda _rec: "")
+    for path in spelled_both_ways(wordlist):
+        sized.clear()
+        byo = post(client, "/api/wordlists/byo", {"path": path})
+        assert (byo.status_code, byo.get_json()) == (200, {"ok": True, "path": path})
+        kept = post(client, "/api/wordlists/byo/validate", {"paths": [path]})
+        assert kept.get_json() == {"valid": [{"requested": path, "path": path}]}
+        run = post(client, "/api/crack/run",
+                   {"consent": True, "capture_key": "cap1", "wordlist": path})
+        # Past the wordlist: the capture's line is what stops this run.
+        assert run.status_code == 400
+        assert run.get_json()["error"].startswith("This capture has nothing this app can crack")
+        assert sized == [path, path, path]
