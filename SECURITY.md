@@ -54,7 +54,10 @@ is appreciated.
   disabled pre-authentication. Protected data is kept in a gate-keyed vault that stays ciphertext on disk
   until the supplied factor(s) open it for the session.
 - **Changing the gate from inside the app:** the routes under `/api/gate/` are refused unless the
-  app is open to this computer alone, the request comes from this computer and no proxy is in between.
+  app is open to this computer alone, the request comes from this computer's loopback address, names
+  this computer as its host and carries no forwarded header. A relay on this computer that adds no
+  forwarded header and writes a loopback name as the host cannot be told from a request made here,
+  nor can a program that writes any host or a web server's proxy left at its defaults.
   A device on the network reads the gate's state and nothing more, and cannot reach its failure count.
   A gate that is set is asked again before a change: the password, the key in its drive or the recovery
   code. A wrong answer there counts toward the lockout and not toward the duress wipe, because the

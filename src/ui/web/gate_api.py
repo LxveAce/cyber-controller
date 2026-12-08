@@ -2,9 +2,13 @@
 removing the gate.
 
 Every route here changes what protects the app. So every one is refused unless it is asked at
-this computer: the app open to this computer alone, the request from this computer, and no proxy
-in between. A signed-in device on the network reads the gate's state (``/api/gate-status``) and
-nothing more.
+this computer: the app open to this computer alone, and the request made here. A request is taken
+as made here when it comes from this computer's loopback address, names this computer as its
+host, and carries no forwarded header. A relay on this computer that adds no forwarded header and
+writes a loopback name as the host cannot be told from a request made here. Nor can a program
+that is not a browser, which can write any host, or a web server's proxy left at its defaults,
+which may do both. A signed-in device on the network reads the gate's state
+(``/api/gate-status``) and nothing more.
 
 A gate that is set is asked again before it is changed: the current admin password, the key in
 its drive, or the recovery code. A wrong answer is a failed attempt for the gate's cooldown. It
@@ -19,6 +23,7 @@ from __future__ import annotations
 import re
 from ipaddress import ip_address
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from flask import jsonify, request
 
@@ -56,21 +61,40 @@ def refusals(view):
     return wrapped
 
 
-def from_loopback() -> bool:
-    """Whether the request came from this computer's own loopback address. A proxy on this
-    computer does too: :func:`made_here` says whether the request was made here."""
+def _loopback_address(text: str) -> bool:
     try:
-        return ip_address(request.remote_addr or "").is_loopback
+        return ip_address(text).is_loopback
     except ValueError:
         return False
 
 
+def from_loopback() -> bool:
+    """Whether the request came from this computer's own loopback address. A proxy on this
+    computer does too: :func:`made_here` says whether the request was made here."""
+    return _loopback_address(request.remote_addr or "")
+
+
+def _names_this_computer(host: str) -> bool:
+    """Whether a request's Host names this computer's loopback: ``localhost`` or a loopback
+    address, with any port. Nothing is looked up."""
+    try:
+        name = urlsplit("//" + host).hostname or ""
+    except ValueError:
+        return False
+    return name == "localhost" or _loopback_address(name)
+
+
 def made_here(behind_proxy: bool) -> bool:
-    """Whether the request was made at this computer: from its loopback address, with no
-    forwarded header. *behind_proxy* says a proxy is trusted to speak for other addresses.
-    Behind one, every request arrives from this computer, so none can be told to have been made
-    at it."""
-    return (from_loopback() and not behind_proxy
+    """Whether the request was made at this computer: from its loopback address, naming this
+    computer as its host, with no forwarded header. *behind_proxy* says a proxy is trusted to
+    speak for other addresses. Behind one, every request arrives from this computer, so none
+    can be told to have been made at it.
+
+    A relay on this computer hands a request from the network on from the loopback address.
+    One that adds a forwarded header is told by it, and one that adds none still carries the
+    address the browser reached as its host. One that writes a loopback name as the host and
+    adds no header cannot be told from a request made here."""
+    return (from_loopback() and not behind_proxy and _names_this_computer(request.host)
             and not any(name in request.headers for name in _FORWARDED))
 
 
