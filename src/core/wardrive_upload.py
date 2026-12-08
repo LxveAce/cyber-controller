@@ -16,6 +16,7 @@ network; the one network call is guarded so an offline device reports a clean er
 """
 from __future__ import annotations
 
+import codecs
 import json
 import os
 import urllib.error
@@ -24,11 +25,25 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 DEFAULT_TIMEOUT = 60.0            # a wardrive CSV can be large; give the upload room but don't hang forever.
 _BOUNDARY = "----CyberControllerWardriveBoundary7MA4YWxkTrZu0gW"
+#: The largest file one upload sends. WiGLE states no limit of its own on its public pages.
+MAX_UPLOAD_BYTES = 64 * 1024 * 1024
+#: What the first line of a WiGLE CSV starts with.
+_WIGLE_FIRST_LINE = b"WigleWifi-"
 
 
 class UploadError(Exception):
     """An upload could not be completed (offline, bad credentials, the service rejected the file). The caller
     surfaces the message and leaves the CSV on disk to retry later."""
+
+
+class NotAWardriveFile(UploadError):
+    """The file is not one this module sends: it is larger than one upload, or (as
+    :class:`NotAWigleCsv`) not a WiGLE CSV where only one is taken. Nothing was sent."""
+
+
+class NotAWigleCsv(NotAWardriveFile):
+    """The file was not sent: the caller takes only a WiGLE CSV, and this one is not. Nothing was
+    sent."""
 
 
 # Compatibility name for callers that import WigleError.
@@ -145,11 +160,21 @@ def is_configured(token: "str | None") -> bool:
     return bool((token or "").strip())
 
 
+def _is_wigle_csv(data: bytes) -> bool:
+    """Whether *data* is a WiGLE CSV: its first line that is not blank, with a UTF-8 byte order
+    mark taken off, starts with ``WigleWifi-``."""
+    return data.removeprefix(codecs.BOM_UTF8).lstrip().startswith(_WIGLE_FIRST_LINE)
+
+
 def upload_csv(csv_path: str, token: str, *, provider: str = DEFAULT_PROVIDER, donate: bool = False,
-               timeout: float = DEFAULT_TIMEOUT) -> Dict[str, Any]:
+               timeout: float = DEFAULT_TIMEOUT, any_format: bool = False) -> Dict[str, Any]:
     """Upload the WigleWifi CSV at *csv_path* to the chosen *provider* using *token*. Returns the parsed
-    result (a ``transid``/``message``); raises :class:`UploadError` on any failure (no token, unreadable
-    file, offline, non-2xx, rejection). Never raises anything else."""
+    result (a ``transid``/``message``) and the ``format`` the file was sent as; raises :class:`UploadError`
+    on any failure (no token, unreadable file, offline, non-2xx, rejection). Never raises anything else.
+
+    A file larger than :data:`MAX_UPLOAD_BYTES` is never sent, and a file that is not a WiGLE CSV is
+    sent only when *any_format* says the caller takes one: both raise :class:`NotAWardriveFile` before
+    anything leaves the computer."""
     prov = get_provider(provider)
     token = (token or "").strip()
     if not token:
@@ -161,18 +186,27 @@ def upload_csv(csv_path: str, token: str, *, provider: str = DEFAULT_PROVIDER, d
                           f"character) — re-copy the value as a single line")
     if not prov.url.lower().startswith("https://"):   # Never upload over plaintext.
         raise UploadError("refusing to upload over a non-HTTPS endpoint")
+    name = os.path.basename(csv_path)
     try:
         with open(csv_path, "rb") as fh:
-            data = fh.read()
+            data = fh.read(MAX_UPLOAD_BYTES + 1)
     except OSError as exc:
-        raise UploadError(f"could not read {os.path.basename(csv_path)}: {exc}") from exc
+        raise UploadError(f"could not read {name}: {exc}") from exc
     if not data:
         raise UploadError("the wardrive CSV is empty — capture some APs first")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise NotAWardriveFile(f"{name} is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB, more "
+                               "than one upload sends from here, so nothing was sent.")
+    wigle = _is_wigle_csv(data)
+    if not (wigle or any_format):
+        raise NotAWigleCsv(f"{name} is not a WiGLE CSV: its first line does not start with WigleWifi. "
+                           "Only a WiGLE CSV is sent from here, so nothing was sent.")
+    sent_as = {"format": "WiGLE CSV" if wigle else "not a WiGLE CSV, sent as it is"}
 
     fields = dict(prov.extra_fields)
     if donate and prov.key == "wigle":
         fields["donate"] = "on"
-    content_type, body = build_multipart(os.path.basename(csv_path), data, fields)
+    content_type, body = build_multipart(name, data, fields)
     hdr_name, hdr_val = prov.auth_header(token)
     req = urllib.request.Request(
         prov.url, data=body, method="POST",
@@ -205,4 +239,4 @@ def upload_csv(csv_path: str, token: str, *, provider: str = DEFAULT_PROVIDER, d
         raise UploadError(f"couldn't reach {prov.label} (offline?): {exc}") from exc
     if not _looks_ok_2xx(status):
         raise UploadError(f"{prov.label} upload failed (HTTP {status})")
-    return prov.parse(raw)
+    return {**prov.parse(raw), **sent_as}

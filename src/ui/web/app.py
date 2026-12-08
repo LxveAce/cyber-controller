@@ -1873,14 +1873,22 @@ def create_app(
         if not wardrive_upload.is_configured(token):
             return jsonify({"error": "no WiGLE token set — add it in Settings ▸ Wardrive uploads first"}), 400
         _audit("wardrive_upload", user=session.get("user"))
+        # A remote session mustn't be able to send arbitrary local files.
+        here = gate_api.made_here(bool(trusted_proxy_ips))
         try:
             res = wardrive_upload.upload_csv(path, token, provider="wigle",
-                                             donate=bool(data.get("donate", False)))
+                                             donate=bool(data.get("donate", False)),
+                                             any_format=here)
+        except wardrive_upload.NotAWigleCsv as exc:
+            return jsonify({"ok": False, "error": f"{exc} A file of another format is sent from "
+                            "the app's own window, or from a browser on this computer."}), 400
+        except wardrive_upload.NotAWardriveFile as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
         except wardrive_upload.UploadError as exc:
             # The rejection message is safe to show and contains no credentials.
             return jsonify({"ok": False, "error": str(exc)}), 502
         return jsonify({"ok": True, "transid": res.get("transid", ""),
-                        "message": res.get("message", "uploaded")})
+                        "message": res.get("message", "uploaded"), "format": res.get("format")})
 
     # Only one run can be active, so the worker can share a single stop flag.
     _crack_run = {"busy": False, "stop": False, "handle": None, "key": "", "wordlist": ""}
