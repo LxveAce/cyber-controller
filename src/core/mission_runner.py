@@ -84,6 +84,12 @@ AT_GATE = ("{port} shows its Dead Man's Switch prompt. Unlock it in the workspac
            "mission again.")
 CLOSED = "The connection to {port} closed while it was being opened."
 NOTHING_SENT = "Nothing was sent to any board."
+#: What ``--execute`` says last of the ports lines went to, or may have gone to.
+MAY_RUN = ("Lines went, or may have gone, to {ports}. A board may still be running what it was "
+           "sent. This command does not stop it: unplug the board, or connect it in the "
+           "workspace and stop it there.")
+#: Said before :data:`MAY_RUN`, naming every port it opened, when Ctrl+C stopped the run.
+STOPPED = "The mission was stopped part way. "
 
 
 class MissionRefused(Exception):
@@ -431,13 +437,21 @@ def main(argv: list[str] | None = None) -> int:
         if said:
             print("\n".join([*said, NOTHING_SENT]))
             return 1
-        run = MissionRunner(device_manager_sender(dm, bindings),
-                            is_armed=lambda p: p in armed).run(plan)
+        try:
+            run = MissionRunner(device_manager_sender(dm, bindings),
+                                is_armed=lambda p: p in armed).run(plan)
+        except KeyboardInterrupt:
+            print(STOPPED + MAY_RUN.format(ports=", ".join(bindings)))
+            return 130
     finally:
         dm.shutdown()
     for r in run.results:
         print(f"  {r.status.value:14} {r.port} <- {r.command!r}"
               + (f"  ({r.detail})" if r.detail else ""))
+    went = dict.fromkeys(r.port for r in run.results
+                         if r.status in (StepStatus.SENT, StepStatus.NOT_KNOWN))
+    if went:
+        print(MAY_RUN.format(ports=", ".join(went)))
     return 0 if run.ok else 1
 
 

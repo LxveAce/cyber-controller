@@ -21,6 +21,7 @@ from tests.support.sim_devices import plug
 from tests.support.sim_gate import PROMPT, Gate
 from tests.support.sim_marauder import Marauder
 from tests.test_marauder_number_asked_through_the_reader import feed
+from tests.test_target_action_run import flush_failed, not_written
 
 NOTHING_SENT = "Nothing was sent to any board."
 
@@ -308,3 +309,77 @@ def test_a_line_is_not_sent_once_the_link_it_was_checked_on_changed(tmp_path, ca
     assert out[1] == ("  failed         COM3 <- 'stopscan'  (SendRefused: COM3 is not the "
                       "connection this was started on. Nothing was sent.)")
     assert code == 1
+
+
+MAY_RUN = ("Lines went, or may have gone, to {}. A board may still be running what it was sent. "
+           "This command does not stop it: unplug the board, or connect it in the workspace and "
+           "stop it there.")
+
+
+def raises_at_write(conn, failure: BaseException) -> None:
+    """The port raises after the board has received the line."""
+    write = conn.write
+
+    def written(text: str) -> None:
+        write(text)
+        raise failure
+
+    conn.write = written
+
+
+def test_the_command_ends_by_naming_the_ports_lines_went_to(tmp_path, capsys, boards, waits):
+    conns = boards(COM3=Marauder(), COM4=Marauder())
+
+    code = main([mission(tmp_path, ("COM4", "scan"), ("COM3", "scan")), "--execute"])
+
+    assert conns["COM4"].written == ["scan\n"] and conns["COM3"].written == ["scan\n"]
+    assert capsys.readouterr().out.splitlines()[-1] == MAY_RUN.format("COM4, COM3")
+    assert code == 0
+
+
+def test_a_port_whose_line_may_have_gone_is_named_too(tmp_path, capsys, boards, waits):
+    conns = boards(COM3=Marauder(), COM4=Marauder())
+    raises_at_write(conns["COM3"], flush_failed("list"))
+
+    code = main([mission(tmp_path, ("COM4", "scan"), ("COM3", "list"), ("COM4", "stopscan")),
+                 "--execute"])
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[1].startswith("  not-known      COM3 <- 'list'  (The app cannot tell whether")
+    assert out[-1] == MAY_RUN.format("COM4, COM3")
+    assert conns["COM4"].written == ["scan\n"]
+    assert code == 1
+
+
+@pytest.mark.parametrize("failure", [None, not_written("scan")], ids=["refused", "not-written"])
+def test_a_run_that_sent_nothing_names_no_port(tmp_path, capsys, boards, waits, failure):
+    conns = boards(COM3=Marauder())
+    if failure is not None:
+        def took_none(_text: str) -> None:
+            raise failure
+
+        conns["COM3"].write = took_none
+
+    main([mission(tmp_path, ("COM3", "attack -t deauth" if failure is None else "scan")),
+          "--execute"])
+
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 1 and "Lines went" not in out[0]
+    assert conns["COM3"].written == []
+
+
+def test_ctrl_c_during_the_run_names_every_port_it_opened(tmp_path, capsys, boards, waits):
+    conns = boards(COM3=Marauder(), COM4=Marauder())
+    raises_at_write(conns["COM4"], KeyboardInterrupt())
+
+    try:
+        code = main([mission(tmp_path, ("COM3", "scan"), ("COM4", "scan"), ("COM3", "list")),
+                     "--execute"])
+    except KeyboardInterrupt:
+        pytest.fail("Ctrl+C left the command with no word of what may still run")
+
+    assert capsys.readouterr().out.splitlines() == [
+        "The mission was stopped part way. " + MAY_RUN.format("COM3, COM4")]
+    assert code == 130
+    assert conns["COM3"].written == ["scan\n"]
+    assert not conns["COM3"].is_connected and not conns["COM4"].is_connected
