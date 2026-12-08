@@ -19,7 +19,6 @@ from src.core.serial_handler import (
     WriteReceipt,
     nothing_written,
 )
-from src.ui.web.app import SENT_NOT_KNOWN
 from tests.test_serial_write_receipt import _FakeSerial, _make_conn
 from tests.test_web_send_gate import (  # noqa: F401
     PROMPT_LINE,
@@ -30,7 +29,8 @@ from tests.test_web_send_gate import (  # noqa: F401
 )
 
 MAY_HAVE_REACHED = ("The command may have reached COM7. The write began and then failed, so the "
-                    "app cannot tell. Check the board before you send it again.")
+                    "app cannot tell. Check what the board printed in the Terminal. Do not send "
+                    "the command again until you know the board's state.")
 
 
 def _interrupted(conn):
@@ -268,7 +268,7 @@ NO_CHANNEL = "The device on COM7 has no text command channel."
 GATED = "COM7 is waiting at its Dead Man's Switch prompt. Nothing was sent. Unlock the board first."
 BROADCAST_GATED = ("COM7 is waiting at its Dead Man's Switch prompt. Nothing was sent to any "
                    "device. Unlock it or leave it out.")
-NOT_SURE = SENT_NOT_KNOWN.format(port="COM7")
+NOT_SURE = MAY_HAVE_REACHED
 CONTROL = ("Refusing to send command with embedded control character(s) ['0x1'] — possible "
            "command injection")
 

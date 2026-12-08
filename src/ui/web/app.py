@@ -116,7 +116,8 @@ def _world_outline_response(maps_dir: "Path | None" = None):
 _MAX_CONTENT_LENGTH = 256 * 1024
 _MAX_COMMAND_LEN = 256
 SENT_NOT_KNOWN = ("The command may have reached {port}. The write began and then failed, so the "
-                  "app cannot tell. Check the board before you send it again.")
+                  "app cannot tell. Check what the board printed in the Terminal. Do not send "
+                  "the command again until you know the board's state.")
 _MAX_LABEL_LEN = 64
 
 
