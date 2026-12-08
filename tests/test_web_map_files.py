@@ -289,7 +289,7 @@ def test_refuses_entire_file_over_its_named_ceiling(tmp_path, monkeypatch, kind,
     assert "points" not in result
 
 
-def test_text_size_refusal_reads_only_the_header(tmp_path, monkeypatch):
+def test_text_size_refusal_reads_only_header_from_held_file(tmp_path, monkeypatch):
     path = tmp_path / "large.wiglecsv"
     path.write_bytes(CSV.encode("utf-8"))
     monkeypatch.setattr(wardrive_import, "TEXT_FILE_LIMIT", len(CSV.encode()) - 1)
@@ -310,6 +310,9 @@ def test_text_size_refusal_reads_only_the_header(tmp_path, monkeypatch):
             reads.append(amount)
             return self.source.read(amount)
 
+        def fileno(self):
+            return self.source.fileno()
+
     def watched(name, *args, **kwargs):
         return WatchedFile(original(name, *args, **kwargs))
 
@@ -319,16 +322,38 @@ def test_text_size_refusal_reads_only_the_header(tmp_path, monkeypatch):
     assert reads == [16]
 
 
-def test_database_size_refusal_does_not_open_file(tmp_path, monkeypatch):
+def test_database_size_refusal_checks_held_file_before_reading(tmp_path, monkeypatch):
     path = tmp_path / "large.kismet"
     path.write_bytes(b"SQLite format 3\x00" + b"x" * 20)
     monkeypatch.setattr(wardrive_import, "DATABASE_FILE_LIMIT", len(path.read_bytes()) - 1)
+    original = builtins.open
+    reads = []
+
+    class WatchedFile:
+        def __init__(self, source):
+            self.source = source
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return self.source.__exit__(*args)
+
+        def fileno(self):
+            return self.source.fileno()
+
+        def read(self, amount=-1):
+            reads.append(amount)
+            return self.source.read(amount)
+
     with monkeypatch.context() as patched:
-        patched.setattr(builtins, "open", lambda *_args, **_kwargs: pytest.fail("opened a large DB"))
+        patched.setattr(builtins, "open", lambda name, *args, **kwargs: WatchedFile(
+            original(name, *args, **kwargs)))
         assert import_file(str(path))["code"] == "too_large"
+    assert reads == []
 
 
-def test_text_read_limit_catches_a_file_that_grew_after_stat(tmp_path, monkeypatch):
+def test_text_size_refusal_uses_fstat_when_earlier_size_is_stale(tmp_path, monkeypatch):
     path = tmp_path / "growing.wiglecsv"
     path.write_bytes(CSV.encode("utf-8"))
     info = path.lstat()
@@ -337,12 +362,43 @@ def test_text_read_limit_catches_a_file_that_grew_after_stat(tmp_path, monkeypat
 
     def old_size(self):
         if self == path:
-            return SimpleNamespace(st_mode=info.st_mode, st_size=100)
+            return SimpleNamespace(st_mode=info.st_mode, st_size=100,
+                                   st_dev=info.st_dev, st_ino=info.st_ino)
         return original(self)
 
     with monkeypatch.context() as patched:
         patched.setattr(Path, "lstat", old_size)
         assert import_file(str(path))["code"] == "too_large"
+
+
+def test_text_read_limit_catches_bytes_added_after_fstat(tmp_path, monkeypatch):
+    path = tmp_path / "growing.wiglecsv"
+    path.write_bytes(CSV.encode("utf-8")[:30])
+    monkeypatch.setattr(wardrive_import, "TEXT_FILE_LIMIT", 100)
+    original = builtins.open
+
+    class GrowingFile:
+        def __init__(self, source):
+            self.source = source
+            self.reads = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return self.source.__exit__(*args)
+
+        def fileno(self):
+            return self.source.fileno()
+
+        def read(self, amount=-1):
+            self.reads += 1
+            return self.source.read(amount) if self.reads == 1 else b"A" * 101
+
+    with monkeypatch.context() as patched:
+        patched.setattr(builtins, "open", lambda name, *args, **kwargs: GrowingFile(
+            original(name, *args, **kwargs)))
+        assert import_file(str(path)).get("code") == "too_large"
 
 
 def _database(path, count):

@@ -27,5 +27,6 @@ def register(app, *, requires_auth, requires_csrf, behind_proxy: bool) -> None:
         response = jsonify(result)
         response.headers["Cache-Control"] = "no-store"
         status = {"invalid_path": 400, "not_file": 400, "not_found": 404,
-                  "unreadable": 403, "too_large": 413}.get(result.get("code"), 422)
+                  "unreadable": 403, "too_large": 413, "capture_open": 409,
+                  "changed": 409}.get(result.get("code"), 422)
         return response, 200 if result["ok"] else status
