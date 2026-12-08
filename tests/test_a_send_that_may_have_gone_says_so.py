@@ -1019,3 +1019,106 @@ def test_an_arm_step_refused_before_the_port_is_told_in_the_app_s_own_words(
     assert (response.status_code, response.get_json()) == (400, {"error": words})
     assert conn.wire == [] and _records(rig, "arm_step") == []
     assert CODE not in response.get_data(as_text=True) + caplog.text
+
+
+NOT_SENT_ON_COM3 = ("The app failed while sending to COM3, before any of the line reached the "
+                    "port. The step was not sent to the board, which is as it was before this "
+                    "request.")
+MAY_HAVE_REACHED_COM3 = MAY_HAVE_REACHED.replace("COM7", "COM3")
+BROKE = "the write broke"
+TOOK_NONE = ("no receipt", "a receipt of no byte")
+
+
+def _breaking(conn, kind, state, asked=lambda _text: False):
+    """Fail each line outside *asked* with the given exception and receipt state. The
+    fake port takes two characters unless the receipt rules out a write.
+    """
+    write = conn.write
+
+    def broken(text):
+        if asked(text):
+            return write(text)
+        if state not in TOOK_NONE:
+            conn.wire.append((text + conn.line_ending)[:2])
+        raise _with_receipt(kind, state)
+    conn.write = broken
+
+
+def _truth(kind, state):
+    return ("not_written" if state == "a receipt of no byte"
+            else "refused" if state == "no receipt" and kind in (ValueError, SendRefused)
+            else "may_have_gone")
+
+
+def _typed_told(rig, _handlers, _monkeypatch):
+    response = rig.post("/api/command", {"port": "COM3", "command": "help"})
+    return {(400, None, BROKE): "refused", (500, None, NOTHING_SENT_ON_COM3): "not_written",
+            (502, "unknown", MAY_HAVE_REACHED_COM3): "may_have_gone"}.get(
+        (response.status_code, response.get_json().get("status"), response.get_json()["error"]))
+
+
+def _socket_told(rig, handlers, monkeypatch):
+    (said,) = _terminal(rig, handlers, monkeypatch)
+    return {f"[{BROKE}]": "refused", f"[{NOTHING_SENT_ON_COM3}]": "not_written",
+            f"[{MAY_HAVE_REACHED_COM3}]": "may_have_gone"}.get(said[1]["line"])
+
+
+def _broadcast_told(rig, handlers, monkeypatch):
+    sent, unknown, failed, (row,) = _broadcast(rig, handlers, monkeypatch)
+    return {(0, 0, 1, None, BROKE): "refused", (0, 0, 1, None, NOTHING_SENT_ON_COM3): "not_written",
+            (0, 1, 0, "unknown", MAY_HAVE_REACHED_COM3): "may_have_gone"}.get(
+        (sent, unknown, failed, row.get("status"), row["error"]))
+
+
+def _arm_told(rig, _handlers, _monkeypatch):
+    response = rig.post("/api/arm", {"port": "COM3", "step": "confirm", "code": CODE})
+    assert CODE not in response.get_data(as_text=True)
+    return {(400, BROKE): "refused", (400, REFUSED_ON_COM3): "refused",
+            (500, NOT_SENT_ON_COM3): "not_written", (500, NOT_KNOWN_ON_COM3): "may_have_gone"}.get(
+        (response.status_code, response.get_json()["error"]))
+
+
+#: Each route of a typed line or an arm step: how it is asked, the record it keeps.
+ROUTES_TOLD = {"typed": (_typed_told, "serial_command"),
+               "socket": (_socket_told, "serial_command_ws"),
+               "Broadcast": (_broadcast_told, "serial_broadcast"),
+               "arm": (_arm_told, "arm_step")}
+AN_UNREADABLE_RECEIPT = "a receipt whose reading raises AttributeError"
+ORDINARY_ROWS = ((ValueError, "no receipt"), (SendRefused, "no receipt"),
+                 (OSError, "a receipt of no byte"),
+                 (OSError, "a receipt of a write that may have gone"))
+
+
+@pytest.mark.parametrize("kind,state", [
+    *((kind, AN_UNREADABLE_RECEIPT) for kind in (ValueError, SendRefused)), *ORDINARY_ROWS],
+    ids=lambda value: getattr(value, "__name__", value))
+@pytest.mark.parametrize("route", ROUTES_TOLD)
+def test_each_route_tells_what_the_port_took(rig, socket_handlers, monkeypatch, route, kind,
+                                             state):
+    told, action = ROUTES_TOLD[route]
+    conn = rig.open("COM3", firmware="lxveos" if route == "arm" else "marauder")
+    rig.start()
+    _breaking(conn, kind, state)
+    truth = _truth(kind, state)
+
+    assert told(rig, socket_handlers, monkeypatch) == truth
+    assert conn.wire == ([] if state in TOOK_NONE else ["he" if route != "arm" else "ar"])
+    assert [bool(d.get("not_known")) for d in _records(rig, action)] == (
+        [True] if truth == "may_have_gone" else [])
+
+
+@pytest.mark.parametrize("state", [state for state in RECEIPT_STATES if state not in TOOK_NONE]
+                         + list(TOOK_NONE))
+def test_a_target_action_tells_a_refusal_by_what_the_port_took(ws, state):
+    conn = ws.board("COM3")
+    ws.start()
+    key = ws.found("COM3")
+    _breaking(conn, SendRefused, state, asked=lambda text: text.startswith("info -a "))
+
+    answer = ws.run(run_body(key, port="COM3"))
+
+    went = state not in TOOK_NONE
+    assert conn.wire == [QUESTION] + (["se"] if went else [])
+    assert answer.status_code == (502 if went else 400)
+    assert any(record.get("not_known") == FIRST_LINE
+               for record in _target_records(ws)) is went
