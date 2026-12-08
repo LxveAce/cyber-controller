@@ -360,6 +360,7 @@ def test_two_starts_of_one_typed_name_are_sent_under_two_names(rig, fake):
     rig.post("/api/ruview/recording/stop")
     second = rig.post("/api/ruview/recording/start", {"id": "walk-01"}).get_json()
 
+    assert "success" in first and "success" in second, f"a start was not sent: {first} {second}"
     assert first["success"] is True and second["success"] is True
     assert first["recording_id"] != second["recording_id"]
     assert sorted(fake.recordings) == sorted([first["recording_id"], second["recording_id"]])
@@ -458,6 +459,7 @@ def test_a_default_start_whose_list_could_not_be_read_still_goes_and_says_so(
 
     assert reply.status_code == 200 and reply.get_json()["success"] is True
     assert reply.get_json()["recording_id"] == "walk_3f9a2c" == fake.recording_current_id
+    assert "note" in reply.get_json(), "the answer does not say the name was not checked"
     assert reply.get_json()["note"] == NOT_CHECKED
     assert fake.requests == [LIST, START]
     assert start_records(rig) == [
@@ -582,6 +584,7 @@ def test_a_typed_name_too_long_for_the_made_ending_is_refused_before_the_server_
     assert fake.requests == []
 
     longest = rig.post("/api/ruview/recording/start", {"id": "x" * 57}).get_json()
+    assert "success" in longest, f"a typed name of 57 characters was not sent: {longest}"
     assert longest["success"] is True and re.fullmatch(made_from("x" * 57), longest["recording_id"])
     assert len(longest["recording_id"]) == 64
 
@@ -617,6 +620,8 @@ def test_the_exact_name_on_a_yes_is_sent_as_typed_and_its_risk_is_kept(rig, fake
     rig.post("/api/ruview/recording/stop")
     fake.between = None
     rig.post("/api/ruview/recording/start", {"id": "walk-02", "exact": "yes"})
+    assert all("exact" in details for action, details in rig.audit.records
+               if action == "ruview_recording_start"), "a start is recorded without its exact word"
     assert [(details["id"], details["exact"]) for action, details in rig.audit.records
             if action == "ruview_recording_start"] == [
         ("walk-01", True), (fake.recording_current_id, False)]
@@ -639,6 +644,7 @@ def test_the_exact_name_takes_its_full_length(rig, fake):
 
     started = rig.post("/api/ruview/recording/start", {"id": "x" * 64, "exact": True}).get_json()
 
+    assert "success" in started, f"an exact name of 64 characters was not sent: {started}"
     assert started["success"] is True and started["recording_id"] == "x" * 64
 
 
@@ -728,7 +734,9 @@ def test_a_start_the_server_did_not_answer_may_have_begun(rig, fake):
 
     reply = rig.post("/api/ruview/recording/start", {"id": "walk-01"})
 
-    assert reply.status_code == 502 and reply.get_json()["problem"]["kind"] == "no_answer"
+    assert reply.status_code == 502
+    assert "problem" in reply.get_json(), "the answer does not say what the app saw"
+    assert reply.get_json()["problem"]["kind"] == "no_answer"
     sent = fake.recording_current_id
     assert re.fullmatch(made_from("walk-01"), sent), "it did begin"
     assert reply.get_json()["error"] == maybe_began(sent)
@@ -861,6 +869,7 @@ def test_a_start_whose_list_and_answer_were_both_lost_says_both(rig, fake, monke
 
     assert reply.status_code == 502
     assert reply.get_json()["error"] == maybe_began("walk_3f9a2c")
+    assert "note" in reply.get_json(), "the answer does not say the name was not checked"
     assert reply.get_json()["note"] == NOT_CHECKED
     assert fake.recording_current_id == "walk_3f9a2c"
     assert start_records(rig) == [
