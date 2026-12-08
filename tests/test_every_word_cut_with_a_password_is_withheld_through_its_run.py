@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.core.command_secrets import REMOVED, lines_without_secrets
+from src.core.command_secrets import REMOVED, lines_without_secrets, without_secrets
 
 
 def test_each_word_of_a_password_with_a_space_is_withheld_on_a_later_line():
@@ -74,3 +74,36 @@ def test_a_cost_a_word_after_a_password_in_its_line_is_withheld_in_the_run():
 ])
 def test_a_word_that_was_not_cut_out_is_kept(command, shown):
     assert lines_without_secrets([command]) == ([shown], True)
+
+
+def test_a_password_in_another_case_by_unicode_folding_is_withheld():
+    password = "ZXSTRASSE99"
+    shown, removed = lines_without_secrets([
+        f"join -a 0 -p {password}", "ssid -a -n zxstraße99",
+    ])
+
+    assert removed is True
+    assert shown == ["join -a 0 -p [removed]", "ssid -a -n [removed]"]
+
+
+def test_white_space_before_an_at_argument_does_not_keep_its_equal_name():
+    shown, removed = without_secrets('AT+CWJAP="ZXTAB99",\t"ZXTAB99"')
+
+    assert removed is True
+    assert shown == 'AT+CWJAP=[removed],[removed]'
+
+
+@pytest.mark.parametrize("command", [
+    'AT+CWJAP="ZXNB99",\u00a0"ZXNB99"', 'AT+CWJAP="ZXQ99","\tZXQ99"',
+    'AT+CWJAP="ZXQ99",\'ZXQ99\t\'', 'AT+CWJAP=\t"ZXK99","ZXK99"',
+    'AT+CWJAP="ZXK99" ,"ZXK99"', 'AT+CWJAP=" ZXK99\t","ZXK99"'],
+    ids=["a no-break space before it", "a tab inside its quotes", "a tab at its end",
+         "a tab before the name", "a no-break space after the name",
+         "white space inside the name's quotes"])
+def test_white_space_of_any_kind_around_a_password_is_left_aside(command):
+    assert without_secrets(command) == ("AT+CWJAP=[removed],[removed]", True)
+
+
+def test_a_word_left_out_by_its_folded_case_is_shown_as_typed_around_it():
+    assert lines_without_secrets(["join -a 0 -p Straße", "ssid -a -n STRASSE Home"]) == (
+        ["join -a 0 -p [removed]", "ssid -a -n [removed] Home"], True)

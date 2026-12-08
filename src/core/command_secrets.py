@@ -13,8 +13,8 @@ the end goes with it, because a password may hold spaces and where it ends canno
 lines of a run are commands of their own, each cut at its own password, and a line that ends
 where its password is due takes the next line with it. A word that is the same as what was taken
 out, or as one of its words, in its command or in another line of the run, goes too, its case
-and quotes aside: a network name typed as its own password would show it, and so would the
-second word of a password with a space.
+and the quotes and white space around it aside: a network name typed as its own password would
+show it, and so would the second word of a password with a space.
 
 A command is split at every space and, for an AT command, at every comma, whatever quotes it has.
 A firmware that reads quotes sees fewer and longer words than that, never more, so the cut falls
@@ -59,6 +59,8 @@ _WORD = re.compile(r"\S+")
 _AT = re.compile(r"\s*AT\+", re.IGNORECASE)
 #: Split on spaces, commas and equals signs so an embedded AT command is still checked.
 _PART = re.compile(r"[^\s,=]+")
+#: The quotes and white space at an end of a field, left aside when it is held against a password.
+_EDGE = re.compile(r"[\s\"']*")
 
 
 def _fields(line: str) -> list[tuple[int, str]]:
@@ -170,9 +172,12 @@ def _cut(fields: list[tuple[int, str]]) -> int | None:
 
 
 def _compared(field: str) -> str:
-    """*field* as it is held against a password taken out: its case, and the quotes and blanks at
-    its ends, left aside."""
-    return field.strip("\"' ").lower()
+    """*field* as it is held against a password taken out: its case folded (``ß`` is ``ss``),
+    and the quotes and white space of any kind at its ends, a tab or a no-break space too, left
+    aside."""
+    start = _EDGE.match(field).end()
+    end = len(field) - _EDGE.match(field[::-1]).end()
+    return field[start:end].casefold()
 
 
 def _values(cut: str, fields: list[tuple[int, str]], at: int) -> set[str]:
@@ -197,12 +202,12 @@ def lines_without_secrets(lines: Sequence[str]) -> tuple[list[str], bool]:
     password is due, after a flag or a name that says one follows, has it in the first word of
     the next line: that line goes whole, as the rest of a line does after a password in it.
 
-    A whole field of any line of the run that is the same as a password taken out, its case and
-    its quotes aside, goes too: a network name typed as its own password, or the password again
-    in a later line. What a cut took is held whole and word by word, and so is the field the
-    cut falls in, from the cut to that field's end: the second word of a password with a space
-    and a second password after the first go wherever they stand. A line that went whole is
-    what was taken of it. A part of a field is kept.
+    A whole field of any line of the run that is the same as a password taken out, as
+    ``_compared`` holds them, goes too: a network name typed as its own password, or the
+    password again in a later line. What a cut took is held whole and word by word, and so is
+    the field the cut falls in, from the cut to that field's end: the second word of a password
+    with a space and a second password after the first go wherever they stand. A line that went
+    whole is what was taken of it. A part of a field is kept.
     """
     # Each line as what is kept of it, the whole fields in that, and whether its end went.
     kept: list[tuple[str, list[tuple[int, str]], bool]] = []
