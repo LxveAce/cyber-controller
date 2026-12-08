@@ -598,6 +598,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - An automatic rule now judges its command by the board's name when the board's firmware is not set, as a typed command is judged. A rule that was enabled as safe no longer sends a command that the named firmware marks dangerous, such as BlueStress's START, unless it was armed. The board's terminal says the rule did not fire. To arm it, disable the rule and enable it again.
 - A macro's progress message no longer shows a password in the step it sends. `join -a 0 -p <password>` is shown as `join -a 0 -p [removed]`, as the activity log records it, whether the password is in the macro or typed in when it runs, and a step that holds only the password of the step before it is shown as `[removed]`. The board still gets every step as it is. A board that repeats a command it was sent shows it in the terminal as before.
 - A macro step whose write failed after it may have begun is no longer reported as a send error. The macro now stops and says that the step may have reached the board and the app cannot tell, names that step without its password, says which later steps were not sent, and asks you to check the board before you play it again. A step that was refused, or whose write took none of its bytes, is reported as before.
+- An Nmap scan whose tool ends between exit checks now keeps its hosts and reports the exit code. If the code cannot be read after the tool ends, the scan fails with that uncertainty in its message.
 
 ## [2.0.1] — 2026-09-04
 
