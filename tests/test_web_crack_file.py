@@ -446,7 +446,8 @@ def test_a_reservation_that_fails_leaves_the_crack_free(rigs, owned, monkeypatch
 
     assert owned["owner"] == IDLE and running(rig) == [] and rig.started == []
     assert answer.status_code == 500
-    assert answer.get_json() == {"error": crack_file_api.NOT_STARTED}
+    assert answer.get_json() == {
+        "error": "The crack could not be started, so nothing was cracked. Start it again."}
     assert rig.received() == ([], [])
     assert rig.crack(data).status_code == 202
     _lines, (done,) = rig.received()
@@ -728,6 +729,7 @@ def test_a_file_run_is_told_only_to_sockets_made_at_this_computer(rigs, tmp_path
     for name, socket in {"made here": rig.socket, **elsewhere}.items():
         assert said(socket) == run_said("Lab net", key), name
         assert socket.is_connected(), name
+    assert store.get(key).password == PASSPHRASE
 
 
 def test_behind_a_trusted_proxy_no_socket_is_told_a_file_run(rigs, tmp_path):
@@ -757,7 +759,8 @@ def test_a_socket_that_connects_during_a_file_run_is_told_the_rest_only_if_made_
         return crack_pipeline.CrackResult(detail="let go")
 
     monkeypatch.setattr(crack_pipeline, "crack_file", crack_file)
-    assert rig.crack(asked_for(capture(tmp_path), wordlist(tmp_path, PASSPHRASE))).status_code == 202
+    data = asked_for(capture(tmp_path), wordlist(tmp_path, PASSPHRASE))
+    assert rig.crack(data).status_code == 202
     try:
         assert entered.wait(30)
         here = socket_at(rig, "127.0.0.1", "localhost")

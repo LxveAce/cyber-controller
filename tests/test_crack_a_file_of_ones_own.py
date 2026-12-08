@@ -263,6 +263,24 @@ def test_stop_ends_the_native_engine_within_one_key(monkeypatch, tmp_path, stop_
     assert result.detail == "stopped" and result.cracked is False
 
 
+def test_stop_ends_the_native_engine_on_a_list_of_lines_that_are_no_key(tmp_path):
+    from src.core import native_crack as nc
+
+    words = tmp_path / "words.txt"
+    words.write_bytes(b"short\n" * 10)
+    asked = []
+
+    def stop():
+        asked.append(True)
+        return True
+
+    hs = nc.Handshake("pmkid", "net", bytes(6), bytes(6), essid_bytes=b"net", pmkid=bytes(16))
+    result = nc.crack([hs], str(words), None, stop, progress_every=4)
+
+    assert result.detail == "stopped" and result.tried == 0
+    assert asked == [True]
+
+
 def test_the_native_engine_says_its_progress_every_so_many_lines(monkeypatch, tmp_path):
     result, _after, said = native_run(monkeypatch, tmp_path, progress_every=2)
     assert said == [f"[native] scanned {n} lines, tried {n - 1} candidate(s)…"
