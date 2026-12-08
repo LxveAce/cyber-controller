@@ -2866,10 +2866,15 @@ def create_app(
     @requires_csrf
     def api_web_password():
         """Set/change the web login password from the UI (no env vars). The caller is already
-        authenticated, which authorizes the change; the new password is hashed (scrypt) and saved
-        owner-only, and takes effect immediately + on every future start. Optionally also renames the
-        login user. Sending ``{"reset": true}`` deletes the saved password so CC reverts to CC_WEB_PASS
-        or a one-time password on next start."""
+        authenticated and the request must be made at this computer, which together authorize the
+        change; the new password is hashed (scrypt) and saved owner-only, and takes effect
+        immediately + on every future start. Optionally also renames the login user. Sending
+        ``{"reset": true}`` deletes the saved password so CC reverts to CC_WEB_PASS or a one-time
+        password on next start."""
+        if not gate_api.made_here(bool(trusted_proxy_ips)):
+            return jsonify({"error": "The web login password is changed only at this computer: in "
+                                     "the app's own window, or in a browser on it. Nothing was "
+                                     "changed."}), 403
         from src.security import web_auth
         data = _json_body()
         if bool(data.get("reset")):

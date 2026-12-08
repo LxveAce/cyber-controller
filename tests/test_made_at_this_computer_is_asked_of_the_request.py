@@ -395,17 +395,13 @@ def web_password(asked):
 HELD = [gate_drives, gate_password, os_choices, diagnostics_report, activity_log_clear,
         firmware_file_upload, flash_file_at_a_place]
 ASKED_NOW = [host_shell_open, generated_password, nmap_program, web_password]
-NOT_ASKED_YET = {web_password}
 
 
 def _sweep():
     for row in HELD + ASKED_NOW:
         forms = [FORWARDED, BEHIND_A_PROXY, RELAYED] + ([MADE_HERE] if row in ASKED_NOW else [])
         for form in forms:
-            marks = ([pytest.mark.xfail(strict=True, reason="the route asks the bind alone")]
-                     if row in NOT_ASKED_YET and form is not MADE_HERE else [])
-            yield pytest.param(row, form, marks=marks,
-                               id=f"{row.__name__.replace('_', ' ')}, {form.name}")
+            yield pytest.param(row, form, id=f"{row.__name__.replace('_', ' ')}, {form.name}")
 
 
 @pytest.mark.parametrize("row, form", list(_sweep()))
@@ -476,3 +472,21 @@ def test_the_nmap_program_is_chosen_only_by_a_request_made_here(rig, reached, fo
     assert reached == [], "a program was run to see whether it is Nmap"
     assert "recon" not in app_settings.load_settings()
     assert "recon_nmap_path" not in records.made
+
+
+@pytest.mark.parametrize("change", [SET, FORGET], ids=["set", "forget"])
+@pytest.mark.parametrize("form", NOT_MADE_HERE + [
+    pytest.param(FROM_THE_NETWORK, id=FROM_THE_NETWORK.name)])
+def test_the_web_login_password_is_changed_only_by_a_request_made_here(
+        rig, reached, monkeypatch, tmp_path, form, change):
+    watch_the_password_store(monkeypatch, reached)
+    r = rig(form)
+    generation, other = r.creds.generation, r.sign_in()
+
+    answer = r.ask("/api/web-password", "POST", json=change)
+
+    assert answer.status_code == 403 and answer.get_json() == {"error": PASSWORD_WORDS}
+    assert reached == []
+    assert r.creds.verify("admin", PASS) and r.creds.generation == generation
+    assert not (tmp_path / "web_auth.json").exists()
+    assert r.ask("/api/health", client=other).status_code == 200, "another session was signed out"
