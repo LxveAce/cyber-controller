@@ -781,6 +781,42 @@ def test_the_list_the_older_page_and_the_flash_route_know_the_firmwares_of_the_s
     assert posted.status_code == 404
 
 
+def test_every_list_and_lookup_keep_the_profiles_loaded_at_start(monkeypatch, tmp_path):
+    for name in ("bruce.json", "ghost_esp.json"):
+        (tmp_path / name).write_bytes((PROFILES_DIR / name).read_bytes())
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
+    made = _Rig(monkeypatch, _all_tools)
+    try:
+        (tmp_path / "marauder.json").write_bytes((PROFILES_DIR / "marauder.json").read_bytes())
+        (tmp_path / "ghost_esp.json").unlink()
+
+        listed = made.client.get("/api/firmware-list")
+        reform = made.client.get("/reform")
+        older = made.client.get("/flash")
+        accepted = _post(made, port=PORT, profile_id="Bruce")
+        new_flash = _post(made, port=PORT, profile_id="ESP32 Marauder")
+        removed_flash = _post(made, port=PORT, profile_id="GhostESP")
+        new_variants = made.client.get("/api/variants?profile=ESP32%20Marauder")
+        removed_variants = made.client.get("/api/variants?profile=GhostESP")
+    finally:
+        made.close()
+
+    assert (listed.status_code, reform.status_code, older.status_code) == (200, 200, 200)
+    assert [(row["name"], row["why"]) for row in listed.get_json()["rows"]] == [
+        ("Bruce", ""), ("GhostESP", "unreadable")]
+    reform_names = re.findall(r'<div class="fwrow(?: [^"]*)?"[^>]*data-name="([^"]*)"',
+                              reform.get_data(as_text=True))
+    assert reform_names == ["bruce", "ghostesp"]
+    assert _offered_on_the_older_page(older.get_data(as_text=True)) == ["Bruce"]
+    assert accepted.status_code == 200
+    assert made.engine.flashed == [(PORT, "Bruce")]
+    assert new_flash.status_code == new_variants.status_code == 404
+    assert removed_flash.status_code == 409
+    assert removed_flash.get_json() == {"error": flash_badges.UNREADABLE,
+                                        "why": "unreadable", "key": ""}
+    assert removed_variants.status_code == 400
+
+
 def _offered_on_the_older_page(page):
     choice = page.split('id="profile-select"', 1)[1].split("</select>", 1)[0]
     return [html.unescape(name) for name in re.findall(r'<option value="([^"]+)">', choice)]
