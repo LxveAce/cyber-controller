@@ -93,9 +93,12 @@ class Trail:
 
 
 class Rig:
-    """The app as the desktop window builds it, with a checker whose release list is the test's."""
+    """The app as the desktop window builds it, with a checker whose release list is the test's.
+    With *window* false the app has its token and no window has given the close hold its close
+    yet, as in a browser launch or before a desktop window is made."""
 
-    def __init__(self, *, desktop=True, local=True, proxies=None, checked=True, version="2.0.1"):
+    def __init__(self, *, desktop=True, window=True, local=True, proxies=None, checked=True,
+                 version="2.0.1"):
         self.rows, self.error, self.fetches = [], None, 0
         self.checker = uc.UpdateChecker(version, enabled=False, manual_cooldown_seconds=0,
                                         fetch=self._fetch, wall_clock=lambda: STAMP)
@@ -105,6 +108,8 @@ class Rig:
             availability=UpdateAvailability(self.checker) if checked else None,
             desktop_token="synthetic-bootstrap" if desktop else None,
             host_shell_loopback=local, trusted_proxies=proxies)
+        if desktop and window:
+            self.app.extensions["cc_close_hold"].on_safe(lambda: None)
 
     def _fetch(self):
         self.fetches += 1
@@ -245,6 +250,22 @@ def test_a_browser_is_not_offered_an_install(make):
     assert (answer["in_place"], answer["not_in_place"]) == (
         False, "An update is installed from the app's own window. In a browser, download it "
                "from the release page.")
+
+
+NOT_IN_WINDOW = ("An update is installed from the app's own window. In a browser, download it "
+                 "from the release page.")
+
+
+def test_a_token_with_no_window_is_not_offered_an_install_until_a_window_gives_its_close(make):
+    rig = make(window=False)
+    answer = rig.read()
+    assert (answer["in_place"], answer["not_in_place"], answer["release_page"]) == (
+        False, NOT_IN_WINDOW, updater.RELEASES_PAGE)
+    rig.check(TAG)
+    assert rig.read()["release_page"] == PAGE
+    rig.app.extensions["cc_close_hold"].on_safe(lambda: None)
+    answer = rig.read()
+    assert (answer["in_place"], answer["not_in_place"]) == (True, None)
 
 
 def test_the_release_page_is_the_one_the_last_check_offered(rig):
@@ -428,6 +449,19 @@ def test_a_browser_cannot_start_an_install(make, kept, download):
         "message": "An update is installed from the app's own window. In a browser, download "
                    "it from the release page."})
     assert kept == []
+
+
+def test_a_start_with_no_window_starts_nothing(make, kept, download):
+    rig = make(window=False)
+    rig.check(TAG)
+    assert refusal(rig.start()) == (403, {"error": "not_in_window", "message": NOT_IN_WINDOW})
+    assert kept == [] and download.calls == [] and started(rig) == []
+    answer = rig.read()
+    assert (answer["phase"], answer["tag"]) == ("idle", None)
+    rig.app.extensions["cc_close_hold"].on_safe(lambda: None)
+    assert rig.start().status_code == 202
+    assert len(kept) == 1
+    assert started(rig) == [("update_install_started", {"ip": "127.0.0.1", "tag": TAG})]
 
 
 @pytest.mark.parametrize("kind, platform, words", [
@@ -1014,6 +1048,25 @@ def test_a_restart_not_asked_in_the_window_at_this_computer_is_refused(make, opt
         assert answer.get_json()["message"] == (
             "An update is installed only at this computer, in the app's own window. Nothing "
             "was handed over.")
+
+
+def test_a_restart_asked_of_a_hold_with_no_window_hands_nothing_over(home, rig, kept, download,
+                                                                     applied):
+    stage(rig, kept)
+    bare = DesktopCloseHold(lambda: (), refuse("the begin of a close"))
+    bare.close_when_safe = refuse("the close")
+    rig.app.extensions["cc_close_hold"] = bare
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (403, {"error": "not_in_window",
+                                                              "message": NOT_IN_WINDOW})
+    assert applied == [] and rig.read()["phase"] == "staged"
+    assert not [entry for entry in started(rig) if entry[0] == "update_handed_over"]
+    assert (home.program / (NAME + ".new")).read_bytes() == CHECKED
+    hold = Hold(rig.app)
+    hold.free.set()
+    answer = rig.post(RESTART_PATH, RESTART)
+    assert (answer.status_code, answer.get_json()["phase"]) == (200, "handed_over")
+    assert len(applied) == 1 and hold.asked == 1
+    assert hold.safe.wait(60)
 
 
 @pytest.mark.parametrize("body", [{}, {"confirm": "yes"}, {**RESTART, "path": "C:/x.exe"},

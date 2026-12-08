@@ -124,10 +124,15 @@ def refused(status: int, error: str, message: str, **also):
 
 def register(app, *, requires_auth, requires_csrf, audit, availability, desktop: bool,
              local_only: bool, behind_proxy: bool) -> None:
-    """Add the ``/api/updates/install`` routes to *app*. *availability* is the app's update
-    check, *desktop* says the app was built for its own window, and *local_only* and
-    *behind_proxy* say what :func:`gate_api.made_here` needs to tell a request made here."""
+    """*availability* supplies update checks. *local_only* and *behind_proxy* describe local
+    access for gate_api.made_here. Even when *desktop* is true, ask the close hold about the
+    window on every request. The server starts before the window exists, and a browser launch
+    never has one.
+    """
     install, lock = Install(), threading.Lock()
+
+    def in_window() -> bool:
+        return desktop and app.extensions["cc_close_hold"].has_window
 
     def offered():
         """The last completed check of this run when it offered a release, else None."""
@@ -149,7 +154,7 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         return updater.release_page_url(check.latest_url) if check else updater.RELEASES_PAGE
 
     def state() -> dict:
-        reason = not_in_place(desktop) or not_stable(offered())
+        reason = not_in_place(in_window()) or not_stable(offered())
         with lock:
             phase, tag, progress, said = (install.phase, install.tag or None, install.progress,
                                           install.said())
@@ -198,14 +203,14 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
     def update_install_start():
         if not here():
             return refused(403, "not_here", NOT_HERE + " Nothing was downloaded.")
-        if not desktop:
+        if not in_window():
             return refused(403, "not_in_window", NOT_IN_WINDOW)
         body = request.get_json(silent=True)
         if (type(body) is not dict or set(body) != {"confirm", "tag"}
                 or body["confirm"] != "install-update" or type(body["tag"]) is not str):
             return refused(400, "invalid", SEND_INSTALL)
         tag = body["tag"]
-        reason = not_in_place(desktop)
+        reason = not_in_place(in_window())
         if reason is not None:
             return refused(409, "not_in_place", reason, release_page=release_page())
         if availability is None:
@@ -241,7 +246,7 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         """
         if not here():
             return refused(403, "not_here", NOT_HERE + " Nothing was handed over.")
-        if not desktop:
+        if not in_window():
             return refused(403, "not_in_window", NOT_IN_WINDOW)
         if request.get_json(silent=True) != {"confirm": "restart-to-install"}:
             return refused(400, "invalid", SEND_RESTART)
