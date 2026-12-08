@@ -67,8 +67,8 @@ ALLOWED = [
      'path)',
      OWN_FILE),
     ('src/security/audit_trail.py',
-     'log.warning("%d NUL bytes after the last record of %s were taken off", len(body) - cut '
-     '- len(last), path.name)',
+     'log.warning("%d NUL bytes after the last record of %s were taken off", nuls.stop - '
+     'nuls.start, path.name)',
      "How many NUL bytes were taken off, and the name of a file of the activity log with no "
      "folder. No text of the record."),
     ('src/security/audit_trail.py',

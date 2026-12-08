@@ -283,6 +283,21 @@ def _holds_a_whole(line: bytes) -> bool:
     return False
 
 
+def _padding(data: bytes) -> slice | None:
+    """Where the last run of NUL bytes in *data* lies when it follows a whole record on its line
+    (:func:`_holds_a_whole`): what a file system leaves where a power cut came before the last
+    bytes of a record were on the disk. None when there is none, or it follows anything else.
+    Whatever follows the run is no padding."""
+    end = data.rfind(b"\0") + 1
+    if not end:
+        return None
+    start = end - 1
+    while start and data[start - 1] == 0:
+        start -= 1
+    line = data.rfind(b"\n", 0, start) + 1
+    return slice(start, end) if _holds_a_whole(data[line:start]) else None
+
+
 def _tally(lines) -> tuple[int, int]:
     """How many of *lines* are records this version cannot read, and how many of those it could
     not check."""
@@ -647,12 +662,12 @@ class AuditTrail:
             self._persist_path = None
 
     def _mend_torn_tail(self, path: Path) -> None:
-        """Give a last line that holds a whole record (:func:`_holds_a_whole`) back its line end
-        when that alone was lost, and take off the NUL bytes after it, which is what a file
-        system leaves where a power cut came before the last bytes of the file were on the disk.
-        Nothing else is taken off. A last line that holds no whole record, as what a crash leaves
-        of an append, text, or NUL bytes alone, is kept byte for byte, and the next record sets
-        the file aside as it is and names the break (:meth:`_append`).
+        """Take off the NUL bytes that follow a whole record (:func:`_padding`), and give a last
+        line that holds a whole record (:func:`_holds_a_whole`) back its line end when that alone
+        was lost. No other byte is taken off: a blank or a line end after the NUL bytes stays. A
+        last line that holds no whole record, as what a crash leaves of an append, text, or NUL
+        bytes alone, is kept byte for byte, and the next record sets the file aside as it is and
+        names the break (:meth:`_append`).
 
         Only the end of the file is looked at. It is read whole when its last line is not whole,
         and a mend is then written atomically (temp -> fsync -> replace), never in place: a
@@ -668,15 +683,17 @@ class AuditTrail:
             if last is None or _holds_a_whole(last):
                 return
         data = path.read_bytes()
-        body = data.rstrip() if ends else data
-        cut = body.rfind(b"\n") + 1
-        last = body[cut:].rstrip(b"\0")
-        if not _holds_a_whole(last):
+        nuls = _padding(data)
+        kept = data if nuls is None else data[:nuls.start] + data[nuls.stop:]
+        cut = kept.rfind(b"\n") + 1
+        if cut < len(kept) and _holds_a_whole(kept[cut:]):
+            kept += b"\n"
+        if kept == data:
             return
-        if len(body) - cut > len(last):
+        if nuls is not None:
             log.warning("%d NUL bytes after the last record of %s were taken off",
-                        len(body) - cut - len(last), path.name)
-        _atomic_write_bytes(path, body[:cut] + last + b"\n")
+                        nuls.stop - nuls.start, path.name)
+        _atomic_write_bytes(path, kept)
         self._harden_perms(path)  # re-assert 0600 after rewriting the chain
 
     def _end_the_last_line(self, held: bool) -> None:

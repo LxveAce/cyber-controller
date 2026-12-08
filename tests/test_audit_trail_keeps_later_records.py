@@ -6,8 +6,11 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import itertools
 import json
 import os
+import random
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -676,6 +679,69 @@ def test_nul_bytes_taken_off_after_a_record_are_said_by_their_count(path, caplog
         f"{len(NULS)} NUL bytes after the last record of audit-trail.jsonl were taken off"]
     assert path.read_bytes().startswith(whole)
     assert AuditTrail(path).verify_integrity() == (True, -1)
+
+
+@pytest.mark.parametrize("damage, left", [
+    (b"\0 \n", b" \n"), (b"\0\t\r\n", b"\t\r\n"), (b"\0\n\n", b"\n\n"),
+    (b" \t\0\0\n", b" \t\n"), (b" \t\0\0", b" \t\n")],
+    ids=["a blank", "a tab and a carriage return", "a second line end", "blanks before",
+         "blanks before and no line end"])
+def test_a_start_takes_off_the_nul_bytes_after_a_record_and_no_other_byte(path, damage, left):
+    whole = records(path)
+    path.write_bytes(whole[:-1] + damage)
+
+    AuditTrail(path)
+
+    assert path.read_bytes() == whole[:-1] + left
+    assert [entry.action for entry in AuditTrail(path).entries] == ["flash"] * 3
+
+
+#: What follows the NUL bytes after a record: every run of up to three bytes drawn from a blank,
+#: a tab, a carriage return, a line end and a letter.
+AFTER_THE_NULS = [bytes(drawn) for size in range(4)
+                  for drawn in itertools.product(b" \t\r\nx", repeat=size)]
+
+
+@dataclass
+class Padded:
+    """Append *after* to a NUL-padded record. Track the repaired bytes, whether the
+    record retains its own line and its hash.
+    """
+    trail: AuditTrail
+    path: Path
+    after: bytes
+    left: bytes
+    shown: bool
+    hashed: str
+
+
+def padded(folder: Path, chance: random.Random, after: bytes) -> Padded:
+    folder.mkdir()
+    path = folder / "audit-trail.jsonl"
+    trail = AuditTrail(path)
+    trail.record("flash", {"n": 0})
+    hashed = trail.record("flash", {"n": 1}).entry_hash
+    whole = path.read_bytes()
+    path.write_bytes(whole[:-1] + b"\0" * chance.randint(1, 16) + after)
+    left = whole[:-1] + after
+    # A last line that holds the record and blanks alone is given back its line end.
+    last = left.rsplit(b"\n", 1)[-1]
+    if last.strip() and b"x" not in last:
+        left += b"\n"
+    return Padded(trail, path, after, left, b"x" not in after.split(b"\n")[0], hashed)
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_a_start_takes_off_only_the_nul_bytes_whatever_follows_them(path, seed):
+    chance = random.Random(seed)
+    for number, after in enumerate(AFTER_THE_NULS):
+        case = padded(path.parent / str(number), chance, after)
+
+        opened = AuditTrail(case.path)
+
+        assert case.path.read_bytes() == case.left, after
+        assert [entry.entry_hash for entry in opened.entries].count(case.hashed) == case.shown, (
+            after)
 
 
 @contextlib.contextmanager
