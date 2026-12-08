@@ -750,6 +750,9 @@ def nmap_path_kept() -> str:
 NMAP_OFF_THIS_COMPUTER = {
     "a share": ("/" + BS + HOST + BS + "share" + BS + "nmap.exe", SHARE),
     "a device": ("C:" + BS + "x" + BS + "COM3" + BS + "nmap.exe", device("COM3")),
+    # The path is answered before the name of its file.
+    "a share, of a file named otherwise": ("/" + BS + HOST + BS + "share" + BS + "ncat.exe",
+                                           SHARE),
 }
 
 
@@ -819,6 +822,17 @@ def test_a_flipper_folder_off_this_computer_is_never_handed_to_the_tool(
     assert flipper_tool.started == [], "qFlipper-cli was handed a folder off this computer"
     assert flipper_tool.built == [], "a command line was built with a folder off this computer"
     assert (answer.status_code, answer.get_json()) == (400, {"error": words})
+
+
+@pytest.mark.parametrize("op", ["backup", "restore"])
+def test_a_flipper_folder_is_checked_after_the_tool_is_found(client, monkeypatch, op):
+    """The route's own refusals keep their order: with no qFlipper-cli, that is what is said."""
+    monkeypatch.setattr(qflipper_tool, "find_qflipper",
+                        lambda: qflipper_tool.QFlipperTools(None, None, "PATH"))
+    answer = post(client, "/api/qflipper/control",
+                  {"op": op, "path": FOLDERS_OFF_THIS_COMPUTER["a share"][0]})
+    assert answer.status_code == 409
+    assert "not installed" in answer.get_json()["error"]
 
 
 @pytest.mark.parametrize("op", ["backup", "restore"])
