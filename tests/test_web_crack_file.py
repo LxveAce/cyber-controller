@@ -499,3 +499,127 @@ def test_a_file_is_cracked_by_its_path_only_at_this_computer(rigs, tmp_path, for
     assert read == [], "a file of this computer was asked about for a request made elsewhere"
     assert rig.started == [] and rig.records.made == []
     assert rig.received() == ([], [])
+
+
+@pytest.mark.parametrize("data", [[], "consent", 7])
+def test_a_body_that_is_no_object_is_refused_for_its_consent(rigs, data):
+    rig = rigs()
+    answer = rig.client.post("/api/crack/file", json=data, headers=HEADERS)
+    assert answer.status_code == 403 and answer.get_json() == {"error": CONSENT}
+    assert rig.started == []
+
+
+def test_blanks_around_the_paths_and_an_engine_left_out_or_empty_are_taken(rigs, tmp_path):
+    rig = rigs()
+    path, words = capture(tmp_path), wordlist(tmp_path, PASSPHRASE)
+    for data in ({"consent": True, "path": f"  {path} ", "wordlist": f" {words}  "},
+                 {"consent": True, "path": str(path), "wordlist": str(words), "engine": ""},
+                 {"consent": True, "path": str(path), "wordlist": str(words), "engine": "  "}):
+        answer = rig.crack(data)
+        assert answer.status_code == 202, (data, answer.get_json())
+        lines, (done,) = rig.received()
+        assert lines[0] == "[consent affirmed] own.pcap · words.txt · engine=native"
+        assert done["cracked"] is True
+
+
+def test_a_second_crack_is_told_one_is_running(rigs, held, tmp_path):
+    entered, release = held
+    rig = rigs(threads=True)
+    path, words = capture(tmp_path), wordlist(tmp_path, PASSPHRASE)
+    assert rig.crack(asked_for(path, words)).status_code == 202
+    assert entered.wait(30)
+    try:
+        second = rig.crack(asked_for(path, words))
+        assert second.status_code == 409
+        assert second.get_json() == {"error": "a crack is already running"}
+    finally:
+        release.set()
+        rig.join()
+
+
+def test_the_list_a_run_read_is_let_go_when_it_ends(rigs, installed, tmp_path):
+    rig = rigs()
+    assert rig.crack(asked_for(capture(tmp_path), installed)).status_code == 202
+    assert rig.client.delete("/api/wordlists/list.txt", headers=HEADERS).status_code == 200
+    assert not installed.exists()
+
+
+def test_stop_reaches_the_native_engine_of_a_file(rigs, monkeypatch, tmp_path):
+    rig = rigs(threads=True)
+    entered, release = threading.Event(), threading.Event()
+
+    def crack_file(capture, wordlist, engine, on_line, *, should_stop=None, on_proc=None):
+        entered.set()
+        assert release.wait(30), "the test never let the crack go"
+        return crack_pipeline.CrackResult(detail=f"asked to stop: {should_stop()}")
+
+    monkeypatch.setattr(crack_pipeline, "crack_file", crack_file)
+    data = asked_for(capture(tmp_path), wordlist(tmp_path, PASSPHRASE))
+    assert rig.crack(data).status_code == 202
+    assert entered.wait(30)
+    try:
+        assert rig.client.post("/api/crack/stop", json={}, headers=HEADERS).status_code == 200
+    finally:
+        release.set()
+        rig.join()
+    _lines, (done,) = rig.received()
+    assert done["detail"] == "asked to stop: True"
+
+
+def test_a_stop_before_a_run_does_not_stop_it(rigs, monkeypatch, tmp_path):
+    rig = rigs()
+
+    def crack_file(capture, wordlist, engine, on_line, *, should_stop=None, on_proc=None):
+        handle = tool_process.CaptureHandle()
+        on_proc(handle)
+        return crack_pipeline.CrackResult(
+            detail=f"stop {should_stop()}, cancelled {handle.is_cancelled()}")
+
+    monkeypatch.setattr(crack_pipeline, "crack_file", crack_file)
+    assert rig.client.post("/api/crack/stop", json={}, headers=HEADERS).status_code == 200
+    data = asked_for(capture(tmp_path), wordlist(tmp_path, PASSPHRASE))
+    assert rig.crack(data).status_code == 202
+    _lines, (done,) = rig.received()
+    assert done["detail"] == "stop False, cancelled False"
+
+
+def test_a_key_is_said_with_its_network_or_its_address_and_as_bytes_when_not_text(
+        rigs, monkeypatch, tmp_path):
+    rig = rigs()
+    found = iter([
+        crack_pipeline.CrackResult(cracked=True, bssid="02:aa:bb:cc:dd:01", password="pa]s w0rd",
+                                   detail="key recovered"),
+        crack_pipeline.CrackResult(cracked=True, ssid="Lab net", password="",
+                                   password_hex="c328706173737730", detail="key recovered"),
+    ])
+    monkeypatch.setattr(crack_pipeline, "crack_file", lambda *a, **k: next(found))
+    path, words = capture(tmp_path), wordlist(tmp_path, PASSPHRASE)
+
+    assert rig.crack(asked_for(path, words, "aircrack")).status_code == 202
+    lines, (done,) = rig.received()
+    assert lines[-1] == "RECOVERED -> 02:aa:bb:cc:dd:01: pa]s w0rd"
+    assert done == {"cracked": True, "key": "", "ssid": "", "password": "pa]s w0rd",
+                    "password_hex": "", "detail": "key recovered"}
+
+    assert rig.crack(asked_for(path, words)).status_code == 202
+    lines, (done,) = rig.received()
+    assert lines[-1] == "RECOVERED -> Lab net: not text, bytes in hex: c328706173737730"
+    assert done == {"cracked": True, "key": "", "ssid": "Lab net", "password": "",
+                    "password_hex": "c328706173737730", "detail": "key recovered"}
+
+
+def test_a_found_key_reaches_the_run_s_log_and_its_end_and_nothing_else(rigs, tmp_path, caplog):
+    rig = rigs(store=saved_capture())
+    path, words = capture(tmp_path), wordlist(tmp_path, PASSPHRASE)
+
+    with caplog.at_level(logging.DEBUG):
+        answer = rig.crack(asked_for(path, words))
+    lines, (done,) = rig.received()
+
+    assert done["password"] == PASSPHRASE
+    assert any(PASSPHRASE in line for line in lines)
+    assert PASSPHRASE not in answer.get_data(as_text=True)
+    assert all(PASSPHRASE not in record.getMessage() for record in caplog.records)
+    assert all(PASSPHRASE not in repr(details) for _action, details in rig.records.made)
+    assert all(PASSPHRASE not in repr(vars(record)) for record in rig.store.all())
+    assert PASSPHRASE not in rig.client.get("/api/captures").get_data(as_text=True)

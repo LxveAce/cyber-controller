@@ -120,3 +120,26 @@ def test_a_whole_file_gives_every_handshake_it_was_built_with(tmp_path, shape, o
     assert found(wpa_capture.parse_capture(str(path))) == vectors.planted(built.records)
     assert {kind for kind, *_ in vectors.planted(built.records)} == {"pmkid", "eapol"}
     assert cracked_through_the_route_s_engine(path, tmp_path).cracked
+
+
+def test_a_pmkid_of_zeros_and_a_message_4_give_no_handshake(tmp_path):
+    import random
+    import struct
+
+    rng = random.Random("zeros and message 4")
+    net = vectors.Network(ap=b"\x02" + rng.randbytes(5), sta=b"\x02" + rng.randbytes(5),
+                          name=b"Lab net", passphrase=vectors.PASSPHRASE, pmkid=True,
+                          eapol=True, anonce=rng.randbytes(32), snonce=rng.randbytes(32))
+    first = bytearray(vectors.message_1(net)[0])
+    first[-16:] = bytes(16)  # the PMKID element closes message 1
+    fourth = bytearray(vectors.message_2(net)[0])
+    nonce_at = 24 + len(vectors.LLC_EAPOL) + 4 + 13
+    fourth[nonce_at:nonce_at + 32] = bytes(32)  # message 4 carries no nonce
+    frames = [vectors.beacon(net.ap, net.name)[0], bytes(first), bytes(fourth)]
+    data = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 105)
+    for frame in frames:
+        data += struct.pack("<IIII", 1, 0, len(frame), len(frame)) + frame
+    path = tmp_path / "zeros.pcap"
+    path.write_bytes(data)
+
+    assert wpa_capture.parse_capture(str(path)) == []

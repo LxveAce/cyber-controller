@@ -191,3 +191,25 @@ def test_an_engine_it_does_not_know_starts_nothing(tmp_path, scratch, stages, en
 
     assert str(refused.value) == "Choose the native, hashcat or aircrack engine."
     assert calls == [] and list(scratch.iterdir()) == []
+
+
+def test_a_hash_file_named_in_capitals_is_read_as_it_is(tmp_path, scratch, stages):
+    calls, _answers = stages
+    hashes = capture_file(tmp_path, "OWN.HC22000")
+
+    cp.crack_file(hashes, str(tmp_path / "words.txt"), "hashcat", print)
+
+    assert [call[:2] for call in calls] == [("hashcat", hashes)]
+    assert list(scratch.iterdir()) == []
+
+
+def test_a_scratch_folder_that_cannot_be_removed_leaves_the_result_as_it_is(
+        tmp_path, scratch, stages, monkeypatch):
+    def refused(_path, *_args, **_kwargs):
+        raise OSError(32, "in use by another program")
+
+    monkeypatch.setattr(cp.shutil, "rmtree", refused)
+    result = cp.crack_file(capture_file(tmp_path, "own.pcap"), str(tmp_path / "words.txt"),
+                           "hashcat", print)
+
+    assert result.detail == "key not in wordlist" and result.tree_seen_gone is True
