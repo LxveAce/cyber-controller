@@ -225,13 +225,25 @@ def test_refuses_whole_import_above_point_ceiling(tmp_path, monkeypatch, format_
     assert "points" not in result
 
 
-def test_database_import_leaves_file_bytes_unchanged(tmp_path):
+def test_database_import_leaves_file_bytes_unchanged(tmp_path, monkeypatch):
     path = tmp_path / "sample.kismet"
     _database(path, 1)
     before = path.read_bytes()
-    result = import_file(str(path))
+    assert before[:16] == b"SQLite format 3\x00"
+    original = sqlite3.connect
+    opened = []
+
+    def observed(name, *args, **kwargs):
+        opened.append((name, kwargs.get("uri")))
+        return original(name, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(sqlite3, "connect", observed)
+        result = import_file(str(path))
+    assert result["ok"] is True, result
     assert result["format"] == "kismet"
     assert result["count"] == 1
+    assert opened == [(path.resolve().as_uri() + "?mode=ro&immutable=1", True)]
     assert path.read_bytes() == before
 
 
