@@ -50,7 +50,7 @@ from flask_socketio import SocketIO, emit
 
 from src.config import settings as app_settings
 from src.core import flash_backends, flash_badges, host_shell, node_provision, tool_process
-from src.core.action_resolver import _not_written
+from src.core.action_resolver import FailedWrite, failed_write
 from src.core.channel_survey import survey_channels
 from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
@@ -3018,13 +3018,13 @@ def create_app(
             heard = device_manager.send_text(port, command, origin=origin)
         except PortGated:
             return _gated(port)
-        except (SendRefused, ValueError) as refusal:
-            # A control character in the command, no live connection, or no text channel. The
-            # message names the reason and carries nothing sensitive.
-            return 400, {"error": str(refusal)}
         except Exception as failure:
+            end = failed_write(failure)
+            if end is FailedWrite.REFUSED:
+                # Pre-write refusals identify the problem without exposing command text.
+                return 400, {"error": str(failure)}
             log.exception("serial command failed on %s", port)
-            if _not_written(failure):
+            if end is FailedWrite.NOT_WRITTEN:
                 return 500, {"error": "internal error sending command"}
             return 502, {"status": "unknown", "port": port,
                          "error": SENT_NOT_KNOWN.format(port=port)}

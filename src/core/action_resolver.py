@@ -11,6 +11,7 @@ import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
@@ -407,16 +408,49 @@ def _log_sent(what: str, port: str, line: str) -> None:
     log.debug("%s sent to %s with details: %s", what, port, without_secrets(line)[0])
 
 
+#: What :func:`_receipt_of` gives for a failure that carries no receipt at all.
+_NO_RECEIPT = object()
+
+
+def _receipt_of(failure: Exception) -> object:
+    """The receipt *failure* carries, ``_NO_RECEIPT`` when it carries none, or ``None`` when
+    reading it raises."""
+    try:
+        return getattr(failure, "receipt", _NO_RECEIPT)
+    except Exception:  # noqa: BLE001 - an unreadable receipt is no proof that nothing went
+        return None
+
+
 def _not_written(failure: Exception) -> bool:
     """Whether the serial layer says that the write which raised *failure* put none of its
     bytes on the port. Only a receipt the serial layer made says so. Anything else in its
     place, or a receipt that raises when it is read, proves nothing."""
-    try:
-        receipt = getattr(failure, "receipt", None)
-    except Exception:  # noqa: BLE001 - an unreadable receipt is no proof that nothing went
-        return False
+    receipt = _receipt_of(failure)
     return (type(receipt) is WriteReceipt
             and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN)
+
+
+class FailedWrite(Enum):
+    """What a write that raised did, as a route that sends a person's line answers it."""
+
+    #: Refused before the port: none of it was handed to the port.
+    REFUSED = "refused"
+    #: The serial layer's receipt proves that the port took no byte of it.
+    NOT_WRITTEN = "not_written"
+    #: Some of it may be on the board.
+    MAY_HAVE_GONE = "may_have_gone"
+
+
+def failed_write(failure: Exception) -> FailedWrite:
+    """What the write that raised *failure* did: by its receipt first, and by its kind only
+    when it carries none. The serial layer gives a receipt to every failure raised once the
+    port was handed the write, so one with none was raised before it when it is a refusal of
+    the device layer or a ``ValueError``: a line with a control character or one its encoding
+    cannot carry. Any other failure with no receipt may have put the line on the board."""
+    if _receipt_of(failure) is _NO_RECEIPT:
+        return (FailedWrite.REFUSED if isinstance(failure, (SendRefused, ValueError))
+                else FailedWrite.MAY_HAVE_GONE)
+    return FailedWrite.NOT_WRITTEN if _not_written(failure) else FailedWrite.MAY_HAVE_GONE
 
 
 #: What a person is told when the board named another network at the number the action uses.
