@@ -148,7 +148,8 @@ def test_the_worst_one_name_does_lasts_until_the_board_s_next_row(board):
     after = engine.plan(BroadcastVerb.STOP_ALL)
 
     assert while_shut.skipped == [("COM7", "marauder", AT_GATE + ". STOP ALL sent this board "
-                                   "nothing. The board may still be transmitting.")] and not while_shut.concrete
+                                   "nothing. The board may still be transmitting.")]
+    assert not while_shut.concrete
     assert [c.lines for c in after.concrete] == [("stopscan",)]
 
 

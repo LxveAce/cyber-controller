@@ -314,8 +314,8 @@ class BroadcastEngine:
         def skipped(reason: str) -> None:
             if verb is BroadcastVerb.STOP_ALL:
                 if getattr(device, "firmware_forced", False):
-                    note = (CHOSEN_STOP_IDENTIFIED if self._dm.port_state(port) is PortState.IDENTIFIED
-                            else CHOSEN_STOP)
+                    note = (CHOSEN_STOP_IDENTIFIED
+                            if self._dm.port_state(port) is PortState.IDENTIFIED else CHOSEN_STOP)
                     reason += f" {note}"
                 reason = reason.rstrip(".") + ". " + STOP_ALL_NOT_SENT
             plan.skipped.append((port, fw or "(unknown)", reason))
@@ -471,8 +471,8 @@ class BroadcastEngine:
                             def lines_for(fw: str) -> tuple[tuple[str, ...], str]:
                                 nonlocal module, listen
                                 if not fw:
-                                    return (), (f"STOP ALL was skipped for {cc.port}: its firmware is "
-                                                "unknown.")
+                                    return (), (f"STOP ALL was skipped for {cc.port}: "
+                                                "its firmware is unknown.")
                                 module = get_protocol_module(fw)
                                 _, row = broadcast_capability(fw, BroadcastVerb.STOP_ALL)
                                 if row is None:
@@ -500,10 +500,11 @@ class BroadcastEngine:
                                 identified = stop_run.selection.identified
                                 actual = replace(cc, firmware=fw,
                                                  pre_commands=selected_lines[:-1],
-                                                 command=selected_lines[-1] if selected_lines else "")
+                                                 command=(selected_lines[-1]
+                                                          if selected_lines else ""))
                         else:
-                            outcome, written, detail = send_held(self._dm, cc.port, cc.binding,
-                                                                 cc.lines, origin, wait=wait)
+                            outcome, written, detail = send_held(
+                                self._dm, cc.port, cc.binding, cc.lines, origin, wait=wait)
                         if listen and outcome == "sent" and not detail:
                             heard.wait(self._answer_seconds)
                     finally:

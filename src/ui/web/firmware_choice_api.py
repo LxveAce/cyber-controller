@@ -24,7 +24,8 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
             return jsonify({"error": "firmware must be a name or empty"}), 400
         name = resolve_protocol_name(requested) if requested.strip() else ""
         if name is None:
-            return jsonify({"error": "firmware must name a registered firmware, not generic or raw"}), 400
+            return jsonify({"error": "firmware must name a registered firmware, "
+                                     "not generic or raw"}), 400
         if name and not can_choose_firmware(name):
             _, stop_row = broadcast_capability(name, BroadcastVerb.STOP_ALL)
             if stop_row is None:
@@ -34,7 +35,8 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
             return jsonify({"error": "This firmware needs its own answer. Press Identify to "
                                      "name the board."}), 400
         if name and getattr(dm.get_connection(port), "gateway_port", None):
-            return jsonify({"error": "This is a node link. Press Identify to name its firmware."}), 400
+            return jsonify({"error": "This is a node link. Press Identify to name "
+                                     "its firmware."}), 400
         state = dm.port_state(port)
         if state is None:
             return jsonify({"error": f"No active connection on {port}"}), 400
