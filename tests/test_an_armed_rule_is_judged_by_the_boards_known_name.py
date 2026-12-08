@@ -31,8 +31,8 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 class Fires:
     """An AutoRouter asking the hub's own question of a board, with what it sent and refused."""
 
-    def __init__(self, monkeypatch, device):
-        monkeypatch.setattr(app_settings, "load_settings", lambda: {})
+    def __init__(self, monkeypatch, device, saved):
+        monkeypatch.setattr(app_settings, "load_settings", lambda: saved)
         hub = SimpleNamespace(dm=SimpleNamespace(get_device=lambda _port: device))
         self.bus = EventBus()
         self.sent: list[str] = []
@@ -58,8 +58,8 @@ class Fires:
 def fires(monkeypatch):
     made: list[Fires] = []
 
-    def make(device):
-        made.append(Fires(monkeypatch, device))
+    def make(device, saved=None):
+        made.append(Fires(monkeypatch, device, saved or {}))
         return made[-1]
     yield make
     for each in made:
@@ -150,3 +150,14 @@ def test_a_target_named_as_the_boards_firmware_s_transmit_is_not_sent(fires):
 
     assert run.sent == []
     assert run.refused == ["the target's name reads as a dangerous command"]
+
+
+def test_with_confirmations_off_a_rule_on_a_board_known_by_its_name_fires(fires):
+    run = fires(SimpleNamespace(name="bluestress", firmware="", relays=""),
+                {"safety": {"confirm_dangerous": False}})
+    run.rule("START")
+
+    run.see()
+
+    assert run.sent == ["START"]
+    assert run.refused == []
