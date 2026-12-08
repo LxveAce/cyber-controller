@@ -660,6 +660,7 @@ def create_app(
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
     logs_api.register(app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit)
+    from src.ui.web import map_files_api; map_files_api.register(app, requires_auth, requires_csrf_header)
 
     # A process-local HMAC key keeps clients from deriving job owner IDs.
     from src.core import tool_jobs as _tool_jobs

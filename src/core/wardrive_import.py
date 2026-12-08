@@ -348,3 +348,22 @@ def kismet_db_to_points(path: str) -> "list[tuple[float, float, str, str]]":
             except Exception:  # noqa: BLE001
                 pass
     return list(best.values())
+
+
+def import_file(path: str) -> dict:
+    """Read one local wardrive file and return points for the web map."""
+    with open(path, "rb") as source:
+        head = source.read(16)
+        if head == b"SQLite format 3\x00":
+            fmt = "kismet"
+            points = kismet_db_to_points(path)
+        else:
+            text = (head + source.read()).decode("utf-8", "replace")
+            fmt = sniff_wardrive_format(text)
+            if fmt == "unknown":
+                return {"ok": False, "code": "unsupported", "message": "Unsupported wardrive format."}
+            points = wardrive_points(text)
+    if not points:
+        return {"ok": False, "code": "no_points", "message": "No mappable points found."}
+    return {"ok": True, "format": fmt, "count": len(points),
+            "points": [list(point) for point in points]}
