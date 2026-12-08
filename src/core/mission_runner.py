@@ -31,7 +31,7 @@ from src.core.mission_planner import (
     PlannedStep,
     plan_mission,
 )
-from src.models.mission import Mission
+from src.models.mission import Mission, StepCondition
 from src.protocols import resolve_protocol_name
 
 log = logging.getLogger(__name__)
@@ -54,6 +54,15 @@ class StepStatus(Enum):
     SENT = "sent"
     FAILED = "failed"
     REFUSED_UNSAFE = "refused-unsafe"
+    #: A step that runs only after the step before it succeeded, when that one did not.
+    NOT_RUN = "not-run"
+
+
+#: Why a step that runs only after the step before it succeeded was not sent.
+AFTER_REFUSED = "The step before it was refused, so this step was not sent."
+AFTER_NOT_RUN = "The step before it was not run, so this step was not sent."
+AFTER_LINE_LOW = ("The step before it went while that board's command line was not open, so "
+                  "this step was not sent.")
 
 
 class MissionRefused(Exception):
@@ -98,9 +107,17 @@ class MissionRun:
 
     @property
     def ok(self) -> bool:
-        """True when no step failed to send (refused-unsafe is a deliberate safety outcome, not a
-        failure)."""
+        """True when no step failed to send (refused-unsafe and not-run are deliberate safety
+        outcomes, not failures)."""
         return not self.failed
+
+
+def _why_not_after(before: StepResult) -> str:
+    """Why a step that runs only after *before* succeeded is not sent, or ``""`` when it is: a
+    step that went while a Flipper's command line was low is no success (its detail says so)."""
+    if before.status is StepStatus.SENT:
+        return AFTER_LINE_LOW if before.detail else ""
+    return AFTER_REFUSED if before.status is StepStatus.REFUSED_UNSAFE else AFTER_NOT_RUN
 
 
 def _default_armed(_port: str) -> bool:
@@ -144,9 +161,11 @@ class MissionRunner:
         """Execute *plan*'s active steps in order.
 
         Refuses a non-runnable plan up front (raises :class:`MissionRefused` — nothing is sent). For
-        each active step: an offensive verb on a non-ARMED port is recorded ``refused-unsafe`` and
-        skipped; otherwise the command is sent and ``delay_after`` is honoured. A send that raises
-        is recorded ``failed`` and **stops the chain** (later steps commonly depend on it).
+        each active step: a step that runs only after the one before it succeeded is recorded
+        ``not-run`` unless that one was sent; an offensive verb on a non-ARMED port is recorded
+        ``refused-unsafe`` and skipped; otherwise the command is sent and ``delay_after`` is
+        honoured. A send that raises is recorded ``failed`` and **stops the chain** (later steps
+        commonly depend on it).
         """
         if not plan.runnable:
             raise MissionRefused(
@@ -157,6 +176,12 @@ class MissionRunner:
         for pstep in plan.active_steps:
             step = pstep.step
             port, command = step.device_port, step.command
+
+            # The planner runs such a step only after another active one, so a result is there.
+            if step.condition is StepCondition.PREVIOUS_SUCCESS and (
+                    why := _why_not_after(results[-1])):
+                results.append(StepResult(pstep, StepStatus.NOT_RUN, why))
+                continue
 
             if self._classify is None:
                 danger, unknown = _danger_for(command, port, self._firmware_by_port)
@@ -253,16 +278,20 @@ def format_plan(plan: MissionPlan, *, armed_ports: Iterable[str] = (),
 
     active = plan.active_steps
     lines.append(f"  {len(active)} active step(s), ~{plan.total_delay:g}s total delay:")
+    before = ""  # what becomes of the step before, when it is not sent
     for i, pstep in enumerate(active, 1):
         step = pstep.step
         danger, unknown = _danger_for(step.command, step.device_port, selected)
         identity = ", firmware not known" if unknown else ""
-        if danger and step.device_port not in armed:
+        if step.condition is StepCondition.PREVIOUS_SUCCESS and before:
+            mark, before = f"NOT RUN (the step before it {before})", "will not run"
+        elif danger and step.device_port not in armed:
             mark = f"REFUSED ({danger}{identity}, {step.device_port} not ARMED)"
+            before = "will be refused"
         elif danger:
-            mark = f"send [{danger}{identity}, ARMED]"
+            mark, before = f"send [{danger}{identity}, ARMED]", ""
         else:
-            mark = "send [firmware not known]" if unknown else "send"
+            mark, before = "send [firmware not known]" if unknown else "send", ""
         delay = f" then wait {step.delay_after:g}s" if step.delay_after > 0 else ""
         lines.append(f"    {i}. {step.device_port} <- {step.command!r}  [{mark}]{delay}")
 

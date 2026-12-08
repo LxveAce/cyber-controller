@@ -2,26 +2,10 @@
 serial I/O. Mark each step with will_run or a skip_reason. Skipped steps add no delay because
 they never execute.
 
-A :class:`~src.models.mission.Mission` is a reusable, condition-gated sequence of per-device
-commands. This planner resolves a Mission plus a runtime :class:`MissionContext` (what is connected,
-what has been found) into an ordered :class:`MissionPlan` — the flat execution schedule, with every
-step marked ``will_run`` or carrying a ``skip_reason``. Like :class:`broadcast.BroadcastPlan`
-it has **no side effects and no serial I/O**: it decides *what* would run and in what order; a thin
-runner (later / elsewhere) actually sends the commands.
-
-Condition semantics (evaluated against the context, statically):
-
-* ``ALWAYS`` — always runs.
-* ``DEVICE_CONNECTED`` — runs only if the step's port (or ``condition_args["port"]``) is connected.
-* ``TARGET_FOUND`` — runs only if the context reports a target was found.
-* ``HANDSHAKE_CAPTURED`` — runs only if the context reports a captured handshake.
-* ``PREVIOUS_SUCCESS`` — a *structural* gate: runs only if some earlier step will run.
-  Whether that earlier step actually *succeeds* is a runtime fact the planner cannot know, so the
-  runner re-checks it at execution time; the plan reflects the best static view (skip when there is
-  provably no prior active step to succeed).
-
-Skipped steps are surfaced with a reason (never silently dropped) and contribute no delay to the
-timeline, because a step that does not execute cannot wait afterward.
+ALWAYS is unconditional. DEVICE_CONNECTED checks the step's port or its explicit port
+override. TARGET_FOUND and HANDSHAKE_CAPTURED use the supplied context. PREVIOUS_SUCCESS can
+only be ruled out statically if no earlier step is active. The runner checks whether the
+preceding active step was sent and records dependent steps as not run otherwise.
 """
 from __future__ import annotations
 
