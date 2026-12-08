@@ -54,7 +54,7 @@ MAY_HAVE_COUNTED = (
     "COM3 until it is connected again. Connect COM3 again and read what the board prints first: "
     "its prompt again, or the attempts it has left. If it prints nothing, check the board "
     "itself before you try again.")
-NOT_SENT = "internal error sending the unlock"
+NOT_SENT = "No byte of the password was sent to COM3. Check the connection, then try again."
 CANNOT_BE_SENT = ("The password has a character that cannot be sent to the board. Nothing was "
                   "sent.")
 

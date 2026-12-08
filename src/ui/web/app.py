@@ -127,6 +127,7 @@ GATE_NOT_KNOWN = (
     "until it is connected again. Connect {port} again and read what the board prints first: "
     "its prompt again, or the attempts it has left. If it prints nothing, check the board "
     "itself before you try again.")
+GATE_NOT_SENT = "No byte of the password was sent to {port}. Check the connection, then try again."
 _MAX_LABEL_LEN = 64
 
 
@@ -3131,7 +3132,7 @@ def create_app(
             # Name the failure without its text or traceback, so nothing typed here reaches the log.
             log.error("gate unlock failed on %s (%s)", port, type(exc).__name__)
             if _not_written(exc):
-                return jsonify({"error": "internal error sending the unlock"}), 500
+                return jsonify({"error": GATE_NOT_SENT.format(port=port)}), 500
             _audit("gate_unlock", user=session.get("user"), port=port, not_known=True)
             words = GATE_NOT_KNOWN.format(port=port, most=MOST_WRONG)
             unlocks_not_known[port] = words

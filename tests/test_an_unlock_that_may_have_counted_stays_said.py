@@ -227,19 +227,19 @@ def _raises(kind, taken):
 
 
 LINE = b"unlock guess\n"
-# Each way the review found the write to fail, what the stand-in's wire then held, the answer's
-# code, and the connection after it: its state, and whether the safety state lists its gate.
+# A reader can notice a closed port first and put the connection in its error state. Leave that
+# state unspecified for this case.
 FAILED_WRITES = {
-    "port closed before the write": (_closed, b"", 500, "CONNECTED", True),
-    "the port takes none": (_takes_none, b"", 500, "ERROR", False),
-    "the port takes three bytes": (_takes_three, LINE[:3], 502, "ERROR", False),
-    "flush fails after all": (_flush_fails, LINE, 502, "ERROR", False),
-    "OSError after none": (_raises(OSError, 0), b"", 502, "ERROR", False),
-    "OSError after three bytes": (_raises(OSError, 3), LINE[:3], 502, "ERROR", False),
-    "OSError after all": (_raises(OSError, len(LINE)), LINE, 502, "ERROR", False),
-    "ValueError after none": (_raises(ValueError, 0), b"", 502, "ERROR", False),
-    "ValueError after three bytes": (_raises(ValueError, 3), LINE[:3], 502, "ERROR", False),
-    "ValueError after all": (_raises(ValueError, len(LINE)), LINE, 502, "ERROR", False),
+    "port closed before the write": (_closed, b"", 500, None),
+    "the port takes none": (_takes_none, b"", 500, True),
+    "the port takes three bytes": (_takes_three, LINE[:3], 502, True),
+    "flush fails after all": (_flush_fails, LINE, 502, True),
+    "OSError after none": (_raises(OSError, 0), b"", 502, True),
+    "OSError after three bytes": (_raises(OSError, 3), LINE[:3], 502, True),
+    "OSError after all": (_raises(OSError, len(LINE)), LINE, 502, True),
+    "ValueError after none": (_raises(ValueError, 0), b"", 502, True),
+    "ValueError after three bytes": (_raises(ValueError, 3), LINE[:3], 502, True),
+    "ValueError after all": (_raises(ValueError, len(LINE)), LINE, 502, True),
 }
 MAY_HAVE_COUNTED = (
     "The password may have reached the Dead Man's Switch gate on COM3, and the gate may have "
@@ -253,7 +253,7 @@ MAY_HAVE_COUNTED = (
 
 @pytest.mark.parametrize("failure", list(FAILED_WRITES))
 def test_each_failed_write_leaves_the_connection_its_words_describe(rig, opened, failure):
-    breaks, wire_held, status, state, gate_listed = FAILED_WRITES[failure]
+    breaks, wire_held, status, broken = FAILED_WRITES[failure]
     board = _connect(rig, opened)
     wire = bytearray()
     breaks(board, wire)
@@ -262,12 +262,29 @@ def test_each_failed_write_leaves_the_connection_its_words_describe(rig, opened,
 
     assert (response.status_code, bytes(wire)) == (status, wire_held)
     conn = rig.dm.get_connection("COM3")
-    assert (conn.state.name, conn.is_connected) == (state, state == "CONNECTED")
-    assert bool(_state(rig)["gates"]) is gate_listed
+    if broken:
+        assert (conn.state.name, conn.is_connected) == ("ERROR", False)
+        assert _state(rig)["gates"] == []
     if status == 502:
         assert response.get_json() == {"status": "unknown", "error": MAY_HAVE_COUNTED}
         assert _state(rig)["unlocks_not_known"] == [{"port": "COM3", "words": MAY_HAVE_COUNTED}]
-        assert "Wait for the board's next line" not in MAY_HAVE_COUNTED
+
+
+NO_BYTE_SENT = ("No byte of the password was sent to COM3. Check the connection, then try "
+                "again.")
+
+
+@pytest.mark.parametrize("failure", ["port closed before the write", "the port takes none"])
+def test_a_password_of_which_no_byte_went_is_said_so(rig, opened, failure):
+    board = _connect(rig, opened)
+    FAILED_WRITES[failure][0](board, bytearray())
+
+    response = _unlock(rig, "guess")
+
+    assert (response.status_code, response.get_json()) == (500, {"error": NO_BYTE_SENT})
+    assert board.written() == b""
+    assert [action for action, _details in rig.audit.records] == []
+    assert _state(rig)["unlocks_not_known"] == []
 
 
 GATE = {"port": "COM3", "prompt": PROMPT_LINE, "notice": "", "attempts_left": None,
