@@ -932,3 +932,135 @@ def test_macro_play_asks_when_one_step_of_several_is_dangerous(qapp, monkeypatch
                           _recorded("STATUS", "START"), QMessageBox.No)
     assert len(asker.asked) == 1
     assert played == []
+
+
+def _safety(monkeypatch, confirm=True, suppress=False, acknowledged=True):
+    """Settings as a person set them: the two Safety switches and the one-time notice."""
+    import src.config.settings as settings
+    import src.ui.qt.device_tab as device_tab
+    import src.ui.qt.operate_tab as operate_tab
+
+    state = {"_disclaimer_ack": acknowledged,
+             "safety": {"confirm_dangerous": confirm, "suppress_all_warnings": suppress}}
+    for module in (settings, device_tab, operate_tab):
+        monkeypatch.setattr(module, "load_settings", lambda: state)
+
+
+@pytest.mark.parametrize("confirm,suppress", [(True, True), (False, False)])
+def test_macro_play_follows_the_setting_that_turns_questions_off(qapp, monkeypatch, tmp_path,
+                                                                 confirm, suppress):
+    _safety(monkeypatch, confirm=confirm, suppress=suppress)
+    asker, played = _play(qapp, monkeypatch, tmp_path, "bluestress", _recorded("START"),
+                          QMessageBox.No)
+    assert asker.asked == []
+    assert played == [True]
+
+
+def test_macro_play_asks_until_the_notice_is_acknowledged_whatever_the_setting(
+        qapp, monkeypatch, tmp_path):
+    _safety(monkeypatch, suppress=True, acknowledged=False)
+    asker, played = _play(qapp, monkeypatch, tmp_path, "bluestress", _recorded("START"),
+                          QMessageBox.No)
+    assert len(asker.asked) == 1
+    assert played == []
+
+
+def test_plain_catalog_commands_go_through_every_door_as_the_workspace_asks(qapp, monkeypatch,
+                                                                            tmp_path):
+    """Compare all eight Qt send paths with the workspace for each complete catalog command. Check
+    the bytes sent after confirmation and when questions are disabled.
+    """
+    from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
+    from src.models.action import ActionCategory, TargetAction
+    from src.models.target import TargetType
+    from src.ui.qt.macro_tab import MacroTab
+    from src.ui.qt.operate_tab import OperateTab
+    from tests.test_web_send_gate import Rig
+
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    tick = [0.0]
+
+    def clock():
+        tick[0] += 1.0
+        return tick[0]
+
+    apps: list = []
+    asked_at: dict[str, set] = {}
+    judged: set = set()
+    wrong = []
+    try:
+        for firmware in FIRMWARES:
+            route = Rig(monkeypatch, apps)
+            route.open("COM3", firmware)
+            route.start(clock=clock)
+            device = Device(port="COM3", firmware=firmware, connected=True)
+            device.arm_state = "armed"
+            dev, dev_conn = _devices_tab(qapp, device)
+            op_conn = _Conn()
+            op = OperateTab(_OneBoard(device, op_conn))
+            op._active_port = "COM3"
+            net, net_sent = _network_tab(qapp, device)
+            net_action = _TargetGate("network", monkeypatch, device)
+            tgt_action = _TargetGate("targets", monkeypatch, device)
+            board = _MacroBoard(device)
+            recorder = MacroRecorder(macros_dir=tmp_path / firmware)
+            monkeypatch.setattr(recorder, "play", lambda **kw: board.conn.written.extend(
+                step.command for step in kw["macro"].steps))
+            macro = MacroTab(recorder, board)
+            macro._port_combo.setCurrentIndex(macro._port_combo.findData("COM3"))
+            window, conns = _terminal(device)
+            quick, quick_conn = _quick_send(monkeypatch, device)
+            target = _plain_target(TargetType.AP)
+            for ci in _no_arg_names(firmware):
+                line = ci.name
+                if not line.strip():
+                    continue
+                _safety(monkeypatch)
+                reply = route.post("/api/command", {"port": "COM3", "command": line})
+                asks = reply.status_code == 403 and reply.get_json().get("needs_confirm") is True
+                if asks:
+                    judged.add((firmware, line))
+                action = TargetAction("Review", line, "", ActionCategory.UTILITY)
+                doors = (
+                    ("devices", lambda: _type(dev, line), dev_conn.written),
+                    ("operate", lambda: op._send(line, ci), op_conn.written),
+                    ("network command", lambda: net._run_device_cmd("COM3", line), net_sent),
+                    ("network action", lambda: net_action.fire(action, "COM3", target),
+                     net_action.lines),
+                    ("targets action", lambda: tgt_action.fire(action, "COM3", target),
+                     tgt_action.lines),
+                    ("macro", lambda: (setattr(macro, "_current_macro", Macro(
+                        name="Review", device_protocol=firmware,
+                        steps=[MacroStep(command=line)])), macro._on_play()),
+                     board.conn.written),
+                    ("terminal", lambda: _terminal_send(window, line), conns["COM3"].written),
+                    ("quick send", lambda: quick(line), quick_conn.written),
+                )
+                for mode in ("no", "yes", "off"):
+                    _safety(monkeypatch, suppress=mode == "off")
+                    asker = _answer(monkeypatch, QMessageBox.No if mode == "no" else
+                                    QMessageBox.Yes)
+                    for door, fire, written in doors:
+                        asker.asked.clear()
+                        written.clear()
+                        fire()
+                        lines = [item[-1] if isinstance(item, tuple) else item
+                                 for item in written]
+                        if asker.asked and mode != "off":
+                            asked_at.setdefault(door, set()).add((firmware, line))
+                        expect_asked = asks and mode != "off"
+                        expect_written = [] if asks and mode == "no" else [line]
+                        if bool(asker.asked) != expect_asked or lines != expect_written:
+                            wrong.append((door, mode, firmware, line, len(asker.asked), lines))
+    finally:
+        for app in apps:
+            app.extensions["cc_begin_close"]()
+        for app in apps:
+            app.extensions["cc_finish_close"]()
+    assert wrong == []
+    assert judged
+    assert {door: asked == judged for door, asked in asked_at.items()} == {
+        door: True for door in ("devices", "operate", "network command", "network action",
+                                "targets action", "macro", "terminal", "quick send")}
