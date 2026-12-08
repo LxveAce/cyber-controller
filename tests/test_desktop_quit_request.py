@@ -141,6 +141,44 @@ def test_a_quit_leaves_close_when_safe_able_to_close_the_window_later():
     assert closes == [True, True]
 
 
+def test_a_quit_after_end_now_does_not_tell_the_window_again():
+    told = []
+    hold = DesktopCloseHold(lambda: (erase(),), lambda: None)
+    # The window asks the hold again as its close begins, as both shells do.
+    hold.on_safe(lambda: told.append(hold.request().may_close))
+    assert hold.end_now().may_close
+    assert hold.quit().may_close
+    assert told == [True]
+
+
+def test_close_when_safe_after_an_accepted_quit_does_not_tell_the_window_again():
+    told, reported = [], threading.Event()
+    hold = DesktopCloseHold(lambda: (), lambda: None, wait=lambda: None)
+    report = hold._wait_and_report
+
+    def wait_and_report():
+        try:
+            report()
+        finally:
+            reported.set()
+
+    hold._wait_and_report = wait_and_report
+    hold.on_safe(lambda: told.append(True))
+    assert hold.quit().may_close
+    hold.close_when_safe()
+    assert reported.wait(GUARD)
+    assert told == [True]
+
+
+def test_a_quit_after_the_window_was_let_close_does_not_tell_it_again():
+    told = []
+    hold = DesktopCloseHold(lambda: (), lambda: None)
+    hold.on_safe(lambda: told.append(True))
+    assert hold.request().may_close
+    assert hold.quit().may_close
+    assert told == []
+
+
 def test_the_qt_window_closes_once_on_an_idle_quit_and_not_on_a_held_one():
     for active, closes in (((), 1), ((erase(),), 0)):
         saved = []
@@ -248,6 +286,9 @@ class World:
         self.pending = 0
         self.closes = 0
         self.closed_over = []
+        # The window may be told to close again only after it asked and was told no.
+        self.may_be_told = True
+        self.told_again = []
         self.quit_asks = 0
         self.in_quit = threading.local()
         self.gate = threading.Event()
@@ -290,10 +331,12 @@ class World:
     def asked_to_close(self):
         if getattr(self.in_quit, "on", False):
             self.quit_asks += 1
-        if self.deferred:
-            with self.window_lock:
-                self.pending += 1
-        else:
+        with self.window_lock:
+            if not self.may_be_told:
+                self.told_again.append(self.work())
+            self.may_be_told = False
+            self.pending += self.deferred
+        if not self.deferred:
             self.window_close()
 
     def window_close(self):
@@ -303,6 +346,8 @@ class World:
             if self.hold.request().may_close:
                 self.closed_over.append((self.work(), self.ended_now))
                 self.closes += 1
+            else:
+                self.may_be_told = True
 
     def quit(self):
         self.in_quit.on = True
@@ -380,29 +425,31 @@ class World:
         assert self.closes <= 1, where
         for work, ended_now in self.closed_over:
             assert not work or ended_now, f"{where}: the window closed over {work}"
-        assert self.quit_asks <= 1, where
+        assert self.told_again == [], f"{where}: the window was told to close again"
 
 
+# Each state: the calls that make it, whether the answer lets the window close, and whether the
+# quit tells the window. A window already told by end now, or already let close, is not told again.
 STATES = {
-    "idle": ((), True),
-    "board work running": (("start",), False),
-    "an OS image being written": (("start_os",), False),
-    "an OS image check the close stops": (("check_os",), False),
-    "a close already asked and held": (("start", "title_bar"), False),
-    "a close asked, then its work ended": (("start", "title_bar", "end"), True),
-    "a close dismissed": (("start", "title_bar", "dismiss"), False),
-    "end now asked": (("start", "title_bar", "end_now"), True),
-    "the runtime fenced, work still running": (("start", "title_bar", "when_safe"), False),
-    "the runtime fenced, work ended": (("start", "title_bar", "when_safe", "end"), True),
-    "an idle close already accepted": (("title_bar",), True),
-    "the fence fails": (("fail_fence",), False),
-    "the fence failed once before": (("fail_fence", "title_bar"), True),
+    "idle": ((), True, True),
+    "board work running": (("start",), False, False),
+    "an OS image being written": (("start_os",), False, False),
+    "an OS image check the close stops": (("check_os",), False, False),
+    "a close already asked and held": (("start", "title_bar"), False, False),
+    "a close asked, then its work ended": (("start", "title_bar", "end"), True, True),
+    "a close dismissed": (("start", "title_bar", "dismiss"), False, False),
+    "end now asked": (("start", "title_bar", "end_now"), True, False),
+    "the runtime fenced, work still running": (("start", "title_bar", "when_safe"), False, False),
+    "the runtime fenced, work ended": (("start", "title_bar", "when_safe", "end"), True, True),
+    "an idle close already accepted": (("title_bar",), True, False),
+    "the fence fails": (("fail_fence",), False, False),
+    "the fence failed once before": (("fail_fence", "title_bar"), True, True),
 }
 
 
 @pytest.mark.parametrize("state", list(STATES))
 def test_quit_answers_what_request_answers(state):
-    setup, may_close = STATES[state]
+    setup, may_close, tells = STATES[state]
     asked, quitted = World(), World()
     for world in (asked, quitted):
         for op in setup:
@@ -413,7 +460,7 @@ def test_quit_answers_what_request_answers(state):
     assert by_quit == by_request
     assert by_quit.may_close is may_close
     assert (quitted.begun, quitted.asked_before) == (asked.begun, asked.asked_before)
-    assert quitted.pending - before == int(may_close)
+    assert quitted.pending - before == int(tells)
     assert asked.pending == before
     for world in (asked, quitted):
         world.finish()
