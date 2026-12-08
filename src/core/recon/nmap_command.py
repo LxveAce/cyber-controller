@@ -180,23 +180,58 @@ def parse_command(text: str) -> NmapCommand:
     return classify(tuple(args))
 
 
-def recorded(args: tuple[str, ...]) -> str:
-    """The command as a scan keeps it: ``nmap`` and each word of *args* as ``shlex.join``
-    quotes it, with the value of --script-args written as [removed]. A script's password is
-    given there, and where it ends inside the value cannot be told without Nmap's own syntax
-    for script arguments, so the whole value goes. Nmap reads the next word as the value when
-    none follows =, also when that word is a target."""
-    end = args.index("--") if "--" in args else len(args)
-    words = [shlex.quote(token) for token in args]
+def _masks(words: list[str] | tuple[str, ...]) -> list[tuple[str, ...] | None]:
+    """For each word, None when the record keeps it, or the parts it keeps of it, with
+    [removed] in place of what lies between them.
+
+    The value of --script-args goes: a script's password is given there, and where it ends
+    inside the value cannot be told without Nmap's own syntax for script arguments, so the
+    whole value goes. Nmap reads the next word as the value when none follows =, also when
+    that word is a target."""
+    end = words.index("--") if "--" in words else len(words)
+    masks: list[tuple[str, ...] | None] = [None] * len(words)
     for index in range(end):
-        name, equals, _value = args[index].partition("=")
+        name, equals, _value = words[index].partition("=")
         option = _long_name(name)
         if len(option) > len("--script") and "--script-args".startswith(option):
             if equals:
-                words[index] = f"{name}={REMOVED}"
-            elif index + 1 < len(args):
-                words[index + 1] = REMOVED
-    return " ".join(("nmap", *words))
+                masks[index] = (f"{name}=", "")
+            elif index + 1 < len(words):
+                masks[index + 1] = ("", "")
+    return masks
+
+
+def _masked(word: str, kept: tuple[str, ...]) -> str:
+    return REMOVED.join(shlex.quote(part) if part else "" for part in kept)
+
+
+def recorded(args: tuple[str, ...]) -> str:
+    """The command as a scan keeps it: ``nmap`` and each word of *args* as ``shlex.join``
+    quotes it, with a secret written as [removed]."""
+    return " ".join(("nmap", *(shlex.quote(word) if kept is None else _masked(word, kept)
+                               for word, kept in zip(args, _masks(args)))))
+
+
+#: A word of the command line Nmap writes into the root of its XML: it ends at whitespace
+#: outside double quotes, and a backslash takes the next character as it is. A quote that is
+#: never closed runs to the end of the line.
+_LINE_WORD = re.compile(r'(?:\\(?:.|\Z)|"(?:\\(?:.|\Z)|[^"\\])*"?|[^ \t\n\r\f\v"\\])+',
+                        re.DOTALL)
+_LINE_QUOTING = re.compile(r'\\(.)|"', re.DOTALL)
+
+
+def recorded_line(line: str) -> str:
+    """The command line of an Nmap XML file as a scan keeps it: *line* as it is, with each
+    word that holds a secret written again as ``recorded`` writes it."""
+    found = list(_LINE_WORD.finditer(line))
+    words = [_LINE_QUOTING.sub(lambda quoting: quoting.group(1) or "", match.group())
+             for match in found]
+    parts, last = [], 0
+    for match, word, kept in zip(found, words, _masks(words)):
+        if kept is not None:
+            parts += [line[last:match.start()], _masked(word, kept)]
+            last = match.end()
+    return "".join([*parts, line[last:]])
 
 
 def build_argv(command: NmapCommand, binary: str, xml_path: str) -> list[str]:

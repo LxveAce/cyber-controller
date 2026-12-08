@@ -23,6 +23,7 @@ from .model import (
     Service,
     Trace,
 )
+from .nmap_command import recorded_line
 
 MAX_HOSTS = 262144
 MAX_PORTS = 65536
@@ -135,7 +136,7 @@ class NmapXmlFeed:
                 raise NmapXmlError("This file does not have an Nmap XML root.")
             self._root_seen = True
             element = Element(tag, attrs)
-            self._scan.command = element.get("args", "")
+            self._scan.command = recorded_line(element.get("args", ""))
             self._scan.scanner = " ".join(filter(None, (
                 element.get("scanner", ""), element.get("version", ""),
             )))

@@ -3,12 +3,14 @@ hosts dropped at capacity. A fake engine runs in temporary directories without s
 """
 from __future__ import annotations
 
+import json
 import shlex
+from xml.sax.saxutils import quoteattr
 
 import pytest
 
 from src.core.recon import nmap_xml
-from src.core.recon.model import Scan
+from src.core.recon.model import Scan, scan_to_json
 from src.core.recon.nmap_command import NmapCommandError, build_argv, parse_command, recorded
 from src.core.recon.nmap_runner import NmapInfo
 from src.core.recon.scan_store import ScanStore
@@ -177,6 +179,81 @@ def test_the_record_keeps_every_other_word_as_typed(tmp_path, text, targets, kep
 ])
 def test_a_script_argument_option_with_nothing_after_it_is_recorded_as_typed(args, kept):
     assert recorded(args) == kept
+
+
+SECRET = "Zq9vX7wQ"
+
+
+def nmap_line(argv: list[str]) -> str:
+    """*argv* as Nmap writes it into the root of its XML: each backslash and double quote with a
+    backslash before it, a word with whitespace in double quotes, the words joined by blanks."""
+    def quote(word: str) -> str:
+        escaped = word.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"' if any(blank in word for blank in " \t\n\r\f\v") else escaped
+    return " ".join(quote(word) for word in argv)
+
+
+def nmap_file(args: str) -> bytes:
+    """A whole Nmap XML file with *args* in its root, written as XML writes an attribute."""
+    return (f'<nmaprun scanner="nmap" args={quoteattr(args)} version="7.95">'
+            '<runstats><finished time="1" elapsed="0.5" exit="success"/></runstats>'
+            "</nmaprun>").encode()
+
+
+def holds_none_of(secret: str, text: str) -> bool:
+    """Whether *text* holds no four characters of *secret* in a row."""
+    return not any(secret[at:at + 4] in text for at in range(len(secret) - 3))
+
+
+IMPORTED_SECRETS = [
+    (f"nmap --script-args password={SECRET} -p 80 192.0.2.1",
+     "nmap --script-args [removed] -p 80 192.0.2.1"),
+    (f"nmap --script-args=user=admin,pass={SECRET} 192.0.2.1",
+     "nmap --script-args=[removed] 192.0.2.1"),
+    (f"nmap -script-args smbpassword={SECRET} 192.0.2.1", "nmap -script-args [removed] 192.0.2.1"),
+    (nmap_line(["nmap", "--script-args", f"password={SECRET[:4]} {SECRET[4:]}", "-p", "80",
+                "192.0.2.1"]),
+     "nmap --script-args [removed] -p 80 192.0.2.1"),
+    (nmap_line(["C:\\Program Files\\Nmap\\nmap.exe", f"--script-args=pass={SECRET[:4]} "
+                f'"{SECRET[4:]}\\', "192.0.2.1"]),
+     '"C:\\\\Program Files\\\\Nmap\\\\nmap.exe" --script-args=[removed] 192.0.2.1'),
+    # A quote Nmap never left open: where the value ends cannot be told, so the rest goes.
+    (f'nmap --script-args "password={SECRET[:4]} {SECRET[4:]} -p 80 192.0.2.1',
+     "nmap --script-args [removed]"),
+]
+
+
+@pytest.mark.parametrize("args, kept", IMPORTED_SECRETS)
+def test_an_imported_file_keeps_no_script_argument_value_in_its_command(args, kept):
+    assert nmap_xml.parse_nmap_xml(nmap_file(args)).command == kept
+
+
+@pytest.mark.parametrize("args", [args for args, _kept in IMPORTED_SECRETS])
+def test_a_saved_import_shows_no_script_argument_value_anywhere(tmp_path, args):
+    store = ScanStore(tmp_path / "scans")
+    service = ReconService(store)
+    data = nmap_file(args)
+
+    scan = service.import_xml(data, "imported")
+
+    for text in ((tmp_path / "scans" / scan.id / "scan.json").read_text(encoding="utf-8"),
+                 json.dumps([scan_to_json(item) for item in service.list()]),
+                 json.dumps(scan_to_json(store.load(scan.id)))):
+        assert holds_none_of(SECRET, text), text
+    assert (tmp_path / "scans" / scan.id / "nmap.xml").read_bytes() == data
+
+
+@pytest.mark.parametrize("args", [
+    "nmap -A 192.0.2.0/24",
+    "nmap -sn 10.0.0.5",
+    nmap_line(["C:\\Program Files\\Nmap\\nmap.exe", "-oX", "C:\\scans\\a b\\nmap.xml",
+               "--script", "http-title and safe", "--script-args-file", "args.txt",
+               "-p", "80", "--", "192.0.2.1"]),
+    'nmap  --script  "unclosed  192.0.2.1',
+    "",
+])
+def test_an_imported_command_with_no_secret_is_kept_word_for_word(args):
+    assert nmap_xml.parse_nmap_xml(nmap_file(args)).command == args
 
 
 def host_xml(address: str) -> bytes:
