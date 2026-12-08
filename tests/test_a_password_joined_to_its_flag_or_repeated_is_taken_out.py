@@ -157,13 +157,20 @@ def test_a_limit_a_report_still_shows_a_word_that_is_the_same_as_the_password():
 CHANGELOG_LINE = (
     "- A password typed straight after its flag with an equals sign, as in "
     "`join -a 0 -p=<password>`, is now left out of the activity log, the audit records, the log "
-    "file and a survey's output, as `join -a 0 -p=[removed]`. So is a word of a command, or of "
-    "another line of the same run, that is the same as its password, in any case and with or "
-    "without quotes, such as a network name used as its own password. It is shown as "
-    "`[removed]` too, also where it was only an index or a name. A password joined to its flag "
-    "with a colon, the second word of a password that has a space in it, and a password inside "
-    "a longer word are still shown. A diagnostics report already left out the first and still "
-    "shows the second. The board gets every command as typed.")
+    "file and a survey's output, as `join -a 0 -p=[removed]`. Every word that was left out with "
+    "a password is now also left out wherever the same word stands in that command or in "
+    "another line of the same run, in any case and with or without quotes or spaces around it: "
+    "a network name used as its own password, each word of a password that has a space in it, "
+    "and a second password later in the same command. Such a word is shown as `[removed]` also "
+    "where it was only an index, a name or a word of another command. The name of a command "
+    "the app knows to take a password is kept. While a macro is recorded, a password typed in "
+    "one step is also left out of the log record of a later step. A record that is written one "
+    "line at a time, such as the record of a typed command, the echo and log line of a routed "
+    "one, and a survey's output, is still cleaned by that line alone, so a network name typed "
+    "in one command is shown even when it was the password of another. A password joined to "
+    "its flag with a colon, and a password inside a longer word, are still shown. A diagnostics "
+    "report already left out the first and still shows a word that is the same as the "
+    "password. The board gets every command as typed.")
 
 
 def test_the_changelog_says_what_a_record_now_leaves_out_and_what_it_still_shows():
