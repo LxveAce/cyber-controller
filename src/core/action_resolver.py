@@ -26,7 +26,7 @@ from src.core.device_manager import (
     presses_in,
 )
 from src.core.diagnostics import first_word
-from src.core.serial_handler import WriteDisposition
+from src.core.serial_handler import WriteDisposition, WriteReceipt
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import Target, TargetType
 from src.protocols import get_protocol_module
@@ -409,9 +409,14 @@ def _log_sent(what: str, port: str, line: str) -> None:
 
 def _not_written(failure: Exception) -> bool:
     """Whether the serial layer says that the write which raised *failure* put none of its
-    bytes on the port."""
-    receipt = getattr(failure, "receipt", None)
-    return receipt is not None and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN
+    bytes on the port. Only a receipt the serial layer made says so. Anything else in its
+    place, or a receipt that raises when it is read, proves nothing."""
+    try:
+        receipt = getattr(failure, "receipt", None)
+    except Exception:  # noqa: BLE001 - an unreadable receipt is no proof that nothing went
+        return False
+    return (type(receipt) is WriteReceipt
+            and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN)
 
 
 #: What a person is told when the board named another network at the number the action uses.
