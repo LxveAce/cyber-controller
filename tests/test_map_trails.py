@@ -598,6 +598,11 @@ def test_a_marker_of_the_old_kind_holds_no_name(store, mark, age):
     assert [row["name"] for row in map_trails.known()] == ["meet.geojson"]
     assert map_trails.load("meet.geojson") == [(3.0, 3.0)]
     assert not list(store.glob("*.part"))
+    # Only a reservation older than a day with no live owner may be removed.
+    removed = age > 86400 and mark != "of this process"
+    assert [marker.exists() for marker in left] == [not removed, not removed]
+    if not removed:
+        assert [marker.read_bytes() for marker in left] == [owner, owner]
 
 
 def test_a_new_trail_is_whole_before_it_takes_its_name(store, monkeypatch):
@@ -741,67 +746,6 @@ def test_three_part_name_collisions_leave_every_other_part(store, monkeypatch):
     assert sorted(p.name for p in store.iterdir()) == ["fixed.part"]
 
 
-def test_two_threads_cannot_both_reclaim_one_dead_marker(store, monkeypatch):
-    marker = store / "meet.geojson.taken"
-    marker.write_bytes(b"999999:0")
-    removed = os.remove
-    first_held = threading.Event()
-    count_lock = threading.Lock()
-    calls = 0
-    alive = kept_files._holder_alive
-
-    def checked_holder(owner):
-        assert kept_files._HOLD_NAME_LOCK.locked()
-        return alive(owner)
-
-    def paused_remove(path):
-        nonlocal calls
-        if Path(path) == marker and marker.exists() and marker.read_bytes() == b"999999:0":
-            with count_lock:
-                calls += 1
-                first = calls == 1
-            lock = getattr(kept_files, "_HOLD_NAME_LOCK", None)
-            if first and (lock is None or not lock.locked()):
-                assert first_held.wait(5), "the other thread never reached the hold"
-        return removed(path)
-
-    monkeypatch.setattr(kept_files.os, "remove", paused_remove)
-    monkeypatch.setattr(kept_files, "_holder_alive", checked_holder)
-
-    def hold():
-        try:
-            path = map_trails._STORE.hold_name("meet")
-        except FileExistsError:
-            return "under way", None
-        first_held.set()
-        return "held", path
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = [future.result(timeout=10) for future in (pool.submit(hold), pool.submit(hold))]
-    assert sorted(kind for kind, _ in results) == ["held", "under way"]
-    assert sorted(p.name for p in store.iterdir()) == [marker.name]
-    assert alive(marker.read_bytes())
-    map_trails._STORE.let_go(next(path for kind, path in results if kind == "held"))
-
-
-def test_changed_marker_is_put_back_when_dead_marker_is_renamed(store, monkeypatch):
-    marker = store / "meet.geojson.taken"
-    marker.write_bytes(b"999999:0")
-    live = f"{os.getpid()}:{kept_files.psutil.Process().create_time()}".encode()
-    rename = os.rename
-
-    def changed(source, target):
-        if Path(source) == marker:
-            marker.write_bytes(live)
-        return rename(source, target)
-
-    monkeypatch.setattr(kept_files.os, "rename", changed)
-    with pytest.raises(FileExistsError):
-        map_trails._STORE.hold_name("meet")
-    assert marker.read_bytes() == live
-    assert sorted(p.name for p in store.iterdir()) == [marker.name]
-
-
 def test_a_cut_off_recovery_name_is_swept_and_never_lists_as_a_trail(store):
     moved = store / "meet.geojson.taken.recover-left.taken"
     moved.write_bytes(b"999999:0")
@@ -810,32 +754,6 @@ def test_a_cut_off_recovery_name_is_swept_and_never_lists_as_a_trail(store):
     assert map_trails.known() == []
     assert map_trails.save("meet", [[1, 2]]) == "meet.geojson"
     assert _trails(store) == ["meet.geojson"]
-
-
-def test_a_changed_marker_is_read_again_before_the_rename(store, monkeypatch):
-    marker = store / "meet.geojson.taken"
-    dead = b"999999:0"
-    marker.write_bytes(dead)
-    live = f"{os.getpid()}:{kept_files.psutil.Process().create_time()}".encode()
-    alive, rename = kept_files._holder_alive, os.rename
-    renamed = []
-
-    def changed(owner):
-        answer = alive(owner)
-        if owner == dead:
-            marker.write_bytes(live)
-        return answer
-
-    def seen(source, target):
-        renamed.append((source, target))
-        return rename(source, target)
-
-    monkeypatch.setattr(kept_files, "_holder_alive", changed)
-    monkeypatch.setattr(kept_files.os, "rename", seen)
-    with pytest.raises(FileExistsError):
-        map_trails._STORE.hold_name("meet")
-    assert renamed == []
-    assert marker.read_bytes() == live
 
 
 def test_a_link_stand_in_needs_yes_before_it_is_replaced(store, monkeypatch):

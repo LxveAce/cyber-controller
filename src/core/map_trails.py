@@ -36,17 +36,6 @@ class NameInProgress(Exception):
                          "again.")
 
 
-class NameMarkLeft(Exception):
-    """An earlier save ended, but its name marker could not be cleared."""
-
-    def __init__(self, name: str, system_words: str | None):
-        words = (f"An earlier save of {name} was cut off. The app could not clear the mark "
-                 "it left, so nothing was saved. Save the trail under another name.")
-        if system_words:
-            words += f" The system said: {system_words}."
-        super().__init__(words)
-
-
 class NotWritten(Exception):
     """The system refused a write. The words are for the person."""
 

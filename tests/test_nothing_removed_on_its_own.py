@@ -259,10 +259,8 @@ REMOVALS = {
         "remove_file": Removal(A_PERSONS_ACT, {"os.remove": 1},
                                "The delete of a backup, a firmware file, a download, a log "
                                "file or a wordlist, each by its route."),
-        "_retire_marker": Removal(NEVER_FINISHED, {"rename": 1, "os.remove": 2},
-                                  "A marker moved to a unique recovery name, then removed "
-                                  "after comparison or restored under its name. Both removal "
-                                  "branches discard only that recovery marker."),
+        "_remove_old_markers": Removal(NEVER_FINISHED, {"os.remove": 1},
+                                       "Markers more than a day old whose holder has ended."),
         "Kept.take_name": Removal(NEVER_FINISHED, {"os.remove": 1},
                                   "Its own marker, for a name another file has."),
         "Kept.let_go": Removal(NEVER_FINISHED, {"os.remove": 1}, "The marker of a held name."),

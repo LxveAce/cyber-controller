@@ -42,8 +42,6 @@ def register(app, *, requires_auth, requires_csrf, body, behind_proxy) -> None:
             return jsonify({"error": str(refused), "exists": refused.name}), 409
         except map_trails.NameInProgress as refused:
             return jsonify({"error": str(refused)}), 409
-        except map_trails.NameMarkLeft as refused:
-            return jsonify({"error": str(refused)}), 409
         except map_trails.NotWritten as refused:
             return jsonify({"error": str(refused)}), 500
         return jsonify({"name": name, "count": len(sent["points"])})

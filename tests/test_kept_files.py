@@ -365,17 +365,6 @@ def test_a_name_that_is_held_is_no_file_of_the_folder_and_cannot_be_deleted():
     assert os.listdir(KEPT.folder()) == ["mine.bin" + MARKER] and not os.path.lexists(path)
 
 
-def test_an_existing_exact_name_can_be_held_once():
-    path = kept("mine.bin", b"old")
-    assert KEPT.hold_name("mine") == path
-    with pytest.raises(FileExistsError):
-        KEPT.hold_name("mine")
-    assert Path(path).read_bytes() == b"old"
-    assert os.path.basename(KEPT.take_name("mine")) == "mine_2.bin"
-    KEPT.let_go(path)
-    assert sorted(os.listdir(KEPT.folder())) == ["mine.bin", "mine_2.bin" + MARKER]
-
-
 def test_a_name_that_is_let_go_of_is_free_again():
     path = KEPT.take_name("mine")
 
@@ -461,14 +450,14 @@ def test_every_marker_a_day_old_is_removed_whatever_its_name_and_nothing_else(mo
 
 def test_a_marker_that_cannot_be_removed_does_not_stop_the_taking(monkeypatch):
     left = made_before("mine.bin" + MARKER, 48 * 3600, time.time())
-    rename = os.rename
+    remove = os.remove
 
-    def held(source, target):
-        if source == left:
-            raise PermissionError(13, "Access is denied", source)
-        rename(source, target)
+    def held(path):
+        if path == left:
+            raise PermissionError(13, "Access is denied", path)
+        remove(path)
 
-    monkeypatch.setattr(kept_files.os, "rename", held)
+    monkeypatch.setattr(kept_files.os, "remove", held)
 
     assert os.path.basename(KEPT.take_name("mine")) == "mine_2.bin"
 
