@@ -126,8 +126,9 @@ def test_a_thread_that_does_not_end_in_time_stays_held_and_is_waited_for_once(qa
 
         assert held("stuck") == [thread] and held("fresh") == []
         assert thread.isRunning(), "it is not destroyed while it runs"
-        assert the_end_of_a_run(monkeypatch) == ([STILL + "Waits"], 0), (
-            "the run is told, and does not fail by it")
+        assert the_end_of_a_run(monkeypatch) == ([STILL + "Waits"],
+                                                pytest.ExitCode.TESTS_FAILED), (
+            "a live worker fails the run")
 
         waited = []
         monkeypatch.setattr(Waits, "wait", lambda *asked: waited.append(asked) or False)
