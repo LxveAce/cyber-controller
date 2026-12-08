@@ -846,7 +846,8 @@ def test_what_is_known_about_the_recorder_is_forgotten_with_the_address(rig, fak
     assert rig.get("/api/ruview/state").get_json()["recording"] is None
 
 
-COMMAND_ENDS = ["answer"] * 10 + ["broke", "timeout", "500", "500 before", "not json", "a list", "{}"]
+COMMAND_ENDS = ["answer"] * 10 + ["broke", "timeout", "500", "500 before", "not json", "a list",
+                                  "{}"]
 LIST_ENDS = ["answer"] * 6 + ["broke", "timeout", "500"]
 GARBLED = {"500": b"broken", "not json": b"not json", "a list": b"[]", "{}": b"{}"}
 
