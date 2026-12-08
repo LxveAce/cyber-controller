@@ -147,13 +147,14 @@ def test_settings_reset_restores_defaults(_isolate):
 
 
 def test_settings_reset_reports_changed_names_without_saved_values(_isolate):
-    saved_values = ["synthetic-wigle-secret", "synthetic-wars-secret", "https://fixture.invalid",
-                    "synthetic-ruview-secret", "C:/fixture/nmap.exe", "synthetic-future-secret"]
+    saved_values = ["serial.timeout", "synthetic-wars-secret", "https://fixture.invalid",
+                    "synthetic-ruview-secret", "C:/fixture/nmap.exe", "synthetic-future-secret",
+                    "synthetic-extra-value"]
     app_settings.save_settings({
         "uploads": {"wigle_token": saved_values[0], "wdgwars_token": saved_values[1]},
         "ruview": {"url": saved_values[2], "token": saved_values[3]},
         "recon": {"nmap_path": saved_values[4]},
-        "future": {"token": saved_values[5], "also_key": "serial.timeout"},
+        "future": {"token": saved_values[5], "also_key": saved_values[6]},
         "serial": {"default_baud": 9600},
     })
     response = _client().post("/api/settings", json={"reset": True},
@@ -164,7 +165,7 @@ def test_settings_reset_reports_changed_names_without_saved_values(_isolate):
         "uploads.wigle_token", "uploads.wdgwars_token", "ruview.url", "ruview.token",
         "recon.nmap_path", "future.token", "future.also_key", "serial.default_baud"}
     assert body["removed_more"] == 0
-    for value in saved_values + ["serial.timeout"]:
+    for value in saved_values:
         assert value not in response.get_data(as_text=True)
     assert "future" not in app_settings.load_settings()
 
