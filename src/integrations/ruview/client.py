@@ -324,8 +324,9 @@ def _command(reply: dict) -> dict:
 
 def start_recording(server: Server, recording_id: str) -> dict:
     """Ask the server to record under *recording_id*. The reply is returned as it is, a
-    failure included. The server overwrites a recording of the same name without a word, so
-    the caller looks at :func:`list_recordings` first."""
+    failure included. The server writes over a recording of the same name without a word and
+    still answers success. It has no start that refuses a name it has, and a look at
+    :func:`list_recordings` first cannot see a recording made between the two requests."""
     return _command(_object(server, "POST", "/api/v1/recording/start",
                             {"id": check_recording_id(recording_id)}))
 

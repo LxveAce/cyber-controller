@@ -65,6 +65,9 @@ class FakeRuView:
         self.instead: dict[str, tuple[int, bytes]] = {}
         #: Every request that passed the Host check and the token, as (method, path).
         self.requests: list[tuple[str, str]] = []
+        #: Called with the id a start asks for, before the start does anything: another program
+        #: that recorded under a name after the app read the list.
+        self.between = None
         self._started_at = 0.0
         self._server: ThreadingHTTPServer | None = None
         self._release = threading.Event()
@@ -246,14 +249,17 @@ class FakeRuView:
         return {"error": "internal_error", "correlation_id": "0123456789abcdef", "success": False}
 
     def _start(self, sent) -> dict:
+        wanted = sent.get("id") if isinstance(sent, dict) else None
+        if self.between is not None:
+            self.between(wanted)
         if self.internal_error:
             return self._failure()
         if self.recording_current_id is not None:
             return {"error": "recording already in progress", "success": False,
                     "recording_id": self.recording_current_id}
-        wanted = sent.get("id") if isinstance(sent, dict) else None
         name = wanted if isinstance(wanted, str) else f"rec_{int(time.time())}"
-        # The server creates the file without looking: a recording of that name is overwritten.
+        # The server creates the file without looking (`File::create` at main.rs:8493 of
+        # ce8d296): a recording of that name is overwritten.
         self.recordings[name] = {"size_bytes": 0, "frames": 0, "modified_epoch": int(time.time())}
         self.recording_current_id, self._started_at = name, time.monotonic()
         return {"success": True, "recording_id": name,

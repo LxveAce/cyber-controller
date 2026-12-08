@@ -7,6 +7,7 @@ every file to build the list.
 from __future__ import annotations
 
 import logging
+import secrets
 import threading
 import time
 from typing import Any, Callable
@@ -20,6 +21,8 @@ from src.integrations.ruview.client import RuViewError, Server
 log = logging.getLogger(__name__)
 
 MAX_TOKEN = 512
+#: Leave room in the 64-character ID for an underscore and six random characters.
+MAX_TYPED_RECORDING_ID = 57
 _MASK = frozenset("•*·")
 
 
@@ -168,17 +171,28 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
     @requires_auth
     @requires_csrf
     def api_ruview_recording_start():
-        """Start a recording under the name the user typed. The server would overwrite a
-        recording of that name without a word, so the list is read first."""
+        """Start a recording. The server writes over a recording of the same name without a
+        word, and reading its list first cannot see one that another program makes between the
+        list and the start. So the name sent is the typed one with ``_`` and six characters the
+        app made, which no other program has. The typed name itself is sent only when ``exact``
+        is true, after a list read that refuses a name already there and cannot see the gap."""
         target = server()
         if target is None:
             return jsonify({"error": "No RuView server is set up."}), 409
+        data = body()
         try:
-            name = client.check_recording_id(body().get("id", ""))
+            name = client.check_recording_id(data.get("id", ""))
         except ValueError as refused:
             return jsonify({"error": str(refused)}), 400
+        exact = data.get("exact") is True
+        if not exact and len(name) > MAX_TYPED_RECORDING_ID:
+            return jsonify({"error": "With the seven characters the app adds, a name can have up "
+                                     f"to {MAX_TYPED_RECORDING_ID} characters. Shorten it, or "
+                                     "tick Use this exact name."}), 400
         try:
-            if any(row["id"] == name for row in client.list_recordings(target)):
+            if not exact:
+                name = f"{name}_{secrets.token_hex(3)}"
+            elif any(row["id"] == name for row in client.list_recordings(target)):
                 return jsonify({"error": f"A recording named \"{name}\" is already on the "
                                          "server. Starting it again would overwrite it."}), 409
             reply = client.start_recording(target, name)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import threading
 from types import SimpleNamespace
 
@@ -305,29 +306,104 @@ def test_the_recordings_are_their_own_request(rig, fake):
     assert gone["recordings"] is None and gone["problem"]["kind"] == "unreachable"
 
 
+def made_from(typed):
+    """The pattern of the name the app sends for *typed* when the exact name was not asked for."""
+    return re.escape(typed) + r"_[0-9a-f]{6}"
+
+
 def test_start_and_stop_a_recording(rig, fake):
     rig.point_at(fake)
 
     started = rig.post("/api/ruview/recording/start", {"id": "walk-01"}).get_json()
 
-    assert started["success"] is True and started["recording_id"] == "walk-01"
-    assert started["recording"] == {"id": "walk-01", "started_here": True, "watermark": "SYNTHETIC"}
-    assert rig.state()["recording"]["id"] == "walk-01"
+    sent = started["recording_id"]
+    assert started["success"] is True and re.fullmatch(made_from("walk-01"), sent)
+    assert started["recording"] == {"id": sent, "started_here": True, "watermark": "SYNTHETIC"}
+    assert rig.state()["recording"]["id"] == sent
 
     stopped = rig.post("/api/ruview/recording/stop").get_json()
 
-    assert stopped["success"] is True and stopped["recording_id"] == "walk-01"
+    assert stopped["success"] is True and stopped["recording_id"] == sent
     assert stopped["recording"] is None and rig.state()["recording"] is None
     assert [(action, details["id"], details["success"]) for action, details in rig.audit.records
             if action.startswith("ruview_recording")] == [
-        ("ruview_recording_start", "walk-01", True), ("ruview_recording_stop", "walk-01", True)]
+        ("ruview_recording_start", sent, True), ("ruview_recording_stop", sent, True)]
+
+
+def test_a_start_keeps_a_recording_another_program_made_under_the_typed_name_after_the_list(
+        rig, fake):
+    rig.point_at(fake)
+    fake.between = lambda wanted: fake.recordings.update(
+        {"walk-01": {"size_bytes": 52011, "frames": 120, "modified_epoch": 1}})
+
+    started = rig.post("/api/ruview/recording/start", {"id": "walk-01"}).get_json()
+
+    assert fake.recordings["walk-01"]["frames"] == 120
+    sent = started["recording_id"]
+    assert started["success"] is True and re.fullmatch(made_from("walk-01"), sent)
+    assert fake.recording_current_id == sent
+    assert started["recording"]["id"] == sent
+    assert [details["id"] for action, details in rig.audit.records
+            if action == "ruview_recording_start"] == [sent]
+    assert fake.count("/api/v1/recording/list") == 0, "a list cannot see the gap"
+
+
+def test_two_starts_of_one_typed_name_are_sent_under_two_names(rig, fake):
+    rig.point_at(fake)
+
+    first = rig.post("/api/ruview/recording/start", {"id": "walk-01"}).get_json()
+    rig.post("/api/ruview/recording/stop")
+    second = rig.post("/api/ruview/recording/start", {"id": "walk-01"}).get_json()
+
+    assert first["success"] is True and second["success"] is True
+    assert first["recording_id"] != second["recording_id"]
+    assert sorted(fake.recordings) == sorted([first["recording_id"], second["recording_id"]])
+
+
+def test_a_typed_name_too_long_for_the_made_ending_is_refused_before_the_server_is_asked(rig, fake):
+    rig.point_at(fake)
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "x" * 58})
+
+    assert reply.status_code == 400
+    assert reply.get_json()["error"] == ("With the seven characters the app adds, a name can have "
+                                         "up to 57 characters. Shorten it, or tick Use this "
+                                         "exact name.")
+    assert fake.requests == []
+
+    longest = rig.post("/api/ruview/recording/start", {"id": "x" * 57}).get_json()
+    assert longest["success"] is True and re.fullmatch(made_from("x" * 57), longest["recording_id"])
+    assert len(longest["recording_id"]) == 64
+
+
+def test_the_exact_name_is_sent_only_on_a_yes(rig, fake):
+    rig.point_at(fake)
+
+    exact = rig.post("/api/ruview/recording/start", {"id": "walk-01", "exact": True}).get_json()
+
+    assert exact["success"] is True and exact["recording_id"] == "walk-01"
+    assert fake.recording_current_id == "walk-01"
+    assert rig.post("/api/ruview/recording/stop").get_json()["success"] is True
+    for almost in ("yes", 1, "true", False, None):
+        started = rig.post("/api/ruview/recording/start",
+                           {"id": "walk-02", "exact": almost}).get_json()
+        assert re.fullmatch(made_from("walk-02"), started["recording_id"]), almost
+        rig.post("/api/ruview/recording/stop")
+
+
+def test_the_exact_name_takes_its_full_length(rig, fake):
+    rig.point_at(fake)
+
+    started = rig.post("/api/ruview/recording/start", {"id": "x" * 64, "exact": True}).get_json()
+
+    assert started["success"] is True and started["recording_id"] == "x" * 64
 
 
 def test_a_name_that_is_already_on_the_server_is_not_started_again(rig, fake):
     rig.point_at(fake)
     fake.recordings = {"walk-01": {"size_bytes": 52011, "frames": 120, "modified_epoch": 1}}
 
-    reply = rig.post("/api/ruview/recording/start", {"id": "walk-01"})
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk-01", "exact": True})
 
     assert reply.status_code == 409 and "overwrite" in reply.get_json()["error"]
     assert fake.count("/api/v1/recording/start") == 0
