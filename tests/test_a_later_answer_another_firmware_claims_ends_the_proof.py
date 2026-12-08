@@ -415,3 +415,18 @@ def test_a_person_can_choose_the_firmware_by_hand_once_the_proof_ended(ws):
     assert "The app has not proved that the board runs it." in chosen.get_json()["message"]
     [result] = send(ws, "stop_all").get_json()["results"]
     assert result["detail"] == " " + CHOSEN
+
+
+def test_the_next_connection_starts_as_it_starts_today(bench):
+    board = ended_on(bench)
+    device = bench.dm.get_device(PORT)
+    record = device.to_dict()
+
+    bench.replace(board, _Answers(PORT, crlf(*CLEAN)))
+
+    assert bench.dm.get_device(PORT) is device
+    assert {name: value for name, value in device.to_dict().items() if name != "connected"} == {
+        name: value for name, value in record.items() if name != "connected"}
+    assert bench.dm.port_state(PORT) is PortState.UNKNOWN
+    _plan, (sent,) = stop_all(bench)
+    assert account(sent) == (PORT, "sent", unproven(PORT, MARAUDER), 1, 1, True)
