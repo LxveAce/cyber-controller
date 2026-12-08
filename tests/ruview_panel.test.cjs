@@ -473,6 +473,23 @@ test('a refused exact start leaves the box ticked', async () => {
   assert.deepEqual(p.calls.find(c => c.url === '/api/ruview/recording/start').body, { id: 'walk-01', exact: true });
 });
 
+test('an exact start the server answered without beginning leaves the box ticked', async () => {
+  const p = page({ states: [good()], posts: {
+    '/api/ruview/recording/start': { success: false, error: 'recording already in progress', recording_id: 'theirs',
+      watermark: null, duration_secs: null, recording: { id: 'theirs', started_here: false, watermark: null } } } });
+  p.view.syncVisibility();
+  await settle();
+  byId(p.root, 'ruview-recording-id').value = 'walk-01';
+  byId(p.root, 'ruview-recording-exact').checked = true;
+
+  tagged(p.root, 'form')[1].fire('submit');
+  await settle();
+
+  assert.match(p.texts().join('\n'), /The server is already recording theirs\./);
+  assert.equal(byId(p.root, 'ruview-recording-exact').checked, true);
+  assert.equal(byId(p.root, 'ruview-recording-id').value, 'walk-01');
+});
+
 test('a refusal of the recorder is shown in the server\'s words', async () => {
   const p = page({ states: [good()], posts: {
     '/api/ruview/recording/start': { status: 409, body: { error: 'A recording named "walk-01" is already on the server. Starting it again would overwrite it.' } },
