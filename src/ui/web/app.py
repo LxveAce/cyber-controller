@@ -3988,6 +3988,10 @@ def create_app(
             emit("serial_output", {"port": port, "line": f"> {command}"})
             if "note" in body:
                 emit("serial_output", {"port": port, "line": f"[{body['note']}]"})
+        elif body.get("status") == "unknown":
+            _audit_command("serial_command_ws", [], user=session.get("user"), port=port,
+                           not_known=[command])
+            emit("serial_output", {"port": port, "line": f"[{body['error']}]"})
         elif body.get("needs_confirm"):
             emit("confirm_required", {"port": port, "command": command,
                                       "danger": body["danger"], "label": body["label"]})

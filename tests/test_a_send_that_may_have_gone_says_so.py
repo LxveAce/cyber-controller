@@ -74,6 +74,49 @@ def test_a_password_in_a_command_that_may_have_gone_is_left_out_of_its_record(
     assert "hunter2" not in str(rig.audit.records)
 
 
+def test_a_terminal_line_that_may_have_gone_says_so_and_is_recorded(
+        rig, socket_handlers, monkeypatch):
+    conn = rig.open()
+    rig.start()
+    monkeypatch.setattr(conn, "write", _interrupted(conn))
+
+    emitted = rig.socket(socket_handlers["send_command"], {"port": "COM7", "command": "help"},
+                         monkeypatch)
+
+    assert conn.wire == ["help\n"]
+    assert emitted == [("serial_output", {"port": "COM7", "line": f"[{MAY_HAVE_REACHED}]"})]
+    (record,) = _records(rig, "serial_command_ws")
+    assert (record["port"], record["command"], record["not_known"]) == ("COM7", "", "help")
+
+
+def test_an_ordinary_terminal_line_is_echoed_and_recorded_as_sent(
+        rig, socket_handlers, monkeypatch):
+    conn = rig.open()
+    rig.start()
+
+    emitted = rig.socket(socket_handlers["send_command"], {"port": "COM7", "command": "help"},
+                         monkeypatch)
+
+    assert conn.wire == ["help\n"]
+    assert emitted == [("serial_output", {"port": "COM7", "line": "> help"})]
+    assert [(d["command"], "not_known" in d) for d in _records(rig, "serial_command_ws")] == [
+        ("help", False)]
+
+
+def test_a_terminal_line_the_port_took_none_of_is_an_error_with_no_record(
+        rig, socket_handlers, monkeypatch):
+    conn = rig.open()
+    rig.start()
+    monkeypatch.setattr(conn, "write", _refused_before_a_byte(conn))
+
+    emitted = rig.socket(socket_handlers["send_command"], {"port": "COM7", "command": "help"},
+                         monkeypatch)
+
+    assert conn.wire == []
+    assert emitted == [("serial_output", {"port": "COM7", "line": "[Error sending command]"})]
+    assert _records(rig, "serial_command_ws") == []
+
+
 def test_a_command_the_port_took_none_of_is_still_an_error_with_no_record(rig, monkeypatch):
     conn = rig.open()
     rig.start()
