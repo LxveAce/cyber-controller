@@ -20,6 +20,7 @@ import pytest
 
 from src.core import flash_core, qflipper_tool
 from src.core.backends import adb_backend
+from src.ui.web import server_lifecycle
 from src.ui.web.server_lifecycle import CloseWork
 from tests.test_every_tool_start_is_listed import (
     RESERVED,
@@ -34,6 +35,14 @@ CLI = "C:/tools/qFlipper-cli.exe"
 FLIPPER = "the Flipper over USB"
 FIRMWARE = "The board may be left without working firmware."
 CLOSING = "Cyber Controller is closing, so this was not started."
+
+
+@pytest.fixture(autouse=True)
+def _a_close_that_waits_for_nothing(monkeypatch):
+    """A leaked reservation would stall teardown for 15 minutes. A zero timeout reports
+    it immediately.
+    """
+    monkeypatch.setattr(server_lifecycle, "FLASH_WAIT_SECONDS", 0)
 
 
 class Tool:
@@ -241,6 +250,41 @@ def test_a_rayhunter_install_let_in_before_the_close_began_is_not_started(
     assert (answer.status_code, answer.get_json()) == (503, {"error": CLOSING})
     assert installed == []
     assert nothing_reserved(rig)
+
+
+def test_a_rayhunter_install_that_raises_is_let_go(rig, monkeypatch):  # noqa: F811
+    rig.start()
+    rig.app.testing = False
+
+    def raises(password, on_line, *, admin_ip, admin_username):
+        raise RuntimeError("the stand-in of the installer broke")
+
+    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
+        "conflict": False})
+    monkeypatch.setattr(adb_backend, "install_orbic_network", raises)
+
+    answer = install(rig)
+
+    assert answer.status_code == 500
+    assert nothing_reserved(rig)
+
+
+def test_a_qflipper_write_runs_beside_a_rayhunter_install(here, monkeypatch, tmp_path):
+    """Only a qFlipper write keeps another from starting: other work that must finish does not."""
+    tool, second = Tool(here, monkeypatch), []
+
+    def installs(password, on_line, *, admin_ip, admin_username):
+        second.append(apart(lambda: control(here, "wipe", tmp_path)))
+        return 0
+
+    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
+        "conflict": False})
+    monkeypatch.setattr(adb_backend, "install_orbic_network", installs)
+
+    install(here)
+
+    assert [answer.status_code for answer in second] == [200]
+    assert tool.argvs == [qflipper_tool.build_wipe_argv(CLI)]
 
 
 def test_the_two_starts_are_listed_as_reserved():

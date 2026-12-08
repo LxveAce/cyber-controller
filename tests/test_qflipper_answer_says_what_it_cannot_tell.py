@@ -46,6 +46,18 @@ def test_an_erase_says_whether_the_app_can_tell_what_it_wrote(here, monkeypatch,
     assert (body["ok"], body["rc"], body["wrote"]) == (expected.ok, code, expected.wrote)
 
 
+@pytest.mark.parametrize("op", ["update", "restore", "wipe"])
+def test_every_write_that_was_cut_says_what_is_on_the_flipper_is_not_known(
+        here, monkeypatch, tmp_path, op):
+    runs(monkeypatch, tool_process.TIMED_OUT, True)
+
+    body = here.post("/api/qflipper/control",
+                     {"op": op, "path": str(tmp_path), "confirm": True}).get_json()
+
+    assert (body["ok"], body["wrote"]) == (False, None)
+    assert body["log"][-1].endswith("What is on the board now is not known.")
+
+
 def test_a_backup_that_was_cut_says_nothing_of_what_is_on_the_flipper(here, monkeypatch,
                                                                      tmp_path):
     runs(monkeypatch, tool_process.TIMED_OUT, True)
