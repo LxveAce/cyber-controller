@@ -187,8 +187,9 @@ CONTROL_OPS: dict[str, dict] = {
                "help": "Install the latest official Flipper firmware from the update server."},
     "backup": {"label": "Backup internal storage", "destructive": False,
                "help": "Save the Flipper's internal memory to a folder on this PC."},
-    "restore": {"label": "Restore internal storage", "destructive": False,
-                "help": "Restore a previously saved internal-memory backup."},
+    "restore": {"label": "Restore internal storage", "destructive": True,
+                "help": "Writes the backup in the folder you name onto the Flipper's internal "
+                        "storage. Files the Flipper holds now can be written over."},
     "erase": {"label": "Erase internal storage", "destructive": True,
               "help": "Erase internal storage (keeps firmware). Back up first."},
     "wipe": {"label": "Wipe MCU flash", "destructive": True,
