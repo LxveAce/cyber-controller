@@ -53,6 +53,8 @@ ArmedCheck = Callable[[str], bool]
 Classifier = Callable[[str], str]
 #: Sleep for N seconds (injected so tests never actually wait).
 Sleeper = Callable[[float], None]
+#: Waits for the board on a port to answer the line just sent to it. Writes nothing.
+AnswerWait = Callable[[str], None]
 FirmwareByPort = Mapping[str, tuple[str, str]]
 
 
@@ -77,6 +79,11 @@ AFTER_LINE_LOW = ("The step before it went while that board's command line was n
 AFTER_BREAK = "A step before it failed or may have reached its board, so this step was not sent."
 #: What is said of a step whose write failed in a way that may have put it on the board.
 NOT_KNOWN = "The app cannot tell whether this reached {port}: {error}. Nothing after it was sent."
+#: What is said of the steps of a run that Ctrl+C or an exit cut: the one whose line was being
+#: written, and each that was not sent.
+STOPPED_SENDING = ("The mission was stopped while this line was being sent. The app cannot tell "
+                   "whether it reached {port}.")
+STOPPED_BEFORE = "The mission was stopped before this step was sent."
 
 #: What ``--execute`` says of a port of the mission it cannot send to. Nothing goes to any board.
 MISSING = "{port} is not among this computer's serial ports."
@@ -171,12 +178,15 @@ class MissionRunner:
         self,
         send: Sender,
         *,
+        wait_for_answer: AnswerWait | None = None,
         classify: Classifier | None = None,
         firmware_by_port: FirmwareByPort | None = None,
         is_armed: ArmedCheck | None = None,
         sleep: Sleeper | None = None,
     ) -> None:
         self._send = send
+        self._wait_for_answer = (wait_for_answer if wait_for_answer is not None
+                                 else lambda _port: None)
         self._classify = classify
         self._firmware_by_port = firmware_by_port if firmware_by_port is not None else {}
         self._is_armed = is_armed if is_armed is not None else _default_armed
@@ -187,75 +197,102 @@ class MissionRunner:
 
             self._sleep = time.sleep
 
-    def run(self, plan: MissionPlan) -> MissionRun:
+    def run(self, plan: MissionPlan, ends: list[StepResult] | None = None) -> MissionRun:
         """Execute *plan*'s active steps in order.
 
         Refuses a non-runnable plan up front (raises :class:`MissionRefused` — nothing is sent). For
         each active step: a step that runs only after the one before it succeeded is recorded
         ``not-run`` unless that one was sent; an offensive verb on a non-ARMED port is recorded
         ``refused-unsafe`` and skipped; otherwise the command is sent and ``delay_after`` is
-        honoured. A send that raises **stops the chain** (later steps commonly depend on it): it
+        honoured. A line to a board that was sent a line before waits first for its answer to
+        that one. A send that raises **stops the chain** (later steps commonly depend on it): it
         is recorded ``failed`` when nothing was written, and ``not-known`` when the write may
         have reached the board, and every active step after it is recorded ``not-run``.
+
+        Each step's end is appended to *ends*, an empty list when it is given, as the step ends.
+        When an exception that is no ``Exception`` (Ctrl+C, an exit) cuts the run, the end of the
+        step it was in is appended first, ``not-known`` once that step's write was entered and
+        the port did not say it took none of it, and ``not-run`` for every active step not sent;
+        then the same exception goes on.
         """
         if not plan.runnable:
             raise MissionRefused(
                 f"Mission '{plan.mission_name}' is not runnable: {'; '.join(plan.errors)}"
             )
 
-        results: list[StepResult] = []
-        broken = False
-        for pstep in plan.active_steps:
-            step = pstep.step
-            port, command = step.device_port, step.command
-            if broken:
-                results.append(StepResult(pstep, StepStatus.NOT_RUN, AFTER_BREAK))
-                continue
+        results: list[StepResult] = [] if ends is None else ends
+        active = plan.active_steps
+        try:
+            broken = False
+            written: set[str] = set()  # the ports a line was sent to
+            for pstep in active:
+                step = pstep.step
+                port, command = step.device_port, step.command
+                if broken:
+                    results.append(StepResult(pstep, StepStatus.NOT_RUN, AFTER_BREAK))
+                    continue
 
-            # The planner runs such a step only after another active one, so a result is there.
-            if step.condition is StepCondition.PREVIOUS_SUCCESS and (
-                    why := _why_not_after(results[-1])):
-                results.append(StepResult(pstep, StepStatus.NOT_RUN, why))
-                continue
+                # The planner runs such a step only after another active one, so a result is
+                # there.
+                if step.condition is StepCondition.PREVIOUS_SUCCESS and (
+                        why := _why_not_after(results[-1])):
+                    results.append(StepResult(pstep, StepStatus.NOT_RUN, why))
+                    continue
 
-            if self._classify is None:
-                danger, unknown = _danger_for(command, port, self._firmware_by_port)
-            else:
-                danger, unknown = self._classify(command), False
-            if danger and not self._is_armed(port):
-                log.info("mission '%s': refusing %s on un-ARMED %s (%s)",
-                         plan.mission_name, danger, port, first_word(command))
-                log.debug("mission '%s': refused command begins: %s",
-                          plan.mission_name, first_word(command))
-                results.append(
-                    StepResult(
-                        pstep,
-                        StepStatus.REFUSED_UNSAFE,
-                        f"'{command}' is {danger}; "
-                        + ("firmware not known; " if unknown else "")
-                        + f"{port} is not ARMED",
-                    )
-                )
-                continue
-
-            try:
-                said = self._send(port, command)
-            except Exception as exc:  # noqa: BLE001 — surface any sender error as a step's end
-                from src.core.action_resolver import _not_written
-
-                # Only a refusal, or the write's own receipt, says that nothing was written.
-                if isinstance(exc, SendRefused) or _not_written(exc):
-                    results.append(
-                        StepResult(pstep, StepStatus.FAILED, f"{type(exc).__name__}: {exc}"))
+                if self._classify is None:
+                    danger, unknown = _danger_for(command, port, self._firmware_by_port)
                 else:
-                    results.append(StepResult(pstep, StepStatus.NOT_KNOWN, NOT_KNOWN.format(
-                        port=port, error=str(exc).rstrip("."))))
-                broken = True  # a failed link breaks the chain — do not fire the rest
-                continue
+                    danger, unknown = self._classify(command), False
+                if danger and not self._is_armed(port):
+                    log.info("mission '%s': refusing %s on un-ARMED %s (%s)",
+                             plan.mission_name, danger, port, first_word(command))
+                    log.debug("mission '%s': refused command begins: %s",
+                              plan.mission_name, first_word(command))
+                    results.append(
+                        StepResult(
+                            pstep,
+                            StepStatus.REFUSED_UNSAFE,
+                            f"'{command}' is {danger}; "
+                            + ("firmware not known; " if unknown else "")
+                            + f"{port} is not ARMED",
+                        )
+                    )
+                    continue
 
-            results.append(StepResult(pstep, StepStatus.SENT, said or ""))
-            if step.delay_after > 0:
-                self._sleep(step.delay_after)
+                entered = False
+                try:
+                    if port in written:
+                        self._wait_for_answer(port)
+                    entered = True
+                    said = self._send(port, command)
+                except BaseException as exc:  # noqa: BLE001 — every sender error ends its step
+                    from src.core.action_resolver import _not_written
+
+                    # Only a refusal, or the write's own receipt, says that nothing was written.
+                    nothing = not entered or isinstance(exc, SendRefused) or _not_written(exc)
+                    if not isinstance(exc, Exception):
+                        if not nothing:
+                            results.append(StepResult(pstep, StepStatus.NOT_KNOWN,
+                                                      STOPPED_SENDING.format(port=port)))
+                        raise
+                    if nothing:
+                        results.append(
+                            StepResult(pstep, StepStatus.FAILED, f"{type(exc).__name__}: {exc}"))
+                    else:
+                        results.append(StepResult(pstep, StepStatus.NOT_KNOWN, NOT_KNOWN.format(
+                            port=port, error=str(exc).rstrip("."))))
+                    broken = True  # Stop the remaining steps after a failed send.
+                    continue
+
+                written.add(port)
+                results.append(StepResult(pstep, StepStatus.SENT, said or ""))
+                if step.delay_after > 0:
+                    self._sleep(step.delay_after)
+        except BaseException as cut:
+            if not isinstance(cut, Exception):
+                results.extend(StepResult(pstep, StepStatus.NOT_RUN, STOPPED_BEFORE)
+                               for pstep in active[len(results):])
+            raise
 
         return MissionRun(mission_name=plan.mission_name, results=tuple(results))
 
@@ -269,11 +306,8 @@ def device_manager_sender(device_manager,
     line was not open gives ``device_manager.FLIPPER_LINE_LOW``.
 
     With *bindings*, the connection each port was opened and checked on, a line goes only on that
-    connection, and a line after another to the same board waits first for the board's answer
-    (``DeviceManager.wait_for_answer``): a gate that answers a line with its prompt then gets no
-    second one.
+    connection.
     """
-    written: set[str] = set()
 
     def _send(port: str, command: str) -> str:
         # A mission runs because a person started it: each line is a step of their run.
@@ -282,11 +316,8 @@ def device_manager_sender(device_manager,
                 raise RuntimeError(f"No open connection to {port}")
             went = device_manager.send_text(port, command, origin=Origin.STEP)
         else:
-            bound = bindings[port]
-            if port in written:
-                device_manager.wait_for_answer(bound)
-            went = device_manager.send_text(port, command, origin=Origin.STEP, bound=bound)
-            written.add(port)
+            went = device_manager.send_text(port, command, origin=Origin.STEP,
+                                            bound=bindings[port])
         return "" if went else FLIPPER_LINE_LOW.format(port=port)
 
     return _send
@@ -456,7 +487,9 @@ def main(argv: list[str] | None = None) -> int:
             print("\n".join([*said, NOTHING_SENT]))
             return 1
         try:
+            # A gate that answers a line with its prompt then gets no second one.
             run = MissionRunner(device_manager_sender(dm, bindings),
+                                wait_for_answer=lambda p: dm.wait_for_answer(bindings[p]),
                                 is_armed=lambda p: p in armed).run(plan)
         except KeyboardInterrupt:
             print(STOPPED + MAY_RUN.format(ports=", ".join(bindings)))

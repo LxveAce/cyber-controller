@@ -127,7 +127,7 @@ def test_every_step_that_was_to_run_has_one_end_in_the_plan_s_order():
         assert [r.planned for r in run.results] == list(plan.active_steps), case
         assert [r.status for r in run.results] == [s for s, _ in statuses], case
         assert wire == written, case
-        assert [r.detail for r, (_, words) in zip(run.results, statuses) if words] == [
+        assert [r.detail for r, (_, words) in zip(run.results, statuses, strict=True) if words] == [
             words for _, words in statuses if words], case
         broke += any(words for _, words in statuses)
     assert broke > 40
@@ -197,3 +197,141 @@ def test_a_clean_run_says_and_sends_what_it_did_before_and_names_its_skipped_ste
     assert conns["COM3"].written == ["scan\n"]
     assert conns["PORT2"].written == ["scan\n", "stopscan\n"]
     assert code == 0
+
+
+class Cut(BaseException):
+    """A stop outside Exception, like Ctrl+C or an exit."""
+
+
+STOPPED_BEFORE = "The mission was stopped before this step was sent."
+STOPPED_SENDING = ("The mission was stopped while this line was being sent. The app cannot tell "
+                   "whether it reached {port}.")
+#: Steps a, b and d to PORT1 and c to PORT2. A line to a board waits for its answer to the one
+#: before, so b waits after a, and d waits after b.
+CUT_STEPS = (MissionStep("PORT1", "a", delay_after=1.0), MissionStep("PORT1", "b"),
+             MissionStep("PORT2", "c"), MissionStep("PORT1", "d"))
+
+
+def _cut_at(where: str, stop: BaseException, ends: list | None):
+    """Record writes, calls and the exception that escapes at the chosen interruption point."""
+    wire: list = []
+    calls: list = []
+
+    def send(port: str, command: str):
+        calls.append(("send", command))
+        if command == "b":
+            if where == "write, before any byte, as the port says":
+                raise rig_nothing_written(stop, command)
+            if where == "write, with nothing said of its bytes":
+                raise stop
+        wire.append((port, command))
+        if command == "b" and where == "write, after its bytes":
+            raise stop
+
+    def wait(port: str):
+        calls.append(("wait", port))
+        if where == "wait for the answer" and len(wire) == 1:
+            raise stop
+
+    def sleep(seconds: float):
+        calls.append(("sleep", seconds))
+        if where == "delay":
+            raise stop
+
+    mission = Mission("cut", devices=["PORT1", "PORT2"], steps=list(CUT_STEPS))
+    runner = mr.MissionRunner(send, wait_for_answer=wait, classify=lambda _c: "", sleep=sleep)
+    with pytest.raises(BaseException) as left:
+        runner.run(plan_mission(mission), ends)
+    return wire, calls, left.value
+
+
+def rig_nothing_written(stop: BaseException, command: str) -> BaseException:
+    """*stop*, carrying the serial layer's receipt of a write the port took none of."""
+    from src.core.serial_handler import nothing_written
+
+    return nothing_written(stop, len(command) + 1)
+
+
+CUT_ENDS = {
+    "wait for the answer": (["a"], ["sent", "not-run", "not-run", "not-run"], None),
+    "write, before any byte, as the port says": (
+        ["a"], ["sent", "not-run", "not-run", "not-run"], None),
+    "write, with nothing said of its bytes": (
+        ["a"], ["sent", "not-known", "not-run", "not-run"], "PORT1"),
+    "write, after its bytes": (["a", "b"], ["sent", "not-known", "not-run", "not-run"], "PORT1"),
+    "delay": (["a"], ["sent", "not-run", "not-run", "not-run"], None),
+}
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, SystemExit, Cut])
+@pytest.mark.parametrize("where", list(CUT_ENDS))
+def test_a_cut_run_hands_the_caller_one_end_for_each_step_and_goes_on(where, stop):
+    raised = stop()
+    ends: list = []
+
+    wire, calls, left = _cut_at(where, raised, ends)
+
+    sent, statuses, uncertain = CUT_ENDS[where]
+    assert left is raised
+    assert [command for _port, command in wire] == sent
+    assert [end.status.value for end in ends] == statuses
+    assert [end.planned.step for end in ends] == list(CUT_STEPS)
+    assert ends[0].detail == ""
+    if uncertain:
+        assert ends[1].detail == STOPPED_SENDING.format(port=uncertain)
+    assert [end.detail for end in ends if end.status is mr.StepStatus.NOT_RUN] == [
+        STOPPED_BEFORE] * statuses.count("not-run")
+    # Nothing is called after the cut: no later wait, write or delay.
+    assert calls[-1][0] == {"wait for the answer": "wait", "delay": "sleep"}.get(where, "send")
+
+
+@pytest.mark.parametrize("where", list(CUT_ENDS))
+def test_a_cut_run_with_no_list_goes_on_as_it_did(where):
+    raised = Cut()
+
+    _wire, _calls, left = _cut_at(where, raised, None)
+
+    assert left is raised
+
+
+def test_a_line_after_another_to_its_board_waits_for_the_answer_first():
+    calls: list = []
+    mission = Mission("waits", devices=["PORT1", "PORT2"], steps=list(CUT_STEPS))
+
+    mr.MissionRunner(lambda port, command: calls.append(("send", command)),
+                     wait_for_answer=lambda port: calls.append(("wait", port)),
+                     classify=lambda _c: "", sleep=lambda _s: None).run(plan_mission(mission))
+
+    assert calls == [("send", "a"), ("wait", "PORT1"), ("send", "b"), ("send", "c"),
+                     ("wait", "PORT1"), ("send", "d")]
+
+
+def test_a_wait_that_fails_before_its_line_is_a_step_that_failed():
+    def wait(_port: str):
+        raise RuntimeError("the board's answer could not be read")
+
+    tried: list = []
+    mission = Mission("waits", devices=["PORT1", "PORT2"], steps=list(CUT_STEPS))
+    run = mr.MissionRunner(lambda _port, command: tried.append(command), wait_for_answer=wait,
+                           classify=lambda _c: "", sleep=lambda _s: None).run(plan_mission(mission))
+
+    assert tried == ["a"]
+    assert [r.status.value for r in run.results] == ["sent", "failed", "not-run", "not-run"]
+    assert run.results[1].detail == "RuntimeError: the board's answer could not be read"
+
+
+def test_a_write_cut_with_an_uncertain_receipt_may_have_gone():
+    stop = KeyboardInterrupt()
+    stop.receipt = flush_failed("b").receipt
+    ends: list = []
+
+    def send(_port: str, command: str):
+        if command == "b":
+            raise stop
+
+    mission = Mission("cut", devices=["PORT1", "PORT2"], steps=list(CUT_STEPS))
+    with pytest.raises(KeyboardInterrupt):
+        mr.MissionRunner(send, classify=lambda _c: "", sleep=lambda _s: None).run(
+            plan_mission(mission), ends)
+
+    assert [end.status.value for end in ends] == ["sent", "not-known", "not-run", "not-run"]
