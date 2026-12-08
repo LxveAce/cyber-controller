@@ -321,3 +321,30 @@ test("the Scan button comes after the options in the page", async () => {
   walk(r.root, node => { if (["recon-targets", "recon-engine", "recon-ports", "recon-identify", "recon-scan"].includes(node.id)) order.push(node.id); });
   assert.deepEqual(order, ["recon-targets", "recon-engine", "recon-ports", "recon-identify", "recon-scan"]);
 });
+
+test("the header says what the XML export holds, right after the Export row, only where it is offered", async () => {
+  const sentence = "The XML export is Nmap's own file. It holds the command as it was typed, passwords included.";
+  assert.equal(recon.XML_EXPORT_NOTE, sentence);
+  for (const [engine, command, offered] of [["nmap", "nmap -sV 10.0.0.7", true], ["import", "nmap -sn 10.0.0.7", true],
+    ["builtin", "builtin -p common 10.0.0.7", false], ["radio", "pingscan", false]]) {
+    const scan = summary({ id: OLD, engine, command, state: "done", hosts_up: 0 });
+    const r = rig({ scans: [scan] });
+    r.server.routes["GET /api/recon/scans/" + OLD] = () => [200, { scan: { ...scan, hosts: [] }, progress: null }];
+    r.server.routes["GET /api/recon/scans/" + OLD + "/output"] = () => [200, { text: "", next: 0, done: true }];
+    await r.open();
+    all(r.root, node => node.className.includes("recon-scan") && node.tagName === "BUTTON")[0].click();
+    await r.settle();
+
+    const header = all(r.root, node => node.className === "recon-result-head")[0];
+    const notes = header.children.filter(node => node.textContent === sentence);
+    if (!offered) {
+      assert.deepEqual(notes, [], engine);
+      continue;
+    }
+    assert.equal(notes.length, 1, engine);
+    const exportRow = header.children.find(node => node.textContent.startsWith("ExportXMLJSONCSV"));
+    assert.equal(header.children.indexOf(notes[0]), header.children.indexOf(exportRow) + 1, engine);
+    assert.equal(notes[0].className, "footnote");
+    assert.deepEqual(notes[0].children, [], "the sentence is text, not markup");
+  }
+});

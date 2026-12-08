@@ -444,6 +444,9 @@
   }
 
   /* The files a scan can be saved as. Only Nmap writes Nmap XML, and an import is one. */
+  const XML_EXPORT_NOTE = "The XML export is Nmap's own file. It holds the command as it was " +
+    "typed, passwords included.";
+
   function exportsOf(scan) {
     return scan.engine === "nmap" || scan.engine === "import" ? ["xml", "json", "csv"]
       : ["json", "csv"];
@@ -1158,6 +1161,7 @@
           el("button", { class: "btn danger sm", type: "button",
             text: isSurvey(scan) ? "Delete survey" : "Delete scan",
             disabled: running, onclick: () => askToDelete(scan) })));
+      if (exportsOf(scan).includes("xml")) parts.push(line("footnote", XML_EXPORT_NOTE));
       header.replaceChildren(...parts);
       const shown = tabsFor(scan);
       if (!shown.includes(ui.tab)) ui.tab = shown[0];
@@ -1489,6 +1493,6 @@
     isSweep, stopWords, sightingCount, sortSightings, groupSightings, signal, heard, tabsFor,
     linksOf, subject, BOARD_NOTE,
     exportsOf, notKeptLine, countOf, initial, reduce, mount, LINK_NOTE, REPORT_NOTE, UNREADABLE,
-    NO_ANSWER, NMAP_MISSING,
+    NO_ANSWER, NMAP_MISSING, XML_EXPORT_NOTE,
   };
 });

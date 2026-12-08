@@ -46,6 +46,13 @@ the day you install it.
   hyphens.
 - **Nmap's other formats**: give `-` as the file, as in `-oG -`, and Nmap prints that format into
   **Output** in place of its usual lines.
+- **What a scan keeps of your command**: the scan's header, its targets, the history, the JSON
+  export and the activity log show `[removed]` in place of the value of `--script-args`, a
+  password inside an address, and the password of `-b`. The check made as you type answers with
+  the command as the scan will keep it. Output takes each such value out of Nmap's lines. A word
+  that looks like an address with a name and a password, such as `http://host:8080/path@x`, is
+  shown as `http://host:[removed]@x` even when the part taken out is no password. An imported
+  file's command is shown up to the first of these. Nmap gets the command as you typed it.
 - **Rights**: Nmap runs with the rights Cyber Controller was started with, and Cyber Controller
   asks for no more. A SYN scan or OS detection needs root on Linux and macOS, and Npcap on Windows,
   which the Nmap installer offers. Without them the scan fails with Nmap's own message in
@@ -156,7 +163,9 @@ A scan ends as **Done**, **Cancelled**, **Failed** with the reason, or **Interru
 Controller was closed or the board was unplugged while it ran. An interrupted scan keeps what it
 had found.
 
-- **Export**: JSON or CSV. A scan run by Nmap, and an imported file, also as Nmap XML.
+- **Export**: JSON or CSV. A scan run by Nmap, and an imported file, also as Nmap XML. The XML
+  export is Nmap's own file, or the file you imported, and holds the command as it was typed,
+  passwords included.
 - **Import Nmap XML**: a file written by `nmap -oX` on any machine, up to 64 MiB, opens like a scan
   that was run here.
 - **Inventory**: the hosts of every kept scan and what every survey heard, in one view. A host and
