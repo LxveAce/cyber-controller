@@ -259,6 +259,8 @@
         " run there and not stop." : "") +
       (d.armed === true ? " The board there had said it was armed." : ""),
     update_install_started: d => "Asked to download and check the update" + named(d.tag) + ".",
+    update_handed_over: d => "The update" + named(d.tag) + " was handed to the helper that " +
+      "puts it in place after the app has closed.",
   };
 
   function sent(d, how) {

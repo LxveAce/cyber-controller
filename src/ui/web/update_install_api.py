@@ -7,13 +7,15 @@ has closed. Everywhere else the answer names the release page. The app keeps no 
 program an update replaces, so no word here says the old one can be put back.
 
 A download is asked for at this computer, in the app's own window, and only for the release the
-app's own last completed check offered: a request names no release, asset or address.
+app's own last completed check offered: a request names no release, asset or address. A second
+yes hands the checked update to the swap helper, which waits for this process to end, and asks
+the desktop close hold to close the app when no work would be cut.
 """
 from __future__ import annotations
 
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from flask import jsonify, request
 
@@ -44,10 +46,16 @@ SEND_INSTALL = ('Send {"confirm": "install-update", "tag": the tag the last chec
 NO_CHECK = ("This run of the app has no update check, so it offers no update. Nothing was "
             "downloaded.")
 CHECK_AGAIN = "Check for updates again. The last check did not offer {tag}."
+SEND_RESTART = 'Send {"confirm": "restart-to-install"}, and nothing else.'
+NOTHING_STAGED = "Nothing is downloaded yet."
+NOT_HANDED_OVER = ("The update could not be handed over: {error}. {tag} stays downloaded and "
+                   "checked, and the program you are running was not changed. You can try again.")
 SAID = {
     "downloading": "Downloading {tag} and checking it.",
     "staged": "{tag} is downloaded and checked. It is not installed yet.",
     "failed": "{tag} was not installed: {error}. The program you are running was not changed.",
+    "handed_over": "{tag} is put in place when Cyber Controller closes, and the app starts "
+                   "again. Whether it was put in place is known only at the next start.",
 }
 
 
@@ -180,3 +188,35 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         log.info("Update %s is downloading", tag)
         _start(lambda: download(tag, check.latest_url))
         return jsonify(state()), 202
+
+    @app.route("/api/updates/install/restart", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def update_install_restart():
+        """Start the helper once per run to apply the checked update after exit. A second helper
+        would find no update and report failure. Ask the close hold to close the app. It alone
+        decides when work can safely end.
+        """
+        if not here():
+            return refused(403, "not_here", NOT_HERE + " Nothing was handed over.")
+        if not desktop:
+            return refused(403, "not_in_window", NOT_IN_WINDOW)
+        if request.get_json(silent=True) != {"confirm": "restart-to-install"}:
+            return refused(400, "invalid", SEND_RESTART)
+        with lock:
+            handed, tag = install.phase == "staged", install.tag
+            if handed:
+                try:
+                    self_update.apply(self_update.current_exe(), install.staged,
+                                      self_update.platform_key())
+                except self_update.SelfUpdateError as failed:
+                    return refused(409, "not_handed_over",
+                                   NOT_HANDED_OVER.format(error=failed, tag=tag))
+                install.phase = "handed_over"
+            elif install.phase != "handed_over":
+                return refused(409, "nothing_staged", NOTHING_STAGED)
+        if handed:
+            audit("update_handed_over", tag=tag)
+            log.info("Update %s is handed over", tag)
+        close = app.extensions["cc_close_hold"].close_when_safe()
+        return jsonify({**state(), "close": asdict(close)})

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +22,7 @@ from src.core.flash_engine import FlashEngine
 from src.security import web_auth
 from src.ui.web import app as webapp
 from src.ui.web import update_install_api
+from src.ui.web.server_lifecycle import CloseWork, DesktopCloseHold
 from src.ui.web.update_runtime import UpdateAvailability
 
 TAG = "v9.9.9"
@@ -566,3 +568,222 @@ def test_each_refusal_of_a_start_answers_before_anything_after_it_is_asked(make,
     if error is not None:
         assert answer.get_json()["error"] == error
     assert len(works) == (1 if level == "busy" else 0)
+
+
+RESTART_PATH = PATH + "/restart"
+RESTART = {"confirm": "restart-to-install"}
+HANDED_OVER = ("v9.9.9 is put in place when Cyber Controller closes, and the app starts again. "
+               "Whether it was put in place is known only at the next start.")
+WRITING = CloseWork("flash", "PORT-A", "writing", "The board may be left without working firmware.",
+                    False)
+
+
+class Hold:
+    """A real close hold whose work is a flash writing to PORT-A until the test frees it."""
+
+    def __init__(self, app):
+        self.free, self.safe = threading.Event(), threading.Event()
+        self.begun, self.asked, self.safe_calls = 0, 0, 0
+        self.hold = DesktopCloseHold(self.active, self.begin, wait=self.wait)
+        self.hold.on_safe(self.on_safe)
+        asked_of = self.hold.close_when_safe
+
+        def close_when_safe():
+            self.asked += 1
+            return asked_of()
+
+        self.hold.close_when_safe = close_when_safe
+        app.extensions["cc_close_hold"] = self.hold
+
+    def active(self):
+        return () if self.free.is_set() else (WRITING,)
+
+    def begin(self):
+        self.begun += 1
+
+    def wait(self):
+        assert self.free.wait(60)
+
+    def on_safe(self):
+        self.safe_calls += 1
+        self.safe.set()
+
+
+@pytest.fixture
+def hold(rig):
+    return Hold(rig.app)
+
+
+@pytest.fixture
+def applied(monkeypatch):
+    calls = []
+    monkeypatch.setattr(su, "apply", lambda *args, **kwargs: calls.append((args, kwargs)))
+    return calls
+
+
+def stage(rig, kept):
+    rig.check(TAG)
+    assert rig.start().status_code == 202
+    kept[-1]()
+    assert rig.read()["phase"] == "staged"
+
+
+def test_a_restart_hands_the_update_over_once_and_the_close_hold_decides(home, rig, kept,
+                                                                        download, applied,
+                                                                        hold):
+    stage(rig, kept)
+    answer = rig.post(RESTART_PATH, RESTART)
+    assert answer.status_code == 200
+    assert applied == [((str(home.exe), str(home.program / (NAME + ".new")), "windows-x64"), {})]
+    body = answer.get_json()
+    assert (body["phase"], body["said"]) == ("handed_over", HANDED_OVER)
+    assert body["close"] == {"may_close": False, "error": "", "requested": True,
+                             "waiting": True, "work": [{
+                                 "kind": "flash", "target": "PORT-A", "phase": "writing",
+                                 "consequence": "The board may be left without working firmware.",
+                                 "stoppable": False, "relation": "on"}]}
+    assert (hold.begun, hold.safe_calls) == (1, 0)
+    assert started(rig)[-1] == ("update_handed_over", {"ip": "127.0.0.1", "tag": TAG})
+    hold.free.set()
+    assert hold.safe.wait(60)
+    assert hold.safe_calls == 1
+
+
+def test_a_second_restart_asks_only_the_close_again(rig, kept, download, applied, hold):
+    stage(rig, kept)
+    rig.post(RESTART_PATH, RESTART)
+    again = rig.post(RESTART_PATH, RESTART)
+    assert again.status_code == 200 and again.get_json()["phase"] == "handed_over"
+    assert len(applied) == 1 and hold.asked == 2
+    assert again.get_json()["close"]["work"][0]["target"] == "PORT-A"
+    assert refusal(rig.start())[1]["error"] == "busy"
+    hold.free.set()
+
+
+def test_two_restarts_at_once_hand_the_update_over_once(rig, kept, download, applied, hold):
+    stage(rig, kept)
+    clients = [rig.client(), rig.client()]
+    barrier, answers = threading.Barrier(2), []
+
+    def ask(client):
+        barrier.wait(30)
+        answers.append(client.post(RESTART_PATH, json=RESTART,
+                                   headers={"X-CSRF-Token": "fixture"}).status_code)
+
+    threads = [threading.Thread(target=ask, args=(client,)) for client in clients]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert answers == [200, 200]
+    assert len(applied) == 1 and hold.asked == 2
+    hold.free.set()
+
+
+def test_a_failed_hand_over_keeps_the_update_staged_and_the_app_open(home, rig, kept, download,
+                                                                    monkeypatch, hold):
+    stage(rig, kept)
+    staged = home.program / (NAME + ".new")
+
+    def fails(*args, **kwargs):
+        raise su.SelfUpdateError("could not launch the self-update swap helper: a stand-in; "
+                                 "update staged but not applied")
+
+    monkeypatch.setattr(su, "apply", fails)
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (409, {
+        "error": "not_handed_over",
+        "message": "The update could not be handed over: could not launch the self-update swap "
+                   "helper: a stand-in; update staged but not applied. v9.9.9 stays downloaded "
+                   "and checked, and the program you are running was not changed. You can try "
+                   "again."})
+    assert rig.read()["phase"] == "staged"
+    assert (hold.begun, hold.asked) == (0, 0)
+    assert staged.read_bytes() == CHECKED
+    assert not [entry for entry in started(rig) if entry[0] == "update_handed_over"]
+    calls = []
+    monkeypatch.setattr(su, "apply", lambda *args, **kwargs: calls.append(args))
+    assert rig.post(RESTART_PATH, RESTART).status_code == 200
+    assert calls == [(str(home.exe), str(staged), "windows-x64")]
+    assert len(download.calls) == 1, "no second download"
+    hold.free.set()
+
+
+@pytest.mark.parametrize("phase", ["idle", "downloading", "failed"])
+def test_nothing_is_handed_over_before_a_checked_update_is_staged(rig, kept, download, hold,
+                                                                  phase):
+    if phase != "idle":
+        rig.check(TAG)
+        rig.start()
+    if phase == "failed":
+        def fails(progress):
+            raise su.SelfUpdateError("a stand-in")
+
+        download.during = fails
+        kept[0]()
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (409, {
+        "error": "nothing_staged", "message": "Nothing is downloaded yet."})
+    assert (hold.begun, hold.asked) == (0, 0)
+
+
+@pytest.mark.parametrize("options, ask, error", [
+    ({}, {"addr": "192.0.2.7"}, "not_here"),
+    ({}, {"headers": {"X-Forwarded-For": "203.0.113.9"}}, "not_here"),
+    ({"local": False}, {}, "not_here"),
+    ({"desktop": False}, {}, "not_in_window"),
+])
+def test_a_restart_not_asked_in_the_window_at_this_computer_is_refused(make, options, ask, error):
+    rig = make(**options)
+    Hold(rig.app).hold.close_when_safe = refuse("the close")
+    answer = rig.post(RESTART_PATH, RESTART, **ask)
+    assert (answer.status_code, answer.get_json()["error"]) == (403, error)
+    if error == "not_here":
+        assert answer.get_json()["message"] == (
+            "An update is installed only at this computer, in the app's own window. Nothing "
+            "was handed over.")
+
+
+@pytest.mark.parametrize("body", [{}, {"confirm": "yes"}, {**RESTART, "path": "C:/x.exe"},
+                                  ["restart-to-install"]])
+def test_a_restart_names_only_its_yes(rig, body):
+    Hold(rig.app).hold.close_when_safe = refuse("the close")
+    assert refusal(rig.post(RESTART_PATH, body)) == (400, {
+        "error": "invalid", "message": 'Send {"confirm": "restart-to-install"}, and nothing else.'})
+
+
+RESTART_ORDER = ("sign-in", "csrf", "here", "window", "body", "phase")
+RESTART_REFUSED = {"sign-in": (401, None), "csrf": (403, None), "here": (403, "not_here"),
+                   "window": (403, "not_in_window"), "body": (400, "invalid"),
+                   "phase": (409, "nothing_staged")}
+
+
+@pytest.mark.parametrize("level", RESTART_ORDER)
+def test_each_refusal_of_a_restart_answers_before_anything_after_it_is_asked(make, monkeypatch,
+                                                                           level):
+    def upto(name):
+        return RESTART_ORDER.index(level) <= RESTART_ORDER.index(name)
+
+    rig = make(desktop=not upto("window"))
+    Hold(rig.app).hold.close_when_safe = refuse("the close")
+    if upto("csrf"):
+        monkeypatch.setattr(update_install_api.gate_api, "made_here", refuse("made_here"))
+    for name in ("current_exe", "platform_key"):
+        monkeypatch.setattr(su, name, refuse(name))
+    body = {**RESTART, "tag": TAG} if upto("body") else RESTART
+    answer = rig.post(RESTART_PATH, body, csrf=not upto("csrf"), signed_in=level != "sign-in",
+                      addr="192.0.2.7" if upto("here") else "127.0.0.1")
+    status, error = RESTART_REFUSED[level]
+    assert answer.status_code == status
+    if error is not None:
+        assert answer.get_json()["error"] == error
+
+
+def test_no_answer_promises_a_way_back_to_the_program_it_replaces():
+    said = [value for name, value in vars(update_install_api).items()
+            if not name.startswith("__")]
+    words = [value for value in said if isinstance(value, str)]
+    words += [text for value in said if isinstance(value, dict) for text in value.values()]
+    assert any("keeps no copy" in text for text in words), "the words were not read"
+    promise = re.compile(r"\b(back|restor\w*|undo\w*|roll\w*|revert\w*|previous|old version)\b",
+                         re.IGNORECASE)
+    for text in words:
+        assert not promise.search(text), text
