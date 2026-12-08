@@ -82,10 +82,8 @@ class DesktopCloseHold:
         self._stopped: tuple[CloseWork, ...] = ()
         self._wait_started = False
         self._forced = False
-        self._safe_notified = False
-        # Apart from _safe_notified: a quit whose close the window then held must not keep
-        # "Close when this work is safe to leave" from closing it.
-        self._quit_closed = False
+        # Avoid duplicate close requests. The window resets this flag if it can't close.
+        self._window_closing = False
         self._has_window = False
         self._on_safe: Callable[[], None] = lambda: None
         self._on_error: Callable[[], None] = lambda: None
@@ -124,20 +122,27 @@ class DesktopCloseHold:
                              self._wait_started)
 
     def request(self) -> CloseDecision:
+        """The window's own close asks. Told no, the window stays open and is told again later."""
         with self._lock:
-            return self._request()
+            answer = self._request()
+            self._window_closing = answer.may_close
+            return answer
 
     def quit(self) -> CloseDecision:
         """request(), asked from a page: when the window may close, it is told to, once."""
         with self._lock:
             answer = self._request()
-            close = answer.may_close and not self._quit_closed
-            if close:
-                self._quit_closed = True
+            close = answer.may_close and self._tell_window()
         # The window's close asks the hold again, from the window's own thread.
         if close:
             self._on_safe()
         return answer
+
+    def _tell_window(self) -> bool:
+        """Mark the window's close under way. True when the window has yet to be told."""
+        tell = not self._window_closing
+        self._window_closing = True
+        return tell
 
     def _request(self) -> CloseDecision:
         if self._forced:
@@ -190,8 +195,7 @@ class DesktopCloseHold:
             except Exception as exc:
                 self._error = str(exc)
             self._forced = True
-            notify = not self._safe_notified
-            self._safe_notified = True
+            notify = self._tell_window()
             answer = self._decision()
         if notify:
             self._on_safe()
@@ -213,8 +217,7 @@ class DesktopCloseHold:
         else:
             with self._lock:
                 self._wait_started = False
-                notify = not self._safe_notified
-                self._safe_notified = True
+                notify = self._tell_window()
             if notify:
                 self._on_safe()
 
