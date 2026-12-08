@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from src.core.command_secrets import without_secrets
+from src.core.command_secrets import lines_without_secrets, without_secrets
 
 log = logging.getLogger(__name__)
 
@@ -567,6 +567,9 @@ class MacroRecorder:
         met = 0  # steps whose check a line read from the board's port met
 
         try:
+            # A progress message reaches every signed-in tab, so a step is shown as the activity
+            # log records the lines of a run, without a password. The board gets it whole.
+            shown, _removed = lines_without_secrets([step.command for step in macro.steps])
             for i, step in enumerate(macro.steps):
                 if self._stop_playback.is_set():
                     log.info("Macro playback stopped at step %d/%d", i + 1, total)
@@ -588,7 +591,7 @@ class MacroRecorder:
                 cmd = step.command
 
                 if progress:
-                    progress(i, total, f"Sending: {cmd}")
+                    progress(i, total, f"Sending: {shown[i]}")
                 try:
                     send_command(cmd)
                 except Exception as exc:
