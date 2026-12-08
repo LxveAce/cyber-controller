@@ -2,7 +2,9 @@
 real download, helper launch, update, exit or replacement outside that folder."""
 from __future__ import annotations
 
+import hashlib
 import os
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +20,7 @@ from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.security import web_auth
 from src.ui.web import app as webapp
+from src.ui.web import update_install_api
 from src.ui.web.update_runtime import UpdateAvailability
 
 TAG = "v9.9.9"
@@ -90,14 +93,14 @@ class Trail:
 class Rig:
     """The app as the desktop window builds it, with a checker whose release list is the test's."""
 
-    def __init__(self, *, desktop=True, local=True, proxies=None):
+    def __init__(self, *, desktop=True, local=True, proxies=None, checked=True):
         self.rows, self.error, self.fetches = [], None, 0
         self.checker = uc.UpdateChecker("2.0.1", enabled=False, manual_cooldown_seconds=0,
                                         fetch=self._fetch, wall_clock=lambda: STAMP)
         self.trail = Trail()
         self.app, _ = webapp.create_app(
             DeviceManager(), FlashEngine(), EventBus(), TargetPool(), audit=self.trail,
-            availability=UpdateAvailability(self.checker),
+            availability=UpdateAvailability(self.checker) if checked else None,
             desktop_token="synthetic-bootstrap" if desktop else None,
             host_shell_loopback=local, trusted_proxies=proxies)
 
@@ -116,13 +119,23 @@ class Rig:
         assert done.phase == "completed"
         return done.result
 
-    def client(self, csrf=True, signed_in=True):
+    def client(self, signed_in=True):
         client = self.app.test_client()
         if signed_in:
             with client.session_transaction() as session:
                 session.update(authenticated=True, csrf="fixture",
                                cred_gen=self.app.extensions["cc_web_credentials"].generation)
         return client
+
+    def post(self, path, body, *, csrf=True, signed_in=True, headers=(), addr="127.0.0.1"):
+        sent = dict(headers)
+        if csrf:
+            sent["X-CSRF-Token"] = "fixture"
+        return self.client(signed_in).post(path, json=body, headers=sent,
+                                           environ_base={"REMOTE_ADDR": addr})
+
+    def start(self, tag=TAG, **options):
+        return self.post(PATH, {"confirm": "install-update", "tag": tag}, **options)
 
     def read(self):
         answer = self.client().get(PATH)
@@ -236,9 +249,320 @@ def test_the_release_page_is_the_one_the_last_check_offered(rig):
     assert rig.read()["release_page"] == PAGE
     rig.check(error=OSError("offline, a stand-in"))
     assert rig.read()["release_page"] == updater.RELEASES_PAGE
+    rig.check("v2.0.1")
+    assert rig.checker.latest_completed().result.latest_url == updater.RELEASES_PAGE + "/tag/v2.0.1"
+    assert rig.read()["release_page"] == updater.RELEASES_PAGE
 
 
 def test_the_read_needs_a_sign_in_and_starts_no_check(rig):
     assert rig.client(signed_in=False).get(PATH).status_code == 401
     rig.read()
     assert rig.fetches == 0 and rig.checker.latest_completed() is None
+
+
+NAME = "cyber-controller-v9.9.9-windows-x64.exe"
+GOOD = b"the published build, a stand-in that is never run"
+CHECKED = b"the checked update, a stand-in that is never run"
+INSTALL = {"confirm": "install-update", "tag": TAG}
+
+
+class Download:
+    """Stands in for self_update.self_update: records each call and stages a few bytes beside
+    the stand-in program."""
+
+    def __init__(self, home):
+        self.home, self.calls, self.during = home, [], None
+
+    def __call__(self, result, releases=None, timeout=None, progress=None, restart=True):
+        self.calls.append(SimpleNamespace(result=result, releases=releases, restart=restart))
+        if self.during is not None:
+            self.during(progress)
+        staged = self.home.program / (NAME + ".new")
+        staged.write_bytes(CHECKED)
+        return str(staged)
+
+
+@pytest.fixture
+def download(home, monkeypatch):
+    stand_in = Download(home)
+    monkeypatch.setattr(su, "self_update", stand_in)
+    return stand_in
+
+
+@pytest.fixture
+def kept(monkeypatch):
+    """The download's work, kept and not run until the test runs it."""
+    works = []
+    monkeypatch.setattr(update_install_api, "_start", works.append)
+    return works
+
+
+def refusal(answer):
+    return answer.status_code, answer.get_json()
+
+
+def started(rig):
+    return [entry for entry in rig.trail.entries if entry[0].startswith("update_")]
+
+
+def test_two_requests_make_one_download_of_the_checked_tag(rig, kept, download):
+    rig.check(TAG)
+    first = rig.start()
+    assert first.status_code == 202
+    assert (first.get_json()["phase"], first.get_json()["tag"]) == ("downloading", TAG)
+    assert first.get_json()["said"] == "Downloading v9.9.9 and checking it."
+    assert refusal(rig.start()) == (409, {"error": "busy",
+                                          "message": "Downloading v9.9.9 and checking it."})
+    assert len(kept) == 1 and download.calls == []
+    kept[0]()
+    (call,) = download.calls
+    assert (call.result.status, call.result.latest_tag, call.result.latest_url) == (
+        updater.NEWER, TAG, PAGE)
+    assert call.restart is False and call.releases is None
+    answer = rig.read()
+    assert (answer["phase"], answer["tag"]) == ("staged", TAG)
+    assert answer["said"] == "v9.9.9 is downloaded and checked. It is not installed yet."
+    assert started(rig) == [("update_install_started", {"ip": "127.0.0.1", "tag": TAG})]
+
+
+def test_two_requests_at_once_make_one_download(rig, kept, download):
+    rig.check(TAG)
+    clients = [rig.client(), rig.client()]
+    barrier, answers = threading.Barrier(2), []
+
+    def ask(client):
+        barrier.wait(30)
+        answers.append(client.post(PATH, json=INSTALL, headers={"X-CSRF-Token": "fixture"})
+                       .status_code)
+
+    threads = [threading.Thread(target=ask, args=(client,)) for client in clients]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert sorted(answers) == [202, 409] and len(kept) == 1
+
+
+def test_the_read_shows_how_much_is_downloaded(rig, kept, download):
+    seen = []
+    download.during = lambda progress: (progress(3, 10), seen.append(rig.read()))
+    rig.check(TAG)
+    rig.start()
+    kept[0]()
+    assert (seen[0]["phase"], seen[0]["progress"]) == ("downloading", {"done": 3, "total": 10})
+
+
+def test_a_tag_the_check_did_not_offer_is_refused(rig, kept, download):
+    rig.check(TAG)
+    assert refusal(rig.start("v9.9.8")) == (409, {
+        "error": "check_again",
+        "message": "Check for updates again. The last check did not offer v9.9.8."})
+    assert kept == [] and started(rig) == []
+
+
+@pytest.mark.parametrize("checks", [
+    [((TAG,), None), ((), OSError("offline, a stand-in"))],
+    [],
+    [(("v2.0.1",), None)],
+], ids=["an offer before a failed check", "no check", "up to date"])
+def test_only_an_offer_of_the_last_completed_check_starts_a_download(rig, kept, download, checks):
+    for tags, error in checks:
+        rig.check(*tags, error=error)
+    for tag in (TAG, "v2.0.1"):
+        assert refusal(rig.start(tag)) == (409, {
+            "error": "check_again",
+            "message": f"Check for updates again. The last check did not offer {tag}."})
+    assert kept == []
+
+
+def test_with_no_update_check_nothing_is_started(make, kept, download):
+    answer = make(checked=False).start()
+    assert refusal(answer) == (503, {
+        "error": "no_check",
+        "message": "This run of the app has no update check, so it offers no update. "
+                   "Nothing was downloaded."})
+    assert kept == []
+
+
+NOT_HERE = ("An update is installed only at this computer, in the app's own window. Nothing "
+            "was downloaded.")
+
+
+@pytest.mark.parametrize("options, ask", [
+    ({}, {"headers": {"X-Forwarded-For": "203.0.113.9"}}),
+    ({}, {"addr": "192.0.2.7"}),
+    ({"local": False}, {}),
+    ({"proxies": ["127.0.0.1"]}, {}),
+], ids=["forwarded", "another address", "open to the network", "behind a proxy"])
+def test_a_start_not_asked_at_this_computer_is_refused(make, kept, download, options, ask):
+    rig = make(**options)
+    rig.check(TAG)
+    assert refusal(rig.start(**ask)) == (403, {"error": "not_here", "message": NOT_HERE})
+    assert kept == []
+
+
+def test_a_browser_cannot_start_an_install(make, kept, download):
+    rig = make(desktop=False)
+    rig.check(TAG)
+    assert refusal(rig.start()) == (403, {
+        "error": "not_in_window",
+        "message": "An update is installed from the app's own window. In a browser, download "
+                   "it from the release page."})
+    assert kept == []
+
+
+@pytest.mark.parametrize("kind, platform, words", [
+    ("source", "windows-x64", "This copy runs from source."),
+    ("onedir", "windows-x64", "This copy was installed by the installer."),
+    ("unknown", "windows-x64", "The app could not tell how this copy was built"),
+    ("onefile", "linux-x64", "On this system the app does not replace itself yet."),
+])
+def test_a_copy_that_does_not_replace_itself_gets_the_release_page(rig, kept, download,
+                                                                   monkeypatch, kind, platform,
+                                                                   words):
+    monkeypatch.setattr(su, "installed_kind", lambda: kind)
+    monkeypatch.setattr(su, "platform_key", lambda *a, **k: platform)
+    rig.check(TAG)
+    status, body = refusal(rig.start())
+    assert (status, body["error"], body["release_page"]) == (409, "not_in_place", PAGE)
+    assert body["message"].startswith(words)
+    assert kept == []
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"tag": TAG}, {"confirm": "yes", "tag": TAG}, {"confirm": "install-update"},
+    {"confirm": "install-update", "tag": 9}, {"confirm": ["install-update"], "tag": TAG},
+    {**INSTALL, "release": "v1.0.0"}, {**INSTALL, "asset": NAME},
+    {**INSTALL, "url": "https://example.invalid/" + NAME},
+    {**INSTALL, "address": "https://example.invalid/"}, ["install-update", TAG], "install-update",
+])
+def test_a_start_names_only_the_tag_and_its_yes(rig, kept, download, body):
+    rig.check(TAG)
+    assert refusal(rig.post(PATH, body)) == (400, {
+        "error": "invalid",
+        "message": 'Send {"confirm": "install-update", "tag": the tag the last check offered}, '
+                   'and nothing else.'})
+    assert kept == []
+
+
+@pytest.fixture
+def published(home, monkeypatch):
+    """One published release of the stand-in build. The download writes bytes into the test's
+    folder, the checksum and the header check are stand-ins, and the work runs at once."""
+    asset = {"name": NAME, "browser_download_url": "https://example.invalid/" + NAME,
+             "size": len(GOOD)}
+    sums = {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/sums"}
+    listed = SimpleNamespace(rows=[{**release(TAG), "assets": [asset, sums]}], error=None,
+                             digest={NAME: hashlib.sha256(GOOD).hexdigest()})
+
+    def releases(timeout=0):
+        if listed.error is not None:
+            raise listed.error
+        return listed.rows
+
+    def fetch(url, dest, timeout=0, progress=None, *, expected_size):
+        with open(dest, "xb") as fh:
+            fh.write(GOOD)
+        return dest
+
+    monkeypatch.setattr(updater, "latest_releases", releases)
+    monkeypatch.setattr(su, "fetch_sums", lambda assets, timeout=0: listed.digest)
+    monkeypatch.setattr(su, "download_asset", fetch)
+    monkeypatch.setattr(su, "validate_staged_executable", lambda path, key: None)
+    monkeypatch.setattr(update_install_api, "_start", lambda work: work())
+    return listed
+
+
+def beside(home):
+    return sorted(path.name for path in home.program.iterdir())
+
+
+def test_a_checked_download_is_staged_beside_the_program(home, rig, published):
+    rig.check(TAG)
+    assert rig.start().status_code == 202
+    assert rig.read()["phase"] == "staged"
+    assert (home.program / (NAME + ".new")).read_bytes() == GOOD
+    assert beside(home) == ["CyberController.exe", NAME + ".new"]
+
+
+def header_refused(path, key):
+    raise su.SelfUpdateError(f"{os.path.basename(path)} is not a {key} executable: a stand-in")
+
+
+@pytest.mark.parametrize("break_it, error", [
+    (lambda listed, mp: listed.digest.update({NAME: hashlib.sha256(b"other").hexdigest()}),
+     "checksum mismatch for " + NAME + ": got "),
+    (lambda listed, mp: mp.setattr(su, "validate_staged_executable", header_refused),
+     NAME + ".part is not a windows-x64 executable: a stand-in"),
+    (lambda listed, mp: setattr(listed, "error", updater.UpdaterOffline("offline, a stand-in")),
+     "offline, a stand-in"),
+], ids=["checksum", "header", "offline"])
+def test_a_download_that_fails_its_checks_is_not_staged(home, rig, published, monkeypatch,
+                                                       break_it, error):
+    break_it(published, monkeypatch)
+    rig.check(TAG)
+    assert rig.start().status_code == 202
+    answer = rig.read()
+    assert answer["phase"] == "failed"
+    assert answer["said"].startswith("v9.9.9 was not installed: " + error)
+    assert answer["said"].endswith(". The program you are running was not changed.")
+    assert beside(home) == ["CyberController.exe"]
+    assert home.exe.read_bytes() == b"the running build, a stand-in that is never run"
+
+
+def test_a_failed_download_can_be_started_again(home, rig, published):
+    published.error = updater.UpdaterOffline("offline, a stand-in")
+    rig.check(TAG)
+    rig.start()
+    assert rig.read()["phase"] == "failed"
+    published.error = None
+    assert rig.start().status_code == 202
+    assert rig.read()["phase"] == "staged"
+    assert rig.start().status_code == 202, "a staged update may be downloaded again"
+    assert len(started(rig)) == 3
+
+
+START_ORDER = ("sign-in", "csrf", "here", "window", "body", "eligible", "tag", "busy")
+START_REFUSED = {"sign-in": (401, None), "csrf": (403, None), "here": (403, "not_here"),
+                 "window": (403, "not_in_window"), "body": (400, "invalid"),
+                 "eligible": (409, "not_in_place"), "tag": (409, "check_again"),
+                 "busy": (409, "busy")}
+
+
+@pytest.mark.parametrize("level", START_ORDER)
+def test_each_refusal_of_a_start_answers_before_anything_after_it_is_asked(make, monkeypatch,
+                                                                         level):
+    """The request fails *level* and every refusal after it. What a later refusal would ask
+    is a stand-in that fails the test."""
+    def upto(name):
+        return START_ORDER.index(level) <= START_ORDER.index(name)
+
+    rig = make(desktop=not upto("window"))
+    works = []
+    monkeypatch.setattr(su, "self_update", refuse("self_update"))
+    monkeypatch.setattr(update_install_api, "_start",
+                        works.append if level == "busy" else refuse("the download"))
+    if level == "busy":
+        rig.check(TAG)
+        assert rig.start().status_code == 202
+    if level == "tag":
+        rig.check("v9.9.8")
+    if upto("csrf"):
+        monkeypatch.setattr(update_install_api.gate_api, "made_here", refuse("made_here"))
+    if level == "eligible":
+        # The refusal names the release page of the check, so the check offers the tag asked
+        # for: had the tag been asked first, the download would have started.
+        rig.check(TAG)
+        monkeypatch.setattr(su, "installed_kind", lambda: "onedir")
+    elif upto("body"):
+        for name in ("can_self_update_in_place", "installed_kind", "platform_key"):
+            monkeypatch.setattr(su, name, refuse(name))
+        monkeypatch.setattr(rig.checker, "latest_completed", refuse("the check"))
+    body = {**INSTALL, "url": "https://example.invalid/" + NAME} if upto("body") else INSTALL
+    answer = rig.post(PATH, body, csrf=not upto("csrf"), signed_in=level != "sign-in",
+                      addr="192.0.2.7" if upto("here") else "127.0.0.1")
+    status, error = START_REFUSED[level]
+    assert answer.status_code == status
+    if error is not None:
+        assert answer.get_json()["error"] == error
+    assert len(works) == (1 if level == "busy" else 0)
