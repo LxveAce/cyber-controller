@@ -112,6 +112,7 @@ def test_a_bounce_password_is_kept_nowhere_and_nmap_gets_it(rig, caplog):
     (("-b", "S3cr3tW0@relay.invalid"), "nmap -b [removed]"),
     (("-bS3cr3tW0@relay.invalid",), "nmap -b[removed]"),
     (("-b", "relay.invalid:21"), "nmap -b relay.invalid:21"),
+    (("-b", "S3cr3tW0@relay.invalid:21"), "nmap -b [removed]"),
     (("--", "-b", "u:S3cr3tW0@relay.invalid"), "nmap -- -b u:[removed]@relay.invalid"),
     (("-sV", "-b", "u:S3cr3tW0@relay.invalid", "192.0.2.2"),
      "nmap -sV -b u:[removed]@relay.invalid 192.0.2.2"),
@@ -229,6 +230,8 @@ def test_a_refusal_through_the_route_names_no_password_typed_with_the_option(rig
     (f"--script-args -oNpass={SECRET}", OWN_OUTPUT_FILE.format(token="[removed]")),
     ("-oNoutside.txt", OWN_OUTPUT_FILE.format(token="-oNoutside.txt")),
     ("--oX=scan.xml", "Option --oX=scan.xml is reserved for CC's XML output; use Export."),
+    # Only letters and hyphens are named of a word that still holds an @.
+    (f"-oXhttp2://u:{SECRET}@host.invalid", OWN_OUTPUT_FILE.format(token="-oXhttp")),
 ])
 def test_a_refusal_names_no_password_typed_with_the_option(text, sentence):
     with pytest.raises(NmapCommandError) as error:
@@ -356,6 +359,16 @@ def test_the_output_route_gives_nmap_s_lines_with_each_value_taken_out(rig):
     (f"-b user:{SECRET}@relay.invalid:21", f"bounce {SECRET}@relay", "bounce [removed]@relay"),
     (f"-b {SECRET}@relay.invalid", f"bounce {SECRET}@relay.invalid", "bounce [removed]"),
     ("-b relay.invalid:21", "bounce relay.invalid:21", "bounce relay.invalid:21"),
+    # Four characters are taken out; a value's own = stays in it; an empty value is passed by.
+    ("--script-args pass=wxyz", "wxyz", "[removed]"),
+    ("--script-args token=abc=defg", "abc=defg", "[removed]"),
+    ("--script-args user=,pass=wxyz", "wxyz", "[removed]"),
+    # A quote at one end only is part of the value.
+    ("--script-args \"pass='wxyz5\"", "got wxyz5", "got wxyz5"),
+    # Only a --script-args value is read as pairs.
+    ("--proxies http://u:ab=cdef@proxy.invalid:8080", "cdef", "cdef"),
+    # A value is found as it is written, not read as a pattern.
+    ("--script-args pass=ab.cd", "abXcd ab.cd", "abXcd [removed]"),
 ])
 def test_what_is_taken_out_of_a_printed_line(tmp_path, text, printed, shown):
     scan, lines = ran(tmp_path, text, printed.encode() + b"\n")
