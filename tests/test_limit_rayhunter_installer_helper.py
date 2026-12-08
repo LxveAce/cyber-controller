@@ -30,11 +30,12 @@ def test_limit_network_installer_exit_zero_with_held_child_reports_failure(
     script = tmp_path / "orbic"
     pidfile = tmp_path / "child.pid"
     script.write_text(
-        "import pathlib, subprocess, sys\n"
+        "import pathlib, psutil, subprocess, sys\n"
         "child = subprocess.Popen([sys.executable, '-c', "
         "'import time; time.sleep(30)'], stdin=subprocess.DEVNULL, "
         "stdout=sys.stdout, stderr=sys.stderr)\n"
-        f"pathlib.Path({str(pidfile)!r}).write_text(str(child.pid))\n"
+        f"pathlib.Path({str(pidfile)!r}).write_text("
+        "f'{child.pid} {psutil.Process(child.pid).create_time()}')\n"
         "print('installer finished', flush=True)\n",
         encoding="utf-8",
     )
@@ -46,6 +47,21 @@ def test_limit_network_installer_exit_zero_with_held_child_reports_failure(
         session["cred_gen"] = app.extensions["cc_web_credentials"].generation
         session["csrf"] = new_csrf_token()
         csrf = session["csrf"]
+    end = tool_process.OwnedTree.end
+    ended = []
+
+    def observe_end(tree):
+        result = end(tree)
+        pid, created = pidfile.read_text().split()
+        try:
+            child = psutil.Process(int(pid))
+            same = child.create_time() == float(created)
+        except psutil.NoSuchProcess:
+            same = False
+        ended.append((result, not same or has_exited(int(pid))))
+        return result
+
+    monkeypatch.setattr(tool_process.OwnedTree, "end", observe_end)
     try:
         response = client.post(
             "/api/rayhunter/install", headers={"X-CSRF-Token": csrf},
@@ -63,12 +79,21 @@ def test_limit_network_installer_exit_zero_with_held_child_reports_failure(
         assert lines[-1] == ("[error] " + flash_core.tool_ended(
             tool_process.OUTPUT_HELD, sys.executable).message)
         assert "stand-in-password" not in str(body)
-        assert has_exited(int(pidfile.read_text()))
+        assert ended == [(True, True)]
+        pid, created = pidfile.read_text().split()
+        try:
+            child = psutil.Process(int(pid))
+            if child.create_time() == float(created):
+                assert has_exited(child.pid)
+                child.wait(timeout=5)
+        except psutil.NoSuchProcess:
+            pass
     finally:
         if pidfile.exists():
             try:
-                child = psutil.Process(int(pidfile.read_text()))
-                if not has_exited(child.pid):
+                pid, created = pidfile.read_text().split()
+                child = psutil.Process(int(pid))
+                if child.create_time() == float(created) and not has_exited(child.pid):
                     child.kill()
                     child.wait(timeout=5)
             except psutil.NoSuchProcess:
