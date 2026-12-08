@@ -81,7 +81,7 @@ def test_the_steps_after_one_that_may_have_gone_are_named_as_not_sent(tmp_path, 
 
 
 @pytest.mark.parametrize("failure, words", [
-    (nothing_written(OSError("port gone"), 7), "Send error at step 1: port gone"),
+    (nothing_written(OSError("port gone"), 7), "Send error at step 1: nothing was sent."),
     (SendRefused("The board went away. Nothing was sent."),
      "Send error at step 1: The board went away. Nothing was sent."),
 ], ids=["a write that took none of its bytes", "a refusal"])
