@@ -7,7 +7,8 @@ capture, and shares its one crack at a time, its Stop and the app's close.
 
 A file of this computer is chosen at this computer, and what the route answers tells what is on
 its disk and the key of a network a file holds. So the route is taken only from a request made
-here (:func:`gate_api.made_here`), asked before the body is read.
+here (:func:`gate_api.made_here`), asked before the body is read. Its token is taken from
+the ``X-CSRF-Token`` header alone, so that no check reads the body before that question.
 
 A run of a file belongs to no saved capture. Its events carry ``"key": ""``, and nothing of
 Captured Handshakes is changed by it. They name the file and the wordlist and carry the key, so
@@ -37,7 +38,7 @@ HERE = "made-at-this-computer"
 NOT_STARTED = "The crack could not be started, so nothing was cracked. Start it again."
 
 
-def register(app, socketio, *, requires_auth, requires_csrf, owner: dict,
+def register(app, socketio, *, requires_auth, requires_csrf_header, owner: dict,
              owner_lock: threading.Lock, start_lock: threading.Lock, closing: threading.Event,
              closing_answer: Callable[[], Any], reserve: Callable[[str], Callable[[], None]],
              behind_proxy: bool) -> None:
@@ -49,7 +50,7 @@ def register(app, socketio, *, requires_auth, requires_csrf, owner: dict,
 
     @app.route("/api/crack/file", methods=["POST"])
     @requires_auth
-    @requires_csrf
+    @requires_csrf_header
     def api_crack_file():
         """Start a dictionary crack of the capture file at ``path`` with ``engine`` (native,
         hashcat or aircrack) and ``wordlist``, streamed on ``crack_log`` and ended with one

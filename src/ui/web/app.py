@@ -2061,7 +2061,7 @@ def create_app(
         return jsonify({"stopping": True})
 
     crack_file_api.register(
-        app, socketio, requires_auth=requires_auth, requires_csrf=requires_csrf,
+        app, socketio, requires_auth=requires_auth, requires_csrf_header=requires_csrf_header,
         owner=_crack_run, owner_lock=_crack_lock, start_lock=_start_lock, closing=_closing,
         closing_answer=_closing_answer, reserve=work.reserve,
         behind_proxy=bool(trusted_proxy_ips))

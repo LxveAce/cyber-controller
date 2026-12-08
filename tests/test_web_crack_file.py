@@ -12,6 +12,8 @@ import pytest
 
 pytest.importorskip("flask")
 
+from flask.wrappers import Request
+
 from src.core import crack_pipeline, local_paths, tool_process
 from src.core.capture_store import CaptureStore
 from src.core.cross_comm import EventBus, TargetPool
@@ -618,6 +620,52 @@ def test_a_file_is_cracked_by_its_path_only_at_this_computer(rigs, tmp_path, for
     assert read == [], "a file of this computer was asked about for a request made elsewhere"
     assert rig.started == [] and rig.records.made == []
     assert rig.received() == ([], [])
+
+
+BODIES = {"not JSON": b"not json", "over the limit": b"x" * (256 * 1024 + 1), "empty": b"",
+          "with the token in it": b'{"_csrf": "tok", "consent": true}'}
+
+
+@pytest.fixture
+def bodies_read(monkeypatch):
+    """The paths of the requests whose body was read."""
+    read = []
+    get_data = Request.get_data
+
+    def reading(request, *args, **kwargs):
+        read.append(request.path)
+        return get_data(request, *args, **kwargs)
+
+    monkeypatch.setattr(Request, "get_data", reading)
+    return read
+
+
+@pytest.mark.parametrize("token", ["in the header", "only in the body"])
+@pytest.mark.parametrize("body", sorted(BODIES))
+def test_the_body_of_a_request_from_another_device_is_never_read(rigs, bodies_read, body, token):
+    rig = rigs()
+    headers = HEADERS if token == "in the header" else {}
+
+    answer = rig.client.post("/api/crack/file", data=BODIES[body], headers=headers,
+                             content_type="application/json",
+                             environ_base={"REMOTE_ADDR": "198.51.100.9"})
+
+    assert answer.status_code == 403
+    assert bodies_read == []
+    if token == "in the header":
+        assert answer.get_json() == {"error": ONLY_HERE}
+    assert rig.started == [] and rig.received() == ([], [])
+
+
+def test_a_start_here_with_the_token_only_in_its_body_is_refused(rigs, bodies_read, tmp_path):
+    rig = rigs()
+    data = {"_csrf": "tok", **asked_for(capture(tmp_path), wordlist(tmp_path, PASSPHRASE))}
+
+    answer = rig.client.post("/api/crack/file", json=data)
+
+    assert answer.status_code == 403 and bodies_read == []
+    assert rig.started == []
+    assert rig.crack(data).status_code == 202
 
 
 def socket_at(rig, address, host, **headers):
