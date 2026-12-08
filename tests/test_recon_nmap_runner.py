@@ -631,6 +631,13 @@ def test_exit_code_read_after_tree_is_gone(tmp_path, code, state):
         assert scan.message == "Nmap exited with status 2."
 
 
+def test_gone_tree_without_exit_code_reports_unknown_status(tmp_path):
+    scan, hosts, polls = run_exit_handoff(tmp_path, None)
+    assert polls == [(False, None), (False, None), (True, None)]
+    assert scan.state == "failed" and scan.hosts == hosts and len(hosts) == 1
+    assert scan.message == "Nmap ended, but the app could not read its exit status."
+
+
 def test_service_close_keeps_unseen_nmap_child_uncertain(tmp_path):
     from src.core.recon.nmap_runner import NmapInfo, run_scan
     from src.core.recon.scan_store import ScanStore
