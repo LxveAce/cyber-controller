@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -694,6 +695,22 @@ def test_the_version_is_read_as_the_release_job_reads_it(tmp_path, text, version
 def test_the_real_source_says_the_version_the_app_reports():
     from src.version import __version__
     assert check_wheel.source_version(ROOT) == __version__
+
+
+def test_the_real_help_lookups_are_packed_for_the_wheel():
+    asked, unreadable = check_wheel.check_built_resources.wanted(ROOT)
+    packed = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
+        "tool"]["setuptools"]["data-files"]["share/cyber-controller/docs"]
+    help_files = set()
+    for parts in asked:
+        if parts[0] != "docs":
+            continue
+        source = ROOT.joinpath(*parts)
+        files = [source] if source.is_file() else check_wheel.check_built_resources._files(source)
+        help_files.update(path.relative_to(ROOT).as_posix() for path in files)
+
+    assert not unreadable
+    assert help_files <= set(packed), f"Help looks up unpacked documents: {help_files - set(packed)}"
 
 
 def test_every_file_looked_up_is_one_the_source_has_and_the_wheel_is_checked_for():
