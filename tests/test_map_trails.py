@@ -8,6 +8,7 @@ import json
 import os
 import random
 import shutil
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -347,48 +348,6 @@ def test_two_handles_of_this_process_are_held_apart_by_the_system(store):
         os.close(two)
 
 
-@pytest.mark.parametrize("first_yes, second_yes", [
-    ("", ""), ("", "meet.geojson"), ("meet.geojson", ""), ("meet.geojson", "meet.geojson")])
-def test_a_second_save_waits_for_the_first_and_decides_on_what_it_left(
-        store, monkeypatch, first_yes, second_yes):
-    if first_yes:
-        map_trails.save("meet", [[0, 0]])
-    waiting, decided, go = threading.Event(), threading.Event(), threading.Event()
-    move = os.replace
-
-    def waits(_seconds):
-        waiting.set()
-        time.sleep(0.005)
-
-    def paused(part, target):
-        if threading.current_thread().name.startswith("first"):
-            decided.set()
-            assert go.wait(10)
-        return move(part, target)
-
-    monkeypatch.setattr(kept_files, "names_locked", _given(clock=lambda: 0.0, sleep=waits))
-    monkeypatch.setattr(map_trails.os, "replace", paused)
-    with ThreadPoolExecutor(1, thread_name_prefix="first") as one, \
-            ThreadPoolExecutor(1, thread_name_prefix="second") as two:
-        try:
-            first = one.submit(map_trails.save, "meet", [[1, 1]], replace_name=first_yes)
-            assert decided.wait(10)
-            second = two.submit(_answer, "meet", [[2, 2]], replace_name=second_yes)
-            assert waiting.wait(10)
-            assert not second.done()
-        finally:
-            go.set()
-        assert first.result(10) == "meet.geojson"
-        answer = second.result(10)
-    if second_yes:
-        assert answer == "meet.geojson"
-        assert map_trails.load("meet.geojson") == [(2.0, 2.0)]
-    else:
-        assert isinstance(answer, map_trails.NameTaken) and answer.name == "meet.geojson"
-        assert map_trails.load("meet.geojson") == [(1.0, 1.0)]
-    assert _trails(store) == ["meet.geojson"]
-
-
 class HeldClock:
     """A clock that moves only when the save sleeps."""
 
@@ -455,6 +414,158 @@ def test_names_let_go_within_the_wait_are_taken(store, monkeypatch):
     finally:
         os.close(fd)
     assert clock.sleeps == 3
+
+
+LOCK_MODULE = "msvcrt" if os.name == "nt" else "fcntl"
+
+
+def _no_system_lock(monkeypatch, way):
+    if way == "no lock call":
+        monkeypatch.setitem(sys.modules, LOCK_MODULE, None)
+    elif way == "lock file cannot be made":
+        made = os.open
+
+        def refused(path, *args, **kwargs):
+            if Path(path).name == NAMES_LOCK:
+                raise PermissionError(13, "Access is denied", path)
+            return made(path, *args, **kwargs)
+
+        monkeypatch.setattr(kept_files.os, "open", refused)
+    else:
+        module = __import__(LOCK_MODULE)
+        call = "locking" if os.name == "nt" else "flock"
+        real = getattr(module, call)
+
+        def unsupported(fd, how, *rest):
+            if how in (getattr(module, "LK_UNLCK", None), getattr(module, "LOCK_UN", None)):
+                return real(fd, how, *rest)
+            raise OSError(errno.EINVAL, "Invalid argument")
+
+        monkeypatch.setattr(module, call, unsupported)
+
+
+NO_LOCK = ["no lock call", "lock file cannot be made", "the system refuses this file a lock"]
+
+
+@pytest.mark.parametrize("way", NO_LOCK)
+def test_a_folder_the_system_gives_no_lock_still_saves(store, monkeypatch, way):
+    def waited(_seconds):
+        raise AssertionError("a save waited for a lock the system does not give")
+
+    monkeypatch.setattr(kept_files, "names_locked", _given(clock=lambda: 0.0, sleep=waited))
+    _no_system_lock(monkeypatch, way)
+    assert map_trails.save("meet", [[1, 1]]) == "meet.geojson"
+    with pytest.raises(map_trails.NameTaken):
+        map_trails.save("meet", [[2, 2]])
+    assert map_trails.save("meet", [[3, 3]], replace_name="meet.geojson") == "meet.geojson"
+    assert map_trails.load("meet.geojson") == [(3.0, 3.0)]
+    assert _trails(store) == ["meet.geojson"]
+
+
+class TwoSaves:
+    """Pause the first save between its decision and the move. The second must wait for it. Each
+    wait advances the clock by a second so a stalled save reaches its timeout.
+    """
+
+    def __init__(self, monkeypatch):
+        self.clock = HeldClock()
+        self.waiting, self.decided, self.go, self.first_done = (
+            threading.Event(), threading.Event(), threading.Event(), threading.Event())
+        move = os.replace
+
+        def sleep(_seconds):
+            self.clock.sleep(1.0)
+            if threading.current_thread().name.startswith("second"):
+                self.waiting.set()
+                self.first_done.wait(10)
+
+        def paused(part, target):
+            if threading.current_thread().name.startswith("first"):
+                self.decided.set()
+                assert self.go.wait(10)
+            return move(part, target)
+
+        monkeypatch.setattr(kept_files, "names_locked",
+                            _given(clock=lambda: self.clock.now, sleep=sleep))
+        monkeypatch.setattr(map_trails.os, "replace", paused)
+
+    def run(self, first, second):
+        with ThreadPoolExecutor(1, thread_name_prefix="first") as one, \
+                ThreadPoolExecutor(1, thread_name_prefix="second") as two:
+            try:
+                first_answer = one.submit(_answer, "meet", **first)
+                assert self.decided.wait(10)
+                second_answer = two.submit(_answer, "meet", **second)
+                assert self.waiting.wait(10)
+                assert not second_answer.done()
+            finally:
+                self.go.set()
+            try:
+                answers = [first_answer.result(10)]
+            finally:
+                self.first_done.set()
+            return answers + [second_answer.result(10)]
+
+
+@pytest.mark.parametrize("first_yes, second_yes", [
+    ("", ""), ("", "meet.geojson"), ("meet.geojson", ""), ("meet.geojson", "meet.geojson")])
+def test_a_second_save_waits_for_the_first_and_decides_on_what_it_left(
+        store, monkeypatch, first_yes, second_yes):
+    if first_yes:
+        map_trails.save("meet", [[0, 0]])
+    first, second = TwoSaves(monkeypatch).run(
+        {"points": [[1, 1]], "replace_name": first_yes},
+        {"points": [[2, 2]], "replace_name": second_yes})
+    assert first == "meet.geojson"
+    if second_yes:
+        assert second == "meet.geojson"
+        assert map_trails.load("meet.geojson") == [(2.0, 2.0)]
+    else:
+        assert isinstance(second, map_trails.NameTaken) and second.name == "meet.geojson"
+        assert map_trails.load("meet.geojson") == [(1.0, 1.0)]
+    assert _trails(store) == ["meet.geojson"]
+
+
+@pytest.mark.parametrize("way", NO_LOCK)
+def test_without_a_system_lock_two_threads_are_still_held_apart(store, monkeypatch, way):
+    saves = TwoSaves(monkeypatch)
+    _no_system_lock(monkeypatch, way)
+    first, second = saves.run({"points": [[1, 1]]}, {"points": [[2, 2]]})
+    assert first == "meet.geojson"
+    assert isinstance(second, map_trails.NameTaken)
+    assert map_trails.load("meet.geojson") == [(1.0, 1.0)]
+    assert _trails(store) == ["meet.geojson"]
+
+
+def test_two_saves_of_one_new_name_take_it_once(store, monkeypatch):
+    barrier = threading.Barrier(2)
+    names_locked = kept_files.names_locked
+    answered = threading.Event()
+    clock = HeldClock()
+
+    def sleep(_seconds):
+        answered.wait(10)
+        clock.sleep(1.0)
+
+    def together(folder):
+        barrier.wait()
+        return names_locked(folder, clock=lambda: clock.now, sleep=sleep)
+
+    def save(point):
+        try:
+            return _answer("same", [[point, point]])
+        finally:
+            answered.set()
+
+    monkeypatch.setattr(kept_files, "names_locked", together)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(save, n) for n in (1, 2)]
+        results = [future.result(timeout=30) for future in futures]
+    assert sum(result == "same.geojson" for result in results) == 1
+    assert sum(isinstance(result, map_trails.NameTaken) for result in results) == 1
+    assert _trails(store) == ["same.geojson"]
+    assert map_trails.read((store / "same.geojson").read_bytes()) in (
+        [(1.0, 1.0)], [(2.0, 2.0)])
 
 
 OLD_MARKS = {
@@ -767,25 +878,6 @@ def test_a_folder_under_the_typed_name_keeps_the_disk_refusal(store):
         map_trails.save("folder", [[1, 2]])
     assert folder.is_dir()
     assert _trails(store) == [folder.name]
-
-
-def test_two_saves_of_one_new_name_take_it_once(store, monkeypatch):
-    barrier = threading.Barrier(2)
-    names_locked = kept_files.names_locked
-
-    def together(folder):
-        barrier.wait()
-        return names_locked(folder, clock=lambda: 0.0)
-
-    monkeypatch.setattr(kept_files, "names_locked", together)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(_answer, "same", [[n, n]]) for n in (1, 2)]
-        results = [future.result(timeout=10) for future in futures]
-    assert sum(result == "same.geojson" for result in results) == 1
-    assert sum(isinstance(result, map_trails.NameTaken) for result in results) == 1
-    assert _trails(store) == ["same.geojson"]
-    assert map_trails.read((store / "same.geojson").read_bytes()) in (
-        [(1.0, 1.0)], [(2.0, 2.0)])
 
 
 def test_yes_recovers_a_day_old_marker_from_a_stopped_program(store, monkeypatch):

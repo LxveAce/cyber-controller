@@ -8,6 +8,7 @@ and no page is handed one.
 from __future__ import annotations
 
 import contextlib
+import errno
 import math
 import os
 import re
@@ -250,18 +251,21 @@ def _remove_old_markers(folder: str, now: float) -> None:
         _sweep_markers_locked(folder, now)
 
 
-def _lock_once(fd: int) -> bool:
-    """Lock the first byte of *fd* without waiting. False when another handle holds it."""
-    os.lseek(fd, 0, os.SEEK_SET)
+def _lock_once(fd: int) -> bool | None:
+    """Lock the first byte of *fd* without waiting: True when it is locked now, False when
+    another handle holds it, None when the system gives no such lock here."""
     try:
+        os.lseek(fd, 0, os.SEEK_SET)
         if os.name == "nt":
             import msvcrt
             msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return False
+    except ImportError:
+        return None
+    except OSError as refused:
+        return False if refused.errno in (errno.EACCES, errno.EAGAIN) else None
     return True
 
 
@@ -283,30 +287,38 @@ def names_locked(folder: str, *, clock=time.monotonic, sleep=time.sleep):
 
     The lock is the system's, on ``NAMES_LOCK`` in the folder, and the system lets it go when
     its process ends, however it ends. The file is never removed: a lock on a file that is
-    removed and made again would be a lock on two files. Markers that a stopped program left
-    a day ago go first, as when a name is taken.
+    removed and made again would be a lock on two files. Where the system gives no such lock
+    (no call for it, a lock file that cannot be made, a refusal that is not "held"), the body
+    runs under the lock of this process alone, as a save did before the folder had a lock.
+    Markers that a stopped program left a day ago go first, as when a name is taken.
     """
     _remove_old_markers(folder, time.time())
-    fd = os.open(os.path.join(folder, NAMES_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fd = os.open(os.path.join(folder, NAMES_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        fd = None
     try:
         end = clock() + NAMES_WAIT_SECONDS
         while True:
             if _NAMES_IN_PROCESS.acquire(blocking=False):
-                if _lock_once(fd):
-                    break
-                _NAMES_IN_PROCESS.release()
+                try:
+                    held = None if fd is None else _lock_once(fd)
+                    if held is not False:
+                        try:
+                            yield
+                        finally:
+                            if held:
+                                with contextlib.suppress(OSError):
+                                    _unlock(fd)
+                        return
+                finally:
+                    _NAMES_IN_PROCESS.release()
             if clock() >= end:
                 raise NamesBusy()
             sleep(_NAMES_TRY_EVERY)
-        try:
-            yield
-        finally:
-            try:
-                _unlock(fd)
-            finally:
-                _NAMES_IN_PROCESS.release()
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
 
 class Kept(NamedTuple):
