@@ -92,6 +92,14 @@ def test_a_step_run_more_than_once_is_named_once():
     assert plan_mission(mission).errors == (CONTROL.format(index=0, command="a\tb"),)
 
 
+def test_a_mission_with_another_error_still_names_the_line_the_writer_refuses():
+    mission = Mission("", devices=["COM3"], steps=[MissionStep("COM3", "scan"),
+                                                   MissionStep("COM3", "a\x00b")])
+
+    assert plan_mission(mission).errors == ("Mission name is required.",
+                                             CONTROL.format(index=1, command="a\x00b"))
+
+
 def test_a_line_ending_at_the_end_of_a_command_is_taken_as_the_writer_takes_it():
     mission = Mission("m", devices=["COM3"], steps=[MissionStep("COM3", "scan\r\n")])
 

@@ -294,6 +294,27 @@ def test_a_cut_run_with_no_list_goes_on_as_it_did(where):
     assert left is raised
 
 
+def test_an_ordinary_error_out_of_the_run_tells_no_step_as_stopped():
+    raised = RuntimeError("the delay could not be kept")
+    ends: list = []
+
+    _wire, _calls, left = _cut_at("delay", raised, ends)
+
+    assert left is raised
+    assert [end.status.value for end in ends] == ["sent"]
+
+
+def test_the_dry_run_names_each_step_the_plan_left_out(tmp_path, capsys):
+    path = mission_file(tmp_path, ("COM3", "scan"), ("COM4", "stopscan", "device_connected"))
+
+    code = mr.main([path, "--connected", "COM3"])
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[-4:] == ["  1 skipped:", "    - COM4 'stopscan': device 'COM4' not connected", "",
+                        "(dry-run; no command was sent)"]
+    assert code == 0
+
+
 def test_a_line_after_another_to_its_board_waits_for_the_answer_first():
     calls: list = []
     mission = Mission("waits", devices=["PORT1", "PORT2"], steps=list(CUT_STEPS))
