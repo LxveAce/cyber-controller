@@ -243,6 +243,43 @@ def test_a_contested_answer_the_gate_gave_is_as_the_gate_leaves_it(bench):
     assert bench.dm.port_state(PORT) is PortState.UNKNOWN
 
 
+def test_a_board_whose_gate_lifted_since_its_proof_is_told_nothing_of_one(bench):
+    board = proven(bench)
+    board.prints(PROMPT)
+    board.prints("ordinary output")
+    assert bench.dm.port_state(PORT) is PortState.UNKNOWN
+    board.data = crlf(*CONTESTED)
+
+    result = ask(bench)
+
+    assert (result.proof_ended, result.note) == (False, kept(BW16, MARAUDER, MARAUDER))
+
+
+class _NodeLink(_Answers):
+    """A node link riding the gateway on *gateway*, whose board answers ``help`` with *data*."""
+
+    def __init__(self, port, data, gateway):
+        super().__init__(port, data)
+        self.gateway_port, self.is_connected = gateway, True
+
+
+@pytest.mark.parametrize("gateway", ["proven", "not open"])
+def test_a_node_link_s_contested_answer_ends_no_proof_of_its_own_or_its_gateway(bench, gateway):
+    # A node link's proof is its own authentication, which Identify does not touch.
+    if gateway == "proven":
+        proven(bench)
+    link = _NodeLink("node:9", crlf(*CONTESTED), PORT if gateway == "proven" else "COM9")
+    bench.dm.attach_connection(Device(port="node:9", firmware="marauder"), link)
+
+    result = ask(bench, "node:9")
+
+    assert (result.not_sure, result.proof_ended) == ("two", False)
+    assert "no longer holds proof" not in result.note
+    assert bench.dm.port_state("node:9") is PortState.UNKNOWN
+    if gateway == "proven":
+        assert bench.dm.port_state(PORT) is PortState.IDENTIFIED
+
+
 def test_no_answer_of_a_stream_board_ends_its_proof():
     class Silent:
         def on_line(self, cb):
@@ -252,6 +289,19 @@ def test_no_answer_of_a_stream_board_ends_its_proof():
                           admitted=lambda put: put(), timeout=0, settle=0)
 
     assert (result.identified, result.proof_ended) == (False, False)
+
+
+def test_the_board_changes_when_only_its_proof_ended(bench):
+    # An answer no firmware claims keeps the proof and leaves no banner, as a contested one does.
+    board = proven(bench)
+    board.data = crlf("ordinary output")
+    assert ask(bench).proof_ended is False
+    told = changes(bench)
+    board.data = crlf(*CONTESTED)
+
+    assert ask(bench).proof_ended is True
+
+    assert told == [PortState.UNKNOWN]
 
 
 def test_identify_through_the_route_says_the_proof_ended(ws):  # noqa: F811
