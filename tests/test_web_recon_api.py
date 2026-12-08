@@ -17,6 +17,7 @@ pytest.importorskip("flask")
 from flask import Flask  # noqa: E402
 
 from src.config import settings as app_settings  # noqa: E402
+from src.core import local_paths  # noqa: E402
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
@@ -276,7 +277,9 @@ def test_the_nmap_path_must_be_a_full_path_on_this_computer(rig, settings, path)
     assert "recon" not in settings
 
 
-def test_a_full_posix_path_is_accepted_as_local(rig, settings):
+def test_a_full_posix_path_is_accepted_as_local(rig, settings, monkeypatch):
+    """On Windows a path from / names no drive; on Linux and macOS it is a full path."""
+    monkeypatch.setattr(local_paths, "ON_WINDOWS", False)
     assert rig.post("/api/recon/engines/nmap", {"path": "/usr/bin/nmap"}).status_code == 200
     assert settings["recon"] == {"nmap_path": "/usr/bin/nmap"}
 

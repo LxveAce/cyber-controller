@@ -51,6 +51,16 @@ PREFIX_FOLDER = (r"A path that starts with \\.\, \\?\ or \??\ is not taken here.
                  "Give the full path of a folder on this computer.")
 NOT_FULL = "Give the full path of a file on this computer."
 NOT_FULL_FOLDER = "Give the full path of a folder on this computer."
+NO_DRIVE = (r"Give the full path of a file on this computer, starting with its drive letter, "
+            r"such as C:\lists\words.txt.")
+NO_DRIVE_FOLDER = (r"Give the full path of a folder on this computer, starting with its drive "
+                   r"letter, such as C:\lists.")
+
+
+def from_no_drive(path: str) -> bool:
+    """Whether *path* starts from a separator with no drive letter before it: on Windows it is
+    read on whatever drive the app's process stands on."""
+    return path[:1] in (BS, "/") and path[1:2] not in (BS, "/")
 
 
 def device(name: str) -> str:
@@ -146,7 +156,10 @@ TABLE = [
     # not a full path
     ("words.txt", NOT_FULL, NOT_FULL_FOLDER),
     ("sub" + BS + "words.txt", NOT_FULL, NOT_FULL_FOLDER),
+    # from a separator and no drive letter: on Windows refused for that, with the words to give
     (BS + "words.txt", NOT_FULL, NOT_FULL_FOLDER),
+    (BS + "lists" + BS + "words.txt", NOT_FULL, NOT_FULL_FOLDER),
+    ("/lists/words.txt", None, None),
     ("C:words.txt", NOT_FULL, NOT_FULL_FOLDER),
     ("C:a.csv", NOT_FULL, NOT_FULL_FOLDER),
     ("", NOT_FULL, NOT_FULL_FOLDER),
@@ -180,7 +193,10 @@ TABLE = [
 def test_each_spelling_is_answered_from_its_text_alone(monkeypatch, windows, path, words,
                                                        folder_words):
     monkeypatch.setattr(local_paths, "ON_WINDOWS", windows)
-    if not windows and (path, words, folder_words) in NAMING_A_DEVICE:
+    if windows and from_no_drive(path) and words not in (SHARE, PREFIX):
+        # Read on whatever drive the app's process stands on, which nobody sees.
+        words, folder_words = NO_DRIVE, NO_DRIVE_FOLDER
+    elif not windows and (path, words, folder_words) in NAMING_A_DEVICE:
         words = folder_words = None
     (answer,), asked = refused_without_asking([path])
     assert asked == [], f"{path!r} was asked of the file system: {asked}"
@@ -244,7 +260,7 @@ def test_no_drawn_path_it_lets_through_is_off_this_computer(seed):
     assert asked == [] and folder_asked == []
     taken = [p for p, a in zip(paths, answers) if a is None]
     assert taken == [p for p, a in zip(paths, folder_answers) if a is None]
-    wrongly_taken = [p for p in taken if not judged_on_this_computer(p)]
+    wrongly_taken = [p for p in taken if not judged_on_this_computer(p) or from_no_drive(p)]
     assert wrongly_taken == []
     # The draw reaches both sides: paths it takes, and paths each kind of words refuses.
     assert len(taken) > 50
@@ -356,8 +372,9 @@ MIDDLE_PORTS_OF_NONE = ["C:" + sep + name + end + sep + "words.txt"
                         for end in ("", ".txt", "...", "   ")]
 
 
-def full(path: str) -> bool:
-    return bool(re.match(r"[A-Za-z]:[/\\]", path) or path.startswith("/"))
+def full(path: str, windows: bool) -> bool:
+    """A drive letter, a colon and a separator; elsewhere also a path from /."""
+    return bool(re.match(r"[A-Za-z]:[/\\]", path) or (not windows and path.startswith("/")))
 
 
 @pytest.mark.parametrize("windows", [True, False], ids=["on Windows", "elsewhere"])
@@ -369,7 +386,7 @@ def test_no_spelling_of_the_corpus_is_refused_without_a_reason(monkeypatch, wind
     refused = {p for p, a in zip(paths, answers) if a is not None}
     reaching = {p for p in paths
                 if judged_elsewhere(p) is False or (windows and not judged_on_this_computer(p))}
-    assert refused == reaching | {p for p in paths if not full(p)}
+    assert refused == reaching | {p for p in paths if not full(p, windows)}
     assert not refused & set(MIDDLE_PORTS_OF_NONE)
     assert len(MIDDLE_PORTS_OF_NONE) == 16
 
@@ -863,6 +880,8 @@ def test_the_module_asks_the_system_whether_it_is_windows(name, windows):
         exec(code, loaded)
     assert loaded["ON_WINDOWS"] is windows
     said = loaded["refusal"]("/home/user/aux/words.txt")
+    assert said == (NO_DRIVE if windows else None)
+    said = loaded["refusal"]("C:/home/user/aux/words.txt")
     assert said == (device("aux") if windows else None)
     assert loaded["refusal"]("//" + HOST + "/share/a.txt") == SHARE
 

@@ -27,10 +27,12 @@ def refusal(path: str, *, folder: bool = False) -> str | None:
     """None for a full path on a drive of this computer, on Windows with no device name in it,
     otherwise the words that say why it is not taken and what to give instead.
 
-    A full path is a drive letter, a colon and a separator (``C:\\x``), or a path from ``/``. A
-    drive letter the person mapped to a share is taken: that connection is one they made. A
-    device name is looked for in every part, because Windows reads the ``.`` and ``..`` parts
-    and the blanks and dots at the end of a path before it knows which part is the last.
+    A full path is a drive letter, a colon and a separator (``C:\\x``), or, on a system that is
+    not Windows, a path from ``/``. Windows reads ``\\x`` and ``/x`` on whatever drive the app's
+    process stands on, which the person cannot see. A drive letter the person mapped to a share
+    is taken: that connection is one they made. A device name is looked for in every part,
+    because Windows reads the ``.`` and ``..`` parts and the blanks and dots at the end of a path
+    before it knows which part is the last.
     """
     what = "folder" if folder else "file"
     give = f"Give the full path of a {what} on this computer."
@@ -44,6 +46,10 @@ def refusal(path: str, *, folder: bool = False) -> str | None:
                 "full path.")
     windows = PureWindowsPath(path)
     drive = windows.drive
+    if ON_WINDOWS and not drive and windows.root:
+        example = "C:\\lists" if folder else "C:\\lists\\words.txt"
+        return (f"Give the full path of a {what} on this computer, starting with its drive "
+                f"letter, such as {example}.")
     on_a_drive = (len(drive) == 2 and drive[0].isascii() and drive[0].isalpha()
                   and drive[1] == ":" and windows.root)
     if not (on_a_drive or path.startswith("/")):
