@@ -11,10 +11,13 @@ import re
 from typing import Any, Callable
 
 from src.core.recon.radio import SEND_NOT_KNOWN, BoardInfo, RadioRefused, SendNotKnown
+from src.core.serial_handler import WriteDisposition
 from src.protocols import resolve_protocol_name
 
 _VERSION = re.compile(r"\bv\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b")
 _MARAUDER = "marauder"
+#: What a survey says of a command the send held back before the port with no words of its own.
+NOT_SENT = "{command} was not sent to the board on {port}."
 
 
 class AppBoards:
@@ -53,18 +56,19 @@ class AppBoards:
         return found
 
     def send(self, port: str, command: str) -> None:
-        """The send's answer is read by its status and fields. ``status: unknown`` says that
-        the write began and may have reached the board. 4xx is a refusal before the port, and
-        500 a write whose receipt proves that no byte went: both with the send's words. Any
-        other answer is none the send gives, and the board may have taken the command."""
+        """The send's answer says under ``disposition`` how much of the line went, and that
+        alone is read, never its status or its words. All of it, in a 200, is a command sent.
+        None of it is a refusal, with the send's words. Any other answer, one without the
+        field among them, is not known: the board may have taken the command."""
         status, body = self._send(port, command)
-        if status == 200:
+        answer = body if isinstance(body, dict) else {}
+        went, said = answer.get("disposition"), answer.get("error")
+        if went is WriteDisposition.HOST_WRITE_COMPLETE and status == 200:
             return
-        said = body.get("error") if isinstance(body, dict) else None
-        if isinstance(body, dict) and body.get("status") == "unknown":
-            raise SendNotKnown(str(said or SEND_NOT_KNOWN.format(command=command, port=port)))
-        if said and 400 <= status <= 500:
-            raise RadioRefused(str(said))
+        if went is WriteDisposition.DEFINITELY_NOT_WRITTEN:
+            raise RadioRefused(said or NOT_SENT.format(command=command, port=port))
+        if went is WriteDisposition.DELIVERY_UNCERTAIN and said:
+            raise SendNotKnown(said)
         raise SendNotKnown(SEND_NOT_KNOWN.format(command=command, port=port))
 
     def watch(self, port: str, heard: Callable[[str, dict, str], None]) -> Callable[[], None]:

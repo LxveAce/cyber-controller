@@ -1,11 +1,6 @@
-"""A Recon survey's command whose send may have reached the board is said as not known.
-
-The app's send answers 502 with ``status: unknown`` when a write began and then failed: the
-board may have taken the line. It answers 500 when the serial layer's receipt proves that no
-byte went, and 4xx when it refused the line before the port. A survey reads which by the status
-and the answer's fields, never by its words: a send that may have gone is not known, with the
-send's own words; one that provably wrote nothing is refused, with the answer's words; an answer
-the send does not give is not known, the careful side. No port is opened.
+"""The disposition field records how much of the command reached the port. Only a complete write
+with HTTP 200 confirms delivery to the port. An explicit refusal means nothing was written.
+Treat partial or missing evidence as unknown. No port opens.
 """
 from __future__ import annotations
 
@@ -14,8 +9,8 @@ import pytest
 from src.core.device_manager import SendRefused
 from src.core.recon import radio
 from src.core.recon.radio import MODES, SEND_NOT_KNOWN, BoardInfo, RadioRefused, SendNotKnown
-from src.core.serial_handler import nothing_written
-from src.ui.web.recon_boards import AppBoards
+from src.core.serial_handler import WriteDisposition, nothing_written
+from src.ui.web.recon_boards import NOT_SENT, AppBoards
 from tests.recon_fakes import Clock, FakeBoards
 from tests.test_a_send_that_may_have_gone_says_so import (
     GATED,
@@ -199,70 +194,101 @@ def test_each_end_of_a_survey_s_stop_through_the_app(
             [RadioRefused], [f"The board could not be told to stop: {SAID[kind]}"])
 
 
-# -- the send's answer, read by its status and fields --------------------------------------------
+def test_a_command_that_waits_for_its_confirmation_is_refused_with_the_send_s_words(
+        app_boards):
+    conn, boards = app_boards
+
+    with pytest.raises(RadioRefused) as caught:
+        boards.send("COM7", "attack -t deauth")
+
+    assert (type(caught.value), str(caught.value)) == (
+        RadioRefused, "This command is dangerous. Confirm it to send it.")
+    assert conn.wire == []
+
 
 def _answered(status, body):
-    """What AppBoards raises for a send that answers *status* and *body*."""
+    """What AppBoards makes of a send that answers *status* and *body*: None for a command
+    sent, else the kind and the words of what it raises."""
     boards = AppBoards(None, lambda _port, _command: (status, body), lambda: None)
-    with pytest.raises(RadioRefused) as caught:
+    try:
         boards.send("COM3", "scanall")
-    return type(caught.value), str(caught.value)
+    except RadioRefused as raised:
+        return type(raised), str(raised)
+    return None
 
 
 OWN = SEND_NOT_KNOWN.format(command="scanall", port="COM3")
-
-
-@pytest.mark.parametrize("status, body, expected", [
-    (502, {"status": "unknown", "error": "The command may have reached SIM7."},
-     radio.SendNotKnown),
-    (500, {"error": "internal error sending command"}, radio.RadioRefused),
-])
-def test_a_send_that_may_have_gone_and_one_that_wrote_nothing_have_the_right_kind(
-        status, body, expected):
-    boards = AppBoards(None, lambda _port, _command: (status, body), lambda: None)
-    with pytest.raises(expected) as caught:
-        boards.send("SIM7", "scanall")
-    assert type(caught.value) is expected
-
+HELD = NOT_SENT.format(command="scanall", port="COM3")
+NONE = WriteDisposition.DEFINITELY_NOT_WRITTEN
+SOME = WriteDisposition.DELIVERY_UNCERTAIN
+ALL = WriteDisposition.HOST_WRITE_COMPLETE
 
 ANSWERS = {
-    "may have gone, with its words": (
-        502, {"status": "unknown", "port": "COM3", "error": "It may have gone."},
-        (SendNotKnown, "It may have gone.")),
-    "may have gone, with no words": (502, {"status": "unknown", "port": "COM3"},
-                                     (SendNotKnown, OWN)),
-    "may have gone, on another status": (500, {"status": "unknown", "error": "It may have gone."},
-                                         (SendNotKnown, "It may have gone.")),
-    "no byte went": (500, {"error": NOT_WRITTEN}, (RadioRefused, NOT_WRITTEN)),
-    "refused before the port": (400, {"error": "No active connection on COM3"},
+    "sent": (200, {"status": "sent", "port": "COM3", "command": "scanall", "disposition": ALL},
+             None),
+    "sent, with a note": (200, {"status": "sent", "note": "The line was low.",
+                                "disposition": ALL}, None),
+    "may have gone": (502, {"status": "unknown", "port": "COM3", "error": "It may have gone.",
+                            "disposition": SOME}, (SendNotKnown, "It may have gone.")),
+    "no byte went": (500, {"error": NOT_WRITTEN, "disposition": NONE},
+                     (RadioRefused, NOT_WRITTEN)),
+    "refused before the port": (400, {"error": "No active connection on COM3",
+                                      "disposition": NONE},
                                 (RadioRefused, "No active connection on COM3")),
-    "at the gate": (409, {"error": "At its gate.", "gated": True}, (RadioRefused, "At its gate.")),
-    "a 500 with no words": (500, {}, (SendNotKnown, OWN)),
-    "a 500 with no body": (500, None, (SendNotKnown, OWN)),
-    "a 500 with a body that is text": (500, "internal error", (SendNotKnown, OWN)),
-    "a 502 that does not say unknown": (502, {"error": "Bad gateway."}, (SendNotKnown, OWN)),
-    "a 503": (503, {"error": "Not there."}, (SendNotKnown, OWN)),
-    "a 4xx with no body": (400, None, (SendNotKnown, OWN)),
+    "at the gate": (409, {"error": "At its gate.", "gated": True, "disposition": NONE},
+                    (RadioRefused, "At its gate.")),
+    "waiting for its confirmation": (403, {"error": "Confirm it.", "needs_confirm": True,
+                                           "disposition": NONE}, (RadioRefused, "Confirm it.")),
+    # Each value means what it says, whatever the status and the words beside it.
+    "none of it, with no words": (500, {"disposition": NONE}, (RadioRefused, HELD)),
+    "none of it, on a 200": (200, {"status": "sent", "error": "Held back.", "disposition": NONE},
+                             (RadioRefused, "Held back.")),
+    "maybe some, with no words": (502, {"status": "unknown", "disposition": SOME},
+                                  (SendNotKnown, OWN)),
+    "maybe some, on a 200": (200, {"status": "sent", "disposition": SOME}, (SendNotKnown, OWN)),
+    "maybe some, on a 400": (400, {"error": "It may have gone.", "disposition": SOME},
+                             (SendNotKnown, "It may have gone.")),
+    "all of it, on a 500": (500, {"error": "It failed.", "disposition": ALL},
+                            (SendNotKnown, OWN)),
+    "all of it, as a word and not the send's value": (
+        200, {"status": "sent", "disposition": "host_write_complete"}, (SendNotKnown, OWN)),
+    "a value the send does not have": (200, {"status": "sent", "disposition": True},
+                                       (SendNotKnown, OWN)),
 }
 
 
 @pytest.mark.parametrize("name", ANSWERS)
-def test_each_answer_of_the_send_is_read_by_its_status_and_fields(name):
+def test_each_answer_of_the_send_is_read_by_its_disposition_alone(name):
     status, body, expected = ANSWERS[name]
 
     assert _answered(status, body) == expected
+
+
+#: Answers no send gives, none of which says how much of the line went.
+WITHOUT_A_DISPOSITION = {
+    "a 500 with no body": (500, None),
+    "a 500 with a body that is text": (500, "not JSON"),
+    "a 500 that says unknown": (500, {"status": "unknown", "error": "It may have gone."}),
+    "a 502 that does not say unknown": (502, {"error": "Bad gateway."}),
+    "a 503": (503, {"error": "Not there."}),
+    "a 504": (504, {"error": "Timed out."}),
+    "a redirect": (302, {"error": "Moved."}),
+    "a 502 whose body is a list": (502, ["another body"]),
+    "a 200 that is not ok": (200, {"ok": False}),
+    "a 200 that says unknown": (200, {"status": "unknown", "error": "It may have gone."}),
+    "a 500 with words of its own": (500, {"error": "A new failure."}),
+}
+
+
+@pytest.mark.parametrize("name", WITHOUT_A_DISPOSITION)
+def test_an_answer_that_does_not_say_how_much_went_is_not_known(name):
+    assert _answered(*WITHOUT_A_DISPOSITION[name]) == (SendNotKnown, OWN)
 
 
 def test_an_answer_the_send_does_not_give_says_the_app_cannot_tell_and_where_to_stop_a_scan():
     assert _answered(503, {"error": "Not there."}) == (SendNotKnown, (
         "Sending scanall to the board on COM3 broke off with an error, so this app cannot tell "
         "whether the board took it. If the board is scanning, send stopscan from the Console."))
-
-
-def test_a_send_that_answers_sent_raises_nothing():
-    boards = AppBoards(None, lambda _port, _command: (200, {"status": "sent"}), lambda: None)
-
-    assert boards.send("COM3", "scanall") is None
 
 
 class BrokenOff(FakeBoards):
@@ -297,6 +323,53 @@ def test_a_stop_that_broke_off_is_said_as_not_known_and_not_as_a_board_not_told(
     assert ran.result.state == "done"
     assert ran.result.warnings == [SEND_NOT_KNOWN.format(command="stopscan", port="SIM7")]
     assert boards.sent == [("SIM7", "scanall"), ("SIM7", "stopscan")]
+
+
+class Answering(FakeBoards):
+    """Boards behind :class:`AppBoards` whose send answers *command* with *status* and *body*,
+    and every other command as the stand-in boards do. *tried* is each command a survey tried
+    to send."""
+
+    def __init__(self, command: str, status, body) -> None:
+        super().__init__()
+        self.command = command
+        self.app = AppBoards(None, lambda _port, _command: (status, body), lambda: None)
+        self.tried: list[str] = []
+
+    def send(self, port: str, command: str) -> None:
+        self.tried.append(command)
+        if command == self.command:
+            self.app.send(port, command)
+        super().send(port, command)
+
+
+# Responses whose status and text alone would give false certainty about delivery.
+MISREAD = {
+    "a 200 that is not ok": (200, {"ok": False}),
+    "a 200 that says unknown": (200, {"status": "unknown", "error": "It may have gone."}),
+    "a 500 with words of its own": (500, {"error": "A new failure."}),
+}
+
+
+@pytest.mark.parametrize("name", MISREAD)
+def test_a_start_whose_answer_does_not_say_how_much_went_fails_as_not_known(name):
+    boards = Answering("scanall", *MISREAD[name])
+
+    ran = Survey(boards, stop_after=0)
+
+    assert (ran.result.state, ran.result.message, ran.result.warnings, boards.tried) == (
+        "failed", SEND_NOT_KNOWN.format(command="scanall", port="SIM7"), [], ["scanall"])
+
+
+@pytest.mark.parametrize("name", MISREAD)
+def test_a_stop_whose_answer_does_not_say_how_much_went_is_warned_of_as_not_known(name):
+    boards = Answering("stopscan", *MISREAD[name])
+
+    ran = Survey(boards, stop_after=0)
+
+    assert (ran.result.state, ran.result.message, ran.result.warnings, boards.tried) == (
+        "done", "", [SEND_NOT_KNOWN.format(command="stopscan", port="SIM7")],
+        ["scanall", "stopscan"])
 
 
 def test_a_stop_the_app_refused_still_says_the_board_could_not_be_told():
