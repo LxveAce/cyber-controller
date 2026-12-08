@@ -96,6 +96,8 @@ NOT_KNOWN = "The app cannot tell whether this reached {port}: {error}. Nothing a
 STOPPED_SENDING = ("The mission was stopped while this line was being sent. The app cannot tell "
                    "whether it reached {port}.")
 STOPPED_BEFORE = "The mission was stopped before this step was sent."
+#: What the sender made with bindings says of a port it was given none for.
+NOT_BOUND = "No connection to {port} was opened and checked for this mission. Nothing was sent."
 
 #: What ``--execute`` says of a port of the mission it cannot send to. Nothing goes to any board.
 MISSING = "{port} is not among this computer's serial ports."
@@ -336,9 +338,19 @@ def device_manager_sender(device_manager,
     went while the board's command line was not open gives ``device_manager.FLIPPER_LINE_LOW``.
 
     With *bindings*, the connection each port was opened and checked on, a line goes, and its
-    answer is waited for, only on that connection.
+    answer is waited for, only on that connection. A port with none is refused.
     """
     no_connection = "No open connection to {port}. Nothing was sent."
+
+    def _bound(port: str) -> ConnectionBinding:
+        if bindings is None:
+            bound = device_manager.bind(port)
+            if bound is None:
+                raise SendRefused(no_connection.format(port=port))
+            return bound
+        if port not in bindings:
+            raise SendRefused(NOT_BOUND.format(port=port))
+        return bindings[port]
 
     def _send(port: str, command: str) -> str:
         # A mission runs because a person started it: each line is a step of their run.
@@ -348,14 +360,11 @@ def device_manager_sender(device_manager,
             went = device_manager.send_text(port, command, origin=Origin.STEP)
         else:
             went = device_manager.send_text(port, command, origin=Origin.STEP,
-                                            bound=bindings[port])
+                                            bound=_bound(port))
         return "" if went else FLIPPER_LINE_LOW.format(port=port)
 
     def _wait(port: str) -> None:
-        bound = device_manager.bind(port) if bindings is None else bindings[port]
-        if bound is None:
-            raise SendRefused(no_connection.format(port=port))
-        device_manager.wait_for_answer(bound)
+        device_manager.wait_for_answer(_bound(port))
 
     return BoardSender(_send, _wait)
 

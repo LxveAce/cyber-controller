@@ -128,3 +128,40 @@ def test_a_plain_function_as_sender_waits_for_nothing():
 
     assert sent == ["scan", "stopscan"]
     assert [r.status for r in run.results] == [mr.StepStatus.SENT, mr.StepStatus.SENT]
+
+
+NOT_BOUND = "No connection to PORT1 was opened and checked for this mission. Nothing was sent."
+
+
+def test_a_line_to_a_port_with_no_checked_connection_is_refused_before_the_manager():
+    dm = DelayedGate()
+    send = mr.device_manager_sender(dm, {})
+
+    with pytest.raises(SendRefused) as refused:
+        send("PORT1", "scan")
+
+    assert str(refused.value) == NOT_BOUND
+    assert dm.calls == []
+
+
+def test_the_wait_on_a_port_with_no_checked_connection_is_refused_the_same_way():
+    dm = DelayedGate()
+    send = mr.device_manager_sender(dm, {})
+
+    with pytest.raises(SendRefused) as refused:
+        send.wait_for_answer("PORT1")
+
+    assert str(refused.value) == NOT_BOUND
+    assert dm.calls == []
+
+
+def test_a_step_to_a_port_with_no_checked_connection_failed_and_names_no_port():
+    dm = DelayedGate()
+
+    run = mr.MissionRunner(mr.device_manager_sender(dm, {}), classify=lambda _c: "",
+                           sleep=lambda _s: None).run(plan_mission(TWO_LINES))
+
+    assert [r.status for r in run.results] == [mr.StepStatus.FAILED, mr.StepStatus.NOT_RUN]
+    assert run.results[0].detail == "SendRefused: " + NOT_BOUND
+    assert mr._last_words(run.results) == []
+    assert dm.calls == []
