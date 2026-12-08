@@ -379,7 +379,7 @@ def _alone(name: str) -> str:
 #: The BEGIN line of a private key, to the end of its line, also one that lost its closing
 #: dashes. An armored key's ends in ``BLOCK``. An SSH2 key of ssh.com's is written between
 #: lines of four dashes and a blank.
-_KEY_BEGIN = re.compile(r"(?P<head>(?:-----|---- )BEGIN [A-Z0-9 ]*PRIVATE KEY(?P<armored> BLOCK)?"
+_KEY_BEGIN = re.compile(r"(?P<head>(?:-{5,}|---- )BEGIN [A-Z0-9 ]*PRIVATE KEY(?P<armored> BLOCK)?"
                         r"(?:-----| ----)?)[^\r\n]*")
 #: The lines of a key, each with the line end before it: CRLF, CR or LF (RFC 7468, section 3).
 _EOL = r"(?:\r\n|\r|\n)"
@@ -400,12 +400,9 @@ KEY_REACH = 32
 
 
 def _private_keys(text: str) -> Iterator[Found]:
-    """Each private key, from its BEGIN line. The search for the next one starts after the last
-    line this one read."""
-    at = 0
-    while begin := _KEY_BEGIN.search(text, at):
-        marks, at = _key(text, begin, at)
-        yield from marks
+    """Possible key lines after the first BEGIN in this source."""
+    if begin := _KEY_BEGIN.search(text):
+        yield from _key(text, begin)
 
 
 def _line_start(text: str, at: int, since: int) -> int:
@@ -439,19 +436,21 @@ def _putty_keys(text: str) -> Iterator[Found]:
         since = read
 
 
-def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]:
-    """Withhold whole lines from BEGIN through the trusted source or 32 quiet lines.
+def _key(text: str, begin: re.Match[str]) -> list[Found]:
+    """Withhold possible key lines and their next 32 quiet lines to the source end.
 
-    END and another BEGIN are board text. They cannot end this stretch. A new BEGIN
-    starts another counted key and adds its line dress to the possible data shapes.
+    END is board text and cannot end the reach. A new BEGIN starts another counted
+    key and adds its line dress to the possible data shapes.
     """
-    start = _line_start(text, begin.start(), since)
+    start = _line_start(text, begin.start(), 0)
     read = begin.end()
     dresses = {_shape(text[start:begin.start()])}
     marks: list[Found] = [(start, read, "<key>", "private-key")]
     quiet = 0
     while line := _KEY_LINE.match(text, read):
         read = line.end()
+        if line.start("line") == len(text):
+            break
         body = line["line"]
         opening = _KEY_BEGIN.search(body)
         if opening:
@@ -461,12 +460,11 @@ def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]
         possible = bool(opening or _KEY_DATA.fullmatch(body.strip())
                         or _LONG_RUN.search(body)
                         or (prefix and prefix in dresses))
-        quiet = 0 if possible else quiet + 1
-        marks.append((line.start("line"), read, "<key>",
-                      "private-key" if opening else None))
-        if quiet == KEY_REACH:
-            break
-    return marks, read
+        if possible or quiet < KEY_REACH:
+            marks.append((line.start("line"), read, "<key>",
+                          "private-key" if opening else None))
+        quiet = 0 if possible else min(quiet + 1, KEY_REACH)
+    return marks
 
 def _shape(text: str) -> str:
     """*text* as a dress is held against another: each run of digits one ``0`` and each run of
@@ -740,16 +738,17 @@ def _apply(rule: Rule, pieces: Pieces, removed: dict[str, int]) -> Pieces:
 def _with_keys(text: str, pieces: Pieces, removed: dict[str, int]) -> tuple[str, int]:
     """*text* with the marks of *pieces* and of its private keys, which are found on *text* as
     it was handed in, so that no other rule's mark hides a key's line or its letters. Where
-    marks overlap, everything under any of them goes, and each is put in, in the order of its
-    start, unless another holds it whole: such a mark is not counted, and a key whose BEGIN
-    is held so is counted at its first mark that is put in. With the text, the lines that lost
-    something to a key, each once."""
+    marks overlap, everything under any of them goes. A whole-line key mark wins an exact tie;
+    another mark held whole is not counted. A key whose BEGIN is held by a longer mark is
+    counted at its first mark that is put in. With the text, the lines that lost something to
+    a key, each once."""
     out: list[str] = []
     at = lines = 0
     key_end, uncounted = None, False
     keys = [*_private_keys(text), *_putty_keys(text)]
     for start, end, mark, kind in sorted([*(taken for _, taken in pieces if taken), *keys],
-                                         key=lambda found: (found[0], -found[1])):
+                                         key=lambda found: (found[0], -found[1],
+                                                            found[3] not in (None, "private-key"))):
         key = kind is None or kind == "private-key"
         if end <= at and not (key and start == end == at):
             if not key and removed[kind] == 1:

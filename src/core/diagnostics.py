@@ -358,8 +358,9 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
             else "Nothing that the app looked for was found." if not_looked_for
             else "Nothing private that the app knows of was found."]
     if handed.key_lines_by_source:
-        head.append("After a private key begins, whole lines are withheld through the end of "
-                    f"their source or until {redaction.KEY_REACH} lines in a row cannot be key data.")
+        head.append("After a private key begins, possible key-data lines and up to "
+                    f"{redaction.KEY_REACH} lines "
+                    "after each are withheld wherever they occur in that source.")
     for source, count in handed.key_lines_by_source.items():
         head.append("Possible private-key data was withheld from "
                     f"{count} {'line' if count == 1 else 'lines'} in {source}.")

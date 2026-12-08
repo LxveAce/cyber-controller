@@ -8,7 +8,6 @@ import pytest
 
 from src.core import diagnostics, redaction
 
-
 OPENING = "-----BEGIN PRIVATE KEY-----"
 FIRST = "QmFzZTY0RGF0YVhY"
 LATER = "U29tZU90aGVyRGF0YQ=="

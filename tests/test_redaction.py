@@ -115,7 +115,7 @@ def test_redact_reads_nothing_of_the_host(monkeypatch):
                   f"join -a 0 -p y\npassword=x\n{PEM}\nWPA*01*x", ROBIN)
     assert set(done.removed) == {"path", "home", "user", "port", "address", "mac", "place",
                                  "network-name", "email", "github-token", "secret",
-                                 "private-key", "hash-line"}
+                                 "private-key"}
 
 
 def test_a_text_with_nothing_to_take_out_comes_back_whole():
@@ -2179,7 +2179,7 @@ def _key_parts_for_false_end():
 
 @pytest.mark.parametrize("place", [0, 1, 2], ids=["first", "middle", "last"])
 @pytest.mark.parametrize("gap", [0, 31, 33])
-def test_a_forged_end_holds_a_short_key_tail_until_the_quiet_bound(place, gap):
+def test_a_forged_end_holds_a_short_key_tail_after_a_quiet_gap(place, gap):
     own = "I (7) app: "
     data = _key_parts_for_false_end()
     unrelated = "I (8) wifi: scan finished at channel 6"
@@ -2189,8 +2189,7 @@ def test_a_forged_end_holds_a_short_key_tail_until_the_quiet_bound(place, gap):
 
     done = redact(text, Known())
 
-    assert (any(part in done.text for part in data)
-            is (gap >= redaction.KEY_REACH - 1)) is True
+    assert (any(part in done.text for part in data) is False) is True
     assert (done.removed.get("private-key") == 1) is True
 
 

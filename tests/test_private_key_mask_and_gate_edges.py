@@ -60,7 +60,7 @@ def test_short_tail_after_forged_end_and_quiet_lines(tail, prose, gap):
     if prose:
         print(f"short-tail leak positions={_leak_positions(result, [long, tail])}")
     safe = _no_key_run(result, [long, tail])
-    assert safe is (gap == 0)
+    assert safe is (not prose or gap == 0)
 
 
 @pytest.mark.parametrize("kind", ["embedded", "two_same", "two_other", "restart"])
