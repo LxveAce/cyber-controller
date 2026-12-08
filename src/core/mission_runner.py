@@ -106,7 +106,8 @@ NOT_OPENED = ("{port} could not be opened: {error}. Another program, the app amo
 AT_GATE = ("{port} shows its Dead Man's Switch prompt. Unlock it in the workspace, then run the "
            "mission again.")
 CLOSED = "The connection to {port} closed while it was being opened."
-#: Said, after an open that failed, of each port opened before it and of each one after it.
+#: Said, after a port that could not be opened, shows a prompt or closed, of each port opened
+#: before it and of each one after it.
 REOPENED = "{port} was opened and closed again. Its board may have restarted."
 NOT_TRIED = "{port} was not tried."
 NOTHING_SENT = "Nothing was sent to any board."
@@ -448,38 +449,36 @@ def _account(plan: MissionPlan, results: Iterable[StepResult]) -> list[str]:
 
 def _open_ports(dm: DeviceManager, ports: list[str], baud: int,
                 begun: list[str]) -> tuple[dict[str, ConnectionBinding], list[str]]:
-    """Open each of *ports* at *baud*, then give each its settle time to show a Dead Man's
-    Switch prompt. Nothing is written. Gives the binding of each port that opened and shows no
-    prompt, and what is said of every other one. Each port goes into *begun* as its open begins,
-    so that a caller this is cut short in knows which boards an open may have restarted.
+    """Open each of *ports* in turn at *baud*, give it its settle time to show a Dead Man's
+    Switch prompt and bind it, before the next is opened. Nothing is written. Gives the binding
+    of every port, or nothing and what is said of each port. Each port goes into *begun* as its
+    open begins, so that a caller this is cut short in knows which boards an open may have
+    restarted.
 
     An open can restart a board, so none is opened when a port is missing from the scan, and
-    none after an open that failed."""
+    none after a port that could not be opened, shows a prompt or whose connection closed."""
     scanned = {device.port: device for device in dm.scan_ports()}
     missing = [MISSING.format(port=port) for port in ports if port not in scanned]
     if missing:
         return {}, missing
+    bindings: dict[str, ConnectionBinding] = {}
     for index, port in enumerate(ports):
         dm.add_device(scanned[port])
         begun.append(port)
         try:
             dm.open_connection(port, baud)
         except Exception as error:  # noqa: BLE001 - the system's reason is told as it is
-            return {}, [*(REOPENED.format(port=before) for before in ports[:index]),
-                        NOT_OPENED.format(port=port, error=str(error).rstrip(".")),
-                        *(NOT_TRIED.format(port=after) for after in ports[index + 1:])]
-    bindings: dict[str, ConnectionBinding] = {}
-    said: list[str] = []
-    for port in ports:
-        state = dm.listen(port)
-        bound = dm.bind(port)
-        if state is PortState.GATED:
-            said.append(AT_GATE.format(port=port))
-        elif state is None or bound is None:
-            said.append(CLOSED.format(port=port))
+            why = NOT_OPENED.format(port=port, error=str(error).rstrip("."))
         else:
-            bindings[port] = bound
-    return bindings, said
+            state = dm.listen(port)
+            bound = dm.bind(port)
+            if state is not PortState.GATED and state is not None and bound is not None:
+                bindings[port] = bound
+                continue
+            why = (AT_GATE if state is PortState.GATED else CLOSED).format(port=port)
+        return {}, [*(REOPENED.format(port=before) for before in ports[:index]), why,
+                    *(NOT_TRIED.format(port=after) for after in ports[index + 1:])]
+    return bindings, []
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -13,10 +13,12 @@ import serial
 import serial.tools.list_ports
 
 from src.config import settings as app_settings
+from src.core import device_manager
 from src.core.deadman_auth import GateWatch
 from src.core.device_manager import GATE_SETTLE_SECONDS, STEPS_WAIT
 from src.core.mission_runner import main
 from tests import test_target_action_run as rig
+from tests.held_clock import HeldClock
 from tests.support.sim_devices import plug
 from tests.support.sim_gate import PROMPT, Gate
 from tests.support.sim_marauder import Marauder
@@ -159,16 +161,19 @@ def test_a_board_at_its_gate_gets_no_line_and_neither_does_any_other(tmp_path, c
     gate = Gate("hunter2", max_attempts=5, attempts_before=3)
     conns = boards(COM3=gate, COM4=Marauder())
     boots_as_it_opens(conns["COM3"])
+    opened = []
+    connect = conns["COM4"].connect
+    conns["COM4"].connect = lambda: (opened.append("COM4"), connect())
 
     code = main([mission(tmp_path, ("COM3", "attack -t deauth"), ("COM4", "scan")),
                  "--execute", "--arm", "COM3"])
 
-    # No unlock, no probe, no password, no line of the mission.
-    assert conns["COM3"].written == [] and conns["COM4"].written == []
+    # No unlock, no probe, no password, no line of the mission, and no open of a board after it.
+    assert conns["COM3"].written == [] and conns["COM4"].written == [] and opened == []
     assert gate.attempts_spent == 0 and not gate.unlocked
     assert capsys.readouterr().out.splitlines() == [
         "COM3 shows its Dead Man's Switch prompt. Unlock it in the workspace, then run the "
-        "mission again.", NOTHING_SENT]
+        "mission again.", "COM4 was not tried.", NOTHING_SENT]
     assert code == 1
     assert not conns["COM3"].is_connected and not conns["COM4"].is_connected
 
@@ -184,6 +189,7 @@ def test_a_name_that_writes_the_gate_s_prompt_as_the_port_opens_stops_every_line
 
     assert conns["COM3"].written == [] and conns["COM4"].written == []
     assert capsys.readouterr().out.splitlines() == [
+        "COM4 was opened and closed again. Its board may have restarted.",
         "COM3 shows its Dead Man's Switch prompt. Unlock it in the workspace, then run the "
         "mission again.", NOTHING_SENT]
     assert code == 1
@@ -380,6 +386,32 @@ def test_a_line_waits_only_for_the_answer_of_its_own_board(tmp_path, boards, wai
     assert conns["COM3"].written == ["scan\n"]
     # A wait as each port opened, then one for COM4's answer before its second line.
     assert len(waits) == 3 and waits[2] == GATE_SETTLE_SECONDS
+
+
+def test_each_port_s_settle_time_runs_after_the_one_before_it(tmp_path, boards, monkeypatch):
+    clock = HeldClock()
+    monkeypatch.setattr(device_manager, "time", SimpleNamespace(monotonic=clock))
+    asked: list[float] = []
+
+    def wait_for_prompt(_watch, timeout: float) -> bool:
+        # No prompt shows, so the wait lasts as long as it was asked to.
+        asked.append(timeout)
+        clock.now += max(timeout, 0.0)
+        return False
+
+    monkeypatch.setattr(GateWatch, "wait_for_prompt", wait_for_prompt)
+    conns = boards(COM3=Marauder(), COM4=Marauder())
+    first_line: list[float] = []
+    write = conns["COM3"].write
+    conns["COM3"].write = lambda text: (first_line.append(clock.now), write(text))
+
+    code = main([mission(tmp_path, ("COM3", "scan"), ("COM4", "scan")), "--execute"])
+
+    # The second port opens once the first was given its whole settle time, so its own settle
+    # time is not spent while the first is listened to.
+    assert asked == [GATE_SETTLE_SECONDS, GATE_SETTLE_SECONDS]
+    assert first_line == [1000.0 + 2 * GATE_SETTLE_SECONDS]
+    assert code == 0
 
 
 MAY_RUN = ("Lines went, or may have gone, to {}. A board may still be running what it was sent. "

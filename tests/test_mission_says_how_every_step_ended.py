@@ -359,13 +359,15 @@ def test_a_write_cut_with_an_uncertain_receipt_may_have_gone():
 
 
 class Manager:
-    """A stand-in for the command's ``DeviceManager``, with no port behind it. *stop* is
-    raised at one point: ``("scan", None)``, ``("open", port)``, ``("listen", port)``,
-    ``("wait", port)``, ``("send-before", command)`` before the line's first byte, with nothing
-    said of its bytes, or ``("send-after", command)`` once its bytes went."""
+    """A fake DeviceManager can interrupt setup or a write. A stop before sending gives no byte
+    count. A stop after sending means the line went out. Ports can also fail to open or
+    disconnect before binding.
+    """
 
-    def __init__(self, names, *, at=None, stop: BaseException | None = None, fail_open=()):
+    def __init__(self, names, *, at=None, stop: BaseException | None = None, fail_open=(),
+                 states=None, unbound=()):
         self.names, self.at, self.stop, self.fail_open = names, at, stop, fail_open
+        self.states, self.unbound = states or {}, unbound
         self.events: list = []
         self.writes: list = []
         self.closed = False
@@ -393,10 +395,11 @@ class Manager:
         self._point("listen", port)
         from src.core.device_manager import PortState
 
-        return PortState.UNKNOWN
+        return self.states.get(port, PortState.UNKNOWN)
 
     def bind(self, port):
-        return port
+        self.events.append(("bind", port))
+        return None if port in self.unbound else port
 
     def wait_for_answer(self, bound):
         self.events.append(("wait", bound))
@@ -452,7 +455,8 @@ STOPS = {
     ("open", "PORT1"): ([], [STOPPED_EARLY, OPENED_STOPPED.format(port="PORT1"), NOTHING_SENT]),
     ("open", "PORT2"): ([], [STOPPED_EARLY, OPENED_STOPPED.format(port="PORT1"),
                              OPENED_STOPPED.format(port="PORT2"), NOTHING_SENT]),
-    ("listen", "PORT1"): ([], [STOPPED_EARLY, OPENED_STOPPED.format(port="PORT1"),
+    ("listen", "PORT1"): ([], [STOPPED_EARLY, OPENED_STOPPED.format(port="PORT1"), NOTHING_SENT]),
+    ("listen", "PORT2"): ([], [STOPPED_EARLY, OPENED_STOPPED.format(port="PORT1"),
                                OPENED_STOPPED.format(port="PORT2"), NOTHING_SENT]),
     ("wait", "PORT1"): ([("PORT1", "scan")], [
         *_ran(("sent", "PORT1", "scan", ""), ("not-run", "PORT1", "list", STOPPED_BEFORE),
@@ -568,6 +572,10 @@ def _opened(manager: Manager) -> list[str]:
     return [event[1] for event in manager.events if event[0] == "open"]
 
 
+def _listened(manager: Manager) -> list[str]:
+    return [event[1] for event in manager.events if event[0] == "listen"]
+
+
 def test_a_port_that_is_not_there_is_named_and_no_port_is_opened(tmp_path, monkeypatch, capsys):
     manager = Manager(["PORT1", "PORT3"])
 
@@ -587,10 +595,75 @@ def test_an_open_that_fails_stops_the_opens_after_it(tmp_path, monkeypatch, caps
     code = run_command(monkeypatch, tmp_path, manager, *FOUR)
 
     assert _opened(manager) == names[:failed] and manager.writes == []
-    assert not any(event[0] == "listen" for event in manager.events)
+    assert _listened(manager) == names[:failed - 1]
     assert capsys.readouterr().out.splitlines() == [
         *(REOPENED.format(port=name) for name in names[:failed - 1]),
         NOT_OPENED.format(port=f"PORT{failed}"),
         *(NOT_TRIED.format(port=name) for name in names[failed:]),
         NOTHING_SENT]
     assert code == 1 and manager.closed
+
+
+AT_GATE = ("{port} shows its Dead Man's Switch prompt. Unlock it in the workspace, then run the "
+           "mission again.")
+#: What a port can do when its turn comes, and what is said of it then.
+FAULTS = {"missing": MISSING, "not opening": NOT_OPENED, "at its gate": AT_GATE,
+          "closed in its settle time": mr.CLOSED, "closed when bound": mr.CLOSED}
+POSITIONS = {2: ("first", "last"), 3: ("first", "middle", "last")}
+TABLE = [(count, index, fault) for count in POSITIONS for index in range(count)
+         for fault in FAULTS]
+
+
+def _manager_with(names: list[str], port: str, fault: str) -> Manager:
+    from src.core.device_manager import PortState
+
+    if fault == "missing":
+        return Manager([name for name in names if name != port])
+    if fault == "not opening":
+        return Manager(names, fail_open=(port,))
+    if fault == "at its gate":
+        return Manager(names, states={port: PortState.GATED})
+    if fault == "closed in its settle time":
+        return Manager(names, states={port: None})
+    return Manager(names, unbound=(port,))
+
+
+@pytest.mark.parametrize(("count", "index", "fault"), TABLE, ids=[
+    f"{count}-ports-{POSITIONS[count][index]}-{fault}" for count, index, fault in TABLE])
+def test_the_first_port_that_cannot_go_ends_the_opening(tmp_path, monkeypatch, capsys, count,
+                                                        index, fault):
+    names = [f"PORT{n}" for n in range(1, count + 1)]
+    port = names[index]
+    manager = _manager_with(names, port, fault)
+
+    code = run_command(monkeypatch, tmp_path, manager, *(MissionStep(name, "scan")
+                                                         for name in names))
+
+    out = capsys.readouterr().out.splitlines()
+    assert code == 1 and manager.writes == [] and manager.closed
+    if fault == "missing":
+        assert _opened(manager) == []
+        assert out == [MISSING.format(port=port), NOTHING_SENT]
+        return
+    assert _opened(manager) == names[:index + 1]
+    assert _listened(manager) == names[:index + (fault != "not opening")]
+    assert out == [*(REOPENED.format(port=name) for name in names[:index]),
+                   FAULTS[fault].format(port=port),
+                   *(NOT_TRIED.format(port=name) for name in names[index + 1:]), NOTHING_SENT]
+
+
+def test_each_port_is_given_its_settle_time_and_bound_before_the_next_is_opened(
+        tmp_path, monkeypatch, capsys):
+    manager = Manager(["PORT1", "PORT2"])
+
+    code = run_command(monkeypatch, tmp_path, manager, MissionStep("PORT1", "scan"),
+                       MissionStep("PORT2", "list"))
+
+    assert manager.events[:9] == [
+        ("scan",), ("add", "PORT1"), ("open", "PORT1"), ("listen", "PORT1"), ("bind", "PORT1"),
+        ("add", "PORT2"), ("open", "PORT2"), ("listen", "PORT2"), ("bind", "PORT2")]
+    assert manager.writes == [("PORT1", "scan"), ("PORT2", "list")]
+    assert capsys.readouterr().out.splitlines() == [
+        *_ran(("sent", "PORT1", "scan", ""), ("sent", "PORT2", "list", "")),
+        MAY_RUN.format("PORT1, PORT2")]
+    assert code == 0
