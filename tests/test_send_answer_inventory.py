@@ -192,6 +192,7 @@ SHAPES = {
         [(14, WRONG)]),
     "a later field of no value": ('{**sent, "disposition": None}', [(14, WRONG)]),
     "a later spread the walk cannot see into": ('{**sent, **_unknown()}', [(14, UNSEEN)]),
+    "a later spread of a name the send never sets": ('{**sent, **extra}', [(14, UNSEEN)]),
     "a later key the walk cannot read": ('{**sent, _unknown(): "low"}', [(14, UNSEEN)]),
     "a spread of a choice of which one branch says it": (
         '{**(sent if command else {"note": "low"})}', [(14, MISSING)]),
@@ -206,3 +207,20 @@ def test_what_sets_the_field_last_decides(name):
                           f"return 200, {last}")
 
     assert Inventory(shaped).faults("_send") == faults
+
+
+def test_a_later_spread_of_a_helper_that_returns_nothing_is_named():
+    helped = SEND.replace(
+        "    def _send(port, command):\n",
+        "    def _nothing(port):\n        pass\n\n    def _send(port, command):\n").replace(
+        'return 200, sent if command else {**sent, "note": "low"}',
+        "return 200, {**sent, **_nothing(port)}")
+
+    assert Inventory(helped).faults("_send") == [(17, UNSEEN)]
+
+
+def test_a_spread_the_walk_cannot_see_into_is_named_with_what_to_write_instead():
+    unseen = SEND.replace('{**sent, "note": "low"}', "{**sent, **extra}")
+
+    ((_line, words),) = Inventory(unseen).faults("_send")
+    assert words.endswith(": write disposition after it, or spread a dict built in the send")

@@ -255,6 +255,7 @@ ANSWERS = {
                              (SendNotKnown, "It may have gone.")),
     "all of it, on a 500": (500, {"error": "It failed.", "disposition": ALL},
                             (SendNotKnown, OWN)),
+    "all of it, on a 500 with no words": (500, {"disposition": ALL}, (SendNotKnown, OWN)),
     "all of it, as a word and not the send's value": (
         200, {"status": "sent", "disposition": "host_write_complete"}, (SendNotKnown, OWN)),
     "a value the send does not have": (200, {"status": "sent", "disposition": True},
