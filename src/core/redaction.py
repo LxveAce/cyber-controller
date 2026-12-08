@@ -381,9 +381,11 @@ def _alone(name: str) -> str:
 #: lines of four dashes and a blank.
 _KEY_BEGIN = re.compile(r"(?P<head>(?:(?<!-)-{5,}|---- )BEGIN [A-Z0-9 ]*PRIVATE KEY(?P<armored> BLOCK)?"
                         r"(?:-----| ----)?)[^\r\n]*")
-#: The lines of a key, each with the line end before it: CRLF, CR or LF (RFC 7468, section 3).
+#: The lines of a source: the first at its start, each other with the line end before it, CRLF,
+#: CR or LF (RFC 7468, section 3). An empty line at the very start is passed over with its line
+#: end, which no key can have begun before.
 _EOL = r"(?:\r\n|\r|\n)"
-_KEY_LINE = re.compile(rf"{_EOL}(?P<line>[^\r\n]*)")
+_KEY_LINE = re.compile(rf"(?:{_EOL}|\A)(?P<line>[^\r\n]*)")
 _LINE_END = re.compile(_EOL)
 #: A run that could be key data even if it has words around it.
 _LONG_RUN = re.compile(r"[A-Za-z0-9+/=]{16,}")
@@ -399,10 +401,35 @@ _BLANKS = re.compile(r"[ \t]+")
 KEY_REACH = 32
 
 
-def _private_keys(text: str) -> Iterator[Found]:
-    """Whole lines guarded after the first BEGIN in this source."""
-    if begin := _KEY_BEGIN.search(text):
-        yield from _key(text, begin)
+def _key_lines(text: str) -> Iterator[Found]:
+    """Each line of *text*, one source read once from its first line, that a private key may
+    hold, whole and without its line end. Before the first BEGIN nothing is. From it on, a line
+    that could be key data is, and so is each other line while fewer than ``KEY_REACH`` lines
+    that could not stand before it in a row. A BEGIN line is counted as a key and adds what it
+    wears before its BEGIN to the dresses its data may be in. An END is board text and ends
+    nothing: the reach lasts to the end of the source."""
+    dresses: set[str] = set()
+    # How many lines in a row could not be key data, or None while no key has begun.
+    quiet: int | None = None
+    read = 0
+    while line := _KEY_LINE.match(text, read):
+        read = line.end()
+        if line.start("line") == len(text):
+            break
+        body = line["line"]
+        opening = _KEY_BEGIN.search(body)
+        if opening:
+            dresses.add(_shape(body[:opening.start()]))
+        elif quiet is None:
+            continue
+        tail = _DRESSED_DATA.search(body)
+        prefix = _shape(body[:tail.start()]) if tail else ""
+        possible = bool(opening or _KEY_DATA.fullmatch(body.strip())
+                        or _LONG_RUN.search(body)
+                        or (prefix and prefix in dresses))
+        if possible or quiet < KEY_REACH:
+            yield line.start("line"), read, "<key>", "private-key" if opening else None
+        quiet = 0 if possible else min(quiet + 1, KEY_REACH)
 
 
 def _line_start(text: str, at: int, since: int) -> int:
@@ -435,36 +462,6 @@ def _putty_keys(text: str) -> Iterator[Found]:
             yield start, at, "<key>", "private-key"
         since = read
 
-
-def _key(text: str, begin: re.Match[str]) -> list[Found]:
-    """Withhold possible key lines and their next 32 quiet lines to the source end.
-
-    END is board text and cannot end the reach. A new BEGIN starts another counted
-    key and adds its line dress to the possible data shapes.
-    """
-    start = _line_start(text, begin.start(), 0)
-    read = begin.end()
-    dresses = {_shape(text[start:begin.start()])}
-    marks: list[Found] = [(start, read, "<key>", "private-key")]
-    quiet = 0
-    while line := _KEY_LINE.match(text, read):
-        read = line.end()
-        if line.start("line") == len(text):
-            break
-        body = line["line"]
-        opening = _KEY_BEGIN.search(body)
-        if opening:
-            dresses.add(_shape(body[:opening.start()]))
-        tail = _DRESSED_DATA.search(body)
-        prefix = _shape(body[:tail.start()]) if tail else ""
-        possible = bool(opening or _KEY_DATA.fullmatch(body.strip())
-                        or _LONG_RUN.search(body)
-                        or (prefix and prefix in dresses))
-        if possible or quiet < KEY_REACH:
-            marks.append((line.start("line"), read, "<key>",
-                          "private-key" if opening else None))
-        quiet = 0 if possible else min(quiet + 1, KEY_REACH)
-    return marks
 
 def _shape(text: str) -> str:
     """*text* as a dress is held against another: each run of digits one ``0`` and each run of
@@ -745,7 +742,7 @@ def _with_keys(text: str, pieces: Pieces, removed: dict[str, int]) -> tuple[str,
     out: list[str] = []
     at = lines = 0
     key_end, uncounted = None, False
-    keys = [*_private_keys(text), *_putty_keys(text)]
+    keys = [*_key_lines(text), *_putty_keys(text)]
     for start, end, mark, kind in sorted([*(taken for _, taken in pieces if taken), *keys],
                                          key=lambda found: (found[0], -found[1],
                                                             found[3] not in (None, "private-key"))):

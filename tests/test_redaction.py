@@ -2362,25 +2362,25 @@ _KEY_SHAPES = {
     "a plain key on one line before a long line of words":
         f"{BEGIN} {KEY_DATA[0]} {END}" + " ab" * 500000,
 }
-#: The patterns a key reads its lines with, and the readings of the text each may be handed. A
-#: line is read once. A BEGIN is looked for in the text and in each line of a key that holds no
-#: run. A line of a key written plainly is read whole, before its run, and before its END.
+#: The patterns the key scan reads a source with, and the readings of the text each may be
+#: handed. Each line is read once, looked in once for a BEGIN, and read whole, before its run,
+#: and before its BEGIN, where it has one.
 _KEY_PATTERNS = {"_KEY_LINE": 1, "_LONG_RUN": 1, "_DIGITS": 3,
-                 "_BLANKS": 3, "_KEY_DATA": 1, "_KEY_BEGIN": 2}
+                 "_BLANKS": 3, "_KEY_DATA": 1, "_KEY_BEGIN": 1}
 
 
 @pytest.mark.parametrize("shape", _KEY_SHAPES.values(), ids=_KEY_SHAPES.keys())
-def test_each_pattern_of_a_key_is_handed_a_few_readings_of_the_text(shape, monkeypatch):
+def test_each_line_of_a_source_is_read_once_by_the_key_scan(shape, monkeypatch):
     # The letters each pattern is handed: a line read again from each line before it, or from
-    # each BEGIN line, would pass the readings of the text this allows. The last run of a line
-    # is tried from the first letter of a run only.
+    # each BEGIN line, would pass the readings of the text this allows. No line is looked back
+    # over. The last run of a line is tried from the first letter of a run only.
     assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 0)
     assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 1) is None
     for name, most in _KEY_PATTERNS.items():
         noting = _ReadTo if name == "_KEY_BEGIN" else _Handed
         monkeypatch.setattr(redaction, name, noting(getattr(redaction, name),
                                                     _AtMost(name, most * len(shape))))
-    list(redaction._private_keys(_LookedBack(shape, _AtMost("rfind", 2 * len(shape)))))
+    list(redaction._key_lines(_LookedBack(shape, _AtMost("rfind", 0))))
 
 
 class _LookedBack(str):
