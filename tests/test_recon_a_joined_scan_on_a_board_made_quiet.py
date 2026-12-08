@@ -10,14 +10,15 @@ from __future__ import annotations
 import pytest
 
 from src.core.recon import radio_net
-from src.core.recon.radio import BoardInfo
+from src.core.recon.radio import BoardInfo, RadioRefused
 from src.core.recon.radio_net import NetScan
 from tests import test_recon_radio_net as fake
-from tests.recon_fakes import Clock, echo
+from tests.recon_fakes import Clock, FakeBoards, echo, listed, net_started, port_progress
 from tests.test_recon_a_joined_scan_through_the_reader import (
     ADDRESS,
     ENDS,
     PING,
+    SELECTED,
     Job,
     quiet,
     starts_heard,
@@ -174,7 +175,8 @@ def test_a_stop_line_a_name_writes_before_the_board_stops_marks_the_start(
     ran = Job(board, NetScan("ping"), seconds=5)
 
     assert board.sent == ["stopscan", "pingscan"]
-    assert ran.result.warnings[-1] == radio_net.UNSURE_START, "the start was not marked"
+    assert ran.ended == ("interrupted", radio_net.SWEEP_LEFT.format(seconds="5 s"),
+                         [radio_net.UNSURE_START])
 
 
 @pytest.mark.parametrize("end", ENDS.values(), ids=ENDS.keys())
@@ -190,3 +192,152 @@ def test_a_stop_line_a_name_writes_before_the_board_s_echo_of_stopscan_is_no_sto
 
     assert board.sent == ["stopscan"]
     assert ran.ended == ("failed", radio_net.NOT_QUIET, [])
+
+
+# -- the end of a scan says what became of its stop -------------------------------------------------
+
+def test_a_start_a_name_wrote_on_a_board_that_joined_no_network_is_not_said_to_be_done(
+        monkeypatch):
+    # The name's echo and start come behind its first line, after the app's note of pingscan, so
+    # the start is marked. The board never started.
+    board = Board(monkeypatch)
+    board.answers["pingscan"] = row(b"Tracker\n#pingscan\n" + PING + b"\n") + b"#pingscan\r\n"
+
+    ran = Job(board, NetScan("ping"), seconds=5)
+
+    assert board.sent == ["stopscan", "pingscan"], "a stopscan was sent after the command"
+    assert ran.ended == ("interrupted", radio_net.SWEEP_LEFT.format(seconds="5 s"),
+                         [radio_net.UNSURE_START])
+    assert ran.result.message == (
+        "The board does not say when a sweep is finished. This app stopped listening after 5 s, "
+        "and the board may still be scanning.")
+
+
+def every_port(board: Board, before_the_echo: bytes = b"") -> None:
+    """A joined board with 192.168.1.20 under the number 0 in its list, which prints
+    *before_the_echo* in front of its echo of the port scan."""
+    board.answers["list -i"] = b"#list -i\r\n[0] 192.168.1.20\r\n"
+    board.answers["portscan -a -t 0"] = before_the_echo + quiet(b"portscan -a -t 0", SELECTED)
+
+
+AT_2000 = b"Checking IP: 192.168.1.20 Port: 2000\r\n"           # WiFiScan.cpp:11785-11788
+
+
+def test_a_marked_port_scan_whose_length_ran_out_is_not_said_to_be_stopped(monkeypatch):
+    board = Board(monkeypatch)
+    every_port(board, row(b"Survey row"))
+
+    ran = Job(board, ADDRESS, seconds=5, at={2: AT_2000})
+
+    assert board.sent == ["stopscan", "list -i", "portscan -a -t 0"]
+    assert ran.ended == ("interrupted", radio_net.PORTS_LEFT_AT.format(port="2,000"),
+                         [radio_net.UNSURE_START])
+    assert "Stopped" not in ran.result.message
+    assert ran.result.message == ("This app stopped listening at port 2,000 of 65,535, and the "
+                                  "board may still be trying ports.")
+
+
+def test_a_marked_port_scan_that_ran_out_before_the_board_said_how_far_it_was_says_so(
+        monkeypatch):
+    board = Board(monkeypatch)
+    every_port(board, row(b"Survey row"))
+
+    ran = Job(board, ADDRESS, seconds=5)
+
+    assert board.sent == ["stopscan", "list -i", "portscan -a -t 0"]
+    assert ran.ended == ("interrupted", radio_net.PORTS_LEFT_EARLY, [radio_net.UNSURE_START])
+    assert ran.result.message == ("This app stopped listening before the board said how far it "
+                                  "was, and the board may still be trying ports.")
+
+
+def test_an_unmarked_port_scan_whose_length_ran_out_is_stopped_and_says_so(monkeypatch):
+    board = Board(monkeypatch)
+    every_port(board)
+
+    ran = Job(board, ADDRESS, seconds=5, at={2: AT_2000})
+
+    assert board.sent == ["stopscan", "list -i", "portscan -a -t 0", "stopscan"]
+    assert ran.ended == ("cancelled", "Stopped at port 2,000 of 65,535.", [])
+
+
+# The words that say a scan was stopped, each as a marker with the fields its text takes.
+MARKERS = {"SWEEP_END": "MARK {seconds}", "ARP_END": "MARK {seconds} {addresses} {margin}",
+           "PORTS_STOPPED": "MARK {port}", "PORTS_NOT_REACHED": "MARK"}
+# Each way the app ends a scan by itself: the command, the start the board prints, the scan, its
+# length, and what the board prints while it runs.
+TO = {"address": "192.168.1.20"}
+ENDED_BY_THE_APP = {
+    "a ping sweep at its length": ("pingscan", "ping", {}, NetScan("ping"), 5, []),
+    "an ARP sweep at the end of its own length": ("arpscan", "arp", {}, NetScan("arp"), None, []),
+    "every port at its length": ("portscan -a -t 1", "ports", TO, ADDRESS, 5,
+                                 [port_progress("192.168.1.20", 2000)]),
+    "every port at its length before any progress": ("portscan -a -t 1", "ports", TO, ADDRESS, 5,
+                                                     []),
+    "every port after its last ports": ("portscan -a -t 1", "ports", TO, ADDRESS, None,
+                                        [port_progress("192.168.1.20", 65000)]),
+}
+
+
+def refused_after_the_stop_in_front(boards: FakeBoards) -> None:
+    """The app's send refuses every stopscan once the first has gone."""
+    send = boards.send
+
+    def refusing(port: str, command: str) -> None:
+        if command == "stopscan" and boards.sent:
+            raise RadioRefused("The port is closed.")
+        send(port, command)
+
+    boards.send = refusing
+
+
+def ended_by_the_app(case: str, stop: str) -> fake.Job:
+    command, scan, more, plan, seconds, during = ENDED_BY_THE_APP[case]
+    boards = FakeBoards()
+    boards.answers["list -i"] = [echo("list -i"), listed(1,"192.168.1.20")]
+    marked = {"after_other_lines": True} if stop == "held" else {}
+    boards.answers[command] = net_started(command, scan, **more, **marked)
+    if stop == "refused":
+        refused_after_the_stop_in_front(boards)
+    return fake.Job(boards, plan, seconds, clock=Clock(step=0.25), during=during)
+
+
+@pytest.mark.parametrize("stop", ["held", "refused"])
+@pytest.mark.parametrize("case", ENDED_BY_THE_APP)
+def test_the_words_of_a_stop_are_never_used_for_a_scan_this_app_did_not_stop(
+        monkeypatch, case, stop):
+    for name, marker in MARKERS.items():
+        monkeypatch.setattr(radio_net, name, marker)
+
+    ran = ended_by_the_app(case, stop)
+
+    assert [command for _port, command in ran.boards.sent].count("stopscan") == 1
+    assert ran.result.state == "interrupted"
+    said = [ran.result.message, *ran.result.warnings]
+    assert not any("MARK" in words for words in said), said
+    if stop == "held":
+        assert ran.result.warnings[-1] == radio_net.UNSURE_START
+    else:
+        assert "The board could not be told to stop: The port is closed." in ran.result.warnings
+
+
+def test_every_port_whose_stop_was_refused_after_its_last_ports_says_where_the_app_stopped(
+        monkeypatch):
+    ran = ended_by_the_app("every port after its last ports", "refused")
+
+    assert (ran.result.state, ran.result.message, ran.result.warnings) == (
+        "interrupted", radio_net.PORTS_LEFT_AT.format(port="65,000"),
+        ["The board could not be told to stop: The port is closed.",
+         radio_net.PORTS_TAIL.format(seconds="1 min 0 s")])
+
+
+def test_a_board_on_another_address_whose_stop_was_refused_does_not_say_it_was_stopped():
+    boards = FakeBoards()
+    fake.scanning_ports(boards, address="192.168.1.99")
+    refused_after_the_stop_in_front(boards)
+
+    ran = fake.Job(boards, ADDRESS, stop_after=0)
+
+    assert (ran.result.state, ran.result.message, ran.result.warnings) == (
+        "failed", radio_net.ON_ANOTHER_ADDRESS.format(found="192.168.1.99",
+                                                      address="192.168.1.20"),
+        ["The board could not be told to stop: The port is closed."])

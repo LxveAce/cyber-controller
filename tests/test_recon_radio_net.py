@@ -279,8 +279,9 @@ def test_a_stop_that_could_not_be_sent_is_said_so():
 
     ran = Job(boards, PING, stop_after=0, during=[refused])
 
-    assert ran.result.state == "done"
-    assert ran.result.warnings[0] == "The board could not be told to stop: The port is closed."
+    assert (ran.result.state, ran.result.message) == (
+        "interrupted", radio_net.SWEEP_LEFT.format(seconds="0 s"))
+    assert ran.result.warnings == ["The board could not be told to stop: The port is closed."]
 
 
 def test_a_password_in_the_echo_of_a_command_is_left_out_of_the_output():

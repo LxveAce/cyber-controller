@@ -194,9 +194,8 @@ def test_a_marked_sweep_whose_time_is_up_is_not_told_to_stop_by_the_app(monkeypa
     ran = Job(board, NetScan("ping"), seconds=5)
 
     assert board.sent == ["stopscan", "pingscan"]
-    assert ran.ended == ("done", "", [
-        "The board does not say when a sweep is finished, so this app cannot tell whether every "
-        "address was reached. This sweep ended after 5 s.", radio_net.UNSURE_START])
+    assert ran.ended == ("interrupted", radio_net.SWEEP_LEFT.format(seconds="5 s"),
+                         [radio_net.UNSURE_START])
     assert radio_net.UNSURE_START == (
         "The start line came after other lines the board printed once the command was sent, and "
         "a name from the air can write such lines. So this app did not send stopscan by itself: "
@@ -211,10 +210,8 @@ def test_a_marked_arp_sweep_is_not_told_to_stop_when_the_firmware_s_waits_are_ov
     ran = Job(board, NetScan("arp"))
 
     assert board.sent == ["stopscan", "arpscan"]
-    assert ran.ended == ("done", "", [
-        "The board does not say when a sweep is finished. This one ended after 1 min 10 s: twice "
-        "as long as the firmware's own waits take for 253 addresses, and 5 s more.",
-        radio_net.UNSURE_START])
+    assert ran.ended == ("interrupted", radio_net.SWEEP_LEFT.format(seconds="1 min 10 s"),
+                         [radio_net.UNSURE_START])
 
 
 def test_every_port_of_a_marked_start_is_not_told_to_stop_after_the_last_ports(monkeypatch):
@@ -225,7 +222,7 @@ def test_every_port_of_a_marked_start_is_not_told_to_stop_after_the_last_ports(m
     ran = Job(board, NetScan("ports", address="192.168.1.20"), at={2: LAST_LINE})
 
     assert board.sent == ["stopscan", "list -i", "portscan -a -t 1"]
-    assert ran.ended == ("done", "The board reported no open port of 192.168.1.20.", [
+    assert ran.ended == ("interrupted", radio_net.PORTS_LEFT_AT.format(port="65,000"), [
         radio_net.PORTS_TAIL.format(seconds="1 min 0 s"), radio_net.UNSURE_START])
 
 
