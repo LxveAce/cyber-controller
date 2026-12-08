@@ -50,6 +50,7 @@ from flask_socketio import SocketIO, emit
 
 from src.config import settings as app_settings
 from src.core import flash_backends, flash_badges, host_shell, node_provision, tool_process
+from src.core.action_resolver import _not_written
 from src.core.channel_survey import survey_channels
 from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
@@ -114,6 +115,8 @@ def _world_outline_response(maps_dir: "Path | None" = None):
 
 _MAX_CONTENT_LENGTH = 256 * 1024
 _MAX_COMMAND_LEN = 256
+SENT_NOT_KNOWN = ("The command may have reached {port}. The write began and then failed, so the "
+                  "app cannot tell. Check the board before you send it again.")
 _MAX_LABEL_LEN = 64
 
 
@@ -3019,9 +3022,12 @@ def create_app(
             # A control character in the command, no live connection, or no text channel. The
             # message names the reason and carries nothing sensitive.
             return 400, {"error": str(refusal)}
-        except Exception:
+        except Exception as failure:
             log.exception("serial command failed on %s", port)
-            return 500, {"error": "internal error sending command"}
+            if _not_written(failure):
+                return 500, {"error": "internal error sending command"}
+            return 502, {"status": "unknown", "port": port,
+                         "error": SENT_NOT_KNOWN.format(port=port)}
         # Record only after sending. A recorder fault mustn't invite the user to
         # repeat a command that already went out.
         try:
