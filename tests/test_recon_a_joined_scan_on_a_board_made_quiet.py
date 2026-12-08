@@ -785,20 +785,24 @@ def test_a_board_that_stops_at_once_gets_its_scan_after_one_quiet_wait(monkeypat
 # The line ends the board prints after its stop line, at times on a clock that moves a quarter of
 # a second at each look. The stop line is read at 2.0 s, so the quiet is watched until 4.0 s. A
 # line end at 2.75 s is heard at the next look, and one at 3.0 s at the look after.
-LAST_BYTES = {"its quiet is complete as the wait runs out": (2.75,),
-              "its quiet would end after the wait": (2.75, 3.0)}
+# The times of the last bytes after the stop line, and when the scan's command is written then, or
+# None. The wait for the quiet runs out at the look at 4.25 s.
+LAST_BYTES = {"its quiet is complete before the wait runs out": ((2.75,), 4.0),
+              "its quiet is complete at the look the wait runs out": ((2.25, 2.75), 4.25),
+              "its quiet would end after the wait": ((2.75, 3.0), None)}
 
 
 @pytest.mark.parametrize("last", LAST_BYTES.values(), ids=LAST_BYTES.keys())
 def test_the_quiet_is_watched_for_its_own_time_from_the_stop_line(monkeypatch, last):
-    board = StillPrinting(monkeypatch, then=FORGED_STOP, rows=[(at, b"\r\n") for at in last],
+    times, written_at = last
+    board = StillPrinting(monkeypatch, then=FORGED_STOP, rows=[(at, b"\r\n") for at in times],
                           step=0.25)
     board.answers["pingscan"] = quiet(b"pingscan", PING)
 
     ran = Job(board, NetScan("ping"), seconds=5, clock=board.clock)
 
-    if len(last) == 1:
-        assert board.written_at("pingscan") == 2.0 + radio_net.QUIET_WITHIN_S
+    if written_at is not None:
+        assert board.written_at("pingscan") == written_at
     else:
         assert ran.ended == ("failed", radio_net.NOT_QUIET, [])
         assert board.sent == ["stopscan"]
@@ -927,6 +931,26 @@ def test_the_board_s_own_rows_behind_a_name_s_echo_of_the_list_are_rows_all_the_
     assert ran.result.message.startswith(radio_net.LIST_IN_DOUBT.format(address=CHOSEN))
 
 
+# A name the board prints as it hears it can hold the form of a row inside other text. The board
+# has no 192.168.1.20 and no number 3.
+HOLDS_A_ROW = {"a plain line": ("info", "Probe [3] 192.168.1.20"),
+               "behind the prompt": ("status", "[3] 192.168.1.20 Probe")}
+
+
+@pytest.mark.parametrize("line", HOLDS_A_ROW.values(), ids=HOLDS_A_ROW.keys())
+def test_a_line_that_holds_the_form_of_a_row_among_other_text_is_no_row(line):
+    kind, message = line
+    boards = FakeBoards()
+    boards.answers["list -i"] = [echo("list -i"), listed(0, "192.168.1.7"),
+                                 (kind, {"message": message}, message)]
+    boards.answers["portscan -a -t 3"] = net_started("portscan -a -t 3", "ports", address=CHOSEN)
+
+    ran = fake.Job(boards, ADDRESS, stop_after=0)
+
+    assert [command for _port, command in boards.sent] == ["stopscan", "list -i"]
+    assert ran.result.message.startswith(radio_net.NOT_LISTED.format(address=CHOSEN))
+
+
 def test_the_board_s_own_list_is_acted_on_once_its_port_has_been_quiet_after_its_rows():
     boards = FakeBoards()
     boards.answers["list -i"] = [echo("list -i"), *BOARD_HAS]
@@ -944,8 +968,10 @@ def test_the_board_s_own_list_is_acted_on_once_its_port_has_been_quiet_after_its
     fake.Job(boards, ADDRESS, stop_after=0, clock=clock)
 
     (listed_at, sent_at) = [at for command, at in written_at if command != "stopscan"]
-    # The clock moves 0.01 s at each look, and each of the three lines costs two looks.
-    assert radio_net.LIST_QUIET_S <= sent_at - listed_at < radio_net.LIST_QUIET_S + 0.1
+    # The clock moves 0.01 s at each look, and each of the three lines costs two looks. The board
+    # prints its list in one loop, so half a second of quiet is the end of it, well within the
+    # list's time.
+    assert 0.5 <= sent_at - listed_at < 0.6
     assert radio_net.LIST_IN_DOUBT == (
         "The board's list of addresses named {address} or its number twice. A board lists each "
         "address once, under a number of its own, and a device in range can make the board print "
