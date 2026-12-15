@@ -60,8 +60,7 @@ window.CCViews["terminal"] = function (ctx) {
     // The host shell needs explicit permission from /api/host-shell.
     var HOST = "__hostshell__";
     var hostShellEnabled = false;
-    var hostOpened = false;
-    var hostOutEl = null;
+    var activateHost = null;
 
     function selectPort(port) {
       activePort = port;
@@ -72,13 +71,7 @@ window.CCViews["terminal"] = function (ctx) {
         r.setAttribute("aria-pressed", String(r.dataset.term === port));
       });
       panesEl.querySelectorAll(".rterm-pane").forEach(function (p) { p.style.display = p.dataset.term === port ? "block" : "none"; });
-      if (port === HOST) openHostShell();
-    }
-    function openHostShell() {
-      if (hostOpened) return;
-      hostOpened = true;
-      ensureSocket();
-      if (ctx.socket) ctx.socket.emit("host_shell_open", { csrf: window.CSRF_TOKEN || "" });
+      if (port === HOST && activateHost) activateHost();
     }
     function buildHostPane() {
       if (built[HOST]) return;
@@ -89,23 +82,82 @@ window.CCViews["terminal"] = function (ctx) {
       head.innerHTML = '<h3 style="margin:0 0 8px"><span class="t">Local — host shell</span> <span class="dim">· this machine</span></h3>';
       var term = document.createElement("div"); term.className = "term termbig"; term.style.whiteSpace = "pre-wrap"; term.tabIndex = 0; term.setAttribute("aria-label", "Host shell output");
       head.appendChild(clearButton(term));
-      hostOutEl = term;
       var inp = document.createElement("div"); inp.className = "terminput"; inp.style.marginTop = "8px";
       inp.innerHTML = '<span class="pr">$</span>';
       var field = document.createElement("input");
       field.className = "field mono"; field.setAttribute("aria-label", "Host command"); field.placeholder = "run a host command on this machine…";
       var btn = document.createElement("button"); btn.className = "btn"; btn.textContent = "Run";
+      var row = document.createElement("div");
+      row.className = "row";
+      var status = document.createElement("span");
+      status.setAttribute("role", "status");
+      var reopen = document.createElement("button");
+      reopen.type = "button";
+      reopen.className = "btn sm";
+      reopen.textContent = "Reopen shell";
+      row.appendChild(status);
+      row.appendChild(reopen);
+      var socket = ctx.socket;
+      var state = "initial";
+
+      function renderHost() {
+        var connected = socket && socket.connected;
+        field.disabled = btn.disabled = state !== "open" || !connected;
+        reopen.hidden = state !== "ended" && state !== "refused";
+        reopen.disabled = reopen.hidden || !connected;
+        if (state === "ended") {
+          status.textContent = connected ? "Local shell session ended. Reopen to start a new session." :
+            "Local shell session ended. Waiting for the connection to return…";
+        } else if (state === "refused") {
+          status.textContent = "The local shell did not open.";
+        } else if (state === "opening") {
+          status.textContent = "Opening local shell…";
+        } else {
+          status.textContent = connected ? "" : "Waiting for a connection…";
+        }
+      }
+      function openHostShell() {
+        if (!socket || !socket.connected || state === "opening" || state === "open") return;
+        state = "opening";
+        renderHost();
+        socket.emit("host_shell_open", { csrf: window.CSRF_TOKEN || "" });
+      }
+      activateHost = function () {
+        if (activePort === HOST && state === "initial") openHostShell();
+        else renderHost();
+      };
+      reopen.addEventListener("click", openHostShell);
+      if (socket) {
+        socket.on("disconnect", function () {
+          if (state === "open" || state === "opening") state = "ended";
+          renderHost();
+        });
+        socket.on("connect", activateHost);
+        socket.on("host_shell_status", function (msg) {
+          if (!socket.connected || !msg) return;
+          if (state === "opening") state = msg.open === true ? "open" : "refused";
+          else if (state === "open" && msg.open === false) state = "ended";
+          renderHost();
+        });
+        socket.on("host_shell_output", function (msg) {
+          if (!msg) return;
+          term.textContent += msg.text || "";
+          if (term.textContent.length > 20000) term.textContent = term.textContent.slice(-20000);
+          term.scrollTop = term.scrollHeight;
+        });
+      }
+      renderHost();
       function doRun() {
         var cmd = field.value || "";
-        if (!cmd.trim()) return;
-        ensureSocket();
-        if (ctx.socket) ctx.socket.emit("host_shell_input", { data: cmd + "\n", csrf: window.CSRF_TOKEN || "" });
+        if (state !== "open" || !socket.connected || !cmd.trim()) return;
+        socket.emit("host_shell_input", { data: cmd + "\n", csrf: window.CSRF_TOKEN || "" });
         field.value = "";
       }
       btn.addEventListener("click", doRun);
       field.addEventListener("keydown", function (e) { if (e.key === "Enter") doRun(); });
       inp.appendChild(field); inp.appendChild(btn);
-      pane.appendChild(head); pane.appendChild(term); pane.appendChild(inp);
+      pane.appendChild(head); pane.appendChild(term);
+      pane.appendChild(row); pane.appendChild(inp);
       panesEl.appendChild(pane);
     }
     function hostRowHtml() {
@@ -189,16 +241,8 @@ window.CCViews["terminal"] = function (ctx) {
     getJSON("/api/host-shell").then(function (d) {
       if (!d || !d.enabled) return;
       hostShellEnabled = true;
-      buildHostPane();
       ensureSocket();
-      if (ctx.socket) {
-        ctx.socket.on("host_shell_output", function (msg) {
-          if (!msg || !hostOutEl) return;
-          hostOutEl.textContent += msg.text || "";
-          if (hostOutEl.textContent.length > 20000) hostOutEl.textContent = hostOutEl.textContent.slice(-20000);
-          hostOutEl.scrollTop = hostOutEl.scrollHeight;
-        });
-      }
+      buildHostPane();
       renderList(lastConnected || []);            // the host shell is independent of device discovery
       if (!activePort) selectPort(HOST);           // preserve any active serial tab
     }).catch(function () { /* probe unavailable -> no Local tab, serial terminals unaffected */ });
