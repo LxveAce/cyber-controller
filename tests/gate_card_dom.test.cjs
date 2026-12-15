@@ -735,7 +735,7 @@ test('a copy that was wiped offers nothing', async () => {
 
 test('the page gives the card its place and no longer says the gate is set up elsewhere', () => {
   const html = require("./reform_views.cjs").template();
-  const script = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
+  const script = require("./reform_views.cjs").source();
   const css = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.css'), 'utf8');
   assert.match(html, /<div id="gate-card-root"><\/div>/);
   assert.ok(html.indexOf("filename='gate_card.js'") > 0);

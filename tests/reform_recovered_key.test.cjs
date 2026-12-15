@@ -2,11 +2,9 @@
 // bytes in hex and named as such, so it is not read as a password that looks like hex.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
+const source = require("./reform_views.cjs").source();
 const start = source.indexOf('    function pwCell(c) {');
 assert(start >= 0);
 let depth = 0, end = start;

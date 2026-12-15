@@ -1,15 +1,3 @@
-/* Cyber Controller — reform web shell behavior.
- *
- * Two jobs:
- *   1) the mockup's own navigation (rail views, sub-tabs, depth toggle, terminal picker) — verbatim logic
- *      from the mockup so the shell feels identical;
- *   2) LIVE hydration of DEVICE ▸ Dashboard from the real Flask/core endpoints (/api/system-health,
- *      /api/devices, /api/targets) + the authenticated Socket.IO serial stream. Everything else is the
- *      static design preview that a later phase wires up the same way.
- *
- * Served same-origin ('self') and tagged with the per-request CSP nonce, so the strict CSP needs no
- * relaxation.
- */
 (function () {
   "use strict";
 
@@ -22,6 +10,19 @@
     location.replace(location.origin + location.pathname + location.search + location.hash);
     return;
   }
+
+  var views = window.CCViews;
+  delete window.CCViews;
+  var ctx = {
+    esc, ageOf, gaugeColor, getJSON, postJSON, wireBtn, whenFirstShown,
+    nativePick, revealNativeControls, notifyDesktop, recoverSocketAfterAuthChange,
+    ensureSocket, appendLine, bindTerminal, unbindTerminalEl,
+    invalidateSubscription, resubscribeSubscription,
+    get socket() { return socket; },
+    dashBoundPort: null,
+    activateNav, setDepth, refreshArmed, refreshSafetyState, renderGatePanel,
+    renderIdentifyPanel, connectionText, connectMessage
+  };
 
   function settingsWriteFeedback(reply, savedText) {
     var status = document.getElementById("set-status");
@@ -420,11 +421,11 @@
   }
   function renderGatePanel() {
     if (!gatePanel) return;
-    var gate = selectedPort ? gateFor(selectedPort) : null;
+    var gate = ctx.selectedPort ? gateFor(ctx.selectedPort) : null;
     gatePanel.hidden = !gate;
     var asked = !!gate && gate.erase_asked === true;
     // What an earlier unlock came to is said about one board in one state.
-    var showing = gate ? selectedPort + (asked ? " asking" : " waiting") : "";
+    var showing = gate ? ctx.selectedPort + (asked ? " asking" : " waiting") : "";
     if (showing !== gateShown) document.getElementById("gate-status").textContent = "";
     gateShown = showing;
     if (!gate) return;
@@ -464,7 +465,7 @@
     var said = unlocksNotKnown();
     unlockNotKnown.hidden = !said.length;
     unlockNotKnown.textContent = said.map(function (n) {
-      var dev = lastDevices.filter(function (d) { return d.port === n.port; })[0];
+      var dev = ctx.lastDevices.filter(function (d) { return d.port === n.port; })[0];
       return n.port + " · " + (dev ? connectionText(dev) : "Not in the device list at last read") +
         "\n" + n.words;
     }).join("\n\n");
@@ -489,11 +490,11 @@
     e.preventDefault();
     var field = document.getElementById("gate-password");
     var status = document.getElementById("gate-status");
-    var port = selectedPort, password = field.value;
+    var port = ctx.selectedPort, password = field.value;
     field.value = "";
     if (!port || !password) { status.textContent = "Type the board's password first."; return; }
     status.textContent = "Sending the unlock to " + port + "…";
-    postForAnswer("/api/device/gate-unlock", { port: port, password: password }).then(function (res) {
+    ctx.postForAnswer("/api/device/gate-unlock", { port: port, password: password }).then(function (res) {
       var answer = res.data || {};
       var unlocked = res.ok && answer.unlocked === true;
       var outcome = !res.ok ? answer.error || "The unlock could not be sent." :
@@ -505,7 +506,7 @@
         answer.status === "not-sure" ?
           "The port printed an answer, but a nearby device could have written it. The app keeps the guard. Check the board itself; if it shows it is unlocked, disconnect the node and connect it again. A returned guard is kept only while this app runs and the node returns on the same port name. After an app restart or on another port, check the board itself before sending." :
         "The board did not answer. It may still be waiting at its prompt.";
-      if (unlocked) setDevMsg("unlocked " + port + ". Press Identify to find out what it runs.");
+      if (unlocked) ctx.setDevMsg("unlocked " + port + ". Press Identify to find out what it runs.");
       // The outcome is written now, and again once the panel took the board's new state, which
       // clears it. After an unlock the device list is read again at once, for the connection
       // line and the Identify button. Identify stays hidden while a gate is listed, so the gate
@@ -516,7 +517,7 @@
         // state holds them. They stay here only while it could not be read.
         var shown = unlocksNotKnown().some(function (n) { return n.port === port; });
         status.textContent = answer.status === "unknown" && shown ? "" : outcome;
-        if (unlocked) refreshDevices();
+        if (unlocked) ctx.refreshDevices();
       });
     }).catch(function () { status.textContent = "The unlock request failed. Nothing is known about what the board received."; });
   });
@@ -571,27 +572,27 @@
     identifyShown = port;
   }
   if (identifyButton) identifyButton.addEventListener("click", function () {
-    var port = selectedPort;
+    var port = ctx.selectedPort;
     var status = document.getElementById("identify-status");
     if (!port || identifyButton.disabled) return;
     identifyButton.disabled = true;
     status.textContent = "Asking " + port + " what it runs…";
-    postForAnswer("/api/device/identify", { port: port }).then(function (res) {
+    ctx.postForAnswer("/api/device/identify", { port: port }).then(function (res) {
       var answer = res.data || {};
       if (res.status === 409 && answer.gated) {
         // The board is at its prompt. The unlock panel takes over, with what the server said.
         status.textContent = "";
-        setDevMsg(answer.error || port + " is waiting at its Dead Man's Switch prompt.", true);
-        return refreshSafetyState().then(refreshDevices);
+        ctx.setDevMsg(answer.error || port + " is waiting at its Dead Man's Switch prompt.", true);
+        return refreshSafetyState().then(ctx.refreshDevices);
       }
       if (!res.ok) { status.textContent = answer.error || "The board could not be asked."; return; }
-      if (answer.identified) setDevMsg("identified " + port + " as " + answer.firmware);
+      if (answer.identified) ctx.setDevMsg("identified " + port + " as " + answer.firmware);
       else {
         status.textContent = answer.note || (answer.alive ?
           "The board answered, but not with anything that says what it runs. It is still not identified." :
           "The board did not answer. One command was sent and nothing more.");
       }
-      return refreshDevices();
+      return ctx.refreshDevices();
     }).catch(function () {
       status.textContent = "The request failed. Nothing is known about what the board received.";
     }).then(function () { identifyButton.disabled = false; });
@@ -714,560 +715,16 @@
     check();
   }
 
-  // ── Dashboard device actions (Connect / Disconnect / Scan) ─────────
-  var selectedPort = null;
-  var lastDevices = [];
-  var deviceInventory = { status: "loading", issued: 0, settled: 0 };
-  function replacePickerRows(container, html) {
-    if (container._ccPickerHtml === html) return;
-    var active = document.activeElement;
-    var key = container.contains(active) ? active.getAttribute("data-picker-port") : null;
-    var restore = key !== null && container.getClientRects().length > 0;
-    container.innerHTML = html;
-    container._ccPickerHtml = html;
-    if (restore) {
-      var buttons = container.querySelectorAll("button[data-picker-port]");
-      var next = null;
-      buttons.forEach(function (button) {
-        if (button.getAttribute("data-picker-port") === key) next = button;
-      });
-      // Moving focus after removal does not select another device or run an action.
-      (next || buttons[0] || container).focus({ preventScroll: true });
-    }
-  }
-  function devicePickerRow(d, port) {
-    var selected = d.port === port;
-    return '<tr data-port="' + esc(d.port) + '" class="dev-row' + (selected ? " sel" : "") +
-      '"><td class="' + (d.connected ? "con" : "off") + '"><button type="button" class="device-pick" data-picker-port="' +
-      esc(d.port) + '" aria-pressed="' + selected + '"><span aria-hidden="true">' +
-      (d.connected ? "●" : "○") + '</span><span>' + esc(d.port) + " — " +
-      esc(d.name || d.firmware || "device") + '</span></button></td></tr>';
-  }
-  var devMsg = document.getElementById("dash-dev-msg");
-  function setDevMsg(text, isErr) {
-    if (!devMsg) return;
-    devMsg.textContent = text || "";
-    devMsg.style.color = isErr ? "var(--red)" : "var(--dim)";
-  }
-  // selectedPort is the ACTION target (Connect/Disconnect). It's whatever row the user last clicked and
-  // PERSISTS even while that device is disconnected — only a port that has left the inventory entirely is
-  // dropped. The serial terminal can only stream from a CONNECTED device, so the stream device is chosen
-  // separately (the selection if it's connected, else the first connected device) WITHOUT moving the
-  // action target — otherwise a disconnected selection got silently overwritten and Connect targeted the
-  // wrong port / refused with "click a device row first" (N01/F01/F04).
-  function applySelectedDevice() {
-    if (selectedPort && !lastDevices.some(function (d) { return d.port === selectedPort; })) {
-      selectedPort = null;   // the selected port is gone from the inventory — only then drop it
-    }
-    document.querySelectorAll("#dash-devices .dev-row").forEach(function (r) {
-      r.classList.toggle("sel", r.dataset.port === selectedPort);
-      var button = r.querySelector(".device-pick");
-      if (button) button.setAttribute("aria-pressed", String(r.dataset.port === selectedPort));
-    });
-    var selDev = lastDevices.filter(function (d) { return d.port === selectedPort; })[0] || null;
-    var streamDev = (selDev && selDev.connected)
-      ? selDev
-      : lastDevices.filter(function (d) { return d.connected; })[0] || null;
-    updateSelectedPanel(selDev);
-    subscribeSerial(streamDev ? streamDev.port : null, streamDev ? streamDev.firmware : null);
-  }
-  function reportedText(value) {
-    return typeof value === "string" ? value.trim() : "";
-  }
-  function reportedDetails(device) {
-    var t = device.telemetry;
-    if (!t || typeof t !== "object" || Array.isArray(t)) t = {};
-    var ident = [reportedText(t.board), reportedText(t.chip)].filter(Boolean).join("/") ||
-      reportedText(device.detected_chip);
-    var parts = ident ? [ident] : [];
-    ["fw", "ui"].forEach(function (key) {
-      var value = reportedText(t[key]);
-      if (value) parts.push(key + " " + value);
-    });
-    if (t.ops && typeof t.ops === "object" && !Array.isArray(t.ops)) {
-      var counts = ["ready", "planned", "attachable_unavailable"].map(function (key) {
-        var count = t.ops[key];
-        return Number.isSafeInteger(count) && count >= 0 ? String(count) : "—";
-      });
-      if (counts.some(function (count) { return count !== "—"; })) parts.push("ops " + counts.join("/"));
-    }
-    if (Number.isSafeInteger(t.heap) && t.heap >= 0) parts.push("heap " + Math.floor(t.heap / 1024) + " KB");
-    return parts.join("  ·  ");
-  }
-  function updateSelectedPanel(selDev) {
-    var selTitle = document.getElementById("sel-title");
-    if (!selTitle) return;
-    var status = deviceInventory.status;
-    var messages = {
-      loading: "Loading device inventory…",
-      ready: "",
-      stale: "Device inventory could not refresh; showing the last successful read.",
-      unavailable: "Device inventory is unavailable. Try Scan Ports again.",
-      unauthorized: "Sign in again to load device details.",
-    };
-    var notice = document.getElementById("sel-inventory-status");
-    notice.textContent = messages[status];
-    notice.hidden = !messages[status];
-    var show = !!(selectedPort && selDev && status !== "unauthorized");
-    document.getElementById("sel-body").hidden = !show;
-    document.getElementById("sel-empty").hidden = show;
-    document.getElementById("sel-empty").textContent = status === "unauthorized" ?
-      "Selected device details are unavailable." : "Select a device to view its reported details.";
-    var fw = show ? reportedText(selDev.firmware) || reportedText(selDev.name) : "";
-    selTitle.textContent = status === "unauthorized" ? "sign-in required" : !show ? "none selected" :
-      selectedPort + " · " + (selDev.connected ? fw || "device" : "disconnected");
-    var connection = document.getElementById("sel-connection");
-    connection.textContent = "";
-    connection.classList.toggle("on", !!(show && selDev.connected && status === "ready"));
-    if (show) connection.textContent = connectionText(selDev);
-    document.getElementById("sel-cap-label").textContent = show && !selDev.connected ?
-      "Previously reported capabilities" : "Reported capabilities";
-    var caps = document.getElementById("sel-capabilities");
-    caps.textContent = "";
-    if (show) {
-      var reported = Array.isArray(selDev.runtime_capabilities) ? selDev.runtime_capabilities : [];
-      var labels = Array.from(new Set(reported.map(reportedText).filter(Boolean).map(function (s) { return s.toUpperCase(); }))).sort();
-      labels.forEach(function (label) {
-        var chip = document.createElement("span");
-        chip.className = "chip cap";
-        chip.textContent = label;
-        caps.appendChild(chip);
-      });
-      if (!labels.length) caps.textContent = "No capabilities reported";
-    }
-    document.getElementById("sel-detail-label").textContent = show && !selDev.connected ?
-      "Previously reported details" : "Last reported details";
-    document.getElementById("sel-detail").textContent = show ? reportedDetails(selDev) || "No details reported" : "";
-    refreshArmed();
-    renderGatePanel();
-    renderIdentifyPanel(show ? selDev : null);
-    refreshSafetyState();   // rides the device poll, so a board that reboots into its prompt shows up
-  }
-  var devTable = document.getElementById("dash-devices");
-  if (devTable) {
-    devTable.addEventListener("click", function (e) {
-      var row = e.target.closest("tr.dev-row");
-      if (!row || !row.dataset.port) return;
-      selectedPort = row.dataset.port;
-      setDevMsg("selected " + selectedPort);
-      applySelectedDevice();
-    });
-  }
   function wireBtn(id, fn) {
     var b = document.getElementById(id);
     if (b) b.addEventListener("click", fn);
   }
-  wireBtn("dash-connect", function () {
-    if (!selectedPort) { setDevMsg("select a device first", true); return; }
-    var port = selectedPort;
-    setDevMsg("connecting " + port + "…");
-    postJSON("/api/connect", { port: port })
-      .then(function (r) {
-        // Connect listens and sends nothing. A board at its Dead Man's Switch prompt gets the
-        // unlock panel on the Selected Device card, any other board the Identify button.
-        setDevMsg(connectMessage(port, r));
-        refreshDevices();
-      })
-      .catch(function (err) { setDevMsg("connect failed: " + err, true); });
-  });
-  wireBtn("dash-disconnect", function () {
-    if (!selectedPort) { setDevMsg("select a device first", true); return; }
-    setDevMsg("disconnecting " + selectedPort + "…");
-    postJSON("/api/disconnect", { port: selectedPort })
-      .then(function () { setDevMsg("disconnected " + selectedPort); refreshDevices(); })
-      .catch(function (err) { setDevMsg("disconnect failed: " + err, true); });
-  });
-  wireBtn("dash-scan", function () {
-    setDevMsg("scanning ports…");
-    // Clear when the scan actually returns, not on a fixed timer that can blank a slow scan's result.
-    refreshDevices().then(function () { setDevMsg(""); }).catch(function () { setDevMsg(""); });
-  });
 
-  // Cross-Comm pool Refresh + Clear (clears the operator's own scan results; re-scan repopulates).
-  wireBtn("pool-refresh", function () { refreshTargets(true); });
-  wireBtn("pool-clear", function () {
-    if (!window.confirm("Clear the shared target pool?\n\nThis removes the current scan results (re-scanning repopulates them).")) return;
-    postJSON("/api/targets/clear", {}).then(function () { refreshTargets(true); }).catch(function () {});
-  });
+  views["device-dash"](ctx);
 
-  function setGauge(metric, v, num, det, invert) {
-    var g = document.querySelector('.gauge[data-metric="' + metric + '"]');
-    if (!g) return;
-    if (v == null) {
-      g.style.setProperty("--v", 0);
-      g.style.setProperty("--c", "var(--dim)");
-      g.querySelector(".num").textContent = "--";
-      g.querySelector(".det").textContent = det || "n/a";
-      return;
-    }
-    g.style.setProperty("--v", v);
-    g.style.setProperty("--c", gaugeColor(v, invert));
-    g.querySelector(".num").textContent = num;
-    g.querySelector(".det").textContent = det;
-  }
+  views["hunt"](ctx);
 
-  function refreshHealth() {
-    getJSON("/api/system-health").then(function (s) {
-      // cpu_stale: the sampler hasn't posted a fresh reading — show "stale" rather than a misleading number.
-      if (s.cpu_stale) {
-        setGauge("cpu", 0, 0, "stale");
-      } else {
-        setGauge("cpu", Math.round(s.cpu_percent), Math.round(s.cpu_percent), s.cpu_percent.toFixed(1) + "%");
-      }
-      setGauge("ram", Math.round(s.memory_percent), Math.round(s.memory_percent),
-        (s.memory_used_mb / 1024).toFixed(1) + "/" + Math.round(s.memory_total_mb / 1024) + " GB");
-      setGauge("disk", Math.round(s.disk_percent), Math.round(s.disk_percent),
-        s.disk_used_gb + "/" + s.disk_total_gb + " GB");
-      if (s.battery_percent == null) {
-        setGauge("batt", null, null, "no battery");
-      } else {
-        setGauge("batt", Math.round(s.battery_percent), Math.round(s.battery_percent), Math.round(s.battery_percent) + "%", true);
-      }
-      var gps = document.getElementById("dash-gps");
-      if (gps) {
-        gps.className = s.gps_fix ? "con" : "dim";
-        gps.style.fontWeight = "600";
-        gps.innerHTML = s.gps_fix ? "● Fix Acquired" : "○ no fix";
-      }
-    }).catch(function () { /* transient — keep last render */ });
-  }
-
-  function refreshDevices() {
-    var request = ++deviceInventory.issued;
-    return getJSON("/api/devices").then(function (devs) {
-      if (!Array.isArray(devs)) throw new Error("Invalid device inventory");
-      var ports = new Set();
-      devs.forEach(function (d) {
-        if (!d || typeof d !== "object" || Array.isArray(d) ||
-            typeof d.port !== "string" || !d.port.trim() || ports.has(d.port) || typeof d.connected !== "boolean") {
-          throw new Error("Invalid device inventory");
-        }
-        ["name", "firmware"].forEach(function (key) {
-          if (d[key] != null && typeof d[key] !== "string") throw new Error("Invalid device label");
-        });
-        ports.add(d.port);
-      });
-      return devs;
-    }).then(function (devs) {
-      if (request < deviceInventory.settled) return;
-      deviceInventory.settled = request;
-      deviceInventory.status = "ready";
-      // Detect connect-state transitions vs the previous inventory so serial subscriptions survive a
-      // same-port reconnect (N02): a port that just dropped forgets its stale subscription; a port that
-      // just came back (or a still-connected port that vanished then returned) re-subscribes its sinks.
-      var wasConnected = Object.create(null);
-      lastDevices.forEach(function (d) { wasConnected[d.port] = d.connected; });
-      devs.forEach(function (d) {
-        if (wasConnected[d.port] === true && !d.connected) invalidateSubscription(d.port);
-        if (wasConnected[d.port] === false && d.connected) resubscribeSubscription(d.port);
-      });
-      Object.keys(wasConnected).forEach(function (p) {
-        if (wasConnected[p] && !devs.some(function (d) { return d.port === p; })) invalidateSubscription(p);
-      });
-      var listHtml = devs.length ? devs.map(function (d) {
-        return devicePickerRow(d, selectedPort);
-      }).join("") : '<tr><td class="off">○ no devices — press Scan Ports</td></tr>';
-      var list = document.getElementById("dash-devices");
-      if (list) replacePickerRows(list, listHtml);
-
-      var rowsHtml = devs.length ? devs.map(function (d) {
-        return '<tr><td class="mono ' + (d.connected ? "con" : "off") + '">' + esc(d.port) + "</td><td class=\"" +
-          (d.connected ? "" : "off") + '">' + esc(d.firmware || "—") + '</td><td class="r off">--</td><td class="r off">--</td></tr>';
-      }).join("") : '<tr><td class="off" colspan="4">no devices attached</td></tr>';
-      var rows = document.getElementById("dash-health-rows");
-      if (rows) rows.innerHTML = rowsHtml;
-
-      var count = devs.length;
-      var rc = document.getElementById("rail-device-count");
-      if (rc) rc.textContent = count;
-
-      lastDevices = devs;
-      applySelectedDevice();
-      if (huntSelection) huntSelection.control.setDevices(devs);
-      if (window.__opSyncDevices) window.__opSyncDevices(devs);
-      if (window.__fwSyncPorts) window.__fwSyncPorts(devs);
-      if (window.__termSyncDevices) window.__termSyncDevices(devs);
-      if (window.__macroSyncDevices) window.__macroSyncDevices(devs);
-      if (window.__rulesSyncDevices) window.__rulesSyncDevices(devs);
-      if (window.__bcSyncDevices) window.__bcSyncDevices(devs);
-    }, function (error) {
-      if (request < deviceInventory.settled) return;
-      deviceInventory.settled = request;
-      if (error === 401 || error === 403) deviceInventory.status = "unauthorized";
-      else if (deviceInventory.status !== "unauthorized") {
-        deviceInventory.status = deviceInventory.status === "ready" || deviceInventory.status === "stale" ? "stale" : "unavailable";
-      }
-      updateSelectedPanel(lastDevices.filter(function (d) { return d.port === selectedPort; })[0] || null);
-    });
-  }
-
-  var huntSelection = window.CCTargetSelection.mount({
-    host: document.querySelector('.view[data-view="hunt"]'),
-    onDraftChange: function (state) { if (window.__opSyncDraft) window.__opSyncDraft(state); },
-    openOperate: function (draft) {
-      if (!draft || !window.__opOpenDraft) return;
-      window.__opOpenDraft(draft);
-      activateNav(document.querySelector('.navitem[data-view="operate"]'), false);
-      document.querySelector('.view[data-view="operate"] .subtabs [data-sub="console"]').click();
-      document.getElementById("op-device").focus();
-    },
-  });
-  var targetSnapshots = window.CCTargetSnapshots.create({
-    onStatus: function (state) {
-      var message = state === "error" ? "Targets could not refresh. Any rows shown are from the last successful refresh." :
-        state === "unauthorized" ? "Sign in again to load targets." :
-        state === "loading" ? "Refreshing targets…" : "";
-      document.querySelectorAll("[data-target-status]").forEach(function (el) {
-        el.textContent = message;
-        el.hidden = !message;
-      });
-      huntSelection.checkGeometry();
-    },
-    onSnapshot: function (ts, event) {
-      huntSelection.beforeRender();
-      if (event && event.kind === "auth-loss") huntSelection.authLoss();
-      else huntSelection.control.snapshot(ts);
-      var body = document.getElementById("dash-pool");
-      if (body) {
-        var TLABELS = { ap: "AP", client: "Client", ble: "BLE", subghz: "SubGHz", nfc: "NFC", rfid: "RFID", alpr: "ALPR" };
-        body.innerHTML = ts.length ? ts.map(function (t) {
-          return "<tr><td>" + esc(TLABELS[t.target_type] || t.target_type || "—") + "</td><td>" + esc(t.ssid || t.mac || "—") +
-            '</td><td class="r">' + targetSignalText(t) + '</td><td class="r">' +
-            (t.channel != null ? esc(t.channel) : "—") + "</td></tr>";
-        }).join("") : '<tr><td class="off" colspan="4">pool empty — targets appear as devices discover them</td></tr>';
-      }
-      var xc = document.getElementById("xc-count");
-      if (xc) xc.textContent = ts.length;
-      var poolCount = document.getElementById("sel-pool-count");
-      if (poolCount) poolCount.textContent = event && event.kind === "auth-loss" ? "Shared pool unavailable" :
-        "Shared pool: " + ts.length + " targets at last refresh";
-      renderHunt(ts);
-      huntSelection.afterRender();
-      if (window.__ccRefreshTails) window.__ccRefreshTails();
-    },
-  });
-  function refreshTargets(replace) {
-    return targetSnapshots.refresh(replace);
-  }
-  window.addEventListener("pagehide", function () { targetSnapshots.suspend(); });
-  window.addEventListener("pageshow", function (event) {
-    if (event.persisted) targetSnapshots.resume();
-  });
-
-  var bleReportCount = 0;
-  var bleReports = window.CCBLEReports.create({
-    onReports: function (data, event) {
-      var reports = data.observations.slice().reverse();
-      var placeholder = event.kind === "auth-loss" ? "Sign in again to load scan reports." :
-        !data.available ? "Scan report collection is unavailable in this session." :
-        "No scan reports yet. Start a BLE scan from a connected device.";
-      var html = reports.length ? reports.map(function (r) {
-        var provenance = r.format === "list" ? "List entry " + r.reported_index : "Live scan";
-        var detail = "Connection " + r.connection_epoch + "; scan " + r.scan_epoch + "; " + r.observed_at;
-        return '<tr><td>' + esc(r.label) + (r.label_truncated ? " … (truncated)" : "") +
-          '</td><td class="r mono">' + esc(r.rssi) + ' dBm</td><td class="mono">' + esc(r.device_source) +
-          '</td><td title="' + esc(detail) + '">' + esc(provenance) + '</td><td class="r" title="' +
-          esc(r.observed_at) + '">' + esc(ageOf(r.observed_at)) + "</td></tr>";
-      }).join("") : '<tr><td class="off" colspan="5">' + esc(placeholder) + '</td></tr>';
-      document.getElementById("ble-observation-rows").innerHTML = html;
-      bleReportCount = reports.length;
-      document.getElementById("ble-observation-count").textContent = bleReportCount;
-    },
-    onStatus: function (state) {
-      document.getElementById("ble-observation-status").textContent =
-        state === "loading" ? "Refreshing scan reports. Any rows shown are from the previous successful read." :
-        state === "unavailable" ? "Scan report collection is unavailable in this session." :
-        state === "unauthorized" ? "Sign in again to load scan reports." :
-        state === "error" ? "Scan reports could not refresh. Any rows shown are from the last successful read. Use Refresh reports to retry." :
-        bleReportCount ? "Newest first. Repeated reports are kept separately; address not reported separately by this firmware." :
-        "No scan reports in the current session window.";
-    },
-  });
-  function refreshBleObservations(replace) {
-    return bleReports.refresh(replace);
-  }
-  document.getElementById("ble-observation-refresh").addEventListener("click", function () { refreshBleObservations(true); });
-  window.addEventListener("pagehide", function () { bleReports.suspend(); });
-  window.addEventListener("pageshow", function (event) { if (event.persisted) bleReports.resume(); });
-
-  // BLE session history (memory-only, OLDEST-first with a forward cursor). Read-only: a row is never
-  // a Target or an action. Loads lazily on first expand of the collapsible card.
-  var bleHistoryCount = 0, bleHistoryLoaded = false;
-  var BLE_HISTORY_KINDS = { ble_found: "found", ble_observation: "observation" };
-  // Per-category wording for admission rejections — each category is named accurately (only
-  // queue-full is load/rate related), never a blanket "rate limit".
-  var BLE_HISTORY_REJECTIONS = {
-    invalid: "malformed reports",
-    queue_full: "reports arriving faster than they could be recorded",
-    degraded_rejected: "reports while recording was degraded",
-    closing_rejected: "reports arriving while the session was closing",
-  };
-  var bleHistory = window.CCBLEHistory.create({
-    onPage: function (rows, meta) {
-      document.getElementById("ble-history-rows").innerHTML = rows.length ? rows.map(function (r) {
-        return "<tr><td>" + esc(r.label) + '</td><td class="r mono">' + esc(r.rssi) +
-          ' dBm</td><td class="mono" title="' + esc(r.source_firmware ? "firmware: " + r.source_firmware : "") +
-          '">' + esc(r.source_port) + "</td><td>" +
-          esc(BLE_HISTORY_KINDS[r.kind] || r.kind) + '</td><td class="r" title="' +
-          esc(r.observed_at) + '">' + esc(ageOf(r.observed_at)) + "</td></tr>";
-      }).join("") : '<tr><td class="off" colspan="5">No session history in this run.</td></tr>';
-      bleHistoryCount = meta.count;
-      document.getElementById("ble-history-count").textContent = bleHistoryCount;
-      document.getElementById("ble-history-more").disabled = !meta.has_more;
-      // "Check for newer" polls the held forward cursor; offer it once caught up (no more pages) when
-      // a cursor exists, so newly-arrived reports are reachable without restarting from oldest.
-      document.getElementById("ble-history-check-newer").disabled = meta.has_more || !meta.can_check_newer;
-      var trim = document.getElementById("ble-history-trim");
-      trim.hidden = !meta.trimmed;
-      if (meta.trimmed) {
-        trim.textContent = "Showing the most recent " + rows.length +
-          " loaded reports; older rows were trimmed from view.";
-      }
-      // Server-side retention notice — distinct from the client trim above: the memory journal aged
-      // older reports out of its window (earliest retained seq > 1). retained_from is the SERVER's
-      // window start, NOT the displayed first row (older reports loaded earlier may still be shown
-      // below it) and NOT a lost count.
-      var retained = document.getElementById("ble-history-retained");
-      retained.hidden = !meta.evicted;
-      if (meta.evicted) {
-        retained.textContent = "The server retains reports from #" + meta.retained_from +
-          " onward; older reports have aged out of its window, though some may still be shown " +
-          "here from an earlier load.";
-      }
-      // Admission-rejection notice — a THIRD distinct signal from the server-retention and client-trim
-      // notices above: the recorder declined to record some reports for the named reasons. Categories
-      // only, never an exact count; shown only when a rejection was actually counted (absent/unknown
-      // counters show nothing, so no false zero-loss assurance).
-      var rejected = document.getElementById("ble-history-rejected");
-      rejected.hidden = !meta.rejected;
-      if (meta.rejected) {
-        var reasons = (meta.rejected_kinds || []).map(function (k) {
-          return BLE_HISTORY_REJECTIONS[k];
-        }).filter(Boolean);
-        rejected.textContent = "Some reports were not recorded this session (" +
-          reasons.join("; ") + ").";
-      }
-    },
-    onStatus: function (state) {
-      var el = document.getElementById("ble-history-status");
-      var more = document.getElementById("ble-history-more");
-      var checkNewer = document.getElementById("ble-history-check-newer");
-      // "loading" (a user read) AND "expired" (the one automatic recovery reloading from oldest) are
-      // both read-in-flight: keep the controls marked busy for either, so a pending reload is never
-      // reported as settled. Every other state is finite and clears busy.
-      var pending = state === "loading" || state === "expired";
-      more.setAttribute("aria-busy", pending ? "true" : "false");
-      checkNewer.setAttribute("aria-busy", pending ? "true" : "false");
-      el.textContent =
-        state === "loading" ? "Loading session history. Any rows shown are from the last successful read." :
-        state === "expired" ? "The retained history window moved; reloading from the oldest still-available report." :
-        state === "disabled" ? "Session history is off for this session." :
-        state === "unavailable" ? "Session history is unavailable in this session." :
-        state === "unauthorized" ? "Sign in again to load session history." :
-        state === "stale" ? "The retained history window moved past the last reload. Use Refresh to load the current oldest page." :
-        state === "error" ? "Session history could not refresh. Any rows shown are from the last successful read. Use Refresh to retry." :
-        state === "idle" ? "No session history loaded. Expand or use Refresh to load (oldest first)." :
-        state === "empty" ? "No session history in the current run." :
-        bleHistoryCount ? "Oldest first. " + bleHistoryCount + " report" + (bleHistoryCount === 1 ? "" : "s") +
-          " loaded." + (more.disabled ? " Caught up — use Check for newer to poll for new reports." : "") :
-        "No session history in the current run.";
-    },
-  });
-  var bleHistoryCard = document.getElementById("ble-history-card");
-  bleHistoryCard.addEventListener("toggle", function () {
-    if (bleHistoryCard.open && !bleHistoryLoaded) { bleHistoryLoaded = true; bleHistory.refresh(); }
-  });
-  document.getElementById("ble-history-refresh").addEventListener("click", function () {
-    bleHistoryLoaded = true;
-    // Do NOT pre-hide the trim/retained notices here: a refresh whose read then FAILS (503/error)
-    // preserves the prior rows WITHOUT re-presenting, so pre-hiding would leave the notices gone
-    // while the rows they describe stay shown. present() re-sets both on the next successful load,
-    // keeping notice and rows consistent in every outcome.
-    bleHistory.refresh();
-  });
-  document.getElementById("ble-history-more").addEventListener("click", function (event) {
-    bleHistory.loadMore();
-    event.currentTarget.focus();   // keep focus on the button after appending newer rows
-  });
-  document.getElementById("ble-history-check-newer").addEventListener("click", function (event) {
-    bleHistory.checkNewer();
-    event.currentTarget.focus();   // keep focus on the button after appending any newer rows
-  });
-  window.addEventListener("pagehide", function () { bleHistory.suspend(); });
-  window.addEventListener("pageshow", function (event) {
-    // A bfcache/persisted restore must un-suspend the reader whether or not the card is open, and
-    // WITHOUT reloading (loaded rows + the restored DOM are preserved) — so a later expand or
-    // Refresh issues requests again instead of staying permanently suspended.
-    if (event.persisted) bleHistory.wake();
-  });
-
-  // Address-bearing targets keep their existing shared-pool identity.
-  function tile(cls, n, label) {
-    return '<div class="tile ' + esc(cls) + '"><div class="n">' + esc(n) + '</div><div class="l">' + esc(label) + "</div></div>";
-  }
-  function targetSignalText(target) {
-    var signal = target.target_type === "ble" ? window.CCTargetSnapshots.bleSignal(target.rssi) : target.rssi;
-    return signal != null ? esc(signal) : "—";
-  }
-  function targetRowStart(target) {
-    var key = window.CCTargetSelection.key(target);
-    return '<tr' + (key ? ' data-target-key="' + esc(key) + '" data-target-label="' +
-      esc((target.ssid || target.mac) + ' (' + target.target_type + ')') + '"' : '') + '>' + (key ? '' : '<td></td>') + '<td>';
-  }
-  function renderHunt(ts) {
-    var wifi = ts.filter(function (t) { return t.target_type === "ap" || t.target_type === "client"; });
-    var aps = ts.filter(function (t) { return t.target_type === "ap"; });
-    var clients = ts.filter(function (t) { return t.target_type === "client"; });
-    var open = aps.filter(function (t) { return (t.encryption || "").toUpperCase() === "OPEN"; });
-    var ble = ts.filter(function (t) { return t.target_type === "ble"; });
-
-    var wt = document.getElementById("hunt-wifi-tiles");
-    if (wt) wt.innerHTML = tile("green", aps.length, "APs") + tile("", clients.length, "Clients") +
-      tile("orange", open.length, "Open");
-    var wr = document.getElementById("hunt-wifi-rows");
-    if (wr) wr.innerHTML = wifi.length ? wifi.map(function (t) {
-      var name = t.extra && t.extra.name_incomplete ? "(name incomplete)" : (t.ssid || "(hidden)");
-      return targetRowStart(t) + esc(name) + '</td><td class="mono dim">' + esc(t.mac || "—") +
-        '</td><td class="dim">' + esc(t.vendor || "—") + '</td><td class="r">' + (t.channel != null ? esc(t.channel) : "—") + '</td><td class="r">' +
-        (t.rssi != null ? esc(t.rssi) : "—") + "</td><td>" + esc(t.encryption || "—") + "</td></tr>";
-    }).join("") : '<tr><td class="off" colspan="7">no Wi-Fi targets yet — scan from a connected device</td></tr>';
-
-    var strongest = ble.reduce(function (m, t) {
-      var signal = window.CCTargetSnapshots.bleSignal(t.rssi);
-      return signal !== null && (m === null || signal > m) ? signal : m;
-    }, null);
-    var named = ble.filter(function (t) { return t.ssid; });
-    var bt = document.getElementById("hunt-ble-tiles");
-    if (bt) bt.innerHTML = tile("green", ble.length, "Addresses") + tile("", named.length, "Named") +
-      tile("green", strongest !== null ? strongest : "—", "Strongest");
-    // signal sparkline: one bar per BLE device, height scaled from RSSI (~-100..-30 dBm → 0..100%)
-    var spark = document.querySelector("#hunt-ble-spark .bars");
-    if (spark) {
-      spark.parentElement.hidden = !ble.length;
-      spark.innerHTML = ble.length ? ble.map(function (t) {
-        var signal = window.CCTargetSnapshots.bleSignal(t.rssi);
-        var h = signal === null ? 0 : Math.max(5, Math.min(100, Math.round((signal + 100) / 70 * 100)));
-        var label = (t.ssid || t.mac || "BLE device") + ": " + (signal === null ? "signal unknown" : signal + " dBm");
-        return '<i role="img" aria-label="' + esc(label) + '" title="' + esc(label) + '" style="height:' + h + '%"></i>';
-      }).join("") : "";
-    }
-    var br = document.getElementById("hunt-ble-rows");
-    if (br) br.innerHTML = ble.length ? ble.map(function (t) {
-      return targetRowStart(t) + esc(t.ssid || "(unnamed)") + '</td><td class="mono dim">' + esc(t.mac || "—") +
-        "</td><td>" + esc(t.vendor || "—") + '</td><td class="r">' + targetSignalText(t) +
-        '</td><td class="r dim">' + esc(ageOf(t.last_seen)) + "</td></tr>";
-    }).join("") : '<tr><td class="off" colspan="6">no BLE targets yet — scan BLE from a connected device</td></tr>';
-
-    var TL = { ap: "AP", client: "Client", ble: "BLE", subghz: "SubGHz", nfc: "NFC", rfid: "RFID", alpr: "ALPR" };
-    var tc = document.getElementById("hunt-tgt-count");
-    if (tc) tc.textContent = ts.length;
-    var tr = document.getElementById("hunt-targets-rows");
-    if (tr) tr.innerHTML = ts.length ? ts.map(function (t) {
-      return targetRowStart(t) + esc(TL[t.target_type] || t.target_type || "—") + "</td><td>" + esc(t.ssid || "—") +
-        '</td><td class="mono dim">' + esc(t.mac || "—") + '</td><td class="dim">' + esc(t.vendor || "—") + '</td><td class="r">' + targetSignalText(t) +
-        '</td><td class="r">' + (t.channel != null ? esc(t.channel) : "—") + "</td><td class=\"mono\">" + esc(t.device_source || "—") + "</td></tr>";
-    }).join("") : '<tr><td class="off" colspan="8">pool empty</td></tr>';
-  }
+  views["hunt-ble"](ctx);
 
   // ── live serial (Socket.IO), shared by every terminal sink ─────────
   // Dashboard and Operate can both display the same port. Share one
@@ -1496,419 +953,16 @@
   // watching that port needs a fresh subscription.
   function invalidateSubscription(port) {
     delete subscribedPorts[port];
-    if (dashBoundPort === port) dashBoundPort = null;
+    if (ctx.dashBoundPort === port) ctx.dashBoundPort = null;
   }
   function resubscribeSubscription(port) {
     delete subscribedPorts[port];
     if (serialSinks[port] && serialSinks[port].length) subscribePort(port);
   }
 
-  // Dashboard terminal: bind to the SELECTED (else first connected) device's stream.
-  var dashTerm = document.getElementById("dash-term");
-  var dashBoundPort = null;
-  function subscribeSerial(port, fw) {
-    // Owns the terminal-stream header only; the Selected Device panel is driven by updateSelectedPanel so
-    // the panel can show the (possibly disconnected) action target while the terminal streams elsewhere.
-    var title = document.getElementById("term-title");
-    if (!port) {
-      if (title) title.textContent = "no device";
-      unbindTerminalEl(dashTerm);
-      dashBoundPort = null;
-      return;
-    }
-    if (title) title.textContent = port + " — " + (fw || "device");
-    if (dashBoundPort === port) return;
-    unbindTerminalEl(dashTerm);   // release the old port before binding the new one
-    dashBoundPort = port;
-    bindTerminal(port, dashTerm, "[Connected to " + port + "]");
-  }
+  views["operate-console"](ctx);
 
-  // ── OPERATE console (device select · command grid · send · activity) ─
-  // Like postJSON, but a refusal keeps its status and body. The server's answer to a send says
-  // whether it wants a confirmation (403) or the board is waiting at its gate prompt (409).
-  function postForAnswer(url, body) {
-    return fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
-      credentials: "same-origin",
-      body: JSON.stringify(body || {}),
-    }).then(function (r) {
-      return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data }; });
-    });
-  }
-  // The server decides what is dangerous and whether to ask (Settings can turn asking off). It
-  // labels the command, this page shows the label, and OK resends the command confirmed.
-  function sendCommand(port, command, termEl, statusEl, confirmed) {
-    function report(cls, text) {
-      appendLine(termEl, cls, text);
-      if (statusEl) statusEl.textContent = text;
-    }
-    postForAnswer("/api/command", { port: port, command: command, confirm: confirmed === true })
-      .then(function (res) {
-        if (res.ok) {
-          appendLine(termEl, "tx", "> " + command);
-          if (statusEl) statusEl.textContent = "» sent: " + command;
-        } else if (res.data.needs_confirm) {
-          if (window.confirm(res.data.label)) sendCommand(port, command, termEl, statusEl, true);
-          else report("wa", "cancelled: " + command);
-        } else {
-          report("er", "error: " + (res.data.error || res.status));
-          if (res.data.gated) {
-            appendLine(termEl, "wa", "To unlock it, select " + port + " under DEVICE ▸ Dashboard.");
-            refreshSafetyState();
-          }
-        }
-      })
-      .catch(function () { report("er", "error: request failed"); });
-  }
-  function renderCmdGrid(groups, port, gridEl, termEl, statusEl) {
-    if (!groups || !groups.length) {
-      gridEl.innerHTML = '<div class="dim" style="font-size:12px">This firmware has no one-tap commands — use the raw input below.</div>';
-      return;
-    }
-    gridEl.innerHTML = groups.map(function (g) {
-      var btns = g.commands.map(function (c) {
-        var dcls = c.danger ? " danger" : "";
-        var badge = c.danger ? ' <span class="badge" style="background:#2a2109;color:var(--amber)">' + esc(c.danger) + "</span>" : "";
-        var title = c.native ? ' title="' + esc(c.native) + '"' : "";
-        return '<button class="cmdbtn' + dcls + '" data-cmd="' + esc(c.command) + '" data-danger="' +
-          esc(c.danger || "") + '"' + title + ">" + esc(c.label) + badge +
-          '<span class="raw">' + esc(c.command) + "</span></button>";
-      }).join("");
-      // g.category is now a canonical bucket (Scanning/Attack/Network/Other).
-      var hcls = g.category === "Attack" ? ' class="atk"' : "";
-      return '<div class="cat"><h4' + hcls + ">" + esc(g.category) + '</h4><div class="cmdgrid">' + btns + "</div></div>";
-    }).join("");
-    gridEl.querySelectorAll(".cmdbtn").forEach(function (b) {
-      b.addEventListener("click", function () {
-        sendCommand(port, b.getAttribute("data-cmd"), termEl, statusEl);
-      });
-    });
-  }
-  function initOperate() {
-    var sel = document.getElementById("op-device");
-    var grid = document.getElementById("op-cmdgrid");
-    var termEl = document.getElementById("op-term");
-    var statusEl = document.getElementById("op-status");
-    var fwEl = document.getElementById("op-fw");
-    var input = document.getElementById("op-input");
-    var sendBtn = document.getElementById("op-send");
-    if (!sel || !grid) return;
-
-    var localDraft = null, draftBlocked = false;
-    var draftEl = document.getElementById("op-target-draft");
-    function showDraft() {
-      draftEl.hidden = !localDraft;
-      if (!localDraft) return;
-      var stale = localDraft.targets.filter(function (entry) { return entry.stale; }).length;
-      document.getElementById("op-target-draft-text").textContent = "Local draft for " + localDraft.port + ": " +
-        localDraft.targets.length + " records" + (stale ? " · " + stale + " unavailable" : "") + ". " +
-        (localDraft.available ? "Nothing sent to the device. Commands do not use this draft." : localDraft.reason);
-      var records = document.getElementById("op-target-draft-records"); records.textContent = "";
-      localDraft.targets.forEach(function (entry) {
-        var row = document.createElement("li");
-        row.textContent = (entry.record.ssid || entry.record.mac) + " · " + entry.record.target_type + " · " + entry.record.mac +
-          (entry.stale ? " — unavailable: " + entry.reason : "");
-        records.appendChild(row);
-      });
-    }
-    var commandGeneration = 0;
-    function loadFor(port) {
-      var generation = ++commandGeneration;
-      unbindTerminalEl(termEl);   // release the previously-selected device so its output can't leak here (F02)
-      // Old buttons hold command closures for the previous port. Retire them immediately.
-      grid.innerHTML = '<div class="dim" style="font-size:12px">Loading commands…</div>';
-      if (fwEl) fwEl.textContent = "—";
-      if (!port) { grid.innerHTML = '<div class="dim" style="font-size:12px">Connect a device (DEVICE ▸ Dashboard) to load its command set.</div>'; if (fwEl) fwEl.textContent = "—"; return; }
-      bindTerminal(port, termEl, "[Activity — " + port + "]");
-      getJSON("/api/quick-commands?port=" + encodeURIComponent(port)).then(function (data) {
-        if (generation !== commandGeneration || sel.value !== port) return;
-        if (fwEl) fwEl.textContent = data.firmware || "device";
-        renderCmdGrid(data.groups, port, grid, termEl, statusEl);
-      }).catch(function () {
-        if (generation !== commandGeneration || sel.value !== port) return;
-        grid.innerHTML = '<div class="er" style="font-size:12px">Could not load commands.</div>';
-      });
-    }
-    sel.addEventListener("change", function () {
-      // A manual choice is explicit; it never transfers an existing draft to that port.
-      localDraft = null; draftBlocked = false; if (sendBtn) sendBtn.disabled = false; showDraft(); loadFor(sel.value);
-    });
-    if (sendBtn) sendBtn.addEventListener("click", function () {
-      var cmd = (input.value || "").trim();
-      if (!cmd || !sel.value || draftBlocked) { if (statusEl) statusEl.textContent = "select a device + type a command"; return; }
-      sendCommand(sel.value, cmd, termEl, statusEl);
-      input.value = "";
-    });
-    if (input) input.addEventListener("keydown", function (e) { if (e.key === "Enter" && sendBtn) sendBtn.click(); });
-
-    // keep the device dropdown in sync with connected devices
-    window.__opSyncDevices = function (devs) {
-      var connected = devs.filter(function (d) { return d.connected; });
-      var prev = sel.value;
-      sel.innerHTML = connected.length
-        ? connected.map(function (d) { return '<option value="' + esc(d.port) + '">' + esc(d.port) + " — " + esc(d.firmware || d.name || "device") + "</option>"; }).join("")
-        : '<option value="">no connected device</option>';
-      var want = localDraft ? localDraft.port : connected.some(function (d) { return d.port === prev; }) ? prev : (connected[0] ? connected[0].port : "");
-      var blocked = !!localDraft && (!localDraft.available || !connected.some(function (d) { return d.port === localDraft.port; }));
-      if (localDraft && !connected.some(function (d) { return d.port === localDraft.port; })) {
-        var missing = document.createElement("option"); missing.value = localDraft.port;
-        missing.textContent = localDraft.port + " — local draft unavailable"; sel.appendChild(missing);
-      }
-      sel.value = want;
-      if (want !== prev || !grid.dataset.loaded || blocked !== draftBlocked) { grid.dataset.loaded = "1"; loadFor(blocked ? "" : want); }
-      draftBlocked = blocked;
-      if (sendBtn) sendBtn.disabled = blocked;
-      showDraft();
-    };
-    window.__opOpenDraft = function (draft) {
-      localDraft = draft; grid.dataset.loaded = ""; window.__opSyncDevices(lastDevices);
-    };
-    window.__opSyncDraft = function (state) {
-      if (!localDraft) return;
-      var current = state.drafts.find(function (draft) { return draft.port === localDraft.port; });
-      if (current) localDraft = current;
-      else { localDraft = null; draftBlocked = false; if (sendBtn) sendBtn.disabled = false; loadFor(""); sel.value = ""; }
-      showDraft();
-    };
-    document.getElementById("op-target-draft-clear").addEventListener("click", function () { huntSelection.control.clearDrafts(); });
-  }
-  initOperate();
-
-  // ── firmware card: how a flash ended ──
-  // The final event decides the card's words. `note` is the desktop notification title.
-  function flashEnding(d) {
-    if (d.success === true && d.wrote === true) {
-      if (d.verified === true) {
-        return { text: "✔ Flashed and verified", cls: "ok", note: "Flash complete" };
-      }
-      return { text: "✔ Flashed", cls: "ok", note: "Flash complete" };
-    }
-    if (d.success === false && d.wrote === false && d.verified === false &&
-        d.choose_from && d.choose_from.length) {
-      return { text: "Choose the build for your board, then press Flash", cls: "", note: "Choose a build",
-               choose: true };
-    }
-    if (d.success === false && d.wrote === false && d.verified === false) {
-      return { text: "✖ Nothing was written", cls: "er", note: "Nothing was written" };
-    }
-    return { text: "⚠ Write may have happened. Check the board before retrying", cls: "er",
-             note: "Write may have happened. Check the board before retrying" };
-  }
-  // Put the builds the server sent back into a firmware's picker, in the place of what it held, and
-  // put the keyboard there. They are the builds for the chip the board said it is.
-  function offerBuilds(select, builds) {
-    select.innerHTML = "";
-    var first = document.createElement("option");
-    first.value = "";
-    first.textContent = "Choose a build…";
-    select.appendChild(first);
-    builds.forEach(function (b) {
-      var o = document.createElement("option");
-      o.value = b.name;
-      o.textContent = b.label ? b.name + " — " + b.label : b.name;
-      select.appendChild(o);
-    });
-    select.value = "";
-    select.dataset.loaded = "1";
-    select.focus();
-  }
-
-  // ── DEVICE ▸ Firmware (flash, wired to /api/flash + /api/variants) ──
-  function initFirmware() {
-    var portsBody = document.getElementById("fw-ports");
-    var portMsg = document.getElementById("fw-port-msg");
-    var logEl = document.getElementById("fw-log");
-    var bar = document.getElementById("fw-bar");
-    if (!portsBody) return;
-    var fwPort = null;
-
-    // Firmware search + category filter over the collapsible groups (presentation only — never changes
-    // what flashes). Filters rows, hides empty groups, and auto-opens groups with matches while searching.
-    (function () {
-      var search = document.getElementById("fw-search");
-      var catSel = document.getElementById("fw-cat");
-      var noMatch = document.getElementById("fw-nomatch");
-      var collapseBtn = document.getElementById("fw-collapse-all");
-      var rows = Array.prototype.slice.call(document.querySelectorAll(".fwrow[data-name]"));
-      var groups = Array.prototype.slice.call(document.querySelectorAll(".fwgroup"));
-      function syncCollapseButton() {
-        if (!collapseBtn) return;
-        var visibleGroups = groups.filter(function (g) { return g.style.display !== "none"; });
-        var anyOpen = visibleGroups.some(function (g) { return g.open; });
-        collapseBtn.textContent = anyOpen ? "Collapse all" : "Expand all";
-        collapseBtn.disabled = !visibleGroups.length;
-      }
-      syncCollapseButton();
-      if (!rows.length) return;
-      groups.forEach(function (g) { g.addEventListener("toggle", syncCollapseButton); });
-      function apply() {
-        var q = ((search && search.value) || "").trim().toLowerCase();
-        var cat = (catSel && catSel.value) || "";
-        var filtering = !!(q || cat);
-        var shown = 0;
-        rows.forEach(function (r) {
-          var ok = (!q || r.dataset.name.indexOf(q) !== -1) && (!cat || r.dataset.cat === cat);
-          r.style.display = ok ? "" : "none";
-          if (ok) shown++;
-        });
-        // Hide groups with no visible rows; while filtering, force-open the ones that still have matches.
-        groups.forEach(function (g) {
-          var any = Array.prototype.some.call(g.querySelectorAll(".fwrow"), function (r) {
-            return r.style.display !== "none";
-          });
-          g.style.display = any ? "" : "none";
-          if (filtering && any) g.open = true;
-        });
-        if (noMatch) noMatch.style.display = shown ? "none" : "";
-        syncCollapseButton();
-      }
-      if (search) search.addEventListener("input", apply);
-      if (catSel) catSel.addEventListener("change", apply);
-      if (collapseBtn) collapseBtn.addEventListener("click", function () {
-        var anyOpen = groups.some(function (g) { return g.open && g.style.display !== "none"; });
-        groups.forEach(function (g) { g.open = !anyOpen; });
-        syncCollapseButton();
-      });
-    })();
-
-    window.__fwSyncPorts = function (devs) {
-      replacePickerRows(portsBody, devs.length ? devs.map(function (d) {
-        return devicePickerRow(d, fwPort);
-      }).join("") : '<tr><td class="off">no ports — plug in a device</td></tr>');
-    };
-    portsBody.addEventListener("click", function (e) {
-      var row = e.target.closest("tr.dev-row");
-      if (!row || !row.dataset.port) return;
-      fwPort = row.dataset.port;
-      portsBody.querySelectorAll(".dev-row").forEach(function (r) {
-        r.classList.toggle("sel", r === row);
-        r.querySelector(".device-pick").setAttribute("aria-pressed", String(r === row));
-      });
-      if (portMsg) portMsg.textContent = "target: " + fwPort;
-    });
-
-    // lazy-load each profile's variants on first interaction. A picker that was filled with the
-    // builds for the board's chip, after a flash had to ask, is left as it is.
-    /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll(".fw-variant")).forEach(function (sel) {
-      sel.addEventListener("focus", function () {
-        if (sel.dataset.loaded) return;
-        sel.dataset.loaded = "1";
-        getJSON("/api/variants?profile=" + encodeURIComponent(sel.dataset.profile)).then(function (data) {
-          if (!(data.variants || []).length && data.problem && sel.children[0]) {
-            sel.children[0].textContent = data.problem;
-          }
-          (data.variants || []).forEach(function (v) {
-            var o = document.createElement("option");
-            o.value = v.name;
-            o.textContent = v.label ? v.name + " — " + v.label : v.name;
-            sel.appendChild(o);
-          });
-        }).catch(function () {});
-      });
-    });
-
-    var statusEl = document.getElementById("fw-status");
-    var pctEl = document.getElementById("fw-pct");
-    var bootCallout = document.getElementById("fw-bootcallout");
-    var flashWatchdog = null;   // fires if the progress stream stays silent after a flash starts
-    var sawProgress = false;
-    var fwFlashing = null;      // the firmware of the flash that is running, or ran last
-    var lastLine = null;        // the line the flash sent last, where it stands in the log
-
-    // esptool markers that mean "the board never entered the ROM bootloader" — the hold-BOOT case.
-    var DL_MARKERS = ["failed to connect", "wrong boot mode", "no serial data received",
-                      "invalid head of packet", "a fatal error occurred", "could not open",
-                      "the board did not answer"];
-    function isDownloadModeFail(msg) {
-      var m = (msg || "").toLowerCase();
-      return DL_MARKERS.some(function (k) { return m.indexOf(k) !== -1; });
-    }
-    // Turn a raw esptool line into a short phase label so the status reads like an SOP, not a log tail.
-    function phaseOf(msg) {
-      var m = (msg || "").toLowerCase();
-      if (m.indexOf("connecting") !== -1) return "Connecting to the board…";
-      if (m.indexOf("chip is") !== -1 || m.indexOf("detecting chip") !== -1) return "Board detected — preparing…";
-      if (m.indexOf("erasing") !== -1 || m.indexOf("erase") !== -1) return "Erasing flash…";
-      if (m.indexOf("writing") !== -1 || m.indexOf("wrote ") !== -1) return "Writing firmware…";
-      if (m.indexOf("hash of data verified") !== -1 || m.indexOf("verify") !== -1) return "Verifying…";
-      if (m.indexOf("hard resetting") !== -1 || m.indexOf("leaving") !== -1) return "Finishing up…";
-      return null;   // keep the current phase for uninteresting lines
-    }
-    function setStatusLine(text, cls) {
-      if (!statusEl) return;
-      statusEl.textContent = text;
-      statusEl.style.color = cls === "ok" ? "var(--green)" : cls === "er" ? "var(--red)" : "var(--tx)";
-    }
-
-    document.querySelectorAll(".fw-flash").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        if (!fwPort) { if (portMsg) { portMsg.textContent = "click a target port first"; portMsg.style.color = "var(--red)"; } return; }
-        var profile = btn.dataset.profile;
-        var vsel = document.querySelector('.fw-variant[data-profile="' + profile + '"]');
-        var variant = vsel ? vsel.value : "";
-        if (!window.confirm("Flash " + profile + " to " + fwPort + "?\n\nThis overwrites the device firmware and cannot be undone mid-write.")) return;
-        if (bar) bar.style.width = "0";
-        if (pctEl) pctEl.textContent = "";
-        if (bootCallout) bootCallout.style.display = "none";
-        if (logEl) { logEl.innerHTML = ""; appendLine(logEl, "p", "[Flashing " + profile + " → " + fwPort + "]"); }
-        setStatusLine("Starting…", "");
-        sawProgress = false;
-        fwFlashing = profile;
-        ensureSocket();
-        postJSON("/api/flash", { port: fwPort, profile_id: profile, variant: variant })
-          .then(function () {
-            appendLine(logEl, "tx", "flash started…");
-            // Watchdog: if the live progress stream says nothing for a while, the socket may be down —
-            // tell the user instead of leaving them at a silent bar (Ace's "held BOOT, nothing popped up").
-            if (flashWatchdog) clearTimeout(flashWatchdog);
-            flashWatchdog = setTimeout(function () {
-              if (!sawProgress) {
-                setStatusLine("No response yet — the board may not be in download mode.", "er");
-                if (bootCallout) bootCallout.style.display = "";
-                appendLine(logEl, "er", "no progress from the flasher yet — hold BOOT and try again, or reconnect the cable.");
-              }
-            }, 12000);
-          })
-          .catch(function (err) { setStatusLine("Couldn't start the flash", "er"); appendLine(logEl, "er", "error: " + err); });
-      });
-    });
-
-    // flash progress stream
-    ensureSocket();
-    if (socket) socket.on("flash_progress", function (d) {
-      if (!d || (fwPort && d.port && d.port !== fwPort)) return;
-      sawProgress = true;
-      if (flashWatchdog) { clearTimeout(flashWatchdog); flashWatchdog = null; }
-      if (bar && typeof d.percent === "number") bar.style.width = d.percent + "%";
-      if (pctEl && typeof d.percent === "number" && !d.done) pctEl.textContent = d.percent + "%";
-      if (d.message && !d.done) {
-        appendLine(logEl, "rx", d.message);
-        lastLine = logEl ? logEl.lastChild : null;
-        var ph = phaseOf(d.message); if (ph) setStatusLine(ph, "");
-        if (isDownloadModeFail(d.message) && bootCallout) bootCallout.style.display = "";
-      }
-      if (d.done) {
-        var ending = flashEnding(d);
-        // The engine says its last word as a line, and the final event says it again as the
-        // reason. The log holds it once, in the colour of how the flash ended.
-        if (d.message) {
-          var kind = ending.cls || "rx";
-          if (lastLine && lastLine.parentNode === logEl && lastLine.textContent === d.message) lastLine.className = kind;
-          else appendLine(logEl, kind, d.message);
-        }
-        if (pctEl) pctEl.textContent = ending.cls === "ok" ? "100%" : "";
-        setStatusLine(ending.text, ending.cls);
-        if (ending.choose && fwFlashing) {
-          var picker = document.querySelector('.fw-variant[data-profile="' + fwFlashing + '"]');
-          if (picker) offerBuilds(picker, d.choose_from);
-        }
-        if (!d.success && bootCallout && isDownloadModeFail(d.message)) bootCallout.style.display = "";
-        notifyDesktop(ending.note, (d.port || "device") + (d.message ? " — " + d.message : ""));
-      }
-    });
-  }
-  initFirmware();
+  views["device-fw"](ctx);
 
   // Each browser remembers its own expanded cards across reloads.
   // Private windows can deny storage access. In that case keep the
@@ -1927,163 +981,7 @@
     });
   })();
 
-  // ── TERMINAL view: one live terminal per connected port ────────────
-  function initTerminal() {
-    var listEl = document.getElementById("reform-termlist");
-    var panesEl = document.getElementById("reform-termpanes");
-    if (!listEl || !panesEl) return;
-    var built = {};   // port -> true (pane already built)
-    var activePort = null;
-    var lastConnected = null;   // last device list seen (null = not synced yet)
-    // ── Local host shell (only present when /api/host-shell says enabled) ──
-    var HOST = "__hostshell__";
-    var hostShellEnabled = false;
-    var hostOpened = false;
-    var hostOutEl = null;
-
-    function selectPort(port) {
-      activePort = port;
-      var empty = document.getElementById("reform-term-empty");
-      if (empty) empty.hidden = port !== null;
-      listEl.querySelectorAll(".termrow").forEach(function (r) {
-        r.classList.toggle("on", r.dataset.term === port);
-        r.setAttribute("aria-pressed", String(r.dataset.term === port));
-      });
-      panesEl.querySelectorAll(".rterm-pane").forEach(function (p) { p.style.display = p.dataset.term === port ? "block" : "none"; });
-      if (port === HOST) openHostShell();
-    }
-    function openHostShell() {
-      if (hostOpened) return;
-      hostOpened = true;
-      ensureSocket();
-      if (socket) socket.emit("host_shell_open", { csrf: window.CSRF_TOKEN || "" });
-    }
-    function buildHostPane() {
-      if (built[HOST]) return;
-      built[HOST] = true;
-      var pane = document.createElement("div");
-      pane.className = "rterm-pane"; pane.dataset.term = HOST; pane.style.display = "none";
-      var head = document.createElement("div"); head.className = "between";
-      head.innerHTML = '<h3 style="margin:0 0 8px"><span class="t">Local — host shell</span> <span class="dim">· this machine</span></h3>';
-      var clearBtn = document.createElement("button"); clearBtn.className = "btn sm"; clearBtn.textContent = "Clear";
-      var headRow = document.createElement("div"); headRow.className = "row"; headRow.appendChild(clearBtn);
-      head.appendChild(headRow);
-      var term = document.createElement("div"); term.className = "term termbig"; term.style.whiteSpace = "pre-wrap"; term.tabIndex = 0; term.setAttribute("aria-label", "Host shell output");
-      hostOutEl = term;
-      var inp = document.createElement("div"); inp.className = "terminput"; inp.style.marginTop = "8px";
-      inp.innerHTML = '<span class="pr">$</span>';
-      var field = document.createElement("input");
-      field.className = "field mono"; field.setAttribute("aria-label", "Host command"); field.placeholder = "run a host command on this machine…";
-      var btn = document.createElement("button"); btn.className = "btn"; btn.textContent = "Run";
-      function doRun() {
-        var cmd = field.value || "";
-        if (!cmd.trim()) return;
-        ensureSocket();
-        if (socket) socket.emit("host_shell_input", { data: cmd + "\n", csrf: window.CSRF_TOKEN || "" });
-        field.value = "";
-      }
-      btn.addEventListener("click", doRun);
-      field.addEventListener("keydown", function (e) { if (e.key === "Enter") doRun(); });
-      clearBtn.addEventListener("click", function () { if (hostOutEl) hostOutEl.textContent = ""; });
-      inp.appendChild(field); inp.appendChild(btn);
-      pane.appendChild(head); pane.appendChild(term); pane.appendChild(inp);
-      panesEl.appendChild(pane);
-    }
-    function hostRowHtml() {
-      return '<button type="button" class="termrow' + (activePort === HOST ? " on" : "") + '" data-term="' + HOST +
-        '" data-picker-port="' + HOST + '" aria-pressed="' + (activePort === HOST) +
-        '"><span class="sw" style="background:#c9d1d9"></span><span class="nm">Local (host shell)</span><span class="st">this machine</span></button>';
-    }
-    function renderList(connected) {
-      var rows = hostShellEnabled ? hostRowHtml() : "";
-      if (connected && connected.length) {
-        rows += connected.map(function (d) {
-          return '<button type="button" class="termrow' + (d.port === activePort ? " on" : "") + '" data-term="' + esc(d.port) +
-            '" data-picker-port="' + esc(d.port) + '" aria-pressed="' + (d.port === activePort) +
-            '"><span class="sw" style="background:var(--green)"></span><span class="nm">' + esc(d.port) +
-            " — " + esc(d.firmware || d.name || "device") + '</span><span class="st con">● live</span></button>';
-        }).join("");
-      } else if (!hostShellEnabled) {
-        rows += '<div class="dim" style="font-size:12px;padding:6px">no connected ports — connect a device under DEVICE ▸ Dashboard.</div>';
-      }
-      replacePickerRows(listEl, rows);
-    }
-    function buildPane(port, fw) {
-      if (built[port]) return;
-      built[port] = true;
-      var pane = document.createElement("div");
-      pane.className = "rterm-pane";
-      pane.dataset.term = port;
-      pane.style.display = "none";
-      var head = document.createElement("div");
-      head.className = "between";
-      head.innerHTML = '<h3 style="margin:0 0 8px"><span class="t">' + esc(port) + "</span> <span class=\"dim\">· " + esc(fw || "serial") + "</span></h3>";
-      var term = document.createElement("div");
-      term.className = "term termbig";
-      term.tabIndex = 0;
-      term.setAttribute("aria-label", port + " serial output");
-      var inp = document.createElement("div");
-      inp.className = "terminput";
-      inp.style.marginTop = "8px";
-      inp.innerHTML = '<span class="pr">&gt;</span>';
-      var field = document.createElement("input");
-      field.className = "field mono";
-      field.setAttribute("aria-label", "Command for " + port);
-      field.placeholder = "type a raw command (danger verbs still confirm)…";
-      var btn = document.createElement("button");
-      btn.className = "btn";
-      btn.textContent = "Send";
-      function doSend() {
-        var cmd = (field.value || "").trim();
-        if (!cmd) return;
-        sendCommand(port, cmd, term, null);
-        field.value = "";
-      }
-      btn.addEventListener("click", doSend);
-      field.addEventListener("keydown", function (e) { if (e.key === "Enter") doSend(); });
-      inp.appendChild(field); inp.appendChild(btn);
-      pane.appendChild(head); pane.appendChild(term); pane.appendChild(inp);
-      panesEl.appendChild(pane);
-      bindTerminal(port, term, "[Live terminal — " + port + "]");
-    }
-
-    window.__termSyncDevices = function (devs) {
-      var connected = devs.filter(function (d) { return d.connected; });
-      lastConnected = connected;
-      renderList(connected);
-      connected.forEach(function (d) { buildPane(d.port, d.firmware); });
-      // Keep a valid selection: prefer the current one; else the first port; else the host shell.
-      var stillValid = activePort === HOST ? hostShellEnabled : connected.some(function (d) { return d.port === activePort; });
-      if (!stillValid) {
-        if (connected.length) selectPort(connected[0].port);
-        else if (hostShellEnabled) selectPort(HOST);
-        else selectPort(null);
-      }
-    };
-    listEl.addEventListener("click", function (e) {
-      var r = e.target.closest(".termrow");
-      if (r && r.dataset.term) selectPort(r.dataset.term);
-    });
-
-    // Host shell is opt-in + loopback-only; the probe tells us whether to offer the Local tab at all.
-    getJSON("/api/host-shell").then(function (d) {
-      if (!d || !d.enabled) return;
-      hostShellEnabled = true;
-      buildHostPane();
-      ensureSocket();
-      if (socket) {
-        socket.on("host_shell_output", function (msg) {
-          if (!msg || !hostOutEl) return;
-          hostOutEl.textContent += msg.text || "";
-          if (hostOutEl.textContent.length > 20000) hostOutEl.textContent = hostOutEl.textContent.slice(-20000);
-          hostOutEl.scrollTop = hostOutEl.scrollHeight;
-        });
-      }
-      renderList(lastConnected || []);            // reveal the Local row now, even before a device sync
-      if (!activePort) selectPort(HOST);           // land on it if nothing else is open
-    }).catch(function () { /* probe unavailable -> no Local tab, serial terminals unaffected */ });
-  }
-  initTerminal();
+  views["terminal"](ctx);
 
   // ── SETTINGS: live read + owner write-back to the real settings store ─────────
   // Hydrates every control from /api/settings, then Save posts the whole form back (secret-free:
@@ -3921,10 +2819,10 @@
   }
   initSense();
 
-  // Surface-gated, visibility-aware live cadence: one tick that refreshes ONLY the visible
-  // surface's data, and stops entirely while the window is hidden/minimized — so an idle or
-  // backgrounded app costs nothing on hardware. (The mockup's "live 5s", only where it's on screen.)
-  refreshHealth(); refreshDevices(); refreshTargets();   // initial hydrate (once, seeds every surface)
+  // Device inventory is shared. Other polling depends on the visible
+  // view, and the timer stops when the window is hidden so a background
+  // workspace needn't keep asking the host for updates.
+  ctx.refreshHealth(); ctx.refreshDevices(); ctx.refreshTargets();   // seed the shared data before the first poll
   function _activeView() {
     var el = document.querySelector(".main .view.on");
     return el ? el.dataset.view : "";
@@ -3938,11 +2836,11 @@
     // Operate and Terminal also use the device list. Refresh it even
     // while the dashboard is hidden so a disconnected device can't stay
     // selected in another view.
-    refreshDevices();
-    if (v === "device") { refreshHealth(); refreshTargets(); }
+    ctx.refreshDevices();
+    if (v === "device") { ctx.refreshHealth(); ctx.refreshTargets(); }
     else if (v === "hunt") {
-      refreshTargets();
-      if (_activeHuntSub() === "ble") refreshBleObservations();
+      ctx.refreshTargets();
+      if (_activeHuntSub() === "ble") ctx.refreshBleObservations();
       // Other Hunt tabs have no use for sensing data.
       if (_activeHuntSub() === "sense" && window.__ccRefreshSense) window.__ccRefreshSense();
     }
@@ -3972,6 +2870,6 @@
     else { _forcePoll(); _startPoll(); }   // catch-up on re-show, then resume fast
   });
   window.__ccPollTick = _forcePoll;        // nav handlers + actions force an instant refresh on switch
-  if (_activeView() === "hunt" && _activeHuntSub() === "ble") refreshBleObservations();
+  if (_activeView() === "hunt" && _activeHuntSub() === "ble") ctx.refreshBleObservations();
   if (!document.hidden) { _startPoll(); }
 })();

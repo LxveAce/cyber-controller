@@ -2,12 +2,10 @@
 // Markup goes through esc(); a place that does not read markup gets the text as it came.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 
 // A Windows checkout has CRLF line ends.
-const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8')
+const source = require("./reform_views.cjs").source()
   .replace(/\r\n/g, '\n');
 
 function fn(name) {

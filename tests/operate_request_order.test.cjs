@@ -1,5 +1,5 @@
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const source=fs.readFileSync(path.join(__dirname,'../src/ui/web/static/reform.js'),'utf8');
+const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm');
+const source=require("./reform_views.cjs").source();
 const start=source.indexOf('    var commandGeneration = 0;'),end=source.indexOf('    sel.addEventListener("change"',start);
 assert(start>=0 && end>start);
 function setup(){

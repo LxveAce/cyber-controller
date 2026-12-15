@@ -5,10 +5,10 @@
  * Used by page_load_requests.test.cjs. Run directly, it prints the paths requested at script load as
  * JSON, which test_web_page_load.py replays against the real server.
  */
-const fs = require("node:fs"), vm = require("node:vm"), path = require("node:path");
+const vm = require("node:vm");
 
 // A Windows checkout has CRLF line ends; the markers below are written with LF.
-const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8")
+const source = require("./reform_views.cjs").source()
   .replace(/\r\n/g, "\n");
 
 function cut(startText, endAfter, endText) {

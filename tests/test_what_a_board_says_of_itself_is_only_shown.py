@@ -21,7 +21,7 @@ READERS = {
     # Hands reported text to the redactor to take it out of a report.
     # It makes no decision about the board.
     "src/ui/web/diagnostics_api.py",
-    "src/ui/web/static/reform.js",
+    "src/ui/web/static/views/device-dash.js",
     # Qt device details and lamp.
     "src/ui/qt/device_dashboard.py",
     "src/ui/qt/device_tab.py",

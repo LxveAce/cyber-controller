@@ -5,11 +5,9 @@
 // always as text.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
+const source = require("./reform_views.cjs").source();
 const start = source.indexOf('  var safetyRequest = 0;');
 const end = source.indexOf('  // Native file bridge', start);
 assert(start >= 0 && end > start);
@@ -44,6 +42,7 @@ function page({ state, devices = [], selected = 'COM3', unlock = [] } = {}) {
     getJSON: () => server.state instanceof Error ? Promise.reject(server.state) : Promise.resolve(server.state),
     postForAnswer: () => Promise.resolve(unlock.shift()),
   });
+  context.ctx = context;
   vm.runInContext(source.slice(start, end), context);
   const submit = password => {
     element('gate-password').value = password;

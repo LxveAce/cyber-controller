@@ -43,6 +43,7 @@ REQUIRED_SUFFIXES = (
     "src/ui/web/static/updates_card.js",
     "src/ui/web/static/updates_transport.js",
     "src/ui/web/static/vendor/socket.io.min.js",
+    "src/ui/web/static/views/device-dash.js",
     "src/ui/web/templates/reform.html",
     "src/ui/web/templates/views/device-dash.html",
     "share/cyber-controller/assets/cc-logo.png",

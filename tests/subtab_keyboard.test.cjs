@@ -6,9 +6,9 @@
  * twice would update the panel and notify listeners twice.
  */
 const test = require("node:test"), assert = require("node:assert/strict");
-const fs = require("node:fs"), vm = require("node:vm"), path = require("node:path");
+const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
+const source = require("./reform_views.cjs").source();
 const start = source.indexOf('document.querySelectorAll(".subtabs").forEach(function (bar) {');
 const end = source.indexOf("\n  updateFwMode();   // reflect whatever sub-tab the page loaded with");
 assert(start >= 0 && end > start, "subtabs block markers not found");

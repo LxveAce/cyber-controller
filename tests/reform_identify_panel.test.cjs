@@ -2,11 +2,9 @@
 // gets the Identify button, which asks the server to probe it. Nothing is sent to it before that.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
+const source = require("./reform_views.cjs").source();
 const start = source.indexOf('  var safetyRequest = 0;');
 const end = source.indexOf('  // Native file bridge', start);
 assert(start >= 0 && end > start);
@@ -41,6 +39,7 @@ function page({ gates = [], replies = [] } = {}) {
     },
     serverGates: gates,
   });
+  context.ctx = context;
   vm.runInContext(source.slice(start, end), context);
   return { context, element, posts, messages, refreshes, pending,
     click: () => element('identify-run').listeners.click() };

@@ -2,11 +2,9 @@
 // printed and the attempts left, sends the password exactly once, and never keeps it in the page.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
+const source = require("./reform_views.cjs").source();
 const start = source.indexOf('  var safetyRequest = 0;');
 const end = source.indexOf('  // Native file bridge', start);
 assert(start >= 0 && end > start);
@@ -37,6 +35,7 @@ function page({ gates = [], unlock = [] } = {}) {
     getJSON: url => { stateReplies.push(url); return Promise.resolve({ gates: serverGates.current }); },
     postForAnswer: (url, body) => { posts.push({ url, body }); return Promise.resolve(unlock.shift()); },
   });
+  context.ctx = context;
   vm.runInContext(source.slice(start, end), context);
   const submit = password => {
     element('gate-password').value = password;

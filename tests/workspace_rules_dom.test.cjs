@@ -1,11 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 const { fakeDocument, button } = require("./fake_dom.cjs");
 
-const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
+const source = require("./reform_views.cjs").source();
 const start = source.indexOf("  function initRules() {");
 const end = source.indexOf("  initRules();", start) + "  initRules();".length;
 assert(start >= 0 && end > start);

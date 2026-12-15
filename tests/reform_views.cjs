@@ -24,4 +24,10 @@ function scripts() {
   return files;
 }
 
-module.exports = { template, scripts };
+function source() {
+  return [...scripts()]
+    .filter(([name]) => name === "reform.js" || name.startsWith("views/"))
+    .map(([, text]) => text).join("\n");
+}
+
+module.exports = { template, scripts, source };

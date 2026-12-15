@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
+const source = require("./reform_views.cjs").source();
 const start = source.indexOf('  var safetyState');
 const end = source.indexOf('  if (gatePanel) gatePanel.addEventListener("submit"', start);
 assert(start >= 0 && end > start);
@@ -38,6 +38,7 @@ function page(answers = []) {
     document: { getElementById: id => elements[id] || null },
     getJSON: () => { const next = answers.shift(); return next instanceof Error ? Promise.reject(next) : Promise.resolve(next); },
   });
+  context.ctx = context;
   vm.runInContext(source.slice(start, end), context);
   const read = () => LAMPS.map(id => {
     const l = elements[id];

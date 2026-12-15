@@ -1,9 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const snapshots = require('../src/ui/web/static/target_snapshots.js');
-const fs = require('node:fs');
 const vm = require('node:vm');
-const path = require('node:path');
 const target = {target_type:'ble', mac:'02:00:00:00:00:01', ssid:'Fresh watch', rssi:-45};
 async function flush() { for (let n=0;n<8;n++) await Promise.resolve(); }
 function fixture() {
@@ -88,8 +86,8 @@ test('unknown signal values remain unknown without string/Boolean coercion', () 
 });
 
 test('exact Reform render keeps unknown BLE out of strongest and full-height bars', () => {
-  const source=fs.readFileSync(path.join(__dirname,'../src/ui/web/static/reform.js'),'utf8');
-  const start=source.indexOf('  function tile('), end=source.indexOf('  // ── live serial',start);
+  const source=require("./reform_views.cjs").source();
+  const start=source.indexOf('  function tile('), end=source.indexOf('  Object.assign(ctx, { huntSelection',start);
   assert(start>=0 && end>start);
   const elements=Object.fromEntries(['hunt-ble-tiles','hunt-ble-rows','hunt-targets-rows'].map(id=>[id,{innerHTML:''}]));
   const bars={innerHTML:'',parentElement:{hidden:false}};

@@ -4,9 +4,9 @@
  * to the page for screen readers and focuses the rail.
  */
 const test = require("node:test"), assert = require("node:assert/strict");
-const fs = require("node:fs"), vm = require("node:vm"), path = require("node:path");
+const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
+const source = require("./reform_views.cjs").source();
 const feedback = source.slice(source.indexOf("  function settingsWriteFeedback("),
   source.indexOf("  (function firstRunNotice()"));
 const start = source.indexOf("(function firstRunNotice() {");

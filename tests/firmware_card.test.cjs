@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
+const source = require("./reform_views.cjs").source();
 const start = source.indexOf('  // ── firmware card: how a flash ended ──');
 const end = source.indexOf('  initFirmware();', start);
 assert(start >= 0 && end > start);
@@ -80,6 +80,7 @@ function page(answer = {}, listed = { variants: EVERY_BUILD }) {
     replacePickerRows: () => {}, devicePickerRow: () => '',
     setTimeout: fn => timers.push(fn), clearTimeout: () => {},
   });
+  context.ctx = context;
   vm.runInContext(source.slice(start, end), context);
   context.initFirmware();
   byId['fw-ports'].fire('click', { target: { closest: () => ({ dataset: { port: 'COM9' } }) } });

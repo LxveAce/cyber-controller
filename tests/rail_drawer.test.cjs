@@ -1,10 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
+const source = require("./reform_views.cjs").source();
 const start = source.indexOf("var crumbNames =");
 const end = source.indexOf('document.querySelectorAll(".subtabs").forEach', start);
 assert(start >= 0 && end > start);

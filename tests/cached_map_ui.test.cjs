@@ -6,9 +6,8 @@
  * the cache, and neither does a request still in progress.
  */
 const test = require("node:test"), assert = require("node:assert/strict");
-const fs = require("fs"), path = require("path");
 
-const SRC = fs.readFileSync(path.join(__dirname, "..", "src", "ui", "web", "static", "reform.js"), "utf8");
+const SRC = require("./reform_views.cjs").source();
 
 // Brace matching assumes these functions have no unmatched braces in strings or comments.
 function extract(name) {

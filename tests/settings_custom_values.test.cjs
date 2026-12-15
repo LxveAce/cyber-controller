@@ -2,9 +2,9 @@
  * Run the settings handlers against a stub page
  * with the options from the template. */
 const test = require("node:test"), assert = require("node:assert/strict");
-const fs = require("node:fs"), vm = require("node:vm"), path = require("node:path");
+const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
+const source = require("./reform_views.cjs").source();
 const feedback = source.slice(source.indexOf("  function settingsWriteFeedback("),
   source.indexOf("  (function firstRunNotice()"));
 const page = require("./reform_views.cjs").template();

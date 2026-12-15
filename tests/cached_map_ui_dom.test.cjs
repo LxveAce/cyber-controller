@@ -1,13 +1,12 @@
 /* The cached map renderer runs without a browser or network.
  * The test controls when tiles arrive and when ResizeObserver fires. */
 const test = require("node:test"), assert = require("node:assert/strict");
-const fs = require("fs"), path = require("path");
+const path = require("path");
 
 const RENDERER_PATH = path.join(__dirname, "..", "src", "ui", "web", "static", "map_raster.js");
-const REFORM_PATH = path.join(__dirname, "..", "src", "ui", "web", "static", "reform.js");
 const R = require(RENDERER_PATH);
 
-const SRC = fs.readFileSync(REFORM_PATH, "utf8");
+const SRC = require("./reform_views.cjs").source();
 function slice(startsWith, endStartsWith) {
   const lines = SRC.split(/\r?\n/);
   const s = lines.findIndex((l) => l.startsWith(startsWith));
@@ -15,7 +14,7 @@ function slice(startsWith, endStartsWith) {
   assert.ok(s >= 0 && e > s, "located block " + startsWith);
   return lines.slice(s, e).join("\n");
 }
-const wireBtnSrc = slice("  function wireBtn(id, fn)", "  wireBtn(\"dash-connect\"");
+const wireBtnSrc = SRC.match(/  function wireBtn\(id, fn\) \{[\s\S]*?\n  \}/)[0];
 const initSrc = slice("  // ── MAP ▸ Offline maps ▸ Cached tiles mode", "  // The shared desktop/browser view currently supports");
 
 // Page and loader doubles

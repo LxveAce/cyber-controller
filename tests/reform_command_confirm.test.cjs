@@ -2,11 +2,9 @@
 // the server's label and resends with confirm:true on OK. It decides nothing about danger itself.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
+const source = require("./reform_views.cjs").source();
 const start = source.indexOf('  function postForAnswer(url, body) {');
 const end = source.indexOf('  function renderCmdGrid(', start);
 assert(start >= 0 && end > start);

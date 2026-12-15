@@ -1,12 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
 
 test('the Hunt row names an incomplete Marauder sighting by its address', () => {
-  const source = fs.readFileSync('src/ui/web/static/reform.js', 'utf8');
+  const source = require("./reform_views.cjs").source();
   const start = source.indexOf('  function tile(');
-  const end = source.indexOf('  var socket = null;', start);
+  const end = source.indexOf('  Object.assign(ctx, { huntSelection', start);
   assert.ok(start >= 0 && end > start);
   const row = { innerHTML: '' };
   const document = {

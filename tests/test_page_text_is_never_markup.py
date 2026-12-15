@@ -14,18 +14,22 @@ from __future__ import annotations
 
 import bisect
 import functools
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
+from reform_views import scripts
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "src" / "ui" / "web"
 FROZEN = Path(__file__).with_name("page_text_frozen.json")
 
 REFORM = "src/ui/web/static/reform.js"
+VIEWS = "src/ui/web/static/views/"
+HUNT = VIEWS + "hunt.js"
 NUMBER_CALLS = {"parseInt", "Number"}
 URL_CHECKERS = {"releaseURL", "encodeURIComponent"}
 URL_ATTRS = {"href", "src", "action", "formaction", "srcdoc", "style"}
@@ -398,6 +402,14 @@ class Script:
         # Only the top-level esc in reform.js is trusted.
         escapes = [s for s in self.scopes if s.path == "esc" and s.binds] if rel == REFORM else []
         self.esc = escapes[0] if len(escapes) == 1 else None
+        # Only the factory's immutable binding to the bootstrap escape is shared.
+        self.shared_escape = None
+        if rel.startswith(VIEWS) and len(self.scopes) > 1:
+            factory = self.scopes[1]
+            if factory.params == {"ctx"} and re.match(
+                r'\{\s*"use strict";\s*const esc = ctx\.esc;', src[self.toks[factory.lo].start:]
+            ):
+                self.shared_escape = factory
         self.failures: dict[Failure, None] = {}
         self.hard: list[Failure] = []
 
@@ -455,6 +467,8 @@ class Script:
         scope = self.scope_at(self.tok_at(call.start))
         while scope is not None and not self._declares(scope, name):
             scope = scope.parent
+        if name == "esc" and scope is self.shared_escape:
+            return self.shared_escape
         return next((s for s in self.scopes if s.parent is scope and s.name == name and s.binds),
                     None) if scope is not None else None
 
@@ -572,7 +586,7 @@ class Script:
                                self.piece(callee).endswith("URL.createObjectURL")):
             return None
         called = self.function_called(node) if name else None
-        if called is not None and called is self.esc:
+        if called is not None and (called is self.esc or called is self.shared_escape):
             if where == "url" and len(node.kids) > 1:
                 return self.judge(node.kids[1], "url", seen)
             if where == "markup":
@@ -732,6 +746,14 @@ def template_failures(rel: str, src: str) -> list[Failure]:
 def page_sources() -> dict[str, str]:
     files = sorted((WEB / "static").glob("*.js")) + sorted((WEB / "templates").glob("*.html"))
     files += sorted((WEB / "templates/views").glob("*.html"))
+    files += sorted((WEB / "static/views").glob("*.js"))
+    for name, source in scripts().items():
+        if name == "vendor/socket.io.min.js":
+            # Pin the third-party transport separately from the app's markup expressions.
+            assert hashlib.sha256(source.encode()).hexdigest() == (
+                "ad52fc540680945fe7549c0f1b1126b54029dd7eb25f8ce2b079a6242c807011")
+        else:
+            files.append(WEB / "static" / name)
     return {f.relative_to(ROOT).as_posix(): f.read_text(encoding="utf-8") for f in files}
 
 
@@ -781,9 +803,9 @@ def _changed(path: str, old: str, new: str) -> dict[str, str]:
 
 
 def _with_function(body: str) -> list[str]:
-    """The faults of the page with a function ``shown(el, name)`` of *body* added to reform.js."""
-    sources = _changed(REFORM, "  function ageOf(iso) {",
-                       "  function shown(el, name) {\n" + body + "\n  }\n  function ageOf(iso) {")
+    """The faults of the page with a function ``shown(el, name)`` of *body* added beside tile()."""
+    sources = _changed(HUNT, "  function tile(cls, n, label) {",
+                       "  function shown(el, name) {\n" + body + "\n  }\n  function tile(cls, n, label) {")
     return check_page(sources, frozen_list())
 
 
@@ -821,7 +843,7 @@ def test_a_password_cell_without_esc_fails_in_the_function_that_builds_it():
 
 
 def test_a_tile_whose_class_is_not_escaped_fails():
-    sources = _changed(REFORM, "'<div class=\"tile ' + esc(cls) + '\">",
+    sources = _changed(HUNT, "'<div class=\"tile ' + esc(cls) + '\">",
                        "'<div class=\"tile ' + cls + '\">")
     faults = check_page(sources, frozen_list())
     assert len(faults) == 1 and "(tile) markup from a value: cls" in faults[0], faults

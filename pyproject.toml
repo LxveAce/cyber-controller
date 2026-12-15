@@ -127,6 +127,7 @@ src = [
     "ui/web/static/*",
     "ui/web/static/icons/*",
     "ui/web/static/vendor/*",
+    "ui/web/static/views/*.js",
     "ui/web/templates/*.html",
     "ui/web/templates/views/*.html",
 ]
