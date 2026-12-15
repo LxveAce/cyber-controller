@@ -1,0 +1,43 @@
+#aircraft-root .air-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
+  gap: 12px;
+}
+
+#aircraft-root [hidden] { display: none; }
+#aircraft-root .field-card { min-width: 0; }
+#aircraft-root h3, #aircraft-root h4 { margin: 0 0 8px; }
+#aircraft-root .field-row h3 { margin: 0 auto 0 0; }
+#aircraft-root .field-table { margin-top: 10px; }
+#aircraft-root .field-state { margin: 8px 0 0; }
+#aircraft-root .field-warn:empty { display: none; }
+#aircraft-root button[aria-pressed="true"] {
+  border-color: var(--acc);
+  color: var(--acc);
+  box-shadow: inset 3px 0 var(--acc);
+}
+
+#aircraft-root .air-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+#aircraft-root dt { color: var(--dim); font-size: 12px; }
+#aircraft-root dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+#aircraft-root svg {
+  display: block;
+  margin: auto;
+  max-width: 24rem;
+  width: 100%;
+  background: #111a21;
+  border-radius: 8px;
+}
+
+.air-north { fill: #d8e4eb; font-size: 12px; text-anchor: middle; }
+.air-ring { stroke: #51626e; fill: none; }
+.air-fix { stroke: #60dc92; stroke-width: 3; }
+.air-start { fill: #89979e; }
+.air-leg { stroke: #ffca55; stroke-width: 2; stroke-linecap: round; }
+.air-end { fill: #ffca55; }
