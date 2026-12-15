@@ -11,6 +11,36 @@
   var message = document.getElementById("fw-file-message");
   var list = document.getElementById("fw-file-list");
 
+  function button(label) {
+    var control = document.createElement("button");
+    control.type = "button";
+    control.className = "btn sm";
+    control.textContent = label;
+    return control;
+  }
+
+  function statusLine() {
+    var line = document.createElement("div");
+    line.className = "footnote";
+    line.setAttribute("role", "status");
+    return line;
+  }
+
+  var inspect = button("Inspect without saving");
+  var inspection = statusLine();
+  upload.before(inspect);
+  message.before(inspection);
+
+  var check = button("Check offline firmware coverage");
+  var summary = statusLine();
+  var coverage = document.createElement("details");
+  var heading = document.createElement("summary");
+  heading.textContent = "Shipped firmware definitions";
+  var profiles = document.createElement("ul");
+  coverage.append(heading, profiles);
+  coverage.hidden = true;
+  root.append(check, summary, coverage);
+
   function say(value) { message.textContent = String(value); }
 
   function detail(row) {
@@ -107,24 +137,75 @@
     } catch (error) { say(error.message); }
   }
 
-  upload.addEventListener("click", async function () {
+  async function sendFile(keep) {
     var file = input.files && input.files[0];
-    if (!file) { say("Choose a file first."); return; }
-    if (file.size > limit) { say("The file is larger than 64 MB, the largest that is taken."); return; }
+    var result = keep ? message : inspection;
+    if (!file) { result.textContent = "Choose a file first."; return; }
+    if (file.size > limit) {
+      result.textContent = "Choose a file no larger than 64 MB.";
+      return;
+    }
+    var query = keep ? "name=" + encodeURIComponent(file.name) : "inspect=1";
+    inspect.disabled = true;
     upload.disabled = true;
-    say("Bringing in " + file.name + "…");
+    result.textContent = (keep ? "Bringing in " : "Inspecting ") + file.name + "…";
     try {
-      var data = await answer(await fetch("/api/firmware-files?name=" + encodeURIComponent(file.name), {
+      var data = await answer(await fetch("/api/firmware-files?" + query, {
         method: "POST", credentials: "same-origin", body: file,
         headers: { "Content-Type": "application/octet-stream", "X-CSRF-Token": window.CSRF_TOKEN || "" }
       }));
+      if (!keep) {
+        if (input.files[0] !== file) return;
+        inspection.textContent = file.name + " · " + detail(data) + (data.found ? " · " + data.found : "") +
+          " · SHA-256: " + data.sha256 + ". Nothing was saved or written to a board. " +
+          "The header and checksum alone cannot confirm authenticity or board compatibility.";
+        return;
+      }
       say("Kept as " + data.name + ". " + detail(data));
-      input.value = "";
+      if (input.files[0] === file) {
+        input.value = "";
+        inspection.textContent = "";
+      }
       await load(false);
-    } catch (error) { say(error.message); }
-    finally { upload.disabled = false; }
+    } catch (error) {
+      if (keep || input.files[0] === file) result.textContent = error.message;
+    } finally {
+      inspect.disabled = false;
+      upload.disabled = false;
+    }
+  }
+
+  check.addEventListener("click", async function () {
+    check.disabled = true;
+    coverage.hidden = true;
+    profiles.replaceChildren();
+    summary.textContent = "Checking local firmware files…";
+    try {
+      var data = await answer(await fetch("/api/firmware-files?coverage=1", {
+        credentials: "same-origin", cache: "no-store"
+      }));
+      var verified = 0;
+      data.coverage.forEach(function (row) {
+        if (row.status === "Verified offline") verified++;
+        var item = document.createElement("li");
+        var name = document.createElement("strong");
+        name.textContent = row.name && row.name !== row.id ? row.name + " (" + row.id + ")" : row.id;
+        var status = document.createElement("span");
+        status.textContent = " · " + row.status + (row.reason ? ". " + row.reason : "");
+        item.append(name, status);
+        profiles.appendChild(item);
+      });
+      summary.textContent = verified + " of " + data.coverage.length +
+        " definitions have complete, verified files offline. No remote files were checked.";
+      coverage.hidden = !data.coverage.length;
+      coverage.open = true;
+    } catch (error) { summary.textContent = error.message; }
+    finally { check.disabled = false; }
   });
 
+  input.addEventListener("change", function () { inspection.textContent = ""; });
+  inspect.addEventListener("click", function () { sendFile(false); });
+  upload.addEventListener("click", function () { sendFile(true); });
   refresh.addEventListener("click", function () { load(true); });
   load(false);
 }());
