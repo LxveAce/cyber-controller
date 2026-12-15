@@ -107,16 +107,19 @@ window.CCViews["settings"] = function (ctx) {
     });
 
     var statusEl = document.getElementById("set-status");
-    var settingsReady = false, settingsWriting = false, settingsLoading = false, savedShown = false;
+    var lastConfirmed = null, settingsWriting = false, settingsLoading = false, savedShown = false;
     var portPicker = document.getElementById("set-serial-port");
     var refreshBtn = document.getElementById("set-refresh-ports");
     var portStatus = document.getElementById("set-port-status");
     var savedPort, portRequest = null;
     var settingIds = ["set-serial-baud", "set-flash-baud", "set-theme", "set-wigle-token",
       "set-vault-dir", "set-updates-enabled", "set-confirm-dangerous", "set-suppress-warnings",
-      "set-identify-on-connect", "set-secure-container", "set-save", "set-reset"];
+      "set-identify-on-connect", "set-secure-container", "set-save", "set-discard", "set-reset"];
+    function settingsLocked() {
+      return !lastConfirmed || settingsWriting || settingsLoading;
+    }
     function updateSettingControls() {
-      var locked = !settingsReady || settingsWriting || settingsLoading;
+      var locked = settingsLocked();
       if (portPicker) portPicker.disabled = locked || savedPort === undefined;
       if (refreshBtn) refreshBtn.disabled = locked || savedPort === undefined || !!portRequest;
       settingIds.forEach(function (id) {
@@ -217,17 +220,21 @@ window.CCViews["settings"] = function (ctx) {
 
     // Only a complete server reply can replace the last confirmed settings.
     function hydrate(s) {
-      if (!s) return;
       savedPort = s.serial.default_port;
       if (portPicker && savedPort !== undefined) {
         showPorts(savedPort, null);
         refreshPorts();
       }
+      fillSettingsForm(s);
+      setDepth(s.interface.mode);
+      lastConfirmed = s;
+      if (retryBtn) retryBtn.hidden = true;
+    }
+    function fillSettingsForm(s) {
       setSelect(document.getElementById("set-serial-baud"), s.serial.default_baud);
       // Missing or null means the firmware supplies its own baud rate.
       setSelect(document.getElementById("set-flash-baud"), s.flash.flash_baud == null ? "auto" : s.flash.flash_baud);
       document.getElementById("set-theme").value = s.interface.theme;
-      setDepth(s.interface.mode);   // a reset or a save from another window changes the stored depth
       setChip(document.getElementById("set-updates-enabled"), s.updates.enabled);
       setChip(document.getElementById("set-confirm-dangerous"), s.safety.confirm_dangerous);
       setChip(document.getElementById("set-suppress-warnings"), s.safety.suppress_all_warnings);
@@ -252,10 +259,9 @@ window.CCViews["settings"] = function (ctx) {
         var confirmed = confirmedSettings(r);
         if (!confirmed) throw new Error("settings unavailable");
         hydrate(confirmed);
-        settingsReady = true;
         setStatus(r.problem ? "Settings problem. " + r.problem : "", !!r.problem);
       }).catch(function () {
-        settingsReady = false;
+        lastConfirmed = null;
         setStatus("could not load settings — retry before saving", true);
         if (retryBtn) retryBtn.hidden = false;
       }).then(function () {
@@ -294,9 +300,23 @@ window.CCViews["settings"] = function (ctx) {
     }
     function valOf(id) { var el = document.getElementById(id); return el ? (el.value || "") : ""; }
 
+    var discardBtn = document.getElementById("set-discard");
+    if (discardBtn) discardBtn.addEventListener("click", function () {
+      if (settingsLocked()) return;
+      if (portPicker && savedPort !== undefined) portPicker.value = savedPort;
+      fillSettingsForm(lastConfirmed);
+      if (statusEl && statusEl.getAttribute("data-run-only") === "true") return;
+      if (retryBtn && !retryBtn.hidden) {
+        setStatus("Reload to check which settings were saved.", true);
+        return;
+      }
+      setStatus("Edits discarded.");
+      savedShown = true;
+    });
+
     var saveBtn = document.getElementById("set-save");
     if (saveBtn) saveBtn.addEventListener("click", function () {
-      if (!settingsReady || settingsWriting || settingsLoading) return;
+      if (settingsLocked()) return;
       settingsWriting = true;
       savedShown = false;
       updateSettingControls();
@@ -315,13 +335,16 @@ window.CCViews["settings"] = function (ctx) {
         // The server explains a rejected folder. Any other failure has no detail to show.
         setStatus(typeof err === "string" ? err :
           "Save failed. Your edits are still here. Check the values and try again.", true);
-      })
-        .then(function () { settingsWriting = false; updateSettingControls(); });
+      }).then(function () {
+        settingsWriting = false;
+        updateSettingControls();
+        if ((!document.activeElement || document.activeElement === document.body) && saveBtn.focus) saveBtn.focus();
+      });
     });
 
     var resetBtn = document.getElementById("set-reset");
     if (resetBtn) resetBtn.addEventListener("click", function () {
-      if (!settingsReady || settingsWriting || settingsLoading) return;
+      if (settingsLocked()) return;
       if (!window.confirm("Reset settings to defaults?\n\nThis clears your WiGLE token, WDG Wars token, Wardrift key, RuView address and RuView token. A token or key without a separate copy may not be recoverable.\n\nIt also resets the GPS service address, Nmap path, tshark program selection, SDR program paths, Aircraft decoder folder, Quartermaster folder, custom vault location, BlueJammer control-map path, saved choices and extra saved settings. Files and remote recordings remain.")) return;
       settingsWriting = true;
       savedShown = false;

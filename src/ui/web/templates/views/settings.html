@@ -16,5 +16,11 @@
 {% include 'views/settings-help.html' %}
 {% include 'views/settings-diagnostics.html' %}
     </div>
-    <div class="row" style="margin-top:14px;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap"><span class="muted" id="set-status" role="status" style="font-size:12px"></span><button class="btn" id="set-retry" hidden>Retry loading</button><button class="btn" id="set-reset" disabled>Reset to Defaults</button><button class="btn acc" id="set-save" disabled>Save Settings</button></div>
+    <div class="row" style="margin-top:14px;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap">
+      <span class="muted" id="set-status" role="status" style="font-size:12px"></span>
+      <button class="btn" id="set-retry" hidden>Retry loading</button>
+      <button class="btn" id="set-reset" disabled>Reset to Defaults</button>
+      <button type="button" class="btn" id="set-discard" disabled>Discard Changes</button>
+      <button class="btn acc" id="set-save" disabled>Save Settings</button>
+    </div>
   </section>
