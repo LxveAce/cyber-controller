@@ -68,6 +68,63 @@ window.CCViews["device-dash"] = function (ctx) {
   function reportedText(value) {
     return typeof value === "string" ? value.trim() : "";
   }
+  var devTable = document.getElementById("dash-devices");
+  function renderDevicePicker(devices) {
+    if (!devTable) return;
+    if (devices.length && devices.length === lastDevices.length && devices.every(function (d, i) {
+      var prev = lastDevices[i];
+      return d.port === prev.port && d.connected === prev.connected &&
+        d.name === prev.name && d.firmware === prev.firmware;
+    })) return;
+
+    var groups = new Map();
+    devices.forEach(function (d) {
+      var label = reportedText(d.firmware);
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(d);
+    });
+
+    var active = document.activeElement;
+    var focused = devTable.contains(active) && devTable.getClientRects().length ? active.dataset.pickerPort : null;
+    var rows = [];
+    var first, next;
+    function addRow(device) {
+      var row = document.createElement("tr");
+      if (device) {
+        row.className = "dev-row";
+        row.dataset.port = device.port;
+      }
+      rows.push(row);
+      return row.appendChild(document.createElement("td"));
+    }
+    groups.forEach(function (group, label) {
+      var heading = addRow().appendChild(document.createElement("h4"));
+      heading.textContent = "Firmware: " + (label || "Unknown");
+      group.forEach(function (d) {
+        var cell = addRow(d);
+        cell.className = d.connected ? "con" : "off";
+        var button = cell.appendChild(document.createElement("button"));
+        button.type = "button";
+        button.className = "device-pick";
+        button.dataset.pickerPort = d.port;
+        button.setAttribute("aria-pressed", String(d.port === selectedPort));
+        var dot = button.appendChild(document.createElement("span"));
+        dot.setAttribute("aria-hidden", "true");
+        dot.textContent = d.connected ? "●" : "○";
+        var name = button.appendChild(document.createElement("span"));
+        name.textContent = d.port + " — " + (d.name || label || "device");
+        if (!first) first = button;
+        if (d.port === focused) next = button;
+      });
+    });
+    if (!devices.length) {
+      var empty = addRow();
+      empty.className = "off";
+      empty.textContent = "○ no devices — press Scan Ports";
+    }
+    devTable.replaceChildren(...rows);
+    if (focused) (next || first || devTable).focus({ preventScroll: true });
+  }
   function reportedDetails(device) {
     var t = device.telemetry;
     if (!t || typeof t !== "object" || Array.isArray(t)) t = {};
@@ -172,7 +229,6 @@ window.CCViews["device-dash"] = function (ctx) {
     renderIdentifyPanel(show ? selDev : null);
     refreshSafetyState();   // rides the device poll, so a board that reboots into its prompt shows up
   }
-  var devTable = document.getElementById("dash-devices");
   if (devTable) {
     devTable.addEventListener("click", function (e) {
       var row = e.target.closest("tr.dev-row");
@@ -289,12 +345,7 @@ window.CCViews["device-dash"] = function (ctx) {
       Object.keys(wasConnected).forEach(function (p) {
         if (wasConnected[p] && !devs.some(function (d) { return d.port === p; })) invalidateSubscription(p);
       });
-      var listHtml = devs.length ? devs.map(function (d) {
-        return devicePickerRow(d, selectedPort);
-      }).join("") : '<tr><td class="off">○ no devices — press Scan Ports</td></tr>';
-      var list = document.getElementById("dash-devices");
-      if (list) replacePickerRows(list, listHtml);
-
+      renderDevicePicker(devs);
       renderDeviceHealth(devs);
 
       var count = devs.length;
