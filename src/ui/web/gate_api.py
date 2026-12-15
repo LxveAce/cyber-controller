@@ -30,6 +30,7 @@ from flask import jsonify, request
 
 from src.security import access_gate, duress_wipe, gate_admin, vault
 from src.security import physical_key as pk
+from src.security.macro_storage_owner import StorageUnavailable
 
 _FORWARDED = ("X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Forwarded")
 _NOT_A_NUMBER = (f"The number of wrong secrets is a whole number: 0 for off, or "
@@ -43,6 +44,20 @@ def duress() -> dict:
             "limit": duress_wipe.LIMIT,
             "destroys": [item.words for item in duress_wipe.WIPED],
             "keeps": [item.words for item in duress_wipe.KEPT]}
+
+
+def state() -> dict:
+    """The gate as the card shows it: ``access_gate.gate_state()``, and under
+    ``recovery_proven`` whether the recovery code the gate accepts was seen to open this vault
+    (``gate_admin.way_out``). A code that is set, or confirmed, works at the gate and says
+    nothing of that. None when it cannot be checked now: this session holds no open vault, or
+    the store's lock could not be had."""
+    opened = access_gate.get_current_vault()
+    try:
+        proven = None if opened is None else gate_admin.way_out(opened)
+    except StorageUnavailable:
+        proven = None
+    return {**access_gate.gate_state(), "recovery_proven": proven}
 
 
 class _Refused(Exception):
@@ -174,7 +189,7 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
         return access_gate.open_vault_for_change((lambda: current) if current else None)
 
     def done(**also: Any):
-        return jsonify({"ok": True, "state": access_gate.gate_state(), **also})
+        return jsonify({"ok": True, "state": state(), **also})
 
     def change(make: Callable[[], Any]) -> Any:
         try:

@@ -121,6 +121,24 @@
         "It is changed over at the next unlock with the password and the key."];
   }
 
+  /* A confirmed code opens the gate. Claim it can recover this vault
+   * only after the app has seen it open the vault. Leave the claim
+   * out if the server gave no evidence either way. */
+  function proof(state, which) {
+    if (typeof state.recovery_proven !== "boolean") return "";
+    return which + (state.recovery_proven ? " was seen to open this vault." :
+      " has not been seen to open this vault yet: that is checked when it is next used at the gate.");
+  }
+
+  /* A policy remains unfinished while the vault still accepts
+   * a way in that the gate no longer offers. */
+  function unfinished(state) {
+    if (state.vault_both === "waiting" || state.vault_both === "failed") return "both";
+    const kept = Array.isArray(state.vault_opens_alone) ? state.vault_opens_alone : [];
+    return state.vault_both == null && kept.length === 1 && ["password", "key"].includes(state.policy) ?
+      state.policy : null;
+  }
+
   function summary(state) {
     if (!state || typeof state !== "object") return UNREADABLE;
     if (state.state === "corrupt") return CORRUPT;
@@ -155,6 +173,9 @@
         state.recovery_confirmed === true ?
           "A recovery code is set, and a new one waits to be confirmed. Both work until then." :
           "A recovery code was made and waits to be confirmed. It works already.");
+      const seen = state.recovery_unconfirmed !== true ? proof(state, "It") :
+        state.recovery_confirmed === true ? proof(state, "The one that is set") : "";
+      if (seen) notes.push(seen);
     }
     notes.push(...bothNotes(state));
     if (state.locked) {
@@ -237,10 +258,11 @@
     };
 
     let state = null, read = false, elsewhere = false, busy = false;
-    let shownCode = null;       // a recovery code, from the answer that made it until its box is closed
-    let duress = null;          // the wipe as the app describes it, or null when that could not be read
-    let removing = false;       // the warning before the gate is removed is open
-    let asking = null;          // a change the app told the price of: {path, body, done, offerCode, message}
+    let shownCode = null;       // discard the code when its box closes
+    let duress = null;          // null means the wipe settings are unknown
+    let removing = false;       // removal still requires confirmation
+    let asking = null;          // pending confirmation for {path, body, done, message}
+    let wanted = null;          // keep the requested policy while a recovery code is made
 
     const words = el("div", "kv gate-summary");
     words.setAttribute("role", "status");
@@ -295,11 +317,13 @@
     policyBox.appendChild(row(policyLabel, policy, applyPolicy));
     policyBox.appendChild(el("div", "footnote", BOTH_MEANS));
 
-    // What a change would take away is told first, in the app's words, and the change goes on
-    // only on yes: password or key with no proven recovery code, while the other factor still has
-    // a kept slot, and removing the recovery code of a vault that needs both. A removal the shut
-    // vault cannot settle asks instead whether to take the code from the gate alone. Both with no
-    // proven code is refused and opens no question. What was typed is not kept for the answer.
+    // Show the server's warning and require confirmation before dropping a retained
+    // factor without proven recovery, or removing the recovery code when the vault
+    // requires both factors. If the locked vault can't settle removal, ask whether
+    // to remove the code from the gate alone. Never offer to override a refusal
+    // to require both factors without proven recovery. Discard typed credentials
+    // while waiting. Once the new code has opened the vault, offer the pending
+    // policy again and wait for an explicit choice before applying it.
     const answerText = el("div", "kv");
     const goOn = button("Yes, go on without a recovery code", "btn sm warn");
     const codeFirst = button("Make a recovery code first", "btn sm acc");
@@ -405,7 +429,7 @@
       setAlone.hidden = aloneNote.hidden = !offered.alone;
       makeKey.textContent = offered.key || "";
       policyBox.hidden = !offered.policy;
-      if (offered.policy && typeof state.policy === "string") policy.value = state.policy;
+      if (offered.policy && typeof state.policy === "string") policy.value = wanted || state.policy;
       codeBox.hidden = !offered.code;
       makeCode.textContent = offered.code || "";
       dropCode.hidden = !offered.dropCode;
@@ -427,7 +451,7 @@
       answerBox.hidden = asking === null;
       answerText.textContent = asking ? asking.message : "";
       goOn.textContent = asking && asking.gateOnly ? "Remove it from the gate anyway" :
-        "Yes, go on without a recovery code";
+        asking && asking.resume ? "Apply it now" : "Yes, go on without a recovery code";
       codeFirst.hidden = !(asking && asking.offerCode);
       [setPassword, setAlone, makeKey, lookAgain, applyPolicy, makeCode, dropCode, removeCode, confirmCode,
         reallyRemove, removeGate, setDuress, goOn, codeFirst].forEach(control => { control.disabled = busy; });
@@ -538,6 +562,12 @@
     }
     const typedCurrent = () => (current.input.value ? { current: current.input.value } : {});
     const hadEarlierCode = () => !!state && state.recovery_confirmed === true;
+    /* A pending policy can come from a refused change or from a gate
+     * whose vault still admits another factor. */
+    const waits = () => (!offers(state).policy ? null :
+      wanted && wanted !== state.policy ? wanted : unfinished(state));
+    const asksFor = value => (POLICIES.find(([name]) => name === value) || [])[1] || value;
+    const policyChanged = () => { wanted = null; return "The policy is changed."; };
 
     setPassword.addEventListener("click", () => {
       if (!newPassword.input.value) { say("Type the new admin password."); return; }
@@ -548,8 +578,10 @@
     setAlone.addEventListener("click", () => {
       if (!newPassword.input.value) { say("Type the new admin password."); return; }
       if (newPassword.input.value !== again.input.value) { say("The two new passwords are not the same."); return; }
-      change("/api/gate/password", { new: newPassword.input.value, ...typedCurrent(), alone: "yes" },
-        () => "The admin password is set, and it is the only thing a start asks for.");
+      change("/api/gate/password", { new: newPassword.input.value, ...typedCurrent(), alone: "yes" }, () => {
+        wanted = null;
+        return "The admin password is set, and it is the only thing a start asks for.";
+      });
     });
     lookAgain.addEventListener("click", () => { loadDrives(); });
     makeKey.addEventListener("click", () => {
@@ -559,23 +591,27 @@
         "Key " + (typeof data.key_id === "string" ? data.key_id + " " : "") + "is on " + where + ". Keep it safe.");
     });
     applyPolicy.addEventListener("click", () => {
-      change("/api/gate/policy", { policy: policy.value, ...typedCurrent() }, () => "The policy is changed.");
+      wanted = policy.value;
+      change("/api/gate/policy", { policy: wanted, ...typedCurrent() }, policyChanged);
     });
     function makeRecoveryCode() {
       return change("/api/gate/recovery-code", typedCurrent(), data => {
         shownCode = typeof data.code === "string" ? data.code : null;
         ending.input.value = "";
         copyNote.textContent = "";
-        return shownCode ? "" : "The app made a code and did not send it. Make another.";
+        if (!shownCode) return "The app made a code and did not send it. Make another.";
+        const next = waits();
+        return next ? "Confirm the code to go on with a start that asks for " + asksFor(next) + "." : "";
       });
     }
     makeCode.addEventListener("click", makeRecoveryCode);
     goOn.addEventListener("click", () => {
-      if (asking) change(asking.path, { ...asking.body, ...typedCurrent(),
-        [asking.gateOnly ? "gate_only" : "without_code"]: "yes" }, asking.done);
+      if (!asking) return;
+      const yes = asking.resume ? {} : { [asking.gateOnly ? "gate_only" : "without_code"]: "yes" };
+      change(asking.path, { ...asking.body, ...typedCurrent(), ...yes }, asking.done);
     });
     codeFirst.addEventListener("click", () => { asking = null; makeRecoveryCode(); });
-    keepAsIs.addEventListener("click", () => { asking = null; render(); });
+    keepAsIs.addEventListener("click", () => { asking = wanted = null; render(); });
     copy.addEventListener("click", () => {
       Promise.resolve().then(() => deps.copy(shownCode)).then(
         () => { copyNote.textContent = "Copied. Clear the clipboard once it is written down."; },
@@ -584,10 +620,16 @@
     confirmCode.addEventListener("click", () => {
       if (!endsAs(shownCode, ending.input.value)) { say("That is not how the code ends."); return; }
       const code = shownCode, earlier = hadEarlierCode();
-      change("/api/gate/recovery-code/confirm", { code }, () => {
+      change("/api/gate/recovery-code/confirm", { code }, data => {
         shownCode = null;
+        const told = data.state && typeof data.state === "object" ? data.state : {};
+        const next = waits();
+        if (next && told.recovery_proven === true) {
+          asking = { path: "/api/gate/policy", body: { policy: next }, done: policyChanged, resume: true,
+            message: "The policy that waited can go on now: a start that asks for " + asksFor(next) + "." };
+        }
         return "Confirmed. This is the gate's recovery code now" +
-          (earlier ? ", and the one from before no longer works." : ".");
+          (earlier ? ", and the one from before no longer works." : ".") + proof(told, earlier ? " The new one" : " It");
       });
     });
     notNow.addEventListener("click", () => {
@@ -627,7 +669,7 @@
     reallyRemove.addEventListener("click", () => {
       removing = false;
       change("/api/gate/remove", typedCurrent(), data => {
-        shownCode = null;
+        shownCode = wanted = null;
         return "The access gate is removed. The app starts without asking." + (data.vault_kept === true ?
           " The encrypted vault is kept, with nothing but the file permissions to protect it." : "");
       });
@@ -639,5 +681,5 @@
   }
 
   return { UNREADABLE, CORRUPT, ELSEWHERE, REMOVE_WARNING, CODE_ADVICE, WIPE_CAVEAT, BOTH_MEANS, ALONE_WORDS, summary, offers, endsAs,
-    readDuress, duressRefusal, mount };
+    unfinished, readDuress, duressRefusal, mount };
 });
