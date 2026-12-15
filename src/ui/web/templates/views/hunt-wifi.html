@@ -1,5 +1,39 @@
     <div class="sub" data-sub="wifi" id="subpanel-hunt-wifi" role="tabpanel" aria-labelledby="subtab-hunt-wifi">
-      <div class="card"><h3><span class="t">Wi-Fi Analyzer</span><span class="r">from the shared target pool &#183; awareness</span></h3>
+      <div class="card"><h3><span class="t">Wi-Fi Analyzer</span><span class="r">Passive survey</span></h3>
+        <p class="field-warn">Both tables show unverified rows as printed by a board. A nearby device's name can add a row.</p>
+        <section class="field-card" aria-labelledby="wifi-heading">
+          <h4 id="wifi-heading">Analyzer access points</h4>
+          <p class="field-note">The analyzer reports no board or port. Grades reflect the reported encryption.</p>
+          <div class="field-row">
+            <label for="wifi-sort">Sort by</label>
+            <select id="wifi-sort">
+              <option value="rssi">Strongest signal</option>
+              <option value="recent">Most recent</option>
+              <option value="channel">Channel</option>
+              <option value="clients">Most clients</option>
+              <option value="ssid">Network name</option>
+              <option value="grade">Encryption grade</option>
+            </select>
+            <button type="button" id="wifi-pause" aria-describedby="wifi-controls-help" disabled>Pause analyzer</button>
+            <button type="button" id="wifi-reset" aria-describedby="wifi-controls-help">Reset view</button>
+            <span id="wifi-status" role="status">Loading…</span>
+          </div>
+          <p id="wifi-controls-help" class="field-note">The shared pool keeps updating during a pause. Reset resumes the analyzer with the strongest signal first and keeps all records.</p>
+          <p id="wifi-summary"></p>
+          <h4>Last 30 seconds by channel</h4>
+          <p class="field-note">Bars show access point counts. Each signal reading is the strongest on that channel.</p>
+          <div id="wifi-channels" class="field-row"></div>
+          <table class="field-table" aria-label="Analyzer access points">
+            <thead><tr><th>SSID</th><th>BSSID</th><th>Channel</th><th>RSSI (dBm)</th><th>Encryption</th><th>Grade</th><th>Clients</th></tr></thead>
+            <tbody id="wifi-aps"></tbody>
+          </table>
+          <div class="field-row">
+            <button type="button" id="wifi-prev" aria-controls="wifi-aps" disabled>Previous</button>
+            <span id="wifi-range" aria-live="polite"></span>
+            <button type="button" id="wifi-next" aria-controls="wifi-aps" disabled>Next</button>
+          </div>
+        </section>
+        <h4>Shared target pool</h4>
         <div class="tiles" id="hunt-wifi-tiles" style="margin-bottom:12px"></div>
         <section class="field-card" aria-label="Passive survey">
           <div class="field-row"><strong>Channel occupancy</strong><span id="hunt-channel-occupancy">Loading…</span></div>
@@ -9,7 +43,7 @@
         </section>
         <p class="footnote" data-target-status role="status" hidden></p>
         <div class="hunt-selection-toolbar"><span data-hunt-count>0 selected</span><button type="button" class="btn sm" data-hunt-visible="hunt-wifi-rows">Select visible</button><button type="button" class="btn sm" data-hunt-actions="hunt-wifi-rows" aria-label="Wi-Fi target actions" aria-haspopup="menu" aria-expanded="false" aria-controls="hunt-target-menu">Actions</button></div>
-        <div class="hunt-target-scroll" tabindex="0" role="region" aria-label="Wi-Fi targets"><table><thead><tr><th>Select</th><th>SSID</th><th>MAC</th><th>Vendor</th><th class="r">Ch</th><th class="r">RSSI</th><th>Enc</th></tr></thead>
-          <tbody id="hunt-wifi-rows"><tr><td class="off" colspan="7">no Wi-Fi targets yet &#8212; scan from OPERATE or a connected device</td></tr></tbody></table></div>
+        <div class="hunt-target-scroll" tabindex="0" role="region" aria-label="Wi-Fi targets"><table><thead><tr><th>Select</th><th>SSID</th><th>MAC</th><th>Vendor</th><th class="r">Ch</th><th class="r">RSSI</th><th>Enc</th><th>Port</th></tr></thead>
+          <tbody id="hunt-wifi-rows"><tr><td class="off" colspan="8">no Wi-Fi targets yet &#8212; scan from OPERATE or a connected device</td></tr></tbody></table></div>
       </div>
     </div>
