@@ -1,0 +1,58 @@
+      <section class="field-card" id="help-card" aria-labelledby="help-title" style="grid-column:1/-1;background:var(--card)">
+        <div class="field-row" style="justify-content:space-between">
+          <h3 id="help-title" style="margin:0;color:var(--acc-lt)">Help</h3>
+          <span>Cyber Controller v{{ help_version }}</span>
+        </div>
+        <p class="field-note">Read the guides and terms offline.</p>
+        <details name="help-topic" id="help-guide">
+          <summary style="cursor:pointer;padding:6px 0">Workspace guide</summary>
+        </details>
+        <details name="help-topic" id="help-howto">
+          <summary style="cursor:pointer;padding:6px 0">How-to</summary>
+        </details>
+        <details name="help-topic" id="help-recon">
+          <summary style="cursor:pointer;padding:6px 0">Recon guide</summary>
+        </details>
+        <details name="help-topic" id="help-parity">
+          <summary style="cursor:pointer;padding:6px 0">Recon parity table</summary>
+        </details>
+        <details name="help-topic" id="help-terms">
+          <summary style="cursor:pointer;padding:6px 0">Terms of service and use</summary>
+        </details>
+        <template id="help-reader">
+          <p role="status" class="field-note"></p>
+          <div role="region" tabindex="0" hidden style="max-height:55vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--mono);line-height:1.6;padding:12px;background:var(--bg)"></div>
+        </template>
+        <details name="help-topic">
+          <summary style="cursor:pointer;padding:6px 0">Keyboard shortcuts</summary>
+          <p class="field-note">Single-letter shortcuts pause while you type in a field.</p>
+          <table class="field-table">
+            <thead><tr><th scope="col">Where</th><th scope="col">Keys</th><th scope="col">Action</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Workspace</th><td>Ctrl+M</td><td>Switch between Simple and Pro after the first-run notice.</td></tr>
+              <tr><th scope="row">Sidebar and tabs</th><td>Arrow keys, Home, End</td><td>Move to the next, previous, first or last tab. Press Enter or Space to choose it. Esc closes the sidebar on small screens.</td></tr>
+              <tr><th scope="row">Alerts</th><td>A, Q</td><td>Open the feed or toggle quiet mode for 10 minutes.</td></tr>
+              <tr><th scope="row">Alert banner</th><td>Backspace or Delete</td><td>Dismiss the current alert.</td></tr>
+              <tr><th scope="row">Alerts · Feed</th><td>N</td><td>Silence the expanded alert for this drive.</td></tr>
+              <tr><th scope="row">Alerts · Preferences</th><td>A, D</td><td>Focus My alerts or activate the focused Remove button.</td></tr>
+              <tr><th scope="row">Hunt · Wi-Fi, BLE and Targets</th><td>Shift+F10 or Menu</td><td>Open actions for the focused row or selection. Esc closes the menu.</td></tr>
+              <tr><th scope="row">Recon results</th><td>Left, Right</td><td>Switch result tabs.</td></tr>
+              <tr><th scope="row">Radio · Listen</th><td>Enter, Esc</td><td>Play or stop. Esc stops playback. In the MHz field, Enter tunes and Esc clears the entry.</td></tr>
+              <tr><th scope="row">Listen · Tuning</th><td>O or a digit, Z/C, F/X, M</td><td>Enter MHz, step down/up, raise/lower squelch or cycle modes.</td></tr>
+              <tr><th scope="row">Listen · Controls</th><td>P, S, G, V</td><td>Focus preset, step, gain or volume.</td></tr>
+              <tr><th scope="row">Listen · Recordings</th><td>R, L, D</td><td>Toggle recording, open recordings or ask to delete the focused recording.</td></tr>
+              <tr><th scope="row">Radio · Aircraft</th><td>S, L, R</td><td>Start or finish a capture, toggle Captures or show the route when available.</td></tr>
+            </tbody>
+          </table>
+        </details>
+        <details name="help-topic">
+          <summary style="cursor:pointer;padding:6px 0">About Cyber Controller</summary>
+          <p>Cyber Controller brings device management, firmware updates and field surveys into one workspace. Built by LxveAce for LxveLabs under the MIT License.</p>
+          <div class="field-row">
+            <span>Project links (online)</span>
+            <a href="https://github.com/LxveAce/cyber-controller" target="_blank" rel="noopener noreferrer" style="color:var(--acc-lt)">GitHub</a>
+            <a href="https://github.com/LxveAce/cyber-controller/releases" target="_blank" rel="noopener noreferrer" style="color:var(--acc-lt)">Releases</a>
+            <a href="https://github.com/LxveAce/cyber-controller/issues" target="_blank" rel="noopener noreferrer" style="color:var(--acc-lt)">Report a bug</a>
+          </div>
+        </details>
+      </section>

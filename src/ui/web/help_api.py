@@ -1,4 +1,4 @@
-"""Read the three bundled Help texts without accepting a file path from a request."""
+"""Read bundled Help texts without accepting a file path from a request."""
 
 from __future__ import annotations
 
@@ -6,23 +6,29 @@ from flask import Response, abort
 
 from src.core import legal
 from src.core.resources import resource_path
+from src.version import __version__
+
+_DOCUMENTS = {
+    "guide": "WORKSPACE_GUIDE.md",
+    "howto": "HOWTO.md",
+    "recon": "RECON.md",
+}
 
 
 def register(app, *, requires_auth) -> None:
+    app.jinja_env.globals["help_version"] = __version__
+
     @app.route("/api/help/<kind>")
     @requires_auth
     def api_help(kind):
         if kind == "terms":
             return Response(legal.terms_markdown(), mimetype="text/plain")
+        filename = _DOCUMENTS.get(kind)
+        if filename is None:
+            abort(404)
         try:
-            if kind == "guide":
-                path = resource_path("docs", "WORKSPACE_GUIDE.md")
-            elif kind == "howto":
-                path = resource_path("docs", "HOWTO.md")
-            else:
-                abort(404)
-            content = path.read_text(encoding="utf-8")
-        except OSError:
-            return Response(f"{kind.title()} is unavailable.\n", status=503,
+            content = resource_path("docs", filename).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return Response("This document is unavailable.\n", status=503,
                             mimetype="text/plain")
         return Response(content, mimetype="text/plain")
