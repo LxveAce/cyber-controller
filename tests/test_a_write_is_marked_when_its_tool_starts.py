@@ -17,7 +17,7 @@ from typing import Callable, NamedTuple
 
 import pytest
 
-from src.core import cyd_detect, flash_core, flash_engine, tool_process
+from src.core import cyd_detect, flash_backends, flash_core, flash_engine, tool_process
 from src.core.backends import rtl8720_backend, sd_backend
 from src.core.flash_engine import EraseOutcome, FirmwareProfile, FlashEngine
 from tests.test_an_image_written_to_a_drive_is_marked_as_writing import (
@@ -25,9 +25,20 @@ from tests.test_an_image_written_to_a_drive_is_marked_as_writing import (
     a_card,
     write_an_image,
 )
-from tests.test_every_tool_start_is_listed import RUNNERS, STARTS, WRITES
-from tests.test_flash_app_alone import DEFAULT_8MB, ESP32, Bench, build
-from tests.test_flash_cancel import OTHERS, PORT, Esptool, empty_stores  # noqa: F401
+from tests.test_every_tool_start_is_listed import (
+    RUNNERS,
+    STARTS,
+    WRITES,
+    Reference,
+    callers_wrong,
+    named_as,
+    reached_by_nothing,
+    references,
+    sources_under,
+)
+from tests.test_flash_app_alone import C5, DEFAULT_8MB, ESP32, V8_BYTES, Bench, build
+from tests.test_flash_cancel import OTHERS, PORT, WORK, Esptool
+from tests.test_flash_cancel import empty_stores as empty_stores
 from tests.test_flash_tool_ended import READ, kept_backup, kept_file, whole_image
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -205,21 +216,6 @@ def an_image_written_to_a_drive(system: str):
     return way
 
 
-def an_image_written_to_a_drive(system: str):
-    def way(monkeypatch, tmp_path):
-        Drive(monkeypatch, tmp_path, system, cards=[a_card(device=PORT)])
-        engine, said = FlashEngine(), []
-
-        def write():
-            ok = write_an_image(engine, said, PORT)
-            # The image writer reports success as a boolean and details as output lines.
-            return SimpleNamespace(message=said[-1], wrote=ok, stopped="")
-
-        return engine, write
-
-    return way
-
-
 ENGINE = "src/core/flash_engine.py"
 CORE = "src/core/flash_core.py"
 CYD = "src/core/cyd_detect.py"
@@ -281,7 +277,10 @@ ROWS = {
 #: UF2 copies start no tool but still need a mark. Like Realtek writes, they cannot stop once
 #: marked.
 COPIES = {(ENGINE, "FlashEngine._flash_uf2"): Row(
-    False, {"a copy": a_copy_to_a_uf2_drive}, NOTHING_WRITTEN)}
+    False, {"a copy": a_copy_to_a_uf2_drive(),
+            **{way: a_copy_to_a_uf2_drive("") for way, backend in NO_PORT.items()
+               if backend == "uf2"}},
+    NOTHING_WRITTEN)}
 #: Drive images bypass the app's runners. The writer starts dd itself on Linux and macOS.
 #: Cancellation is unsafe once marked.
 SD_BACKEND = "src/core/backends/sd_backend.py"
@@ -293,6 +292,55 @@ COPIES[(SD_BACKEND, "write_image")] = Row(
 DONE_BY = {(ENGINE, "FlashEngine._flash_uf2"): "shutil.copyfile",
            (SD_BACKEND, "write_image"): "sd_backend._write_dd"}
 
+#: Count references by caller, including functions passed as values. Follow callers back to the
+#: engine where work is reserved and marked. Method lookup uses the first match by name.
+CALLED_FROM = {
+    (CORE, "erase"): {(ENGINE, "FlashEngine._erase_the_board"): 1},
+    (CORE, "FirmwareProfile.flash_assets"): {
+        (CORE, "Esp32DivProfile.flash_assets"): 1,
+        (CORE, "CustomLocalProfile.flash_local"): 1,
+        (CORE, "UnleashedProfile.flash_assets"): 1,
+        (CORE, "GenericProfile.flash_assets"): 1,
+        (CORE, "flash"): 1,
+        (ENGINE, "FlashEngine._flash_esptool"): 1,
+        (ENGINE, "FlashEngine._flash_esptool.write"): 1,
+    },
+    (CORE, "CustomLocalProfile.flash_local"): {
+        (CORE, "GenericProfile.flash_local"): 1,
+        (ENGINE, "FlashEngine._flash_esptool"): 1,
+        (ENGINE, "FlashEngine._flash_a_file.write"): 1,
+    },
+    (ENGINE, "FlashEngine._tool_writes"): {
+        (ENGINE, f"FlashEngine._flash_{backend}"): 1
+        for backend in ("cc2538_bsl", "dfu", "hackrf_spiflash", "nrf_dfu", "qflipper")},
+    (ENGINE, "FlashEngine._restore_from_the_store"): {(ENGINE, "FlashEngine.restore_outcome"): 1},
+    (ENGINE, "FlashEngine._flash_a_file.as_it_is"): {(ENGINE, "FlashEngine._flash_a_file"): 1},
+    (CYD, "_flash_probe"): {(CYD, "detect_cyd"): 1},
+    (CYD, "detect_cyd"): {(ENGINE, "FlashEngine.detect_cyd"): 1},
+    (REALTEK, "flash_ambd"): {(ENGINE, "FlashEngine._flash_rtl8720"): 1},
+    (ENGINE, "FlashEngine._flash_uf2"): {(ENGINE, "FlashEngine.__init__"): 1},
+    (SD_BACKEND, "write_image"): {
+        (SD_BACKEND, "flash_sd"): 1,
+        ("src/core/os_catalog.py", "write_prepared_image"): 1,
+        ("src/core/tails.py", "flash_local_image"): 1,
+    },
+    (SD_BACKEND, "flash_sd"): {(ENGINE, "FlashEngine.flash_sd_image"): 1},
+}
+#: Places that call a write and that nothing of the app reaches: their class or their function is
+#: named nowhere else. The older profile classes stay as the oracle of the profiles' tests.
+REACHED_BY_NOTHING = {(CORE, "Esp32DivProfile.flash_assets"),
+                      (CORE, "UnleashedProfile.flash_assets"), (CORE, "flash")}
+#: Places that write a drive held by something other than the engine, so no work of the engine is
+#: there to be marked.
+ANOTHER_HOLDER = {
+    ("src/core/os_catalog.py", "write_prepared_image"): (
+        "The OS workspace's own jobs, its Qt tab and its command line write a drive through it."),
+    ("src/core/tails.py", "flash_local_image"): "The command line writes a Tails drive with it.",
+}
+#: A place that hands a write on as a value, and the place where that value is called: the
+#: engine's table of backends is read where a flash is handed to its backend.
+HANDED_ON = {(ENGINE, "FlashEngine.__init__"): (ENGINE, "FlashEngine._do_flash")}
+
 #: Each runner a write is started by: the module it is in, its name there, and what it answers
 #: for a tool that ran and ended with 0.
 RUNNER_AT = {
@@ -303,6 +351,28 @@ RUNNER_AT = {
         rtl8720_backend.RunResult(0, True, limit))),
     "shutil.copyfile": (shutil, "copyfile", lambda source, target: target),
     "sd_backend._write_dd": (sd_backend, "_write_dd", lambda image, device, on_line, *how: 0),
+}
+
+
+def port_named(argv) -> str | None:
+    """The port a tool's command names: the word after ``--port`` or ``-p``, as esptool,
+    cc2538-bsl and nrfutil take it. None for a command that names none."""
+    words = [str(word) for word in argv]
+    for option in ("--port", "-p"):
+        if option in words:
+            return words[words.index(option) + 1]
+    return None
+
+
+#: How the board a write goes to is read out of what each runner is started with. The AmebaD
+#: ImageTool is handed its bundle and then the port (``rtl8720_backend.flash_ambd``), a copy
+#: goes into the drive's folder, and dd is handed the device.
+TOLD_BY = {
+    "flash_core._run_stream": lambda argv, on_line, **how: port_named(argv),
+    "tool_process.run": lambda argv, on_line, **how: port_named(argv),
+    "rtl8720_backend._run_stream": lambda argv, on_line, limit: str(argv[2]),
+    "shutil.copyfile": lambda source, target: str(Path(target).parent),
+    "sd_backend._write_dd": lambda image, device, *how, **more: device,
 }
 
 
