@@ -111,8 +111,11 @@
       }
       if (active === tab) refreshTab(false);
     }
-    function stop(tab, id) {
-      return button("Stop", () => act(tab, "Stopping…", () => request(jobPath(id) + "/stop", {})));
+    function stop(tab, id, receiver) {
+      return button("Stop", () => {
+        if (tab === spectrum && receiver === source.value) endWaterfall("Stopped.");
+        act(tab, "Stopping…", () => request(jobPath(id) + "/stop", {}));
+      });
     }
 
     const inventory = group("sdr-inventory"), programs = el("div");
@@ -235,21 +238,134 @@
     }
 
     const source = el("select"), band = el("select"), chart = el("div"), sweepActions = group("field-actions");
-    let bands = [];
-    let sweeping = false;
-    const sweep = button("Check spectrum", () => act(spectrum, "Measuring for up to 8 seconds…", async () => {
-      const preset = bands.find(b => b.key === band.value);
-      chart.replaceChildren();
-      sweeping = sweep.disabled = true;
+    const waterfall = group("sdr-waterfall"), heatmap = group("sdr-heatmap");
+    const progress = el("div", "", "field-note"), detail = el("div", "", "field-note");
+    const placement = el("span", "", "field-note");
+    const limit = 24;
+    const levels = [-90, -75, -60, -45, -30, -15];
+    const level = db => "sdr-level-" + levels.filter(min => db >= min).length;
+    const svg = tag => doc.createElementNS("http://www.w3.org/2000/svg", tag);
+    let bands = [], selection, live, spot, sweeping = false;
+    const spots = new Map();
+    for (const row of "ABCDE") {
+      for (let col = 1; col <= 5; col++) {
+        const name = row + col;
+        const cell = button("", () => {
+          spot = spot === name ? null : name;
+          showSpots();
+        });
+        heatmap.append(cell);
+        spots.set(name, { cell });
+      }
+    }
+    function showSpots() {
+      for (const [name, { cell, peak }] of spots) {
+        cell.className = "sdr-spot" + (peak ? " " + level(peak.power_db) : "");
+        cell.setAttribute("aria-pressed", String(name === spot));
+        cell.replaceChildren(el("span", name), el("span", peak ? peak.power_db.toFixed(1) : "—"));
+      }
+      const sample = spots.get(spot);
+      placement.textContent = spot ? "Heatmap spot " + spot : "Choose a spot below to map readings.";
+      detail.textContent = !spot ? "No spot selected." : spot + " · " +
+        (sample.peak ? sample.time + " · " + reading(sample.peak) : "No reading yet.");
+    }
+    showSpots();
+    const sweep = button("Check spectrum", () => measure());
+    const toggle = button("Start waterfall", () => {
+      if (live) {
+        endWaterfall(sweeping ? "Stopped. The current sweep may take up to 8 seconds to finish." : "Stopped.");
+        return;
+      }
+      if (active !== spectrum || !env.visible("spectrum")) return;
+      waterfall.replaceChildren();
+      live = { selection, count: 0 };
+      measure(live);
+    });
+    const stops = group("field-row");
+    sweepActions.append(sweep, toggle, placement, stops);
+    updateControls();
+    function endWaterfall(message) {
+      if (!live) return;
+      live = null;
+      progress.textContent = message;
+      updateControls();
+    }
+    async function measure(run) {
+      if (sweeping || !selection || !state.local || active !== spectrum || !env.visible("spectrum")) return;
+      const target = run?.selection || selection, place = spot;
+      sweeping = true;
+      updateControls();
+      spectrum.note.textContent = run ? "" : "Measuring for up to 8 seconds…";
+      if (run) progress.textContent = "Measuring sweep " + (run.count + 1) + " of " + limit + "…";
+      else chart.replaceChildren();
       try {
-        const result = await request("spectrum", { receiver_id: source.value, start_hz: preset.low_hz,
-          stop_hz: preset.high_hz, bin_hz: Math.max(25000, Math.ceil((preset.high_hz - preset.low_hz) / 200)), seconds: 8 });
-        renderSpectrum(result);
-      } finally { sweeping = false; }
-    }));
+        const result = await request("spectrum", target);
+        if (selection !== target || (run && run !== live)) return;
+        if (!run) {
+          spectrum.note.textContent = "";
+          renderSpectrum(result);
+        }
+        const peak = result.peaks[0];
+        if (result.state !== "ended" || !result.rows.length || !peak) {
+          endWaterfall(result.empty_reason || "Incomplete sweep. Waterfall stopped.");
+          return;
+        }
+        const time = new Date(result.rows[0][0] * 1000).toLocaleTimeString();
+        if (place) {
+          Object.assign(spots.get(place), { peak, time });
+          showSpots();
+        }
+        if (run) {
+          addLine(result, time, peak);
+          run.count++;
+          progress.textContent = run.count + " of " + limit + " sweeps complete.";
+          if (run.count === limit) endWaterfall(progress.textContent);
+        }
+      } catch (error) {
+        if (selection !== target || (run && run !== live)) return;
+        if (run) endWaterfall(error.message);
+        else spectrum.note.textContent = error.message;
+      } finally {
+        sweeping = false;
+        updateControls();
+      }
+    }
+    function addLine(result, time, peak) {
+      const plot = svg("svg");
+      plot.setAttribute("viewBox", "0 0 800 16");
+      plot.setAttribute("preserveAspectRatio", "none");
+      plot.setAttribute("role", "img");
+      plot.setAttribute("aria-label", "Spectrum at " + time + " · Peak " + reading(peak));
+      const scale = 800 / (result.stop_hz - result.start_hz);
+      for (const [, bins] of result.rows) {
+        for (const bin of bins) {
+          const bar = svg("rect"), title = svg("title");
+          title.textContent = reading(bin);
+          bar.setAttribute("x", (bin.freq_hz - result.start_hz - bin.width_hz / 2) * scale);
+          bar.setAttribute("width", bin.width_hz * scale);
+          bar.setAttribute("height", 16);
+          bar.setAttribute("class", level(bin.power_db));
+          bar.append(title);
+          plot.append(bar);
+        }
+      }
+      const line = group("sdr-line", el("time", time), plot, el("span", reading(peak)));
+      waterfall.replaceChildren(line, ...waterfall.children);
+    }
+    const range = el("div", "", "field-note");
+    progress.setAttribute("role", "status");
     spectrum.root?.append(group("field-card", el("h3", "Receive-only sweep"),
       group("field-row", field("Receiver", source), field("Band", band)), sweepActions,
-      el("div", "Relative power by frequency bin. Peaks do not identify transmitters.", "field-note")), chart);
+      el("div", "Take a snapshot, then start the waterfall to compare it with live readings. " +
+        "The waterfall saves up to " + limit + " sweeps locally and stops when you leave this tab.", "field-note"),
+      el("div", "Relative power in dB for the waterfall and heatmap. Peaks do not identify transmitters.", "field-note"),
+      group("sdr-scale", el("span", "<" + levels[0], "sdr-level-0"),
+        ...levels.map(min => el("span", min + "+", level(min))))), chart,
+      group("field-card", el("h3", "Live waterfall"), range, progress, waterfall),
+      group("field-card", el("h3", "Local signal heatmap"),
+        el("p", "Use the grid as a floor plan. Each sweep updates the selected spot with its peak in dB. " +
+          "Select the spot again to pause mapping. Changing receiver or band resets the grid.", "field-note"),
+        heatmap, detail));
     function renderSpectrum(result) {
       const bins = result.rows.flatMap(row => row[1]);
       const box = group("field-card", el("h3", result.receiver_id + " · " + mhz(result.start_hz) +
@@ -260,7 +376,6 @@
         return;
       }
       if (result.state !== "ended") box.append(el("p", "Incomplete sweep.", "field-warn"));
-      const svg = tag => doc.createElementNS("http://www.w3.org/2000/svg", tag);
       const plot = svg("svg");
       plot.setAttribute("viewBox", "0 0 800 180");
       plot.setAttribute("role", "img");
@@ -283,9 +398,35 @@
         ...result.peaks.map(b => el("span", reading(b)))));
     }
 
+    function selectSpectrum() {
+      const preset = bands.find(b => b.key === band.value);
+      const next = source.value && preset ? {
+        receiver_id: source.value, start_hz: preset.low_hz, stop_hz: preset.high_hz,
+        bin_hz: Math.max(25000, Math.ceil((preset.high_hz - preset.low_hz) / 200)), seconds: 8,
+      } : null;
+      if (JSON.stringify(next) === JSON.stringify(selection)) return;
+      if (selection) spot = null;
+      selection = next;
+      endWaterfall("");
+      chart.replaceChildren();
+      waterfall.replaceChildren();
+      for (const sample of spots.values()) sample.peak = null;
+      showSpots();
+      spectrum.note.textContent = "";
+      progress.textContent = "No sweeps yet.";
+      range.textContent = next ? mhz(next.start_hz) + " to " + mhz(next.stop_hz) +
+        " from left to right · Newest first · Peak at right" : "Choose a receiver and band.";
+    }
+    function receiverBusy() {
+      const id = source.value;
+      return Object.hasOwn(state.owners, id) ? state.owners[id] : receivers.find(r => r.id === id)?.owner;
+    }
     function updateControls() {
       start.disabled = !state.local || !state.available || !device.value || !decoder.value;
-      sweep.disabled = sweeping || !state.local || !source.value || !band.value;
+      const unavailable = sweeping || !state.local || !selection || !!receiverBusy();
+      sweep.disabled = unavailable || !!live;
+      toggle.disabled = unavailable && !live;
+      toggle.textContent = live ? "Stop waterfall" : "Start waterfall";
     }
     let lastInventory;
     function renderState() {
@@ -299,14 +440,18 @@
       } else {
         const select = active === decoders ? device : source;
         choices(select, rows.filter(r => r.kind === "rtlsdr" || (select === source && r.kind === "hackrf"))
-          .map(r => [r.id, r.label + (r.owner ? " · Busy" : ""), !!r.owner]), "Choose a receiver");
-        updateControls();
+          .map(r => [r.id, r.label + (r.owner ? " · Busy" : ""),
+            !!r.owner && !(select === source && source.value === r.id)]), "Choose a receiver");
         if (active === spectrum) {
-          sweepActions.replaceChildren(sweep, ...state.operations.filter(o => o.kind === "spectrum")
-            .map(o => group("field-row", el("span", o.receiver_id), stop(spectrum, o.id))));
+          selectSpectrum();
+          stops.replaceChildren(...state.operations.filter(o => o.kind === "spectrum")
+            .map(o => group("field-row", el("span", o.receiver_id), stop(spectrum, o.id, o.receiver_id))));
+          if (!state.local) endWaterfall("Waterfall stopped. Receiver controls are local only.");
         }
+        updateControls();
       }
     }
+    for (const input of [source, band]) input.addEventListener("change", selectSpectrum);
     for (const input of [device, source, band, decoder]) input.addEventListener("change", updateControls);
     async function refreshTab(full, pollState = true) {
       env.clearTimeout(timer);
@@ -333,14 +478,22 @@
           retrySetup = false;
         }
         if (pollState) {
+          const run = !sweeping && live;
           const current = await request("state");
           if (token !== generation) return;
           state = current;
           renderState();
+          if (tab === spectrum && run && run === live && !sweeping) {
+            if (receiverBusy()) endWaterfall("Waterfall stopped. Receiver busy.");
+            else measure(run);
+          }
         }
         if (tab === decoders) await showJobs(token);
       } catch (error) {
-        if (token === generation) tab.status.textContent = error.message;
+        if (token === generation) {
+          tab.status.textContent = error.message;
+          if (tab === spectrum) endWaterfall("Waterfall stopped. Could not refresh receiver state.");
+        }
       } finally {
         if (token === generation) timer = env.setTimeout(
           () => refreshTab(retrySetup, retrySetup || tab !== decoders || !pollState), tab === decoders ? 1000 : 2000);
@@ -349,6 +502,7 @@
     function syncVisibility() {
       const next = tabs.find(tab => tab.root && env.visible(tab.name));
       if (active === next) return;
+      if (active === spectrum) endWaterfall("Stopped when this tab was hidden.");
       active = next;
       return refreshTab(true);
     }
