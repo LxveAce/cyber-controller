@@ -54,5 +54,9 @@ def register(app, *, requires_auth, profiles: Mapping[str, Path]) -> None:
         for path in profiles.values():
             raw = flash_badges._read(path)
             if raw and raw.get("id") == profile_id:
-                return jsonify(flash_inventory.for_profile(raw, build, check_versions=check == "1"))
+                answer = flash_inventory.for_profile(raw, build, check_versions=check == "1")
+                proven = flash_badges.hardware_proven(answer["backend"], build)
+                if proven is not None:
+                    answer["hardware_proven"] = proven
+                return jsonify(answer)
         return jsonify({"error": "unknown profile"}), 404

@@ -7,6 +7,7 @@
   const title = document.getElementById("tool-title");
   const scope = document.getElementById("tool-scope");
   const results = document.getElementById("tool-results");
+  const proof = document.getElementById("tool-hardware-proof");
   const check = document.getElementById("tool-check");
   const matrix = document.getElementById("fw-capability-matrix");
   let selection;
@@ -81,6 +82,7 @@
   async function inspect(subject, probe) {
     check.disabled = true;
     results.textContent = probe ? "Checking versions…" : "Looking up requirements…";
+    proof.textContent = "";
     try {
       const url = subject.recon ? "/api/recon/requirements" :
         "/api/firmware-requirements?" + new URLSearchParams({
@@ -94,6 +96,8 @@
       const note = data.no_external_tool || data.unknown_tool;
       results.textContent = note ? data.backend + " · " + note : "";
       tools.forEach(showTool);
+      proof.textContent = typeof data.hardware_proven === "boolean" ?
+        (data.hardware_proven ? "Proven on real hardware." : "Not proven on real hardware yet.") : "";
       check.hidden = !subject.recon && !tools.some(tool => tool.path);
     } catch {
       if (selection !== subject || !dialog.open) return;
@@ -139,6 +143,7 @@
     title.textContent = "Recon tools";
     scope.textContent = "Checking local availability may run Nmap to read its version.";
     results.textContent = "";
+    proof.textContent = "";
     check.textContent = "Check Recon tools";
     check.hidden = false;
     check.disabled = false;

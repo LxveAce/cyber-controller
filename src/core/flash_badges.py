@@ -61,6 +61,15 @@ _PROGRAM_OF_PROFILE: dict[str, str] = {"nrf_dfu": "nrf_dfu_tool"}
 #: A row's ``tool_found`` where its tool is not here and its flash fetches the tool first.
 FETCH = "fetch"
 
+HARDWARE_PROVEN_BUILDS: dict[str, frozenset[str]] = {
+    "cc2538_bsl": frozenset(),
+}
+
+
+def hardware_proven(backend: str, build: str = "") -> bool | None:
+    proven = HARDWARE_PROVEN_BUILDS.get(backend)
+    return build in proven if proven is not None else None
+
 #: The kinds of reason under which there is no file to flash, whatever the resolver.
 _NO_FILE: frozenset[str] = frozenset({"no file", "not published", "source only", "no image"})
 
@@ -261,6 +270,10 @@ def _row(name: str, path: Path, installed: Callable[[str], bool], build: str) ->
     record = BACKENDS.get(backend) or Backend(backend)
     found = _tool_found(profile, backend, installed) if record.tool else None
     why, reason, key = _why_not(profile, backend, record, found)
+    requirements = flash_inventory.for_profile(profile, build)
+    proven = hardware_proven(backend, build)
+    if proven is not None:
+        requirements["hardware_proven"] = proven
     return Row(
         id=str(profile.get("id") or path.stem),
         name=name,
@@ -277,7 +290,7 @@ def _row(name: str, path: Path, installed: Callable[[str], bool], build: str) ->
         file="none" if why in _NO_FILE else _FILE_OF.get(str(profile.get("resolver")), "none"),
         boards=tuple({"name": str(board.get("name") or ""), "chip": str(board.get("chip") or "")}
                      for board in profile_loader.list_boards(profile) if isinstance(board, dict)),
-        requirements=flash_inventory.for_profile(profile, build),
+        requirements=requirements,
     )
 
 
