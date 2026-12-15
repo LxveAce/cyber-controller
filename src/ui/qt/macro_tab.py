@@ -27,8 +27,9 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from src.core import safety
 from src.core.device_manager import DeviceManager
-from src.core.macro_recorder import Macro, MacroRecorder, is_offensive_macro, resolve_macro
+from src.core.macro_recorder import Macro, MacroRecorder, macro_danger, resolve_macro
 
 log = logging.getLogger(__name__)
 
@@ -479,12 +480,16 @@ class MacroTab(QWidget):
         if channel:
             variables["CHANNEL"] = channel
 
-        # Resolve once into a detached snapshot; classify and (if offensive) confirm that snapshot,
-        # then hand the SAME snapshot to the engine so confirmation, classification and transmission
-        # all target identical strings. Recon macros play ungated.
+        # Classify, confirm and play the same expanded snapshot. Check both the board's
+        # interpretation and the macro's own classification. The engine requires arming for
+        # anything it classifies as offensive. Follow the saved confirmation settings.
+        from src.config.settings import load_settings
         resolved = resolve_macro(self._current_macro, variables)
-        offensive = is_offensive_macro(resolved)
-        if offensive and not self._confirm_offensive():
+        dev = self._dm.get_device(port)
+        danger = safety.worst_of(
+            macro_danger(resolved, resolved.device_protocol),
+            *(safety.device_danger(step.command, dev) for step in resolved.steps))
+        if safety.confirmation_required(danger, load_settings()) and not self._confirm_offensive():
             return
 
         # Start playback
@@ -500,9 +505,10 @@ class MacroTab(QWidget):
             # Variables are already baked into the snapshot; don't pass them again (no double sub).
             progress_callback=self._playback_signal.progress.emit,
             complete_callback=self._playback_signal.complete.emit,
-            # armed is True ONLY when the resolved macro is offensive AND the operator just
-            # confirmed above; a benign macro passes armed=False (the engine ignores it for recon).
-            armed=offensive,
+            # armed is True ONLY when the resolved macro is offensive and got past the question
+            # above, a Yes or the setting that turns it off; a benign macro passes armed=False
+            # (the engine ignores it for recon).
+            armed=bool(danger),
             async_=True,
         )
 
