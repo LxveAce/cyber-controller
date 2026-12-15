@@ -54,6 +54,11 @@ class _PortBusy(Exception):
     """Raised internally when a serial port is already mid flash/backup/erase (see the busy-guard).
     Its words, where it has any, say what holds the port instead of work that runs."""
 
+
+class _StoppedBeforeTheDrive(Exception):
+    """Raised by the mark of an image's write to a drive when its work was asked to stop: the
+    drive was not touched."""
+
 ProgressCallback = Callable[[int, str], None]  # (percent, message)
 
 # Consume the fractional part so "27.6%" gives 27. Matching digits immediately before % would
@@ -1156,8 +1161,8 @@ class _Work:
     #: A tool has the board to write to it or to erase it, or is about to have it.
     writing: bool = False
     #: Something the app can stop has the board, or none has it yet. The Realtek tool runs
-    #: under the runner but a user's cancel does not stop its write. The Rayhunter install
-    #: and a copy to a UF2 drive are outside the runner.
+    #: under the runner but a user's cancel does not stop its write. The Rayhunter install,
+    #: a copy to a UF2 drive and an image written to a drive are outside the runner.
     can_stop: bool = True
     #: Set once the work is asked to stop. The runner of its tools looks at it.
     stop: threading.Event = field(default_factory=threading.Event)
@@ -1353,7 +1358,8 @@ class FlashEngine:
         """Mark the work of this thread as writing, just before a tool gets the board, in one
         step with a look at whether it was asked to stop. So a cancel finds the work writing, or
         stops it before the tool is started, and never both. False when it was asked to stop.
-        A tool that is not *stoppable* cannot be cut by a user's cancel once it has the board.
+        A tool that is not *stoppable* cannot be cut by a user's cancel once it has the board,
+        and the work stays so until it ends, whatever a later mark says.
 
         Work that holds no port has no mark, and nothing can ask it to stop."""
         work = getattr(self._here, "work", None)
@@ -1362,7 +1368,7 @@ class FlashEngine:
         with self._lock:
             if work.stop.is_set():
                 return False
-            work.writing, work.can_stop = True, stoppable
+            work.writing, work.can_stop = True, work.can_stop and stoppable
             return True
 
     @classmethod
@@ -2623,6 +2629,12 @@ class FlashEngine:
         from src.core.backends import sd_backend
 
         on_line, on_progress = _sd_line_progress_adapters(progress_callback)
+
+        def before_open() -> None:
+            # Nothing the app has stops the write once it has the drive.
+            if not self._writing(stoppable=False):
+                raise _StoppedBeforeTheDrive
+
         try:
             # Reserve the card across the write. Jobs on different cards can still run together.
             with self._port_guard(device, "sd-image"):
@@ -2630,8 +2642,12 @@ class FlashEngine:
                     self._status = FlashStatus.FLASHING
                 try:
                     rc = sd_backend.flash_sd(profile_id, asset, device, on_line, on_progress,
-                                             confirmed=True, verify=verify)
+                                             confirmed=True, verify=verify,
+                                             before_open=before_open)
                     ok = rc == 0
+                except _StoppedBeforeTheDrive:
+                    on_line(_cancelled("flash"))
+                    ok = False
                 except Exception as exc:  # never let a backend exception leak unlabelled
                     log.exception("SD image flash failed")
                     on_line(f"[sd] flash failed: {exc}")

@@ -864,12 +864,17 @@ def _write_windows(img_path: str, device: str, on_line: Line,
 def write_image(img_path: str, device: str, on_line: Line,
                 on_progress: Optional[Callable[[float], None]] = None,
                 confirmed: bool = False, expected_target: Optional[Dict] = None,
-                on_open: Optional[Callable[[], None]] = None) -> int:
+                on_open: Optional[Callable[[], None]] = None,
+                before_open: Optional[Callable[[], None]] = None) -> int:
     """Write a raw .img to an SD card device. Returns 0 on success.
 
     Safety: device MUST have been returned by detect_sd_cards(). The confirmed
     parameter must be True — this is a destructive operation that overwrites the
-    entire drive."""
+    entire drive.
+
+    *before_open* is called once the drive is checked again and takes the image, before
+    anything on it is unmounted, locked, opened or started. What it raises ends the write
+    with the drive untouched."""
     if not confirmed:
         raise ValueError("write_image requires confirmed=True — data on the target will be destroyed")
     if not os.path.isfile(img_path):
@@ -891,6 +896,8 @@ def write_image(img_path: str, device: str, on_line: Line,
             f"refusing to write: image is {img_size} bytes but target card {card['name']} is only "
             f"{card['size']} bytes — it will not fit. Use a larger card or a smaller image."
         )
+    if before_open is not None:
+        before_open()
 
     system = platform.system()
     if system == "Windows":
@@ -1074,8 +1081,10 @@ def sd_cache_dir() -> str:
 
 def flash_sd(profile_id: str, asset: Dict, device: str, on_line: Line,
              on_progress: Optional[Callable[[float], None]] = None,
-             confirmed: bool = False, verify: bool = True) -> int:
-    """Full pipeline: download -> decompress -> write -> verify. Returns 0 on success."""
+             confirmed: bool = False, verify: bool = True,
+             before_open: Optional[Callable[[], None]] = None) -> int:
+    """Full pipeline: download -> decompress -> write -> verify. Returns 0 on success.
+    *before_open* is handed to :func:`write_image`."""
     if not confirmed:
         raise ValueError("flash_sd requires confirmed=True — all data on the target will be destroyed")
 
@@ -1088,7 +1097,8 @@ def flash_sd(profile_id: str, asset: Dict, device: str, on_line: Line,
     img_path = decompress(archive_path, cache, on_line, on_progress)
 
     on_line(f"[sd] writing to {device}...")
-    rc = write_image(img_path, device, on_line, on_progress, confirmed=True)
+    kwargs = {"before_open": before_open} if before_open is not None else {}
+    rc = write_image(img_path, device, on_line, on_progress, confirmed=True, **kwargs)
     if rc != 0:
         on_line(f"[sd] write FAILED (exit {rc})")
         return rc
