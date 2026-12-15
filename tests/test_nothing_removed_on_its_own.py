@@ -190,6 +190,9 @@ REMOVALS = {
         "atomic_write": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
                                 "A complete new copy replaces the old one, or the unfinished "
                                 "temp file goes if the write fails."),
+        "atomic_write_private": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
+                                        "Only the synced owner-only copy replaces the original. "
+                                        "A failed write discards its temporary file."),
         "promote": Removal(WRITES_ITS_NEW_COPY, {"rename": 1, "unlink": 1},
                            "A finished part file takes a final name no file has."),
         "remove_tree": Removal(A_PERSONS_ACT, {"rmtree": 1},

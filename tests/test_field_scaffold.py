@@ -14,7 +14,7 @@ from src.ui.web.field_wiring import SERVICE_MODULES, FieldContext
 
 def test_field_state_requires_sign_in():
     app, _ = create_app(MagicMock(), MagicMock(), MagicMock(), MagicMock(),
-                        desktop_token="single-use")
+                        desktop_token="single-use", host_shell_loopback=True)
     try:
         guest = app.test_client()
         signed_in = app.test_client()
@@ -90,6 +90,48 @@ def test_finished_file_never_overwrites_another(tmp_path):
         files.promote(part, final)
     assert part.read_bytes() == b"new"
     assert final.read_bytes() == b"01\ntwo\nthree\n"
+
+
+def test_private_atomic_write_replaces_an_existing_file_with_owner_only_access(tmp_path):
+    path = tmp_path / "stats.json"
+    files.atomic_write(path, b"previous")
+    if os.name != "nt":
+        path.chmod(0o644)
+    files.atomic_write_private(path, b"{}")
+    assert path.read_bytes() == b"{}"
+    assert list(tmp_path.iterdir()) == [path]
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        return
+
+    import ctypes
+
+    security = ctypes.windll.advapi32
+    descriptor = ctypes.c_void_p()
+    rules = ctypes.c_wchar_p()
+    file_object, dacl = 1, 4
+    assert security.GetNamedSecurityInfoW(
+        str(path), file_object, dacl, None, None, None, None, ctypes.byref(descriptor)) == 0
+    try:
+        assert security.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor, 1, dacl, ctypes.byref(rules), None)
+        assert rules.value == "D:P(A;;FA;;;OW)"
+    finally:
+        ctypes.windll.kernel32.LocalFree(rules)
+        ctypes.windll.kernel32.LocalFree(descriptor)
+
+
+@pytest.mark.parametrize("failure", ["permissions", "sync", "replace"])
+def test_private_atomic_write_preserves_the_original_on_failure(tmp_path, monkeypatch, failure):
+    path = tmp_path / "stats.json"
+    files.atomic_write_private(path, b"original")
+    target, name = {"permissions": (files, "_restrict_to_owner"),
+                    "sync": (os, "fsync"), "replace": (os, "replace")}[failure]
+    monkeypatch.setattr(target, name, Mock(side_effect=OSError(failure)))
+    with pytest.raises(OSError, match=failure):
+        files.atomic_write_private(path, b"changed")
+    assert path.read_bytes() == b"original"
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_private_append_syncs_each_batch_after_flushing(tmp_path, monkeypatch):

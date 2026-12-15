@@ -1,6 +1,7 @@
 """Field stores and bounded views of live data."""
 
 import os
+import secrets
 import shutil
 import stat
 from collections import OrderedDict, deque
@@ -38,6 +39,20 @@ def atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
+def atomic_write_private(path: Path, data: bytes) -> None:
+    """Publish a synced, owner-only file without exposing the contents during the write."""
+    path = Path(path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temp = path.parent / f".{secrets.token_hex(16)}.tmp"
+    fd = _open_private_append(temp, exclusive=True)
+    try:
+        _write_private(fd, data)
+        os.replace(temp, path)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+
+
 def _line_bytes(lines: list[str]) -> bytes:
     return "".join(line.rstrip("\r\n") + "\n" for line in lines).encode("utf-8")
 
@@ -48,9 +63,11 @@ def append_lines(path: Path, lines: list[str]) -> int:
     return len(lines)
 
 
-def _open_private_append(path: Path) -> int:
+def _open_private_append(path: Path, *, exclusive: bool = False) -> int:
     if os.name != "nt":
         flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        if exclusive:
+            flags |= os.O_EXCL
         return os.open(path, flags, 0o600)
 
     import _winapi
@@ -59,10 +76,11 @@ def _open_private_append(path: Path) -> int:
     # Windows ignores the Unix permission bits. Exclude other opens until the
     # handle has an owner-only ACL, including when reopening an older log.
     write_dac = 0x40000
+    create_new = 1
     open_always = 4
     open_reparse_point = 0x00200000
     handle = _winapi.CreateFile(str(path), _winapi.GENERIC_WRITE | write_dac, 0, 0,
-                                open_always, open_reparse_point, 0)
+                                create_new if exclusive else open_always, open_reparse_point, 0)
     try:
         return msvcrt.open_osfhandle(handle, os.O_APPEND | os.O_BINARY)
     except BaseException:
@@ -92,20 +110,23 @@ def _restrict_to_owner(fd: int) -> None:
         ctypes.windll.kernel32.LocalFree(descriptor)
 
 
+def _write_private(fd: int, data: bytes) -> None:
+    with os.fdopen(fd, "ab") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("private storage requires a regular file with a single link")
+        _restrict_to_owner(fd)
+        stream.writelines((data,))
+        stream.flush()
+        os.fsync(fd)
+
+
 def append_private_lines(path: Path, lines: list[str]) -> int:
     """Append UTF-8 evidence lines and return their count only after syncing the file."""
     data = _line_bytes(lines)
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with os.fdopen(_open_private_append(path), "ab") as stream:
-        fd = stream.fileno()
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise ValueError("evidence requires a regular file with a single link")
-        _restrict_to_owner(fd)
-        stream.writelines((data,))
-        stream.flush()
-        os.fsync(fd)
+    _write_private(_open_private_append(path), data)
     return len(lines)
 
 
