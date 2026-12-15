@@ -25,7 +25,7 @@ _LOCKED = "unlock the access gate first"
 class Hub:
     def __init__(self, links, registry, vault, audit):
         self._links = links
-        self._registry = registry
+        self._registry_ref = registry
         self._vault = vault
         self._audit = audit
         self._lock = RLock()
@@ -37,6 +37,9 @@ class Hub:
         self._identified = set()
         self._cluster = None
         self._unsubscribe = links.on_record(self._on_record) if links is not None else None
+
+    def _registry(self):
+        return self._registry_ref() if callable(self._registry_ref) else self._registry_ref
 
     def _on_record(self, port, source, record, received_at):
         with self._lock:
@@ -61,11 +64,12 @@ class Hub:
                     self._save_member(record.node_id)
 
     def _save_member(self, node_id):
-        if any(node.id == node_id and node.saved for node in self._registry.saved()):
+        registry = self._registry()
+        if any(node.id == node_id and node.saved for node in registry.saved()):
             self._accepted.discard(node_id)
             return
         try:
-            self._registry.save(node_id, name="", ble=False, led=None)
+            registry.save(node_id, name="", ble=False, led=None)
         except ValueError:
             return
         self._accepted.discard(node_id)
@@ -87,19 +91,19 @@ class Hub:
         return {"ok": state == "ok", "state": state, "detail": ticket.detail,
                 "passed_on": ticket.passed_on}
 
-    def _record(self, action, result):
+    def _record(self, action, result, *, node_id=None):
         if self._links is None:
             return
         try:
-            self._links.record("qm_node_control", node=self._hub_id,
-                               control="hub " + action, result=result)
+            self._links.record("qm_node_control", node=node_id or self._hub_id,
+                               control=action, result=result)
         except Exception:
             pass
 
     def make(self, port, *, confirmed=False):
         if (question := self._confirm(confirmed)) is not None:
             return question
-        if self._links is None or self._registry is None:
+        if self._links is None:
             return {"ok": False, "reason": "Scanner node links are not available."}
         link = next((row for row in self._links.links() if row["port"] == port and row["state"] == "ready"), None)
         if not link or not _ID.fullmatch(link["node_id"]):
@@ -130,7 +134,7 @@ class Hub:
                 self._accepted.clear()
                 self._identified.clear()
                 self._cluster = None
-        self._record("make", result["state"])
+        self._record("hub_make", result["state"], node_id=node_id)
         return result
 
     def pair(self, seconds=60, *, confirmed=False):
@@ -145,7 +149,7 @@ class Hub:
         if self._hub_reach() is None:
             return {"ok": False, "reason": "No ready hub is connected."}
         result = self._result(self._links.send(self._hub_id, "PAIR", str(seconds), origin=Origin.PERSON))
-        self._record("pair", result["state"])
+        self._record("hub_pair_close" if seconds == 0 else "hub_pair", result["state"])
         return result
 
     def admit(self, node_id, *, confirmed=False):
@@ -164,7 +168,7 @@ class Hub:
                 member = self._reported.get(node_id)
                 if member is not None and member.link != "lost" and node_id in self._identified:
                     self._save_member(node_id)
-        self._record("admit", result["state"])
+        self._record("hub_admit", result["state"])
         return result
 
     def forget(self, node_id, *, confirmed):
@@ -179,14 +183,23 @@ class Hub:
                 self._reported.pop(node_id, None)
                 self._accepted.discard(node_id)
                 self._candidates.pop(node_id, None)
-        self._record("forget", result["state"])
+        self._record("hub_forget", result["state"])
         return result
 
-    def unpair(self):
-        if self._hub_reach() is None:
-            return {"ok": False, "reason": "No ready hub is connected."}
-        result = self._result(self._links.send(self._hub_id, "PAIR", "0", origin=Origin.PERSON))
-        self._record("unpair", result["state"])
+    def unpair(self, node_id, *, confirmed=False):
+        if not confirmed:
+            return {"ok": False, "error": "confirm_required", "level": "notice",
+                    "reasons": ["Clearing this board's pairing makes it rejoin before it can work by radio."],
+                    "notes": []}
+        if not isinstance(node_id, str) or not _ID.fullmatch(node_id) or self._links is None:
+            return {"ok": False, "reason": "A valid linked board is required."}
+        reach = self._links.reach(node_id)
+        if reach is not None and reach["via"]:
+            return {"ok": False, "reason": "Plug the board in or hold its pairing button; UNPAIR cannot be relayed."}
+        if reach is None or reach["state"] != "ready":
+            return {"ok": False, "reason": "The board must be linked by its own port and ready."}
+        result = self._result(self._links.send(node_id, "UNPAIR", origin=Origin.PERSON))
+        self._record("hub_unpair", result["state"], node_id=node_id)
         return result
 
     def to(self, child_id, command, *args, confirmed=False):
@@ -200,15 +213,15 @@ class Hub:
             return {"ok": False, "error": "confirm_required", "level": danger or "notice",
                     "reasons": reasons, "notes": []}
         if (self._hub_reach() is None or child_id not in self._reported
-                or not any(node.id == child_id and node.saved for node in self._registry.saved())):
+                or not any(node.id == child_id and node.saved for node in self._registry().saved())):
             return {"ok": False, "reason": "The child is not admitted by a ready hub."}
         result = self._result(self._links.send(child_id, command, *args, origin=Origin.PERSON))
-        self._record("to", result["state"])
+        self._record("hub_relay", result["state"], node_id=child_id)
         return result
 
     def members(self) -> list[HubMember]:
         with self._lock:
-            saved = {node.id: node for node in self._registry.saved() if node.wireless}
+            saved = {node.id: node for node in self._registry().saved() if node.wireless}
             ids = set(saved) | set(self._reported) | set(self._candidates)
             rows = []
             for node_id in sorted(ids):
@@ -227,7 +240,7 @@ class Hub:
 
     def discrepancies(self) -> list[dict]:
         with self._lock:
-            saved = {node.id for node in self._registry.saved() if node.wireless}
+            saved = {node.id for node in self._registry().saved() if node.wireless}
             reported = set(self._reported)
             return ([{"id": key, "kind": "missing_from_hub"} for key in sorted(saved - reported)]
                     + [{"id": key, "kind": "not_saved_here"} for key in sorted(reported - saved)])
@@ -242,4 +255,4 @@ class Hub:
 
 
 def build(ctx):
-    return Hub(ctx.service("qm_links"), ctx.service("node_registry"), ctx.vault, ctx.audit)
+    return Hub(ctx.service("qm_links"), lambda: ctx.service("node_registry"), ctx.vault, ctx.audit)

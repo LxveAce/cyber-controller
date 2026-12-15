@@ -1,8 +1,9 @@
+import logging
 import time
 from types import SimpleNamespace
 
 from src.core.node_provision import VaultLockedError
-from src.core.qmnode.hub import Hub
+from src.core.qmnode.hub import Hub, build
 from src.core.qmnode import wire
 
 
@@ -25,6 +26,8 @@ class Links:
         self.calls = []
         self.listener = None
         self.reply = Ticket()
+        self.audit_calls = []
+        self.direct = {HUB}
 
     def on_record(self, callback):
         self.listener = callback
@@ -34,11 +37,14 @@ class Links:
         return [{"port": "COM1", "node_id": HUB, "state": "ready"}]
 
     def reach(self, node_id):
-        return {"port": "COM1", "via": "" if node_id == HUB else HUB, "state": "ready"}
+        return {"port": "COM1", "via": "" if node_id in self.direct else HUB, "state": "ready"}
 
     def send(self, node_id, command, *args, origin):
         self.calls.append((node_id, command, args, origin))
         return self.reply
+
+    def record(self, action, **details):
+        self.audit_calls.append((action, details))
 
 
 class Vault:
@@ -86,6 +92,67 @@ def test_hub_key_is_reused_and_never_in_result():
     assert links.calls[-1][2][1] == key
 
 
+def test_key_stays_only_in_vault_and_send(caplog):
+    hub, links, _, vault = setup()
+    with caplog.at_level(logging.DEBUG):
+        result = hub.make("COM1", confirmed=True)
+        refusal = hub.make("missing", confirmed=True)
+    key = vault.data["qm_hub_keys"][HUB]
+    assert links.calls[0][2] == ("6", key)
+    original_send = links.send
+
+    def failed_send(*args, **kwargs):
+        raise RuntimeError("link failed")
+
+    links.send = failed_send
+    try:
+        hub.make("COM1", confirmed=True)
+    except RuntimeError as error:
+        raised = repr(error)
+    finally:
+        links.send = original_send
+    visible = (repr(result), repr(refusal), repr(links.audit_calls),
+               raised,
+               *(repr(value) for value in vars(hub).values()),
+               *(record.getMessage() for record in caplog.records))
+    assert all(key not in text for text in visible)
+
+
+def test_build_defers_registry_until_first_use():
+    links = Links()
+    services = []
+
+    def service(name):
+        services.append(name)
+        return links if name == "qm_links" else Registry()
+
+    ctx = SimpleNamespace(service=service, vault=lambda: Vault(), audit=None)
+    hub = build(ctx)
+    assert services == ["qm_links"]
+    assert hub.members() == []
+    assert services == ["qm_links", "node_registry"]
+
+
+def test_pair_zero_closes_window_without_unpairing():
+    hub, links, _, _ = setup()
+    assert hub.make("COM1", confirmed=True)["ok"]
+    assert hub.pair(0, confirmed=True)["ok"]
+    assert links.calls[-1][1:3] == ("PAIR", ("0",))
+    assert links.audit_calls[-1][1]["control"] == "hub_pair_close"
+
+
+def test_unpair_needs_direct_ready_link_and_confirmation():
+    hub, links, _, _ = setup()
+    assert hub.unpair(CHILD)["error"] == "confirm_required"
+    refusal = hub.unpair(CHILD, confirmed=True)
+    assert "Plug the board in" in refusal["reason"]
+    assert not links.calls
+    links.direct.add(CHILD)
+    assert hub.unpair(CHILD, confirmed=True)["ok"]
+    assert links.calls[-1][0:3] == (CHILD, "UNPAIR", ())
+    assert links.audit_calls[-1][1]["control"] == "hub_unpair"
+
+
 def test_locked_gate_refuses_without_disturbing_running_hub():
     hub, links, _, _ = setup()
     assert hub.make("COM1", confirmed=True)["ok"]
@@ -114,9 +181,11 @@ def test_candidate_member_and_confirmed_forget():
     member = hub.members()[0]
     assert member.state == "admitted" and member.hops == 2
     assert registry.nodes[0].id == CHILD
+    assert links.audit_calls[-1][1]["control"] == "hub_admit"
     assert not hub.forget(CHILD, confirmed=False)["ok"]
     assert hub.forget(CHILD, confirmed=True)["ok"]
     assert links.calls[-1][1] == "FORGET"
+    assert links.audit_calls[-1][1]["control"] == "hub_forget"
 
 
 def test_discrepancy_is_shown_without_automatic_forget():
@@ -138,3 +207,5 @@ def test_child_error_is_not_hub_success():
     result = hub.to(CHILD, "PLAN", "1")
     assert result["state"] == "err" and not result["ok"]
     assert result["passed_on"] is True
+    assert links.audit_calls[-1][1]["control"] == "hub_relay"
+    assert links.audit_calls[-1][1]["node"] == CHILD
