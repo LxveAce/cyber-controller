@@ -13,6 +13,8 @@
   var confirmWords = document.getElementById("desktop-close-confirm-words");
   var back = document.getElementById("desktop-close-back");
   var confirmEnd = /** @type {HTMLButtonElement} */ (document.getElementById("desktop-close-confirm-end"));
+  var fileMenu = /** @type {HTMLDetailsElement} */ (document.querySelector?.("[data-desktop-file]"));
+  var quit = fileMenu?.querySelector("button");
   var pending = false;
   var confirming = false;
   var current = null;
@@ -65,7 +67,7 @@
   }
 
   function refresh() {
-    if (pending) return Promise.resolve();
+    if (pending || quit?.disabled) return Promise.resolve();
     pending = true;
     var observed = generation;
     return ask("status").then(function (answer) {
@@ -73,6 +75,42 @@
     }).catch(function () {
       if (!notice.hidden) status.textContent = "Could not check the work. Keep the app open.";
     }).finally(function () { pending = false; });
+  }
+
+  if (fileMenu) {
+    var quitStatus = /** @type {HTMLElement} */ (document.querySelector("[data-quit-status]"));
+    var summary = fileMenu.querySelector("summary");
+    function requestQuit() {
+      if (quit.disabled || document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]):not(dialog)')) return;
+      fileMenu.open = false;
+      summary.focus();
+      quit.disabled = true;
+      quitStatus.hidden = true;
+      generation += 1;
+      return ask("request").then(function (answer) {
+        render(answer);
+        if (answer.requested && !answer.waiting) keep.focus();
+      }).catch(function () {
+        quitStatus.hidden = false;
+        quitStatus.textContent = "Could not confirm the close request. Try Quit again.";
+      }).finally(function () { quit.disabled = false; });
+    }
+    quit.addEventListener("click", requestQuit);
+    document.addEventListener("click", function (event) {
+      var target = /** @type {Node} */ (event.target);
+      if (fileMenu.open && !fileMenu.contains(target)) fileMenu.open = false;
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (fileMenu.open && event.key === "Escape") {
+        fileMenu.open = false;
+        summary.focus();
+        event.preventDefault();
+      }
+      if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.key.toLowerCase() !== "q") return;
+      event.preventDefault();
+      if (!event.repeat) requestQuit();
+    });
   }
 
   keep.addEventListener("click", function () {

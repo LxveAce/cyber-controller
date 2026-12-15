@@ -1002,6 +1002,7 @@ def create_app(
             first_run_due=safety.needs_first_run_disclaimer(stored),
             first_run_text=safety.legal_disclaimer_text(),
             ui="desktop" if desktop_token is not None else "web",
+            has_window=close_hold.has_window,
         )
 
     @app.route("/api/system-health")

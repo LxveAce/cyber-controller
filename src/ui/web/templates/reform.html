@@ -32,6 +32,13 @@
     <h1 class="visually-hidden">Cyber Controller</h1>
     <button class="icon-btn rail-menu" id="rail-menu" aria-label="Open navigation" aria-controls="rail" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
     <div class="brand"><span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M12 3l9 9-9 9-9-9z"/></svg></span> Cyber Controller</div>
+    {% if ui == "desktop" and has_window %}
+    <details data-desktop-file>
+      <summary class="btn sm">File</summary>
+      <button type="button" class="btn sm" aria-keyshortcuts="Control+q">Quit <kbd>Ctrl+Q</kbd></button>
+    </details>
+    <span data-quit-status role="status" hidden></span>
+    {% endif %}
     <span class="crumb" id="crumb"><b>DEVICE</b> &#9656; Dashboard</span>
     <span class="spacer"></span>
     <span id="field-status-root"></span>
