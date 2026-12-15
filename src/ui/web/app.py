@@ -95,6 +95,7 @@ from src.ui.web import (
     recon_boards,
     request_log,
     ruview_api,
+    update_install_api,
 )
 
 log = logging.getLogger(__name__)
@@ -2436,6 +2437,11 @@ def create_app(
         if view is None:
             return _update_error("operation_unavailable", 410)
         return jsonify(availability.wire_view(view))
+
+    update_install_api.register(
+        app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
+        availability=availability, desktop=desktop_token is not None,
+        local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
     @app.route("/api/sensing")
     @requires_auth

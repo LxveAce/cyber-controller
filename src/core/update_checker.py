@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from typing import Callable, Optional, Sequence
 from urllib.parse import urlsplit
 
-from src.core import flash_core, updater
+from src.core import flash_core, update_select, updater
 
 IDLE = "idle"                 # No check has completed.
 CHECKING = "checking"
@@ -190,6 +190,9 @@ class OperationResult:
     behind: Optional[int]
     checked_at: str
     error_code: Optional[str]
+    # Whether the offered release says it is not a pre-release, by the rule a download holds it
+    # to (update_select.explicitly_stable). None for offline/error.
+    stable: Optional[bool] = None
 
 
 @dataclass(frozen=True)
@@ -399,7 +402,7 @@ def classify_releases(current_version: str, releases: Sequence[dict]) -> "tuple[
 
     Invalid version data and a full page with no eligible newer release yield ERROR.
     """
-    state, tag, url, _ = _classify_releases_with_count(current_version, releases)
+    state, tag, url, _, _ = _classify_releases_with_count(current_version, releases)
     return state, tag, url
 
 
@@ -410,10 +413,11 @@ def _classify_releases_with_count(current_version: str, releases: Sequence[dict]
         tags = updater.release_tags(rels, current_version)
         behind = updater.behind_count(current_version, tags)
         tag, url = updater._newest(rels, current_version)
+        newest = updater._newest_release(rels, current_version)
     except ValueError:
-        return ERROR, None, None, 0
+        return ERROR, None, None, 0, None
     if behind == 0 and len(rels) >= updater.RELEASES_PAGE_SIZE:
-        return ERROR, None, None, 0
+        return ERROR, None, None, 0, None
     tag_out = _cap(tag, MAX_TAG_CHARS) if tag else None
     # Validate the entire URL before applying the length limit. Use the known releases page if
     # the supplied link fails either check.
@@ -422,7 +426,8 @@ def _classify_releases_with_count(current_version: str, releases: Sequence[dict]
         safe = updater.RELEASES_PAGE
     url_out = _cap(safe, MAX_URL_CHARS) if safe else None
     state = AVAILABLE if behind >= 1 else UP_TO_DATE
-    return state, tag_out, url_out, behind
+    stable = newest is not None and update_select.explicitly_stable(newest)
+    return state, tag_out, url_out, behind, stable
 
 
 def _cap(text: str, limit: int) -> str:
@@ -459,6 +464,7 @@ class UpdateChecker:
         self._operation_changed = threading.Condition(self._lock)
         self._active_operation: Optional[OperationView] = None
         self._terminal_operation: Optional[OperationView] = None
+        self._answered_operation: Optional[OperationView] = None
         self._wake = threading.Event()
         self._entered = threading.Event()   # Set on entry to _run.
         self._runtime_id = uuid.uuid4().hex
@@ -574,6 +580,12 @@ class UpdateChecker:
         with self._lock:
             view = self._terminal_operation
             return view if view is not None and view.phase == "completed" else None
+
+    def latest_answered(self) -> Optional[OperationView]:
+        """The last check of this runtime that read the list of releases, or ``None``. A check
+        that went offline or could not read the list leaves it as it was. A pure read."""
+        with self._lock:
+            return self._answered_operation
 
     @property
     def waiting_on_network(self) -> bool:
@@ -775,7 +787,7 @@ class UpdateChecker:
 
     def _do_check_cycle(self, operation_id: str) -> None:
         """Fetch and classify outside the lock. Publish only if the runtime is still active."""
-        state, tag, url, error_code, behind = self._fetch_and_classify()
+        state, tag, url, error_code, behind, stable = self._fetch_and_classify()
         with self._lock:
             self._in_flight = False
             if (self._closed or self._active_operation is None
@@ -799,8 +811,11 @@ class UpdateChecker:
                 ERR_RATE_LIMITED} else ERR_PAYLOAD
             result = OperationResult(
                 state, tag if successful else None, url if successful else None,
-                behind if successful else None, self._checked_at, None if successful else finite_error)
+                behind if successful else None, self._checked_at,
+                None if successful else finite_error, stable)
             self._terminal_operation = replace(self._active_operation, phase="completed", result=result)
+            if successful:
+                self._answered_operation = self._terminal_operation
             self._active_operation = None
             self._operation_changed.notify_all()
         self._wake.clear()
@@ -811,17 +826,17 @@ class UpdateChecker:
         try:
             releases = self._fetch()
         except _FetchError as exc:
-            return OFFLINE, self._latest_tag, self._latest_url, exc.error_code, None
+            return OFFLINE, self._latest_tag, self._latest_url, exc.error_code, None, None
         except Exception:  # noqa: BLE001 — an unexpected fetch failure is a clean OFFLINE, not a crash
-            return OFFLINE, self._latest_tag, self._latest_url, ERR_OFFLINE, None
+            return OFFLINE, self._latest_tag, self._latest_url, ERR_OFFLINE, None, None
         finally:
             with self._lock:
                 self._fetching = False
         try:
             # The injected fetch has the same finite list contract as the default bounded transport.
             if len(releases) > MAX_RELEASE_ITEMS:
-                return ERROR, self._latest_tag, self._latest_url, ERR_TOO_LARGE, None
-            state, tag, url, behind = _classify_releases_with_count(self._current, releases)
+                return ERROR, self._latest_tag, self._latest_url, ERR_TOO_LARGE, None, None
+            state, tag, url, behind, stable = _classify_releases_with_count(self._current, releases)
         except Exception:  # noqa: BLE001 — a classification bug is ERROR, distinct from offline
-            return ERROR, self._latest_tag, self._latest_url, ERR_PAYLOAD, None
-        return state, tag, url, ERR_PAYLOAD if state == ERROR else None, behind
+            return ERROR, self._latest_tag, self._latest_url, ERR_PAYLOAD, None, None
+        return state, tag, url, ERR_PAYLOAD if state == ERROR else None, behind, stable

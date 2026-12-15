@@ -276,6 +276,9 @@
       (Array.isArray(d.what) && d.what.some(said) ? " The app had seen " + d.what.filter(said).join(" and ") +
         " run there and not stop." : "") +
       (d.armed === true ? " The board there had said it was armed." : ""),
+    update_install_started: d => "Asked to download and check the update" + named(d.tag) + ".",
+    update_handed_over: d => "The update" + named(d.tag) + " was handed to the helper that " +
+      "puts it in place after the app has closed.",
   };
 
   /* A write under not_known raised after it began and may have reached the device. */

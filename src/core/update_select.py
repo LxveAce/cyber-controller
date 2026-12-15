@@ -96,9 +96,16 @@ def select_published_release(releases: Sequence[Mapping[str, Any]], tag: str) ->
     # A missing or falsey non-boolean flag cannot prove a stable release was published.
     if rel.get("draft") is not False:
         raise ReleaseSelectionError(f"release {tag!r} is not explicitly published (draft flag not False)")
-    if rel.get("prerelease") is not False:
+    if not explicitly_stable(rel):
         raise ReleaseSelectionError(f"release {tag!r} is not explicitly stable (prerelease flag not False)")
     return dict(rel)
+
+
+def explicitly_stable(release: Mapping[str, Any]) -> bool:
+    """True only when *release* says in so many words that it is not a pre-release: a missing flag,
+    None, [] or 0 is unknown metadata, not proof of a stable release. The update check asks it of
+    the release it offers, so that it offers an install only of what a download would take."""
+    return release.get("prerelease") is False
 
 
 def select_release_asset(assets: Sequence[Mapping[str, Any]], tag: str, key: str, *,

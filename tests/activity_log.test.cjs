@@ -996,3 +996,10 @@ test('the clear record field supplies its words when the server has no message',
     assert.match(p.said(), expected);
   }
 });
+
+test('an update asked for and handed over is said as that, and never as installed', () => {
+  assert.equal(says('update_install_started', { ip: '127.0.0.1', tag: 'v9.9.9' }),
+    'Asked to download and check the update v9.9.9.');
+  assert.equal(says('update_handed_over', { ip: '127.0.0.1', tag: 'v9.9.9' }),
+    'The update v9.9.9 was handed to the helper that puts it in place after the app has closed.');
+});
