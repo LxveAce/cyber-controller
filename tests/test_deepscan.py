@@ -1,0 +1,72 @@
+"""Passive capture planning and failure cleanup."""
+
+from types import SimpleNamespace
+
+from src.core.hostradio import deepscan
+
+
+def adapter(name, bands=("2.4",), **changes):
+    return dict(interface=name, external=True, type="managed", driver="ath9k_htc",
+                monitor=True, bands=list(bands), label=name, **changes)
+
+
+def test_spare_allocation_keeps_every_band_managed():
+    selected, reasons = deepscan._allocate(
+        [adapter("wide", ("2.4", "5", "6")), adapter("low"),
+         adapter("backup", ("2.4", "5", "6"))], "auto", 3, set(), False)
+    assert [row["interface"] for row in selected] == ["low", "wide"]
+    assert reasons["backup"] == "Needed to keep its bands scanned"
+
+
+def test_route_adapter_is_never_selected():
+    selected, reasons = deepscan._allocate(
+        [adapter("route"), adapter("spare")], "auto", 3, {"route"}, False)
+    assert [row["interface"] for row in selected] == ["spare"]
+    assert "Connected" in reasons["route"]
+
+
+def test_tshark_management_line_becomes_observation():
+    raw = bytearray(8 + 24 + 12 + 2)
+    raw[2:4] = (8).to_bytes(2, "little")
+    raw[8:10] = bytes.fromhex("8000")
+    line = "\t".join(("1700000000", "0x08", "FF:FF:FF:FF:FF:FF",
+                      "10:22:33:44:55:66", "10:22:33:44:55:66", "2412", "-42",
+                      "test", "1", raw.hex()))
+    parsed = deepscan._parse_line(line, "wlan1")
+    assert parsed is not None
+    frame, stamp = parsed
+    assert frame["subtype"] == 0x80
+    row = deepscan._observation(frame, stamp)
+    assert row.address == "10:22:33:44:55:66"
+    assert row.channel == 1
+    assert row.source.family == "deepscan"
+
+
+def test_missing_privilege_leaves_requested_but_inactive(monkeypatch):
+    monkeypatch.setattr(deepscan.sys, "platform", "linux")
+    monkeypatch.setattr(deepscan.shutil, "which", lambda name: "/bin/" + name)
+    monkeypatch.setattr(deepscan, "_privilege", lambda iw, tshark: "needs privilege: CAP_NET_ADMIN on iw")
+    scan = deepscan.DeepScan(SimpleNamespace())
+    status = scan.start("balanced", [adapter("wlan1")])
+    assert status["requested"] is True
+    assert status["running"] is False
+    assert status["reason"].startswith("needs privilege")
+
+
+def test_capture_failure_attempts_restoration(monkeypatch):
+    calls = []
+
+    def capture(argv, *, whole):
+        calls.append(argv)
+        return SimpleNamespace(code=0, stdout="wiphy 1\n\tchannel 6 (2437 MHz)")
+
+    def fail_tree(argv, env):
+        raise OSError("capture failed")
+
+    monkeypatch.setattr(deepscan.tool_process, "capture", capture)
+    monkeypatch.setattr(deepscan.tool_process, "OwnedTree", fail_tree)
+    scan = deepscan.DeepScan(SimpleNamespace())
+    worker = deepscan._Listener(adapter("wlan1"), [])
+    scan._run(worker, "/bin/tshark", "/bin/iw")
+    assert ["/bin/iw", "dev", "wlan1", "set", "type", "managed"] in calls
+    assert worker.stop.is_set()
