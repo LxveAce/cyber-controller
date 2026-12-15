@@ -1,4 +1,12 @@
-# User Guide
+# User guide
+
+## Current workspace
+
+Start with [How to use Cyber Controller](HOWTO.md) or [Workspace guide](WORKSPACE_GUIDE.md). In Settings, Help opens the local guides. Use Ctrl+K to find pages. Device replaces RIG, and Drive handles surveys. Device → Firmware offers profiles and local firmware files. The old custom JSON picker and the Qt layout below do not apply.
+
+## Earlier Qt interface
+
+The remaining sections reproduce the earlier Qt help for reference. Its shortcuts, settings and procedures describe that interface only. The current launcher does not open it. In particular, the current setup prepares a host bundle. It does not install a wipe, and the app cannot verify what a board would erase or whether a board could be reflashed. A wrong unlock attempt may cause irreversible loss. See [Security](../SECURITY.md) for the separate app access gate and duress wipe.
 
 ## Layout
 
@@ -119,6 +127,8 @@ Record, edit, and replay serial command sequences for automation.
 - Speed multiplier adjusts delay between steps (0.25x to 10x).
 
 ## Dead Man's Switch
+
+The following is historical Qt help. On the current Device page, Unlock sends the entered password to the board. The old statement about never transmitting it does not apply to Unlock. The firmware decides what to erase. Do not assume permanent damage or successful erasure from an app message.
 
 Owner-only defensive anti-forensic mechanism for hardware you own.
 

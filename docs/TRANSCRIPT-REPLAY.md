@@ -10,6 +10,10 @@ snapshot is marked `parser_level_simulation`, `simulated=true`, and
 `hardware_evidence=false`. It must not be presented as HIL, acquisition, incident,
 boot, radio, or physical-delivery evidence.
 
+## Review a saved scenario
+
+In Offline Data, choose Transcript replay (simulated). Open a trusted JSON file or paste its contents and select Replay. The app sends the scenario to the Cyber Controller server. Keep secrets out of it. The timeline shows simulated events only.
+
 ## Safe use
 
 Load fixtures only from a deliberate trusted root:

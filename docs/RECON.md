@@ -164,8 +164,9 @@ printed, line for line.
 
 ## Results
 
-Every scan is kept until you delete it, as files under `.cyber-controller/recon` in your home
-folder. Two scans can run at a time.
+Saved scans stay under `.cyber-controller/recon` in your home folder until you remove them.
+If saving fails, retry the save before closing the app. Unsaved results stay in memory only.
+At eight unsaved scans the app refuses new scans. Two scans can run at a time.
 
 The page shows **Start pending** while it waits for the app to reply. If the reply is lost or
 unreadable, the page shows **Start unconfirmed**. The job may already be running. Reopen
