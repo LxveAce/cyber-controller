@@ -1,0 +1,154 @@
+import gzip
+from io import BytesIO
+from time import time
+from types import SimpleNamespace
+from unittest.mock import Mock
+from zipfile import ZipFile
+
+import pytest
+from flask import Flask
+
+from src.core.drive import service, store
+from src.core.field.aircraft import Aircraft
+from src.core.field.geo import Fix
+from src.core.field.hub import FieldHub
+from src.core.field.mesh import MeshPeer
+from src.core.field.observation import Observation
+from src.ui.web import drive_api
+
+
+@pytest.fixture
+def drive(tmp_path, monkeypatch):
+    monkeypatch.setenv("CC_DRIVE_DIR", str(tmp_path))
+    settings = {"gps": {"gpsd_host": "127.0.0.1"}}
+
+    def patch(changes):
+        for section, fields in changes.items():
+            settings.setdefault(section, {}).update(fields)
+        return settings
+
+    def source():
+        return SimpleNamespace(status=lambda: {"ok": True}, start=lambda *args: {"ok": True},
+                               stop=lambda: {"ok": True})
+
+    position = SimpleNamespace(
+        status=lambda: {"usable": True},
+        nearest=lambda at: Fix(at, 1.5, 2.5, None, None, None, None, 3, "3d", 5, "manual", True),
+        set_source=Mock(),
+    )
+    services = dict(boards=source(), alert_watch=source(), position=position)
+    ctx = SimpleNamespace(
+        requires_auth=lambda view: view, requires_csrf=lambda view: view,
+        local_only=False, behind_proxy=False, health=lambda: {}, app_version="test",
+        load_settings=lambda: settings, patch_settings=patch, hub=FieldHub(), service=services.get,
+    )
+    services["drive_store"] = store.build(ctx)
+    services["drive_store"].delete = Mock()
+    services["drive"] = service.build(ctx)
+    app = Flask(__name__)
+    app.testing = True
+    drive_api.register(app, ctx)
+    yield app.test_client(), ctx, services
+    services["drive"].close()
+
+
+def _record(client, hub):
+    response = client.post("/api/drive/sessions", json={"sources": ["boards"]})
+    assert response.status_code == 200
+    now = time()
+    hub.publish("observation", Observation.from_json(dict(
+        kind="wifi", address="02:00:00:00:00:01", address_type="", name="Sample", auth="WPA2",
+        channel=1, frequency_mhz=2412, band="2.4", rssi=-50, rssi_estimated=False, rcois="",
+        heard_at=now, received_at=now,
+        source=dict(family="board", id="boards", via="", air=False),
+    )))
+    return "/api/drive/sessions/" + response.json["id"]
+
+
+def test_record_live_resume_and_browse(drive):
+    client, ctx, services = drive
+    assert client.get("/api/drive/preflight?sources=boards").json["ok"]
+    url = _record(client, ctx.hub)
+    page = client.get("/api/drive/live?limit=1").json
+    assert page["rows"][0]["name"] == "Sample"
+    assert page["rows"][0]["lat"] == 1.5
+    assert not client.get("/api/drive/live", query_string={"cursor": page["next_cursor"]}).json["rows"]
+    assert client.post(url + "/stop", json={"keep": False}).status_code == 400
+    assert client.delete(url, json={"confirm": True}).status_code == 409
+    assert client.get(url + "/export?format=csv").status_code == 409
+    assert client.get("/api/drive/state").json["active"]
+    saved = client.post(url + "/stop", json={"keep": True}).json
+    assert saved["state"] == "stopped"
+    assert client.delete(url, json={"confirm": "false"}).status_code == 400
+    services["drive_store"].delete.assert_not_called()
+    assert client.get("/api/drive/sessions?limit=1").json["rows"][0]["id"] == saved["id"]
+    assert client.get(url).json["outcomes"] == "uploads not available"
+    part = saved["parts"][0]
+    services["uploads"] = SimpleNamespace(outcomes=lambda digest: {"wigle": digest})
+    assert client.get(url).json["outcomes"][part["filename"]]["wigle"] == part["sha256"]
+    assert client.get(url + "/report").json["state"] == "ok"
+    comparison = client.get("/api/drive/compare", query_string={"a": saved["id"], "b": saved["id"]})
+    assert comparison.json["bands"][0]["shared"] == 1
+    assert client.post(url + "/resume", json={}).json["id"] == saved["id"]
+    assert client.post(url + "/stop", json={"keep": True}).json["state"] == "stopped"
+    assert client.delete(url, json={"confirm": True}).status_code == 200
+    services["drive_store"].delete.assert_called_once_with(saved["id"], confirm=True)
+
+
+def test_download_session_and_companions(drive):
+    client, ctx, _ = drive
+    now = time()
+    url = _record(client, ctx.hub)
+    ctx.hub.publish("aircraft", Aircraft.from_json(dict(
+        icao="ABC123", callsign="Test", category="", first_seen=now, last_seen=now,
+        messages=1, position_valid=False, source="import",
+    )))
+    ctx.hub.publish("mesh_node", MeshPeer.from_json(dict(
+        network="meshtastic", node_id="abcdef12", public_key="", name="Peer", short_name="",
+        role="", first_seen=now, last_seen=now, heard=1, origin="import", via_mqtt=False,
+    )))
+    assert client.post(url + "/stop", json={"keep": True}).json["state"] == "stopped"
+    for fmt in ("wigle", "summary", "csv", "geojson", "kml", "gpx", "json", "aircraft", "mesh"):
+        response = client.get(url + "/export", query_string={"format": fmt})
+        assert response.status_code == 200, fmt
+        assert response.headers["Content-Disposition"].startswith("attachment")
+        assert response.cache_control.no_store
+        if fmt in ("aircraft", "mesh"):
+            marker = b"abc123" if fmt == "aircraft" else b"abcdef12"
+            with ZipFile(BytesIO(response.data)) as archive:
+                csv, snapshot = sorted(archive.namelist())
+                assert csv.endswith(f".{fmt}.csv") and marker in archive.read(csv)
+                assert snapshot.endswith(f".{fmt}.json.gz") and marker in gzip.decompress(archive.read(snapshot))
+        else:
+            assert (b"<trkpt" if fmt == "gpx" else b"Sample") in response.data, fmt
+
+
+def test_hardware_includes_missing_sources(drive):
+    client, _, services = drive
+    services["listen"] = SimpleNamespace(status=lambda session_id: {})
+    services["receiver_owner"] = SimpleNamespace()
+    job = SimpleNamespace(receiver_id="test", decoder="readsb", state="running")
+    services["sdr"] = SimpleNamespace(jobs=lambda: [job])
+    cards = client.get("/api/drive/hardware").json
+    assert cards["boards"]["ok"]
+    assert cards["sdr"]["jobs"] == [vars(job)]
+    assert cards["lora"] == cards["listen"] == cards["receiver_owner"] == "not available"
+
+
+def test_named_receiver_requires_a_local_request(drive):
+    client, _, _ = drive
+    data = {"sources": ["aircraft"], "aircraft": {"receiver_id": "test"}}
+    assert client.post("/api/drive/sessions", json=data).status_code == 403
+
+
+def test_lan_gpsd_changes_require_a_direct_local_request(drive):
+    client, ctx, services = drive
+    url = "/api/drive/prefs"
+    prefs = {"gps": {"source": "gpsd", "gpsd_host": "192.168.1.2"}}
+    assert client.post(url, json=prefs, environ_overrides={"REMOTE_ADDR": "192.168.1.3"}).status_code == 403
+    assert client.post(url, json=prefs, headers={"Forwarded": "for=192.168.1.3"}).status_code == 403
+    assert client.get(url).json["gps"] == {"gpsd_host": "127.0.0.1"}
+    services["position"].set_source.assert_not_called()
+    assert client.post(url, json=prefs).status_code == 200
+    assert ctx.load_settings()["gps"] == prefs["gps"]
+    services["position"].set_source.assert_called_once_with("gpsd")

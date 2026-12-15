@@ -1,5 +1,310 @@
+"""Drive recording, session library and downloads."""
+
+import re
+from functools import wraps
+from io import BytesIO
+from ipaddress import ip_address
+from threading import Lock
+from zipfile import ZipFile
+
+from flask import Response, request
+
+from src.core.aircraft.files import write_drive_files
+from src.core.drive import exports, report
+from src.core.drive.recorder import IgnoreList
+from src.core.drive.service import SOURCE_NAMES
+from src.core.field.codec import Page, boolean, choice, identifier, integer, text
+from src.core.lora.files import write_mesh_files
+
+from . import gate_api
+
+
+_HARDWARE = (*SOURCE_NAMES, "position", "host_ble", "deepscan", "receiver_owner", "sdr", "listen")
+_LIMITS = {"part_rows", "rssi_step", "relog_meters", "relog_seconds"}
+_DRIVE = {"row_policy", "ignore", *_LIMITS}
+_GPS = {"source", "gpsd_host", "gpsd_port"}
+_SOURCE_OPTIONS = {
+    "boards": set(),
+    "scanners": {"country", "bands", "ble"},
+    "aircraft": {"source", "max_range_km"},
+    "lora": {"country", "networks", "lorawan"},
+    "hostradio": {"wifi", "ble", "deep_scan", "deep_scan_plan", "wifi_pause", "min_rssi",
+                  "wifi_bands", "ble_random", "ble_interval", "log_hidden", "power_guard",
+                  "direct_scan"},
+}
+
+
+def _respond(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        try:
+            return view(*args, **kwargs)
+        except FileNotFoundError:
+            return {"error": "Session or recording not found."}, 404
+        except ValueError:
+            return {"error": "Invalid drive request or session data."}, 400
+        except (OSError, RuntimeError):
+            return {"error": "Drive service or storage not available."}, 503
+    return wrapped
+
+
+def _body(allowed):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or data.keys() - allowed - {"_csrf"}:
+        raise ValueError
+    return {k: v for k, v in data.items() if k != "_csrf"}
+
+
+def _page():
+    cursor = integer(int(request.args.get("cursor", 0)))
+    limit = integer(int(request.args.get("limit", 100)), 1)
+    return cursor, min(500, limit)
+
+
+def _part():
+    if "part" in request.args:
+        return integer(int(request.args["part"]))
+    return None
+
+
+def _loopback(host):
+    text(host, 253)
+    if "%" in host:
+        raise ValueError
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        labels = host.removesuffix(".").split(".")
+        if all(label.isdigit() for label in labels) or not all(
+            re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+            for label in labels
+        ):
+            raise ValueError("Invalid GPS service host.") from None
+        return host.lower() == "localhost"
+
+
+def _validate_preferences(data):
+    drive = data.get("drive", {})
+    gps = data.get("gps", {})
+    if not isinstance(drive, dict) or drive.keys() - _DRIVE:
+        raise ValueError
+    if not isinstance(gps, dict) or gps.keys() - _GPS:
+        raise ValueError
+    for key in _LIMITS.intersection(drive):
+        integer(drive[key], 1)
+    choice("representative", "full")(drive.get("row_policy", "representative"))
+    IgnoreList(drive.get("ignore", []))
+    integer(gps.get("gpsd_port", 2947), 1, 65535)
+    source = text(gps.get("source", "auto"))
+    if source not in ("auto", "off", "gpsd"):
+        if not source.startswith("nmea:") or not source[5:].strip() or re.search(r"[\r\n]", source):
+            raise ValueError
+
+
+def _details(session, uploads):
+    data = session.to_json()
+    lookup = getattr(uploads, "outcomes", None)
+    if lookup is None:
+        data["outcomes"] = "uploads not available"
+    else:
+        digests = {p.filename: p.sha256 for p in session.parts if p.sha256}
+        digests.update({f.name: f.sha256 for f in session.files})
+        data["outcomes"] = {name: lookup(digest) for name, digest in digests.items()}
+    return data
+
+
+def _status(name, service):
+    try:
+        if hasattr(service, "status"):
+            return service.status()
+        if name == "sdr" and hasattr(service, "jobs"):
+            return {"jobs": [dict(receiver_id=job.receiver_id, decoder=job.decoder, state=job.state)
+                             for job in service.jobs()]}
+    except (OSError, RuntimeError, TypeError):
+        pass
+    return "not available"
+
+
+def _snapshot(store, session_id, stream):
+    cursor = 0
+    while True:
+        page = store.read(session_id, stream, cursor, 4096)
+        yield from page.rows
+        if not page.rows or page.next_cursor <= cursor:
+            return
+        cursor = page.next_cursor
+
+
+def _download(store, session_id, fmt, part):
+    if fmt not in ("aircraft", "mesh"):
+        return exports.export(store, session_id, fmt, part)
+    if part is not None:
+        raise ValueError
+    stem = "quartermaster_" + session_id
+    if fmt == "aircraft":
+        files = write_drive_files(_snapshot(store, session_id, "aircraft"), stem)
+    else:
+        files = write_mesh_files(_snapshot(store, session_id, "mesh_nodes"), (), stem)
+    if not files:
+        raise FileNotFoundError
+    payload = BytesIO()
+    with ZipFile(payload, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return f"{session_id}.{fmt}.zip", payload.getvalue(), "application/zip"
+
+
 def register(app, ctx):
+    session_lifecycle_lock = Lock()
+
+    def service(name):
+        instance = ctx.service(name)
+        if instance is None:
+            raise RuntimeError
+        return instance
+
     @app.route("/api/drive/state")
     @ctx.requires_auth
+    @_respond
     def drive_state():
-        return {"available": False, "message": "not ready yet"}
+        return service("drive").state()
+
+    @app.route("/api/drive/preflight")
+    @ctx.requires_auth
+    @_respond
+    def drive_preflight():
+        sources = [name for group in request.args.getlist("sources") for name in group.split(",")]
+        return service("drive").preflight({"sources": sources, "name": request.args.get("name", "")})
+
+    @app.route("/api/drive/sessions", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @gate_api.refusals
+    @_respond
+    def drive_start():
+        data = _body({"sources", "name", *SOURCE_NAMES, *_DRIVE})
+        for name, allowed in _SOURCE_OPTIONS.items():
+            options = data.get(name, {})
+            if not isinstance(options, dict):
+                raise ValueError
+            if options.keys() - allowed:
+                gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Drive devices are selected")
+        with session_lifecycle_lock:
+            return service("drive").start(data).to_json()
+
+    @app.route("/api/drive/sessions/<id>/resume", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_respond
+    def drive_resume(id):
+        with session_lifecycle_lock:
+            return service("drive").resume(id).to_json()
+
+    @app.route("/api/drive/sessions/<id>/stop", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_respond
+    def drive_stop(id):
+        data = _body({"keep", "confirm_discard"})
+        keep = boolean(data.get("keep"))
+        confirm = boolean(data.get("confirm_discard", False))
+        if not keep and not confirm:
+            return {"error": "Confirm discard before stopping without saving."}, 400
+        with session_lifecycle_lock:
+            return service("drive").stop(id, keep=keep, confirm_discard=confirm).to_json()
+
+    @app.route("/api/drive/live")
+    @ctx.requires_auth
+    @_respond
+    def drive_live():
+        return service("drive").live(*_page())
+
+    @app.route("/api/drive/sessions")
+    @ctx.requires_auth
+    @_respond
+    def drive_sessions():
+        cursor, limit = _page()
+        sessions = service("drive_store").list()
+        uploads = ctx.service("uploads")
+        rows = [_details(session, uploads) for session in sessions[cursor:cursor + limit]]
+        return Page(rows, cursor + len(rows), 0).to_json()
+
+    @app.route("/api/drive/sessions/<id>")
+    @ctx.requires_auth
+    @_respond
+    def drive_session(id):
+        return _details(service("drive_store").load(id), ctx.service("uploads"))
+
+    @app.route("/api/drive/sessions/<id>/report")
+    @ctx.requires_auth
+    @_respond
+    def drive_report(id):
+        return report.build_report(service("drive_store"), id, _part())
+
+    @app.route("/api/drive/compare")
+    @ctx.requires_auth
+    @_respond
+    def drive_compare():
+        a = identifier(request.args.get("a"))
+        b = identifier(request.args.get("b"))
+        return report.compare(service("drive_store"), a, b)
+
+    @app.route("/api/drive/sessions/<id>/export")
+    @ctx.requires_auth
+    @_respond
+    def drive_export(id):
+        store = service("drive_store")
+        if store.load(id).state not in ("stopped", "incomplete"):
+            return {"error": "Finish recording before exporting."}, 409
+        name, payload, mime = _download(store, id, request.args.get("format"), _part())
+        response = Response(payload, mimetype=mime)
+        response.headers.set("Content-Disposition", "attachment", filename=name)
+        response.cache_control.no_store = True
+        return response
+
+    @app.route("/api/drive/sessions/<id>", methods=["DELETE"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_respond
+    def drive_delete(id):
+        if _body({"confirm"}).get("confirm") is not True:
+            return {"error": "Confirm deletion of this local session."}, 400
+        with session_lifecycle_lock:
+            store = service("drive_store")
+            if store.load(id).state not in ("stopped", "incomplete"):
+                return {"error": "Finish recording before deleting."}, 409
+            store.delete(id, confirm=True)
+        return {"ok": True}
+
+    @app.route("/api/drive/hardware")
+    @ctx.requires_auth
+    @_respond
+    def drive_hardware():
+        return {name: _status(name, ctx.service(name)) for name in _HARDWARE}
+
+    @app.route("/api/drive/prefs")
+    @ctx.requires_auth
+    @_respond
+    def drive_prefs():
+        return service("drive").preferences()
+
+    @app.route("/api/drive/prefs", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_respond
+    def drive_save_prefs():
+        changes = _body({"drive", "gps"})
+        _validate_preferences(changes)
+        gps = changes.get("gps")
+        drive = service("drive")
+        if gps:
+            host = gps.get("gpsd_host", drive.preferences()["gps"].get("gpsd_host", "127.0.0.1"))
+            if not _loopback(host) and not gate_api.made_here(ctx.behind_proxy):
+                return {"error": "Set a network GPS service at this computer."}, 403
+        ctx.patch_settings(changes)
+        prefs = drive.preferences()
+        if gps:
+            position = ctx.service("position")
+            if position is not None:
+                position.set_source(prefs["gps"].get("source", "auto"))
+        return prefs
