@@ -19,10 +19,18 @@
               {% for c in flash.cats %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
             </select>
             <button class="btn sm" id="fw-collapse-all" type="button" title="Collapse or expand all groups">Collapse all</button>
+            <button class="btn sm" id="recon-tools" type="button" aria-haspopup="dialog">Recon tools</button>
           </div>
           <div id="fw-profiles">
             {# One row shape for both groups: name, how it is flashed, and any danger label. #}
-            {% macro fw_what(row) %}<span class="fwrow-description"><span class="fwrow-name" title="{{ row.name }}">{{ row.name }}</span>{% if row.label and not row.reason %}<span class="chip" style="flex:none">{{ row.label }}</span>{% endif %}{% if row.danger %}<span class="chip" style="flex:none;border-color:#8a6100;color:var(--amber)">{{ row.danger }}</span>{% endif %}</span>{% endmacro %}
+            {% macro fw_what(row) %}
+            <span class="fwrow-description" style="flex-wrap:wrap">
+              <span class="fwrow-name" title="{{ row.name }}">{{ row.name }}</span>
+              {% if row.label and not row.reason %}<span class="chip" style="flex:none">{{ row.label }}</span>{% endif %}
+              {% if row.danger %}<span class="chip" style="flex:none;border-color:#8a6100;color:var(--amber)">{{ row.danger }}</span>{% endif %}
+              <button class="btn sm" type="button" data-tool-profile="{{ row.id }}" aria-haspopup="dialog" aria-label="Tools for {{ row.name }}">Tools</button>
+            </span>
+            {% endmacro %}
             {% for c in flash.cats %}
             {% set group = flash.flashable | selectattr('cat','equalto',c) | list %}
             {% if group %}
@@ -71,6 +79,16 @@
           <div class="term" id="fw-log" role="region" tabindex="0" aria-label="Flash terminal"><div class="p">Pick a port + firmware, then Flash.</div></div>
         </section>
       </div>
+      <dialog id="tool-requirements" class="field-card" aria-labelledby="tool-title" aria-describedby="tool-scope"
+              style="margin:auto;width:min(36rem,94vw);max-height:90vh;overflow-wrap:anywhere;background:var(--card);color:var(--tx)">
+        <h2 id="tool-title"></h2>
+        <p class="field-note" id="tool-scope"></p>
+        <div id="tool-results" role="status"></div>
+        <form method="dialog" class="field-actions">
+          <button class="btn" type="button" id="tool-check" hidden></button>
+          <button class="btn" autofocus>Close</button>
+        </form>
+      </dialog>
 {% include 'views/device-fw-downloads.html' %}
 {% include 'views/device-fw-backups.html' %}
 {% include 'views/device-fw-firmware-files.html' %}
