@@ -529,9 +529,187 @@ def web_password(asked):
     return answer.status_code == 403 and answer.get_json() == {"error": password_words(asked.form)}
 
 
+@sweeps("connect")
+def socket_room(asked):
+    from src.ui.web import crack_file_api
+
+    def join(room):
+        assert room == crack_file_api.HERE
+        asked.reached.append(room)
+
+    asked.monkeypatch.setattr(webapp, "join_room", join)
+    made = asked.make()
+    socket = made.socket()
+    made.asked.append("connect")
+    socket.disconnect()
+    return not asked.reached
+
+
+@sweeps("api_wardrive_upload")
+def upload_format(asked):
+    from src.core import wardrive_upload
+
+    def upload(path, token, *, any_format, **options):
+        if any_format:
+            asked.reached.append("other formats")
+        return {}
+
+    made = asked.make()
+    path = asked.tmp_path / "drive.csv"
+    path.write_bytes(b"")
+    asked.monkeypatch.setattr(wardrive_upload, "upload_csv", upload)
+    asked.monkeypatch.setattr(wardrive_upload, "is_configured", lambda token: True)
+    answer = made.ask("/api/wardrive/upload", "POST", json={"path": str(path)})
+    assert answer.status_code == 200
+    return not asked.reached
+
+
+@sweeps("hostradio_state")
+def radio_state(asked):
+    made = asked.make()
+    asked.monkeypatch.setattr(made.app.extensions["cc_field"], "service", lambda name: None)
+    answer = made.ask("/api/hostradio/state?brief=1")
+    if answer.get_json()["local"]:
+        asked.reached.append("local controls")
+    return not asked.reached
+
+
+@sweeps("drive_save_prefs")
+def gps_host(asked):
+    from types import SimpleNamespace
+
+    made = asked.make()
+    field = made.app.extensions["cc_field"]
+    drive = SimpleNamespace(preferences=lambda: {"gps": {}})
+    asked.monkeypatch.setattr(field, "service", {"drive": drive}.get)
+    asked.stand_in(field, "patch_settings", "network GPS service")
+    answer = made.ask("/api/drive/prefs", "POST", json={"gps": {"gpsd_host": "192.0.2.1"}})
+    return answer.status_code == 403 and answer.get_json() == {
+        "error": "Set a network GPS service at this computer."}
+
+
+@sweeps("api_map_file_import")
+def map_file(asked):
+    from src.core import wardrive_import
+
+    asked.stand_in(wardrive_import, "import_file", "map file", {"ok": True})
+    answer = asked.make().ask("/api/maps/import-file", "POST", json={})
+    return answer.status_code == 403 and answer.get_json()["code"] == "not_here"
+
+
+def trail_row(route, method, path, operation, result):
+    from src.core import map_trails
+    from src.ui.web import map_trail_api
+
+    @sweeps(route)
+    def row(asked):
+        asked.stand_in(map_trails, operation, operation, result)
+        answer = asked.make().ask(path, method, json={"points": []})
+        return answer.status_code == 403 and answer.get_json() == {
+            "error": map_trail_api.HERE_ONLY}
+
+    row.__name__ = route
+    return row
+
+
+@sweeps("api_crack_file")
+def local_capture(asked):
+    from src.ui.web import crack_file_api
+
+    answer = asked.make().ask("/api/crack/file", "POST", json={})
+    if answer.status_code == 403 and answer.get_json()["error"] == (
+            "per-run authorized-use consent is required"):
+        asked.reached.append("consent check")
+    return answer.status_code == 403 and answer.get_json()["error"] == crack_file_api.ONLY_HERE
+
+
+def update_row(route, suffix):
+    @sweeps(route)
+    def row(asked):
+        # The next check needs an app window or a valid body. Neither is supplied.
+        answer = asked.make().ask("/api/updates/install" + suffix, "POST", json={"bad": True})
+        if (answer.status_code, answer.get_json()["error"]) in (
+                (403, "not_in_window"), (400, "invalid")):
+            asked.reached.append("window or body check")
+        return refused_as_not_here(answer)
+
+    row.__name__ = route
+    return row
+
+
+def field_row(route, method, path, body=None):
+    """Stop at the first successful local check, before a device can be opened."""
+    from src.core.sdr import discovery
+
+    @sweeps(route)
+    def row(asked):
+        check = gate_api.asked_here
+        stop = stops(asked.reached, route)
+
+        def before_work(*args, **kwargs):
+            check(*args, **kwargs)
+            stop()
+
+        made = asked.make()
+        field = made.app.extensions["cc_field"]
+        store = field.service("drive_store") if route == "qm_import_folder" else None
+        asked.monkeypatch.setattr(field, "service", {"drive_store": store}.get)
+        asked.monkeypatch.setattr(discovery, "list_receivers", lambda: pytest.fail("discovery"))
+        asked.monkeypatch.setattr(gate_api, "asked_here", before_work)
+        answer = made.ask(path, method, json=body)
+        if asked.reached:
+            assert answer.status_code == 418
+        return refused_as_not_here(answer)
+
+    row.__name__ = route
+    return row
+
+
+FIELD = [
+    field_row("aircraft_viewer", "POST", "/api/aircraft/viewer"),
+    field_row("aircraft_download", "GET", "/api/aircraft/captures/sample/csv"),
+    field_row("aircraft_delete", "DELETE", "/api/aircraft/captures/sample"),
+    field_row("alerts_recon", "POST", "/api/alerts/recon",
+              {"action": "start", "sources": ["boards"]}),
+    field_row("drive_start", "POST", "/api/drive/sessions", {"boards": {"device": "test"}}),
+    field_row("lora_listen", "POST", "/api/lora/listen"),
+    field_row("qm_import_folder", "POST", "/api/qm/import/folder"),
+    *[field_row(f"hostradio_{name}", "POST", f"/api/hostradio/{name}")
+      for name in ("refresh", "sweep", "ble", "deepscan", "programs")],
+    *[field_row(f"sdr_{name}", "POST", f"/api/sdr/receivers/sample/{name}")
+      for name in ("check", "calibrate", "correction")],
+    field_row("sdr_set_program", "POST", "/api/sdr/programs"),
+    field_row("sdr_start", "POST", "/api/sdr/jobs"),
+    field_row("sdr_sweep", "POST", "/api/sdr/spectrum"),
+    field_row("sdr_listen_state", "GET", "/api/sdr/listen/state?receivers=1"),
+    field_row("sdr_listen_start", "POST", "/api/sdr/listen"),
+    field_row("sdr_recording_get", "GET", "/api/sdr/recordings/sample"),
+    field_row("sdr_recording_delete", "DELETE", "/api/sdr/recordings/sample"),
+]
+
+
+@sweeps("api_qflipper_control")
+def flipper_folder(asked):
+    from src.core import qflipper_tool
+
+    asked.stand_in(qflipper_tool, "find_qflipper", "folder backup",
+                   qflipper_tool.QFlipperTools(None, None, "PATH"))
+    return refused_as_not_here(asked.make().ask("/api/qflipper/control", "POST",
+                                               json={"op": "backup"}))
+
+
 HELD = [gate_drives, gate_password, os_choices, diagnostics_report, activity_log_clear,
         firmware_file_upload, flash_file_at_a_place]
-ASKED_NOW = [host_shell_open, generated_password, nmap_program, web_password]
+ASKED_NOW = [
+    host_shell_open, generated_password, nmap_program, web_password,
+    socket_room, upload_format, radio_state, gps_host, map_file, local_capture, flipper_folder,
+    trail_row("api_map_trails", "GET", "/api/maps/trails", "known", []),
+    trail_row("api_map_trail_open", "GET", "/api/maps/trails/test.geojson", "load", []),
+    trail_row("api_map_trail_save", "POST", "/api/maps/trails", "save", "test.geojson"),
+    update_row("update_install_start", ""),
+    update_row("update_install_restart", "/restart"),
+    update_row("update_install_notice", "/notice"),
+]
 
 #: Every endpoint behind ``gate_api.asked_here`` and the OS writer's own check, by its name, with
 #: what it is sent and the first thing of the app it reaches once the request is taken.
@@ -580,8 +758,9 @@ def endpoint_row(route, method, path, sent, first):
 
 #: Every row of the sweep: one for each route and socket event that asks whether the request
 #: was made at this computer.
-SWEPT = HELD + ASKED_NOW + [endpoint_row(*endpoint) for endpoint in ENDPOINTS
-                            if endpoint[0] not in {row.route for row in HELD}]
+SWEPT = HELD + ASKED_NOW + FIELD + [
+    endpoint_row(*endpoint) for endpoint in ENDPOINTS
+    if endpoint[0] not in {row.route for row in HELD}]
 
 
 def _sweep():
