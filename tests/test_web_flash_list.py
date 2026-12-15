@@ -199,7 +199,7 @@ def page(monkeypatch, tmp_path):
 
 
 def _flash_buttons(page):
-    return re.findall(r'<button class="btn sm green fw-flash" data-profile="([^"]*)">', page)
+    return re.findall(r'<button class="btn sm green fw-flash" data-profile="([^"]*)"[^>]*>', page)
 
 
 def test_a_profile_file_that_cannot_be_read_leaves_the_page_and_every_other_row(
@@ -261,7 +261,7 @@ def _esptool_only():
 
 
 def test_page_offers_flash_only_on_flashable_rows(page, profiles):
-    buttons = re.findall(r'<button class="btn sm green fw-flash" data-profile="([^"]*)">', page)
+    buttons = re.findall(r'<button class="btn sm green fw-flash" data-profile="([^"]*)"[^>]*>', page)
     assert len(buttons) == len(_flashable(_esptool_only())) > 0
     assert len(_rows(page)) == len(profiles)
     for row in _rows(page):
