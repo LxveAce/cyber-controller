@@ -22,7 +22,8 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-@pytest.fixture(scope="module")
+# Build a fresh window because its constructor queries drives using this test's stub.
+@pytest.fixture
 def window(qapp):
     return CyberControllerWindow(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
 
