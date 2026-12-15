@@ -1,0 +1,27 @@
+#view-lora fieldset { min-width: 0; }
+#view-lora fieldset.field-row {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+#view-lora legend { margin-bottom: 10px; font-weight: 600; }
+#view-lora label { display: grid; gap: 5px; max-width: 100%; }
+#view-lora label:has(input[type=checkbox]) { display: flex; flex-direction: row-reverse; align-items: center; }
+#view-lora .field-row { align-items: end; gap: 14px; }
+#view-lora .field-note:empty, #view-lora .field-warn:empty { display: none; }
+#view-lora input, #view-lora select, #view-lora textarea { max-width: 100%; box-sizing: border-box; }
+#view-lora textarea { width: 100%; resize: vertical; }
+#view-lora .field-state, #view-lora .field-warn { overflow-wrap: anywhere; }
+#view-lora .lora-current { color: var(--acc); font-weight: 600; }
+#view-lora .field-table { min-width: 36rem; }
+#view-lora .field-table button { white-space: normal; overflow-wrap: anywhere; }
+
+.lora-message {
+  padding: 12px 0;
+  border-top: 1px solid var(--bd);
+  overflow-wrap: anywhere;
+}
+
+.lora-message .field-state { display: inline-block; margin-left: 10px; }
+.lora-message p { margin: 5px 0 0; white-space: pre-wrap; }
