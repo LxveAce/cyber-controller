@@ -1,0 +1,15 @@
+<section class="card" id="fw-queue" aria-label="Firmware queue">
+  <h3><span class="t">Firmware queue</span></h3>
+  <p class="field-note">Choose a target port above, then add a firmware and build. Jobs run one at a time. Keep each board connected until its result appears.</p>
+  <div class="field-row">
+    <label>Firmware <select class="field" id="fw-queue-profile" aria-label="Firmware to queue"></select></label>
+    <button class="btn sm" id="fw-queue-add" type="button">Add selected port and firmware</button>
+  </div>
+  <div id="fw-queue-message" class="field-note" role="status"></div>
+  <ol id="fw-queue-jobs" aria-label="Queued firmware jobs" aria-live="polite"></ol>
+  <div class="field-row">
+    <button class="btn sm" id="fw-queue-run" type="button">Flash queue</button>
+    <button class="btn sm" id="fw-queue-clear" type="button">Clear queue</button>
+    <button class="btn sm" id="fw-queue-stop" type="button" hidden>Request safe stop</button>
+  </div>
+</section>
