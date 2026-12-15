@@ -28,6 +28,10 @@ AS_A_RUN = {
      "self._record_run.without_secrets"): "the commands of a recording, one as it comes",
     ("src/ui/web/app.py", "create_app._audit_command", "lines_without_secrets"):
         "the lines of one run a route hands it, or one typed send alone",
+    ("src/ui/web/macro_api.py", "_import_draft", "Run"):
+        "the steps of one imported macro",
+    ("src/ui/web/macro_api.py", "_import_draft", "run.without_secrets"):
+        "the steps of one imported macro, one as it is read",
 }
 #: The places that mask one line with no run around it, and why there is none.
 ONE_LINE_AT_A_TIME = {
@@ -41,6 +45,11 @@ ONE_LINE_AT_A_TIME = {
     ("src/core/recon/radio.py", "_recorded", "without_secrets"):
         "a survey's output is a board's lines, which a name from the air can write, and a run "
         "there would let a forged line hide a word of another",
+    ("src/ui/web/activity_api.py", "_shown_details", "without_secrets"):
+        "it shows one stored record, which holds the one command an older writer left in it",
+    ("src/ui/web/macro_api.py", "_import_draft", "without_secrets"):
+        "it asks of each label of an imported macro whether it holds a secret and refuses the "
+        "file if one does, so nothing of it is kept",
 }
 IMPORTS = {
     ("src/core/action_resolver.py", "lines_without_secrets"),
@@ -50,7 +59,10 @@ IMPORTS = {
     ("src/core/macro_recorder.py", "Run"),
     ("src/core/macro_recorder.py", "lines_without_secrets"),
     ("src/core/recon/radio.py", "without_secrets"),
+    ("src/ui/web/activity_api.py", "without_secrets"),
     ("src/ui/web/app.py", "lines_without_secrets"),
+    ("src/ui/web/macro_api.py", "Run"),
+    ("src/ui/web/macro_api.py", "without_secrets"),
 }
 
 
