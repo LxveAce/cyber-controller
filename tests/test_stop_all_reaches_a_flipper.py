@@ -227,6 +227,23 @@ def test_a_sent_flipper_without_a_line_reader_keeps_its_account(bench, words):  
     assert board.wire == [PRESSES]
 
 
+@pytest.mark.parametrize("words", [
+    "three times.", "went to COM4", "Whether the Flipper stopped is not known",
+    "the app does not read its answer",
+])
+def test_a_sent_flipper_without_a_line_reader_keeps_its_account(bench, words):  # noqa: F811
+    board = a_flipper(bench)
+    board.on_line = None
+    board.remove_line_callback = None
+    eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
+
+    results = eng.dispatch(eng.plan_for_port("COM4", BroadcastVerb.STOP_ALL), origin=PERSON)
+
+    assert [(r.status, r.written, r.of) for r in results] == [("sent", 1, 1)]
+    assert words in results[0].detail
+    assert board.wire == [PRESSES]
+
+
 def test_stop_all_named_for_a_flipper_alone_goes_to_it_alone(ws):  # noqa: F811
     marauder, flipper_board = marauder_and_flipper(ws)
     marked_a_flipper(ws)
