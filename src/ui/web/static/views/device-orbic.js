@@ -101,12 +101,17 @@ window.CCViews["device-orbic"] = function (ctx) {
       if (exp) {
         e.preventDefault();
         getJSON("/api/rayhunter/export?name=" + encodeURIComponent(exp.getAttribute("data-name"))).then(function (x) {
-          if (!x.html) return;
-          // The export HTML is fully escaped server-side; render it via a Blob URL (no document.write).
-          var url = URL.createObjectURL(new Blob([x.html], { type: "text/html" }));
-          window.open(url, "_blank");
+          if (!x || typeof x.html !== "string" || !x.html.trim()) {
+            orbicLog("No HTML report available.", true);
+            return;
+          }
+          var a = document.createElement("a");
+          var url = URL.createObjectURL(new Blob([x.html], { type: "text/html;charset=utf-8" }));
           setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
-        }).catch(function () { });
+          a.href = url;
+          a.download = "rayhunter-report.html";
+          a.click();
+        }).catch(function () { orbicLog("Could not start the report download.", true); });
         return;
       }
       var btn = e.target.closest("#orbic-install");
