@@ -549,7 +549,15 @@ def test_a_tree_the_job_could_not_be_asked_about_is_not_taken_for_gone(bounded, 
     assert code is tool_process.OUTPUT_HELD
     assert tool_process.NOT_SEEN_GONE in bounded.lines[-1]
     tool_pid, child = started(bounded.lines)
-    bounded(lambda: psutil.Process(child).wait() if running(child) else None)
+
+    def wait_for_the_child() -> None:
+        # The child may end between being asked about and being waited for.
+        try:
+            psutil.Process(child).wait()
+        except psutil.NoSuchProcess:
+            pass
+
+    bounded(wait_for_the_child)
 
 
 def the_page_went_away(line: str) -> None:
