@@ -215,6 +215,8 @@ _REFUSED = object()
 #: For each settings file that this run set aside, the name it was kept under.
 _KEPT_AS: dict[Path, str] = {}
 
+_SAVED_AFTER_RECOVERY: set[Path] = set()
+
 #: For each settings file that this run may not write, what the system said.
 _NOT_TO_WRITE: dict[Path, str] = {}
 
@@ -271,6 +273,7 @@ def _set_aside() -> bool:
         log.debug("chmod 0600 on the kept settings failed: %s", exc)
     restrict_to_current_user(kept)
     _KEPT_AS[SETTINGS_PATH] = kept.name
+    _SAVED_AFTER_RECOVERY.discard(SETTINGS_PATH)
     log.warning("settings.json could not be read. It was kept as %s, and the defaults are in use.",
                 kept.name)
     return True
@@ -313,8 +316,26 @@ def problem() -> str | None:
     kept = _KEPT_AS.get(SETTINGS_PATH)
     if kept is None:
         return None
+    if SETTINGS_PATH in _SAVED_AFTER_RECOVERY:
+        return (f"Your settings could not be read. They were kept as {kept}, "
+                "and a new settings file has since been saved. Review the current choices below.")
     return (f"Your settings could not be read. They were kept as {kept}, "
             "and the defaults are in use.")
+
+
+def recovery_outcome() -> dict[str, str] | None:
+    """Describe a damaged settings file without returning any saved values."""
+    with _WRITE_LOCK:
+        if SETTINGS_PATH in _NOT_TO_WRITE:
+            return {"state": "run_only", "message":
+                    "The settings file could not be opened. Changes made here last only until this app closes."}
+        if SETTINGS_PATH in _KEPT_AS:
+            if SETTINGS_PATH in _SAVED_AFTER_RECOVERY:
+                return {"state": "saved", "message":
+                        "A new settings file was saved after the damaged file was kept. Review the choices below."}
+            return {"state": "defaults", "message":
+                    "The damaged settings file was kept. Defaults are shown below for review before saving."}
+        return None
 
 
 def last_change_written() -> bool:
@@ -338,6 +359,8 @@ def save_settings(settings: dict[str, Any]) -> None:
             _PENDING_EDITS[SETTINGS_PATH] = (copy.deepcopy(settings), True)
             return
         _save_settings_unlocked(settings)
+        if SETTINGS_PATH in _KEPT_AS:
+            _SAVED_AFTER_RECOVERY.add(SETTINGS_PATH)
         _SET_THIS_RUN.pop(SETTINGS_PATH, None)
         _PENDING_EDITS.pop(SETTINGS_PATH, None)
 

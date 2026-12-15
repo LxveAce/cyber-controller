@@ -2273,13 +2273,17 @@ def create_app(
             "uploads": {"wigle_token_set": bool(s["uploads"]["wigle_token"])},
         }
 
-    def _with_problem(body: dict, *, changed: bool = False) -> dict:
+    def _with_problem(body: dict, *, changed: bool = False, recovery: bool = False) -> dict:
         """*body*, with what a person is told when the settings could not be read or opened."""
         problem = app_settings.problem()
         if problem:
             body["problem"] = problem
             if changed and not app_settings.last_change_written():
                 body["run_only"] = True
+        if recovery:
+            outcome = app_settings.recovery_outcome()
+            if outcome is not None:
+                body["recovery"] = outcome
         return body
 
     @app.route("/api/settings")
@@ -2287,7 +2291,7 @@ def create_app(
     def api_settings_get():
         """Live settings for the reform SETTINGS surface (secret-free). GET only, no mutation."""
         return jsonify(_with_problem(
-            {"ok": True, "settings": _settings_public(app_settings.load_settings())}))
+            {"ok": True, "settings": _settings_public(app_settings.load_settings())}, recovery=True))
 
     @app.route("/api/settings", methods=["POST"])
     @requires_auth
@@ -2314,7 +2318,8 @@ def create_app(
             _audit("web_settings_reset")
             return jsonify(_with_problem({"ok": True, "reset": True,
                                           "removed": removed, "removed_more": removed_more,
-                                          "settings": _settings_public(committed)}, changed=True))
+                                          "settings": _settings_public(committed)}, changed=True,
+                                          recovery=True))
 
         from src.core.firmware_vault import vault_dir_problem
 
@@ -2459,7 +2464,7 @@ def create_app(
         _follow_auto_check(committed)
         _audit("web_settings_saved")
         return jsonify(_with_problem({"ok": True, "settings": _settings_public(committed)},
-                                     changed=True))
+                                    changed=True, recovery=True))
 
     @app.route("/api/first-run", methods=["POST"])
     @requires_auth

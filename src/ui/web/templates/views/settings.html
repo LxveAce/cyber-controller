@@ -1,6 +1,11 @@
   <section class="view" data-view="settings" id="view-settings" role="tabpanel" aria-labelledby="railtab-settings">
     <h2 class="view-title visually-hidden" id="heading-settings" tabindex="-1">Settings</h2>
     <div class="grid settings-grid">
+      <div class="card" style="grid-column:1/-1" aria-describedby="set-review-note">
+        <h3><span class="t">Review saved choices</span></h3>
+        <p class="footnote" id="set-review-note">If a settings file could not be read, its recovery outcome appears beside the Save Settings controls. Review the values shown here before saving. Defaults may replace choices from the damaged file; its original contents are kept for manual recovery.</p>
+        <p class="footnote">Settings controls remain unavailable until the current values load. Retry loading if it fails. The serial port picker also waits for the available port list. Dark is currently the only theme choice.</p>
+      </div>
       <div class="card">
         <h3><span class="t">Display</span></h3>
         <label for="display-size">Text size</label>
@@ -13,7 +18,7 @@
         <div class="footnote" role="status" id="display-status">Changes apply immediately and save in this browser.</div>
       </div>
 {% include 'views/settings-ports.html' %}
-      <fieldset class="card" id="set-loadout" disabled style="grid-column:1/-1">
+      <fieldset class="card" id="set-loadout" disabled style="grid-column:1/-1" aria-describedby="set-review-note">
         <legend>Startup loadout</legend>
         <div class="row">
           <strong>Tools in the navigation bar</strong>

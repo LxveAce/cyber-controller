@@ -228,11 +228,40 @@ window.CCViews["settings"] = function (ctx) {
     function settingsLocked() {
       return !lastConfirmed || settingsWriting || settingsLoading;
     }
+    function showLockReason(el, reason) {
+      if (!el) return;
+      el.setAttribute("aria-description", reason);
+      if (typeof document.createElement !== "function" ||
+          typeof el.insertAdjacentElement !== "function") return;
+      var id = el.id + "-lock-reason";
+      var note = document.getElementById(id);
+      if (!note) {
+        note = document.createElement("span");
+        note.id = id;
+        note.className = "footnote";
+        el.insertAdjacentElement("afterend", note);
+      }
+      note.textContent = reason;
+      note.hidden = !reason;
+    }
     function updateSettingControls() {
       var locked = settingsLocked();
-      if (loadout) loadoutField.disabled = locked;
-      if (portPicker) portPicker.disabled = locked || savedPort === undefined;
-      if (refreshBtn) refreshBtn.disabled = locked || savedPort === undefined || !!portRequest;
+      var reason = settingsLoading ? "Settings are loading." :
+        settingsWriting ? "Settings are saving." :
+        !lastConfirmed ? "Settings could not load. Retry loading." : "";
+      if (loadout) {
+        loadoutField.disabled = locked;
+        showLockReason(loadoutField, reason);
+      }
+      if (portPicker) {
+        portPicker.disabled = locked || savedPort === undefined;
+        showLockReason(portPicker, reason || (savedPort === undefined ? "Serial ports are unavailable." : ""));
+      }
+      if (refreshBtn) {
+        refreshBtn.disabled = locked || savedPort === undefined || !!portRequest;
+        showLockReason(refreshBtn, reason || (savedPort === undefined ? "Serial ports are unavailable." :
+          portRequest ? "Refreshing serial ports." : ""));
+      }
       settingIds.forEach(function (id) {
         var el = document.getElementById(id);
         if (!el) return;
@@ -241,6 +270,7 @@ window.CCViews["settings"] = function (ctx) {
           el.setAttribute("aria-disabled", String(locked));
           el.setAttribute("tabindex", locked ? "-1" : "0");
         }
+        showLockReason(el, reason);
       });
     }
     updateSettingControls();
@@ -380,7 +410,8 @@ window.CCViews["settings"] = function (ctx) {
         var confirmed = confirmedSettings(r);
         if (!confirmed) throw new Error("settings unavailable");
         hydrate(confirmed);
-        setStatus(r.problem ? "Settings problem. " + r.problem : "", !!r.problem);
+        var recovery = r.recovery && typeof r.recovery.message === "string" ? r.recovery.message : "";
+        setStatus(recovery || (r.problem ? "Settings problem. " + r.problem : ""), !!(recovery || r.problem));
       }).catch(function () {
         lastConfirmed = null;
         setStatus("could not load settings — retry before saving", true);
