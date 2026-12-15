@@ -21,13 +21,24 @@
             <button class="btn sm" id="fw-collapse-all" type="button" title="Collapse or expand all groups">Collapse all</button>
             <button class="btn sm" id="recon-tools" type="button" aria-haspopup="dialog">Recon tools</button>
           </div>
+          {% macro other_devices() %}
+          <table class="field-table">
+            <caption>Outside the firmware catalog</caption>
+            <tbody>
+              <tr><th scope="row">ESP32-DIV serial fork</th><td>Fork-specific parser and command catalog only. The fork firmware has not shipped.</td></tr>
+              <tr><th scope="row">Pineapple Pager</th><td>Unsupported. No profile or live driver.</td></tr>
+              <tr><th scope="row">AntiHunter</th><td>Saved incident import only. Live devices are unsupported.</td></tr>
+            </tbody>
+          </table>
+          {% endmacro %}
           <div id="fw-profiles">
             {# One row shape for both groups: name, how it is flashed, and any danger label. #}
             {% macro fw_what(row) %}
             <span class="fwrow-description" style="flex-wrap:wrap">
               <span class="fwrow-name" title="{{ row.name }}">{{ row.name }}</span>
               {% if row.label and not row.reason %}<span class="chip" style="flex:none">{{ row.label }}</span>{% endif %}
-              {% if row.danger %}<span class="chip" style="flex:none;border-color:#8a6100;color:var(--amber)">{{ row.danger }}</span>{% endif %}
+              {% if row.danger %}<span class="chip" data-fw-danger style="flex:none;border-color:#8a6100;color:var(--amber)">{{ row.danger }}</span>{% endif %}
+              <button class="btn sm fw-capabilities" type="button" aria-haspopup="dialog" aria-label="Capabilities of {{ row.name }}">Capabilities</button>
               <button class="btn sm" type="button" data-tool-profile="{{ row.id }}" aria-haspopup="dialog" aria-label="Tools for {{ row.name }}">Tools</button>
             </span>
             {% endmacro %}
@@ -88,9 +99,14 @@
             {% endif %}
             {% if not flash.flashable and not flash.unavailable %}
             <div class="off" style="padding:8px">no firmware profiles found</div>
+            {{ other_devices() }}
+            {% else %}
+            <div id="fw-nomatch" style="display:none">
+              <p class="field-note">No firmware matches your search.</p>
+              {{ other_devices() }}
+            </div>
             {% endif %}
           </div>
-          <div class="footnote off" id="fw-nomatch" style="display:none">No firmware matches your search.</div>
           <div class="footnote">Builds load from each firmware&#8217;s own release. With no build chosen, the app uses a sole build only when its checks allow it. It asks you to choose among multiple builds, and says why when the profile&#8217;s board rules accept none.</div>
         </div>
         </div><!-- /.fw-setup -->
@@ -108,6 +124,17 @@
               style="margin:auto;width:min(36rem,94vw);max-height:90vh;overflow-wrap:anywhere;background:var(--card);color:var(--tx)">
         <h2 id="tool-title"></h2>
         <p class="field-note" id="tool-scope"></p>
+        <div id="fw-capability-matrix" hidden>
+          <p class="field-warn" id="fw-safety"></p>
+          <table class="field-table" aria-label="Selected firmware capabilities">
+            <tbody>
+              <tr><th scope="row">Coverage</th><td id="fw-coverage"></td></tr>
+              <tr><th scope="row">Interface</th><td id="fw-interface"></td></tr>
+              <tr><th scope="row">Device view</th><td id="fw-view"></td></tr>
+            </tbody>
+          </table>
+          {{ other_devices() }}
+        </div>
         <div id="tool-results" role="status"></div>
         <form method="dialog" class="field-actions">
           <button class="btn" type="button" id="tool-check" hidden></button>

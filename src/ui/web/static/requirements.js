@@ -8,7 +8,42 @@
   const scope = document.getElementById("tool-scope");
   const results = document.getElementById("tool-results");
   const check = document.getElementById("tool-check");
+  const matrix = document.getElementById("fw-capability-matrix");
   let selection;
+
+  const serial = { channel: "Serial commands", view: "Console commands. No screen mirror." };
+  const menu = { channel: "Serial commands", view: "Device View reconstructs part of the menu." };
+  const flipper = { channel: "Flipper serial commands", view: "Flipper controls and storage. Features vary by firmware." };
+  const monitor = { channel: "Read-only serial output", view: "Report parser only. Controls stay on the device." };
+  const controlMap = { channel: "Control map only. No serial commands.", view: "No remote screen." };
+  const coverage = new Map([
+    ["bruce", menu],
+    ["ghost_esp", menu],
+    ["marauder", menu],
+    ["esp32_div", {
+      channel: "Stock firmware prints status and debug text. No serial commands.",
+      view: "Device View shows a note. Controls stay on the touchscreen."
+    }],
+    ["halehound", {
+      channel: "Serial monitor only. Event formats are unverified.",
+      view: "On-device controls only. No remote menu."
+    }],
+    ["flipper_momentum", flipper],
+    ["flipper_roguemaster", flipper],
+    ["flipper_unleashed", flipper],
+    ["meshtastic", { channel: "Binary stream. No text commands.", view: "Mesh status and messages." }],
+    ["rayhunter", { channel: "Orbic connection", view: "Orbic status and reports." }],
+    ["drone_mesh_mapper", monitor],
+    ["flock_you", monitor],
+    ["esp_at", serial],
+    ["lxveos", serial],
+    ["quartermaster_node", serial],
+    ["rtl8720", serial],
+    ["bluestress", serial],
+    ["bluejammer_bw16", controlMap],
+    ["bluejammer_esp32", controlMap],
+    ["nrf_bluenullifier2", controlMap],
+  ]);
 
   function showTool(tool) {
     const table = document.createElement("table");
@@ -68,8 +103,25 @@
   }
 
   document.querySelectorAll("[data-tool-profile]").forEach(button => {
+    const row = button.closest(".fwrow");
+    row.querySelector(".fw-capabilities").addEventListener("click", () => {
+      const support = coverage.get(button.dataset.toolProfile);
+      selection = null;
+      title.textContent = row.querySelector(".fwrow-name").textContent + " capabilities";
+      scope.textContent = "Coverage applies to the firmware family. Individual builds and hardware are unverified.";
+      document.getElementById("fw-safety").textContent = row.querySelector("[data-fw-danger]")?.textContent || "";
+      document.getElementById("fw-coverage").textContent = support ? "Partial" : "Profile only";
+      document.getElementById("fw-interface").textContent = support?.channel || "No dedicated driver listed.";
+      document.getElementById("fw-view").textContent = support?.view || "No dedicated device view.";
+      results.textContent = "";
+      check.hidden = true;
+      check.disabled = true;
+      matrix.hidden = false;
+      dialog.showModal();
+    });
+
     button.addEventListener("click", () => {
-      const row = button.closest(".fwrow");
+      matrix.hidden = true;
       const build = row.querySelector(".fw-variant")?.value || "";
       selection = { profile: button.dataset.toolProfile, build };
       title.textContent = row.querySelector(".fwrow-name").textContent + " tools";
@@ -82,6 +134,7 @@
   });
 
   document.getElementById("recon-tools").addEventListener("click", () => {
+    matrix.hidden = true;
     selection = { recon: true };
     title.textContent = "Recon tools";
     scope.textContent = "Checking local availability may run Nmap to read its version.";
