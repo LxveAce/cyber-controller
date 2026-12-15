@@ -44,8 +44,11 @@
   const WHOLE = "none was damaged, cut off or moved. That does not prove that nobody rewrote " +
     "the file: someone who can write to it can rebuild the chain.";
   const HERE = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+  const TRIED = " The write began and then failed, so the app cannot tell whether it reached the board.";
 
   const said = value => (typeof value === "string" ? value : typeof value === "number" ? String(value) : "");
+  // Record values can be numbers. Only strings can supply a message.
+  const message = value => (typeof value === "string" ? value : "");
   const count = value => (Number.isInteger(value) && value >= 0 ? value : null);
   const many = (number, one) => number + " " + one + (number === 1 ? "" : "s");
   const on = d => (said(d.port) ? " on " + said(d.port) : "");
@@ -138,6 +141,11 @@
     device_identify: d => "Asked the board" + on(d) + " what it is." +
       (d.gated === true ? " It is waiting at its Dead Man's Switch prompt." :
         d.identified === true ? " It answered." : d.identified === false ? " It did not say." : ""),
+    device_firmware_chosen: d => "Chose firmware" + named(d.to_firmware) + on(d) +
+      (said(d.from_firmware) ? ", instead of " + said(d.from_firmware) : "") + ". It is unverified.",
+    device_firmware_cleared: d => "Cleared the firmware choice" + on(d) +
+      (said(d.to_firmware) ? ". The earlier name " + said(d.to_firmware) + " is back." :
+        ". The firmware is unknown."),
     flash: d => "Started flashing" + named(d.profile) + named(d.port, " to ") + ".",
     board_read: d => "Asked esptool what chip the board" + on(d) + " has.",
     backup: d => "Started a backup of the board" + on(d) + ".",
@@ -152,8 +160,11 @@
     serial_command: d => sent(d, ""),
     serial_command_ws: d => sent(d, ""),
     serial_broadcast: d => sent(d, ", as one of several boards"),
-    gate_unlock: d => "Answered the Dead Man's Switch" + on(d) + "." +
-      (d.unlocked === true ? " The board unlocked." : d.unlocked === false ? " The board did not unlock." : ""),
+    gate_unlock: d => (d.not_known === true ? "Tried to answer the Dead Man's Switch" + on(d) + "." +
+      " The write began and then failed, so the app cannot tell whether the password reached the board," +
+      " and the gate may have counted it as a wrong attempt." :
+      "Answered the Dead Man's Switch" + on(d) + "." +
+      (d.unlocked === true ? " The board unlocked." : d.unlocked === false ? " The board did not unlock." : "")),
     targets_clear: d => "The target list was cleared" +
       (count(d.count) === null ? "" : " (" + many(d.count, "target") + ")") + ".",
 
@@ -184,11 +195,16 @@
     ruview_config: d => (said(d.url) ? "Set the RuView server to " + said(d.url) +
       (d.token_set === true ? ", with a token." : ".") : "Removed the RuView server."),
     ruview_recording_start: d => "Asked RuView to start the recording" + named(d.id) + "." +
-      (d.success === false ? " It did not." : ""),
+      (d.success === false ? " It did not." : "") +
+      (d.checked === true ? " Its name was checked against the server's list first." :
+        d.checked === false ? " Its name could not be checked against the server's list." : ""),
     ruview_recording_stop: d => "Asked RuView to stop the recording" + named(d.id) + "." +
       (d.success === false ? " It did not." : ""),
 
     crack_run: d => "Started cracking the capture" + named(d.ssid, " of ") + bracketed(d.bssid) + ".",
+    crack_file_run: d => "Started cracking " + (said(d.capture) ? "the capture file " + said(d.capture) :
+      "a capture file") + " of this computer" + named(d.wordlist, " with the wordlist ") +
+      (said(d.engine) ? " (" + said(d.engine) + " engine)" : "") + ".",
     crack_job_cancel: d => "Asked to cancel the job" + named(d.job) + ".",
     crack_install_tool: d => "Asked to install the tool" + named(d.tool) + ".",
     crack_install_tool_async: d => "Asked to install the tool" + named(d.tool) + ".",
@@ -238,6 +254,9 @@
         named(d.command, ": ") + "." +
         (count(d.written) !== null && count(d.of) !== null && d.written < d.of ?
           " Only " + d.written + " of " + d.of + " commands were sent." : "")) +
+      (d.firmware_unproven === true ? " STOP ALL sent the stop line of the firmware the app remembered for " +
+        "this board. The app had no proof that the board ran that firmware, so the board may not have taken " +
+        "that line and may still be transmitting." : "") +
       (d.secret_removed === true ? " A password was left out of this record." : ""),
     diagnostics_given: d => "A diagnostics report was downloaded" + bracketed(size(d.size)) + ".",
     kept_download_delete: d => "Deleted the kept download" + named(d.name) + ".",
@@ -245,7 +264,8 @@
     log_cleared_in_part: d => "The log was cleared only in part: " +
       (count(d.records_removed) === null ? "records" : many(d.records_removed, "record")) +
       " went before the system kept a file.",
-    arm_step: d => (board => (d.step === "request" ? "Asked " + board + " for an arm code." :
+    arm_step: d => (board => d.not_known === true ? "Tried to send " + armStep(d.step) + " to " + board + "." + TRIED :
+      (d.step === "request" ? "Asked " + board + " for an arm code." :
       d.step === "confirm" ? "Sent an arm code to " + board + "." :
       d.step === "status" ? "Asked " + board + " whether it is armed." :
       d.step === "disarm" ? "Sent disarm to " + board + "." :
@@ -258,11 +278,21 @@
       (Array.isArray(d.what) && d.what.some(said) ? " The app had seen " + d.what.filter(said).join(" and ") +
         " run there and not stop." : "") +
       (d.armed === true ? " The board there had said it was armed." : ""),
+    update_install_started: d => "Asked to download and check the update" + named(d.tag) + ".",
+    update_handed_over: d => "The update" + named(d.tag) + " was handed to the helper that " +
+      "puts it in place after the app has closed.",
   };
 
+  /* A write under not_known raised after it began and may have reached the device. */
   function sent(d, how) {
-    return "Sent" + named(d.port, " to ") + how + ": " + said(d.command) +
-      (d.secret_removed === true ? " (a password was left out of this record)" : "");
+    const unsure = said(d.not_known);
+    return (unsure ? "Tried to send" : "Sent") + named(d.port, " to ") + how + ": " + (unsure || said(d.command)) +
+      (d.secret_removed === true ? " (a password was left out of this record)" : "") + (unsure ? "." + TRIED : "");
+  }
+
+  function armStep(step) {
+    return step === "request" ? "a request for an arm code" : step === "confirm" ? "an arm code" :
+      step === "status" ? "a question about its arm state" : step === "disarm" ? "disarm" : "a step of the arm gate";
   }
 
   /* Leave the source and repeat count to sentence() even for unknown actions. */
@@ -322,7 +352,7 @@
 
   function trailWarning(log) {
     if (!log || typeof log !== "object") return "";
-    if (said(log.message)) return said(log.message);
+    if (message(log.message)) return log.message;
     const gaps = [];
     if (log.full === true) gaps.push("The activity log is full. New activity may not be written.");
     if (log.not_written !== null && log.not_written !== undefined) {
@@ -479,8 +509,7 @@
     }
 
     const refusal = answer => (answer.status === 0 ? NO_ANSWER :
-      answer.data && typeof answer.data.message === "string" && answer.data.message ? answer.data.message :
-        "The app refused and gave no reason.");
+      (answer.data && message(answer.data.message)) || "The app refused and gave no reason.");
 
     /* Overlapping requests could replace the result of a clear. */
     function doing(work) {
@@ -498,7 +527,15 @@
       }));
     }
 
-    refreshButton.addEventListener("click", () => { checked.textContent = ""; say(""); refresh(); });
+    refreshButton.addEventListener("click", () => {
+      // A read works remotely too, so it cannot establish permission to clear.
+      // Keep a refusal until refresh, then let the next clear ask again.
+      elsewhere = false;
+      elsewhereNote.textContent = ELSEWHERE;
+      checked.textContent = "";
+      say("");
+      refresh();
+    });
     checkButton.addEventListener("click", () => {
       doing(() => ask("/api/activity-log/check", {}).then(answer => {
         checked.textContent = answer.ok ? verdict(answer.data) : refusal(answer);
@@ -519,7 +556,7 @@
           const statusWarning = recorded === "not_written" ?
             "The clear was not recorded in the activity log." : recorded === "unconfirmed" ?
               "The system did not confirm that the clear record is on disk." : "";
-          const nextWarning = said(answer.data.message) || statusWarning || trailWarning(answer.data);
+          const nextWarning = message(answer.data.message) || statusWarning || trailWarning(answer.data);
           if (nextWarning) warningText = nextWarning;
           say("The log is cleared." + (count(answer.data.removed) === null ? "" :
             " " + many(answer.data.removed, "record") + " went.") +
@@ -529,6 +566,7 @@
           say("The app may have cleared the log, but its answer could not be read. Refresh to see what remains.");
         } else if (answer.data && answer.data.error === "not_here") {
           elsewhere = true;
+          elsewhereNote.textContent = message(answer.data.message) || ELSEWHERE;
           clearing = false;
           say("");
         } else if (answer.data && answer.data.error === "not_proved") {

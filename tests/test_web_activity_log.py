@@ -1132,6 +1132,10 @@ def a_hold(file) -> OSError:
     return OSError(errno.EBUSY, "The file is open in another program", str(file))
 
 
+#: What the system said of the file it held, as the page is told it after the words for a hold.
+SAID = " The system said: The file is open in another program."
+
+
 def holding_the_first_older_file(holding):
     real_unlink, real_replace = Path.unlink, audit_trail.os.replace
 
@@ -1162,17 +1166,17 @@ def test_the_page_is_told_when_a_held_file_stops_the_log_recording(home, full, m
         count = home.root / "audit-trail.jsonl.unwritten"
         kept = count.read_bytes()
         count.write_bytes(b"not json")
-        assert full.log()["message"] == (activity_api.HELD + " An unknown number of records "
-                                         "were not written.")
+        assert full.log()["message"] == (activity_api.HELD + SAID + " An unknown number of "
+                                         "records were not written.")
         count.write_bytes(kept)
 
     assert said == [
         (1, "The activity log could not write its last record: a file of the log was held by "
-            "another program. Closing that program lets the log record again. 1 record was not "
-            "written."),
+            "another program. Closing that program lets the log record again. The system said: "
+            "The file is open in another program. 1 record was not written."),
         (2, "The activity log could not write its last record: a file of the log was held by "
-            "another program. Closing that program lets the log record again. 2 records were "
-            "not written.")]
+            "another program. Closing that program lets the log record again. The system said: "
+            "The file is open in another program. 2 records were not written.")]
     assert full.trail.verify_integrity() == (True, -1)
 
     full.trail.record("app_start")
@@ -1193,7 +1197,7 @@ def test_a_hold_is_said_of_the_last_record_and_not_as_so_now(home, full, monkeyp
     # Only a new write can tell us that the other program released the file.
     shown = full.log()
 
-    assert shown["message"] == activity_api.HELD + " 1 record was not written."
+    assert shown["message"] == activity_api.HELD + SAID + " 1 record was not written."
     assert "is not recording" not in shown["message"]
 
 
@@ -1238,11 +1242,10 @@ def test_the_page_is_told_when_the_system_did_not_confirm_the_last_record(rig, m
     assert rig.log()["message"] is None
 
 
-def test_a_torn_line_a_full_disk_keeps_from_being_mended_is_not_said_to_be_held(
+def test_a_lost_line_end_a_full_disk_keeps_from_being_given_back_is_not_said_to_be_held(
         rig, monkeypatch):
     rig.trail.record("app_start")
-    with rig.trail.path.open("ab") as fh:
-        fh.write(b'{"timestamp": "torn')
+    rig.trail.path.write_bytes(rig.trail.path.read_bytes()[:-1])
     real = audit_trail._atomic_write_bytes
 
     def full_disk(where, data):

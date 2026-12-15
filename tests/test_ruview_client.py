@@ -162,7 +162,7 @@ def test_recordings_come_newest_first_without_the_servers_path(fake):
         "newer": {"size_bytes": 52011, "frames": 120, "modified_epoch": 1794445212},
     }
 
-    assert client.list_recordings(server(fake)) == [
+    assert client.list_recordings(server(fake)).rows == [
         {"id": "newer", "size_bytes": 52011, "frames": 120, "modified_epoch": 1794445212},
         {"id": "older", "size_bytes": 100, "frames": 10, "modified_epoch": 1794445000},
     ]
@@ -201,8 +201,9 @@ def test_rows_that_are_not_objects_are_left_out(fake):
                                                            {"id": "kept", "frames": "many"}]})
 
     assert [node["node_id"] for node in client.read_nodes(server(fake))] == [5]
-    assert client.list_recordings(server(fake)) == [
-        {"id": "kept", "size_bytes": None, "frames": None, "modified_epoch": None}]
+    assert client.list_recordings(server(fake)) == client.Listing(
+        rows=[{"id": "kept", "size_bytes": None, "frames": None, "modified_epoch": None}],
+        left_out=3)
 
 
 @pytest.mark.parametrize("body", [b"not json", b"[1, 2]", b'"text"', b"\xff\xfe"])
@@ -249,6 +250,16 @@ def test_a_server_that_takes_the_connection_and_never_answers_is_a_timeout(fake,
     with pytest.raises(RuViewError) as refused:
         client.read_status(server(fake))
     assert refused.value.kind == "timeout" and "did not answer in time" in str(refused.value)
+
+
+def test_a_connection_that_breaks_before_the_answer_is_no_answer(fake):
+    fake.lost = {"/health/ready"}
+
+    with pytest.raises(RuViewError) as broke:
+        client.read_status(server(fake))
+    assert broke.value.kind == "no_answer"
+    assert str(broke.value) == "The connection to the RuView server broke before it answered."
+    assert fake.count("/health/ready") == 1, "the request went"
 
 
 def test_a_wrong_token_is_unauthorized_and_the_right_one_reads():
@@ -311,7 +322,7 @@ def test_start_and_stop_return_the_servers_reply(fake):
     stopped = client.stop_recording(server(fake))
     assert stopped["success"] is True and stopped["recording_id"] == "walk-01"
     assert stopped["duration_secs"] == 0
-    assert [row["id"] for row in client.list_recordings(server(fake))] == ["walk-01"]
+    assert [row["id"] for row in client.list_recordings(server(fake)).rows] == ["walk-01"]
 
 
 def test_start_while_one_is_active_returns_the_failure_and_does_not_raise(fake):
@@ -335,6 +346,69 @@ def test_an_internal_error_of_the_server_is_a_reply_like_any_other(fake):
     reply = client.start_recording(server(fake), "walk-02")
 
     assert reply["success"] is False and reply["error"] == "internal_error"
+
+
+@pytest.mark.parametrize("body", [b"{}", b'{"success": "true"}', b'{"success": null}',
+                                  b'{"success": 1, "recording_id": "walk-01"}'])
+def test_a_command_reply_that_does_not_say_true_or_false_may_have_been_done(fake, body):
+    fake.after["/api/v1/recording/start"] = (200, body)
+
+    with pytest.raises(RuViewError) as unsure:
+        client.start_recording(server(fake), "walk-01")
+
+    assert unsure.value.kind == "bad_reply" and unsure.value.maybe_done is True
+    assert str(unsure.value) == "The server's reply did not say whether it did it."
+    assert fake.recording_current_id == "walk-01", "the server did begin"
+    assert fake.count("/api/v1/recording/start") == 1, "a start is never sent twice"
+
+
+@pytest.mark.parametrize("status", [400, 404, 405, 415, 422])
+def test_a_status_the_server_answers_before_its_handler_runs_was_not_done(fake, status):
+    instead(fake, "/api/v1/recording/start", b"", status=status)
+
+    with pytest.raises(RuViewError) as refused:
+        client.start_recording(server(fake), "walk-01")
+
+    assert refused.value.kind == "bad_reply" and refused.value.maybe_done is False
+    assert f"HTTP {status}" in str(refused.value)
+
+
+@pytest.mark.parametrize("status, body", [(500, b"broken"), (503, b""), (403, b""), (429, b""),
+                                          (201, b"{}"), (302, b""), (200, b"not json"),
+                                          (200, b"[]"), (200, b"\xff\xfe"),
+                                          pytest.param(200, b"{}" + b" " * (1024 * 1024),
+                                                       id="200-larger-than-a-reply")])
+def test_any_other_answer_once_the_request_went_may_have_been_done(fake, status, body):
+    fake.after["/api/v1/recording/start"] = (status, body)
+
+    with pytest.raises(RuViewError) as unsure:
+        client.start_recording(server(fake), "walk-01")
+
+    assert unsure.value.kind == "bad_reply" and unsure.value.maybe_done is True
+    assert fake.count("/api/v1/recording/start") == 1
+
+
+def test_which_failures_may_have_been_done(fake, monkeypatch):
+    target = server(fake)
+
+    def failure(**hooks):
+        for hook, value in hooks.items():
+            setattr(fake, hook, value)
+        with pytest.raises(RuViewError) as failed:
+            client.stop_recording(target)
+        for hook in hooks:
+            setattr(fake, hook, type(getattr(fake, hook))())
+        return failed.value.kind, failed.value.maybe_done
+
+    stop = "/api/v1/recording/stop"
+    monkeypatch.setattr(client, "TIMEOUT_SECONDS", 0.5)
+    assert failure(lost={stop}) == ("no_answer", True)
+    assert failure(late={stop}) == ("timeout", True)
+    assert failure(instead={stop: (401, b"")}) == ("unauthorized", False)
+    assert failure(instead={stop: (421, b"")}) == ("host_refused", False)
+    fake.stop()
+    assert failure() == ("unreachable", False)
+    assert fake.requests == [("POST", stop)] * 4
 
 
 @pytest.mark.parametrize("name", ["", " ", "a/b", "..", ".hidden", "-x", "a b", "x" * 65,

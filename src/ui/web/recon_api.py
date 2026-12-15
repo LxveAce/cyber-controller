@@ -10,13 +10,13 @@ import csv
 import dataclasses
 import io
 import ipaddress
-from pathlib import PurePath, PurePosixPath, PureWindowsPath
+from pathlib import PurePath
 from typing import Any, Callable, ContextManager
 
 from flask import Response, jsonify, request, send_file, session
 
 from src.config import settings as app_settings
-from src.core import flash_inventory, safety
+from src.core import flash_inventory, local_paths, safety
 from src.core.recon import builtin_scan, inventory, nmap_command, radio, radio_net
 from src.core.recon import targets as target_parser
 from src.core.recon.compare import compare_scans
@@ -24,6 +24,7 @@ from src.core.recon.model import Scan, scan_to_json
 from src.core.recon.nmap_xml import NmapXmlError
 from src.core.recon.radio_model import Sighting
 from src.core.recon.service import ReconBusy, ReconService
+from src.ui.web import gate_api
 
 IMPORT_MAX_BYTES = 64 * 1024 * 1024
 _READ_CHUNK = 256 * 1024
@@ -97,7 +98,11 @@ class _Plan:
         body: dict[str, Any] = {"level": self.level, "reasons": self.reasons, "notes": self.notes}
         if self.command is not None:
             full = dataclasses.replace(self.command, args=(*self.command.args, *self.nmap_targets))
-            body["argv"] = nmap_command.build_argv(full, "nmap", "nmap.xml")
+            # What the app adds is read from the typed words; the person's own words are shown
+            # as the scan will keep them.
+            argv = nmap_command.build_argv(full, "nmap", "nmap.xml")
+            body["argv"] = [*argv[:len(argv) - len(full.args)],
+                            *nmap_command.kept_words(full.args)]
         if self.estimate is not None:
             body["estimate"] = self.estimate
         return body
@@ -331,24 +336,18 @@ def _summary(scan: Scan) -> dict:
     return data
 
 
-def _local_program_path(path: str) -> bool:
-    """An absolute path on a drive of this computer: no network share, no device path."""
-    windows = PureWindowsPath(path)
-    if len(windows.drive) == 2 and windows.drive[1] == ":" and windows.root:
-        return True
-    return path.startswith("/") and not path.startswith("//") and PurePosixPath(path).is_absolute()
-
-
 def register(app, *, service: ReconService, requires_auth, requires_csrf, requires_csrf_header,
              audit: Callable[..., None], load_settings: Callable[[], dict],
              patch_settings: Callable[[dict], dict],
-             starting: Callable[[], ContextManager[bool]], local_only: bool) -> None:
+             starting: Callable[[], ContextManager[bool]], local_only: bool,
+             behind_proxy: bool) -> None:
     """Add the ``/api/recon`` routes to *app*.
 
     *starting* is entered around the start of a scan. It yields false once the app has begun
-    to close, and no scan is started then. *local_only* says the app is open to this computer
-    only. Choosing the program that is run as Nmap is allowed in that case alone: over a
-    network it would let a signed-in device pick any program on this computer and run it.
+    to close, and no scan is started then. Choosing the program that is run as Nmap is allowed
+    only when *local_only* says the app is open to this computer alone and the request was made
+    here, as ``gate_api.asked_here`` takes the two flags: from a device on the network, or
+    through a proxy, it would let that device pick any program on this computer and run it.
     """
 
     def refusals(view):
@@ -413,14 +412,14 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
         if not isinstance(data, dict) or set(data) - {"path", "_csrf"}:
             raise _invalid(
                 "path", "Send the path of the Nmap program, or an empty path to clear it.")
-        if not local_only:
-            return jsonify({"error": "local_only", "message":
-                            "The Nmap path can be set only while the app is open to this "
-                            "computer alone."}), 403
+        if not (local_only and gate_api.made_here(behind_proxy)):
+            return jsonify({"error": "local_only", "message": gate_api.only_here(
+                "The Nmap program is chosen", behind_proxy, local_only)}), 403
         path = _text(data, "path", limit=_MAX_TEXT, required=False).strip()
         if path:
-            if not _local_program_path(path):
-                raise _invalid("path", "Give the full path of a file on this computer.")
+            refused = local_paths.refusal(path)
+            if refused:
+                raise _invalid("path", refused)
             if PurePath(path).name.lower() not in ("nmap", "nmap.exe"):
                 raise _invalid("path", "The file must be named nmap or nmap.exe.")
             found = service.nmap(path)
@@ -493,7 +492,9 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
             record("recon_start", scan=scan.id, engine="radio", board=plan.board, mode=plan.mode,
                    **what)
         else:
-            record("recon_start", scan=scan.id, engine=plan.engine, targets=plan.targets_text,
+            # An Nmap scan's targets as its record keeps them: they can hold a password.
+            targets = " ".join(scan.targets) if plan.engine == "nmap" else plan.targets_text
+            record("recon_start", scan=scan.id, engine=plan.engine, targets=targets,
                    level=plan.level)
         return jsonify({"scan": _summary(scan)}), 202
 

@@ -3,6 +3,9 @@ from __future__ import annotations
 import re
 import shlex
 from dataclasses import dataclass
+from typing import NamedTuple
+
+from src.core.command_secrets import REMOVED
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,32 @@ def _short_options(token: str):
             yield option, token[index + 1:]
             return
         yield option, ""
+
+
+#: The format options other than the app's own -oX and -oA. Each writes the file named by the
+#: next word, or prints its format into Nmap's own output when that word is -.
+_FORMAT_OPTION = re.compile(r"--?o[NGSMH]")
+OWN_OUTPUT_FILE = (
+    "Nmap may read {token} as an option that writes an output file of its own, so it is "
+    "refused. Cyber Controller keeps the scan's result: Output shows what Nmap printed, and "
+    "Export gives XML, JSON or CSV. To see another of Nmap's formats in Output, give - as its "
+    "file, as in -oG -. Write a long option with two hyphens, such as --open.")
+
+
+def _writes_output_file(args: list[str], index: int) -> bool:
+    """Whether Nmap may read the word at *index* as an option that writes an output file.
+
+    Nmap reads -oNfile as the old one-letter -o with a file named Nfile. So a format option
+    writes nothing only when - is the next word, or its value after two hyphens (--oG=-). The
+    app keeps no list of Nmap's long names, so a one-hyphen word whose letters reach o or m
+    before a letter that takes a value is taken for -o or -m: -open is refused."""
+    token = args[index]
+    if _FORMAT_OPTION.match(token):
+        following = args[index + 1] if index + 1 < len(args) else ""
+        printed = (_FORMAT_OPTION.fullmatch(token) and following == "-"
+                   or re.fullmatch(r"--o[NGSMH]=-", token))
+        return not printed
+    return any(option in {"o", "m"} for option, _value in _short_options(token))
 
 
 def classify(args: tuple[str, ...], *, public_targets: bool = False) -> NmapCommand:
@@ -136,18 +165,187 @@ def parse_command(text: str) -> NmapCommand:
         raise NmapCommandError("The command has an invalid quote or escape.") from error
     if args and args[0].lower() in {"nmap", "nmap.exe"}:
         args.pop(0)
-    for token in args:
+    for index, token in enumerate(args):
         if token == "--":
             break
         name = _long_name(token)
-        if token.startswith("-oX") or name == "--oX":
-            raise NmapCommandError(f"Option {token} is reserved for CC's XML output; use Export.")
-        if token.startswith("-oA") or name == "--oA":
-            raise NmapCommandError(f"Option {token} would replace CC's scan output; use Export.")
+        # With anything attached to one hyphen, -oXscan.xml is the old -o and its own file.
+        whole = token.startswith("--") or token in {"-oX", "-oA"}
+        if whole and name == "--oX":
+            raise NmapCommandError(
+                f"Option {_refused(args, index)} is reserved for CC's XML output; use Export.")
+        if whole and name == "--oA":
+            raise NmapCommandError(
+                f"Option {_refused(args, index)} would replace CC's scan output; use Export.")
+        if _writes_output_file(args, index):
+            raise NmapCommandError(OWN_OUTPUT_FILE.format(token=_refused(args, index)))
         if len(name) >= 5 and "--resume".startswith(name):
             raise NmapCommandError(
-                f"Option {token} resumes another scan; start a new scan instead.")
+                f"Option {_refused(args, index)} resumes another scan; start a new scan instead.")
     return classify(tuple(args))
+
+
+def _refused(args: list[str], index: int) -> str:
+    """The word at *index* as a refusal names it: as the record keeps it, and only its leading
+    hyphens and letters when that still holds an @, where a password may stand that the record
+    cannot tell from the rest."""
+    word = kept_words(args)[index]
+    return re.match(r"[-A-Za-z]*", word).group() if "@" in word else word
+
+
+#: Where an address begins in a word: at its start, or after the comma of a list or the = of an
+#: option, as in --proxies=http://...
+_ADDRESS = re.compile(r"(?:^|(?<=[,=]))[A-Za-z][A-Za-z0-9+.-]*://")
+#: What follows <scheme>:// in an address with a password: <name>:<password>@<rest>.
+_PASSWORD = re.compile(r"[^/:@]*:(.*)@", re.DOTALL)
+
+
+class _Cut(NamedTuple):
+    """A stretch of a word that the record takes out. *pairs* marks a value of --script-args,
+    whose name=value pairs each hold a value of their own."""
+    start: int
+    end: int
+    pairs: bool = False
+
+
+def _passwords(word: str) -> tuple[_Cut, ...]:
+    """Each password written inside an address in *word*, alone or in a list joined by commas.
+    A password may hold an @ of its own, so it runs to the last @ before the next address."""
+    found = list(_ADDRESS.finditer(word))
+    cuts = []
+    for address, following in zip(found, [*found[1:], None]):
+        password = _PASSWORD.match(word, address.end(),
+                                   following.start() if following else len(word))
+        if password:
+            cuts.append(_Cut(*password.span(1)))
+    return tuple(cuts)
+
+
+def _bounce(value: str, start: int, whole: bool) -> tuple[_Cut, ...]:
+    """The password in the value of -b, which begins at *start* of its word. Nmap's form is
+    <username>:<password>@<server>:<port>, and <username>:<password>@ may be left out. With an
+    @ and no colon before it, the parts cannot be told, and the whole value goes. With no @,
+    it goes only when *whole* is asked for."""
+    last = value.rfind("@")
+    if last < 0:
+        return (_Cut(start, start + len(value)),) if whole else ()
+    colon = value.find(":", 0, last)
+    if colon < 0:
+        return (_Cut(start, start + len(value)),)
+    return (_Cut(start + colon + 1, start + last),)
+
+
+def _masks(words: list[str] | tuple[str, ...], *,
+           whole_bounce: bool = False) -> list[tuple[_Cut, ...]]:
+    """For each word, the stretches of it the record takes out, none when it keeps it whole.
+    With *whole_bounce*, a value of -b with no password is taken out too.
+
+    The value of --script-args goes: a script's password is given there, and where it ends
+    inside the value cannot be told without Nmap's own syntax for script arguments, so the
+    whole value goes. Nmap reads the next word as the value when none follows =, also when
+    that word is a target. After -- the app reads no option, but a person who wrote a password
+    there wrote a password, so the record reads those words the same. So it does a password
+    inside an address, <scheme>://<name>:<password>@<rest>, wherever it stands, and the
+    password of -b, attached to it, in a group such as -Fb, or the next word."""
+    masks = [_passwords(word) for word in words]
+    for index, word in enumerate(words):
+        bounce = next((value for letter, value in _short_options(word) if letter == "b"), None)
+        if bounce:
+            masks[index] = _bounce(bounce, len(word) - len(bounce), whole_bounce)
+        elif bounce is not None and index + 1 < len(words):
+            masks[index + 1] = _bounce(words[index + 1], 0, whole_bounce)
+    # Read after -b, so that a value of --script-args that reads like -b still goes whole.
+    for index, word in enumerate(words):
+        name, equals, _value = word.partition("=")
+        option = _long_name(name)
+        if len(option) > len("--script") and "--script-args".startswith(option):
+            if equals:
+                masks[index] = (_Cut(len(name) + 1, len(word), pairs=True),)
+            elif index + 1 < len(words):
+                masks[index + 1] = (_Cut(0, len(words[index + 1]), pairs=True),)
+    return masks
+
+
+def _kept(word: str, cuts: tuple[_Cut, ...]) -> tuple[str, ...]:
+    """The parts of *word* the record keeps around *cuts*."""
+    edges = [0, *(edge for cut in cuts for edge in (cut.start, cut.end)), len(word)]
+    return tuple(word[start:end] for start, end in zip(edges[::2], edges[1::2]))
+
+
+def _masked(kept: tuple[str, ...]) -> str:
+    return REMOVED.join(shlex.quote(part) if part else "" for part in kept)
+
+
+def kept_words(args: list[str] | tuple[str, ...]) -> list[str]:
+    """Each word of *args* as the record keeps it, not quoted."""
+    return [REMOVED.join(_kept(word, cuts)) for word, cuts in zip(args, _masks(args))]
+
+
+#: The shortest value taken out of what Nmap prints. A shorter one, such as a script argument
+#: of yes or 1, would take out pieces of words all through its lines.
+SHORTEST_TAKEN = 4
+
+
+def _pair_values(value: str):
+    """The value of each name=value pair of a --script-args value, and that value without one
+    pair of quotes around it. Nmap's syntax there is name=value pairs joined by commas."""
+    for piece in value.split(","):
+        _name, equals, pair = piece.partition("=")
+        if equals:
+            yield pair
+            if len(pair) >= 2 and pair[0] == pair[-1] and pair[0] in "\"'":
+                yield pair[1:-1]
+
+
+def taken(args: tuple[str, ...]) -> tuple[str, ...]:
+    """What the record takes out of *args*, and each value of a --script-args pair, of
+    ``SHORTEST_TAKEN`` characters or more: what is taken out of the lines Nmap prints."""
+    values = []
+    for word, cuts in zip(args, _masks(args)):
+        for cut in cuts:
+            value = word[cut.start:cut.end]
+            values += [value, *(_pair_values(value) if cut.pairs else ())]
+    return tuple(dict.fromkeys(value for value in values if len(value) >= SHORTEST_TAKEN))
+
+
+def without_taken(text: str, values: tuple[str, ...]) -> str:
+    """*text* with each of *values* written as [removed], the longest first, so that a value
+    that is part of a longer one does not leave the rest of it."""
+    if not values:
+        return text
+    longest_first = sorted(values, key=len, reverse=True)
+    return re.sub("|".join(re.escape(value) for value in longest_first), REMOVED, text)
+
+
+def recorded(args: tuple[str, ...]) -> str:
+    """The command as a scan keeps it: ``nmap`` and each word of *args* as ``shlex.join``
+    quotes it, with a secret written as [removed]."""
+    return " ".join(("nmap", *(_masked(_kept(word, cuts)) if cuts else shlex.quote(word)
+                               for word, cuts in zip(args, _masks(args)))))
+
+
+#: A word of the command line Nmap writes into the root of its XML: it ends at whitespace
+#: outside double quotes, and a backslash takes the next character as it is. A quote that is
+#: never closed runs to the end of the line.
+_LINE_WORD = re.compile(r'(?:\\(?:.|\Z)|"(?:\\(?:.|\Z)|[^"\\])*"?|[^ \t\n\r\f\v"\\])+',
+                        re.DOTALL)
+_LINE_QUOTING = re.compile(r'\\(.)|"', re.DOTALL)
+
+
+def recorded_line(line: str) -> str:
+    """The command line of an Nmap XML file as a scan keeps it: *line* as it is up to its
+    first secret, then [removed], and nothing after it.
+
+    Where a word of the line ends is only as good as the file's quoting, and a file need not
+    be Nmap's: a value with a blank that was not quoted runs on into the words after it. So
+    nothing after a secret is kept, and a value of -b goes also when it holds no password."""
+    found = list(_LINE_WORD.finditer(line))
+    words = [_LINE_QUOTING.sub(lambda quoting: quoting.group(1) or "", match.group())
+             for match in found]
+    for match, word, cuts in zip(found, words, _masks(words, whole_bounce=True)):
+        if cuts:
+            return line[:match.start()] + _masked((word[:cuts[0].start], ""))
+    return line
 
 
 def build_argv(command: NmapCommand, binary: str, xml_path: str) -> list[str]:

@@ -51,6 +51,8 @@ class TrackedWork:
 
 
 def close_work_facts(kind: str, phase: str) -> tuple[str, bool]:
+    if kind == "qFlipper backup":
+        return "The backup folder would be left incomplete.", False
     if kind == "OS image":
         if phase in ("writing", "read-back"):
             return "The drive may be incomplete and need another write.", False
@@ -82,12 +84,20 @@ class DesktopCloseHold:
         self._stopped: tuple[CloseWork, ...] = ()
         self._wait_started = False
         self._forced = False
-        self._safe_notified = False
+        # Avoid duplicate close requests. The window resets this flag if it can't close.
+        self._window_closing = False
+        self._has_window = False
         self._on_safe: Callable[[], None] = lambda: None
         self._on_error: Callable[[], None] = lambda: None
 
     def on_safe(self, callback: Callable[[], None]) -> None:
         self._on_safe = callback
+        self._has_window = True
+
+    @property
+    def has_window(self) -> bool:
+        """Whether a window has given the hold its close. The browser launch has none."""
+        return self._has_window
 
     def on_error(self, callback: Callable[[], None]) -> None:
         self._on_error = callback
@@ -114,21 +124,43 @@ class DesktopCloseHold:
                              self._wait_started)
 
     def request(self) -> CloseDecision:
+        """The window's own close asks. Told no, the window stays open and is told again later."""
         with self._lock:
-            if self._forced:
-                return self._decision()
-            stopped = self._before_request() or []
-            self._stopped += tuple(CloseWork("OS image", target, "stopped",
-                                             "Nothing was written to this drive.", True)
-                                   for target in stopped)
-            if not self._active() and not self._stopped:
-                if self._started:
-                    self._error = ""
-                else:
-                    self._begin()
-            answer = self._decision()
-            self._requested = not answer.may_close
+            answer = self._request()
+            self._window_closing = answer.may_close
+            return answer
+
+    def quit(self) -> CloseDecision:
+        """request(), asked from a page: when the window may close, it is told to, once."""
+        with self._lock:
+            answer = self._request()
+            close = answer.may_close and self._tell_window()
+        # The window's close asks the hold again, from the window's own thread.
+        if close:
+            self._on_safe()
+        return answer
+
+    def _tell_window(self) -> bool:
+        """Mark the window's close under way. True when the window has yet to be told."""
+        tell = not self._window_closing
+        self._window_closing = True
+        return tell
+
+    def _request(self) -> CloseDecision:
+        if self._forced:
             return self._decision()
+        stopped = self._before_request() or []
+        self._stopped += tuple(CloseWork("OS image", target, "stopped",
+                                         "Nothing was written to this drive.", True)
+                               for target in stopped)
+        if not self._active() and not self._stopped:
+            if self._started:
+                self._error = ""
+            else:
+                self._begin()
+        answer = self._decision()
+        self._requested = not answer.may_close
+        return self._decision()
 
     def dismiss(self) -> CloseDecision:
         with self._lock:
@@ -165,8 +197,7 @@ class DesktopCloseHold:
             except Exception as exc:
                 self._error = str(exc)
             self._forced = True
-            notify = not self._safe_notified
-            self._safe_notified = True
+            notify = self._tell_window()
             answer = self._decision()
         if notify:
             self._on_safe()
@@ -188,8 +219,7 @@ class DesktopCloseHold:
         else:
             with self._lock:
                 self._wait_started = False
-                notify = not self._safe_notified
-                self._safe_notified = True
+                notify = self._tell_window()
             if notify:
                 self._on_safe()
 

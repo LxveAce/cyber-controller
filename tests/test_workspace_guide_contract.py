@@ -504,3 +504,70 @@ def test_a_changed_route_is_rejected(workspace, monkeypatch, tmp_path):
     evidence = Evidence((app, client, page, pool), monkeypatch, tmp_path)
     with pytest.raises(AssertionError):
         evidence.check_guide_route()
+
+
+RUVIEW_GUIDE = GUIDE.parent / "ruview-workspace-operator.md"
+RUVIEW_PAGE = GUIDE.parents[1] / "src/ui/web/static/ruview_panel.js"
+#: What the RuView guide has to tell a person, each in its own words.
+RUVIEW_GUIDE_SAYS = (
+    "adds `_` and six characters that no recording on the server's list has",
+    "up to 57 characters",
+    "up to 64 characters",
+    "can still be written over, and only the server could rule that out",
+    "the start still goes and the answer says the name was not checked",
+    "or holds a row the app cannot read",
+    "So is the start when the list cannot be read whole",
+    "cannot tell whether the server began recording",
+    "cannot tell whether the recording stopped",
+    "gets no answer it can read from the app itself",
+    "stays so until a start or a stop is answered",
+    "If a proxy or another program between the app and the server changes an answer, the app "
+    "cannot know that",
+    "stops whatever it is recording",
+    "deleted and limited on the RuView server, with its own tools",
+    "does not stop a recording",
+)
+NO_OVERWRITE_PROMISE = re.compile(
+    r"cannot (be )?(written|write) over|cannot (be )?overwrit|never (be )?(written|write)s? over|"
+    r"never overwrit", re.IGNORECASE)
+
+
+def _ruview_page():
+    source = RUVIEW_PAGE.read_text(encoding="utf-8")
+    controls = (set(re.findall(r'el\("button", "[^"]*", "([^"]+)"\)', source))
+                | set(re.findall(r'field\("([^"]+)"', source)))
+    calls = ({(path, "GET") for path in re.findall(r'getJSON\("(/api/ruview/[a-z/]+)"', source)}
+             | {(path, "POST") for path in re.findall(
+                 r'(?:postJSON|recorderCall)\("(/api/ruview/[a-z/]+)"', source)})
+    return controls, calls
+
+
+def test_the_ruview_guide_names_only_controls_the_page_builds_and_each_has_its_route(workspace):
+    app = workspace[0]
+    controls, calls = _ruview_page()
+    named = re.findall(r"\*\*([^*]+)\*\*", RUVIEW_GUIDE.read_text(encoding="utf-8"))
+
+    for name in named:
+        assert name in controls, f"The guide names {name}, which the page does not build."
+    for name in ("Start", "Stop recording", "Refresh list", "Use this exact name",
+                 "Name for a new recording", "RuView server address", "Save"):
+        assert name in named, f"The guide does not say what {name} does."
+    assert {path for path, _method in calls} == {
+        "/api/ruview/config", "/api/ruview/state", "/api/ruview/recordings",
+        "/api/ruview/recording/start", "/api/ruview/recording/stop"}
+    for path, method in calls:
+        _route(app, path, method)
+
+
+def test_the_ruview_guide_says_what_the_recorder_does_and_promises_no_more():
+    text = " ".join(RUVIEW_GUIDE.read_text(encoding="utf-8").split())
+
+    for words in RUVIEW_GUIDE_SAYS:
+        assert words in text, words
+    changelog = (GUIDE.parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
+    for name, said in (("guide", RUVIEW_GUIDE.read_text(encoding="utf-8")),
+                       ("page", RUVIEW_PAGE.read_text(encoding="utf-8")),
+                       ("changelog", "\n".join(line for line in changelog.splitlines()
+                                               if "RuView" in line))):
+        promise = NO_OVERWRITE_PROMISE.search(said)
+        assert promise is None, (name, promise and promise.group(0))

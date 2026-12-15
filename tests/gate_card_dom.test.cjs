@@ -34,7 +34,7 @@ async function page({ state = NONE, drives = ['E:\\'], fixed = [], duress = DURE
     const sent = options.body ? JSON.parse(options.body) : undefined;
     calls.push({ url, method: options.method || 'GET', body: sent, headers: options.headers || {} });
     if (url in answers) {
-      const made = typeof answers[url] === 'function' ? answers[url](sent, world) : answers[url];
+      const made = typeof answers[url] === 'function' ? await answers[url](sent, world) : answers[url];
       if (made === 'no answer') throw new Error('the app is gone');
       return reply(made.status, made.body);
     }
@@ -157,6 +157,121 @@ test('from another computer the card says where the gate is changed, and offers 
   assert.match(p.texts().join('\n'), /changed only at this computer/);
   assert.deepEqual(all(p.root, node => node.tagName === 'BUTTON' && node.shown), []);
   assert.ok(!p.field('gate-current').shown);
+});
+
+// A local browser reached the app through another hostname.
+const HERE_BY_ANOTHER_NAME = "The access gate is changed only at this computer: in the app's own window, or in a " +
+  'browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost ' +
+  'with the same port.';
+const elsewhereShown = p => all(p.root, node => node.shown && node.className === 'footnote' &&
+  [HERE_BY_ANOTHER_NAME, gate.ELSEWHERE].includes(node.own)).map(node => node.own);
+
+test('a refusal here shows the words the app sent, with the address that works', async () => {
+  const told = { status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } };
+  const loaded = await page({ state: withPassword(), answers: { '/api/gate/drives': told } });
+  assert.deepEqual(elsewhereShown(loaded), [HERE_BY_ANOTHER_NAME]);
+  assert.deepEqual(all(loaded.root, node => node.tagName === 'BUTTON' && node.shown), []);
+
+  const changed = await page({ answers: { '/api/gate/password': told } });
+  changed.type('gate-new-password', 'one');
+  changed.type('gate-new-password-again', 'one');
+  await changed.press('Set a password');
+  assert.deepEqual(elsewhereShown(changed), [HERE_BY_ANOTHER_NAME]);
+  assert.equal(changed.said(), '');
+});
+
+test('a refusal here with no words of its own says where the gate is changed, as before', async () => {
+  for (const body of [{ error: 'not_here' }, { error: 'not_here', message: '' }, { error: 'not_here', message: 7 },
+    { error: 'not_here', message: null }, { error: 'not_here', message: { said: 'an object' } },
+    { error: 'not_here', message: ['a list'] }]) {
+    const p = await page({ state: withPassword(), answers: { '/api/gate/drives': { status: 403, body } } });
+    assert.deepEqual(elsewhereShown(p), [gate.ELSEWHERE], JSON.stringify(body));
+  }
+});
+
+test('the words a refusal sent are shown as text, never as markup', async () => {
+  const message = '<img src=x onerror="alert(1)"> & <b>bold</b>';
+  const p = await page({ answers: { '/api/gate/drives': { status: 403, body: { error: 'not_here', message } } } });
+  assert.equal(all(p.root, node => node.shown && node.own === message).length, 1);
+  assert.deepEqual(all(p.root, node => 'innerHTML' in node), []);
+});
+
+test('an answer that is no refusal here leaves the card as it was', async () => {
+  for (const answer of [{ status: 403, body: { error: 'not_proved', message: HERE_BY_ANOTHER_NAME } },
+    { status: 500, body: { error: 'not_here_at_all', message: HERE_BY_ANOTHER_NAME } }, 'no answer']) {
+    const p = await page({ answers: { '/api/gate/drives': answer } });
+    const note = all(p.root, node => node.className === 'footnote' && node.own === gate.ELSEWHERE);
+    assert.equal(note.length, 1, JSON.stringify(answer));
+    assert.ok(!note[0].shown && p.shown('Set a password'), JSON.stringify(answer));
+    assert.ok(!p.texts().includes(HERE_BY_ANOTHER_NAME), JSON.stringify(answer));
+  }
+});
+
+const DRIVES_READ = { status: 200, body: { drives: ['E:\\'], fixed: [], fixed_mark: '', fixed_note: '' } };
+const fixedSentence = p => all(p.root, node => node.className === 'footnote' && node.own === gate.ELSEWHERE);
+
+test('a refusal here lasts until the drives are read, and the next one says its own words', async () => {
+  let drives = { status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } };
+  const p = await page({ answers: { '/api/gate/drives': () => drives } });
+  assert.deepEqual(elsewhereShown(p), [HERE_BY_ANOTHER_NAME]);
+
+  drives = DRIVES_READ;
+  await p.card.refresh();
+  assert.deepEqual(elsewhereShown(p), []);
+  assert.ok(p.shown('Set a password') && p.shown('Make a key'));
+  assert.equal(fixedSentence(p).length, 1, 'the note does not hold its own sentence again');
+  assert.ok(!fixedSentence(p)[0].shown);
+
+  drives = { status: 403, body: { error: 'not_here' } };
+  await p.card.refresh();
+  assert.deepEqual(elsewhereShown(p), [gate.ELSEWHERE]);
+  assert.ok(!p.shown('Set a password'));
+
+  drives = DRIVES_READ;
+  await p.card.refresh();
+  drives = { status: 403, body: { error: 'not_here', message: 'Another refusal.' } };
+  await p.card.refresh();
+  assert.ok(p.texts().includes('Another refusal.'));
+  assert.ok(!p.shown('Set a password'));
+});
+
+test('an answer that was not asked where it was made leaves a refusal here as it was', async () => {
+  // The state and the duress wipe are read from anywhere. An answer with no body of the route's
+  // own was never asked where it came from.
+  for (const later of ['no answer', { status: 401, body: undefined }, { status: 403, body: undefined },
+    { status: 200, body: [] }]) {
+    let drives = { status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } };
+    const p = await page({ state: withPassword(), answers: { '/api/gate/drives': () => drives } });
+    drives = later;
+    p.world.state = NONE;
+    await p.card.refresh();
+    assert.equal(p.words(), 'No access gate is set. Cyber Controller starts without asking.');
+    assert.deepEqual(elsewhereShown(p), [HERE_BY_ANOTHER_NAME], JSON.stringify(later));
+    assert.ok(!p.shown('Set a password'), JSON.stringify(later));
+  }
+});
+
+test('a change the route took shows the card again after a refusal of the drives', async () => {
+  for (const [answer, said] of [[ok(withPassword()), 'The admin password is set. The next start asks for it.'],
+    [{ status: 403, body: { error: 'not_proved', message: 'Type the current admin password.' } },
+      'Type the current admin password.']]) {
+    let answerDrives, answerChange;
+    const p = await page({ answers: {
+      '/api/gate/drives': () => new Promise(done => { answerDrives = done; }),
+      '/api/gate/password': () => new Promise(done => { answerChange = done; }) } });
+    p.type('gate-new-password', 'one');
+    p.type('gate-new-password-again', 'one');
+    await p.press('Set a password');
+    answerDrives({ status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } });
+    await settle();
+    assert.deepEqual(elsewhereShown(p), [HERE_BY_ANOTHER_NAME]);
+
+    answerChange(answer);
+    await settle();
+    assert.deepEqual(elsewhereShown(p), [], JSON.stringify(answer));
+    assert.equal(p.said(), said);
+    assert.ok(!fixedSentence(p)[0].shown && all(p.root, n => n.className === 'gate-forms')[0].shown);
+  }
 });
 
 // Password changes
@@ -631,39 +746,69 @@ test('the page gives the card its place and no longer says the gate is set up el
   for (const name of ['gate-forms', 'gate-row', 'gate-code-text', 'gate-warning', 'gate-said']) assert.ok(css.includes('.' + name), name);
 });
 
-// -- the price of both ------------------------------------------------------------------------------
+// Policy warnings and refusal of the 'both' policy
 
-const PRICE = 'With both the encrypted vault opens only with the admin password and the key together. ' +
-  'Make a recovery code first, or answer yes to go on without one. Nothing was changed.';
+// The wording must match price() and LAST_WAY_OUT in src/security/gate_admin.py.
+const PRICE = "With 'password' only the admin password opens the encrypted vault, and the key no longer does. " +
+  'There is no recovery code that was seen to open this vault, so if the password is ever lost, everything ' +
+  'in the vault is lost for good. Make a recovery code first, or answer yes to go on without one. Nothing was changed.';
+const BOTH_REFUSAL = "With 'both' the encrypted vault opens only with the admin password and the key together. " +
+  'No recovery code has been seen to open this vault, so if either the password or the key were lost, ' +
+  'everything in it would be lost for good. The vault is made to need both only once a recovery code has ' +
+  'been made, typed back and seen to open it. Make one first. In Settings, Access Gate, make a recovery ' +
+  "code, type its last four characters back to confirm it and choose 'both' again, or run cyber-controller " +
+  '--gate-policy both and type CODE. Nothing was changed.';
+const LAST_WAY_OUT = 'The encrypted vault opens only with the admin password and the key together, and the ' +
+  'recovery code is the one other way in. Without it, if either the password or the key is ever lost, ' +
+  'everything in the vault is lost for good. Answer yes to remove it all the same. Nothing was changed.';
 const waitingBoth = withBoth({ vault_factors: ['key', 'password'], vault_both: 'waiting', both_needs_answer: true });
+const keptSlot = withBoth({ policy: 'password', vault_factors: ['key', 'password'], vault_opens_alone: ['key'] });
 const priced = { status: 409, body: { error: 'needs_answer', message: PRICE } };
+const answerBox = p => all(p.root, node => node.getAttribute && node.getAttribute('aria-label') === 'Before the change goes on')[0];
 
 test('what both means is said under the policy', async () => {
   const p = await page({ state: withBoth() });
   assert.ok(p.texts().includes(gate.BOTH_MEANS));
 });
 
-test('both with no recovery code says the price first, and goes on only on yes', async () => {
-  const p = await page({ state: waitingBoth, answers: { '/api/gate/policy': sent =>
-    sent.without_code === 'yes' ? ok(withBoth({ vault_factors: ['both'], vault_both: 'done' })) : priced } });
+test('both with no proven recovery code is refused in the app\'s words, and offers no yes', async () => {
+  const p = await page({ state: waitingBoth, answers: { '/api/gate/policy':
+    { status: 409, body: { error: 'refused', message: BOTH_REFUSAL } } } });
   p.type('gate-current', 'p0');
   await p.press('Apply');
-  assert.deepEqual(p.posts()[0].body, { policy: 'both', current: 'p0' });
-  assert.ok(p.texts().includes(PRICE));
+  assert.deepEqual(p.posts().map(call => [call.url, call.body]), [['/api/gate/policy', { policy: 'both', current: 'p0' }]]);
+  assert.equal(p.said(), BOTH_REFUSAL);
+  assert.ok(p.texts().includes(BOTH_REFUSAL));
+  assert.equal(answerBox(p).shown, false);
+  for (const label of ['Yes, go on without a recovery code', 'Make a recovery code first', 'Keep things as they are']) {
+    assert.ok(!p.shown(label), label);
+  }
+  assert.equal(p.field('gate-current').value, '');
+  assert.ok(p.shown('Make a recovery code') && p.shown('Apply'), 'the way the refusal names is on the card');
+  assert.equal(p.posts().length, 1);
+});
+
+test('a change that takes a kept slot away says the price first, and goes on only on yes', async () => {
+  const p = await page({ state: keptSlot, answers: { '/api/gate/policy': sent =>
+    sent.without_code === 'yes' ? ok(withBoth({ policy: 'password', vault_factors: ['password'] })) : priced } });
+  p.type('gate-current', 'p0');
+  await p.press('Apply');
+  assert.deepEqual(p.posts()[0].body, { policy: 'password', current: 'p0' });
+  assert.ok(p.texts().includes(PRICE) && answerBox(p).shown);
   assert.equal(p.field('gate-current').value, '', 'what was typed is not kept for the answer');
   assert.ok(p.shown('Make a recovery code first') && p.shown('Keep things as they are'));
   p.type('gate-current', 'p0');
   await p.press('Yes, go on without a recovery code');
-  assert.deepEqual(p.posts()[1].body, { policy: 'both', current: 'p0', without_code: 'yes' });
+  assert.deepEqual(p.posts()[1].body, { policy: 'password', current: 'p0', without_code: 'yes' });
   assert.ok(!p.shown('Yes, go on without a recovery code') && !p.texts().includes(PRICE));
   assert.equal(p.said(), 'The policy is changed.');
-  assert.match(p.words(), /The password and the key together open the encrypted vault\./);
+  assert.match(p.words(), /^On\. A start asks for the admin password\.$/);
 });
 
 test('the price can be answered by making a recovery code first', async () => {
-  const p = await page({ state: waitingBoth, answers: { '/api/gate/policy': priced,
+  const p = await page({ state: keptSlot, answers: { '/api/gate/policy': priced,
     '/api/gate/recovery-code': { status: 200, body: { ok: true, code: CODE,
-      state: { ...waitingBoth, has_recovery: true, recovery_unconfirmed: true } } } } });
+      state: { ...keptSlot, has_recovery: true, recovery_unconfirmed: true } } } } });
   await p.press('Apply');
   await p.press('Make a recovery code first');
   assert.deepEqual(p.posts().map(call => call.url), ['/api/gate/policy', '/api/gate/recovery-code']);
@@ -671,7 +816,7 @@ test('the price can be answered by making a recovery code first', async () => {
 });
 
 test('the price can be backed out of, and nothing more is sent', async () => {
-  const p = await page({ state: waitingBoth, answers: { '/api/gate/policy': priced } });
+  const p = await page({ state: keptSlot, answers: { '/api/gate/policy': priced } });
   await p.press('Apply');
   await p.press('Keep things as they are');
   assert.equal(p.posts().length, 1);
@@ -682,9 +827,9 @@ test('removing the code of a joint vault says the price first, and goes on only 
   const joint = withBoth({ vault_factors: ['both', 'recovery'], vault_both: 'done', has_recovery: true });
   const p = await page({ state: joint, answers: { '/api/gate/recovery-code/remove': sent =>
     sent.without_code === 'yes' ? ok({ ...joint, has_recovery: false, vault_factors: ['both'] }) :
-      { status: 409, body: { error: 'needs_answer', message: PRICE } } } });
+      { status: 409, body: { error: 'needs_answer', message: LAST_WAY_OUT } } } });
   await p.press('Remove the recovery code');
-  assert.ok(p.texts().includes(PRICE) && !p.shown('Make a recovery code first'));
+  assert.ok(p.texts().includes(LAST_WAY_OUT) && !p.shown('Make a recovery code first'));
   await p.press('Yes, go on without a recovery code');
   assert.deepEqual(p.posts().map(call => [call.url, call.body]), [
     ['/api/gate/recovery-code/remove', {}], ['/api/gate/recovery-code/remove', { without_code: 'yes' }]]);
@@ -709,12 +854,12 @@ test('a closed vault offers a separate gate-only choice with its remaining risk'
 });
 
 test('the answer to the price does not send again what was typed before it', async () => {
-  const p = await page({ state: waitingBoth, answers: { '/api/gate/policy': sent =>
-    sent.without_code === 'yes' ? ok(withBoth({ vault_factors: ['both'], vault_both: 'done' })) : priced } });
+  const p = await page({ state: keptSlot, answers: { '/api/gate/policy': sent =>
+    sent.without_code === 'yes' ? ok(withBoth({ policy: 'password', vault_factors: ['password'] })) : priced } });
   p.type('gate-current', 'p0');
   await p.press('Apply');
   await p.press('Yes, go on without a recovery code');
-  assert.deepEqual(p.posts()[1].body, { policy: 'both', without_code: 'yes' });
+  assert.deepEqual(p.posts()[1].body, { policy: 'password', without_code: 'yes' });
 });
 
 // After recovery code unlock

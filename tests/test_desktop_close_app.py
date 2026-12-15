@@ -45,6 +45,7 @@ def test_desktop_close_route_holds_board_work_then_fences_on_choice(request):
 def test_desktop_close_route_reports_work_after_the_fence(request):
     live = request.getfixturevalue("desktop_fixture")()
     hold = live.app.extensions["cc_close_hold"]
+    hold.on_safe(lambda: None)
     release = live.app.extensions["cc_runtime_work"].reserve(
         "flash on board B", must_finish=True, kind="flash", target="board B")
     try:
@@ -110,6 +111,7 @@ def test_untracked_board_write_still_holds_the_chosen_close(request):
 def test_end_now_route_requires_the_explicit_second_yes(request):
     live = request.getfixturevalue("desktop_fixture")()
     hold = live.app.extensions["cc_close_hold"]
+    hold.on_safe(lambda: None)
     release = live.app.extensions["cc_runtime_work"].reserve(
         "erase on board A", must_finish=True, kind="erase", target="board A")
     try:
@@ -127,6 +129,7 @@ def test_end_now_route_requires_the_explicit_second_yes(request):
 def test_end_now_asks_a_board_write_to_stop_as_meant(request):
     live = request.getfixturevalue("desktop_fixture")()
     hold = live.app.extensions["cc_close_hold"]
+    hold.on_safe(lambda: None)
     with live.engine._port_guard("board A", "erase"):
         assert live.engine._writing()
         assert not hold.request().may_close

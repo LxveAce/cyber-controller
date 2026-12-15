@@ -32,7 +32,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from contextlib import ExitStack, contextmanager
-from typing import Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 import requests
 
@@ -47,24 +47,38 @@ _UA = {"User-Agent": "universal-flasher"}
 _INSTALL_HOLD = threading.Lock()
 
 
-def _one_install_at_a_time(install):
-    """Run *install* only where no other install of RayHunter runs. A second one is refused at
-    once, with words, and returns 1; the hold is let go on every way out of the first."""
-    signature = inspect.signature(install)
+class Installed(NamedTuple):
+    """What an install of RayHunter over the network came to: the installer's code, 0 when it
+    went well, and whether the Orbic was written: True, False, or None where the app cannot
+    tell (``flash_core.tool_ended``)."""
 
-    @functools.wraps(install)
-    def guarded(*args, **kwargs):
-        if not _INSTALL_HOLD.acquire(blocking=False):
-            signature.bind(*args, **kwargs).arguments["on_line"](
-                "[error] An install of RayHunter is already under way. Try again when it has "
-                "ended.")
-            return 1
-        try:
-            return install(*args, **kwargs)
-        finally:
-            _INSTALL_HOLD.release()
+    code: int
+    wrote: bool | None
 
-    return guarded
+
+def _one_install_at_a_time(refused):
+    """Run the install it is put on only where no other install of RayHunter runs. A second
+    one is refused at once, with words, and answers *refused*; the hold is let go on every way
+    out of the first."""
+
+    def made(install):
+        signature = inspect.signature(install)
+
+        @functools.wraps(install)
+        def guarded(*args, **kwargs):
+            if not _INSTALL_HOLD.acquire(blocking=False):
+                signature.bind(*args, **kwargs).arguments["on_line"](
+                    "[error] An install of RayHunter is already under way. Try again when it "
+                    "has ended.")
+                return refused
+            try:
+                return install(*args, **kwargs)
+            finally:
+                _INSTALL_HOLD.release()
+
+        return guarded
+
+    return made
 
 _ALLOWED_HOSTS = frozenset((
     "api.github.com",
@@ -546,7 +560,7 @@ def _unverified(exc: Exception, on_line: Line) -> int:
     return 1
 
 
-@_one_install_at_a_time
+@_one_install_at_a_time(1)
 def install_rayhunter(on_line: Line, serial: Optional[str] = None,
                       admin_password: Optional[str] = None,
                       admin_ip: str = "192.168.1.1",
@@ -1119,12 +1133,13 @@ def _default_installer_runner(argv: List[str], on_line: Line, *,
     return 1 if code is tool_process.NOT_STARTED else code
 
 
-@_one_install_at_a_time
+@_one_install_at_a_time(Installed(1, False))
 def install_orbic_network(admin_password: str, on_line: Line, *, admin_ip: str = "192.168.1.1",
                           admin_username: str = "admin", reset_config: bool = False,
                           allow_provision: bool = True,
-                          runner: Optional[Callable[[List[str], Line], int]] = None) -> int:
-    """Install rayhunter on the Orbic RC400L via the official NETWORK installer. Returns 0 on success.
+                          runner: Optional[Callable[[List[str], Line], int]] = None) -> Installed:
+    """Install rayhunter on the Orbic RC400L via the official NETWORK installer. Its code is 0 on
+    success, and it says whether the Orbic was written.
 
     Provisions the installer first if it is not present (allow_provision). The admin password is passed
     to the installer but never echoed (the log line masks it). Never reports success on a no-op: a
@@ -1136,10 +1151,10 @@ def install_orbic_network(admin_password: str, on_line: Line, *, admin_ip: str =
             inst = provision_installer(on_line)
         except Exception as exc:  # noqa: BLE001 - surface the honest failure, install nothing
             on_line("[error] could not get the rayhunter installer: " + str(exc))
-            return 1
+            return Installed(1, False)
     if not inst:
         on_line("[error] rayhunter installer not available - enable provisioning or install it manually")
-        return 1
+        return Installed(1, False)
     argv = [inst, "orbic", "--admin-ip", admin_ip, "--admin-username", admin_username,
             "--admin-password", admin_password]
     if reset_config:
@@ -1155,7 +1170,7 @@ def install_orbic_network(admin_password: str, on_line: Line, *, admin_ip: str =
     outcome = flash_core.tool_ended(ended.code, inst, seen_gone=ended.seen_gone)
     if not outcome.ok:
         on_line(f"[error] {outcome.message}")
-    return ended.code if ended.code != 0 else (0 if outcome.ok else 1)
+    return Installed(ended.code if ended.code != 0 else (0 if outcome.ok else 1), outcome.wrote)
 
 
 def _valid_ipv4(value: str) -> bool:

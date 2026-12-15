@@ -36,6 +36,15 @@ def _safe_probe_log(level: int, message: str, *args: object) -> None:
 #: What an ``admitted`` wrapper returns when it did not run the write it was given.
 NOT_WRITTEN = object()
 
+#: Identify's note for an answer that named another firmware on a port that showed itself an
+#: LxveNode on this connection (:meth:`HandshakeResult.not_taken`).
+NODE_KEPT_ITS_NAME = (
+    "{port} showed itself an LxveNode on this connection: it printed a node's own line, or "
+    "printed while the app knew it as a node. Identify's answer looked like another firmware, "
+    "and the app did not take it as the board's name, because a nearby device can write such an "
+    "answer. The board is not identified. If you put other firmware on this board, choose that "
+    "firmware for it, then disconnect and connect.")
+
 
 @dataclass
 class HandshakeResult:
@@ -53,7 +62,9 @@ class HandshakeResult:
     for a person when there is more to say than these. ``not_sure`` says why the answer is
     doubtful: ``"no-cli"``, a line of it names a firmware with no command line, and the board
     has one with a command line all the same; ``"two"``, it named two firmwares with a command
-    line; else ``""``."""
+    line; else ``""``. ``proof_ended``: the answer proved no firmware, and a firmware other than
+    the one the board had claims a line of it, so it ends a proof the connection held of that
+    one. :meth:`DeviceManager.identify` leaves it set only where it ended one."""
 
     health: str
     banner: str = ""
@@ -67,6 +78,7 @@ class HandshakeResult:
     stale: bool = False
     note: str = ""
     not_sure: str = ""
+    proof_ended: bool = False
 
     def dropped(self) -> "HandshakeResult":
         """This result once it no longer applies: only the count of what was written is kept."""
@@ -75,6 +87,12 @@ class HandshakeResult:
     def at_gate(self) -> "HandshakeResult":
         """The result for a probe the gate answered: nothing it printed is a banner or proof."""
         return HandshakeResult(health="gated", lines=self.lines, gated=True, sent=self.sent)
+
+    def not_taken(self, port: str) -> "HandshakeResult":
+        """The result for an answer that named another firmware on *port*, which showed itself
+        an LxveNode: what the board printed, nothing it would prove, and why."""
+        return HandshakeResult(health=self.health, lines=self.lines, alive=self.alive,
+                               sent=self.sent, note=NODE_KEPT_ITS_NAME.format(port=port))
 
 
 def _protocol_for(device):
@@ -104,10 +122,16 @@ NAMES_NO_COMMAND_LINE = (
     "can send a name that looks like such a line. The app {did}.")
 KEPT = "kept {firmware}"
 TOOK = "took {firmware}"
-#: Said when an answer has lines of two firmwares with a command line.
-NAMES_TWO = (
-    "{port} printed lines that name both {taken} and {other}. A device nearby can send a name "
-    "that looks like a firmware's own line. The app took {taken}.")
+#: Said when an answer has lines of two firmwares with a command line, so the app took neither:
+#: to a board it knew no firmware of, and to one that keeps the firmware it was known to run.
+NAMES_TWO_TOOK_NEITHER = (
+    "{port} printed lines that name both {first} and {second}. A device nearby can send a name "
+    "that looks like a firmware's own line, so the app took neither. STOP ALL sends this board "
+    "nothing until it is named. Identify can name it when its answer names one firmware.")
+NAMES_TWO_KEPT = (
+    "{port} printed lines that name both {first} and {second}. A device nearby can send a name "
+    "that looks like a firmware's own line, so the app took neither and kept {had}. This answer "
+    "does not prove it.")
 
 
 # A firmware with its own text lines adds their starts here; test_identify_own_line_starts.py
@@ -146,14 +170,18 @@ def _said(lines, sent) -> "list[str]":
 def firmware_proof(lines, device, sent=()) -> "tuple[str, str]":
     """Pure. ``(firmware, banner)`` when a reply line proves what the board runs, else ``("", "")``.
 
-    Proof is a line a firmware's own ``protocol.identify()`` claims. The firmware already set on
-    the device is asked first. If a person picked it by hand it is the only one asked: the choice
-    is kept and still has to be proven. Otherwise :func:`detect_firmware` names the board, so a
-    firmware remembered from an earlier connection gives way to what the board says now, but
-    never to a firmware with no command line when the one remembered has one. A line that only
-    repeats a probe command is an echo, not an answer."""
+    Proof is a line a firmware's own ``protocol.identify()`` claims. If a person picked the
+    device's firmware by hand it is the only one asked: the choice is kept and still has to be
+    proven. Otherwise an answer whose lines two firmwares with a command line claim proves
+    nothing, whatever the board was known to run: a name another device sent can hold either
+    line. Else the firmware already set on the device is asked first, and then
+    :func:`detect_firmware` names the board, so a firmware remembered from an earlier connection
+    gives way to what the board says now, but never to a firmware with no command line when the
+    one remembered has one. A line that only repeats a probe command is an echo, not an
+    answer."""
     said = _said(lines, sent)
-    if not said:
+    chosen = getattr(device, "firmware_forced", False)
+    if not said or not chosen and _contested(_claims(said)):
         return ("", "")
 
     def claimed_by(proto, name: str) -> str:
@@ -165,13 +193,14 @@ def firmware_proof(lines, device, sent=()) -> "tuple[str, str]":
                 pass
         return ""
 
-    known = (getattr(device, "firmware", "") or "") if _has_known_firmware(device) else ""
+    had = getattr(device, "firmware", "") or ""
+    known = had if _has_known_firmware(had) else ""
     if known:
         proto = _protocol_for(device)
         banner = claimed_by(proto, known) if proto is not None else ""
         if banner:
             return (known, banner)
-        if getattr(device, "firmware_forced", False):
+        if chosen:
             return ("", "")
     detected = detect_firmware(said)
     if not detected or (known and _has_a_command_line(known)
@@ -184,8 +213,8 @@ def firmware_proof(lines, device, sent=()) -> "tuple[str, str]":
         return ("", "")
 
 
-def _has_known_firmware(device) -> bool:
-    fw = (getattr(device, "firmware", "") or "").strip().lower()
+def _has_known_firmware(firmware: str) -> bool:
+    fw = firmware.strip().lower()
     return bool(fw) and fw not in ("generic", "raw", "unknown")
 
 
@@ -215,39 +244,63 @@ def _has_a_command_line(firmware: str) -> bool:
     return driver_type_for(firmware) == "text-cli"
 
 
+def _contested(named: "dict[str, int]") -> bool:
+    """Pure. Whether two or more firmwares with a command line are among those that claimed lines
+    (*named*): a name can hold either line, and the count cannot tell which is the board's own."""
+    return sum(_has_a_command_line(name) for name in named) > 1
+
+
 def detect_firmware(lines) -> "str | None":
     """The firmware the probe-reply *lines* name: the one whose ``identify()`` claims the most
     lines, ties to the first in ``PROTOCOLS``, or ``None``. This is how a shared-VID ESP32 board
     is identified from what it actually prints, instead of trusting the USB VID alone. A firmware
     with no command line cannot answer a probe, and a name another device sent can hold its line,
-    so its lines count only when no firmware with a command line claims a line."""
+    so its lines count only when no firmware with a command line claims a line. Lines of two
+    firmwares with a command line name neither (:func:`_contested`)."""
     named = _claims(lines)
-    counted = {name: n for name, n in named.items() if _has_a_command_line(name)} or named
+    if _contested(named):
+        return None
+    with_cli = {name: n for name, n in named.items() if _has_a_command_line(name)}
+    counted = with_cli or named
     return max(counted, key=counted.__getitem__) if counted else None
 
 
-def _doubt(named: "dict[str, int]", firmware: str, *, had: str, port: str) -> "tuple[str, str]":
+def _doubt(named: "dict[str, int]", firmware: str, *, had: str, chosen: bool,
+           port: str) -> "tuple[str, str]":
     """Pure. Why an answer whose lines *named* these firmwares, and that proved *firmware* on a
-    board that had *had*, is doubtful, and the sentence for a person: ``("", "")`` when it is
-    not. A board that keeps what it had, proven or not, was known to run a firmware with a
-    command line: lines of a firmware with none did not rename it, and that is said. So is such
-    a line beside the lines of a firmware with a command line that the app took."""
+    board that had *had*, *chosen* by a person or not, is doubtful, and the sentence for a
+    person: ``("", "")`` when it is not. An answer whose lines two firmwares with a command line
+    claim proved nothing on a board no person chose a firmware for (:func:`firmware_proof`): it
+    names both, the one most lines name first, and says that the app took neither, and that the
+    board kept what it had if it had one. A firmware a person
+    chose has its own note. A board that keeps what it had, proven or not, was known to run a
+    firmware with a command line: lines of a firmware with none did not rename it, and that is
+    said. So is such a line beside the lines of a firmware with a command line that the app
+    took."""
     from src.protocols import PROTOCOL_DISPLAY_NAMES
+
+    def most(of) -> str:
+        """Return the firmware claiming most lines, ties in PROTOCOLS order."""
+        return max(of, key=named.__getitem__)
 
     def shown(of) -> str:
         """Display name for the firmware chosen by most(of)."""
-        most = max(of, key=named.__getitem__)
-        return PROTOCOL_DISPLAY_NAMES.get(most, most)
+        name = most(of)
+        return PROTOCOL_DISPLAY_NAMES.get(name, name)
 
+    if not chosen and _contested(named):
+        with_cli = [name for name in named if _has_a_command_line(name)]
+        first = most(with_cli)
+        both = {"port": port, "first": shown([first]),
+                "second": shown([name for name in with_cli if name != first])}
+        if _has_known_firmware(had):
+            return "two", NAMES_TWO_KEPT.format(had=PROTOCOL_DISPLAY_NAMES.get(had, had), **both)
+        return "two", NAMES_TWO_TOOK_NEITHER.format(**both)
     if firmware in ("", had):
         did = KEPT.format(firmware=PROTOCOL_DISPLAY_NAMES.get(had, had))
+    elif not _has_a_command_line(firmware):
+        return "", ""
     else:
-        others = [name for name in named if name != firmware and _has_a_command_line(name)]
-        if others:
-            return "two", NAMES_TWO.format(port=port, taken=shown([firmware]),
-                                           other=shown(others))
-        if not _has_a_command_line(firmware):
-            return "", ""
         did = TOOK.format(firmware=shown([firmware]))
     no_cli = [name for name in named if not _has_a_command_line(name)]
     if no_cli:
@@ -599,10 +652,24 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     alive = any(ln and ln.strip() for ln in lines)
     answers = lines[written_at[0]:] if sent else []
     not_sure = note = ""
+    proof_ended = False
     if expect is None:
         firmware, banner = firmware_proof(answers, device, sent)
-        not_sure, note = _doubt(_claims(_said(answers, sent)), firmware,
-                                had=device.firmware or "", port=device.port)
+        named = _claims(_said(answers, sent))
+        proof_ended = not firmware and any(name != device.firmware for name in named)
+        not_sure, note = _doubt(named, firmware, had=device.firmware or "",
+                                chosen=getattr(device, "firmware_forced", False), port=device.port)
+        if getattr(device, "firmware_forced", False) and not firmware and not note:
+            others = {name: count for name, count in named.items() if name != device.firmware}
+            if others:
+                from src.protocols import PROTOCOL_DISPLAY_NAMES
+
+                other = max(others, key=others.__getitem__)
+                chosen = PROTOCOL_DISPLAY_NAMES.get(device.firmware, device.firmware)
+                shown = PROTOCOL_DISPLAY_NAMES.get(other, other)
+                note = (f"The answer named {shown}, but you chose {chosen}. Your choice is "
+                        "unverified and remains in use. A name the board prints from the air "
+                        "could have supplied that answer.")
     else:
         banner = ""
         firmware = expected if any(until(ln) for ln in answers) else ""
@@ -638,7 +705,7 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     return HandshakeResult(
         health=health, banner=banner, live_commands=vocab, lines=tuple(lines), alive=alive,
         identified=bool(firmware), firmware=firmware, sent=len(sent), note=note,
-        not_sure=not_sure)
+        not_sure=not_sure, proof_ended=proof_ended)
 
 
 def _wait_for_reply(lines, *, seen: int = 0, timeout: float, settle: float,

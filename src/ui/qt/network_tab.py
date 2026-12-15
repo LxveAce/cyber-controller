@@ -509,7 +509,7 @@ class NetworkTab(QWidget):
 
         def _leaf(ci) -> "tuple[str, Callable[[], None]]":
             name = getattr(ci, "name", str(ci))
-            return (name, lambda c=name, p=port, info=ci: self._run_device_cmd(p, c, info))
+            return (name, lambda c=name, p=port: self._run_device_cmd(p, c))
 
         # Group long lists by category so every item stays reachable.
         if len(sendable) <= _FLAT_MENU_MAX:
@@ -535,18 +535,19 @@ class NetworkTab(QWidget):
             for port, actions in (by_port or {}).items():
                 for a in actions:
                     label = f"{getattr(a, 'name', 'action')}  →  {port}"
-                    out.append((label, lambda act=a, p=port: self._run_target_action(act, p)))
+                    out.append((label, lambda act=a, p=port: self._run_target_action(act, p, t)))
         if not out:
             out.append(("(no actions — connect the discovering device)", lambda: None))
         return out
 
-    def _run_device_cmd(self, port: str, cmd: str, ci=None) -> None:
+    def _run_device_cmd(self, port: str, cmd: str) -> None:
         if self._send_cmd is None or not port:
             return
         # Device commands need the same confirmation checks here as in Devices and Operate.
         from src.config.settings import load_settings
         from src.core import safety
-        danger = safety.classify(cmd, ci)
+        danger = safety.device_danger(
+            cmd, self._dm.get_device(port) if self._dm is not None else None)
         if safety.should_confirm(danger, load_settings()):
             from PyQt5.QtWidgets import QMessageBox
             reply = QMessageBox.warning(
@@ -582,27 +583,24 @@ class NetworkTab(QWidget):
         if window is not None and hasattr(window, "toast"):
             window.toast(f"{action_name} {status} on {port}: {detail}", timeout=5000)
 
-    def _run_target_action(self, action, port: str) -> None:
+    def _run_target_action(self, action, port: str, target) -> None:
         if self._dm is None:
             return
-        # A target action (Deauth AP / Beacon Clone / Karma evil-twin) is a real attack send, so it must
-        # clear the SAME safety gate as _run_device_cmd — otherwise the experimental Network tab is a silent
-        # bypass that fires attack commands with no confirmation. Classify over the action's rendered
-        # command AND its pre-commands (worst wins), and floor an ATTACK-category action at lab-only so a
-        # keyword-free attack template is still gated.
+        # Target actions need the same checks as device commands. Classify each rendered line
+        # for its firmware and treat attacks as lab-only at minimum. Show every line in the
+        # confirmation and always ask about uncertain rows.
         from src.config.settings import load_settings
-        from src.core import safety
-        from src.models.action import ActionCategory
-        cmds = [getattr(action, "command_template", "") or ""]
-        cmds += list(getattr(action, "pre_commands", None) or [])
-        danger = safety.worst_of(*(safety.classify(c) for c in cmds))
-        if getattr(action, "category", None) == ActionCategory.ATTACK:
-            danger = safety.worst_of(danger, safety.LAB_ONLY)
-        if safety.should_confirm(danger, load_settings()):
+        from src.core.action_resolver import action_danger, ask_words_without_check
+        device = self._dm.get_device(port)
+        firmware = (device.firmware or device.name) if device is not None else ""
+        lines = (*action.pre_commands, action.command_template)
+        danger = action_danger(lines, action.category, firmware)
+        words = ask_words_without_check(self._resolver.offers(target), port, action.name, lines,
+                                        danger, load_settings())
+        if words:
             from PyQt5.QtWidgets import QMessageBox
             reply = QMessageBox.warning(
-                self, "Confirm dangerous command",
-                safety.lab_only_warning_text(getattr(action, "command_template", ""), danger),
+                self, "Confirm dangerous command", words,
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
             if reply != QMessageBox.Yes:

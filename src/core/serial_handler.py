@@ -30,6 +30,17 @@ class _CappedLine(str):
     """A fragment of one unterminated line flushed at the reader's size limit."""
 
 
+@dataclass(frozen=True, slots=True)
+class WithheldLine:
+    """A terminal notice made by the app, separate from a board's line of text."""
+
+    port: str
+
+    @property
+    def message(self) -> str:
+        return f"A line from {self.port} was withheld because it could not be masked."
+
+
 # A callback can block forever. Lifecycle methods must still return, and queued state metadata must
 # remain finite while later callers churn the connection behind that observer.
 _MAX_PENDING_STATE_NOTIFICATIONS = 64
@@ -141,6 +152,26 @@ def nothing_written(failure: Exception, requested: int) -> Exception:
         failure.receipt = WriteReceipt(WriteDisposition.DEFINITELY_NOT_WRITTEN, requested, 0,
                                        WriteErrorCode.ZERO_WRITE)
     return failure
+
+
+def command_payload(data: str, line_ending: str = "\n", encoding: str = "utf-8") -> bytes:
+    """Validate and encode one text command before any transport I/O: the bytes
+    :meth:`SerialConnection.write` puts on the port for *data*.
+
+    Raises:
+        ValueError: *data* holds a control character, or cannot be encoded
+            (``UnicodeEncodeError``).
+    """
+    cleaned = data.rstrip("\r\n")
+    # C0 controls (0x00–0x1F), DEL (0x7F): never legitimate inside a single command. Validate
+    # the input up front (before touching the port) so bad input is rejected fast.
+    bad = [ch for ch in cleaned if ord(ch) < 0x20 or ord(ch) == 0x7F]
+    if bad:
+        raise ValueError(
+            f"Refusing to send command with embedded control character(s) "
+            f"{[hex(ord(c)) for c in bad]} — possible command injection"
+        )
+    return (cleaned + line_ending).encode(encoding)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -323,6 +354,7 @@ class SerialConnection:
         dtr: bool = False,
     ) -> None:
         self.port = port
+        self._report_source = object()
         self.baud = baud
         self.timeout = timeout
         self.encoding = encoding
@@ -367,6 +399,7 @@ class SerialConnection:
         # further TX until connect() establishes a fresh serial incarnation.
         self._write_quarantined = False
         self._serial_incarnation = 0
+        self._reader_report_incarnation = threading.local()
         # One payload-free identity token spans adapter entry through receipt/state settlement.
         # It remains published if a control-flow exception unwinds ``_io_lock``, so a queued
         # writer cannot enter the same incarnation during the outer recovery gap.
@@ -377,6 +410,7 @@ class SerialConnection:
         self._managed_preparation: object | None = None
 
         self._line_callbacks: list[Callable[[str], str | None]] = []
+        self._terminal_line_callbacks: list[Callable[[str | WithheldLine], str | None]] = []
         self._byte_callbacks: list[Callable[[bytes], None]] = []
         self._state_callbacks: list[Callable[[ConnectionState], None]] = []
         self._error_callbacks: list[Callable[[Exception], None]] = []
@@ -521,12 +555,21 @@ class SerialConnection:
         printed back before any other reader sees the line."""
         self._line_callbacks.append(cb)
 
+    def on_terminal_line(self, cb: Callable[[str | WithheldLine], str | None]) -> None:
+        """Register a terminal reader for board text and typed withheld-line notices."""
+        self.on_line(cb)
+        self._terminal_line_callbacks.append(cb)
+
     def remove_line_callback(self, cb: Callable[[str], str | None]) -> None:
         """Detach a line callback if present. TargetIngestor.detach and reconnecting clients
         need this to avoid retaining subscribers and delivering each line multiple times.
         """
         try:
             self._line_callbacks.remove(cb)
+        except ValueError:
+            pass
+        try:
+            self._terminal_line_callbacks.remove(cb)
         except ValueError:
             pass
 
@@ -1451,16 +1494,7 @@ class SerialConnection:
 
     def _command_payload(self, data: str) -> bytes:
         """Validate and encode one text command before any transport I/O."""
-        cleaned = data.rstrip("\r\n")
-        # C0 controls (0x00–0x1F), DEL (0x7F): never legitimate inside a single command. Validate
-        # the input up front (before touching the port) so bad input is rejected fast.
-        bad = [ch for ch in cleaned if ord(ch) < 0x20 or ord(ch) == 0x7F]
-        if bad:
-            raise ValueError(
-                f"Refusing to send command with embedded control character(s) "
-                f"{[hex(ord(c)) for c in bad]} — possible command injection"
-            )
-        return (cleaned + self.line_ending).encode(self.encoding)
+        return command_payload(data, self.line_ending, self.encoding)
 
     def write_receipt(self, data: str) -> WriteReceipt:
         """Attempt one text-command write and return payload-free delivery truth.
@@ -2330,7 +2364,8 @@ class SerialConnection:
                     buf = parts.pop()
                     for line in parts:
                         if line:
-                            self._emit_line(_CappedLine(line) if capped_tail else line)
+                            self._emit_reader_line(_CappedLine(line) if capped_tail else line,
+                                                   incarnation)
                             if not self._reader_incarnation_is_current(
                                 serial_handle,
                                 incarnation,
@@ -2340,7 +2375,7 @@ class SerialConnection:
                 # Cap the un-terminated tail: a device streaming without any CR/LF would grow `buf`
                 # forever. Once it exceeds the cap, flush it as a line and reset so memory is bounded.
                 if len(buf) > _MAX_LINE_CHARS:
-                    self._emit_line(_CappedLine(buf))
+                    self._emit_reader_line(_CappedLine(buf), incarnation)
                     if not self._reader_incarnation_is_current(
                         serial_handle,
                         incarnation,
@@ -3286,15 +3321,48 @@ class SerialConnection:
                 and self._write_quarantined
             )
 
+    def _emit_reader_line(self, line: str, incarnation: int) -> None:
+        """Keep the reader's pinned link identity without changing line callbacks."""
+        previous = getattr(self._reader_report_incarnation, "value", None)
+        self._reader_report_incarnation.value = incarnation
+        try:
+            self._emit_line(line)
+        finally:
+            if previous is None:
+                del self._reader_report_incarnation.value
+            else:
+                self._reader_report_incarnation.value = previous
+
     def _emit_line(self, line: str) -> None:
         for index, cb in enumerate(list(self._line_callbacks)):
             try:
                 passed_on = cb(line)
             except Exception as exc:
                 self._log_callback_failure("Line", exc)
+                if index == 0:
+                    self._safe_log(logging.WARNING, "A serial line was withheld because its mask failed")
+                    notice = WithheldLine(self.port)
+                    for terminal in list(self._terminal_line_callbacks):
+                        if terminal is cb:
+                            continue
+                        try:
+                            terminal(notice)
+                        except Exception as notice_exc:
+                            self._log_callback_failure("Line", notice_exc)
+                    return
             else:
                 if index == 0 and isinstance(passed_on, str):
                     line = passed_on
+        try:
+            from src.core import diagnostics
+
+            if ring := diagnostics.get_ring_handler():
+                ring.terminal_line(self._report_source,
+                                   getattr(self._reader_report_incarnation, "value",
+                                           self._serial_incarnation),
+                                   self.port, line)
+        except Exception:
+            pass  # Report capture cannot interrupt the serial reader.
 
     def _emit_bytes(self, data: bytes) -> None:
         # Snapshot the list: a subscriber attaching/detaching mid-fan-out must not skip or stale-fire.

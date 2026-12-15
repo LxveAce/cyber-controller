@@ -15,12 +15,13 @@ from src.core import arm_gate
 from src.core import device_manager as dm_module
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.safety import lab_only_warning_text
-from src.core.serial_handler import ConnectionState
+from src.core.serial_handler import ConnectionState, nothing_written
 from src.models import device as device_module
 from src.models.device import Device
 from src.protocols import lxveos
 from src.ui.web import arm_api
 from tests.ports import identified
+from tests.test_a_send_that_may_have_gone_says_so import _Port, _through_the_serial_layer
 from tests.test_web_send_gate import HDR, PROMPT_LINE, FakeSerial
 from tests.test_web_target_actions import (  # noqa: F401
     Workspace,
@@ -579,8 +580,113 @@ def test_a_write_that_failed_in_the_app_is_not_known(ws, waits, caplog):
     assert board.wire[-1] == f"arm {CODE}\n"
     assert CODE not in caplog.text
     assert "arm step confirm on COM7 failed in the app (OSError)" in caplog.text
-    assert [record["step"] for record in arm_records(ws)] == ["request"], (
-        "a line that may be on the wire with no answer is no record of a step")
+    request, confirm = arm_records(ws)
+    assert request["step"] == "request"
+    assert (confirm["step"], confirm["answered"], confirm["not_known"]) == (
+        "confirm", False, True), "a line that may be on the wire is recorded as not known"
+    assert "said" not in confirm
+    assert CODE not in str(ws.audit.records)
+
+
+NOT_SENT = ("The app failed while sending to COM7, before any of the line reached the port. The "
+            "step was not sent to the board, which is as it was before this request.")
+NOT_DISARMED = (NOT_SENT + " This request did not disarm the board. Send disarm again, or type "
+                "disarm in its terminal.")
+MAY_HAVE_GONE = ("The app failed while sending to COM7. It cannot tell whether the line reached "
+                 "the board.")
+
+
+def _refused_by_the_device_layer(ws, _board, monkeypatch):
+    def refuse(port, command, *, origin, bound=None, stop=None):
+        raise dm_module.SendRefused(f"The device on {port} has no text command channel.")
+    monkeypatch.setattr(ws.dm, "send_text", refuse)
+
+
+def _failing(took, failure):
+    """The board's write puts the first *took* characters of the line on the wire, then raises
+    what *failure* makes of the line. Its words carry the line, and a code in it."""
+    def install(_ws, board, monkeypatch):
+        def write(text):
+            line = text + board.line_ending
+            board.wire.extend([line[:took]] if took else [])
+            raise failure(line)
+        monkeypatch.setattr(board, "write", write)
+    return install
+
+
+def _carrying(receipt):
+    def failure(line):
+        error = OSError(f"the port went away while writing {line}")
+        error.receipt = receipt
+        return error
+    return failure
+
+
+#: Each way an arm step's write can end, and what the route makes of it.
+ARM_ENDS = {
+    "the port took the whole line": ("sent", None),
+    "the device layer refused it": ("refused", _refused_by_the_device_layer),
+    "the board waits at its gate": ("gated", lambda _ws, board, _mp: board.emit(PROMPT_LINE)),
+    "a receipt of no byte": ("not_written", _failing(0, lambda line: nothing_written(
+        OSError(f"the port went away while writing {line}"), len(line)))),
+    "an OSError after the line": ("may_have_gone", _failing(99, lambda line: OSError(
+        f"the port went away while writing {line}"))),
+    "a ValueError after two bytes, through the serial layer": (
+        "may_have_gone", _through_the_serial_layer(
+            lambda: _Port(2, write_exc=ValueError("I/O operation on closed file")))),
+    "a receipt that is no receipt": ("may_have_gone", _failing(1, _carrying(object()))),
+}
+
+
+@pytest.mark.parametrize("name", ["request", "confirm", "disarm"])
+@pytest.mark.parametrize("end", ARM_ENDS)
+def test_each_end_of_an_arm_step_s_write(ws, waits, caplog, monkeypatch, name, end):
+    kind, install = ARM_ENDS[end]
+    board = ws.lxveos()
+    ws.start()
+    if install is not None:
+        install(ws, board, monkeypatch)
+
+    with caplog.at_level(logging.DEBUG):
+        answer = step(ws, name, code=CODE)
+
+    body = answer.get_json()
+    records = arm_records(ws)
+    if kind == "sent":
+        assert (answer.status_code, body["status"]) == (200, "sent")
+        assert [(r["step"], "not_known" in r) for r in records] == [(name, False)]
+    elif kind == "may_have_gone":
+        assert (answer.status_code, body) == (500, {"error": MAY_HAVE_GONE})
+        assert [(r["step"], r["answered"], r["not_known"]) for r in records] == [
+            (name, False, True)]
+    else:
+        assert records == [] and board.wire == []
+        assert (answer.status_code, body.get("error")) == {
+            "refused": (400, "The device on COM7 has no text command channel."),
+            "gated": (409, body.get("error")),
+            "not_written": (500, NOT_DISARMED if name == "disarm" else NOT_SENT),
+        }[kind]
+        assert body.get("gated", False) is (kind == "gated")
+    if kind in ("not_written", "may_have_gone"):
+        assert f"arm step {name} on COM7 failed in the app (" in caplog.text
+    assert CODE not in answer.get_data(as_text=True)
+    assert CODE not in repr(ws.audit.records)
+    assert all(CODE not in record.getMessage() for record in caplog.records)
+
+
+def test_a_disarm_after_one_the_port_took_none_of_is_sent(ws, waits, monkeypatch):
+    board = ws.lxveos()
+    ws.start()
+    _failing(0, lambda line: nothing_written(OSError("the port went away"), len(line)))(
+        ws, board, monkeypatch)
+    first = step(ws, "disarm")
+    monkeypatch.delattr(board, "write")
+
+    second = step(ws, "disarm")
+
+    assert (first.status_code, first.get_json()) == (500, {"error": NOT_DISARMED})
+    assert (second.get_json()["status"], second.get_json()["step"]) == ("sent", "disarm")
+    assert board.wire == ["disarm\n"]
 
 
 def test_a_disarm_the_board_did_not_answer_leaves_it_armed_everywhere(ws, waits):

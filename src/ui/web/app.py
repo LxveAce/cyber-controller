@@ -46,19 +46,23 @@ from flask import (
     send_from_directory,
     session,
 )
-from flask_socketio import SocketIO, emit
+from flask_socketio import SocketIO, emit, join_room
 
 from src.config import settings as app_settings
 from src.core import flash_backends, flash_badges, host_shell, node_provision, tool_process
+from src.core.action_resolver import FailedWrite, failed_write
 from src.core.channel_survey import survey_channels
 from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
-from src.core.device_manager import DeviceManager
+from src.core.deadman_auth import MOST_WRONG
+from src.core.device_manager import DeviceManager, UnlockMayHaveCounted, UnlockNotKnown
+from src.core.serial_handler import WriteDisposition
 from src.core.flash_engine import CRACK_SCRATCH_FOLDER, FlashEngine
 from src.core.lifecycle import CallbackScope, ScopeClosedError, dispatch_owned
 from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, MacroNotFound
 from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
+from src.core.serial_handler import WithheldLine
 from src.core.target_freshness import summarize_freshness
 from src.protocols import resolve_protocol_name
 from src.security import web_lockout
@@ -75,8 +79,10 @@ from src.ui.web import (
     activity_api,
     analysis_api,
     board_api,
+    crack_file_api,
     diagnostics_api,
     downloads_api,
+    event_log_api,
     field_wiring,
     firmware_files_api,
     flash_list_api,
@@ -85,11 +91,14 @@ from src.ui.web import (
     logs_api,
     macro_api,
     map_cache_api,
+    map_files_api,
+    map_trail_api,
     mesh_api,
     recon_api,
     recon_boards,
     request_log,
     ruview_api,
+    update_install_api,
 )
 
 log = logging.getLogger(__name__)
@@ -115,7 +124,32 @@ def _world_outline_response(maps_dir: "Path | None" = None):
 
 _MAX_CONTENT_LENGTH = 256 * 1024
 _MAX_COMMAND_LEN = 256
+SENT_NOT_KNOWN = ("The command may have reached {port}. The write began and then failed, so the "
+                  "app cannot tell. Check the board before you send it again.")
+#: A failed write may still count toward erasing the board. The failure also
+#: puts the connection in an error state, so the gate disappears until reconnect.
+GATE_NOT_KNOWN = (
+    "The password may have reached the Dead Man's Switch gate on {port}, and the gate may have "
+    "counted it as a wrong attempt. The write began and then failed, so the app cannot tell. "
+    "The gate erases the board after {most} wrong ones. Do not type the password again yet. "
+    "The connection to {port} failed with the write, and the app shows no gate for {port} "
+    "until it is connected again. Connect {port} again and read what the board prints first: "
+    "its prompt again, or the attempts it has left. If it prints nothing, check the board "
+    "itself before you try again.")
+GATE_NOT_SENT = "No byte of the password was sent to {port}. Check the connection, then try again."
+#: The whole line went out. Failure to read the reply doesn't imply a lost connection.
+GATE_NOT_READ = (
+    "The password went to the Dead Man's Switch gate on {port}, and the gate counted it if it "
+    "was wrong. The app failed before it read the gate's answer, so it cannot tell whether the "
+    "gate took the password. The gate erases the board after {most} wrong ones. Do not type the "
+    "password again yet. Read what the board on {port} printed after it first: its prompt "
+    "again, or the attempts it has left. If it printed nothing, check the board itself before "
+    "you try again.")
+UNLOCK_WORDS = {UnlockNotKnown.WRITE_BROKE: GATE_NOT_KNOWN,
+                UnlockNotKnown.ANSWER_NOT_READ: GATE_NOT_READ}
 _MAX_LABEL_LEN = 64
+#: qFlipper-cli finds the device itself, without a port.
+_FLIPPER_OVER_USB = "the Flipper over USB"
 
 
 def _named_port(value: object) -> str:
@@ -513,7 +547,8 @@ def create_app(
         requires_csrf_header=requires_csrf_header, audit=_audit,
         load_settings=lambda: app_settings.load_settings(),
         patch_settings=lambda changes: app_settings.patch_settings(changes),
-        starting=_starting_stoppable_work, local_only=bool(host_shell_loopback))
+        starting=_starting_stoppable_work, local_only=bool(host_shell_loopback),
+        behind_proxy=bool(trusted_proxy_ips))
 
     ruview_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
@@ -556,6 +591,8 @@ def create_app(
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
     flash_list_api.register(app, requires_auth=requires_auth, profiles=profiles)
+    map_trail_api.register(app, requires_auth=requires_auth, requires_csrf=requires_csrf,
+                           body=lambda: _json_body(), behind_proxy=bool(trusted_proxy_ips))
 
     diagnostics_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
@@ -587,6 +624,11 @@ def create_app(
         app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth,
         requires_csrf=requires_csrf, body=lambda: _json_body(),
         known_port=lambda port: _known_port(port))
+
+    from src.ui.web import firmware_choice_api
+    firmware_choice_api.register(
+        app, dm=device_manager, requires_auth=requires_auth,
+        requires_csrf=requires_csrf, body=lambda: _json_body(), audit=_audit)
 
     from src.ui.web import broadcast_api
     broadcast_api.register(
@@ -657,6 +699,10 @@ def create_app(
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
     logs_api.register(app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit)
+    event_log_api.register(app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth)
+    map_files_api.register(app, requires_auth=requires_auth,
+                           requires_csrf=requires_csrf_header,
+                           behind_proxy=bool(trusted_proxy_ips))
 
     # A process-local HMAC key keeps clients from deriving job owner IDs.
     from src.core import tool_jobs as _tool_jobs
@@ -1259,15 +1305,22 @@ def create_app(
     @requires_csrf
     def api_qflipper_control():
         """Run one qFlipper-cli device-management op on a connected Flipper: update (official firmware),
-        backup / restore (internal storage), erase, wipe. Destructive ops (erase/wipe, and update which
-        overwrites custom firmware) require ``confirm: true``. qFlipper-cli finds the Flipper over USB
-        itself, so no COM port is passed. Never reports success on a no-op."""
-        from src.core import flash_core, qflipper_tool
+        backup / restore (internal storage), erase, wipe. Destructive ops (restore, erase, wipe,
+        and update which overwrites custom firmware) require ``confirm: true``. A backup or restore
+        names a folder of this computer, so it is taken only from a request made at it.
+        qFlipper-cli finds the Flipper over USB itself, so no COM port is passed. Never reports
+        success on a no-op."""
+        from src.core import flash_core, local_paths, qflipper_tool
         data = _json_body()
         op = str(data.get("op", "")).strip()
         meta = qflipper_tool.CONTROL_OPS.get(op)
         if meta is None:
             return jsonify({"error": f"unknown qFlipper op: {op or '(none)'}"}), 400
+        # Only a local user may choose a backup or restore folder on this computer.
+        if op in ("backup", "restore") and not gate_api.made_here(bool(trusted_proxy_ips)):
+            return jsonify({"error": "not_here", "message": (
+                "A Flipper is backed up to, or restored from, a folder only at this computer: "
+                "in the app's own window, or in a browser on it.")}), 403
         tools = qflipper_tool.find_qflipper()
         if not tools.cli:
             return jsonify({"error": "qFlipper-cli not installed — use Get qFlipper first"}), 409
@@ -1282,6 +1335,9 @@ def create_app(
             path = str(data.get("path") or "").strip()
             if not path:
                 return jsonify({"error": f"{op} needs a folder path"}), 400
+            refused = local_paths.refusal(path, folder=True)
+            if refused:
+                return jsonify({"error": refused}), 400
             argv = (qflipper_tool.build_backup_argv(cli, path) if op == "backup"
                     else qflipper_tool.build_restore_argv(cli, path))
         elif op == "erase":
@@ -1296,11 +1352,30 @@ def create_app(
             said.append(line)
             log_lines.append(str(line))
 
-        run = flash_core.stream_result(flash_core._run_stream(argv, capture, result=True), said)
-        outcome = flash_core.tool_ended(run.code, cli, seen_gone=run.seen_gone)
+        # Wait for both reads and writes on close. Interrupting a write can leave the
+        # Flipper unbootable, and a partial backup can look complete. Serialize both
+        # because qFlipper-cli's behavior with concurrent runs is unknown.
+        writes = op != "backup"
+        with contextlib.ExitStack() as held:
+            with _start_lock:
+                if _closing.is_set():
+                    return _closing_answer()
+                try:
+                    held.enter_context(qflipper_tool.the_flipper(f"qFlipper {op}"))
+                except qflipper_tool.FlipperBusy as busy:
+                    return jsonify({"error": str(busy)}), 409
+                held.callback(work.reserve(
+                    f"qFlipper {op}", must_finish=True,
+                    kind="erase" if op == "erase" else f"qFlipper {op}",
+                    target=_FLIPPER_OVER_USB))
+            run = flash_core.stream_result(flash_core._run_stream(argv, capture, result=True),
+                                           said)
+        outcome = flash_core.tool_ended(run.code, cli, seen_gone=run.seen_gone,
+                                        writes_board=writes)
         if not outcome.ok:
             log_lines.append(f"[error] {outcome.message}")
-        return jsonify({"ok": outcome.ok, "op": op, "rc": run.code, "log": log_lines})
+        return jsonify({"ok": outcome.ok, "op": op, "rc": run.code, "wrote": outcome.wrote,
+                        "log": log_lines})
 
     @app.route("/api/rayhunter")
     @requires_auth
@@ -1348,9 +1423,19 @@ def create_app(
                 "[warn] another network shares the Orbic's subnet (" + ", ".join(
                     conflict.get("other_ifaces") or [])
                 + "); if the install can't log in, disconnect it or run CC as administrator.")
-        rc = adb_backend.install_orbic_network(
-            pw, lambda ln: log_lines.append(str(ln)), admin_ip=admin_ip, admin_username=admin_user)
-        return jsonify({"ok": rc == 0, "rc": rc, "conflict": conflict, "log": log_lines})
+        with _start_lock:
+            if _closing.is_set():
+                return _closing_answer()
+            release = work.reserve("Rayhunter install", must_finish=True,
+                                   kind="Rayhunter install", target=f"the Orbic at {admin_ip}")
+        try:
+            installed = adb_backend.install_orbic_network(
+                pw, lambda ln: log_lines.append(str(ln)), admin_ip=admin_ip,
+                admin_username=admin_user)
+        finally:
+            release()
+        return jsonify({"ok": installed.code == 0, "rc": installed.code,
+                        "wrote": installed.wrote, "conflict": conflict, "log": log_lines})
 
     @app.route("/api/rayhunter/snapshot")
     @requires_auth
@@ -1856,25 +1941,36 @@ def create_app(
         wardrive_upload's fixed HTTPS endpoint so callers cannot redirect the upload. Return
         only WiGLE's transid and message, never the token or file bytes.
         """
-        from src.core import wardrive_upload
+        from src.core import local_paths, wardrive_upload
         data = _json_body()
         path = str(data.get("path", "")).strip()
         if not path:
             return jsonify({"error": "path is required — pick a WiGLE CSV first"}), 400
+        refused = local_paths.refusal(path)
+        if refused:
+            return jsonify({"ok": False, "error": refused}), 400
         if not os.path.isfile(path):
             return jsonify({"error": "that file doesn't exist (or isn't a file)"}), 400
         token = str(app_settings.load_settings().get("uploads", {}).get("wigle_token", "")).strip()
         if not wardrive_upload.is_configured(token):
             return jsonify({"error": "no WiGLE token set — add it in Settings ▸ Wardrive uploads first"}), 400
         _audit("wardrive_upload", user=session.get("user"))
+        # A remote session mustn't be able to send arbitrary local files.
+        here = gate_api.made_here(bool(trusted_proxy_ips))
         try:
             res = wardrive_upload.upload_csv(path, token, provider="wigle",
-                                             donate=bool(data.get("donate", False)))
+                                             donate=bool(data.get("donate", False)),
+                                             any_format=here)
+        except wardrive_upload.NotAWigleCsv as exc:
+            return jsonify({"ok": False, "error": f"{exc} A file of another format is sent from "
+                            "the app's own window, or from a browser on this computer."}), 400
+        except wardrive_upload.NotAWardriveFile as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
         except wardrive_upload.UploadError as exc:
             # The rejection message is safe to show and contains no credentials.
             return jsonify({"ok": False, "error": str(exc)}), 502
         return jsonify({"ok": True, "transid": res.get("transid", ""),
-                        "message": res.get("message", "uploaded")})
+                        "message": res.get("message", "uploaded"), "format": res.get("format")})
 
     # Only one run can be active, so the worker can share a single stop flag.
     _crack_run = {"busy": False, "stop": False, "handle": None, "key": "", "wordlist": ""}
@@ -2043,6 +2139,12 @@ def create_app(
         is ended through its owned cancellation handle."""
         _stop_crack()
         return jsonify({"stopping": True})
+
+    crack_file_api.register(
+        app, socketio, requires_auth=requires_auth, requires_csrf_header=requires_csrf_header,
+        audit=_audit, owner=_crack_run, owner_lock=_crack_lock, start_lock=_start_lock,
+        closing=_closing, closing_answer=_closing_answer, reserve=work.reserve,
+        behind_proxy=bool(trusted_proxy_ips))
 
     @app.route("/api/gate-status")
     @requires_auth
@@ -2347,6 +2449,11 @@ def create_app(
         if view is None:
             return _update_error("operation_unavailable", 410)
         return jsonify(availability.wire_view(view))
+
+    update_install_api.register(
+        app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
+        availability=availability, desktop=desktop_token is not None,
+        local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
     @app.route("/api/sensing")
     @requires_auth
@@ -2836,8 +2943,12 @@ def create_app(
                          "before sending anything else.",
                 "gated": True, "gate": _gate_body(port)}), 409
         state = device_manager.port_state(port)
+        selected = device_manager.get_device(port)
         return jsonify({"port": port, "identified": result.identified, "alive": result.alive,
                         "firmware": result.firmware, "banner": result.banner,
+                        "selected_firmware": selected.firmware if selected else "",
+                        "firmware_forced": selected.firmware_forced if selected else False,
+                        "note": result.note, "proof_ended": result.proof_ended,
                         "state": state.value if state else None})
 
     @app.route("/api/remote-access")
@@ -2858,17 +2969,19 @@ def create_app(
                 s.close()
         except OSError:
             lan_ip = ""
-        # Only reveal the generated password when the server is bound to LOOPBACK (the desktop deployment) —
-        # which is exactly the use case: the operator on THIS machine reads it here to type on their phone.
-        # If the server is LAN-exposed, never echo it: over the network it's a reusable credential handed to
-        # anyone who got one session, and without TLS it's cleartext on the wire. host_shell_loopback carries
-        # the bind's loopback-ness (set by the launcher).
-        reveal = bool(host_shell_loopback)
+        # Require both a loopback bind and a request made here. A proxy, tunnel or LAN
+        # session mustn't turn a session cookie into a reusable password, especially
+        # over cleartext HTTP.
+        reveal = bool(host_shell_loopback) and gate_api.made_here(bool(trusted_proxy_ips))
+        withheld = creds.generated_password is not None and not reveal
         return jsonify({
             "username": creds.username,
             "password": (creds.generated_password if reveal else None),
             "generated": creds.generated_password is not None,
             "revealed": reveal and creds.generated_password is not None,
+            "message": (gate_api.only_here("The generated web password is shown",
+                                           bool(trusted_proxy_ips), bool(host_shell_loopback))
+                        if withheld else None),
             "source": getattr(creds, "source", "env"),
             "lan_ip": lan_ip,
             "port": port,
@@ -2882,10 +2995,15 @@ def create_app(
     @requires_csrf
     def api_web_password():
         """Set/change the web login password from the UI (no env vars). The caller is already
-        authenticated, which authorizes the change; the new password is hashed (scrypt) and saved
-        owner-only, and takes effect immediately + on every future start. Optionally also renames the
-        login user. Sending ``{"reset": true}`` deletes the saved password so CC reverts to CC_WEB_PASS
-        or a one-time password on next start."""
+        authenticated and the request must be made at this computer, which together authorize the
+        change; the new password is hashed (scrypt) and saved owner-only, and takes effect
+        immediately + on every future start. Optionally also renames the login user. Sending
+        ``{"reset": true}`` deletes the saved password so CC reverts to CC_WEB_PASS or a one-time
+        password on next start."""
+        if not gate_api.made_here(bool(trusted_proxy_ips)):
+            return jsonify({"error": gate_api.only_here("The web login password is changed",
+                                                        bool(trusted_proxy_ips))
+                            + " Nothing was changed."}), 403
         from src.security import web_auth
         data = _json_body()
         if bool(data.get("reset")):
@@ -3010,30 +3128,46 @@ def create_app(
                             doubt=watch.doubt if watch else (), relay=bool(watch and watch.relay))
         return 409, {"error": str(refusal), "gated": True, "gate": _gate_body(port)}
 
+    def _none_of_it_went(answer: tuple[int, dict]) -> tuple[int, dict]:
+        """*answer* to a line held back before the port, saying that none of it went. Not said
+        in ``_gated`` itself: a target action stopped at a gate may have sent lines before."""
+        status, body = answer
+        return status, {**body, "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
+
     def _send(port: str, command: str, confirmed: bool, *,
               origin: Origin = Origin.PERSON) -> tuple[int, dict]:
         """Gate and send one command. Returns the HTTP status and body for the caller to relay.
-        A sent command's body has a ``note`` when the board's command line was not open for
-        it: a Flipper whose DTR line is low. A survey's line is sent as a step of the run a
-        person started, and a broadcast's as a line to several boards (*origin*)."""
+        Every body says under ``disposition`` how much of the line went to the port, as a
+        ``WriteDisposition``: none of it, maybe some, or all of it. A sent command's body has a
+        ``note`` when the board's command line was not open for it: a Flipper whose DTR line is
+        low. A survey's line is sent as a step of the run a person started, and a broadcast's as
+        a line to several boards (*origin*)."""
         if device_manager.gate(port) is not None:
-            return _gated(port)
+            return _none_of_it_went(_gated(port))
         danger = _danger_of(command, port)
         if _needs_confirm(danger) and not confirmed:
-            return 403, _confirm_body(
-                danger, command, "This command is dangerous. Confirm it to send it.", port)
+            return _none_of_it_went((403, _confirm_body(
+                danger, command, "This command is dangerous. Confirm it to send it.", port)))
         try:
             # Every path through here starts at a person's own request.
             heard = device_manager.send_text(port, command, origin=origin)
-        except PortGated:
-            return _gated(port)
-        except (SendRefused, ValueError) as refusal:
-            # A control character in the command, no live connection, or no text channel. The
-            # message names the reason and carries nothing sensitive.
-            return 400, {"error": str(refusal)}
-        except Exception:
+        except Exception as failure:
+            end = failed_write(failure)
+            # Report a gate refusal only if no bytes went out. Otherwise the write may
+            # have reached the board.
+            if isinstance(failure, PortGated) and end is not FailedWrite.MAY_HAVE_GONE:
+                return _none_of_it_went(_gated(port))
+            if end is FailedWrite.REFUSED:
+                # Pre-write refusals identify the problem without exposing command text.
+                return 400, {"error": str(failure),
+                             "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
             log.exception("serial command failed on %s", port)
-            return 500, {"error": "internal error sending command"}
+            if end is FailedWrite.NOT_WRITTEN:
+                return 500, {"error": "internal error sending command",
+                             "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
+            return 502, {"status": "unknown", "port": port,
+                         "error": SENT_NOT_KNOWN.format(port=port),
+                         "disposition": WriteDisposition.DELIVERY_UNCERTAIN}
         # Record only after sending. A recorder fault mustn't invite the user to
         # repeat a command that already went out.
         try:
@@ -3041,7 +3175,8 @@ def create_app(
                 socketio.emit("macro_recording", macro_recorder.recording_status())
         except Exception:
             log.exception("recording a command sent to %s failed", port)
-        sent = {"status": "sent", "port": port, "command": command}
+        sent = {"status": "sent", "port": port, "command": command,
+                "disposition": WriteDisposition.HOST_WRITE_COMPLETE}
         return 200, sent if heard else {**sent, "note": FLIPPER_LINE_LOW.format(port=port)}
 
     @app.route("/api/command", methods=["POST"])
@@ -3072,7 +3207,13 @@ def create_app(
         status, body = _send(port, command, _confirmed(data))
         if status == 200:
             _audit_command("serial_command", command, user=session.get("user"), port=port)
+        elif body.get("status") == "unknown":
+            _audit_command("serial_command", [], user=session.get("user"), port=port,
+                           not_known=[command])
         return jsonify(body), status
+
+    def _unlock_words(port: str, how: UnlockNotKnown) -> str:
+        return UNLOCK_WORDS[how].format(port=port, most=MOST_WRONG)
 
     @app.route("/api/device/gate-unlock", methods=["POST"])
     @requires_auth
@@ -3082,11 +3223,15 @@ def create_app(
 
         The password goes to the board in a single line and nowhere else: not the log, not the
         audit trail, not the response. The audit record says only that an unlock was attempted on
-        the port and whether the board reported success.
+        the port and whether the board reported success, or that the app cannot tell whether the
+        password reached it.
 
         ``status`` is ``unlocked``, ``refused``, ``no-answer``, ``not-sure`` for a node port's
         printed answer, or ``erase-asked`` when the board took the line for a request to erase
-        and now asks for the password to confirm it. A board already asking gets nothing: 409."""
+        and now asks for the password to confirm it. A board already asking gets nothing: 409.
+        A write that began and then failed, or a whole line whose answer the app failed to read,
+        is ``unknown``, 502: the gate may have counted it, and the safety state says so for the
+        port, as the device manager keeps it, until the board answers an unlock of it."""
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
@@ -3107,14 +3252,20 @@ def create_app(
             answer = device_manager.unlock_gate(port, password)
         except SendRefused as refusal:
             return jsonify({"error": str(refusal)}), 409
-        except ValueError:
-            # The serial layer's message describes the offending characters. Say less.
-            return jsonify({"error": "The password has a character that cannot be sent to the "
-                                     "board. Nothing was sent."}), 400
-        except Exception as exc:  # noqa: BLE001
+        except UnlockMayHaveCounted as broke:
             # Name the failure without its text or traceback, so nothing typed here reaches the log.
+            log.error("gate unlock failed on %s (%s)", port, type(broke.__cause__).__name__)
+            _audit("gate_unlock", user=session.get("user"), port=port, not_known=True)
+            return jsonify({"status": "unknown", "error": _unlock_words(port, broke.how)}), 502
+        except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, ValueError) and not hasattr(exc, "receipt"):
+                # A refusal can quote the offending characters. Keep them out of the reply.
+                # Transport errors carry a receipt for the write.
+                return jsonify({"error": "The password has a character that cannot be sent to "
+                                         "the board. Nothing was sent."}), 400
             log.error("gate unlock failed on %s (%s)", port, type(exc).__name__)
-            return jsonify({"error": "internal error sending the unlock"}), 500
+            # The device manager says when the line may have reached the gate. Else no byte went.
+            return jsonify({"error": GATE_NOT_SENT.format(port=port)}), 500
         unlocked = answer == UNLOCKED
         _audit("gate_unlock", user=session.get("user"), port=port, unlocked=unlocked)
         return jsonify({"status": answer or "no-answer", "unlocked": unlocked,
@@ -3129,7 +3280,9 @@ def create_app(
         ``armed_boards`` lists the connected boards that say they are armed or wait for their
         arm code, ``still_running`` those attacks, which a disarm does not end, and
         ``not_known`` each board the app cannot be sure of, with why in words. ``gates`` lists
-        the boards waiting at a Dead Man's Switch prompt, with what each printed."""
+        the boards waiting at a Dead Man's Switch prompt, with what each printed, and
+        ``unlocks_not_known`` each port whose last unlock may have reached its gate and counted,
+        with what a person is told, whether or not the port is connected or gated now."""
         armed_rules = _armed_rules()
         gates = [gate for gate in (_gate_body(d.port) for d in device_manager.list_devices())
                  if gate is not None]
@@ -3138,6 +3291,9 @@ def create_app(
         armed = (bool(armed_rules) or any(b["state"] == "armed" for b in boards["armed_boards"])
                  or bool(boards["still_running"]) or not sure)
         return jsonify({"armed": armed, "sure": sure, "armed_rules": armed_rules, "gates": gates,
+                        "unlocks_not_known": [
+                            {"port": port, "words": _unlock_words(port, how)}
+                            for port, how in device_manager.unlocks_not_known().items()],
                         **boards})
 
     @app.route("/api/broadcast", methods=["POST"])
@@ -3187,7 +3343,7 @@ def create_app(
                 "This command transmits. Confirm authorized use to broadcast it.")), 403
 
         results = []
-        sent = 0
+        sent = unknown = 0
         known = _known_ports(ports)
         for port in ports:
             if port not in known:
@@ -3211,12 +3367,17 @@ def create_app(
                     said["note"] = body["note"]
                 results.append(said)
                 sent += 1
+            elif body.get("status") == "unknown":
+                _audit_command("serial_broadcast", [], user=session.get("user"), port=port,
+                               offensive=offensive, not_known=[command])
+                results.append({"port": port, "status": "unknown", "error": body["error"]})
+                unknown += 1
             else:
                 results.append({"port": port, "error": body["error"]})
 
         return jsonify({
-            "command": command, "offensive": offensive,
-            "sent": sent, "failed": len(ports) - sent, "results": results,
+            "command": command, "offensive": offensive, "sent": sent, "unknown": unknown,
+            "failed": len(ports) - sent - unknown, "results": results,
         })
 
     def _json_body() -> dict:
@@ -3849,7 +4010,8 @@ def create_app(
     @socketio.on("connect")
     def on_ws_connect(auth=None):
         """Reject any socket that is not from an authenticated session (current generation) with a valid
-        CSRF/connection token. Returning False refuses the connection."""
+        CSRF/connection token. Returning False refuses the connection. A socket made at this
+        computer joins :data:`crack_file_api.HERE`."""
         if not _socket_authed():
             log.warning("Rejected unauthenticated WebSocket %s",
                         request_log.where(bool(trusted_proxy_ips)))
@@ -3873,6 +4035,8 @@ def create_app(
                 _audit_counted("ws_reject_stale_gen")
                 return False
             _connected_sids[request.sid] = sess_gen
+        if gate_api.made_here(bool(trusted_proxy_ips)):
+            join_room(crack_file_api.HERE)
         log.info("WebSocket client authenticated %s", request_log.where(bool(trusted_proxy_ips)))
         log.debug("WebSocket client authenticated as %s", session.get("user"))
         return True
@@ -3913,10 +4077,15 @@ def create_app(
                     if prev_conn is not None:
                         prev_conn.remove_line_callback(prev_cb)
                     conn.remove_line_callback(prev_cb)
-                cb = callbacks.guard(
-                    lambda line, p=port: socketio.emit("serial_output", {"port": p, "line": line}))
+                def terminal_event(event: str | WithheldLine, p: str = port) -> None:
+                    if isinstance(event, WithheldLine):
+                        socketio.emit("serial_notice", {"port": p, "message": event.message})
+                    else:
+                        socketio.emit("serial_output", {"port": p, "line": event})
+
+                cb = callbacks.guard(terminal_event)
                 _serial_subs[port] = (cb, conn)
-                conn.on_line(cb)
+                getattr(conn, "on_terminal_line", conn.on_line)(cb)
                 subscribed = True
         if subscribed:
             emit("serial_output", {"port": port, "line": f"[Subscribed to {port}]"})
@@ -3945,7 +4114,7 @@ def create_app(
                 prev_conn.remove_line_callback(cb)
             current.remove_line_callback(cb)  # Avoid registering the callback twice.
             _serial_subs[port] = (cb, current)
-            current.on_line(cb)
+            getattr(current, "on_terminal_line", current.on_line)(cb)
 
     callbacks.register(device_manager.on_connection_opened,
                        device_manager.remove_connection_opened_callback, _reconcile_serial_on_open)
@@ -3991,11 +4160,13 @@ def create_app(
             emit("serial_output", {"port": port, "line": f"> {command}"})
             if "note" in body:
                 emit("serial_output", {"port": port, "line": f"[{body['note']}]"})
+        elif body.get("status") == "unknown":
+            _audit_command("serial_command_ws", [], user=session.get("user"), port=port,
+                           not_known=[command])
+            emit("serial_output", {"port": port, "line": f"[{body['error']}]"})
         elif body.get("needs_confirm"):
             emit("confirm_required", {"port": port, "command": command,
                                       "danger": body["danger"], "label": body["label"]})
-        elif status == 500:
-            emit("serial_output", {"port": port, "line": "[Error sending command]"})
         else:
             emit("serial_output", {"port": port, "line": f"[{body['error']}]"})
 
@@ -4026,6 +4197,11 @@ def create_app(
         @socketio.on("host_shell_open")
         def on_host_shell_open(_data=None) -> None:
             if not _socket_authed():
+                return
+            if not gate_api.made_here(bool(trusted_proxy_ips)):
+                refused = gate_api.only_here("The host shell opens", bool(trusted_proxy_ips))
+                emit("host_shell_output", {"text": f"[{refused} No shell was started.]\r\n"})
+                emit("host_shell_status", {"open": False})
                 return
             sid = request.sid
             with _sids_lock:
@@ -4228,6 +4404,11 @@ def create_app(
         if desktop_token is None:
             abort(404)
 
+    def _window_close_only():
+        # Without a window, accepting a close would block new work but leave the app running.
+        if not close_hold.has_window:
+            abort(404)
+
     def _close_answer(answer):
         return jsonify({"may_close": answer.may_close,
                         "work": [vars(item) for item in answer.work],
@@ -4241,11 +4422,18 @@ def create_app(
         _desktop_close_only()
         return _close_answer(close_hold.status())
 
+    @app.route("/api/desktop-close/request", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def desktop_close_request():
+        _window_close_only()
+        return _close_answer(close_hold.quit())
+
     @app.route("/api/desktop-close/when-safe", methods=["POST"])
     @requires_auth
     @requires_csrf
     def desktop_close_when_safe():
-        _desktop_close_only()
+        _window_close_only()
         return _close_answer(close_hold.close_when_safe())
 
     @app.route("/api/desktop-close/dismiss", methods=["POST"])
@@ -4259,7 +4447,7 @@ def create_app(
     @requires_auth
     @requires_csrf
     def desktop_close_end_now():
-        _desktop_close_only()
+        _window_close_only()
         if _json_body().get("confirm") != "end-this-work":
             return jsonify({"error": "confirm the work that may be left incomplete"}), 400
         return _close_answer(close_hold.end_now())

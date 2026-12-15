@@ -445,14 +445,43 @@
       (gate.relay ? "The port printed " : "The firmware reports ") + gate.attempts_left +
       (gate.attempts_left === 1 ? " attempt" : " attempts") + " left." : "";
   }
+  // An unlock whose write broke may have reached the gate and counted. The server says so for the
+  // port until the board answers an unlock of it, and the gate panel goes with the connection, so
+  // the words are shown here, whichever board is selected, with the port's connection as the
+  // device list last read it.
+  var unlockNotKnown = document.getElementById("unlock-not-known");
+  function unlocksNotKnown() {
+    return safetyState.unlocks_not_known || [];
+  }
+  // Whether *list* is of the server's shape: a list of entries each with a text port and words.
+  function isUnlocksNotKnown(list) {
+    return Array.isArray(list) && list.every(function (n) {
+      return !!n && typeof n.port === "string" && typeof n.words === "string";
+    });
+  }
+  function renderUnlocksNotKnown() {
+    if (!unlockNotKnown) return;
+    var said = unlocksNotKnown();
+    unlockNotKnown.hidden = !said.length;
+    unlockNotKnown.textContent = said.map(function (n) {
+      var dev = lastDevices.filter(function (d) { return d.port === n.port; })[0];
+      return n.port + " · " + (dev ? connectionText(dev) : "Not in the device list at last read") +
+        "\n" + n.words;
+    }).join("\n\n");
+  }
   function refreshSafetyState() {
     var request = ++safetyRequest;
     return getJSON("/api/safety-state").catch(function () { return null; }).then(function (state) {
       if (request !== safetyRequest) return;
-      // No answer, or one not of the server's shape, keeps the boards at their prompt and leaves
-      // the lamp NOT SURE. The next device poll asks again.
+      // No answer, or one not of the server's shape, keeps the boards at their prompt and what an
+      // unlock may have come to, and leaves the lamp NOT SURE. The next device poll asks again.
+      // What an unlock may have come to is kept on its own: no board answered an unlock here.
+      var kept = safetyState.unlocks_not_known;
       safetyState = state && Array.isArray(state.gates) ? state : { gates: safetyState.gates };
+      safetyState.unlocks_not_known = state && isUnlocksNotKnown(state.unlocks_not_known) ?
+        state.unlocks_not_known : kept;
       renderGatePanel();
+      renderUnlocksNotKnown();
       refreshArmed();
     });
   }
@@ -483,7 +512,10 @@
       // goes first.
       status.textContent = outcome;
       return refreshSafetyState().then(function () {
-        status.textContent = outcome;
+        // Words that the unlock may have counted are shown outside the panel once the server's
+        // state holds them. They stay here only while it could not be read.
+        var shown = unlocksNotKnown().some(function (n) { return n.port === port; });
+        status.textContent = answer.status === "unknown" && shown ? "" : outcome;
         if (unlocked) refreshDevices();
       });
     }).catch(function () { status.textContent = "The unlock request failed. Nothing is known about what the board received."; });
@@ -555,9 +587,9 @@
       if (!res.ok) { status.textContent = answer.error || "The board could not be asked."; return; }
       if (answer.identified) setDevMsg("identified " + port + " as " + answer.firmware);
       else {
-        status.textContent = answer.alive ?
+        status.textContent = answer.note || (answer.alive ?
           "The board answered, but not with anything that says what it runs. It is still not identified." :
-          "The board did not answer. One command was sent and nothing more.";
+          "The board did not answer. One command was sent and nothing more.");
       }
       return refreshDevices();
     }).catch(function () {
@@ -1389,6 +1421,10 @@
       if (!msg || !msg.port) return;
       (serialSinks[msg.port] || []).forEach(function (el) { appendLine(el, "rx", msg.line); });
     });
+    socket.on("serial_notice", function (msg) {
+      if (!msg || !msg.port) return;
+      (serialSinks[msg.port] || []).forEach(function (el) { appendLine(el, "wa", msg.message); });
+    });
     socket.on("connect", function () {
       // Serial subscriptions belong to a socket session. After a reconnect
       // the server needs a fresh subscribe_serial for every port still on
@@ -2114,6 +2150,7 @@
         if (r.source === "saved") pw = "(the password you set below)";
         else if (r.source === "env") pw = "(set via the CC_WEB_PASS environment variable)";
         else if (r.revealed) pw = r.password;
+        else if (typeof r.message === "string" && r.message) pw = r.message;
         else pw = "(one-time — shown only on the host PC's console; set your own below)";
         remote.innerHTML =
           esc(addressLabel) + "&nbsp;<b>" + esc(url) + "</b><br>" +

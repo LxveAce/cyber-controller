@@ -13,7 +13,7 @@ import json
 import re
 import socket
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 TIMEOUT_SECONDS = 2.0
@@ -23,17 +23,23 @@ NEVER_SEEN_MS = 999_999                 # what /api/v1/nodes reports for a node 
 RECORDING_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 #: Names the server's own routes use. A recording with one of them could not be addressed.
 RESERVED_RECORDING_IDS = frozenset({"list", "start", "stop"})
+#: Statuses the server's framework answers before a route's handler runs: a body that is not
+#: JSON or not of the JSON type, a path it does not know, a method the path does not take.
+REFUSED_BEFORE_HANDLER = frozenset({400, 404, 405, 415, 422})
 
 _NOT_LOCAL = "RuView servers are expected on this computer or your local network."
 
 
 class RuViewError(Exception):
-    """The server could not be read. ``kind`` is one of ``unreachable``, ``timeout``,
-    ``unauthorized``, ``host_refused`` or ``bad_reply``. The message is a sentence for the user."""
+    """A user-facing error of kind unreachable, timeout, no_answer, unauthorized,
+    host_refused or bad_reply. no_answer means an established connection broke.
+    maybe_done means the request reached the server and no reply ruled out completion.
+    """
 
-    def __init__(self, kind: str, message: str) -> None:
+    def __init__(self, kind: str, message: str, maybe_done: bool = False) -> None:
         super().__init__(message)
         self.kind = kind
+        self.maybe_done = maybe_done
 
 
 @dataclass(frozen=True)
@@ -110,15 +116,14 @@ def _request(server: Server, method: str, path: str, body: dict | None = None) -
     if body is not None:
         payload = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    unreachable = RuViewError(
-        "unreachable", "No RuView server answers at that address. Check that it is running and "
-        "that the address and port are right.")
     try:
         try:
             conn.connect()
         except OSError:
             # Refused, no route, or no answer to the connection at all: nothing is there.
-            raise unreachable from None
+            raise RuViewError(
+                "unreachable", "No RuView server answers at that address. Check that it is "
+                "running and that the address and port are right.") from None
         try:
             conn.request(method, path, body=payload, headers=headers)
             reply = conn.getresponse()
@@ -126,11 +131,13 @@ def _request(server: Server, method: str, path: str, body: dict | None = None) -
             data = reply.read(MAX_REPLY_BYTES + 1)
         except (socket.timeout, TimeoutError):
             raise RuViewError("timeout", "The RuView server took the connection and did not "
-                              "answer in time.") from None
+                              "answer in time.", maybe_done=True) from None
         except (OSError, http.client.HTTPException):
-            raise unreachable from None
+            raise RuViewError("no_answer", "The connection to the RuView server broke before "
+                              "it answered.", maybe_done=True) from None
     finally:
         conn.close()
+    # The token and the Host checks run before every route.
     if status == 401:
         raise RuViewError("unauthorized", "The RuView server refused the token. Enter the token "
                           "it was started with (RUVIEW_API_TOKEN).")
@@ -141,20 +148,23 @@ def _request(server: Server, method: str, path: str, body: dict | None = None) -
             "SENSING_ALLOWED_HOSTS.")
     if status != 200:
         raise RuViewError("bad_reply", f"The server answered with HTTP {status}, which a RuView "
-                          "server does not do for this request.")
+                          "server does not do for this request.",
+                          maybe_done=status not in REFUSED_BEFORE_HANDLER)
     if len(data) > MAX_REPLY_BYTES:
-        raise RuViewError("bad_reply", "The server's reply was larger than a RuView reply is.")
+        raise RuViewError("bad_reply", "The server's reply was larger than a RuView reply is.",
+                          maybe_done=True)
     try:
         return json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise RuViewError("bad_reply", "The server's reply was not what a RuView server "
-                          "sends.") from None
+                          "sends.", maybe_done=True) from None
 
 
 def _object(server: Server, method: str, path: str, body: dict | None = None) -> dict:
     reply = _request(server, method, path, body)
     if not isinstance(reply, dict):
-        raise RuViewError("bad_reply", "The server's reply was not what a RuView server sends.")
+        raise RuViewError("bad_reply", "The server's reply was not what a RuView server sends.",
+                          maybe_done=True)
     return reply
 
 
@@ -281,21 +291,29 @@ def read_vitals(server: Server) -> dict:
     }
 
 
-def list_recordings(server: Server) -> list[dict]:
+class Listing(NamedTuple):
+    """The server's list of recordings as this app keeps it. ``left_out`` counts the rows the
+    server listed that the app could not read: a recording among them is not in ``rows``."""
+
+    rows: list[dict]
+    left_out: int
+
+
+def list_recordings(server: Server) -> Listing:
     """``/api/v1/recording/list``, newest first. The server counts frames by reading every
     file, so this is not for polling. Its ``path`` and ``status`` are left out: the path is the
     server's own business, and the status says "completed" for a file still being written."""
     reply = _object(server, "GET", "/api/v1/recording/list")
-    rows = []
-    for item in _rows(reply.get("recordings")):
-        if isinstance(item.get("id"), str):
-            rows.append({
-                "id": item["id"][:200],
-                "size_bytes": _whole(item.get("size_bytes")),
-                "frames": _whole(item.get("frames")),
-                "modified_epoch": _whole(item.get("modified_epoch")),
-            })
-    return sorted(rows, key=lambda row: (-(row["modified_epoch"] or 0), row["id"]))
+    listed = reply.get("recordings")
+    listed = listed if isinstance(listed, list) else []
+    rows = [{
+        "id": item["id"][:200],
+        "size_bytes": _whole(item.get("size_bytes")),
+        "frames": _whole(item.get("frames")),
+        "modified_epoch": _whole(item.get("modified_epoch")),
+    } for item in listed if isinstance(item, dict) and isinstance(item.get("id"), str)]
+    return Listing(sorted(rows, key=lambda row: (-(row["modified_epoch"] or 0), row["id"])),
+                   len(listed) - len(rows))
 
 
 def check_recording_id(raw: str) -> str:
@@ -312,9 +330,13 @@ def check_recording_id(raw: str) -> str:
 
 def _command(reply: dict) -> dict:
     """A recorder reply. The server reports a failure as an ordinary reply with ``success``
-    false and a text, and that failure can carry the id of a recording someone else started."""
+    false and a text, and that failure can carry the id of a recording someone else started.
+    A reply without ``success`` true or false does not say whether the server did it."""
+    if not isinstance(reply.get("success"), bool):
+        raise RuViewError("bad_reply", "The server's reply did not say whether it did it.",
+                          maybe_done=True)
     return {
-        "success": _flag(reply.get("success")),
+        "success": reply["success"],
         "recording_id": _text(reply.get("recording_id")),
         "error": _text(reply.get("error"), 400),
         "watermark": _text(reply.get("watermark"), 40),
@@ -324,8 +346,9 @@ def _command(reply: dict) -> dict:
 
 def start_recording(server: Server, recording_id: str) -> dict:
     """Ask the server to record under *recording_id*. The reply is returned as it is, a
-    failure included. The server overwrites a recording of the same name without a word, so
-    the caller looks at :func:`list_recordings` first."""
+    failure included. The server writes over a recording of the same name without a word and
+    still answers success. It has no start that refuses a name it has, and a look at
+    :func:`list_recordings` first cannot see a recording made between the two requests."""
     return _command(_object(server, "POST", "/api/v1/recording/start",
                             {"id": check_recording_id(recording_id)}))
 

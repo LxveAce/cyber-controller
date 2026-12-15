@@ -129,6 +129,27 @@ test('a partition name with markup reaches the flash card as text', () => {
   assert.equal(line.innerHTML, '');
 });
 
+test('a tool error leaves the board contents unknown on the card', () => {
+  const { context } = page();
+  const ending = context.flashEnding({ success: false, wrote: true,
+    message: 'The dfu-util tool ended with an error (exit 1). What is on the board now is not known.' });
+  assert.deepEqual([ending.text, ending.note],
+    ['⚠ Write may have happened. Check the board before retrying',
+      'Write may have happened. Check the board before retrying']);
+});
+
+test('a partition name with markup reaches the flash card as text', () => {
+  const p = page();
+  const message = 'Nothing was written. The partition "<svg onload=1>" overlaps the app.';
+  p.ends({ port: 'COM9', percent: 0, done: true, success: false, wrote: false,
+    verified: false, choose_from: [], message });
+
+  assert.deepEqual(p.log().at(-1), ['er', message]);
+  const line = p.byId['fw-log'].lastChild;
+  assert.equal(line.textContent, message);
+  assert.equal(line.innerHTML, '');
+});
+
 test('builds that come with a flash that did write are not a question', () => {
   const { context } = page();
   const ending = context.flashEnding({ success: false, wrote: true, choose_from: ESP32_BUILDS });

@@ -9,6 +9,7 @@ archives and mesh nodes for WDG Wars. test_key checks a saved key with its servi
 from __future__ import annotations
 
 import base64
+import codecs
 import gzip
 import hashlib
 import hmac
@@ -30,11 +31,25 @@ from urllib.parse import urlsplit
 DEFAULT_TIMEOUT = 60.0            # a wardrive CSV can be large; give the upload room but don't hang forever.
 _BOUNDARY = "----CyberControllerWardriveBoundary7MA4YWxkTrZu0gW"
 _USER_AGENT = "CyberController-Wardrive/1.0"
+#: The largest file one upload sends. WiGLE states no limit of its own on its public pages.
+MAX_UPLOAD_BYTES = 64 * 1024 * 1024
+#: What the first line of a WiGLE CSV starts with.
+_WIGLE_FIRST_LINE = b"WigleWifi-"
 
 
 class UploadError(Exception):
     """An upload could not be completed (offline, bad credentials, the service rejected the file). The caller
     surfaces the message and leaves the CSV on disk to retry later."""
+
+
+class NotAWardriveFile(UploadError):
+    """The file is not one this module sends: it is larger than one upload, or (as
+    :class:`NotAWigleCsv`) not a WiGLE CSV where only one is taken. Nothing was sent."""
+
+
+class NotAWigleCsv(NotAWardriveFile):
+    """The file was not sent: the caller takes only a WiGLE CSV, and this one is not. Nothing was
+    sent."""
 
 
 # Compatibility name for callers that import WigleError.
@@ -152,11 +167,22 @@ def is_configured(token: "str | None") -> bool:
     return bool((token or "").strip())
 
 
+def _is_wigle_csv(data: bytes) -> bool:
+    """Whether *data* is a WiGLE CSV: its first line that is not blank, with a UTF-8 byte order
+    mark taken off, starts with ``WigleWifi-``."""
+    return data.removeprefix(codecs.BOM_UTF8).lstrip().startswith(_WIGLE_FIRST_LINE)
+
+
 def upload_csv(csv_path: str, token: str, *, provider: str = DEFAULT_PROVIDER, donate: bool = False,
-               timeout: float = DEFAULT_TIMEOUT) -> Dict[str, Any]:
+               timeout: float = DEFAULT_TIMEOUT, any_format: bool = False) -> Dict[str, Any]:
     """Upload the WigleWifi CSV at *csv_path* to the chosen *provider* using *token*. Returns the parsed
-    result (a ``transid``/``message``); raises :class:`UploadError` on any failure (no token, unreadable
-    file, offline, non-2xx, rejection). Never raises anything else."""
+    result (a ``transid``/``message``) and the ``format`` the file was sent as; raises
+    :class:`UploadError` on any failure (no token, unreadable file, offline, non-2xx, rejection).
+    Never raises anything else.
+
+    A file larger than :data:`MAX_UPLOAD_BYTES` is never sent, and a file that is not a WiGLE CSV
+    is sent only when *any_format* says the caller takes one: both raise
+    :class:`NotAWardriveFile` before anything leaves the computer."""
     prov = get_provider(provider)
     token = (token or "").strip()
     if not token:
@@ -168,18 +194,27 @@ def upload_csv(csv_path: str, token: str, *, provider: str = DEFAULT_PROVIDER, d
                           f"character) — re-copy the value as a single line")
     if not prov.url.lower().startswith("https://"):   # Never upload over plaintext.
         raise UploadError("refusing to upload over a non-HTTPS endpoint")
+    name = os.path.basename(csv_path)
     try:
         with open(csv_path, "rb") as fh:
-            data = fh.read()
+            data = fh.read(MAX_UPLOAD_BYTES + 1)
     except OSError as exc:
-        raise UploadError(f"could not read {os.path.basename(csv_path)}: {exc}") from exc
+        raise UploadError(f"could not read {name}: {exc}") from exc
     if not data:
         raise UploadError("the wardrive CSV is empty — capture some APs first")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise NotAWardriveFile(f"{name} is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB, "
+                               "more than one upload sends from here, so nothing was sent.")
+    wigle = _is_wigle_csv(data)
+    if not (wigle or any_format):
+        raise NotAWigleCsv(f"{name} is not a WiGLE CSV: its first line does not start with "
+                           "WigleWifi. Only a WiGLE CSV is sent from here, so nothing was sent.")
+    sent_as = {"format": "WiGLE CSV" if wigle else "not a WiGLE CSV, sent as it is"}
 
     fields = dict(prov.extra_fields)
     if donate and prov.key == "wigle":
         fields["donate"] = "on"
-    content_type, body = build_multipart(os.path.basename(csv_path), data, fields)
+    content_type, body = build_multipart(name, data, fields)
     hdr_name, hdr_val = prov.auth_header(token)
     req = urllib.request.Request(
         prov.url, data=body, method="POST",
@@ -208,11 +243,17 @@ def upload_csv(csv_path: str, token: str, *, provider: str = DEFAULT_PROVIDER, d
             raise
         except Exception as exc2:  # noqa: BLE001
             raise UploadError(f"{prov.label} upload failed (HTTP {exc.code})") from exc2
-    except (urllib.error.URLError, OSError) as exc:
+    except urllib.error.URLError as exc:
+        # urllib raises it only while it connects and sends.
         raise UploadError(f"couldn't reach {prov.label} (offline?): {exc}") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        # These come while the answer is awaited or read, after the whole request went out.
+        raise UploadError(f"{prov.label} gave no answer the app could read after the whole file "
+                          f"went out ({exc}). The file may have arrived. Look at your uploads on "
+                          f"{prov.label} before you send it again.") from exc
     if not _looks_ok_2xx(status):
         raise UploadError(f"{prov.label} upload failed (HTTP {status})")
-    return prov.parse(raw)
+    return {**prov.parse(raw), **sent_as}
 
 
 # What a service did with one file. The first four are final; "auth" waits for a working key and
@@ -397,7 +438,7 @@ def wdgwars_outcome(status: int, text: str) -> Dict[str, str]:
 def has_data_row(head: bytes) -> bool:
     """Whether the start of a WiGLE CSV shows a row below its two heading lines."""
     lines = [line for line in head.splitlines() if line.strip()]
-    return len(lines) >= 3 and lines[0].startswith(b"WigleWifi-")
+    return len(lines) >= 3 and lines[0].startswith(_WIGLE_FIRST_LINE)
 
 
 def _mesh_role(network: str, role: Any) -> str:
@@ -562,8 +603,9 @@ def send_file(service: str, path: "str | os.PathLike[str]", token: str, *, kind:
     """Send one finished file to ``service`` and say how it went, as ``{"state", "detail", "ref"}``.
 
     ``kind`` is the file's kind as the field records name it (``wigle``, ``aircraft_gz``,
-    ``mesh_gz``). The key never appears in the answer. A file that is no longer there raises
-    ``FileNotFoundError``; nothing else is raised."""
+    ``mesh_gz``). A WiGLE CSV larger than :data:`MAX_UPLOAD_BYTES` is not sent. The key never
+    appears in the answer. A file that is no longer there raises ``FileNotFoundError``; nothing
+    else is raised."""
     provider = PROVIDERS.get(service)
     if provider is None or service not in ACCEPTS:
         return outcome(REJECTED, "Unknown upload service")
@@ -574,13 +616,18 @@ def send_file(service: str, path: "str | os.PathLike[str]", token: str, *, kind:
         return outcome(AUTH, problem)
     key = token.strip()
     try:
-        data = Path(path).read_bytes()
+        with open(path, "rb") as file:
+            data = file.read(MAX_UPLOAD_BYTES + 1 if kind == "wigle" else -1)
     except FileNotFoundError:
         raise
     except OSError:
         return outcome(RETRY, "The file could not be read")
-    if kind == "wigle" and not has_data_row(data[:CSV_HEAD]):
-        return outcome(NOTHING, "Nothing to send. The file has no rows")
+    if kind == "wigle":
+        if len(data) > MAX_UPLOAD_BYTES:
+            limit = MAX_UPLOAD_BYTES // (1024 * 1024)
+            return outcome(REJECTED, f"The file is larger than {limit} MB, more than one upload sends")
+        if not has_data_row(data[:CSV_HEAD]):
+            return outcome(NOTHING, "Nothing to send. The file has no rows")
     try:
         return _deliver(provider, kind, _attachment_name(name or Path(path).name), data, key,
                         _keeping_back(transport, key), progress)

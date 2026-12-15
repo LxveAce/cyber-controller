@@ -40,7 +40,7 @@ from src.core.bluejammer_control import (
 )
 from src.core.device_manager import DeviceManager, Origin
 from src.core.placeholders import placeholder_tokens, sanitize_arg, substitute_tokens
-from src.core.serial_handler import SerialConnection
+from src.core.serial_handler import SerialConnection, WithheldLine
 from src.protocols import (
     PROTOCOL_DISPLAY_NAMES,
     get_protocol,
@@ -50,6 +50,7 @@ from src.protocols import (
 from src.ui.qt.arm_lamp import arm_lamp_render
 from src.ui.qt.layout_profile import device_layout, layout_profile
 from src.ui.qt.meshtastic_panel import MeshtasticPanel
+from src.ui.qt.plain_text import escaped
 from src.ui.qt.theme import colors as C
 
 log = logging.getLogger(__name__)
@@ -77,6 +78,7 @@ _ALL_PROTOCOLS = [
 class _LineSignal(QObject):
     """Helper to bridge threaded serial callbacks to Qt signals."""
     line_received = pyqtSignal(str, str)
+    notice_received = pyqtSignal(str, str)
 
 
 class _ProbeSignal(QObject):
@@ -173,6 +175,7 @@ class DeviceTab(QWidget):
         self._dms_auth = None  # Optional DeadManAuth instance, set by main window
         self._line_signal = _LineSignal()
         self._line_signal.line_received.connect(self._on_line_received)
+        self._line_signal.notice_received.connect(self._on_notice_received)
         self._devtab_line_cbs: dict = {}  # port -> our on_line cb, so disconnect removes exactly it
         self._ingest_proto: dict[str, str] = {}  # port -> protocol_name the ingestor is parsing with
         # Probe results arrive off the GUI thread.
@@ -633,15 +636,19 @@ class DeviceTab(QWidget):
             dev = self._dm.get_device(port)
             if dev is not None:
                 try:
-                    dev.firmware = self._selected_protocol().protocol_name
+                    self._dm.set_firmware(port, self._selected_protocol().protocol_name)
                 except Exception:
                     pass
             conn = self._dm.open_connection(port, baud=baud, owner="devices_tab")
             self._active_conn = conn
             # Preserve the source port for unlock replies. Keep the callback so it can be
             # removed on disconnect even if another tab keeps the connection open.
-            cb = lambda line, p=port: self._line_signal.line_received.emit(p, line)
-            conn.on_line(cb)
+            def cb(event: str | WithheldLine, p: str = port) -> None:
+                if isinstance(event, WithheldLine):
+                    self._line_signal.notice_received.emit(p, event.message)
+                else:
+                    self._line_signal.line_received.emit(p, event)
+            getattr(conn, "on_terminal_line", conn.on_line)(cb)
             self._devtab_line_cbs[port] = cb
             # Cross-comm ingestion: parse this device's serial output into the shared target pool so a
             # scan here can auto-route a command to another connected device (AutoRouter). Defaults to
@@ -1413,11 +1420,14 @@ class DeviceTab(QWidget):
         if resolved is None:
             return
         cmd = resolved
-        # Safety gate: LABEL + warn on dangerous commands; never block. "Yes" always
-        # proceeds, and Settings -> "Suppress all safety warnings" turns this off.
-        # Reloaded each send so a settings change takes effect immediately.
+        # Read the warning settings on every send. Use the stricter classification from the
+        # device and the firmware selector because the device record may lack a firmware.
+        # Warnings allow confirmation and can be suppressed.
         settings = load_settings()
-        danger = safety.classify(cmd, ci)
+        danger = safety.worst_of(
+            safety.device_danger(cmd, self._dm.get_device(self._active_port)),
+            safety.command_danger(cmd, self._selected_protocol().protocol_name),
+        )
         if safety.should_confirm(danger, settings):
             from PyQt5.QtWidgets import QMessageBox
             reply = QMessageBox.warning(
@@ -1475,6 +1485,9 @@ class DeviceTab(QWidget):
             self._cmd_input.clear()
         except Exception as exc:
             self._terminal.append(f"[Send error: {exc}]")
+
+    def _on_notice_received(self, port: str, message: str) -> None:
+        self._terminal.append(f'<span style="color:#d29922;">{escaped(message)}</span>')
 
     def _on_line_received(self, port: str, line: str) -> None:
         # Only the port that issued the unlock prompt may receive the password. Replying on the

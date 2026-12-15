@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import logging
 import re
 import threading
@@ -11,6 +12,8 @@ import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from enum import Enum
+from types import GetSetDescriptorType
 from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
@@ -18,6 +21,7 @@ from src.core.command_secrets import lines_without_secrets, without_secrets
 from src.core.device_manager import (
     FLIPPER_LINE_LOW,
     MOST_PRESSES,
+    FirmwareSelection,
     Origin,
     PortRunning,
     SendRefused,
@@ -26,7 +30,7 @@ from src.core.device_manager import (
     presses_in,
 )
 from src.core.diagnostics import first_word
-from src.core.serial_handler import WriteDisposition
+from src.core.serial_handler import WriteDisposition, WriteReceipt
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import Target, TargetType
 from src.protocols import get_protocol_module
@@ -337,6 +341,36 @@ def ask_words(action: OfferedAction) -> str:
     return "\n\n".join(filter(None, (action.doubt, action.note, warning, read)))
 
 
+#: Said in place of the note that the board is asked its number first, by a window that writes
+#: an action with no question to the board (:func:`ask_words_without_check`).
+NOT_ASKED_FIRST = ("This window does not ask the board which network the number stands for now "
+                   "before it sends the action.")
+
+
+def ask_words_without_check(offers: Iterable[PortActions], port: str, name: str,
+                            lines: tuple[str, ...], danger: str,
+                            settings: dict[str, Any] | None) -> str:
+    """Return the confirmation text for :func:`execute_action`, or ``""`` if none is
+    due. Match *port* and *lines* against *offers*. A doubtful row always needs
+    confirmation, as in :func:`run_target_action`. Otherwise *settings* decide by danger
+    (:func:`safety.should_confirm`).
+
+    Use :func:`ask_words` with :data:`NOT_ASKED_FIRST` because the board won't be asked
+    its number. If no offer matches, as when the lines changed, use only the danger
+    warning for *lines*.
+    """
+    offered = next((action for offer in offers if offer.port == port
+                    for action in offer.actions if action.name == name and action.lines == lines),
+                   None)
+    doubtful = offered is not None and bool(offered.doubt)
+    if not doubtful and not safety.should_confirm(danger, settings):
+        return ""
+    if offered is None:
+        return safety.lab_only_warning_text(as_one(lines), danger)
+    return ask_words(replace(offered, danger=danger,
+                             note=NOT_ASKED_FIRST if offered.check else offered.note))
+
+
 #: The most questions whose words the app keeps (:class:`AskedWords`).
 MOST_ASKED = 256
 
@@ -407,11 +441,54 @@ def _log_sent(what: str, port: str, line: str) -> None:
     log.debug("%s sent to %s with details: %s", what, port, without_secrets(line)[0])
 
 
+#: What :func:`_receipt_of` gives for a failure that carries no receipt at all.
+_NO_RECEIPT = object()
+
+
+def _receipt_of(failure: Exception) -> object:
+    """What *failure* carries as its receipt, looked up in its own dictionary, where the serial
+    layer puts one, and in its class, without running any code of the failure's: a property
+    comes back as itself, which is no receipt. ``_NO_RECEIPT`` when neither has one. A class
+    that puts something of its own where the dictionary is looked for hides what is in it, so
+    such a failure carries something that cannot be read (``None``)."""
+    if type(inspect.getattr_static(failure, "__dict__", None)) is not GetSetDescriptorType:
+        return None
+    return inspect.getattr_static(failure, "receipt", _NO_RECEIPT)
+
+
 def _not_written(failure: Exception) -> bool:
     """Whether the serial layer says that the write which raised *failure* put none of its
-    bytes on the port."""
-    receipt = getattr(failure, "receipt", None)
-    return receipt is not None and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN
+    bytes on the port. Only a receipt the serial layer made says so. Anything else in its
+    place, or a receipt that cannot be read, proves nothing."""
+    return failed_write(failure) is FailedWrite.NOT_WRITTEN
+
+
+class FailedWrite(Enum):
+    """What a write that raised did, as a route that sends a person's line answers it."""
+
+    #: Refused before the port: none of it was handed to the port.
+    REFUSED = "refused"
+    #: The serial layer's receipt proves that the port took no byte of it.
+    NOT_WRITTEN = "not_written"
+    #: Some of it may be on the board.
+    MAY_HAVE_GONE = "may_have_gone"
+
+
+def failed_write(failure: Exception) -> FailedWrite:
+    """What the write that raised *failure* did: by its receipt first, and by its kind only
+    when it carries none. The serial layer gives a receipt to every failure raised once the
+    port was handed the write, so one with none was raised before it when it is a refusal of
+    the device layer or a ``ValueError``: a line with a control character or one its encoding
+    cannot carry. Any other failure with no receipt may have put the line on the board. The
+    receipt is read once (:func:`_receipt_of`)."""
+    receipt = _receipt_of(failure)
+    if receipt is _NO_RECEIPT:
+        return (FailedWrite.REFUSED if isinstance(failure, (SendRefused, ValueError))
+                else FailedWrite.MAY_HAVE_GONE)
+    if (type(receipt) is WriteReceipt
+            and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN):
+        return FailedWrite.NOT_WRITTEN
+    return FailedWrite.MAY_HAVE_GONE
 
 
 #: What a person is told when the board named another network at the number the action uses.
@@ -509,10 +586,13 @@ def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
                                          stop=stopping)
             else:
                 went = dm.send_text(port, line, origin=origin, bound=binding, stop=stopping)
-        except SendRefused as refusal:
-            return written, str(refusal), False, heard
         except Exception as failure:  # noqa: BLE001 - the run gives its account whatever failed
-            return written, str(failure), not _not_written(failure), heard
+            end = failed_write(failure)
+            # Without a receipt, only the device layer's own refusal proves nothing was sent. A
+            # bare ValueError leaves delivery uncertain.
+            uncertain = end is FailedWrite.MAY_HAVE_GONE or (
+                end is FailedWrite.REFUSED and not isinstance(failure, SendRefused))
+            return written, str(failure), uncertain, heard
         _echo_routed(port, line)
         written += 1
         heard = heard and went
@@ -562,6 +642,75 @@ def _outcome(port: str, lines: tuple[str, ...], written: int, stop: str, uncerta
     refused = " ".join(stop.replace("Nothing was sent.", "").split()).rstrip(".")
     return "partly", written, (f"{written} of {total} commands went to {port}. "
                                f"The next was not sent: {refused}. The rest were not sent.")
+
+
+@dataclass(frozen=True)
+class ChosenStopRun:
+    outcome: RunOutcome
+    written: int
+    detail: str
+    selection: FirmwareSelection | None
+    lines: tuple[str, ...]
+
+
+def send_chosen_stop(dm: DeviceManager, port: str, binding: ConnectionBinding,
+                     lines_for: Callable[[str], tuple[tuple[str, ...], str]],
+                     origin: Origin, *, wait: float, stopping: Stop) -> ChosenStopRun:
+    """Select STOP ALL under the port hold, then admit each line against that generation."""
+    written, heard = 0, True
+    selection = None
+    lines: tuple[str, ...] = ()
+
+    def done(outcome: RunOutcome, written: int, detail: str) -> ChosenStopRun:
+        return ChosenStopRun(outcome, written, detail, selection, lines)
+
+    try:
+        with dm.hold(port, binding, wait=wait):
+            with dm.firmware_choice(port):
+                selection = dm.stop_selection(port)
+                if selection is None:
+                    return done("refused", 0, f"No live connection on {port}. Nothing was sent.")
+                lines, refusal = lines_for(selection.firmware)
+                if not lines:
+                    return done("refused", 0, refusal)
+                if refusal := next(filter(None, (_never_sent(port, line) for line in lines)), ""):
+                    return done("refused", 0, refusal)
+                went, refusal, uncertain, heard = _write_lines(
+                    dm, port, binding, lines[:1], origin, stopping)
+                written += went
+            for line in lines[1:] if written else ():
+                try:
+                    dm.wait_for_answer(binding)
+                except Exception:  # noqa: BLE001 - no later line was attempted
+                    return done("partly", written, (
+                        f"{written} of {len(lines)} STOP ALL lines went to {port}. The app "
+                        "could not wait for the next answer. No later line went. "
+                        "The board may still be transmitting."))
+                with dm.firmware_choice(port):
+                    if not dm.selection_is_current(port, selection.generation):
+                        return done("partly", written, (
+                            f"The firmware choice changed after {written} of {len(lines)} STOP ALL "
+                            f"lines went to {port}. No later line went. "
+                            "The board may still be transmitting."))
+                    went, refusal, uncertain, line_heard = _write_lines(
+                        dm, port, binding, (line,), origin, stopping)
+                    written += went
+                    heard = heard and line_heard
+                if not went:
+                    break
+    except PortRunning as running:
+        return done("busy", 0, str(running))
+    if uncertain:
+        return done("unknown", written, (
+            f"The app cannot tell whether command {written + 1} of {len(lines)} reached "
+            f"{port}: {refusal.rstrip('.')}. Nothing after it was sent."))
+    if written == len(lines):
+        return done("sent", written, "" if heard else FLIPPER_LINE_LOW.format(port=port))
+    if not written:
+        return done("refused", 0, refusal)
+    refused = " ".join(refusal.replace("Nothing was sent.", "").split()).rstrip(".")
+    return done("partly", written, (f"{written} of {len(lines)} commands went to {port}. "
+                                    f"The next was not sent: {refused}. The rest were not sent."))
 
 
 def execute_action(

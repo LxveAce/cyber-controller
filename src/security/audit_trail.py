@@ -69,6 +69,11 @@ CLEARED = "log_cleared"
 CLEARED_IN_PART = "log_cleared_in_part"
 #: The record that says how many records a full log did not write, once it has room again.
 UNWRITTEN = "log_not_written"
+#: Why a record is not written while the current file ends in a line that is no record and
+#: every older file place is taken: it stays so until a person makes room.
+NO_PLACE = ("No older file place remains to set aside the activity log's current file, whose "
+            "last line is no record. Nothing more is written to the log until its oldest older "
+            "file is deleted or it is cleared with Clear on the activity card")
 _TAIL_BYTES = 64 * 1024
 _MAX_TEXT = 2000        # a recorded text is cut at this length: a record is a line, not a store
 _MAX_REPEAT_KEYS = 256  # more sources than this share one count for each action
@@ -187,7 +192,7 @@ def _read(line: bytes) -> AuditEntry | Unread:
 
     Raises:
         ValueError: the line is no record of any version: it is not JSON, or it does not carry
-            both hashes as nonempty text. A whole final line is kept, and the next append starts
+            both hashes as nonempty text. Such a final line is kept, and the next append starts
             a named segment in a new file. The full chain check still reports the broken line.
     """
     row = _json(line)
@@ -278,12 +283,19 @@ def _holds_a_whole(line: bytes) -> bool:
     return False
 
 
-def _broken_whole(line: bytes) -> bool:
-    try:
-        _read(line)
-        return False
-    except ValueError:
-        return _holds_a_whole(line)
+def _padding(data: bytes) -> slice | None:
+    """Where the last run of NUL bytes in *data* lies when it follows a whole record on its line
+    (:func:`_holds_a_whole`): what a file system leaves where a power cut came before the last
+    bytes of a record were on the disk. None when there is none, or it follows anything else.
+    Whatever follows the run is no padding."""
+    end = data.rfind(b"\0") + 1
+    if not end:
+        return None
+    start = end - 1
+    while start and data[start - 1] == 0:
+        start -= 1
+    line = data.rfind(b"\n", 0, start) + 1
+    return slice(start, end) if _holds_a_whole(data[line:start]) else None
 
 
 def _tally(lines) -> tuple[int, int]:
@@ -410,10 +422,19 @@ def _a_hold(refused: OSError) -> bool:
 @dataclass(frozen=True)
 class Refusal:
     """Why the last record the log tried was not written: whether another program held a file
-    of the log, and what the system said."""
+    of the log, and what was said, by the system or, when *ours*, by the app itself."""
 
     held: bool
     said: str
+    ours: bool = False
+
+
+class OwnRefusal(OSError):
+    """The app refuses a record, not the system. Its text is the app's own."""
+
+
+class NoPlace(OwnRefusal):
+    """No older file place remains to set aside a current file whose last line is no record."""
 
 
 #: A file of the log: its name, its size, the times of its first and of its last record, and the
@@ -617,10 +638,10 @@ class AuditTrail:
         return advisory_lock(self._persist_path.with_name(self._persist_path.name + ".lock"))
 
     def _init_persistence(self) -> None:
-        """Make the file if it is not there, owner-only, and mend a torn last line under the
-        lock that other processes share. Without that lock the file is left as it is, for the
-        first record to look at (:meth:`_end_the_last_line`). The file is not read: a long trail
-        must not make the start slow."""
+        """Make the file if it is not there, owner-only, and give a last record its lost line end
+        under the lock that other processes share (:meth:`_mend_torn_tail`). Without that lock
+        the file is left as it is, for the first record to look at (:meth:`_end_the_last_line`).
+        The file is not read: a long trail must not make the start slow."""
         path = self._persist_path
         assert path is not None
         try:
@@ -644,69 +665,67 @@ class AuditTrail:
             self._persist_path = None
 
     def _mend_torn_tail(self, path: Path) -> None:
-        """Take off the last line when a crash or a power loss cut its append off: when it has no
-        line end, or is not JSON. That one line, and nothing before it: a whole line of JSON that
-        is no record this version can read, as one a later version wrote, is kept as it is. A
-        last line that holds a whole record is no torn line either (:func:`_holds_a_whole`): it
-        is kept, and given back its line end when that alone was lost. So is one followed only by
-        NUL bytes, which is what a file system leaves where a power cut came before the last
-        bytes of the file were on the disk: the NUL bytes go. A line of NUL bytes alone is torn.
-        The next append then lands on a line boundary.
+        """Take off the NUL bytes that follow a whole record (:func:`_padding`), and give a last
+        line that holds a whole record (:func:`_holds_a_whole`) back its line end when that alone
+        was lost. No other byte is taken off: a blank or a line end after the NUL bytes stays. A
+        last line that holds no whole record, as what a crash leaves of an append, text, or NUL
+        bytes alone, is kept byte for byte, and the next record sets the file aside as it is and
+        names the break (:meth:`_append`).
 
-        Only the end of the file is looked at. It is read whole when the end is torn, and then
-        rewritten atomically (temp -> fsync -> replace), never truncated in place: a second crash
-        in the middle of the mending must not cost the records before the tear."""
+        It runs at the start and before every record, so one read of the file's last piece is
+        all it costs when that piece ends in a line end and holds no NUL byte, as every record
+        leaves it. Otherwise the file is read whole, and a mend is written atomically (temp ->
+        fsync -> replace), never in place: a second crash in the middle of the mending must not
+        cost the records before it."""
         with open(path, "rb") as fh:
-            if not fh.seek(0, os.SEEK_END):
-                return
-            fh.seek(-1, os.SEEK_END)
-            ends = fh.read(1) == b"\n"
-        if ends:
-            with closing(_lines_from_the_end(path)) as lines:
-                last = next(lines, None)
-            if last is None or _holds_a_whole(last):
-                return
+            fh.seek(max(0, fh.seek(0, os.SEEK_END) - _TAIL_BYTES))
+            end = fh.read()
+        if end.endswith(b"\n") and b"\0" not in end:
+            return
         data = path.read_bytes()
-        body = data.rstrip() if ends else data
-        cut = body.rfind(b"\n") + 1
-        last = body[cut:].rstrip(b"\0")
-        if _holds_a_whole(last):
-            mended = body[:cut] + last + b"\n"
-            if len(body) - cut > len(last):
-                log.warning("%d NUL bytes after the last record of %s were taken off",
-                            len(body) - cut - len(last), path.name)
-        else:
-            mended = body[:cut]
-            log.warning("A torn last line of %s was taken off: %d bytes", path.name,
-                        len(data) - len(mended))
-        _atomic_write_bytes(path, mended)
+        nuls = _padding(data)
+        kept = data if nuls is None else data[:nuls.start] + data[nuls.stop:]
+        cut = kept.rfind(b"\n") + 1
+        if cut < len(kept) and _holds_a_whole(kept[cut:]):
+            kept += b"\n"
+        if kept == data:
+            return
+        if nuls is not None:
+            log.warning("%d NUL bytes after the last record of %s were taken off",
+                        nuls.stop - nuls.start, path.name)
+        _atomic_write_bytes(path, kept)
         self._harden_perms(path)  # re-assert 0600 after rewriting the chain
 
     def _end_the_last_line(self, held: bool) -> None:
-        """Before a record is appended: when the last line of the current file has no line end,
-        because a process died in the middle of its append, mend it, so that no record is joined
-        to it. Only under the lock that other processes share (*held*): between the mend's read
-        and its replace, a record another process appended would be lost. Without it the file is
-        not rewritten. The torn line stays, the app's log says so, and a line end is appended
-        after it, so that the record begins a line of its own and the chain anew
-        (:meth:`_head`)."""
+        """Before a record is appended, mend the current file as a start does
+        (:meth:`_mend_torn_tail`): take off the NUL bytes after a whole record, which a power
+        cut can leave while the log is open too, and give a record that lost only its line end
+        that back, so that no record is joined to it. A last line that is no record is left as
+        it is: the next record names a restart in a new file (:meth:`_append`). The mend runs
+        only under the lock that other processes share (*held*): between its read and its
+        replace, a record another process appended would be lost. Without it the file is not
+        rewritten: a line end is appended after a record that lost it alone, and after a line
+        that is no record nothing is written, so the next record is counted until the lock is
+        taken."""
         path = self._persist_path
         assert path is not None
         if not (path.exists() and path.stat().st_size):
+            return
+        if held:
+            self._mend_torn_tail(path)
             return
         with open(path, "rb") as fh:
             fh.seek(-1, os.SEEK_END)
             if fh.read(1) == b"\n":
                 return
-        if held:
-            self._mend_torn_tail(path)
-            return
         with closing(_lines_from_the_end(path)) as lines:
             last = next(lines, None)
-        if last is not None and _broken_whole(last):
+        if last is None:
             return
-        log.warning("A torn last line of %s was not mended: the file is in use, and the lock "
-                    "other processes share could not be taken. The line is kept.", path.name)
+        try:
+            _read(last)
+        except ValueError:
+            return
         with open(path, "ab") as fh:
             fh.write(b"\n")
 
@@ -714,9 +733,9 @@ class AuditTrail:
         """The hash the next record continues from: the last record's, in this file or in the
         one set aside before it, and whether it is that one's. The next record is then the first
         of this file. A last record this version cannot read is the last record all the same
-        (:class:`Unread`). None says the last line is no record; the caller must name a restart
-        before another record is written. A file the system does not let be read raises: the
-        next record must not continue the chain from another one."""
+        (:class:`Unread`). None says the last line is no record, whatever it holds; the caller
+        must name a restart before another record is written. A file the system does not let be
+        read raises: the next record must not continue the chain from another one."""
         assert self._persist_path is not None
         for path in (self._persist_path, self._older(1)):
             try:
@@ -725,9 +744,7 @@ class AuditTrail:
                     return _read(line).entry_hash, path != self._persist_path
             except ValueError:
                 log.warning("The last record of %s could not be read", path)
-                if _broken_whole(line):
-                    return None, path != self._persist_path
-                break
+                return None, path != self._persist_path
         return _GENESIS_HASH, False
 
     def _continue(self, last: str) -> str:
@@ -744,20 +761,6 @@ class AuditTrail:
                       "This segment cannot be linked to it.",
         }, _GENESIS_HASH)
         self._write(self._persist_path, entry)
-
-    def _restart_broken_tail(self) -> bool:
-        """Set aside a file whose last line has no hash before writing another record."""
-        path = self._persist_path
-        assert path is not None
-        if not path.exists():
-            return True
-        with closing(_lines_from_the_end(path)) as lines:
-            last = next(lines, None)
-        if last is None:
-            return True
-        if not _broken_whole(last):
-            return True
-        return self._room(restart=True)
 
     def _room(self, *, restart: bool = False) -> bool:
         """Whether the log takes another record. At the limit each file up to the lowest empty
@@ -823,11 +826,28 @@ class AuditTrail:
 
     @property
     def refusal(self) -> Refusal | None:
-        """Why the system did not let the last record be written, or None when that record was
-        written or counted because the log was full. It is said of that record: whether it
-        holds now is known only once the next record is tried."""
+        """Why the system, or the app itself, did not let the last record be written, or None
+        when that record was written or counted because the log was full. It is said of that
+        record: whether it holds now is known only once the next record is tried."""
         with self._lock:
             return self._refusal
+
+    def stopped(self) -> Refusal | None:
+        """The app's own refusal of the next record (:class:`NoPlace`) when the files show it:
+        the current file ends in a line that is no record, and every older file place is taken,
+        so that nothing is written until a person makes room. None when they show no such stop.
+        A log that is :attr:`full` as well counts its records as full. It is read from the
+        files, so it is known after a restart too, when :attr:`refusal` is not."""
+        if self._persist_path is None:
+            return None
+        with self._lock:
+            try:
+                last, first = self._head()
+            except OSError:
+                return None
+            if last is None and not first and self._empty_place() is None:
+                return Refusal(False, NO_PLACE, ours=True)
+            return None
 
     def described_files(self) -> list[LogFile]:
         """Each file of the log, oldest first, with its size, the times of its first and of its
@@ -991,7 +1011,7 @@ class AuditTrail:
                         # made a whole change of them: this record stands in none.
                         self._refusal = Refusal(
                             (not held and refused.errno == errno.EBUSY) or _a_hold(refused),
-                            refused.strerror)
+                            refused.strerror, isinstance(refused, OwnRefusal))
                         return self._count(action, details, self.not_written())
             except Exception:
                 log.exception("Failed to append audit entry to %s", self._persist_path)
@@ -1034,11 +1054,11 @@ class AuditTrail:
             last, first = self._head()
             if last is None:
                 if not held:
-                    raise OSError(errno.EBUSY, "The activity log lock is held")
+                    raise OwnRefusal(errno.EBUSY, "The activity log lock is held")
                 if first:
                     self._name_restart()
-                elif not self._restart_broken_tail():
-                    raise OSError(errno.ENOSPC, "No older file place remains for an audit restart")
+                elif not self._room(restart=True):
+                    raise NoPlace(errno.ENOSPC, NO_PLACE)
                 last, first = self._head()
                 assert last is not None
             if first:   # a run that ended, a torn line or a hand left this file empty

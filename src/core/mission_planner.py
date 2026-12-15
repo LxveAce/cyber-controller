@@ -2,32 +2,23 @@
 serial I/O. Mark each step with will_run or a skip_reason. Skipped steps add no delay because
 they never execute.
 
-A :class:`~src.models.mission.Mission` is a reusable, condition-gated sequence of per-device
-commands. This planner resolves a Mission plus a runtime :class:`MissionContext` (what is connected,
-what has been found) into an ordered :class:`MissionPlan` — the flat execution schedule, with every
-step marked ``will_run`` or carrying a ``skip_reason``. Like :class:`broadcast.BroadcastPlan`
-it has **no side effects and no serial I/O**: it decides *what* would run and in what order; a thin
-runner (later / elsewhere) actually sends the commands.
-
-Condition semantics (evaluated against the context, statically):
-
-* ``ALWAYS`` — always runs.
-* ``DEVICE_CONNECTED`` — runs only if the step's port (or ``condition_args["port"]``) is connected.
-* ``TARGET_FOUND`` — runs only if the context reports a target was found.
-* ``HANDSHAKE_CAPTURED`` — runs only if the context reports a captured handshake.
-* ``PREVIOUS_SUCCESS`` — a *structural* gate: runs only if some earlier step will run.
-  Whether that earlier step actually *succeeds* is a runtime fact the planner cannot know, so the
-  runner re-checks it at execution time; the plan reflects the best static view (skip when there is
-  provably no prior active step to succeed).
-
-Skipped steps are surfaced with a reason (never silently dropped) and contribute no delay to the
-timeline, because a step that does not execute cannot wait afterward.
+ALWAYS is unconditional. DEVICE_CONNECTED checks the step's port or its explicit port
+override. TARGET_FOUND and HANDSHAKE_CAPTURED use the supplied context. PREVIOUS_SUCCESS can
+only be ruled out statically if no earlier step is active. The runner checks whether the
+preceding active step was sent and records dependent steps as not run otherwise.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from src.core.serial_handler import command_payload
 from src.models.mission import Mission, MissionStep, StepCondition
+
+#: What a plan says of a step that will run whose line the serial writer refuses before any byte
+#: of it. Such a plan is not runnable, so nothing of the mission is sent.
+CONTROL_CHARACTER = ("Step {index}: command {command!r} holds a control character, which a line "
+                     "to a board cannot carry.")
+NOT_UTF8 = "Step {index}: command {command!r} cannot be written as UTF-8."
 
 
 @dataclass(frozen=True)
@@ -102,13 +93,23 @@ def _condition_met(step: MissionStep, ctx: MissionContext, prior_active: bool) -
     return False, f"unknown condition '{cond}'"
 
 
-def plan_mission(mission: Mission, context: MissionContext | None = None) -> MissionPlan:
-    """Resolve *mission* against *context* into an ordered :class:`MissionPlan` (no side effects).
+def _unwritable(index: int, command: str) -> str:
+    """Why the serial writer refuses the line of step *index* before any byte of it, or ``""``
+    when it takes it."""
+    try:
+        command_payload(command)
+    except UnicodeEncodeError:
+        return NOT_UTF8.format(index=index, command=command)
+    except ValueError:
+        return CONTROL_CHARACTER.format(index=index, command=command)
+    return ""
 
-    The step list is expanded ``mission.repeat_count + 1`` times (``repeat_count == 0`` means one
-    pass, per the model). Each expanded step is gated by its condition; skipped steps carry a reason
-    and add no delay. If the mission fails :meth:`Mission.validate`, the returned plan is marked
-    non-``runnable`` and carries those errors (the schedule is still produced for inspection).
+
+def plan_mission(mission: Mission, context: MissionContext | None = None) -> MissionPlan:
+    """Expand repeat_count + 1 passes, including one pass for zero. Resolve conditions in order,
+    keeping skipped steps and their reasons without adding delay. Return the schedule even if
+    validation fails or the serial writer rejects an active line. Include those errors and
+    mark the plan non-runnable. No side effects.
     """
     ctx = context if context is not None else MissionContext()
     errors = tuple(mission.validate())
@@ -138,4 +139,7 @@ def plan_mission(mission: Mission, context: MissionContext | None = None) -> Mis
                 offset += step.delay_after
             seq += 1
 
+    running = sorted({p.step_index for p in planned if p.will_run})
+    errors += tuple(why for index in running
+                    if (why := _unwritable(index, mission.steps[index].command)))
     return MissionPlan(mission_name=mission.name, steps=tuple(planned), errors=errors)

@@ -220,6 +220,9 @@ class _FakeDM:
     def get_connection(self, _port):
         return _FakeConn()
 
+    def get_device(self, _port):
+        return None
+
 
 def _counter(calls, key):
     def _inc(*_a, **_k):

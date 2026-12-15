@@ -2,9 +2,9 @@
 
 A survey sends the board one command to start a scan and one to stop it, and in between turns
 what the board prints into sightings. It opens no port and writes to none itself. The app
-hands it three things (:class:`Boards`): which boards are there, the app's one gated send, and
-the parsed lines of a port. :class:`Link` is one job's use of those three, and the scans of a
-joined network (:mod:`radio_net`) hold one too.
+hands it what it needs (:class:`Boards`): which boards are there, the app's one gated send, the
+parsed lines of a port, and when the port last read bytes. :class:`Link` is one job's use of
+those, and the scans of a joined network (:mod:`radio_net`) hold one too.
 
 What the board prints, and when, is from the firmware source at v1.20.0 (511bb36):
 ``scanall`` and ``sniffbt`` print a start line only when they do start
@@ -35,6 +35,16 @@ class RadioRefused(Exception):
     """The board was sent nothing, or the job cannot run. The message is for the user."""
 
 
+class SendNotKnown(RadioRefused):
+    """The send of a command broke off with an error: the board may have taken it. The message
+    is for the user."""
+
+
+SEND_NOT_KNOWN = ("Sending {command} to the board on {port} broke off with an error, so this app "
+                  "cannot tell whether the board took it. If the board is scanning, send stopscan "
+                  "from the Console.")
+
+
 @dataclass(frozen=True)
 class BoardInfo:
     port: str
@@ -57,7 +67,8 @@ class Boards(Protocol):
 
     def send(self, port: str, command: str) -> None:
         """Send one command through the app's own gated send. Raises :class:`RadioRefused`
-        with the reason when the board was sent nothing."""
+        with the reason when the board was sent nothing, and :class:`SendNotKnown` when the
+        send broke off with an error and the board may have taken the command."""
         ...
 
     def watch(self, port: str, heard: Callable[[str, dict, str], None]) -> Callable[[], None]:
@@ -67,6 +78,12 @@ class Boards(Protocol):
 
     def connected(self, port: str) -> bool:
         """Whether the port is still open."""
+        ...
+
+    def heard_at(self, port: str) -> object:
+        """The reader's stamp of the last read of *port* that held a byte, or None before any
+        came. A line end on its own and a piece of a line count, though they make no parsed
+        line. Only a change is read from it."""
         ...
 
 
@@ -118,6 +135,12 @@ def _says(event: tuple[str, dict], wanted: tuple[str, str, str]) -> bool:
     return event[0] == kind and (not key or event[1].get(key) == value)
 
 
+#: Put among the heard lines where a send begins, on the sending thread: a line handed on in
+#: front of it is no answer to that command, but one the port's reader had read and not yet
+#: handed on when the send began comes behind it and is taken as an answer all the same.
+_SEND_BEGAN = object()
+
+
 class Link:
     """One job's conversation with its board: the parsed lines of its port, one at a time, each
     put into the job's output as it is taken."""
@@ -126,8 +149,11 @@ class Link:
                  clock: Callable[[], float], poll_s: float) -> None:
         self.board, self.clock, self.poll_s = board, clock, poll_s
         self._boards, self._on_output = boards, on_output
-        self._heard: queue.Queue[tuple[str, dict, str]] = queue.Queue()
+        self._heard: queue.Queue[tuple[str, dict, str] | object] = queue.Queue()
+        self._stamp: object = None
         self._unwatch: Callable[[], None] = lambda: None
+        #: Sends whose beginning is still among the unread lines.
+        self._sends_unread = 0
 
     def open(self) -> None:
         """Start hearing the port. Raises :class:`RadioRefused` when nothing reads it."""
@@ -139,32 +165,56 @@ class Link:
 
     def send(self, command: str) -> None:
         """One command through the app's gated send. Raises :class:`RadioRefused` with the
-        reason when the board was sent nothing."""
+        reason when the board was sent nothing, and :class:`SendNotKnown` when it cannot tell.
+
+        The watch is open before the send, so an answer the board prints before the write
+        returns is heard. A line handed on before the send began is no answer to it, but one
+        the reader had read by then and hands on after can still be taken for its answer."""
+        self._sends_unread += 1
+        self._heard.put(_SEND_BEGAN)
         self._boards.send(self.board.port, command)
 
     def connected(self) -> bool:
         return self._boards.connected(self.board.port)
 
+    def heard(self) -> bool:
+        """Whether the port read bytes since this was last asked, also bytes that made no line.
+        The serial reader's stamp has the resolution of the system's clock, so a read within the
+        same tick as the last one seen is not told apart from it."""
+        stamp = self._boards.heard_at(self.board.port)
+        heard, self._stamp = stamp != self._stamp, stamp
+        return heard
+
     def one(self, wait_s: float) -> tuple[str, dict] | None:
         """The next parsed line within *wait_s*, put into the output, or None."""
-        try:
-            event_type, data, line = self._heard.get(timeout=max(0.0, wait_s))
-        except queue.Empty:
-            return None
+        while True:
+            try:
+                heard = self._heard.get(timeout=max(0.0, wait_s))
+            except queue.Empty:
+                return None
+            if heard is not _SEND_BEGAN:
+                break
+            self._sends_unread -= 1
+        event_type, data, line = heard
         self._on_output(_recorded(line))
         return event_type, data if isinstance(data, dict) else {}
 
     def wait_for(self, wanted: tuple[str, str, str], within_s: float,
                  otherwise: Callable[[tuple[str, dict]], object] | None = None) -> dict | None:
-        """Read lines until the board says *wanted*, and give the data of that line. None when
-        the time is up. Every other line goes to *otherwise*."""
+        """Read lines until *wanted* is handed on after the last send began, and give the data
+        of that line. None when the time is up. Every other line goes to *otherwise*. The same
+        line handed on before that send is shown and is nothing more: it answers no command of
+        this job, and it is no row. One the reader read before the send and handed on after it
+        is taken like the board's answer."""
         deadline = self.clock() + within_s
         while self.clock() < deadline:
             event = self.one(min(self.poll_s, deadline - self.clock()))
             if event is None:
                 continue
             if _says(event, wanted):
-                return event[1]
+                if not self._sends_unread:
+                    return event[1]
+                continue
             if otherwise is not None:
                 otherwise(event)
         return None
@@ -225,6 +275,9 @@ def run_survey(boards: Boards, board: BoardInfo, mode: Mode, seconds: float | No
         result.state = "done"
         try:
             link.send("stopscan")
+        except SendNotKnown as not_known:
+            result.warnings.append(str(not_known))
+            return result
         except RadioRefused as refused:
             result.warnings.append(f"The board could not be told to stop: {refused}")
             return result

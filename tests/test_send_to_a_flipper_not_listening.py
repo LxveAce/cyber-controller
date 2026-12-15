@@ -64,7 +64,7 @@ def test_a_typed_line_to_a_flipper_whose_line_is_low_goes_and_says_the_line_was_
 
     assert response.status_code == 200
     assert response.get_json() == {"status": "sent", "port": "COM8", "command": "subghz rx",
-                                   "note": LINE_LOW}
+                                   "note": LINE_LOW, "disposition": "host_write_complete"}
     assert flipper.wire == ["subghz rx\r"]
     assert [details["command"] for action, details in rig.audit.records
             if action == "serial_command"] == ["subghz rx"]
@@ -77,7 +77,8 @@ def test_a_typed_line_to_a_board_that_listens_says_nothing_more(rig, port, firmw
     response = rig.post("/api/command", {"port": port, "command": "help"})
 
     assert response.status_code == 200
-    assert response.get_json() == {"status": "sent", "port": port, "command": "help"}
+    assert response.get_json() == {"status": "sent", "port": port, "command": "help",
+                                   "disposition": "host_write_complete"}
 
 
 def test_a_line_from_the_terminal_shows_the_words_after_it(

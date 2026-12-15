@@ -13,7 +13,7 @@ from collections.abc import Callable
 from src.core import arm_gate
 from src.core.capture_correlate import CaptureCorrelator
 from src.core.capture_store import CaptureStore
-from src.core.cross_comm import AutoRouter, EventBus, RouteUncertain, TargetPool
+from src.core.cross_comm import AutoRouter, EventBus, EventHistory, RouteUncertain, TargetPool
 from src.core.device_manager import DeviceManager, Origin, PortState, SendRefused
 from src.core.lifecycle import CallbackScope
 from src.core.node_link import NodeLink
@@ -33,17 +33,8 @@ class CrossCommHub:
     routing events. The correlator links actions to captures. Rules use
     :meth:`send_to_port` and broadcasts use each board's protocol.
 
-    Attributes:
-        dm: The DeviceManager node registry (what's connected, what it can do).
-        bus: The EventBus every node/target/action change publishes to.
-        pool: The shared TargetPool (discovery view over the bus).
-        captures: The shared CaptureStore (captured WPA handshakes / PMKIDs, over the bus).
-        correlator: CaptureCorrelator — ties a fired deauth to the handshake it produces.
-        ingestor: Feeds each device's parsed serial output into the pool (and the capture log).
-        router: AutoRouter — routing rules as event subscribers; fires via :meth:`send_to_port`.
-        broadcast: BroadcastEngine — one verb fans out to every capable node in its native command.
-        action_resolver: Maps a target to firmware-specific actions per node. May be ``None`` if the
-            optional action-resolver layer is unavailable (import/creation failure) — callers already guard.
+    ``action_resolver`` maps targets to actions per board and may be None if import or
+    construction fails.
     """
 
     def __init__(
@@ -65,6 +56,8 @@ class CrossCommHub:
         self.bus = bus or EventBus()
         self.pool = pool if pool is not None else TargetPool(self.bus)
         self._callbacks = CallbackScope()
+        # What the target list and the rules did, for a page to read.
+        self.events = EventHistory(clock)
         self.correlator = self.ingestor = self.router = None
         self.mesh_backends: dict = {}
         self._mesh_conns: dict = {}
@@ -108,6 +101,11 @@ class CrossCommHub:
             self._initialize(self._captures_persist_path, journal=journal)
 
     def _initialize(self, captures_persist_path: str | None, *, journal=None) -> None:
+        # Record the target before any rule that reacts to it.
+        for topic in EventHistory.TOPICS:
+            self._callbacks.register(lambda cb, topic=topic: self.bus.subscribe(topic, cb),
+                                     lambda cb, topic=topic: self.bus.unsubscribe(topic, cb),
+                                     self.events.record)
 
         self.captures = CaptureStore(self.bus, persist_path=captures_persist_path)
 
@@ -314,8 +312,17 @@ class CrossCommHub:
             self.bus.publish(topic, {**data, "port": _port, "session_id": backend.session_id})
 
         def _on_text(line: str, _port: str = port) -> None:
-            if _is_current():
-                self.bus.publish("mesh.log", {"port": _port, "session_id": backend.session_id, "line": line})
+            if not _is_current():
+                return
+            try:
+                view = self.dm.redacted_text_for(_port, conn, line)
+            except Exception:
+                view = None
+            if view is None:
+                log.warning("A stream text line was withheld because its mask failed")
+            elif _is_current():
+                self.bus.publish("mesh.log", {"port": _port, "session_id": backend.session_id,
+                                              "line": view})
 
         def _write(payload: bytes, _port: str = port) -> None:
             # The backend sends on its own (config requests, heartbeats), so its frames are

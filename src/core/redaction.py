@@ -54,15 +54,13 @@ class Redacted:
     once however many marks it is, and ``not_looked_for`` the values handed in that
     were not looked for, by kind. ``ports`` are the port names in the order of their marks, to
     go on with in the next call. ``key_lines`` counts the lines that lost something to a private
-    key, each line once, and ``key_runs`` the marks put in after a key that did not end plainly,
-    or went on after its END, in the place of text that could be a part of it."""
+    key, each line once."""
 
     text: str
     removed: dict[str, int]
     not_looked_for: dict[str, int]
     ports: tuple[str, ...]
     key_lines: int
-    key_runs: int
 
 
 #: A place in a text that a rule takes out: where it starts and ends, the mark put in its place,
@@ -381,180 +379,72 @@ def _alone(name: str) -> str:
 #: The BEGIN line of a private key, to the end of its line, also one that lost its closing
 #: dashes. An armored key's ends in ``BLOCK``. An SSH2 key of ssh.com's is written between
 #: lines of four dashes and a blank.
-_KEY_BEGIN = re.compile(r"(?P<head>(?:-----|---- )BEGIN [A-Z0-9 ]*PRIVATE KEY(?P<armored> BLOCK)?"
+_KEY_BEGIN = re.compile(r"(?P<head>(?:(?<!-)-{5,}|---- )BEGIN [A-Z0-9 ]*PRIVATE KEY(?P<armored> BLOCK)?"
                         r"(?:-----| ----)?)[^\r\n]*")
-_KEY_END = re.compile(r"(?:-----|---- )END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?(?:-----| ----)")
-#: The lines of a key, each with the line end before it: CRLF, CR or LF (RFC 7468, section 3).
+#: The ``Private-Lines`` header of a PuTTY key, with the number of lines of base64 after it that
+#: hold the private key (PuTTY's documentation, appendix C), and nothing but signs and blanks
+#: after the number. The number is not held: a line printed between two private lines would
+#: end the key there.
+_PUTTY_PRIVATE = re.compile(r"Private-Lines:[ \t]*(?P<count>[0-9]{1,4})[^\w\r\n]*(?=[\r\n]|\Z)")
+#: The lines of a source: the first at its start, each other with the line end before it, CRLF,
+#: CR or LF (RFC 7468, section 3). An empty line at the very start is passed over with its line
+#: end, which no key can have begun before.
 _EOL = r"(?:\r\n|\r|\n)"
-_KEY_LINE = re.compile(rf"{_EOL}(?P<line>[^\r\n]*)")
+_KEY_LINE = re.compile(rf"(?:{_EOL}|\A)(?P<line>[^\r\n]*)")
 _LINE_END = re.compile(_EOL)
-#: An escape a string in code writes in a line of a key, as ``"MIIE...\n"``: no letter of it.
-_ESCAPE = re.compile(r"\\[nrt]")
-#: A run of sixteen or more of base64's letters, which a line of prose does not hold.
+#: A run that could be key data even if it has words around it.
 _LONG_RUN = re.compile(r"[A-Za-z0-9+/=]{16,}")
-#: The last run of base64's letters in a line, with nothing after it but signs and blanks.
+#: The last run of base64's letters in a line, with only signs and blanks after it, as a PuTTY
+#: key's private lines are written in a list or a quote.
 _LAST_RUN = re.compile(r"(?<![A-Za-z0-9+/=])(?P<run>[A-Za-z0-9+/=]+)[^\w+/=]*\Z")
-#: What parts the lines of a key written on one line: blanks, and the escapes of a string that
-#: writes its line ends.
-_PARTING = re.compile(r"(?:[ \t]|\\[nrt])+")
-#: A line of a key's data, inside the dress of its BEGIN line.
+#: A line that holds only base64 characters, allowing padding anywhere.
 _KEY_DATA = re.compile(r"[A-Za-z0-9+/=]+")
-#: A line of a key's data after an END line: base64's letters with its padding at the end only,
-#: as a decoder of base64 takes them, and not ``password=hunter2``.
-_DATA_LINE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
-#: The name of a header at the start of what a line holds inside the key's dress.
-_HEADER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]*:")
+# A data-only value at the end of a line whose prefix is a key's log dress.
+_DRESSED_DATA = re.compile(r"[A-Za-z0-9+/=]+[ \t]*\Z")
 _DIGITS = re.compile(r"[0-9]+")
 _BLANKS = re.compile(r"[ \t]+")
-#: How many lines in a row without a run of sixteen letters end a key that did not end plainly.
+#: How many lines in a row that cannot be key data end a withheld stretch.
 KEY_REACH = 32
 
 
-def _private_keys(text: str) -> Iterator[Found]:
-    """Each private key, from its BEGIN line. The search for the next one starts after the last
-    line this one read."""
-    at = 0
-    while begin := _KEY_BEGIN.search(text, at):
-        marks, at = _key(text, begin, at)
-        yield from marks
-
-
-def _line_start(text: str, at: int, since: int) -> int:
-    """Where the line that holds *at* starts, after a CR or an LF, and not before *since*, where
-    the reading before it ended: a line is never looked back over twice."""
-    return max(text.rfind("\n", since, at), text.rfind("\r", since, at), since - 1) + 1
-
-
-#: The ``Private-Lines`` header of a PuTTY key, with the number of lines of base64 after it that
-#: hold the private key (PuTTY's documentation, appendix C), and nothing but signs and blanks
-#: after the number.
-_PUTTY_PRIVATE = re.compile(r"Private-Lines:[ \t]*(?P<count>[0-9]{1,4})[^\w\r\n]*(?=[\r\n]|\Z)")
-
-
-def _putty_keys(text: str) -> Iterator[Found]:
-    """The private lines of each PuTTY key, with the header that counts them: as many lines as
-    it says that hold base64's letters alone in what the header's line wears before it, with
-    only signs and blanks after them, up to the first line of another sort."""
-    since = 0
-    for found in _PUTTY_PRIVATE.finditer(text):
-        start = found.start()
-        dress, read, at = _shape(text[_line_start(text, start, since):start]), found.end(), None
-        for _ in range(int(found["count"])):
-            line = _KEY_LINE.match(text, read)
-            run = line and _LAST_RUN.search(line["line"])
-            if not run or _shape(line["line"][:run.start("run")]) != dress:
-                break
-            read, at = line.end(), line.start("line") + run.end("run")
-        if at:
-            yield start, at, "<private-key>", "private-key"
-        since = read
-
-
-def _key(text: str, begin: re.Match[str], since: int) -> tuple[list[Found], int]:
-    """The marks of the private key that *begin* starts, and where the next key is looked for.
-    The text before *since* was read for the key before it.
-
-    A key written whole and plainly is one mark from its BEGIN to its END: on one line, with
-    only its data between them, its lines parted by blanks or by the escapes of a string, or
-    with nothing between its BEGIN line and its END line but the key's own lines, each in the
-    dress its BEGIN line wears before and behind the key, and the END after what the BEGIN line
-    wears before it. The key's own lines are a blank line, its data, and before the data the
-    headers of an armored key, of an SSH2 key, or of an encrypted one, whose first header is
-    ``Proc-Type`` (RFC 1421 4.6.1.1, RFC 4880 6.2, RFC 4716 3.3).
-
-    Any other key goes by its letters: its BEGIN as one mark, and from it on every run of
-    sixteen letters or more in every line, whatever else the line holds, each run a mark that
-    goes on with the key, and the letters of a line that holds nothing else, after a line that
-    held a run, in what that line wears before its first run. Nothing else of those lines goes.
-    The key goes on until ``KEY_REACH`` lines in a row have held no run, and a BEGIN in one of
-    its lines starts the count again: an END line does not end it.
-
-    A name from the air can write an END line between the lines of a key written plainly. So
-    such a key goes on by its letters from its END on where more of it follows: on one line, a
-    BEGIN or a line of data alone in the rest of the line; else, in one of the ``KEY_REACH``
-    lines after the END line, a line of data in the BEGIN line's dress, or a BEGIN in another
-    dress, before any BEGIN in the key's own dress, which starts a key of its own. A line of
-    data is sixteen letters or more of base64, with its padding at its end only."""
-    head, line_end = begin.end("head"), begin.end()
-    marks: list[Found] = [(begin.start(), head, "<private-key>", "private-key")]
-    plain, read_from = True, head
-    if (end := _KEY_END.search(text, head, line_end)) and _plain_on_one_line(
-            text[head:end.start()]):
-        marks = [(begin.start(), end.end(), "<private-key>", "private-key")]
-        if not _KEY_BEGIN.search(text, end.end(), line_end) and not any(
-                _LONG_RUN.fullmatch(piece) and _DATA_LINE.fullmatch(piece)
-                for piece in _PARTING.split(text[end.end():line_end])):
-            return marks, line_end
-        plain, read_from = False, end.end()
-    after = _ESCAPE.sub("  ", text[read_from:line_end])
-    line_start = _line_start(text, begin.start(), since)
-    dress = (_shape(_ESCAPE.sub("  ", text[line_start:begin.start()])), _shape(after))
-    marks += [(read_from + run.start(), read_from + run.end(), "<private-key>", None)
-              for run in _LONG_RUN.finditer(after)]
-    data, short = 0, 0
-    headers = bool(begin["armored"]) or begin["head"].startswith("---- ")
-    read, quiet, before = line_end, 0, None
-    # The mark of the key its END line closed, while the lines after the END are looked at, and
-    # how many of them have been.
-    closed: list[Found] | None = None
-    looked = 0
-    while quiet < KEY_REACH and (line := _KEY_LINE.match(text, read)):
-        first, read, start = read == line_end, line.end(), line.start("line")
-        body = _ESCAPE.sub("  ", line["line"])
-        long = list(_LONG_RUN.finditer(body))
-        if plain and (end := _KEY_END.search(body)) and _shape(body[:end.start()]) == dress[0]:
-            closed = [(begin.start(), start + end.end(), "<private-key>", "private-key")]
-            if _KEY_BEGIN.search(body, end.end()):
-                return closed, start + end.end()
-            marks = [(start + run.start(), start + run.end(), "<private-key>", None)
-                     for run in long if run.start() >= end.end()]
-            plain, quiet, before, looked = False, 0, None, 0
+def _key_lines(text: str) -> Iterator[Found]:
+    """Each line of *text*, one source read once from its first line, that a private key may
+    hold, whole and without its line end. A first line of a key is a BEGIN line or a PuTTY
+    key's ``Private-Lines`` line. Before the first, nothing is withheld. From it on, a line that
+    could be key data is, and so is each other line while fewer than ``KEY_REACH`` lines that
+    could not stand before it in a row. A first line is counted as a key and adds what it wears
+    before its BEGIN or its header to the dresses its data may be in. An END is board text and
+    ends nothing: the reach lasts to the end of the source."""
+    dresses: set[str] = set()
+    # What PuTTY headers wear: a private line in that dress may end in signs, as in a list.
+    headers: set[str] = set()
+    # How many lines in a row could not be key data, or None while no key has begun.
+    quiet: int | None = None
+    read = 0
+    while line := _KEY_LINE.match(text, read):
+        read = line.end()
+        if line.start("line") == len(text):
+            break
+        body = line["line"]
+        opening = _KEY_BEGIN.search(body)
+        header = _PUTTY_PRIVATE.search(body)
+        if opening:
+            dresses.add(_shape(body[:opening.start()]))
+        if header:
+            headers.add(_shape(body[:header.start()]))
+        first = opening or header
+        if not first and quiet is None:
             continue
-        opens = None if long and not closed else _KEY_BEGIN.search(body)
-        if closed and opens and _shape(body[:opens.start()]) == dress[0]:
-            return closed, start
-        if closed and (opens or long and (inside := _inside(_shape(body), dress))
-                       and _DATA_LINE.fullmatch(inside)):
-            marks, closed = [*closed, *marks], None
-        elif plain and (inside := _inside(_shape(body), dress)) and _KEY_DATA.fullmatch(inside):
-            data, short, plain = _plainly(data, short, bool(long))
-        elif plain and inside:
-            headers = headers or (first and inside.startswith("Proc-Type:"))
-            plain = headers and not data and bool(_HEADER_NAME.match(inside))
-        elif plain:
-            plain = inside == ""
-        marks += [(start + run.start(), start + run.end(), "<private-key>", None) for run in long]
-        last = None if long or before is None else _LAST_RUN.search(body)
-        if last and _shape(body[:last.start("run")]) == before:
-            marks.append((start + last.start("run"), start + last.end("run"), "<private-key>",
-                          None))
-        before = _shape(body[:long[0].start()]) if long else None
-        quiet = 0 if long or opens else quiet + 1
-        looked += 1
-        if closed and looked == KEY_REACH:
-            return closed, read
-    return closed or marks, read
-
-
-def _plain_on_one_line(between: str) -> bool:
-    """Whether *between*, what a line holds between a key's BEGIN and its END, is the key's
-    data alone, its lines parted by blanks or escapes."""
-    data = short = 0
-    for line in filter(None, _PARTING.split(between)):
-        if not _KEY_DATA.fullmatch(line):
-            return False
-        data, short, plain = _plainly(data, short, len(line) >= 16)
-        if not plain:
-            return False
-    return True
-
-
-def _plainly(data: int, short: int, long: bool) -> tuple[int, int, bool]:
-    """A key's lines of data and the short ones among them, after one more line, long (sixteen
-    letters or more) or not, and whether they are still written as a key's are: long lines,
-    then at most two short ones, its last line and the checksum of an armored key."""
-    plain = not short if long else data > short and short < 2
-    return data + 1, short + (not long), plain
+        tail = _DRESSED_DATA.search(body)
+        prefix = _shape(body[:tail.start()]) if tail else ""
+        run = headers and _LAST_RUN.search(body)
+        possible = bool(first or _KEY_DATA.fullmatch(body.strip())
+                        or _LONG_RUN.search(body)
+                        or (prefix and prefix in dresses)
+                        or (run and _shape(body[:run.start("run")]) in headers))
+        if possible or quiet < KEY_REACH:
+            yield line.start("line"), read, "<key>", "private-key" if first else None
+        quiet = 0 if possible else min(quiet + 1, KEY_REACH)
 
 
 def _shape(text: str) -> str:
@@ -562,16 +452,6 @@ def _shape(text: str) -> str:
     blanks one blank, so that the time and the number of a log record do not count, and no
     blank at either end."""
     return _BLANKS.sub(" ", _DIGITS.sub("0", text)).strip(" ")
-
-
-def _inside(shape: str, dress: tuple[str, str]) -> str | None:
-    """What a line of *shape* holds inside *dress*, what stands before a key's BEGIN and behind
-    it in its line, or None where the line does not wear the dress whole."""
-    before, after = dress
-    if (len(shape) < len(before) + len(after) or not shape.startswith(before)
-            or not shape.endswith(after)):
-        return None
-    return shape[len(before):len(shape) - len(after)].strip(" ")
 
 
 _GITHUB_TOKEN = re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}")
@@ -669,8 +549,8 @@ def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     pieces: Pieces = [(text, None)]
     for rule in rules:
         pieces = _apply(rule, pieces, removed)
-    done, key_lines, key_runs = _with_keys(text, pieces, removed)
-    return Redacted(done, removed, not_looked_for, tuple(table), key_lines, key_runs)
+    done, key_lines = _with_keys(text, pieces, removed)
+    return Redacted(done, removed, not_looked_for, tuple(table), key_lines)
 
 
 def _values(known: Known) -> tuple[dict[str, str], dict[str, str], dict[str, str],
@@ -838,21 +718,22 @@ def _apply(rule: Rule, pieces: Pieces, removed: dict[str, int]) -> Pieces:
     return out
 
 
-def _with_keys(text: str, pieces: Pieces, removed: dict[str, int]) -> tuple[str, int, int]:
+def _with_keys(text: str, pieces: Pieces, removed: dict[str, int]) -> tuple[str, int]:
     """*text* with the marks of *pieces* and of its private keys, which are found on *text* as
     it was handed in, so that no other rule's mark hides a key's line or its letters. Where
-    marks overlap, everything under any of them goes, and each is put in, in the order of its
-    start, unless another holds it whole: such a mark is not counted, and a key whose BEGIN
-    is held so is counted at its first mark that is put in. With the text, the lines that lost
-    something to a key, each once, and the marks put in after a key that did not end plainly."""
+    marks overlap, everything under any of them goes. A whole-line key mark wins an exact tie;
+    another mark held whole is not counted. A key whose BEGIN is held by a longer mark is
+    counted at its first mark that is put in. With the text, the lines that lost something to
+    a key, each once."""
     out: list[str] = []
-    at = lines = runs = 0
+    at = lines = 0
     key_end, uncounted = None, False
-    keys = [*_private_keys(text), *_putty_keys(text)]
-    for start, end, mark, kind in sorted([*(taken for _, taken in pieces if taken), *keys],
-                                         key=lambda found: (found[0], -found[1])):
+    for start, end, mark, kind in sorted([*(taken for _, taken in pieces if taken),
+                                          *_key_lines(text)],
+                                         key=lambda found: (found[0], -found[1],
+                                                            found[3] not in (None, "private-key"))):
         key = kind is None or kind == "private-key"
-        if end <= at:
+        if end <= at and not (key and start == end == at):
             if not key and removed[kind] == 1:
                 del removed[kind]
             elif not key:
@@ -867,8 +748,8 @@ def _with_keys(text: str, pieces: Pieces, removed: dict[str, int]) -> tuple[str,
             key_end is None or bool(_LINE_END.search(text, key_end, start)))
         if kind or uncounted:
             removed["private-key"] = removed.get("private-key", 0) + 1
-        runs, key_end, uncounted = runs + (kind is None), end, False
-    return "".join([*out, text[at:]]), lines, runs
+        key_end, uncounted = end, False
+    return "".join([*out, text[at:]]), lines
 
 
 def _short_forms(folders: set[str]) -> set[str]:

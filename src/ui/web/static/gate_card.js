@@ -56,6 +56,9 @@
     "counts toward it. A stick that is not in does not. On a solid-state drive, laboratory tools " +
     "may still recover what was overwritten.";
 
+  // Only server text belongs in a message.
+  const message = value => (typeof value === "string" ? value : "");
+
   /* The wipe warning needs both lists, including what survives. */
   function readDuress(data) {
     const words = list => Array.isArray(list) && list.length > 0 && list.every(item => typeof item === "string" && item);
@@ -114,8 +117,7 @@
     if (state.vault_both !== "waiting") return [];
     return ["The encrypted vault still opens with " + opensAlone(state) + ", until it is changed over to need both.",
       COPY_NOTE, state.both_needs_answer === true ?
-        "Apply the password and the key together to change it over: after a recovery code is confirmed, or with " +
-          "your yes to going on without one." :
+        "Apply the password and the key together to change it over, after a recovery code is confirmed." :
         "It is changed over at the next unlock with the password and the key."];
   }
 
@@ -293,8 +295,11 @@
     policyBox.appendChild(row(policyLabel, policy, applyPolicy));
     policyBox.appendChild(el("div", "footnote", BOTH_MEANS));
 
-    // A change that would leave the vault with no way in but the password and the key together
-    // is told first, in the app's words, and goes on only on yes. What was typed is not kept for it.
+    // What a change would take away is told first, in the app's words, and the change goes on
+    // only on yes: password or key with no proven recovery code, while the other factor still has
+    // a kept slot, and removing the recovery code of a vault that needs both. A removal the shut
+    // vault cannot settle asks instead whether to take the code from the gate alone. Both with no
+    // proven code is refused and opens no question. What was typed is not kept for the answer.
     const answerText = el("div", "kv");
     const goOn = button("Yes, go on without a recovery code", "btn sm warn");
     const codeFirst = button("Make a recovery code first", "btn sm acc");
@@ -443,12 +448,21 @@
       return { ok: response.status === 200 && readable, status: response.status, data: readable ? data : null };
     }
 
+    /* Only a reply from a local-only route (drive list or change) can tell
+     * us the request came from elsewhere. Gate and wipe reads work remotely.
+     * A missing body, a sign-in page or a rejected page token gives no
+     * evidence that the route even checked the caller's location. */
+    function placed(answer) {
+      if (!answer.data) return;
+      elsewhere = answer.data.error === "not_here";
+      elsewhereNote.textContent = (elsewhere && message(answer.data.message)) || ELSEWHERE;
+    }
+
     function refused(answer) {
       const body = answer.data || {};
-      if (body.error === "not_here") { elsewhere = true; return ""; }
+      if (body.error === "not_here") return "";
       if (answer.status === 0) return NO_ANSWER;
-      return typeof body.message === "string" && body.message ? body.message :
-        "The app refused the change and gave no reason.";
+      return message(body.message) || "The app refused the change and gave no reason.";
     }
 
     function loadDrives() {
@@ -459,7 +473,7 @@
         // A drive that reports as fixed may be an external one, or one that never leaves.
         const fixed = answer.ok ? names(answer.data.fixed).filter(name => drives.includes(name)) : [];
         const mark = answer.ok ? text(answer.data.fixed_mark) : "";
-        if (!answer.ok) refused(answer);
+        placed(answer);
         drive.textContent = "";
         drives.forEach(name => {
           const option = el("option", "", fixed.includes(name) && mark ? name + " (" + mark + ")" : name);
@@ -504,6 +518,7 @@
       render();
       return ask(path, body).then(answer => {
         busy = false;
+        placed(answer);
         [current.input, newPassword.input, again.input].forEach(input => { input.value = ""; });
         if (answer.ok && answer.data.ok === true) {
           if (answer.data.state && typeof answer.data.state === "object") state = answer.data.state;

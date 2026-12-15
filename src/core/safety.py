@@ -39,9 +39,10 @@ Design notes / invariants (reliability-first):
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
-from src.protocols.base import CommandInfo
+from src.protocols.base import BaseProtocol, CommandInfo, _normalized
 
 log = logging.getLogger(__name__)
 
@@ -256,20 +257,24 @@ def command_danger(command: str, firmware: str = "", relayed: str = "") -> str:
     typing more after a short safe entry (``nfc`` then ``emulate ...``) is not read as that entry.
 
     *relayed* is the firmware a person said runs on the board an LxveNode passes the line on to
-    (:attr:`~src.models.device.Device.relays`). A command that firmware's catalog has is judged
-    as that firmware judges it, as it would be on that board connected directly. Any other line
-    to an LxveNode may reach a board the app does not know, so the most dangerous reading of
-    every firmware's catalog holds, the node's own among them.
+    (:attr:`~src.models.device.Device.relays`). To an LxveNode, a command that firmware's catalog
+    has is judged as that firmware judges it, as it would be on that board connected directly.
+    Any other line to an LxveNode may reach a board the app does not know, so the most dangerous
+    reading of every firmware's catalog holds, the node's own among them. To any other board, a
+    line is judged as the worse of *firmware*'s reading and *relayed*'s, however it is written.
     """
     from src.protocols import get_protocol, resolve_protocol_name
 
-    if relayed:
-        info = get_protocol(relayed).command_info(command)
-        if info is not None:
-            return _reading(command, info)
     if resolve_protocol_name(firmware) == "lxvenode":
+        if relayed:
+            protocol = get_protocol(relayed)
+            if protocol.command_info(command) is not None:
+                return _line_reading(command, protocol)
         return worst_catalog_danger(command)
-    return _reading(command, get_protocol(firmware).command_info(command))
+    own = _line_reading(command, get_protocol(firmware))
+    if not relayed:
+        return own
+    return worst_of(own, command_danger(command, relayed))
 
 
 def device_danger(command: str, device: Any) -> str:
@@ -296,16 +301,30 @@ def worst_catalog_danger(command: str) -> str:
     """The most dangerous reading of a line across every registered firmware's catalog."""
     from src.protocols import PROTOCOLS
 
-    return worst_of(*(_reading(command, cls().command_info(command))
-                      for cls in dict.fromkeys(PROTOCOLS.values())))
+    return worst_of(*(_line_reading(command, cls()) for cls in dict.fromkeys(PROTOCOLS.values())))
+
+
+#: Where a shell may end one command and start another. No firmware's table or parser says which
+#: of them its command line takes, so a line is cut at every one.
+_SEPARATORS = re.compile(r"[;&|]")
+
+
+def _line_reading(command: str, protocol: BaseProtocol) -> str:
+    """Danger class of *command* under *protocol*'s catalog: the worst of the line read as it is
+    written and each part of it, cut at ``;``, ``&`` and ``|``, read as the command it spells in
+    another case or with other blanks. Whether a firmware runs a command written that way, or a
+    second command after a separator, is not known, so the reading takes the worst."""
+    parts = [part for part in _SEPARATORS.split(command) if part.strip()]
+    return worst_of(_reading(command, protocol.command_info(command)),
+                    *(_reading(part, protocol.folded_command_info(part)) for part in parts))
 
 
 def _reading(command: str, info: CommandInfo | None) -> str:
     """Danger class of *command* by its catalog entry *info*, with the transmit floor."""
-    typed = " ".join(command.split())
+    typed = _normalized(command)
     danger = classify(command, info)
-    is_catalog_name = info is not None and info.name == typed
-    if not danger and not is_catalog_name and typed.lower().startswith(_TRANSMIT_PREFIXES):
+    is_catalog_name = info is not None and _normalized(info.name) == typed
+    if not danger and not is_catalog_name and typed.startswith(_TRANSMIT_PREFIXES):
         return LAB_ONLY
     return danger
 

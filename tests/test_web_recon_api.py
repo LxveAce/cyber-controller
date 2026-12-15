@@ -17,6 +17,7 @@ pytest.importorskip("flask")
 from flask import Flask  # noqa: E402
 
 from src.config import settings as app_settings  # noqa: E402
+from src.core import local_paths  # noqa: E402
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
@@ -276,7 +277,9 @@ def test_the_nmap_path_must_be_a_full_path_on_this_computer(rig, settings, path)
     assert "recon" not in settings
 
 
-def test_a_full_posix_path_is_accepted_as_local(rig, settings):
+def test_a_full_posix_path_is_accepted_as_local(rig, settings, monkeypatch):
+    """On Windows a path from / names no drive; on Linux and macOS it is a full path."""
+    monkeypatch.setattr(local_paths, "ON_WINDOWS", False)
     assert rig.post("/api/recon/engines/nmap", {"path": "/usr/bin/nmap"}).status_code == 200
     assert settings["recon"] == {"nmap_path": "/usr/bin/nmap"}
 
@@ -581,7 +584,8 @@ def test_nothing_starts_once_the_app_has_begun_closing(tmp_path):
     recon_api.register(
         app, service=service, requires_auth=lambda f: f, requires_csrf=lambda f: f,
         requires_csrf_header=lambda f: f, audit=audit.record, load_settings=dict,
-        patch_settings=lambda changes: changes, starting=closing, local_only=True)
+        patch_settings=lambda changes: changes, starting=closing, local_only=True,
+        behind_proxy=False)
     app.secret_key = "test"
 
     response = app.test_client().post("/api/recon/scans", json=BUILTIN)
@@ -707,6 +711,25 @@ def test_an_nmap_xml_file_is_imported_as_a_scan(rig):
     full = rig.get(f"/api/recon/scans/{scan['id']}").get_json()["scan"]
     assert full["hosts"][0]["addresses"][0]["addr"] == "10.0.0.5"
     assert rig.audit.records[-1][0] == "recon_import"
+
+
+def test_an_imported_scan_shows_no_script_argument_value_but_its_file_keeps_it(rig):
+    secret = "Zq9vX7wQ"
+    data = ONE_HOST_XML.replace(
+        b'args="nmap -sn 10.0.0.5"',
+        b'args="nmap --script-args &quot;password=Zq9v X7wQ&quot; -p 80 10.0.0.5"')
+    response = upload(rig, data)
+    assert response.status_code == 201, response.get_json()
+    scan_id = response.get_json()["scan"]["id"]
+
+    for answer in (response, rig.get("/api/recon/scans"), rig.get(f"/api/recon/scans/{scan_id}"),
+                   rig.get(f"/api/recon/scans/{scan_id}/export?format=json")):
+        text = answer.get_data(as_text=True)
+        assert "nmap --script-args [removed]" in text
+        assert not any(secret[at:at + 4] in text for at in range(len(secret) - 3)), text
+    kept = rig.get(f"/api/recon/scans/{scan_id}/export?format=xml")
+    assert kept.data == data
+    kept.close()
 
 
 def test_the_label_of_an_import_is_cut_and_cleaned(rig):
@@ -1135,7 +1158,7 @@ def joined(rig):
     return rig
 
 
-def sweeping(rig, body=PING, sent=1):
+def sweeping(rig, body=PING, sent=2):
     scan = joined(rig).start(body)["scan"]
     wait_until(lambda: rig.boards.watched() == 1 and len(rig.boards.sent) >= sent)
     return scan
@@ -1146,7 +1169,7 @@ def test_a_sweep_is_started_on_a_board_and_recorded(rig):
 
     assert (scan["engine"], scan["state"], scan["label"], scan["command"], scan["targets"]) == (
         "radio", "running", "Ping sweep", "pingscan", [])
-    assert rig.boards.sent == [("SIM7", "pingscan")]
+    assert rig.boards.sent == [("SIM7", "stopscan"), ("SIM7", "pingscan")]
     assert rig.audit.records[-1] == ("recon_start", {
         "ip": "127.0.0.1", "user": "admin", "scan": scan["id"], "engine": "radio",
         "board": "SIM7", "mode": "ping"})
@@ -1173,14 +1196,16 @@ def test_the_hosts_of_a_sweep_come_with_its_scan_while_it_runs_and_after(rig):
     (warning,) = done["warnings"]
     assert "does not say when a sweep is finished" in warning
     assert rig.audit.records[-2][1]["service"] == "ssh"
-    assert rig.boards.sent == [("SIM7", "portscan -s ssh"), ("SIM7", "stopscan")]
+    assert rig.boards.sent == [("SIM7", "stopscan"), ("SIM7", "portscan -s ssh"),
+                               ("SIM7", "stopscan")]
 
 
 def test_every_port_of_an_address_is_started_from_the_board_s_list(rig):
-    scan = sweeping(rig, PORTS, sent=2)
+    scan = sweeping(rig, PORTS, sent=3)
 
     assert (scan["label"], scan["command"]) == ("All ports of 192.168.1.20", "")
-    assert rig.boards.sent == [("SIM7", "list -i"), ("SIM7", "portscan -a -t 1")]
+    assert rig.boards.sent == [("SIM7", "stopscan"), ("SIM7", "list -i"),
+                               ("SIM7", "portscan -a -t 1")]
     assert rig.audit.records[-1][1] == {
         "ip": "127.0.0.1", "user": "admin", "scan": scan["id"], "engine": "radio",
         "board": "SIM7", "mode": "ports", "address": "192.168.1.20"}
@@ -1196,7 +1221,7 @@ def test_an_address_the_board_does_not_list_fails_the_scan_with_what_to_do(rig):
     done = rig.get(f"/api/recon/scans/{scan['id']}").get_json()["scan"]
 
     assert done["state"] == "failed" and "Run a sweep first." in done["message"]
-    assert rig.boards.sent == [("SIM7", "list -i")]
+    assert rig.boards.sent == [("SIM7", "stopscan"), ("SIM7", "list -i")]
 
 
 @pytest.mark.parametrize("body, notes", [

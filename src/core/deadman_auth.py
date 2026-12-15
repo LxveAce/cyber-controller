@@ -234,8 +234,10 @@ class GateWatch:
 
     A node's port can print a nearby device's line. While the record names a node, or names
     nothing and a node frame named the port, its gate stays up until a person's disconnect.
-    A record that names another firmware returns the watch to the plain rule. Printed node
-    answers are shown, never taken as proof that the far board left its gate.
+    A record that names another firmware returns the watch to the plain rule, unless the port
+    printed a line on this connection while the record named a node, or printed a node's own
+    line while it named nothing: then the relay rule holds until the connection ends. Printed
+    node answers are shown, never taken as proof that the far board left its gate.
     """
 
     def __init__(self, port: str = "", *, barrier=None,
@@ -277,6 +279,43 @@ class GateWatch:
         self._said = ""  # the gate's last line: it decides the form of the unlock
         self._rx_tail = ""
         self._remember_relay_gate = True
+        # The port showed itself a node on this connection: a line was read while the record
+        # named a node, or a node's own line while it named nothing. Kept until the connection
+        # ends, which ends this watch.
+        self._showed_node = False
+        self._mask_failed = False
+        self._await_link_prompt = False
+
+    def mask_failed(self) -> None:
+        """Keep the gate closed when its first line reader could not establish a safe view."""
+        with self._changed:
+            self._mask_failed = self.gated = True
+            self.prompt = ""
+            self.notice = "A serial line was withheld because its mask failed."
+            self._answer = NOT_SURE
+            self._unlock_sent = False
+            self._said = ""
+            self._await_link_prompt = False
+            self._changed.notify_all()
+
+    @property
+    def mask_uncertain(self) -> bool:
+        with self._changed:
+            return self._mask_failed
+
+    @property
+    def awaiting_link_prompt(self) -> bool:
+        with self._changed:
+            return self._await_link_prompt
+
+    def redact_text(self, line: str) -> str:
+        """Mask retained password echoes without treating decoded text as a gate line."""
+        with self._changed:
+            if self._mask_failed:
+                raise RuntimeError("The gate mask is uncertain")
+            for echo in self._echoes:
+                line = echo.removed(line)
+            return line
 
     def feed(self, line: str) -> str:
         """Take one line from the device, as it came, and give the line the port's other
@@ -289,12 +328,22 @@ class GateWatch:
         The port is gated before this returns, and any write admitted before the line was read
         has finished. It cannot do more than that: a line still unread in the serial driver is
         not known here, so a write can still cross a prompt that is on its way in."""
+        try:
+            return self._feed(line)
+        except Exception:
+            self.mask_failed()
+            raise
+
+    def _feed(self, line: str) -> str:
         record = self._relay_now() if self._relay_now is not None else None
         if record is not None:
-            self.use_record(record)
+            with self._changed:
+                if record:
+                    self._showed_node = True
+                self.use_record(record)
         elif _NODE_FRAME.match(line) is not None:
             with self._changed:
-                self._line_relay = self.relay = True
+                self._showed_node = self._line_relay = self.relay = True
         rx_frame = _NODE_RX_FRAME.match(line) is not None
         if self.relay or rx_frame:
             from src.protocols.lxvenode import LxveNodeProtocol
@@ -345,8 +394,8 @@ class GateWatch:
         except Exception:  # noqa: BLE001 - another unit's code; a gate is never left open
             if not self._air_failed:
                 self._air_failed = True
-                log.exception("the air rule failed for %s: its gate is taken as one the app is "
-                              "sure of", self.port)
+                log.error("the air rule failed for %s: its gate is taken as one the app is sure of",
+                          self.port)
             return ()
 
     @property
@@ -354,10 +403,18 @@ class GateWatch:
         """Whether no device was known to print others' lines on this port."""
         return not self.doubt and not self.relay
 
+    @property
+    def showed_node(self) -> bool:
+        """Whether the port showed itself a node on this connection: it printed a line while the
+        record named a node, or a node's own line while it named nothing."""
+        return self._showed_node
+
     def _take(self, kind: Optional[str], line: str, passed_on: str,
               doubt: tuple[str, ...]) -> None:
         """Move the gate for one classified line. *doubt* is what the air rule named for a line
         of the gate. Call with the condition held."""
+        if self._mask_failed:
+            return
         if any(echo.is_echo(line) for echo in self._echoes):
             return
         if kind in _GATE_SPEAKS:
@@ -373,6 +430,9 @@ class GateWatch:
             self.erase_asked = kind == ERASE_ASKED or (self.relay and self.erase_asked)
         if kind == PROMPT:
             self.prompt = passed_on.strip()
+            if self._await_link_prompt:
+                self.notice = ""
+            self._await_link_prompt = False
             if not self._unlock_sent:
                 self._changed.notify_all()
                 return
@@ -409,6 +469,7 @@ class GateWatch:
 
     def _lift(self, notice: str, *, untyped: bool) -> None:
         self.gated, self.prompt, self.notice, self.attempts_left = False, "", notice, None
+        self._await_link_prompt = False
         self.lifted_untyped = untyped
         self.erase_asked, self._said, self.doubt = False, "", ()
         self.lifted_at = time.monotonic()
@@ -419,12 +480,21 @@ class GateWatch:
         nothing known."""
         with self._changed:
             self.doubt = ()
+            self._mask_failed = False
+            self._await_link_prompt = self.gated
+            self.prompt = self._said = ""
+            self._unlock_sent = False
+            if self.gated:
+                self.notice = ("The link changed. Waiting for a new gate prompt or ordinary "
+                               "output. Disconnect and connect again if the board stays silent.")
 
     def use_record(self, node: bool | None) -> None:
-        """A named firmware decides the port rule. With no name, a line may have named a node."""
+        """A named firmware decides the port rule. With no name, a line may have named a node.
+        A port that showed itself a node on this connection keeps the relay rule whatever the
+        record names then: a nearby device can write the answer that renamed it."""
         with self._changed:
             self._record_node = node is True
-            if node is not None:
+            if node or (node is False and not self._showed_node):
                 self._line_relay = node
                 if not node:
                     self._rx_tail = ""
@@ -450,6 +520,7 @@ class GateWatch:
             self.erase_asked = memory.erase_asked
             self.prompt, self.notice = memory.prompt, memory.notice
             self.attempts_left = memory.attempts_left
+            self._await_link_prompt = True
 
     def forget(self) -> None:
         """Forget the passwords when this connection closes."""
@@ -491,10 +562,10 @@ class GateWatch:
             EraseAsked: The gate is asking to confirm an erase, so nothing was written."""
         with self._one_unlock:
             with self._changed:
-                if not self.gated:
-                    raise GateNotShowing
                 if self.erase_asked:
                     raise EraseAsked
+                if self._mask_failed or self._await_link_prompt or not self.gated or not self.prompt:
+                    raise GateNotShowing
                 line = (f"unlock {password}" if self._record_node
                         else unlock_line(password, self._said))
                 echo = _Echo(password, line)

@@ -14,6 +14,7 @@ from tests.test_recon_a_name_through_the_reader import Board, row
 WANTED = "Scanning for APs"
 CHECK = MacroStep(command="scanap", expected_response=WANTED)
 THEN = MacroStep(command="stopscan")
+NOT_MET = "Step 1 of 2: the reply did not match what this step expects. The macro stopped here."
 NAMES = {"inside its row": b"Tracker\n" + WANTED.encode() + b" and Stations\nx",
          "whole": b"\n" + WANTED.encode() + b"\n"}
 
@@ -68,7 +69,7 @@ def test_a_name_that_writes_only_a_part_of_the_line_meets_nothing_and_the_run_st
     sent, done = played(monkeypatch, tmp_path, [row(b"Scanning for AP") + b"#scanap\r\n", b""])
 
     assert sent == ["scanap"]
-    assert done == [(False, f"step 1/2: response did not match {WANTED!r}")]
+    assert done == [(False, NOT_MET)]
 
 
 def test_names_that_fill_the_reader_before_the_board_answers_stop_the_run(monkeypatch, tmp_path):
@@ -81,7 +82,7 @@ def test_names_that_fill_the_reader_before_the_board_answers_stop_the_run(monkey
     sent, done = played(monkeypatch, tmp_path, [filling + board_says, b""])
 
     assert sent == ["scanap"]
-    assert done == [(False, f"step 1/2: response did not match {WANTED!r}")]
+    assert done == [(False, NOT_MET)]
 
 
 def test_a_macro_with_no_check_is_as_it_was_whatever_the_board_prints(monkeypatch, tmp_path):

@@ -195,6 +195,12 @@ class MarauderProtocol(BaseProtocol):
         self._sent: list[tuple[str, int]] = []
         self._sent_lock = threading.Lock()
         self._echo = ""
+        # Other lines were read between the note of the command in _echo and its echo. A name
+        # from the air can write an echo and a start line whole, and its row's first line is
+        # such a line. The command whose echo frames cut off the end of a row is kept until that
+        # echo is read: the row was in front of it.
+        self._echo_late = False
+        self._behind = ""
         # True after a sniffbeacon start: its rows have no capability bytes and are not in
         # the list. Otherwise a row is read as scanall prints it.
         self._beacon_rows = False
@@ -365,19 +371,22 @@ class MarauderProtocol(BaseProtocol):
                 for index, (sent, _when, written) in enumerate(self._sent):
                     if sent == norm and at > 0:
                         self._sent[index] = (sent, self._lines + rows, written)
+                        self._behind = sent
                         return row[at:]
         return ""
 
-    def _echoed(self, command: str) -> str:
+    def _echoed(self, command: str) -> tuple[str, bool]:
         """Take the echo of *command*, if the host sent it a moment ago: the command as the host
-        wrote it, or "" when it did not send it."""
+        wrote it, or "" when it did not send it, and whether other lines were read between the
+        note of it and this echo."""
         norm = " ".join(command.strip().lower().split())
+        behind, self._behind = self._behind, ""
         with self._sent_lock:
             for at, (sent, when, written) in enumerate(self._sent):
                 if sent == norm and self._lines - when <= _ECHO_WITHIN_LINES:
                     self._sent = self._sent[at + 1:]    # it, and the older ones never echoed
-                    return written
-        return ""
+                    return written, self._lines - when > 1 or behind == norm
+        return "", False
 
     def _state_line(self, line: str) -> ParsedEvent | None:
         """Lines that say what the board is doing with its list. Each needs the echo of a
@@ -386,7 +395,7 @@ class MarauderProtocol(BaseProtocol):
         echo = _RE_ECHO.fullmatch(line)
         if echo:
             command = " ".join(echo.group(1).strip().lower().split())
-            written = self._echoed(command)
+            written, self._echo_late = self._echoed(command)
             self._echo = command if written else ""
             self._listing = self._echo == "list -c"
             self._ip_listing = self._echo == "list -i"
@@ -407,7 +416,7 @@ class MarauderProtocol(BaseProtocol):
             if unsure is not None:
                 return ParsedEvent(event_type="ap_info_not_sure", data=unsure, raw=line)
             return plain        # an echo is never anything else, whatever text follows the #
-        confirmed, self._echo = self._echo, ""
+        confirmed, late, self._echo = self._echo, self._echo_late, ""
         stopping, self._stop_lines = self._stop_lines, max(0, self._stop_lines - 1)
         answer = self._info_line(line)
         if answer is not None:
@@ -419,6 +428,10 @@ class MarauderProtocol(BaseProtocol):
         started = self._net_start(line, confirmed.split())
         if started is not None:
             self._net = started["scan"]
+            if late:
+                # Read, so that the board's hosts and ports are read too, and marked: nothing
+                # tells it from a start a name wrote.
+                started["after_other_lines"] = True
             return ParsedEvent(event_type="net_scan_started", data=started, raw=line)
         if line == _SCANALL_START and confirmed == "scanall":
             # RunAPScan deletes the list and starts a new one (WiFiScan.cpp:4410). The

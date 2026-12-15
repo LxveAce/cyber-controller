@@ -82,7 +82,9 @@ def test_two_fetches_restore_an_older_copy_before_replacement(monkeypatch):
         if target == path + ".meta" and not record_failed:
             record_failed.append(True)
             raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
-        if target == path and record_failed and block_rollback[0]:
+        if target == path and record_failed and (block_rollback[0] or refuse_restore_once[0]):
+            if not block_rollback[0]:
+                refuse_restore_once[0] = False
             raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
         if (target == path and refuse_restore_once[0] and not restore_refused
                 and origin == str(Path(path).parent / ".recovery" / Path(path).name)):
@@ -181,10 +183,11 @@ def test_one_refused_replace_is_retried_without_sleep(monkeypatch, stage):
     assert not (Path(cache) / ".recovery" / name).exists()
 
 
-def test_refused_replace_outlasts_bound_and_keeps_old_copy(monkeypatch):
+def test_refused_replace_outlasts_bound_and_keeps_old_copy(monkeypatch, tmp_path):
     old_url, new_url = "https://github.com/x/old/fw.bin", "https://github.com/x/new/fw.bin"
     old, new = b"old firmware", b"new firmware"
-    cache = flash_core.cache_dir()
+    cache = str(tmp_path)
+    (tmp_path / "other.partitions.bin").write_bytes(b"another firmware asset")
     name = "bound-refused.bin"
     serve(monkeypatch, {old_url: old})
     path = flash_core.download_to(old_url, cache, name, lambda _s: None)
@@ -217,7 +220,9 @@ def test_refused_replace_outlasts_bound_and_keeps_old_copy(monkeypatch):
     assert Path(path).read_bytes() == old
     assert downloads.record_of(path) == old_record
     assert not (Path(cache) / ".recovery" / name).exists()
-    assert list(Path(cache).glob("*.part*")) == []
+    assert all(downloads._ARRIVING.fullmatch(Path(origin).name) for origin in attempts)
+    assert all(not Path(origin).exists() and not Path(origin + ".meta").exists()
+               for origin in attempts)
 
 
 def test_retry_wait_releases_fetch_lock_for_the_other_fetch(monkeypatch):

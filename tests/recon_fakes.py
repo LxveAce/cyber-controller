@@ -189,6 +189,8 @@ class FakeBoards:
         self.is_connected = True
         self.asked = 0
         self.watchers: dict[str, list] = {}
+        #: The reads of each port that held a byte. Each line the board prints is one.
+        self.reads: dict[str, int] = {}
 
     def list(self) -> list[BoardInfo]:
         return list(self.boards)
@@ -210,8 +212,12 @@ class FakeBoards:
         assert self.asked < 200_000, "the job went on and did not end"
         return self.is_connected
 
+    def heard_at(self, port: str) -> int | None:
+        return self.reads.get(port)
+
     def hear(self, port: str, event_type: str, data, line: str) -> None:
         """The board on *port* prints *line*, which the parser read as *event_type*."""
+        self.reads[port] = self.reads.get(port, 0) + 1
         for heard in list(self.watchers.get(port, [])):
             heard(event_type, data, line)
 

@@ -10,6 +10,7 @@ import copy
 import functools
 import logging
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,6 +20,7 @@ from flask import session
 
 from src.config import settings as app_settings
 from src.core import device_manager as dm_module
+from src.core import safety
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
@@ -299,8 +301,6 @@ def test_a_known_device_name_asks_before_a_catalog_only_transmit(rig):
 
 
 def test_name_fallback_never_lowers_the_base_reading_of_any_catalog_line(rig, monkeypatch):
-    from src.core import safety
-
     monkeypatch.setattr(webapp.RateLimiter, "allow", lambda self, *_a, **_k: True)
     conn = rig.open("COM7", "")
     device = rig.dm.get_device("COM7")
@@ -671,6 +671,20 @@ def test_identify_on_a_silent_board_sends_one_line(rig, monkeypatch):
     assert conn.wire == ["help\n"]
 
 
+def test_identify_route_returns_the_line_note_as_plain_data(rig, monkeypatch):
+    conn = rig.open(firmware="")
+    rig.start()
+    note = "The port reports its last accepted DTR setting as high. <img src=x>"
+    monkeypatch.setattr(rig.dm, "identify", lambda *_a, **_k: SimpleNamespace(
+        stale=False, gated=False, identified=False, alive=False, firmware="", banner="",
+        note=note, proof_ended=False))
+
+    body = rig.post("/api/device/identify", {"port": "COM7"}).get_json()
+
+    assert body["note"] == note and body["state"] == "unknown"
+    assert conn.wire == []
+
+
 def test_identify_that_meets_a_gate_stops_and_says_what_it_may_have_cost(rig, monkeypatch):
     conn = _connected(rig, monkeypatch, reply=[WRONG_LINE])
 
@@ -690,8 +704,10 @@ def test_identify_is_refused_at_a_port_already_at_its_prompt(rig, monkeypatch):
 
     response = rig.post("/api/device/identify", {"port": "COM7"})
     assert response.status_code == 409
-    refused = rig.post("/api/command", {"port": "COM7", "command": "help"})
-    assert response.get_json() == refused.get_json()     # the same body every send gets
+    refused = rig.post("/api/command", {"port": "COM7", "command": "help"}).get_json()
+    # The same body every send gets. A command's also says that none of its line went.
+    assert refused.pop("disposition") == "definitely_not_written"
+    assert response.get_json() == refused
     assert conn.wire == []
 
 
@@ -1333,7 +1349,8 @@ def test_a_safe_rule_does_not_arm_the_lamp(rig, monkeypatch):
     hub, conn, _emitted = _rules(rig, monkeypatch)
     assert _add_rule(rig, "channel -s {channel}").get_json()["enabled"] is True
     assert _state(rig) == {"armed": False, "sure": True, "armed_rules": [], "gates": [],
-                           "armed_boards": [], "still_running": [], "not_known": []}
+                           "unlocks_not_known": [], "armed_boards": [], "still_running": [],
+                           "not_known": []}
     _see_ap(rig)
     assert conn.wire == ["channel -s 6\n"]
     hub.close()
@@ -1354,6 +1371,42 @@ def test_a_refused_fire_is_shown_on_the_board_s_terminal(rig, monkeypatch):
     lines = [data["line"] for event, data in emitted if event == "serial_output"]
     assert lines == ["[rule 'r' did not fire: the target's name reads as a dangerous command]"]
     hub.close()
+
+
+@pytest.mark.parametrize(("ssid", "wire", "said"), [
+    ("start", [], ["[rule 'r' did not fire: the target's name reads as a dangerous command]"]),
+    ("lab-ap", ["lab-ap\n"], None),
+])
+def test_a_name_that_spells_a_dangerous_command_in_lower_case_does_not_fire(
+        rig, monkeypatch, ssid, wire, said):
+    hub, conn, emitted = _rules(rig, monkeypatch, firmware="bluestress")
+    assert _add_rule(rig, "{ssid}").get_json()["enabled"] is True
+
+    _see_ap(rig, ssid=ssid)
+    assert conn.wire == wire
+    lines = [data["line"] for event, data in emitted if event == "serial_output"]
+    if said is not None:
+        assert lines == said
+    hub.close()
+
+
+def test_a_typed_command_in_capitals_asks_as_the_command_it_spells(rig):
+    conn = rig.open("COM7", "ghost-esp")
+    rig.start()
+
+    asked = rig.post("/api/command", {"port": "COM7", "command": "sinkhole start"})
+    typed = rig.post("/api/command", {"port": "COM7", "command": "SINKHOLE START"})
+    assert (typed.status_code, asked.status_code) == (403, 403)
+    body, expected = typed.get_json(), asked.get_json()
+    assert body.pop("label") == safety.lab_only_warning_text("SINKHOLE START", "lab-only")
+    expected.pop("label")
+    assert body == expected and body["danger"] == "lab-only"
+    assert conn.wire == []
+
+    sent = rig.post("/api/command",
+                    {"port": "COM7", "command": "SINKHOLE START", "confirm": True})
+    assert sent.status_code == 200
+    assert conn.wire == ["SINKHOLE START\n"]
 
 
 def test_a_rule_that_became_dangerous_after_it_was_enabled_cannot_fire(rig, monkeypatch):

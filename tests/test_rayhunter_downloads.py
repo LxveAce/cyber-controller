@@ -138,7 +138,8 @@ class Orbic:
         return 0
 
     def install(self) -> int:
-        return adb_backend.install_orbic_network("a password", self.said.append, runner=self.run)
+        return adb_backend.install_orbic_network("a password", self.said.append,
+                                                runner=self.run).code
 
 
 def test_rayhunter_s_release_is_asked_for_as_a_flash_asks_and_its_answer_is_kept(
@@ -729,7 +730,8 @@ def test_a_delete_of_the_archive_while_it_is_unpacked_is_refused_and_the_install
             assert not asking.is_alive(), "the delete waited for the install"
 
     if install == "the network install":
-        assert adb_backend.install_orbic_network("a password", on_line, runner=orbic.run) == 0
+        assert adb_backend.install_orbic_network("a password", on_line,
+                                                 runner=orbic.run).code == 0
     else:
         assert adb_backend.install_rayhunter(on_line) == 0
 
@@ -787,7 +789,8 @@ def test_a_second_install_while_the_first_fetches_the_archive_ends_at_once(
         assert first == {}, "the first install is still fetching"
         asked = list(orbic.github.asked)
         if second == "the network install":
-            ended = adb_backend.install_orbic_network("a password", said.append, runner=orbic.run)
+            ended = adb_backend.install_orbic_network("a password", said.append,
+                                                      runner=orbic.run).code
         else:
             ended = adb_backend.install_rayhunter(said.append)
     finally:
@@ -822,10 +825,9 @@ class Installer:
 
 
 def installs(installer):
-    """The two installs, each as a function of the line-taker and the runner it is given."""
     return {
         "the network install": lambda on_line: adb_backend.install_orbic_network(
-            "a password", on_line, runner=installer),
+            "a password", on_line, runner=installer).code,
         "the older install": lambda on_line: adb_backend.install_rayhunter(on_line),
     }
 

@@ -21,12 +21,12 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from threading import Event, Lock
 from typing import Any
 
-from src.core.device_manager import ConnectionBinding, Origin, Stop, as_shown, stop_held
+from src.core.device_manager import ConnectionBinding, Origin, PortState, Stop, as_shown, stop_held
 from src.models.action import ActionCategory
 from src.models.target import TargetType
 
@@ -46,6 +46,14 @@ class BroadcastVerb(Enum):
     MESH_RELAY = "mesh_relay"
     STOP_ALL = "stop_all"  # universal kill-switch, always safe, never gated
     CUSTOM = "custom"  # raw firmware commands have no broadcast button
+
+
+def broadcast_capability(firmware: str, verb: BroadcastVerb):
+    """The registered firmware's row for one verb, with its module for unknown-name reporting."""
+    from src.protocols import get_protocol_module
+
+    module = get_protocol_module(firmware)
+    return module, getattr(module, "BROADCAST_CAPABILITIES", {}).get(verb) if module else None
 
 
 @dataclass(frozen=True)
@@ -162,12 +170,24 @@ class BroadcastResult:
     written: int = 0
     of: int = 0
     said: str | None = None
+    lines: tuple[str, ...] | None = None
+    #: A STOP ALL whose every line went, the lines of a firmware that no person chose and that
+    #: the board's connection did not prove.
+    unproven: bool = False
 
 
 #: Why a board waiting at its Dead Man's Switch prompt is left out of a plan.
 AT_GATE = "waiting at its Dead Man's Switch prompt"
 #: Why a firmware with no line for an intent is left out of its plan.
 UNSUPPORTED = "unsupported by this firmware"
+CHOSEN_STOP = ("The firmware was chosen by you and is unverified. The app cannot tell whether "
+               "the board stopped transmitting.")
+CHOSEN_STOP_IDENTIFIED = ("The firmware was chosen by you. The app cannot tell whether the "
+                          "board stopped transmitting.")
+UNPROVEN_STOP = ("STOP ALL sent {port} the stop line of {firmware}, the firmware the app "
+                 "remembered for it. The app has no proof that the board runs {firmware} now, "
+                 "so the board may not have taken that line and may still be transmitting.")
+STOP_ALL_NOT_SENT = ("STOP ALL sent this board nothing. The board may still be transmitting.")
 #: Why STOP ALL leaves out an LxveNode. Whether the base passes a typed line on to the board
 #: behind it is not read, so the far board's stop is not sent through it: a person types it.
 NODE_NOT_STOPPED = ("{port} is an LxveNode, which has nothing of its own to stop. STOP ALL was "
@@ -294,9 +314,18 @@ class BroadcastEngine:
         board whose gate is in doubt is skipped as one at its gate is, but for STOP ALL: that
         is planned and held back at the send, so that its account says why that board got
         nothing."""
-        from src.protocols import get_protocol_module
         fw = (getattr(device, "firmware", "") or "").strip()
         port = getattr(device, "port", "?")
+
+        def skipped(reason: str) -> None:
+            if verb is BroadcastVerb.STOP_ALL:
+                if getattr(device, "firmware_forced", False):
+                    note = (CHOSEN_STOP_IDENTIFIED
+                            if self._dm.port_state(port) is PortState.IDENTIFIED else CHOSEN_STOP)
+                    reason += f" {note}"
+                reason = reason.rstrip(".") + ". " + STOP_ALL_NOT_SENT
+            plan.skipped.append((port, fw or "(unknown)", reason))
+
         binding, number = self._bound(port)
         gate = self._dm.gate(port)
         if gate is not None and gate.relay and verb is BroadcastVerb.STOP_ALL:
@@ -307,20 +336,19 @@ class BroadcastEngine:
         why = self._untouchable(port, binding, gate is not None and not (
             verb is BroadcastVerb.STOP_ALL and doubt))
         if why:
-            plan.skipped.append((port, fw or "(unknown)", why))
+            skipped(why)
             return
         if not fw:
-            plan.skipped.append((port, "(unknown)", "firmware unknown"))
+            skipped("firmware unknown")
             return
-        mod = get_protocol_module(fw)
-        caps = getattr(mod, "BROADCAST_CAPABILITIES", {}) if mod else {}
+        mod, row = broadcast_capability(fw, verb)
         if not mod:
-            plan.skipped.append((port, fw, "firmware unknown"))
+            skipped("firmware unknown")
             return
-        if verb not in caps:
-            plan.skipped.append((port, fw, _unsupported(device, verb)))
+        if row is None:
+            skipped(_unsupported(device, verb))
             return
-        pre, cmd = caps[verb]
+        pre, cmd = row
         plan.concrete.append(_concrete(plan.action, port, fw, tuple(pre), cmd, binding, number,
                                        doubt))
 
@@ -385,8 +413,10 @@ class BroadcastEngine:
         skipped, but STOP ALL waits up to :data:`WAIT_SECONDS` for it, so that it stops what
         that run started and no line of the run comes after it, and says that it did not go if
         the port stays held. A board sent its STOP ALL carries its firmware's own words of what
-        that does (``STOP_ALL_SENT`` of its protocol module), if it has any. The results are in
-        the order of the plan."""
+        that does (``STOP_ALL_SENT`` of its protocol module), if it has any. When no person chose
+        the firmware whose stop went, and the board's connection is not identified, its account
+        then says that the app has no proof the board runs it (:data:`UNPROVEN_STOP`), and the
+        result is marked ``unproven``. The results are in the order of the plan."""
         from src.core.action_resolver import send_held
         from src.core.command_secrets import lines_without_secrets
         from src.protocols import get_protocol_module
@@ -409,6 +439,11 @@ class BroadcastEngine:
             nonlocal finalized
             sending = False
             said = None
+            actual = cc
+            selected_lines = cc.lines
+            forced = False
+            identified = False
+            unproven = False
             try:
                 if cc.binding is None:
                     status, written, detail = "failed", 0, "no live connection"
@@ -418,13 +453,9 @@ class BroadcastEngine:
                 else:
                     sending = True
                     stopping = Stop()
-                    module = get_protocol_module(cc.firmware)
+                    module = None
                     conn = cc.binding.conn
-                    listen = (stop and callable(getattr(module, "stop_answer", None))
-                              and cc.binding.wire is not None
-                              and cc.binding.wire.conn is conn
-                              and callable(getattr(conn, "on_line", None))
-                              and callable(getattr(conn, "remove_line_callback", None)))
+                    listen = False
                     answer = []
                     heard = Event()
                     answer_lock = Lock()
@@ -442,12 +473,47 @@ class BroadcastEngine:
                             heard.set()
                         conn.remove_line_callback(on_line)
 
-                    if listen:
-                        conn.on_line(on_line)
                     try:
-                        outcome, written, detail = send_held(
-                            self._dm, cc.port, cc.binding, cc.lines, origin, wait=wait,
-                            stopping=stopping if stop else None)
+                        if stop:
+                            from src.core.action_resolver import send_chosen_stop
+
+                            def lines_for(fw: str) -> tuple[tuple[str, ...], str]:
+                                nonlocal module, listen
+                                if not fw:
+                                    return (), (f"STOP ALL was skipped for {cc.port}: "
+                                                "its firmware is unknown.")
+                                module = get_protocol_module(fw)
+                                _, row = broadcast_capability(fw, BroadcastVerb.STOP_ALL)
+                                if row is None:
+                                    return (), (f"STOP ALL was skipped for {cc.port}: {fw} has no "
+                                                "STOP ALL line.")
+                                pre, command = row
+                                listen = (callable(getattr(module, "stop_answer", None))
+                                          and cc.binding.wire is not None
+                                          and cc.binding.wire.conn is conn
+                                          and callable(getattr(conn, "on_line", None))
+                                          and callable(getattr(conn, "remove_line_callback", None)))
+                                if listen:
+                                    conn.on_line(on_line)
+                                return (*pre, command), ""
+
+                            stop_run = send_chosen_stop(self._dm, cc.port, cc.binding, lines_for,
+                                                        origin, wait=wait, stopping=stopping)
+                            outcome, written, detail = (stop_run.outcome, stop_run.written,
+                                                        stop_run.detail)
+                            if outcome != "busy":
+                                selected_lines = stop_run.lines
+                            if stop_run.selection is not None:
+                                fw = stop_run.selection.firmware
+                                forced = stop_run.selection.forced
+                                identified = stop_run.selection.identified
+                                actual = replace(cc, firmware=fw,
+                                                 pre_commands=selected_lines[:-1],
+                                                 command=(selected_lines[-1]
+                                                          if selected_lines else ""))
+                        else:
+                            outcome, written, detail = send_held(
+                                self._dm, cc.port, cc.binding, cc.lines, origin, wait=wait)
                         if listen and outcome == "sent" and not detail:
                             heard.wait(self._answer_seconds)
                     finally:
@@ -456,6 +522,8 @@ class BroadcastEngine:
                                 active = False
                             conn.remove_line_callback(on_line)
                     status = _STATUS[outcome]
+                    if stop and not selected_lines:
+                        status = "skipped"
                     if stopping.held and not written:
                         status, detail = "held", stop_held(cc.port, stopping.held)
                     elif outcome == "sent" and stop:
@@ -480,6 +548,16 @@ class BroadcastEngine:
                             f"whole {wait:g} seconds. Send it again.")
                     elif outcome == "busy":
                         detail = "running another action"
+                    if stop and forced:
+                        detail += " " + (CHOSEN_STOP_IDENTIFIED if identified else CHOSEN_STOP)
+                    unproven = stop and status == "sent" and not forced and not identified
+                    if unproven:
+                        from src.protocols import PROTOCOL_DISPLAY_NAMES
+                        shown = PROTOCOL_DISPLAY_NAMES.get(actual.firmware, actual.firmware)
+                        detail = (detail + " " if detail else "") + UNPROVEN_STOP.format(
+                            port=cc.port, firmware=shown)
+                    if stop and status == "skipped":
+                        detail = (detail.rstrip() + " " if detail else "") + STOP_ALL_NOT_SENT
             except Exception as failure:  # noqa: BLE001 - every board gives its own account
                 reason = str(failure).rstrip(".")
                 if sending:
@@ -489,16 +567,16 @@ class BroadcastEngine:
                 else:
                     status, written, detail = "failed", 0, (
                         f"The app failed before sending to {cc.port}: {reason}. Nothing was sent.")
-            res = BroadcastResult(cc.port, cc.firmware, cc.command, status, detail, written,
-                                  len(cc.lines), said)
+            res = BroadcastResult(cc.port, actual.firmware, actual.command, status, detail,
+                                  written, len(selected_lines), said, selected_lines, unproven)
             # Use the summary lock so no event arrives after the summary that counts it.
             with lock:
                 if finalized:
                     return  # broadcast already summarized (slow write) -> drop the late result + event
                 results[at] = res
                 event = {
-                    "port": cc.port, "firmware": cc.firmware,
-                    "command": as_shown(lines_without_secrets(cc.lines)[0][-1]),
+                    "port": cc.port, "firmware": actual.firmware,
+                    "command": as_shown(lines_without_secrets(selected_lines or cc.lines)[0][-1]),
                     "status": res.status, "detail": res.detail, "source": "broadcast",
                 }
                 if res.said is not None:
@@ -544,7 +622,8 @@ def _unsupported(device: Any, verb: BroadcastVerb) -> str:
     LxveNode that it did not reach the board behind it, and the lines that stop that board's
     firmware, when a person named one that has them."""
     from src.protocols import get_protocol_module, resolve_protocol_name
-    if verb is not BroadcastVerb.STOP_ALL or resolve_protocol_name(device.firmware) != "lxvenode":
+    if (verb is not BroadcastVerb.STOP_ALL or resolve_protocol_name(device.firmware) != "lxvenode"
+            or device.firmware_forced):
         return UNSUPPORTED
     words = NODE_NOT_STOPPED.format(port=device.port)
     row = getattr(get_protocol_module(device.relays), "BROADCAST_CAPABILITIES", {}).get(verb)

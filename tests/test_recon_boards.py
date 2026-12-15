@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -148,6 +149,35 @@ def test_a_wifi_survey_with_a_board_from_start_to_stop(bench):
     assert "#scanall" in output and START_LINE in output and "Stopping WiFi tran/recv" in output
     assert rig.conns["SIM7"].listener_errors == []
     assert rig.pool.count == 5, "the shared target list no longer gets what a board sees"
+
+
+ORDINARY = {"wifi": (WIFI, "scanall", START_LINE),
+            "bluetooth": (BLUETOOTH, "sniffbt", "StartingBluetooth scan. Stop with stopscan")}
+
+
+@pytest.mark.parametrize("mode", ORDINARY)
+def test_a_survey_the_board_starts_and_stops_is_saved_as_done_with_nothing_to_warn_of(
+        bench, mode):
+    body, command, start = ORDINARY[mode]
+    rig = bench({"SIM7": Marauder(screen=True)})
+
+    started = rig.post("/api/recon/scans", body)
+    assert started.status_code == 202, started.get_json()
+    scan_id = started.get_json()["scan"]["id"]
+    output = f"/api/recon/scans/{scan_id}/output"
+    wait_until(lambda: start in rig.client.get(output).get_json()["text"])
+    assert rig.post(f"/api/recon/scans/{scan_id}/cancel").status_code == 200
+    wait_until(lambda: scan_id not in rig.service._live)
+
+    saved = rig.scan(scan_id)["scan"]
+    assert (saved["state"], saved["message"], saved["warnings"], saved["command"],
+            saved["scanner"]) == ("done", "", [], command, "ESP32 Marauder on SIM7")
+    assert rig.conns["SIM7"].written == [command + "\n", "stopscan\n"]
+    text = rig.client.get(output).get_json()["text"]
+    assert ["#" + command, start, "#stopscan", "Stopping WiFi tran/recv"] == [
+        line for line in text.splitlines()
+        if line in ("#" + command, start, "#stopscan", "Stopping WiFi tran/recv")]
+    assert rig.conns["SIM7"].listener_errors == []
 
 
 def test_a_survey_does_not_stop_a_scan_that_somebody_else_started(bench, monkeypatch):
@@ -294,6 +324,16 @@ def test_with_no_hub_no_board_is_offered_and_no_port_is_watched():
         boards.watch("SIM7", lambda *parsed: None)
 
 
+def test_a_radio_job_is_told_when_the_port_last_read_bytes_and_none_before_any_came():
+    # The serial reader stamps every read that held a byte, a line end or not, and sets the
+    # stamp only once bytes came.
+    connections = {"SIM7": SimpleNamespace(heard_at=7.5), "SIM8": SimpleNamespace()}
+    devices = SimpleNamespace(get_connection=connections.get)
+    boards = AppBoards(devices, lambda port, command: (200, {}), lambda: None)
+
+    assert [boards.heard_at(port) for port in ("SIM7", "SIM8", "SIM9")] == [7.5, None, None]
+
+
 def test_a_board_whose_port_is_closed_is_not_offered(bench):
     rig = bench()
 
@@ -408,7 +448,8 @@ def test_a_ping_sweep_through_the_app_lists_what_answered_and_goes_on_until_it_i
     assert (scan["hosts_up"], scan["hosts_total"]) == (None, None)
     assert len(scan["warnings"]) == 1 and scan["warnings"][0].startswith(
         "The board does not say when a sweep is finished, so this app cannot tell")
-    assert rig.conns["SIM7"].written == ["pingscan\n", "stopscan\n"] and board.scanning is False
+    assert rig.conns["SIM7"].written == ["stopscan\n", "pingscan\n", "stopscan\n"]
+    assert board.scanning is False
     output = rig.client.get(f"/api/recon/scans/{scan_id}/output").get_json()["text"]
     assert "#pingscan" in output and "IP address: 192.168.1.20" in output
     assert "Netmask: 255.255.255.248" in output and "Stopping WiFi tran/recv" in output
@@ -432,7 +473,7 @@ def test_an_arp_sweep_with_no_length_is_stopped_by_the_app_when_the_firmware_s_w
     assert scan["warnings"] == [
         "The board does not say when a sweep is finished. This one was stopped after 1 s: twice "
         "as long as the firmware's own waits take for 1 address, and 0 s more."]
-    assert rig.conns["SIM7"].written == ["arpscan\n", "stopscan\n"]
+    assert rig.conns["SIM7"].written == ["stopscan\n", "arpscan\n", "stopscan\n"]
     assert rig.conns["SIM7"].board.scanning is False
 
 
@@ -452,7 +493,7 @@ def test_a_service_sweep_lists_each_address_that_is_there_and_the_port_where_it_
     assert (port["state"], port["reason"], port["service"]["name"], port["service"]["method"]) == (
         "open", "connect-success", "ssh", "table")
     assert answer["scan"]["command"] == "portscan -s ssh"
-    assert rig.conns["SIM7"].written == ["portscan -s ssh\n", "stopscan\n"]
+    assert rig.conns["SIM7"].written == ["stopscan\n", "portscan -s ssh\n", "stopscan\n"]
 
 
 def test_every_port_of_an_address_the_board_found_runs_to_its_end(bench, monkeypatch):
@@ -466,11 +507,15 @@ def test_every_port_of_an_address_the_board_found_runs_to_its_end(bench, monkeyp
     answer = run_to_the_end(rig, net("ports", address="192.168.1.22"))
 
     scan = answer["scan"]
-    assert (scan["state"], scan["message"], scan["warnings"]) == ("done", "", [])
+    assert (scan["state"], scan["message"]) == ("done", "")
+    # How long the board was given after port 65,000 goes by this computer's clock.
+    (warning,) = scan["warnings"]
+    assert warning.startswith(radio_net.PORTS_TAIL.split("{seconds}")[0])
     assert (scan["label"], scan["command"]) == ("All ports of 192.168.1.22", "portscan -a -t 1")
     assert hosts_of(answer) == [("192.168.1.22", "up", "connect-success", [2000])]
     assert answer["scan"]["hosts"][0]["ports"][0]["service"] is None
-    assert rig.conns["SIM7"].written == ["pingscan\n", "stopscan\n", "list -i\n",
+    assert rig.conns["SIM7"].written == ["stopscan\n", "pingscan\n", "stopscan\n",
+                                         "stopscan\n", "list -i\n",
                                          "portscan -a -t 1\n", "stopscan\n"]
     output = rig.client.get(f"/api/recon/scans/{scan['id']}/output").get_json()["text"]
     assert "[1] 192.168.1.22" in output and "Checking IP: 192.168.1.22 Port: 65000" in output
@@ -482,19 +527,22 @@ def test_an_address_the_board_has_not_found_is_not_scanned(bench):
     answer = run_to_the_end(rig, net("ports", address="192.168.1.17"))
 
     assert answer["scan"]["state"] == "failed"
-    assert answer["scan"]["message"] == radio_net.NOT_LISTED.format(address="192.168.1.17")
-    assert rig.conns["SIM7"].written == ["list -i\n"] and rig.conns["SIM7"].board.scanning is False
+    assert answer["scan"]["message"] == radio_net.NOT_LISTED.format(
+        address="192.168.1.17") + f" {radio_net.STOP_WAS_SENT}"
+    assert rig.conns["SIM7"].written == ["stopscan\n", "list -i\n"]
+    assert rig.conns["SIM7"].board.scanning is False
 
 
-def test_a_board_that_has_joined_no_network_is_said_so_and_is_not_told_to_stop(
+def test_a_board_that_has_joined_no_network_is_said_so_and_gets_no_stop_after_the_command(
         bench, monkeypatch):
     monkeypatch.setattr(radio_net, "START_WITHIN_S", 0.3)
     rig = bench()
 
     answer = run_to_the_end(rig, net("ping"))
 
-    assert (answer["scan"]["state"], answer["scan"]["message"]) == ("failed", radio_net.NOT_JOINED)
-    assert rig.conns["SIM7"].written == ["pingscan\n"]
+    assert (answer["scan"]["state"], answer["scan"]["message"]) == (
+        "failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}")
+    assert rig.conns["SIM7"].written == ["stopscan\n", "pingscan\n"]
 
 
 def test_a_sweep_on_a_board_at_its_dead_man_s_switch_prompt_sends_nothing(bench):
@@ -518,7 +566,8 @@ def test_closing_the_app_stops_a_sweep_and_tells_the_board(bench):
     rig.begin_close()
     wait_until(lambda: scan_id not in rig.service._live)
 
-    assert rig.conns["SIM7"].written == ["pingscan\n", "stopscan\n"] and board.scanning is False
+    assert rig.conns["SIM7"].written == ["stopscan\n", "pingscan\n", "stopscan\n"]
+    assert board.scanning is False
     assert rig.service.store.load(scan_id).state == "done"
 
 
@@ -537,4 +586,6 @@ def test_a_board_listens_again_after_a_sweep_of_its_network_was_stopped(bench):
 
     assert busy.status_code == 409 and busy.get_json()["error"] == "board"
     assert rig.scan(survey)["scan"]["state"] == "done" and rig.scan(sweep)["sightings"] == []
-    assert rig.conns["SIM7"].written == ["arpscan\n", "stopscan\n", "scanall\n", "stopscan\n"]
+    written = rig.conns["SIM7"].written
+    assert written[0] == "stopscan\n", "the board is made quiet before the sweep"
+    assert written[1:] == ["arpscan\n", "stopscan\n", "scanall\n", "stopscan\n"]

@@ -236,6 +236,23 @@ def test_self_update_happy_path_stages_verified_binary(monkeypatch, tmp_path):
     assert cur.read_bytes() == b"OLD BINARY"
 
 
+def test_self_update_with_restart_applies_what_it_staged(monkeypatch, tmp_path):
+    content = img.elf64(img.EM_X86_64)
+    cur, releases = _stage_env(monkeypatch, tmp_path, content)
+    good = hashlib.sha256(content).hexdigest()
+    monkeypatch.setattr(
+        su, "fetch_sums",
+        lambda assets, timeout=su.DEFAULT_TIMEOUT: {"cyber-controller-v1.5.1-linux-x64": good})
+    applied = []
+    monkeypatch.setattr(su, "apply", lambda *args: applied.append(args))
+
+    r = updater.CheckResult(status="NEWER", latest_tag="v1.5.1")
+    staged = su.self_update(r, releases=releases)
+
+    assert applied == [(str(cur), staged, "linux-x64")]
+    assert su.stage(r, releases=releases) == (staged, good)
+
+
 def test_self_update_checksum_mismatch_fails_closed(monkeypatch, tmp_path):
     content = b"TAMPERED BYTES"
     cur, releases = _stage_env(monkeypatch, tmp_path, content)

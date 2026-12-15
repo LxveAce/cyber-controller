@@ -23,6 +23,7 @@ from .model import (
     Service,
     Trace,
 )
+from .nmap_command import recorded_line
 
 MAX_HOSTS = 262144
 MAX_PORTS = 65536
@@ -80,6 +81,7 @@ class NmapXmlFeed:
         self._broken = False
         self._closed = False
         self._ports = 0
+        self._hosts_not_kept = 0
         self._script_bytes: int | None = None
         self._script_depth = 0
         self._parser = DefusedXMLParser(target=self, forbid_entities=True, forbid_external=True)
@@ -134,7 +136,7 @@ class NmapXmlFeed:
                 raise NmapXmlError("This file does not have an Nmap XML root.")
             self._root_seen = True
             element = Element(tag, attrs)
-            self._scan.command = element.get("args", "")
+            self._scan.command = recorded_line(element.get("args", ""))
             self._scan.scanner = " ".join(filter(None, (
                 element.get("scanner", ""), element.get("version", ""),
             )))
@@ -145,8 +147,10 @@ class NmapXmlFeed:
                 self._stack.append(None)
                 return
             if tag == "host":
+                # The hosts are the answer to what the person asked: the first ones stay, and
+                # a host that comes when the list is full is counted, also one a file cuts off.
                 if len(self._scan.hosts) >= MAX_HOSTS:
-                    self._warn(f"The host limit of {MAX_HOSTS} was reached.")
+                    self._hosts_not_kept += 1
                     self._stack.append(None)
                     return
                 self._ports = 0
@@ -308,6 +312,9 @@ class NmapXmlFeed:
         if self._broken or not self._root_done or self._scan.state == "running":
             self._scan.state = "interrupted"
             self._warn("The Nmap XML output ended early; completed hosts were kept.")
+        if self._hosts_not_kept:
+            self._warn(f"The host limit of {MAX_HOSTS:,} was reached. The first {MAX_HOSTS:,} "
+                       f"hosts are kept. Hosts not kept: {self._hosts_not_kept:,}.")
         self._stack.clear()
         return self._scan
 

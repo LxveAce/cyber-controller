@@ -50,9 +50,8 @@ def test_torn_tail_repair_is_atomic(tmp_path, monkeypatch):
     trail.record("connect", {"port": "COM9"})
     trail.record("flash", {"fw": "marauder"})
 
-    # Simulate an unclean exit: a partial, unparseable trailing line appended after the good chain.
-    with open(path, "a", encoding="utf-8") as fh:
-        fh.write('{"timestamp":"2026-07-14T00:00:00+00:00","action":"flas')
+    # Simulate an unclean exit that lost the last record's line end: the repair gives it back.
+    path.write_bytes(path.read_bytes()[:-1])
 
     real_replace = audit_mod.os.replace
     calls = {"n": 0}
@@ -63,11 +62,9 @@ def test_torn_tail_repair_is_atomic(tmp_path, monkeypatch):
 
     monkeypatch.setattr(audit_mod.os, "replace", counting_replace)
 
-    # Reloading detects the torn tail and repairs the durable file.
     reloaded = AuditTrail(persist_path=path)
 
     assert calls["n"] >= 1
-    # And the two committed entries survive the repair (the torn tail is dropped).
     actions = [e.action for e in reloaded.entries]
     assert actions == ["connect", "flash"]
     for line in path.read_text(encoding="utf-8").splitlines():

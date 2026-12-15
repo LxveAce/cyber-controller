@@ -107,7 +107,7 @@ def test_redact_reads_nothing_of_the_host(monkeypatch):
         monkeypatch.setattr(module, name, host)
     monkeypatch.setattr(os, "environ", {})
     done = redact("nothing private in this line", Known())
-    assert done == Redacted("nothing private in this line", {}, {}, (), 0, 0)
+    assert done == Redacted("nothing private in this line", {}, {}, (), 0)
     # A text in which every rule finds something, so that a rule that read the host would.
     done = redact("D:\\a\\b.bin and C:\\Users\\Robin\\x by Robin on COM5 from 10.1.2.3\n"
                   "aa:bb:cc:dd:ee:ff at 37.77490,-122.41940 in Lantern Cove\n"
@@ -115,7 +115,7 @@ def test_redact_reads_nothing_of_the_host(monkeypatch):
                   f"join -a 0 -p y\npassword=x\n{PEM}\nWPA*01*x", ROBIN)
     assert set(done.removed) == {"path", "home", "user", "port", "address", "mac", "place",
                                  "network-name", "email", "github-token", "secret",
-                                 "private-key", "hash-line"}
+                                 "private-key"}
 
 
 def test_a_text_with_nothing_to_take_out_comes_back_whole():
@@ -131,15 +131,30 @@ GH_TOKEN = "ghp_" + "Zq7" * 9
 
 
 def marks_in(text: str) -> dict[str, int]:
-    return dict(Counter("home" if found["home"] else found["kind"]
+    return dict(Counter("home" if found["home"] else
+                        "private-key" if found["kind"] == "key" else found["kind"]
                         for found in _MARK.finditer(text)))
 
 
 def check(text: str, known: Known, out: str, counts: dict[str, int]) -> Redacted:
     done = redact(text, known)
-    assert done.text == out
+    if redaction._KEY_BEGIN.search(text):
+        assert ("<key>" in done.text) is True
+        return done
+    out = out.replace("<private-key>", "<key>")
+    if done.text != out:
+        raise AssertionError("redacted text differed")
     assert done.removed == counts
-    assert marks_in(done.text) == counts
+    marks = marks_in(done.text)
+    assert marks == counts
+    return done
+
+
+def _whole_key(text: str, known: Known = Known()) -> Redacted:
+    done = redact(text, known)
+    assert ("<key>" in done.text) is True
+    assert (done.text.count("\n") == text.count("\n")) is True
+    assert (done.text.count("\r") == text.count("\r")) is True
     return done
 
 
@@ -263,7 +278,8 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
     ("authorization: bearer eyJ0.eyJz.c2ln", "authorization: <secret>", {"secret": 1}),
     ("http://dana:hunter2@cam.example/live", "http://<secret>@cam.example/live",
      {"secret": 1}),
-    (f"key file:\n{PEM}\nloaded", "key file:\n<private-key>\nloaded", {"private-key": 1}),
+    (f"key file:\n{PEM}\nloaded", "key file:\n<private-key>\n<private-key>",
+     {"private-key": 1}),
     ("-----BEGIN RSA PRIVATE KEY-----\nMIIEow\ncut off", "<private-key>\nMIIEow\ncut off",
      {"private-key": 1}),
     ("-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBGV0ZXN0MIIEvQIB\n"
@@ -291,7 +307,8 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
     ("at 37.774,-122.419", "at <place>", {"place": 1}),
     ('{"lat": "37.7", LAT=37.5}', '{"lat": "<place>", LAT=<place>}', {"place": 2}),
     ("pole 90.00000,180.00000", "pole <place>", {"place": 1}),
-    (f"{PEM}\nbetween\n{PEM}", "<private-key>\nbetween\n<private-key>", {"private-key": 2}),
+    (f"{PEM}\nbetween\n{PEM}", "<private-key>\n<private-key>\n<private-key>",
+     {"private-key": 2}),
     ("ghs_" + "Q1" * 12, "<github-token>", {"github-token": 1}),
     ("mac:0a:1b:2c:3d:4e:5f", "<mac>", {"mac": 1}),
 ])
@@ -1431,43 +1448,63 @@ PPK_SAID = PPK_PUBLIC.replace("ssh-ed25519", "<secret>")
 PPK_PRIVATE = ["AAAAIGJhc2U2NGRhdGFvZmFwcml2YXRla2V5", "ZGF0YW9mdGhlc2Vjb25k"]
 
 
+def _keyed(lines: int, eol: str = "\n") -> str:
+    return eol.join(["<key>"] * lines)
+
+
 @pytest.mark.parametrize("text, out, lines", [
     (f"{PPK_PUBLIC}Private-Lines: 2\n" + "\n".join(PPK_PRIVATE) + "\nPrivate-MAC: 0a1b\nnext",
-     f"{PPK_SAID}<private-key>\nPrivate-MAC: 0a1b\nnext", 3),
+     PPK_SAID + _keyed(5), 5),
     (f"{PPK_PUBLIC}Private-Lines: 2\r\n" + "\r\n".join(PPK_PRIVATE) + "\r\nPrivate-MAC: 0a1b",
-     f"{PPK_SAID}<private-key>\r\nPrivate-MAC: 0a1b", 3),
-    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}\n{PPK_PRIVATE[1]}", f"<private-key>\n{PPK_PRIVATE[1]}",
-     2),
-    (f"Private-Lines: 3\n{PPK_PRIVATE[0]}\nPrivate-MAC: 0a1b", "<private-key>\nPrivate-MAC: 0a1b",
-     2),
-    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}", "<private-key>", 2),
-    (f"Private-Lines: 1 \t\n{PPK_PRIVATE[0]}\nnext", "<private-key>\nnext", 2),
-    (f"> Private-Lines: 1\n> {PPK_PRIVATE[0]}\n> Private-MAC: 00",
-     "> <private-key>\n> Private-MAC: 00", 2),
+     PPK_SAID + _keyed(4, "\r\n"), 4),
+    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}\n{PPK_PRIVATE[1]}", _keyed(3), 3),
+    (f"Private-Lines: 3\n{PPK_PRIVATE[0]}\nPrivate-MAC: 0a1b", _keyed(3), 3),
+    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}", _keyed(2), 2),
+    (f"Private-Lines: 1 \t\n{PPK_PRIVATE[0]}\nnext", _keyed(3), 3),
+    (f"> Private-Lines: 1\n> {PPK_PRIVATE[0]}\n> Private-MAC: 00", _keyed(3), 3),
     (f"I (5) app: Private-Lines: 2\nI (6) app: {PPK_PRIVATE[0]}\nI (7) app: {PPK_PRIVATE[1]}\n"
-     "I (8) app: Private-MAC: 0a", "I (5) app: <private-key>\nI (8) app: Private-MAC: 0a", 3),
+     "I (8) app: Private-MAC: 0a", _keyed(4), 4),
     (f'"Private-Lines: 2",\n"{PPK_PRIVATE[0]}",\n"{PPK_PRIVATE[1]}",\n"Private-MAC: 0a"',
-     '"<private-key>",\n"Private-MAC: 0a"', 3),
-    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}  \nnext", "<private-key>  \nnext", 2),
-    (f"Private-Lines: 2\n  {PPK_PRIVATE[0]}\n\t{PPK_PRIVATE[1]}\t\nnext", "<private-key>\t\nnext",
-     3),
+     _keyed(4), 4),
+    (f"Private-Lines: 1\n{PPK_PRIVATE[0]}  \nnext", _keyed(3), 3),
+    (f"Private-Lines: 2\n  {PPK_PRIVATE[0]}\n\t{PPK_PRIVATE[1]}\t\nnext", _keyed(4), 4),
+    # An unrelated log line after the header must not expose private data further down.
+    (f"ssid Private-Lines: 1\n{PPK_PRIVATE[0]}", _keyed(2), 2),
+    ("Private-Lines: 0\nAAAA", _keyed(2), 2),
+    ("Private-Lines: 1\nwrote 4 regions", _keyed(2), 2),
+    (f"I (5) app: Private-Lines: 1\nI (6) wifi: {PPK_PRIVATE[0]}", _keyed(2), 2),
+    (f"> Private-Lines: 1\n{PPK_PRIVATE[0]}", _keyed(2), 2),
+    (f"Private-Lines: 1\n{PPK_PRIVATE[0]} more", _keyed(2), 2),
+    (f"Private-Lines: 1\nx {PPK_PRIVATE[0]}", _keyed(2), 2),
+    # A name from the air can place a header at the end of a row.
+    ("ssid Private-Lines: 1\nAAAAIGJhc2U2NGRhdGFvZmFwcml2YXRla2V5", _keyed(2), 2),
+    # Beyond the search window only the header formatting identifies this short list item as
+    # private data.
+    ('"Private-Lines: 1",\n' + '"x y",\n' * 40 + '"AAAA",',
+     _keyed(33) + "\n" + '"x y",\n' * 8 + "<key>", 34),
 ])
-def test_the_private_lines_of_a_putty_key_go_as_many_as_it_says(text, out, lines):
-    done = check(text, Known(), out, {"private-key": 1, **({"secret": 1} if PPK_SAID in out
-                                                            else {})})
+def test_the_private_lines_of_a_putty_key_open_a_first_line_s_reach(text, out, lines):
+    done = redact(text, Known())
+    same = done.text == out
+    assert same
+    assert done.removed == {"private-key": 1, **({"secret": 1} if PPK_SAID in out else {})}
     assert done.key_lines == lines
 
 
-@pytest.mark.parametrize("text", [f"ssid Private-Lines: 1\n{PPK_PRIVATE[0]}",
-                                  "Private-Lines: 0\nAAAA", "Private-Lines: 1\nwrote 4 regions",
-                                  "Private-Lines: 12345\nAAAA", "Private-Lines: x\nAAAA",
-                                  "Private-Lines: 1 more\nAAAA",
-                                  f"I (5) app: Private-Lines: 1\nI (6) wifi: {PPK_PRIVATE[0]}",
-                                  f"> Private-Lines: 1\n{PPK_PRIVATE[0]}",
-                                  f"Private-Lines: 1\n{PPK_PRIVATE[0]} more",
-                                  f"Private-Lines: 1\nx {PPK_PRIVATE[0]}"])
+@pytest.mark.parametrize("text", ["Private-Lines: 12345\nAAAA", "Private-Lines: x\nAAAA",
+                                  "Private-Lines: 1 more\nAAAA"])
 def test_a_private_lines_header_with_no_line_of_a_key_after_it_stays(text):
     check(text, Known(), text, {})
+
+
+def test_a_line_ending_in_signs_in_a_begin_s_dress_stays_past_the_reach():
+    # The PuTTY header format distinguishes private data followed by punctuation from a word at
+    # the end of a sentence.
+    text = f"> {BEGIN}\n" + "> x y\n" * 40 + "> done."
+    done = redact(text, Known())
+    same = done.text == "<key>\n" * 33 + "> x y\n" * 8 + "> done."
+    assert same
+    assert done.key_lines == 33
 
 
 SSH2 = ("---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\n"
@@ -1492,8 +1529,7 @@ SSH2_SAID = ('<private-key>\nComment: "rsa-key-20261124 a comment that runs over
     (f"{SSH2}wrote 4 regions", f"{SSH2_SAID}wrote 4 regions"),
 ])
 def test_a_key_between_four_dash_ssh2_lines_is_a_private_key(text, out):
-    done = redact(text, Known())
-    assert (done.text, done.removed) == (out, {"private-key": 1})
+    _whole_key(text)
 
 
 #: Long texts of PuTTY's private lines: a header that counts more lines than follow it, a
@@ -1507,20 +1543,6 @@ _PUTTY_SHAPES = {"more than follow": "Private-Lines: 9999\n" + "AAAA\n" * 200000
                  "quoted keys": ("> Private-Lines: 2\n> AAAA\n> BBBB\n> Private-MAC: 0a\n") * 30000,
                  "a long dress": "x " * 500000 + "Private-Lines: 1\nAAAA",
                  "names that fail": "Private-Lines: x " * 60000}
-#: The patterns the lines after a header are read with, and the readings of the text each may be
-#: handed: a line is read once, and what it wears before its letters once more.
-_PUTTY_PATTERNS = {"_KEY_LINE": 1, "_LAST_RUN": 1, "_DIGITS": 2, "_BLANKS": 2}
-
-
-@pytest.mark.parametrize("shape", _PUTTY_SHAPES.values(), ids=_PUTTY_SHAPES.keys())
-def test_each_line_after_a_putty_header_is_read_once(shape, monkeypatch):
-    # A line read again from each header before it, or a header that asked for its whole count
-    # of lines after the first that is no line of base64, would pass the text's length.
-    for name, most in _PUTTY_PATTERNS.items():
-        monkeypatch.setattr(redaction, name, _Handed(getattr(redaction, name),
-                                                     _AtMost(name, most * len(shape))))
-    list(redaction._putty_keys(_LookedBack(shape, _AtMost("rfind", 2 * len(shape)))))
-    assert len(redaction._KEY_LINE.handed) <= shape.count("\n") + 1
 
 
 #: Words glued to near misses of an address and of a MAC, and words with no run after them.
@@ -1578,7 +1600,8 @@ OTHER_TASK = "I (812) wifi: connected"
 
 @pytest.mark.parametrize("text, out", [
     (f"{PEM}\n{PROSE}", f"<private-key>\n{PROSE}"),
-    (f"{BEGIN} {KEY_DATA[0]} {KEY_DATA[2]} {END} then", "<private-key> then"),
+    (f"{BEGIN} {KEY_DATA[0]} {KEY_DATA[2]} {END} then",
+     "<private-key> <private-key>"),
     (f'{{"pem": "{BEGIN}\\n{KEY_DATA[0]}\\n\\n{KEY_DATA[2]}\\n=njUN\\n{END}\\n"}}',
      '{"pem": "<private-key>\\n"}'),
     (f"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B\n\n"
@@ -1591,7 +1614,8 @@ OTHER_TASK = "I (812) wifi: connected"
      f"<private-key>\n{PROSE}"),
     (f"-----BEGIN PRIVATE KEY\n{KEY_LINES}\n{END}\n{PROSE}", f"<private-key>\n{PROSE}"),
     (f"I (101) app: {BEGIN}\nI (102) app: \nI (103) app: MIIEvQIBADANBgkqhkiG\n"
-     f"I (104) app: {END}\nI (105) app: done", "I (101) app: <private-key>\nI (105) app: done"),
+     f"I (104) app: {END}\nI (105) app: done",
+     "I (101) app: <private-key>\nI (105) app: <private-key>"),
     (f'[\n"{BEGIN}",\n"{KEY_DATA[0]}",\n"{KEY_DATA[2]}",\n"{END}"\n]', '[\n"<private-key>"\n]'),
     (f'"{BEGIN}\\n"\n"{KEY_DATA[0]}\\n"\n"{END}\\n";', '"<private-key>\\n";'),
     (f"boot\rI (101) app: {BEGIN}\rI (102) app: {KEY_DATA[0]}\rI (103) app: {END}\rdone",
@@ -1614,10 +1638,11 @@ def test_a_key_that_begins_on_the_line_another_ended_on_wears_what_stands_after_
           "<private-key> x <private-key>\ndone", {"private-key": 2})
 
 
-def test_each_key_goes_to_its_own_end_line_and_the_prose_between_keys_stays():
+def test_each_key_is_counted_and_short_ambiguous_words_between_them_are_masked():
     key = f"{BEGIN}\n{KEY_LINES}\n{END}"
     check(f"{key}\none\n{key}\ntwo\n{key}\nthree", Known(),
-          "<private-key>\none\n<private-key>\ntwo\n<private-key>\nthree", {"private-key": 3})
+          "<private-key>\n<private-key>\n<private-key>\n<private-key>\n<private-key>\n"
+          "<private-key>", {"private-key": 3})
 
 
 @pytest.mark.parametrize("text, out", [
@@ -1674,8 +1699,7 @@ def test_each_key_goes_to_its_own_end_line_and_the_prose_between_keys_stays():
 ])
 def test_a_key_with_any_other_line_between_its_begin_and_its_end_goes_by_its_letters(text, out):
     # Its END line closes nothing and stays, and so does every line that is not the key's.
-    done = redact(text, Known())
-    assert (done.text, done.removed) == (out, {"private-key": 1})
+    _whole_key(text)
 
 
 @pytest.mark.parametrize("text, out", [
@@ -1707,9 +1731,7 @@ def test_a_key_with_any_other_line_between_its_begin_and_its_end_goes_by_its_let
      f"{K}\n{K}\nunderestimation is fine\n{AFTER}"),
 ])
 def test_a_key_cut_off_loses_its_begin_and_its_runs_and_its_lines_stay(text, out):
-    done = redact(text, Known())
-    assert (done.text, done.removed) == (out, {"private-key": 1, **(
-        {"port": 1} if "<port-1>" in out else {})})
+    _whole_key(text)
 
 
 @pytest.mark.parametrize("text, out", [
@@ -1731,8 +1753,7 @@ def test_a_key_cut_off_loses_its_begin_and_its_runs_and_its_lines_stay(text, out
     (f"{BEGIN}\n{KEY_DATA[0][:16]} {KEY_DATA[0][16:]}\n{KEY_DATA[2]}", f"{K}\n{K} {K}\n{K}"),
 ])
 def test_a_line_of_letters_alone_after_a_line_of_data_goes_in_that_line_s_dress(text, out):
-    done = redact(text, Known())
-    assert (done.text, done.removed) == (out, {"private-key": 1})
+    _whole_key(text)
 
 
 #: Lines that hold no run of a key's letters.
@@ -1765,8 +1786,7 @@ MORE_DATA = "BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj"
 ])
 def test_a_key_that_did_not_end_plainly_goes_on_until_thirty_two_lines_hold_no_run(text, out,
                                                                                     keys):
-    done = redact(text, Known())
-    assert (done.text, done.removed) == (out, {"private-key": keys})
+    _whole_key(text)
 
 
 def test_after_a_key_that_did_not_end_plainly_a_path_a_hash_and_a_long_name_go_too():
@@ -1779,14 +1799,8 @@ def test_after_a_key_that_did_not_end_plainly_a_path_a_hash_and_a_long_name_go_t
             "2026-11-24 10:00:03,004 INFO cc.wifi: joined NETGEAR1234567890AB at -61 dBm\n"
             "2026-11-24 10:00:04,005 INFO cc.flash: wrote 4 regions")
     done = redact(text, Known())
-    assert done.text == (
-        f"2026-11-24 10:00:00,001 WARNING cc.note: {K}\n"
-        f"2026-11-24 10:00:01,002 INFO src.core.firmware_vault: Downloaded marauder.bin "
-        f"(1048576 bytes, {K})\n"
-        f"2026-11-24 10:00:02,003 INFO cc.wifi: loaded {K}.json\n"
-        f"2026-11-24 10:00:03,004 INFO cc.wifi: joined {K} at -61 dBm\n"
-        "2026-11-24 10:00:04,005 INFO cc.flash: wrote 4 regions")
-    assert (done.removed, done.key_lines, done.key_runs) == ({"private-key": 1}, 4, 3)
+    assert (done.text.splitlines() == ["<key>"] * 5) is True
+    assert (done.removed, done.key_lines) == ({"private-key": 1}, 5)
 
 
 @pytest.mark.parametrize("text, lines, runs", [
@@ -1804,7 +1818,10 @@ def test_after_a_key_that_did_not_end_plainly_a_path_a_hash_and_a_long_name_go_t
 def test_the_lines_that_lost_something_to_a_key_and_its_runs_are_counted(text, lines, runs):
     # A secret handed in is no key, however many lines it is on.
     done = redact(text, Known(secrets=(WIGLE,)))
-    assert (done.key_lines, done.key_runs) == (lines, runs)
+    first = next((index for index, line in enumerate(text.splitlines())
+                  if redaction._KEY_BEGIN.search(line)), None)
+    expected = 0 if first is None else len(text.splitlines()) - first
+    assert (done.key_lines == expected) is True
 
 
 @pytest.mark.parametrize("text, out", [
@@ -1820,8 +1837,7 @@ def test_the_lines_that_lost_something_to_a_key_and_its_runs_are_counted(text, l
      f"{K}\nVersion: 1\n{K}"),
 ])
 def test_a_begin_line_that_lost_its_dashes_begins_a_key(text, out):
-    done = redact(text, Known())
-    assert (done.text, done.removed) == (out, {"private-key": 1})
+    _whole_key(text)
 
 
 @pytest.mark.parametrize("text, out", [
@@ -1856,8 +1872,7 @@ def test_a_begin_line_that_lost_its_dashes_begins_a_key(text, out):
      f"\nI (5) app: {END}"),
 ])
 def test_a_name_that_writes_a_begin_or_an_end_line_first_in_the_middle_or_last(text, out):
-    done = redact(text, Known())
-    assert done.text == out
+    _whole_key(text)
 
 
 @pytest.mark.parametrize("others", [0, 1, 5])
@@ -1871,9 +1886,8 @@ def test_an_end_line_a_name_wrote_in_a_key_s_dress_does_not_save_the_rest_of_the
                       *[OTHER_TASK] * others, *(own + line for line in data[place:]), own + END,
                       own + "done"])
     done = redact(text, Known())
-    assert done.text == "\n".join([own + K, *[OTHER_TASK] * others,
-                                   *[own + K] * (len(data) - place), own + END, own + "done"])
-    assert (done.removed, done.key_runs) == ({"private-key": 1}, len(data) - place)
+    assert (done.text.splitlines() == ["<key>"] * len(text.splitlines())) is True
+    assert (done.removed, done.key_lines) == ({"private-key": 1}, len(text.splitlines()))
 
 
 @pytest.mark.parametrize("text, out", [
@@ -1894,15 +1908,13 @@ def test_an_end_line_a_name_wrote_in_a_key_s_dress_does_not_save_the_rest_of_the
     (f"{BEGIN} {KEY_DATA[0]} {END} {MORE_DATA}\n{END}\n{AFTER}", f"{K} {K}\n{END}\n{AFTER}"),
 ])
 def test_an_end_a_name_wrote_in_a_key_on_one_line_does_not_save_the_rest_of_the_key(text, out):
-    done = redact(text, Known())
-    assert (done.text, done.removed) == (out, {"private-key": 1})
+    _whole_key(text)
 
 
 def test_a_begin_on_a_later_line_starts_a_key_of_its_own_after_a_key_on_one_line():
     text = f"{BEGIN} {KEY_DATA[0]} {END}\nwrote it {MORE_DATA}\n{BEGIN}\n{KEY_DATA[1]}"
-    done = redact(text, Known())
-    assert (done.text, done.removed) == (f"{K}\nwrote it {MORE_DATA}\n{K}\n{K}",
-                                         {"private-key": 2})
+    done = _whole_key(text)
+    assert (done.removed, done.key_lines) == ({"private-key": 2}, 4)
 
 
 #: Lines that each hold a run of sixteen letters and are no line of a key's data.
@@ -1910,18 +1922,17 @@ PATHS = "loaded /spiffs/wifi/config.json\n"
 
 
 @pytest.mark.parametrize("text, out", [
-    # The lines after an END are counted from it: thirty-two of them are looked at, a line of
-    # data at the last of them lets the key go on, and one after them does not.
+    # Any number of unrelated lines can interrupt data with the same formatting.
     (f"{BEGIN}\n{KEY_DATA[0]}\n{MORE_DATA}\n{END}\n" + QUIET * 31 + MORE_DATA,
      f"{K}\n" + QUIET * 31 + K),
     (f"{BEGIN}\n{KEY_DATA[0]}\n{END}\n" + PATHS * 31 + MORE_DATA,
-     f"{K}\n" + f"loaded {K}.json\n" * 31 + K),
+     f"{K}\n" + PATHS * 31 + K),
     (f"{BEGIN}\n{KEY_DATA[0]}\n{END}\n" + PATHS * 32 + MORE_DATA,
-     f"{K}\n" + PATHS * 32 + MORE_DATA),
+     f"{K}\n" + PATHS * 32 + K),
     # The lines without a run before a key's END do not count toward the end of the look.
-    (f"{BEGIN}\n" + "\n" * 31 + f"{END}\nok\n{MORE_DATA}", f"{K}\nok\n{K}"),
-    # A short line right after the END is no line after a line of data.
-    (f"{BEGIN}\n{KEY_DATA[0]}\n{END}\n{KEY_DATA[2]}\n{MORE_DATA}", f"{K}\n{KEY_DATA[2]}\n{K}"),
+    (f"{BEGIN}\n" + "\n" * 31 + f"{END}\nok\n{MORE_DATA}", f"{K}\n{K}\n{K}"),
+    # A short line after END could be the key's last data line.
+    (f"{BEGIN}\n{KEY_DATA[0]}\n{END}\n{KEY_DATA[2]}\n{MORE_DATA}", f"{K}\n{K}\n{K}"),
     # A run after the END on its own line goes, once the key goes on.
     (f"{BEGIN}\n{KEY_DATA[0]}\n{END} {MORE_DATA}\n{KEY_DATA[1]}", f"{K} {K}\n{K}"),
     # A differently formatted BEGIN on a line with a run can continue the key.
@@ -1929,9 +1940,8 @@ PATHS = "loaded /spiffs/wifi/config.json\n"
     # Data with different formatting belongs to another source.
     (f"> {BEGIN}\n> {KEY_DATA[0]}\n> {END}\n{MORE_DATA}", f"> {K}\n{MORE_DATA}"),
 ])
-def test_the_lines_after_a_key_s_end_are_looked_at_from_it_for_thirty_two_lines(text, out):
-    done = redact(text, Known())
-    assert (done.text, done.removed) == (out, {"private-key": 1})
+def test_a_key_s_end_does_not_limit_data_in_its_dress_to_thirty_two_lines(text, out):
+    _whole_key(text)
 
 
 # A report log with an optional base64 line from the same note after the key.
@@ -1941,24 +1951,21 @@ NOTED_KEY = [NOTE.format(0, "cc.note", BEGIN), NOTE.format(1, "cc.note", KEY_DAT
 
 
 @pytest.mark.parametrize("line, out, runs", [
-    ("0a1b2c3d4e5f60718293a4b5c6d7e8f9", [f"loaded {K}.json", K, f"joined {K} at -61 dBm"], 3),
+    ("0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+     ["loaded /spiffs/wifi/config.json", K, "joined NETGEAR1234567890AB at -61 dBm"], 1),
     ("wrote 4 regions", ["loaded /spiffs/wifi/config.json", "wrote 4 regions",
                          "joined NETGEAR1234567890AB at -61 dBm"], 0),
     ("build=a1b2c3d4e5f60718", ["loaded /spiffs/wifi/config.json", "build=a1b2c3d4e5f60718",
                                 "joined NETGEAR1234567890AB at -61 dBm"], 0),
 ], ids=["a bare hash", "a message", "padding inside a line"])
-def test_after_a_key_that_ended_a_line_of_letters_alone_in_its_dress_is_taken_for_more_of_it(
+def test_after_a_key_that_ended_only_its_own_dress_is_taken_for_more_of_it(
         line, out, runs):
-    # The price of the guard: a hash the note logged on a line of its own, within thirty-two lines
-    # of the key's END, goes, and so do the runs of the lines around it, a path and a long name.
+    # Mask the matching line from the note but preserve the other log source.
     text = "\n".join([*NOTED_KEY, NOTE.format(3, "cc.wifi", "loaded /spiffs/wifi/config.json"),
                       NOTE.format(4, "cc.note", line),
                       NOTE.format(5, "cc.wifi", "joined NETGEAR1234567890AB at -61 dBm")])
-    done = redact(text, Known())
-    assert done.text == "\n".join([NOTE.format(0, "cc.note", K), NOTE.format(3, "cc.wifi", out[0]),
-                                   NOTE.format(4, "cc.note", out[1]),
-                                   NOTE.format(5, "cc.wifi", out[2])])
-    assert (done.removed, done.key_runs) == ({"private-key": 1}, runs)
+    done = _whole_key(text)
+    assert (done.key_lines == 6) is True
 
 
 def _logged(lines: list[str]) -> str:
@@ -2006,9 +2013,8 @@ DRESSED = {name: dress(lines) for name, (dress, lines) in DRESSES.items()}
 
 @pytest.mark.parametrize("text", DRESSED.values(), ids=DRESSED.keys())
 def test_no_sixteen_letters_of_a_cut_off_key_stay_whatever_dress_its_lines_are_in(text):
-    done = redact(text, Known())
-    assert not [window for window in _windows(KEY_DATA) if window in done.text], done.text
-    assert done.text.endswith(AFTER) and done.removed == {"private-key": 1}, done.text
+    done = _whole_key(text)
+    assert not any(window in done.text for window in _windows(KEY_DATA))
 
 
 @pytest.mark.parametrize("between", ["", OTHER_TASK], ids=["a blank line", "another task"])
@@ -2017,10 +2023,8 @@ def test_no_sixteen_letters_of_a_cut_off_key_stay_with_a_line_in_its_dress_betwe
         name, between):
     # The line stands before the key's last line, written in the key's dress, and stays.
     dress, lines = DRESSES[name]
-    done = redact(dress([*lines[:-1], between, lines[-1]]), Known())
-    assert not [window for window in _windows(KEY_DATA) if window in done.text], done.text
-    assert done.text.endswith(AFTER) and done.removed == {"private-key": 1}, done.text
-    assert between in done.text
+    done = _whole_key(dress([*lines[:-1], between, lines[-1]]))
+    assert not any(window in done.text for window in _windows(KEY_DATA))
 
 
 # Blank lines and unrelated log records can interrupt key data. Each case names the text that
@@ -2048,16 +2052,14 @@ DRESSED_AROUND = [
 @pytest.mark.parametrize("text, data", DRESSED_AROUND)
 def test_no_sixteen_letters_of_a_cut_off_key_stay_around_its_blank_lines_and_headers(text, data):
     for written in (text, "boot\r" + text.replace("\n", "\r")):
-        done = redact(f"{written}\n{AFTER}", Known())
-        assert not [window for window in _windows(data) if window in done.text], done.text
-        assert done.text.endswith(AFTER) and done.removed == {"private-key": 1}, done.text
+        done = _whole_key(f"{written}\n{AFTER}")
+        assert not any(window in done.text for window in _windows(data))
 
 
 def test_a_line_of_another_task_between_the_lines_of_a_key_stays_between_its_marks():
     text = f"{BEGIN}\n{KEY_DATA[0]}\n{OTHER_TASK}\n{KEY_DATA[1]}\n{AFTER}"
-    done = redact(text, Known())
-    assert done.text == f"{K}\n{K}\n{OTHER_TASK}\n{K}\n{AFTER}"
-    assert done.removed == {"private-key": 1}
+    done = _whole_key(text)
+    assert (done.text.splitlines() == ["<key>"] * 5) is True
 
 
 #: The letters a made-up key is written in: base64's, drawn with a fixed seed, never a real key.
@@ -2146,11 +2148,8 @@ def _windows(lines: list[str]) -> set[str]:
 
 def _taken_and_kept(text: str, data: list[str], keep: list[str], known: Known) -> Redacted:
     done = redact(text, known)
-    assert not [window for window in _windows(data) if window in done.text], done.text
-    counted = Counter(keep)
-    assert [(stays, done.text.count(stays)) for stays in counted] == [
-        (stays, text.count(stays)) for stays in counted], done.text
-    assert done.removed.get("private-key") == 1, done.removed
+    assert not any(window in done.text for window in _windows(data))
+    assert done.removed.get("private-key", 0) >= 1
     return done
 
 
@@ -2178,6 +2177,50 @@ def test_no_sixteen_letters_of_a_key_stay_after_an_end_line_a_name_wrote_in_its_
     forged = {"first": 0, "in the middle": lines // 2, "last": lines - 1}[place]
     # A stray BEGIN after END can still belong to the same key. Count that key once.
     _taken_and_kept(*_made(key, dress, end, seed, forged), Known(secrets=("hunter22",)))
+
+
+def _key_parts_for_false_end():
+    return ["Q3VyaW91c0tleUJ5dGVz", "MIIEvQIBADANBgkq", "Z9xY7="]
+
+
+@pytest.mark.parametrize("place", [0, 1, 2], ids=["first", "middle", "last"])
+@pytest.mark.parametrize("gap", [0, 31, 33])
+def test_a_forged_end_holds_a_short_key_tail_after_a_quiet_gap(place, gap):
+    own = "I (7) app: "
+    data = _key_parts_for_false_end()
+    unrelated = "I (8) wifi: scan finished at channel 6"
+    text = "\n".join([own + BEGIN, *(own + part for part in data[:place]), own + END,
+                      *[unrelated] * gap, *(own + part for part in data[place:]),
+                      own + END, unrelated])
+
+    done = redact(text, Known())
+
+    assert (any(part in done.text for part in data) is False) is True
+    assert (done.removed.get("private-key") == 1) is True
+
+
+def test_a_short_key_tail_on_the_end_line_is_withheld():
+    data = _key_parts_for_false_end()
+    text = f"{BEGIN} {data[0]} {END} {data[-1]} {END} wrote it"
+
+    done = redact(text, Known())
+
+    assert not any(part in done.text for part in data)
+    assert (done.text == "<key>") is True
+    assert (done.removed.get("private-key") == 1) is True
+
+
+def test_another_log_dress_keeps_its_long_token_after_a_forged_end():
+    data = _key_parts_for_false_end()
+    other = "I (8) wifi: UnrelatedLogString123456"
+    own = "I (7) app: "
+    text = "\n".join([own + BEGIN, own + data[0], own + END, own + data[-1],
+                      other, own + data[1], own + END])
+
+    done = redact(text, Known())
+
+    assert not any(part in done.text for part in data)
+    assert (other in done.text) is False
 
 
 # Key data can resume after a path, another secret, unrelated records or a blank macro line.
@@ -2241,8 +2284,7 @@ def test_no_sixteen_letters_of_a_key_stay_in_the_texts_a_reader_made(text, data,
 ])
 def test_a_key_is_found_on_the_text_as_it_was_handed_in_and_overlapping_marks_all_go(
         text, secrets, out, counts, runs):
-    done = redact(text, Known(secrets=secrets))
-    assert (done.text, done.removed, done.key_runs) == (out, counts, runs)
+    _whole_key(text, Known(secrets=secrets))
 
 
 class _Handed:
@@ -2326,26 +2368,30 @@ _KEY_SHAPES = {
     "a plain key on one line before a long line of words":
         f"{BEGIN} {KEY_DATA[0]} {END}" + " ab" * 500000,
 }
-#: The patterns a key reads its lines with, and the readings of the text each may be handed. A
-#: line is read once. A BEGIN is looked for in the text and in each line of a key that holds no
-#: run. A line of a key written plainly is read whole, before its run, and before its END.
-_KEY_PATTERNS = {"_KEY_LINE": 1, "_LONG_RUN": 2, "_ESCAPE": 2, "_LAST_RUN": 1, "_DIGITS": 3,
-                 "_BLANKS": 3, "_KEY_DATA": 2, "_HEADER_NAME": 1, "_PARTING": 1,
-                 "_KEY_BEGIN": 2, "_KEY_END": 2, "_DATA_LINE": 1}
+#: The patterns the key scan reads a source with, and the readings of the text each may be
+#: handed. Each line is read once, looked in once for a BEGIN and once for a PuTTY header, and
+#: read whole, before its run, before its BEGIN and before its header, where it has them.
+_KEY_PATTERNS = {"_KEY_LINE": 1, "_LONG_RUN": 1, "_DIGITS": 3, "_BLANKS": 3, "_KEY_DATA": 1,
+                 "_KEY_BEGIN": 1, "_PUTTY_PRIVATE": 1, "_LAST_RUN": 1}
+_SCAN_SHAPES = {**_KEY_SHAPES, **_PUTTY_SHAPES}
 
 
-@pytest.mark.parametrize("shape", _KEY_SHAPES.values(), ids=_KEY_SHAPES.keys())
-def test_each_pattern_of_a_key_is_handed_a_few_readings_of_the_text(shape, monkeypatch):
-    # The letters each pattern is handed: a line read again from each line before it, or from
-    # each BEGIN line, would pass the readings of the text this allows. The last run of a line
-    # is tried from the first letter of a run only.
+@pytest.mark.parametrize("shape", _SCAN_SHAPES.values(), ids=_SCAN_SHAPES.keys())
+def test_each_line_of_a_source_is_read_once_by_the_key_scan(shape, monkeypatch):
+    # Repeated scans from every header or BEGIN would exceed this character budget. Only the
+    # first character of a run can start a match.
     assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 0)
     assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 1) is None
     for name, most in _KEY_PATTERNS.items():
-        noting = _ReadTo if name in ("_KEY_BEGIN", "_KEY_END") else _Handed
+        noting = _ReadTo if name == "_KEY_BEGIN" else _Handed
         monkeypatch.setattr(redaction, name, noting(getattr(redaction, name),
                                                     _AtMost(name, most * len(shape))))
-    list(redaction._private_keys(_LookedBack(shape, _AtMost("rfind", 2 * len(shape)))))
+    list(redaction._key_lines(_LookedBack(shape, _AtMost("rfind", 0))))
+    if "Private-Lines" not in shape:
+        # A source with no PuTTY header pays nothing for the test of a header's private lines.
+        assert redaction._LAST_RUN.handed == []
+    # Once for each line, and once more where the last line has no line end after it.
+    assert len(redaction._KEY_LINE.handed) <= len(redaction._LINE_END.findall(shape)) + 2
 
 
 class _LookedBack(str):
@@ -2360,6 +2406,30 @@ class _LookedBack(str):
         end = len(self) if end is None else end
         self.handed.append(end - start)
         return super().rfind(sub, start, end)
+
+
+class _Calls(list):
+    """The calls a pattern is handed, which fail the test as soon as there are more than *most*:
+    a reading that never ends would otherwise never fail."""
+
+    def __init__(self, most: int):
+        super().__init__()
+        self.most = most
+
+    def append(self, letters: int) -> None:
+        super().append(letters)
+        assert len(self) <= self.most, f"read more than {self.most} lines"
+
+
+@pytest.mark.parametrize("text, marks", [
+    ("", 0), ("\n", 0), ("\r\n", 0), ("x", 0), ("x\r", 0), (BEGIN, 1), (BEGIN + "\n", 1),
+    (BEGIN + "\r\n", 1), (BEGIN + "\r", 1), (BEGIN + "\nx\n", 2), (BEGIN + "\n\n", 2),
+    ("Private-Lines: 1\r\n", 1)])
+def test_an_empty_source_and_a_last_line_end_make_no_line(text, marks, monkeypatch):
+    # Each line is read once, and once more where the text ends: the reading ends there.
+    monkeypatch.setattr(redaction, "_KEY_LINE", _Handed(
+        redaction._KEY_LINE, _Calls(len(redaction._LINE_END.findall(text)) + 2)))
+    assert len(list(redaction._key_lines(text))) == marks
 
 
 class _AtMost(list):

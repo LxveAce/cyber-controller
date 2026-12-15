@@ -170,14 +170,20 @@ def release_page_url(html_url: object) -> str:
     return RELEASES_PAGE
 
 
-def _newest(releases: list[dict], installed: str = "0.0.0") -> tuple[str, str]:
-    """Return (tag, html_url) of the newest published release, or ('', '') if none."""
+def _newest_release(releases: list[dict], installed: str = "0.0.0") -> dict | None:
+    """The newest published release this build can be offered, or None."""
     best_rel: dict | None = None
     best_ver: tuple[int, ...] | None = None
     for rel in _published_releases(releases, installed):
         ver = _version_key(str(rel.get("tag_name")))
         if best_ver is None or ver > best_ver:
             best_ver, best_rel = ver, rel
+    return best_rel
+
+
+def _newest(releases: list[dict], installed: str = "0.0.0") -> tuple[str, str]:
+    """Return (tag, html_url) of the newest published release, or ('', '') if none."""
+    best_rel = _newest_release(releases, installed)
     if best_rel is None:
         return "", ""
     return str(best_rel.get("tag_name") or ""), release_page_url(best_rel.get("html_url"))

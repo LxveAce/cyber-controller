@@ -92,6 +92,9 @@
         socket.on('serial_output', function(data) {
             if (typeof onSerialOutput === 'function') onSerialOutput(data);
         });
+        socket.on('serial_notice', function(data) {
+            if (typeof onSerialNotice === 'function') onSerialNotice(data);
+        });
     </script>
 
     {% block scripts %}{% endblock %}

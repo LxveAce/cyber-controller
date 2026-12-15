@@ -32,10 +32,12 @@ import os
 import shutil
 import tarfile
 import tempfile
+import threading
 import urllib.request
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Callable, NamedTuple, Optional
+from typing import Callable, Iterator, NamedTuple, Optional
 
 from . import flash_core, tool_process
 
@@ -60,6 +62,38 @@ _FALLBACK_WIN_PORTABLE = (
 
 #: Pre-verification byte ceiling for the portable download (the 1.3.3 zip is ~65 MB).
 _DOWNLOAD_HARD_CAP_BYTES = 256 * 1024**2  # 256 MiB
+
+# One run of qFlipper-cli on a Flipper at a time, for the whole app. It is handed no port and
+# finds the Flipper itself, so two runs started at once may go to one Flipper, and what two of
+# them do there is not known. The hold is the program's own and no file, so a program that
+# ended holds nothing. _RUNNING names the run that holds it, and is "" when none does.
+_RUNNING = ""
+_RUNNING_LOCK = threading.Lock()
+
+
+class FlipperBusy(Exception):
+    """Another run of qFlipper-cli holds the Flipper. The words name that run."""
+
+    def __init__(self, running: str):
+        super().__init__(f"A {running} is running on the Flipper. Wait for it to end, then "
+                         "try again.")
+
+
+@contextmanager
+def the_flipper(run: str) -> Iterator[None]:
+    """Hold the Flipper for *run*, a run of qFlipper-cli named in a person's words, while the
+    block runs. It is taken without waiting: where another run holds it, ``FlipperBusy`` is
+    raised and nothing is held. It is let go on every way out of the block."""
+    global _RUNNING
+    with _RUNNING_LOCK:
+        if _RUNNING:
+            raise FlipperBusy(_RUNNING)
+        _RUNNING = run
+    try:
+        yield
+    finally:
+        with _RUNNING_LOCK:
+            _RUNNING = ""
 
 
 def default_qflipper_dir() -> str:
@@ -187,8 +221,9 @@ CONTROL_OPS: dict[str, dict] = {
                "help": "Install the latest official Flipper firmware from the update server."},
     "backup": {"label": "Backup internal storage", "destructive": False,
                "help": "Save the Flipper's internal memory to a folder on this PC."},
-    "restore": {"label": "Restore internal storage", "destructive": False,
-                "help": "Restore a previously saved internal-memory backup."},
+    "restore": {"label": "Restore internal storage", "destructive": True,
+                "help": "Writes the backup in the folder you name onto the Flipper's internal "
+                        "storage. Files the Flipper holds now can be written over."},
     "erase": {"label": "Erase internal storage", "destructive": True,
               "help": "Erase internal storage (keeps firmware). Back up first."},
     "wipe": {"label": "Wipe MCU flash", "destructive": True,

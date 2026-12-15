@@ -1,23 +1,10 @@
 """Read WiGLE fields by header name for summaries, maps and planning. Session imports use
 read_wigle_file to preserve producer metadata and complete 1.6 rows.
 
-The summarizer, map and channel planner use the tolerant iterator. Session imports use
-read_wigle_file to preserve the producer metadata and every field of a complete 1.6 row.
-
-The point of the seam is version tolerance. The WigleWifi CSV ships in two column layouts we care about:
-
-  * WigleWifi-1.4 (11 cols): MAC,SSID,AuthMode,FirstSeen,Channel,RSSI,CurrentLatitude,CurrentLongitude,
-    AltitudeMeters,AccuracyMeters,Type — what most ESP32/Marauder/M5 wardrivers and older Kismet emit.
-  * WigleWifi-1.6 (14 cols): MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,
-    CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type — what the WiGLE app and current
-    Kismet emit.
-
-1.6 inserts a Frequency column at index 5, so RSSI and both coordinates shift one place right. A reader
-that assumes one layout silently mis-reads the other — and this app used to require 14 columns outright,
-so it dropped every row of a 1.4 file. The fix is to read the column-HEADER row and map each field by
-NAME, so 1.4, 1.6, Kismet's .wiglecsv (either version), and reordered/extra columns all read correctly.
-When there is no usable header (a hand-edited or synthetic file), we fall back to the 1.6 positions —
-exactly what the callers assumed before, so their existing behaviour is unchanged.
+WigleWifi-1.4 has 11 columns. Version 1.6 adds Frequency at index 5, shifting RSSI and
+coordinates, and adds RCOIs and MfgrId. Header lookup handles both Kismet layouts and
+reordered or extra columns. Without a usable header follow the declared version. Omit
+ambiguous bare rows to avoid guessing locations.
 
 Awareness-only: this reads already-captured broadcast metadata and transmits nothing.
 """
@@ -26,19 +13,43 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
+import os
 import re
+import stat
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, Iterator, List, Optional
 
+from src.core import local_paths
 from src.core.drive.summary_csv import HEADER as SUMMARY_HEADER
 from src.core.field import codec
 from src.core.field.source import FileKind
 from src.core.wardrive import (
     WIGLE_HEADER, WIGLE_NUMERIC, csv_line,
-    _MAC_RE,  # a row is DATA iff field 0 is a colon MAC — reuse the one validator
+    _MAC_RE,
 )
 
+TEXT_FILE_LIMIT = 16 * 1024 * 1024
+DATABASE_FILE_LIMIT = 256 * 1024 * 1024
+POINT_LIMIT = 5000
+SQL_STEP_LIMIT = 20_000_000
+ROW_LIMIT = 100_000
+DEVICE_VALUE_LIMIT = 64 * 1024
+_SQL_PROGRESS_INTERVAL = 1000
+
 _WIGLE_COLUMNS = tuple(WIGLE_HEADER.split(","))
+
+
+class PointLimitExceeded(Exception):
+    pass
+
+
+class ImportFailure(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
 
 
 @dataclass(frozen=True)
@@ -112,12 +123,15 @@ def read_wigle_file(text: str) -> WigleFile:
     return WigleFile(preamble, _WIGLE_COLUMNS, tuple(rows), bad)
 
 
-# Canonical field -> its index in the WigleWifi-1.6 / 14-col layout. This is the positional FALLBACK used
-# until (and unless) a real column-header row rebinds the mapping.
+# Canonical field -> its index in the WigleWifi-1.6 / 14-col layout.
 _DEFAULT_INDEX: Dict[str, int] = {
     "mac": 0, "ssid": 1, "auth": 2, "first_seen": 3, "channel": 4, "frequency": 5,
     "rssi": 6, "lat": 7, "lon": 8, "alt": 9, "accuracy": 10, "rcois": 11, "mfgrid": 12, "type": 13,
 }
+_INDEX_14 = {**_DEFAULT_INDEX, "rssi": 5, "lat": 6, "lon": 7, "alt": 8,
+             "accuracy": 9, "type": 10}
+_VERSION_INDEX = {"WigleWifi-1.4": (_INDEX_14, 11),
+                  "WigleWifi-1.6": (_DEFAULT_INDEX, 14)}
 
 # WiGLE column-header name (upper, stripped, BOM-stripped) -> canonical field.
 _HEADER_NAME: Dict[str, str] = {
@@ -127,8 +141,7 @@ _HEADER_NAME: Dict[str, str] = {
     "ACCURACYMETERS": "accuracy", "RCOIS": "rcois", "MFGRID": "mfgrid", "TYPE": "type",
 }
 
-# A header row is only TRUSTED (name-mapped) if it resolves every field a caller keys on; otherwise it is
-# junk that happens to share a token or two, and we keep the positional fallback.
+# A header row is trusted when it resolves the fields needed to place a point.
 _REQUIRED = ("mac", "channel", "rssi", "lat", "lon")
 
 # Missing fields, such as Frequency in WiGLE 1.4, default to empty strings. Keep type so Wi-Fi
@@ -147,47 +160,101 @@ def _map_from_header(fields: List[str]) -> Optional[Dict[str, int]]:
     return idx if all(k in idx for k in _REQUIRED) else None
 
 
+def _div_map_from_header(fields: List[str]) -> Optional[Dict[str, int]]:
+    cols = {name.strip().lstrip("﻿").strip().lower(): i
+            for i, name in enumerate(fields)}
+    return cols if {"epoch_ms", "lat", "lon", "ssid", "bssid"} <= cols.keys() else None
+
+
+def _csv_rows(text: str) -> Iterator[List[str]]:
+    return csv.reader(io.StringIO(text, newline=""))
+
+
+def _fits_layout(row: List[str], idx: Dict[str, int], size: int) -> bool:
+    if len(row) < size:
+        return False
+    try:
+        rssi = float(row[idx["rssi"]])
+        lat, lon = float(row[idx["lat"]]), float(row[idx["lon"]])
+    except (IndexError, ValueError):
+        return False
+    return (math.isfinite(rssi) and -200 <= rssi <= 0 and
+            math.isfinite(lat) and math.isfinite(lon) and
+            -90 <= lat <= 90 and -180 <= lon <= 180)
+
+
+def _first_text_row(text: str) -> Optional[List[str]]:
+    at = 0
+    while at < len(text) and (text[at].isspace() or text[at] == "﻿"):
+        at += 1
+    fields = next(_csv_rows(text[at:]), None)
+    if not fields:
+        return None
+    fields[0] = fields[0].strip().lstrip("﻿").strip()
+    return fields
+
+
+def _without_leading_marks_and_blanks(body: bytes) -> bytes:
+    at = 0
+    while at < len(body):
+        if body.startswith(b"\xef\xbb\xbf", at):
+            at += 3
+        elif body[at] in b" \t\r\n":
+            at += 1
+        else:
+            break
+    return body[at:]
+
+
 def iter_wigle_rows(text: str) -> Iterator[Dict[str, str]]:
     """Yield one dict per DATA row of a WiGLE CSV, keyed by canonical field name -> raw string value.
 
     Always yields exactly the ``_YIELD`` keys; a field the active layout doesn't carry comes back "".
     Callers keep their own ``int()``/``float()`` parsing and try/except, so tolerance is unchanged. The
-    ``WigleWifi`` pre-header and the column-header row are skipped by the MAC-in-field-0 gate; a real
-    column header re-binds the mapping — so a 1.4 file reads at 1.4 positions, a 1.6 file at 1.6
-    positions, and a concatenated mixed-version file switches at each header. Short rows never raise; an
-    out-of-range index just yields "".
+    A column header binds fields by name before a data row is checked, including when MAC is not first.
+    Without a header, a known version binds its layout; otherwise a row must fit one known layout.
+    Short rows never raise; an out-of-range field yields "".
     """
-    idx = dict(_DEFAULT_INDEX)  # 1.6 positions until a usable header rebinds them
+    idx: Dict[str, int] | None = None
+    first_row = _first_text_row(text)
+    named_layout = _VERSION_INDEX.get(first_row[0]) if first_row else None
     first = True
-    for row in csv.reader(io.StringIO(text, newline="")):
+    for row in _csv_rows(text):
         if first:
             first = False
             if row and row[0][:1] == "﻿":
                 row[0] = row[0][1:]
         if not row:
             continue
-        if _MAC_RE.fullmatch(row[0].strip()):  # a DATA row iff field 0 is a colon MAC
-            yield {k: (row[idx[k]] if (idx.get(k) is not None and idx[k] < len(row)) else "")
-                   for k in _YIELD}
-            continue
         if tuple(row) == SUMMARY_HEADER:
             return
-        header = _map_from_header(row)  # otherwise it might be a (re-)binding column header
+        header = _map_from_header(row)
         if header is not None:
             idx = header
-        # a pre-header line / junk / an unusable header: ignore it and keep the current mapping
+            continue
+        row_idx = idx
+        if row_idx is None and _MAC_RE.fullmatch(row[0].strip()):
+            if named_layout is not None:
+                candidate, size = named_layout
+                if _fits_layout(row, candidate, size):
+                    row_idx = candidate
+            else:
+                candidates = [candidate for candidate, size in _VERSION_INDEX.values()
+                              if _fits_layout(row, candidate, size)]
+                if len(candidates) == 1:
+                    row_idx = candidates[0]
+        if (row_idx is not None and row_idx["mac"] < len(row) and
+                _MAC_RE.fullmatch(row[row_idx["mac"]].strip())):
+            yield {k: (row[row_idx[k]] if (row_idx.get(k) is not None and
+                                      row_idx[k] < len(row)) else "")
+                   for k in _YIELD}
 
 
-def netxml_to_points(text: str) -> "list[tuple[float, float, str, str]]":
-    """Parse a Kismet ``.netxml`` (its legacy XML export) into map points ``[(lat, lon, ssid, bssid)]``,
-    one per network — the same 4-tuple shape :func:`~src.core.wardrive.wigle_csv_to_points` returns, so
-    the map's AP layer plots both the same way.
-
-    Mirrors the CSV path's guarantees: only a network with a real, in-range, non-Null-Island fix is
-    emitted, deduped by BSSID. Kismet pre-aggregates each network's sightings, so the position is read
-    from ``<gps-info>`` — preferring ``avg-`` (then ``peak-``, then ``min-``); a ``0/0`` aggregate is
-    Kismet's no-fix sentinel and is skipped. Parsed with ``defusedxml`` (no external-entity or
-    entity-expansion exposure). Tolerant: a malformed file yields ``[]`` rather than raising.
+def netxml_to_points(text: str | bytes) -> "list[tuple[float, float, str, str]]":
+    """Read Kismet .netxml into (lat, lon, ssid, bssid) map points as for WiGLE. Use one valid
+    in-range fix per BSSID. Kismet aggregates sightings in gps-info. Prefer avg-, then peak-,
+    then min-, and skip its 0/0 no-fix sentinel. Use defusedxml against external entities and
+    expansion. A document type without entities needs no fetch. Malformed files return [].
     Awareness-only: reads captured metadata, transmits nothing.
     """
     import math
@@ -195,9 +262,9 @@ def netxml_to_points(text: str) -> "list[tuple[float, float, str, str]]":
 
     from defusedxml import ElementTree as ET  # safe parse: forbids entities + external resolution
 
-    # ElementTree rejects a `str` still carrying an `<?xml encoding=...?>` declaration (the caller
-    # already decoded the bytes, so the declared encoding is moot); drop the declaration so it parses.
-    body = re.sub(r"<\?xml[^>]*\?>", "", text, count=1)
+    # Bytes let the parser honor the file's encoding declaration. String callers already decoded it.
+    body = (text if isinstance(text, bytes) else
+            re.sub(r"<\?xml[^>]*\?>", "", text.lstrip("﻿ \t\r\n"), count=1))
     try:
         root = ET.fromstring(body)
     except Exception:  # noqa: BLE001 — a malformed / hostile file imports as no points, never crashes
@@ -232,7 +299,7 @@ def netxml_to_points(text: str) -> "list[tuple[float, float, str, str]]":
         if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
             continue
         b = bssid.upper()
-        ssid = (net.findtext("SSID/essid") or "").strip()
+        ssid = net.findtext("SSID/essid") or ""
         best.setdefault(b, (lat, lon, ssid, b))  # one point per network (Kismet pre-aggregates)
     return list(best.values())
 
@@ -241,26 +308,28 @@ def sniff_wardrive_format(text: str) -> str:
     """Format of a wardrive log by content: ``netxml`` | ``div_native`` | ``wigle`` | ``unknown``.
 
     Content, not extension (a file may be misnamed; Biscuit/Kismet export plain WiGLE CSVs). Kismet
-    ``.netxml`` is XML (``<detection-run>``); an ESP32-DIV native SD log opens with an ``epoch_ms``
-    header (its own CSV); a WiGLE CSV opens with a ``WigleWifi-`` pre-header or a MAC-first row.
+    ``.netxml`` is XML (``<detection-run>``); an ESP32-DIV native SD log has the DIV header names
+    in any order; a WiGLE CSV has its pre-header, named fields, or a MAC-first row.
     """
     head = text[:4096]
-    if "<detection-run" in head or "<wireless-network" in head:
+    opening = next((char for char in head if not (char.isspace() or char == "﻿")), "")
+    if opening == "<" and ("<detection-run" in head or "<wireless-network" in head):
         return "netxml"
-    for line in io.StringIO(head):
-        s = line.strip().lstrip("﻿").strip()
-        if not s:
-            continue
-        if s.startswith("WigleWifi-"):
-            return "wigle"
-        first = s.split(",", 1)[0].strip().strip('"')
-        if first.lower().startswith("epoch_ms"):   # ESP32-DIV native SD log (its own CSV)
-            return "div_native"
-        if first.upper() == "MAC" and sniff_kind("", s) is FileKind.SUMMARY:
+    try:
+        fields = _first_text_row(head)
+        if fields is None:
             return "unknown"
-        if first.upper() == "MAC" or _MAC_RE.fullmatch(first):
+        first = fields[0]
+        if first.startswith("WigleWifi-"):
             return "wigle"
-        break  # the first non-empty line settles it
+        if _div_map_from_header(fields) is not None:
+            return "div_native"
+        if tuple(fields) == SUMMARY_HEADER:
+            return "unknown"
+        if _map_from_header(fields) is not None or _MAC_RE.fullmatch(first):
+            return "wigle"
+    except csv.Error:
+        return "unknown"
     return "unknown"
 
 
@@ -291,25 +360,26 @@ def div_native_to_points(text: str) -> "list[tuple[float, float, str, str]]":
     Columns resolve BY HEADER NAME. Same guards as the sibling readers (in-range, non-Null-Island,
     valid BSSID, deduped by BSSID); tolerant -- a malformed file yields ``[]``, never raises.
     """
-    import csv
     import math
 
     best: Dict[str, tuple] = {}
     try:
-        reader = csv.reader(io.StringIO(text, newline=""))
+        reader = _csv_rows(text)
         cols: Optional[Dict[str, int]] = None
         for row in reader:
             if not row:
                 continue
-            if cols is None:                      # skip until (and including) the epoch_ms header
-                if row[0].strip().lstrip("﻿").lower().startswith("epoch_ms"):
-                    cols = {name.strip().lower(): i for i, name in enumerate(row)}
+            header = _div_map_from_header(row)
+            if header is not None:
+                cols = header
+                continue
+            if cols is None:
                 continue
             try:
                 lat = float(row[cols["lat"]])
                 lon = float(row[cols["lon"]])
                 bssid = row[cols["bssid"]].strip()
-                ssid = row[cols["ssid"]].strip()
+                ssid = row[cols["ssid"]]
             except (KeyError, IndexError, ValueError):
                 continue
             if not _MAC_RE.fullmatch(bssid):
@@ -345,7 +415,7 @@ def _kismet_ssid(device_json: str) -> str:
             amap = d11.get("dot11.device.advertised_ssid_map")
             if isinstance(amap, list) and amap:
                 ssid = (amap[0] or {}).get("dot11.advertisedssid.ssid")
-        return str(ssid).strip() if ssid else ""
+        return str(ssid) if ssid else ""
     except Exception:  # noqa: BLE001 — a bad blob blanks the name, never drops the point
         return ""
 
@@ -354,45 +424,65 @@ def _kismet_ssid(device_json: str) -> str:
 _KISMET_AP_TYPES = frozenset({"Wi-Fi AP", "Wi-Fi WDS AP", "Wi-Fi Ad-Hoc"})
 
 
-def kismet_db_to_points(path: str) -> "list[tuple[float, float, str, str]]":
-    """Parse a Kismet ``.kismet`` SQLite log (its native format) into map points ``[(lat, lon, ssid,
-    bssid)]`` — the same 4-tuple the CSV/netxml readers return. Kismet aggregates one row per device, so
-    one AP -> one point; read READ-ONLY and streamed (a multi-GB log never loads whole), with the same
-    guarantees as :func:`wigle_csv_to_points` (AP-type networks only, see :data:`_KISMET_AP_TYPES`;
-    dedup by BSSID; drop Null-Island / out-of-range / non-finite). Tolerant: a
-    non-Kismet / corrupt / locked / missing file yields ``[]``.
+def _device_bytes_sql(sqlite_version: tuple[int, int, int]) -> str:
+    if sqlite_version >= (3, 43, 0):
+        return "octet_length(device)"
+    return "length(CAST(device AS BLOB))"
 
-    ⚠️ **HW-UNVERIFIED** (see :data:`KISMET_READER_HW_VERIFIED`) — grounded on the documented schema + a
-    synthetic fixture, not a real capture; the v4 int-decode and the SSID JSON nesting are unproven until a
-    real GPS-tagged ``.kismet`` confirms them. Awareness-only: opens the DB read-only, never writes it,
-    transmits nothing. (A ``.kismet`` is binary SQLite, so it takes a PATH — it can't ride the text
-    :func:`wardrive_points` dispatcher; the file-import UI sniffs the SQLite magic / extension and calls
-    this directly.)
-    """
-    import math
+
+def kismet_db_to_points(path: str, *, max_points: Optional[int] = None,
+                        strict: bool = False, stats: dict | None = None
+                        ) -> "list[tuple[float, float, str, str]]":
+    """Read ordinary Kismet tables with bounded SQLite work and device values."""
     import sqlite3
-    from pathlib import Path
 
     best: Dict[str, tuple] = {}
     con = None
+    steps = 0
+    rows_seen = 0
+    skipped_oversize = 0
+
+    def progress() -> int:
+        nonlocal steps
+        steps += _SQL_PROGRESS_INTERVAL
+        return int(steps > SQL_STEP_LIMIT)
+
     try:
-        con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)
         try:
-            row = con.execute("SELECT db_version FROM KISMET LIMIT 1").fetchone()
-            db_version: Optional[int] = int(row[0]) if row and row[0] is not None else None
-        except Exception:  # noqa: BLE001 — absent/unknown version -> the magnitude heuristic below decodes
-            db_version = None
-        cur = con.execute(
-            "SELECT devmac, avg_lat, avg_lon, type, device FROM devices WHERE phyname = ?",
+            con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro&immutable=1",
+                                  uri=True, timeout=1.0)
+        except (OSError, sqlite3.Error) as error:
+            raise ImportFailure("unreadable", "The app cannot read that file.") from error
+        con.set_progress_handler(progress, _SQL_PROGRESS_INTERVAL)
+        for name in ("KISMET", "devices"):
+            schema = con.execute(
+                "SELECT type, substr(sql, 1, 100) FROM sqlite_master "
+                "WHERE name = ? COLLATE NOCASE LIMIT 1",
+                (name,)).fetchone()
+            if (schema is None or schema[0] != "table" or
+                    (schema[1] or "").lstrip().upper().startswith("CREATE VIRTUAL TABLE")):
+                raise ImportFailure(
+                    "unsupported", "This file is not a Kismet capture as Kismet writes one.")
+        version_row = con.execute("SELECT db_version FROM KISMET LIMIT 1").fetchone()
+        db_version = (int(version_row[0]) if version_row and version_row[0] is not None
+                      else None)
+        device_bytes = _device_bytes_sql(sqlite3.sqlite_version_info)
+        cursor = con.execute(
+            "SELECT rowid, devmac, avg_lat, avg_lon, type, "
+            f"{device_bytes} FROM devices WHERE phyname = ?",
             ("IEEE802.11",))
         while True:
-            try:
-                r = cur.fetchone()
-            except sqlite3.DatabaseError:
-                break  # mid-stream corruption: keep the points read so far
-            if r is None:
+            row = cursor.fetchone()
+            if row is None:
                 break
-            devmac, raw_lat, raw_lon, dtype, blob = r
+            rows_seen += 1
+            if rows_seen > ROW_LIMIT:
+                raise ImportFailure(
+                    "too_many_rows", "The capture has too many device rows to read; nothing was mapped.")
+            rowid, devmac, raw_lat, raw_lon, dtype, value_bytes = row
+            if value_bytes is not None and value_bytes > DEVICE_VALUE_LIMIT:
+                skipped_oversize += 1
+                continue
             if (dtype or "") not in _KISMET_AP_TYPES:
                 continue
             mac = (devmac or "").strip()
@@ -403,10 +493,9 @@ def kismet_db_to_points(path: str) -> "list[tuple[float, float, str, str]]":
             except (TypeError, ValueError):
                 continue
             if db_version is not None and db_version < 5:
-                lat, lon = lat / 100000.0, lon / 100000.0   # v4-: degrees×100000 INT
-            # One-way rescue when the version was unreadable: a scaled int read as a double is huge
-            # (deg×1e5), so ÷1e5 only rescues a scaled value — a genuine in-range double is never shrunk.
-            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0) and (abs(lat) >= 1000 or abs(lon) >= 1000):
+                lat, lon = lat / 100000.0, lon / 100000.0
+            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0) and (
+                    abs(lat) >= 1000 or abs(lon) >= 1000):
                 slat, slon = lat / 100000.0, lon / 100000.0
                 if -90.0 <= slat <= 90.0 and -180.0 <= slon <= 180.0:
                     lat, lon = slat, slon
@@ -415,20 +504,154 @@ def kismet_db_to_points(path: str) -> "list[tuple[float, float, str, str]]":
             if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
                 continue
             if lat == 0.0 and lon == 0.0:
-                continue  # Kismet no-fix sentinel (also covers a device whose location object is omitted)
+                continue
             b = mac.upper()
             if b in best:
-                continue  # kismetdb UNIQUE(phyname,devmac) already gives one row/AP; first wins
+                continue
+            if max_points is not None and len(best) >= max_points:
+                raise PointLimitExceeded
+            value = con.execute("SELECT device FROM devices WHERE rowid = ?",
+                                (rowid,)).fetchone()
+            blob = value[0] if value else None
             ssid = _kismet_ssid(
                 bytes(blob).decode("utf-8", "replace") if isinstance(blob, (bytes, bytearray))
                 else str(blob)) if blob is not None else ""
             best[b] = (lat, lon, ssid, b)
-    except Exception:  # noqa: BLE001 — bad/locked/non-kismet/missing file imports as [], never crashes
-        return list(best.values())
+    except PointLimitExceeded:
+        raise
+    except ImportFailure:
+        if strict:
+            raise
+        return []
+    except sqlite3.Error as error:
+        if steps > SQL_STEP_LIMIT:
+            failure = ImportFailure(
+                "read_too_long", "The file took too long to read; nothing was mapped.")
+        elif isinstance(error, sqlite3.OperationalError) and any(
+                word in str(error).lower() for word in
+                ("disk i/o", "locked", "unable to open", "readonly", "permission")):
+            failure = ImportFailure("unreadable", "The app cannot read that file.")
+        else:
+            failure = ImportFailure("parse_error", "The file could not be parsed.")
+        if strict:
+            raise failure from error
+        return []
+    except (OSError, ValueError, TypeError) as error:
+        if strict:
+            raise ImportFailure("unreadable", "The app cannot read that file.") from error
+        return []
     finally:
+        if stats is not None:
+            stats.update(steps=steps, rows=rows_seen, skipped_oversize=skipped_oversize)
         if con is not None:
-            try:
-                con.close()
-            except Exception:  # noqa: BLE001
-                pass
+            con.close()
     return list(best.values())
+
+
+def _wal_has_content(path: Path) -> bool:
+    try:
+        return Path(str(path) + "-wal").stat().st_size > 0
+    except FileNotFoundError:
+        return False
+
+
+def _same_file(first, second) -> bool:
+    return (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino)
+
+
+def _has_wigle_header(text: str) -> bool:
+    return any(_map_from_header(row) is not None
+               for row in _csv_rows(text))
+
+
+def import_file(path: str) -> dict:
+    """Read one held local file and return points for the web map."""
+    if not isinstance(path, str) or not path or "\x00" in path:
+        return {"ok": False, "code": "invalid_path", "message": "Choose a local file path."}
+    why = local_paths.refusal(path)
+    if why is not None:
+        return {"ok": False, "code": "invalid_path", "message": why}
+    chosen = Path(path)
+    try:
+        earlier = chosen.lstat()
+    except FileNotFoundError:
+        return {"ok": False, "code": "not_found", "message": "That file was not found."}
+    except OSError:
+        return {"ok": False, "code": "unreadable", "message": "The app cannot read that file."}
+    if not stat.S_ISREG(earlier.st_mode):
+        return {"ok": False, "code": "not_file", "message": "Choose a regular file."}
+
+    stats: dict = {}
+    try:
+        with open(chosen, "rb") as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return {"ok": False, "code": "not_file", "message": "Choose a regular file."}
+            if info.st_size > DATABASE_FILE_LIMIT:
+                return {"ok": False, "code": "too_large",
+                        "message": f"File exceeds {DATABASE_FILE_LIMIT} bytes (256 MiB)."}
+            if not _same_file(earlier, info):
+                raise ImportFailure("changed", "The file changed while it was read; nothing was mapped.")
+            head = source.read(16)
+            if head == b"SQLite format 3\x00":
+                fmt = "kismet"
+                if _wal_has_content(chosen):
+                    raise ImportFailure(
+                        "capture_open",
+                        "The capture is still open in Kismet or was not closed. Close Kismet "
+                        "or copy the capture first; nothing was mapped.")
+                points = kismet_db_to_points(
+                    path, max_points=POINT_LIMIT, strict=True, stats=stats)
+                if _wal_has_content(chosen):
+                    raise ImportFailure(
+                        "capture_open",
+                        "The capture is still open in Kismet or was not closed. Close Kismet "
+                        "or copy the capture first; nothing was mapped.")
+                try:
+                    after = chosen.stat()
+                except FileNotFoundError as error:
+                    raise ImportFailure(
+                        "changed", "The file changed while it was read; nothing was mapped.") from error
+                if not _same_file(info, after):
+                    raise ImportFailure(
+                        "changed", "The file changed while it was read; nothing was mapped.")
+            else:
+                if info.st_size > TEXT_FILE_LIMIT:
+                    return {"ok": False, "code": "too_large",
+                            "message": f"Text file exceeds {TEXT_FILE_LIMIT} bytes (16 MiB)."}
+                body = head + source.read(TEXT_FILE_LIMIT - len(head) + 1)
+                if len(body) > TEXT_FILE_LIMIT:
+                    return {"ok": False, "code": "too_large",
+                            "message": f"Text file exceeds {TEXT_FILE_LIMIT} bytes (16 MiB)."}
+                body = _without_leading_marks_and_blanks(body)
+                try:
+                    text = body.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    text = body.decode("latin-1")
+                fmt = sniff_wardrive_format(text)
+                if fmt == "unknown":
+                    return {"ok": False, "code": "unsupported",
+                            "message": "Unsupported wardrive format."}
+                points = (netxml_to_points(body) if fmt == "netxml"
+                          else wardrive_points(text))
+                if len(points) > POINT_LIMIT:
+                    raise PointLimitExceeded
+                if fmt == "wigle" and not points and not _has_wigle_header(text):
+                    return {"ok": False, "code": "unsupported",
+                            "message": "This WiGLE list has no usable header; add one to place its points."}
+    except PointLimitExceeded:
+        return {"ok": False, "code": "too_many_points",
+                "message": f"File exceeds the {POINT_LIMIT}-point limit."}
+    except ImportFailure as failure:
+        return {"ok": False, "code": failure.code, "message": failure.message}
+    except OSError:
+        return {"ok": False, "code": "unreadable", "message": "The app cannot read that file."}
+    except Exception:
+        return {"ok": False, "code": "parse_error", "message": "The file could not be parsed."}
+    if not points:
+        return {"ok": False, "code": "no_points", "message": "No mappable points found."}
+    answer = {"ok": True, "format": fmt, "count": len(points),
+              "points": [list(point) for point in points]}
+    if stats.get("skipped_oversize"):
+        answer["skipped_oversize"] = stats["skipped_oversize"]
+    return answer

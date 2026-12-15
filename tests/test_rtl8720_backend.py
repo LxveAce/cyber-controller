@@ -730,6 +730,69 @@ def test_imagetool_checksum_with_only_a_partial_done_does_not_complete(monkeypat
     assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
 
 
+def test_a_bundle_name_cannot_stand_in_for_imagetools_completion(monkeypatch):
+    monkeypatch.setattr(rtl, "find_ambd_tool", lambda _tool: "fake-tool")
+    monkeypatch.setattr(rtl.os.path, "isfile", lambda _path: True)
+
+    def tool(argv, on_line, _timeout):
+        on_line("$ " + " ".join(argv))
+        return rtl.RunResult(0, True, _timeout)
+
+    monkeypatch.setattr(rtl, "_run_stream", tool)
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle-done.",
+                          on_line=lambda _line: None).code != 0
+
+
+def test_a_partial_imagetool_step_is_not_bundle_completion(monkeypatch):
+    monkeypatch.setattr(rtl, "find_ambd_tool", lambda _tool: "fake-tool")
+    monkeypatch.setattr(rtl.os.path, "isfile", lambda _path: True)
+
+    def tool(_argv, on_line, _timeout):
+        on_line("km0 done.")
+        return rtl.RunResult(0, True, _timeout)
+
+    monkeypatch.setattr(rtl, "_run_stream", tool)
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
+
+
+def test_imagetool_done_without_bundle_checksum_does_not_complete(monkeypatch):
+    monkeypatch.setattr(rtl, "find_ambd_tool", lambda _tool: "fake-tool")
+    monkeypatch.setattr(rtl.os.path, "isfile", lambda _path: True)
+
+    def tool(_argv, on_line, _timeout):
+        on_line("done.")
+        return rtl.RunResult(0, True, _timeout)
+
+    monkeypatch.setattr(rtl, "_run_stream", tool)
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
+
+
+def test_imagetool_echo_cannot_supply_the_bundle_checksum(monkeypatch):
+    monkeypatch.setattr(rtl, "find_ambd_tool", lambda _tool: "fake-tool")
+    monkeypatch.setattr(rtl.os.path, "isfile", lambda _path: True)
+
+    def tool(_argv, on_line, _timeout):
+        on_line(rtl.CommandEcho("verifying km0 km4 and app blocks....ok."))
+        on_line(rtl.CommandEcho("done."))
+        return rtl.RunResult(0, True, _timeout)
+
+    monkeypatch.setattr(rtl, "_run_stream", tool)
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
+
+
+def test_imagetool_checksum_with_only_a_partial_done_does_not_complete(monkeypatch):
+    monkeypatch.setattr(rtl, "find_ambd_tool", lambda _tool: "fake-tool")
+    monkeypatch.setattr(rtl.os.path, "isfile", lambda _path: True)
+
+    def tool(_argv, on_line, _timeout):
+        on_line("verifying km0 km4 and app blocks....ok.")
+        on_line("km0 done.")
+        return rtl.RunResult(0, True, _timeout)
+
+    monkeypatch.setattr(rtl, "_run_stream", tool)
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
+
+
 def test_flash_ambd_bad_explicit_tool_path_is_precise_not_generic(tmp_path):
     # If a configured path is wrong, name it in the error. Reserve installation guidance for a
     # missing tool with no configured path.

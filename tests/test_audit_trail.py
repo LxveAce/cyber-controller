@@ -234,11 +234,11 @@ def test_a_record_appended_after_another_process_died_mid_line_starts_on_its_own
 
     trail.record("web_auth_ok")
 
-    assert actions(AuditTrail(path)) == ["app_start", "web_auth_ok"]
-    assert AuditTrail(path).verify_integrity() == (True, -1)
+    assert actions(AuditTrail(path)) == ["app_start", audit_trail.RESTARTED, "web_auth_ok"]
+    assert AuditTrail(path).verify_integrity() == (False, 1)
 
 
-def test_a_last_line_that_has_a_line_end_and_is_not_json_is_dropped_at_the_start(path):
+def test_a_last_line_that_has_a_line_end_and_is_not_json_is_kept_at_the_start(path):
     trail = AuditTrail(path)
     trail.record("app_start")
     with path.open("ab") as out:
@@ -246,8 +246,8 @@ def test_a_last_line_that_has_a_line_end_and_is_not_json_is_dropped_at_the_start
 
     AuditTrail(path).record("flash")
 
-    assert actions(AuditTrail(path)) == ["app_start", "flash"]
-    assert AuditTrail(path).verify_integrity() == (True, -1)
+    assert actions(AuditTrail(path)) == ["app_start", audit_trail.RESTARTED, "flash"]
+    assert AuditTrail(path).verify_integrity() == (False, 1)
 
 
 def test_a_line_that_is_no_record_breaks_the_chain_wherever_it_is(path):
@@ -1197,8 +1197,7 @@ def a_copy_another_run_left(path, monkeypatch) -> Path:
     trail = small(path)
     for number in range(3):
         trail.record("flash", {"n": number})
-    with path.open("ab") as fh:
-        fh.write(b'{"timestamp": "torn')
+    path.write_bytes(path.read_bytes()[:-1])
     real_replace, real_unlink = audit_trail.os.replace, audit_trail.os.unlink
 
     def replace(source, target):
@@ -1224,7 +1223,7 @@ def a_copy_another_run_left(path, monkeypatch) -> Path:
 def test_a_copy_of_the_log_that_a_mend_left_is_removed_by_the_next_mend(path, monkeypatch):
     copy = a_copy_another_run_left(path, monkeypatch)
 
-    trail = small(path)     # the start mends the torn line
+    trail = small(path)     # the start gives back the lost line end
 
     assert not copy.exists()
     assert actions(trail) == ["flash", "flash", "flash"]
@@ -1588,11 +1587,10 @@ def test_a_first_record_of_a_new_file_that_cannot_be_written_moves_every_file_ba
     assert trail.verify_integrity() == (True, -1)
 
 
-def test_a_torn_last_line_of_a_held_current_file_counts_the_record(path, monkeypatch, caplog):
+def test_a_lost_line_end_of_a_held_current_file_counts_the_record(path, monkeypatch, caplog):
     trail = small(path)
     trail.record("app_start")
-    with path.open("ab") as fh:
-        fh.write(b'{"timestamp": "torn')
+    path.write_bytes(path.read_bytes()[:-1])
     with monkeypatch.context() as holding:
         held_by_another_program(holding, "audit-trail.jsonl")
         assert written_or_counted(trail, "flash", {"n": 1}) == (False, True)
@@ -1709,12 +1707,11 @@ def test_elsewhere_only_a_busy_file_is_said_to_be_held(monkeypatch):
     assert audit_trail._a_hold(OSError(errno.EACCES, "Permission denied")) is False
 
 
-def test_a_torn_line_a_full_disk_keeps_from_being_mended_is_not_said_to_be_held(
+def test_a_lost_line_end_a_full_disk_keeps_from_being_given_back_is_not_said_to_be_held(
         path, monkeypatch):
     trail = small(path)
     trail.record("app_start")
-    with path.open("ab") as fh:
-        fh.write(b'{"timestamp": "torn')
+    path.write_bytes(path.read_bytes()[:-1])
 
     def full_disk(where, data):
         raise OSError(errno.ENOSPC, "There is not enough space on the disk", str(where))
@@ -1825,8 +1822,7 @@ def test_a_record_counted_while_a_count_that_stands_in_the_log_is_kept_is_counte
         held_by_another_program(holding, count.name)
         trail.record("flash")
     assert actions(trail) == ["app_start", audit_trail.UNWRITTEN, "flash"] and count.exists()
-    with path.open("ab") as fh:
-        fh.write(b'{"timestamp": "torn')
+    path.write_bytes(path.read_bytes()[:-1])
     real = audit_trail._atomic_write_bytes
 
     def full_disk(where, data):
@@ -2083,14 +2079,10 @@ def test_a_current_file_a_run_left_without_its_first_record_still_checks_once_it
     assert again.verify_integrity() == (True, -1)
 
 
-@pytest.mark.parametrize("emptied", ["removed by hand", "its only line torn"])
-def test_the_first_record_of_an_emptied_current_file_says_the_log_goes_on(path, emptied):
+def test_the_first_record_of_a_current_file_removed_by_hand_says_the_log_goes_on(path):
     trail = small(path)
     until(path.with_name("audit-trail.1.jsonl").exists, lambda _number: trail.record("flash"))
-    if emptied == "removed by hand":
-        path.unlink()
-    else:
-        path.write_bytes(b'{"timestamp": "torn')
+    path.unlink()
     last = trail.entries[-1].entry_hash     # the last record of the file before
     again = small(path)
 
@@ -2143,13 +2135,13 @@ def at_its_size_with_a_count(path) -> AuditTrail:
     return trail
 
 
-def with_a_torn_line(path) -> AuditTrail:
-    """The next record mends a line another process left torn."""
+def with_a_lost_line_end(path) -> AuditTrail:
+    """The next record gives back the line end that another process left its last record
+    without."""
     trail = small(path)
     for number in range(3):
         trail.record("flash", {"n": number})
-    with path.open("ab") as fh:
-        fh.write(b'{"timestamp": "torn')
+    path.write_bytes(path.read_bytes()[:-1])
     return trail
 
 
@@ -2190,9 +2182,9 @@ WAY = {
         ("stat", C, "counted"), ("read", C, "counted"),    # the record
         ("open", C, "counted"), ("write", C, "counted"),
         ("fsync", C, "written, not confirmed")]),
-    "mending a torn line": (with_a_torn_line, [
+    "giving back a lost line end": (with_a_lost_line_end, [
         ("stat", C, "counted"), ("stat", C, "counted"), ("read", C, "counted"),
-        ("read", C, "counted"), ("read whole", C, "counted"),
+        ("read whole", C, "counted"),
         ("open", f"{C}.tmp", "counted"), ("fsync", f"{C}.tmp", "counted"),
         ("move", f"{C}.tmp -> {C}", "counted"),
         ("chmod", C, "written"),
@@ -2427,7 +2419,55 @@ def test_a_record_is_written_or_counted_whatever_call_on_its_way_the_system_refu
     assert again == tried + 2 if not unknown else again <= tried + 2
 
 
-ENDINGS = [(way, at) for way, (_made, calls) in WAY.items() for at in range(len(calls))]
+ENDINGS = [(way, at) for way, (_made, calls) in WAY.items() for at in range(len(calls))
+           if calls[at][0] != "write"]
+#: The writes of a record's line, which the app can end half way through.
+HALVES = [(way, at) for way, (_made, calls) in WAY.items() for at in range(len(calls))
+          if calls[at][0] == "write"]
+
+
+@pytest.mark.parametrize("way, at", HALVES, ids=[
+    f"{way}, {at} {WAY[way][1][at][0]} {WAY[way][1][at][1]}" for way, at in HALVES])
+def test_a_line_the_app_ends_half_way_through_is_kept_and_nothing_before_it_is_lost(
+        path, monkeypatch, way, at):
+    made, _calls = WAY[way]
+    trail = made(path)
+    before = {file.name: file.read_bytes() for file in trail.files()}
+    shown = [entry.entry_hash for entry in trail.entries]
+    tried = tried_so_far(trail)
+    with monkeypatch.context() as patch:
+        TheSystem(patch, (at, "ended"))
+        with pytest.raises(Ended):
+            trail.record("flash", {"case": way})
+    ended = {file.name: file.read_bytes() for file in trail.files()}
+    assert kept_as_they_were(before, ended) == []
+    again = AuditTrail(path, max_bytes=2000, kept_files=trail._kept_files)
+    assert {file.name: file.read_bytes() for file in again.files()} == ended, (
+        "the start took the half line off")
+    assert not full_with_a_place_empty(again)
+
+    again.record("app_start")
+
+    now = [entry.entry_hash for entry in again.entries]
+    assert [hashed for hashed in now if hashed in shown] == shown, "a record was lost"
+    files = {file.name: file.read_bytes() for file in again.files()}
+    if again.refusal is None:
+        # Each file one place along, oldest first, the half line's file in the first place.
+        assert list(files.values())[:-1] == list(ended.values()), "a file is not kept whole"
+        assert files["audit-trail.1.jsonl"] == ended[C]
+        assert actions(again)[-2:] == [audit_trail.RESTARTED, "app_start"]
+    else:
+        assert again.refusal == Refusal(False, audit_trail.NO_PLACE, ours=True)
+        assert files == ended and again.not_written() is not None
+    said = [entry.details["mark"] for entry in again.entries
+            if entry.action == audit_trail.UNWRITTEN]
+    counted = again.not_written()
+    assert len(said) == len(set(said)) and (counted is None or counted["mark"] not in said), (
+        "a count said twice")
+    counts, unknown = accounted(again)
+    assert not unknown and tried + 1 <= counts <= tried + 2, "a count too small, or said twice"
+    assert not full_with_a_place_empty(again)
+    assert not list(path.parent.glob("*.tmp*")), "a temporary file is left"
 
 
 @pytest.mark.parametrize("way, at", ENDINGS, ids=[

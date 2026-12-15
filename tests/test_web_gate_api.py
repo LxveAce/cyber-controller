@@ -527,28 +527,50 @@ def test_both_without_a_code_is_answered_with_the_price_and_changes_nothing(home
     asked = rig.post("/api/gate/policy", {"policy": "both", "current": "p0"})
 
     assert asked.status_code == 409 and asked.get_json() == {
-        "error": "needs_answer", "message": gate_admin.BOTH_WITHOUT_CODE}
+        "error": "refused", "message": gate_admin.BOTH_WITHOUT_CODE}
     assert home.everything() == before
 
 
-def test_both_is_made_when_the_answer_is_yes(home, rig):
+def test_the_route_refuses_the_yes_for_both(home, rig):
     a_waiting_vault(home)
+    before = home.everything()
 
-    done = rig.post("/api/gate/policy", {"policy": "both", "current": "p0", "without_code": "yes"})
+    refused = rig.post("/api/gate/policy", {"policy": "both", "current": "p0",
+                                            "without_code": "yes"})
 
-    assert done.status_code == 200
-    state = done.get_json()["state"]
-    assert state["vault_both"] == "done" and state["both_needs_answer"] is False
-    assert vault.factors() == ["both"]
-    assert holds_the_note({"password": b"p0", "key": pk.present_key_secret(home.drives)})
-    assert not holds_the_note({"password": b"p0"})
+    assert refused.status_code == 409 and refused.get_json() == {
+        "error": "refused", "message": gate_admin.price("both")}
+    assert home.everything() == before and vault_both_is("waiting")
+
+
+def test_the_way_the_refusal_of_both_names_leads_to_both(home, rig):
+    from pathlib import Path
+    a_waiting_vault(home)
+    said = rig.post("/api/gate/policy", {"policy": "both", "current": "p0"}).get_json()["message"]
+    web = Path(__file__).parents[1] / "src/ui/web"
+    page = (web / "templates/reform.html").read_text("utf-8")
+    card = (web / "static/gate_card.js").read_text("utf-8")
+    settings = page.split('id="view-settings"')[1].split("</section>")[0]
+
+    assert ("In Settings, Access Gate, make a recovery code, type its last four characters back "
+            "to confirm it and choose 'both' again") in said
+    assert '<span class="t">Access Gate</span>' in settings and "gate-card-root" in settings
+    assert '"Make a recovery code"' in card
+    assert '"Type its last four characters to confirm that you have it"' in card
+
+    made = rig.post("/api/gate/recovery-code", {"current": "p0"})
+    assert made.status_code == 200
+    code = made.get_json()["code"]
+    assert rig.post("/api/gate/recovery-code/confirm", {"code": code}).status_code == 200
+    again = rig.post("/api/gate/policy", {"policy": "both", "current": "p0"})
+    assert again.status_code == 200 and vault_both_is("done")
 
 
 @pytest.mark.parametrize("answer", ["no", "YES", "", "true"])
 def test_only_the_word_yes_is_an_answer(home, rig, answer):
     a_waiting_vault(home)
 
-    asked = rig.post("/api/gate/policy", {"policy": "both", "current": "p0",
+    asked = rig.post("/api/gate/policy", {"policy": "password", "current": "p0",
                                           "without_code": answer})
 
     assert asked.status_code == 409 and asked.get_json()["error"] == "needs_answer"
@@ -563,14 +585,16 @@ def test_the_state_the_card_reads_says_the_vault_waits(home, rig):
 
 
 def test_a_new_key_for_a_joint_vault_is_paired_with_the_password_that_was_typed(home, rig):
-    a_waiting_vault(home)
-    rig.post("/api/gate/policy", {"policy": "both", "current": "p0", "without_code": "yes"})
+    opened = a_waiting_vault(home)
+    code = gate_admin.make_recovery_code(opened)
+    gate_admin.confirm_recovery_code(code, opened)
+    rig.post("/api/gate/policy", {"policy": "both", "current": "p0"})
 
     made = rig.post("/api/gate/key", {"drive": "<the stick>", "current": "p0"})
 
     assert made.status_code == 200
     assert holds_the_note({"password": b"p0", "key": pk.present_key_secret(home.drives)})
-    assert vault.factors() == ["both"]
+    assert sorted(vault.factors()) == ["both", "recovery"]
 
 
 def test_a_session_opened_by_the_code_sets_a_password_that_alone_opens_the_vault(home, rig):

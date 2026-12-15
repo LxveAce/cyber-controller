@@ -152,6 +152,9 @@ def start_at_the_dialog(home, monkeypatch, typed) -> bool:
 def test_the_record_names_what_the_gate_took_not_what_was_in_the_field(
         home, monkeypatch, policy, typed, by):
     opened = with_both(home)
+    if policy == "both":
+        code = gate_admin.make_recovery_code(opened)
+        gate_admin.confirm_recovery_code(code, opened)
     gate_admin.set_policy(policy, opened, password="p0", drives=home.drives, without_code=True)
     home.logged_at_setup = audit_trail.app_trail().length
 

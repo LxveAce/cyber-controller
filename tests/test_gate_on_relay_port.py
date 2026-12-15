@@ -4,17 +4,28 @@ from __future__ import annotations
 import pytest
 
 from src.core import device_manager as dm_module
-from src.core import serial_handler
+from src.core import handshake, serial_handler
 from src.core.broadcast import BroadcastVerb
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
-from src.core.device_manager import DeviceManager, Origin, PortGated, SendRefused, Stop
+from src.core.deadman_auth import GateWatch, RelayGateMemory
+from src.core.device_manager import (
+    DeviceManager,
+    NotIdentified,
+    Origin,
+    PortGated,
+    PortState,
+    SendRefused,
+    Stop,
+)
 from src.core.flash_engine import FlashEngine
-from src.models.device import Device
+from src.core.handshake import NAMES_TWO_TOOK_NEITHER, NODE_KEPT_ITS_NAME, HandshakeResult
+from src.models.device import BoardType, Device, Protocol
 from src.ui.web import app as webapp
 from tests.ports import identified
 from tests.support.sim_gate import PROMPT
-from tests.test_identify_flipper import Recorder
+from tests.test_identify_flipper import WORD, FlipperPort, Quiet, Recorder
+from tests.test_port_identity import Board
 from tests.test_web_send_gate import HDR
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 
@@ -189,7 +200,7 @@ def test_a_line_from_a_visitor_before_the_port_is_named_a_node_cannot_lift_it_la
         printed(port, PROMPT)
         assert dm.gate("COM9") is not None
 
-        dm.set_firmware("COM9", "lxvenode", forced=True)
+        assert dm.set_firmware("COM9", "lxvenode", forced=False)
         assert dm.gate("COM9").relay is True
         name_writes(port, line, place)
         name_writes(port, "BOOTGATE: unlocked", "middle")
@@ -434,7 +445,7 @@ def test_an_rx_prompt_raises_a_guard_even_when_record_names_marauder(monkeypatch
         dm.close_connection("COM9")
 
 
-def test_known_limit_a_person_naming_a_node_marauder_allows_a_forged_lift(monkeypatch):
+def test_persons_forced_marauder_name_is_refused_at_a_node_gate(monkeypatch):
     port = Recorder()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
     dm = DeviceManager(identify_on_connect=lambda: False)
@@ -443,14 +454,58 @@ def test_known_limit_a_person_naming_a_node_marauder_allows_a_forged_lift(monkey
         dm.open_connection("COM9")
         printed(port, "LXNODE/1 node role=base fw=0.1.0", rx(PROMPT))
         assert dm.gate("COM9") is not None
-        dm.set_firmware("COM9", "marauder", forced=True)
+        assert dm.gate("COM9").relay is True
+        assert not dm.set_firmware("COM9", "marauder", forced=True)
+        assert dm.get_device("COM9").firmware == ""
+        assert not dm.get_device("COM9").firmware_forced
         printed(port, "BOOTGATE: unlocked")
-        assert dm.gate("COM9") is None
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
     finally:
         dm.close_connection("COM9")
 
 
-def test_known_limit_identify_naming_a_node_marauder_allows_a_forged_lift(monkeypatch):
+NODE_LINE = "LXNODE/1 node role=base fw=0.1.0"
+
+
+def unlock_printed(port, form):
+    """``BOOTGATE: unlocked`` as the board's own line, cut out of a name by its line ends
+    first, middle or last, or inside its row with no line end."""
+    if form == "printed":
+        printed(port, "BOOTGATE: unlocked")
+    elif form == "in a row":
+        printed(port, "  user='BOOTGATE: unlocked' pass='hunter2'")
+    else:
+        name_writes(port, "BOOTGATE: unlocked", form)
+
+
+UNLOCK_FORMS = ["printed", "first", "middle", "last", "in a row"]
+
+
+@pytest.mark.parametrize("form", ["printed", "first", "middle", "last"])
+def test_an_unforced_marauder_name_is_not_taken_at_a_node_gate(monkeypatch, form):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, NODE_LINE, rx(PROMPT))
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+
+        assert not dm.set_firmware("COM9", "marauder", forced=False)
+        assert dm.get_device("COM9").firmware == ""
+        assert not dm.get_device("COM9").firmware_forced
+        assert dm.gate("COM9").relay is True
+        unlock_printed(port, form)
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_identify_answer_claimed_by_two_firmwares_keeps_the_relay_gate(monkeypatch):
     class NearNode(Recorder):
         def answer(self, payload):
             if payload.strip() == b"help":
@@ -464,13 +519,605 @@ def test_known_limit_identify_naming_a_node_marauder_allows_a_forged_lift(monkey
     try:
         dm.open_connection("COM9")
         printed(port, "LXNODE/1 node role=base fw=0.1.0")
-        dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
-        assert dm.get_device("COM9").firmware == "marauder"
+        result = dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+        assert dm.get_device("COM9").firmware == ""
+        assert dm.get_device("COM9").firmware != "marauder"
+        assert result.note == NAMES_TWO_TOOK_NEITHER.format(
+            port="COM9", first="ESP32 Marauder", second="lxvenode")
         printed(port, rx(PROMPT))
         assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+        printed(port, "BOOTGATE: unlocked")
+        assert dm.gate("COM9") is not None
+    finally:
+        dm.close_connection("COM9")
+
+
+MARAUDER_HELP = "ESP32 Marauder v1.4.0\nscanall\nsniffpmkid\n"
+NODE_FORMS = ["printed", "first", "middle", "last"]
+
+
+class NameAnswers(Recorder):
+    """A port where a nearby device's name answers ``help`` with *reply*."""
+
+    def __init__(self, reply: str) -> None:
+        super().__init__()
+        self.reply = reply
+
+    def answer(self, payload):
+        if payload.strip() == b"help":
+            self.print(self.reply)
+
+
+def _node_port(monkeypatch, answer="scanall\n", owner=None, **device):
+    port = NameAnswers(answer)
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9", **device))
+    dm.open_connection("COM9", owner=owner)
+    return port, dm
+
+
+def node_line_printed(port, form):
+    if form == "printed":
+        printed(port, NODE_LINE)
+    else:
+        name_writes(port, NODE_LINE, form)
+
+
+def identify_names_marauder(dm):
+    """Identify can accept the reply on a port with no sign of a node."""
+    result = dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+    assert result.identified
+    assert dm.get_device("COM9").firmware == "marauder"
+
+
+def what_the_record_holds(dm):
+    """What a taken answer would change in the port's record, beside its health."""
+    dev = dm.get_device("COM9")
+    return dev.firmware, dev.firmware_forced, dev.protocol, dev.fw_banner
+
+
+def answer_not_taken(dm, result, before):
+    """A reply naming another firmware proves the node is alive but cannot change its identity."""
+    assert not result.identified
+    assert result.firmware == "" and result.banner == ""
+    assert result.alive and result.lines
+    assert result.note == NODE_KEPT_ITS_NAME.format(port="COM9")
+    assert what_the_record_holds(dm) == before
+    assert dm.get_device("COM9").health == "alive"
+    assert dm._wires["COM9"].proven_at is None
+
+
+def identify_keeps_the_name(dm):
+    before = what_the_record_holds(dm)
+    result = dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+    answer_not_taken(dm, result, before)
+    return result
+
+
+def _identify_keeps_the_name_and_the_gate_stays_a_relays(monkeypatch, answer, unlock,
+                                                          remembered="", node="printed"):
+    port, dm = _node_port(monkeypatch, answer, firmware=remembered)
+    try:
+        if node is not None:
+            node_line_printed(port, node)
+        before = what_the_record_holds(dm)
+        result = dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+        writes = port.written()
+        printed(port, rx(PROMPT))
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+        unlock_printed(port, unlock)
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+        assert port.written() == writes
+        # The relay mark alone could keep the gate closed even if Identify accepted the reply.
+        answer_not_taken(dm, result, before)
+    finally:
+        dm.close_connection("COM9")
+
+
+@pytest.mark.parametrize("node", NODE_FORMS)
+@pytest.mark.parametrize("unlock", UNLOCK_FORMS)
+def test_three_marauder_lines_do_not_name_a_new_node_and_its_gate_stays_a_relays(
+        monkeypatch, unlock, node):
+    _identify_keeps_the_name_and_the_gate_stays_a_relays(
+        monkeypatch, MARAUDER_HELP, unlock, node=node)
+
+
+@pytest.mark.parametrize("node", NODE_FORMS)
+@pytest.mark.parametrize("unlock", UNLOCK_FORMS)
+def test_scanall_does_not_name_a_new_node_and_its_gate_stays_a_relays(monkeypatch, unlock, node):
+    _identify_keeps_the_name_and_the_gate_stays_a_relays(
+        monkeypatch, "scanall\n", unlock, node=node)
+
+
+@pytest.mark.parametrize("unlock", UNLOCK_FORMS)
+def test_three_marauder_lines_do_not_rename_a_remembered_node_and_its_gate_stays_a_relays(
+        monkeypatch, unlock):
+    _identify_keeps_the_name_and_the_gate_stays_a_relays(
+        monkeypatch, MARAUDER_HELP, unlock, "lxvenode")
+
+
+@pytest.mark.parametrize("unlock", UNLOCK_FORMS)
+def test_scanall_does_not_rename_a_remembered_node_and_its_gate_stays_a_relays(
+        monkeypatch, unlock):
+    _identify_keeps_the_name_and_the_gate_stays_a_relays(
+        monkeypatch, "scanall\n", unlock, "lxvenode")
+
+
+@pytest.mark.parametrize("unlock", UNLOCK_FORMS)
+def test_a_remembered_node_that_printed_no_line_of_its_own_keeps_a_relays_gate(
+        monkeypatch, unlock):
+    _identify_keeps_the_name_and_the_gate_stays_a_relays(
+        monkeypatch, "scanall\n", unlock, "lxvenode", node=None)
+
+
+def name_answers(form):
+    """``scanall`` as the answer to ``help``, written by a name: cut out of it by its line ends
+    first, middle or last, or inside its row with no line end."""
+    if form == "in a row":
+        return "  user='scanall' pass='hunter2'\n"
+    rows = ["  user='alice' pass='hunter2'\n", "  user='bob' pass='hunter2'\n"]
+    rows.insert(("first", "middle", "last").index(form),
+                "  user='\nscanall\n' pass='hunter2'\n")
+    return "".join(rows)
+
+
+@pytest.mark.parametrize("unlock", UNLOCK_FORMS)
+@pytest.mark.parametrize("answer", ["first", "middle", "last", "in a row"])
+def test_an_answer_a_name_writes_does_not_name_a_new_node(monkeypatch, answer, unlock):
+    _identify_keeps_the_name_and_the_gate_stays_a_relays(
+        monkeypatch, name_answers(answer), unlock)
+
+
+def test_the_identify_button_says_why_a_node_kept_its_name(page):
+    port, dm, _hub, client = page
+    port.answer = lambda payload: port.print(
+        "  user='\nscanall\n' pass='hunter2'\n" if payload.strip() == b"help" else "")
+
+    response = client.post("/api/device/identify", json={"port": "COM9"}, headers=HDR)
+
+    body = response.get_json()
+    assert response.status_code == 200
+    assert body["identified"] is False
+    assert body["selected_firmware"] == "lxvenode"
+    assert body["note"] == (
+        "COM9 showed itself an LxveNode on this connection: it printed a node's own line, or "
+        "printed while the app knew it as a node. Identify's answer looked like another "
+        "firmware, and the app did not take it as the board's name, because a nearby device "
+        "can write such an answer. The board is not identified. If you put other firmware on "
+        "this board, choose that firmware for it, then disconnect and connect.")
+    assert "scanall" not in body["note"] and "hunter2" not in body["note"]
+
+
+def test_a_board_that_showed_no_node_is_named_by_identify_as_before(monkeypatch):
+    for answer, banner, commands, lines in [
+            (MARAUDER_HELP, "ESP32 Marauder v1.4.0", {"scanall", "sniffpmkid"},
+             ("ESP32 Marauder v1.4.0", "scanall", "sniffpmkid")),
+            ("scanall\n", "scanall", {"scanall"}, ("scanall",))]:
+        port, dm = _node_port(monkeypatch, answer)
+        try:
+            result = dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+
+            assert result == HandshakeResult(
+                health="alive", banner=banner, live_commands=frozenset(commands), lines=lines,
+                alive=True, identified=True, firmware="marauder", sent=2)
+            assert what_the_record_holds(dm) == ("marauder", False, Protocol.MARAUDER, banner)
+            assert dm.get_device("COM9").health == "alive"
+            assert dm.port_state("COM9") is PortState.IDENTIFIED
+            assert port.written() == b"help\nstatus\n"
+        finally:
+            dm.close_connection("COM9")
+
+
+@pytest.mark.parametrize("remembered, before", [
+    ("", ""), ("", NODE_LINE), ("lxvenode", ""), ("lxvenode", "scanall")])
+def test_a_node_answer_names_the_port_a_node_as_before(monkeypatch, remembered, before):
+    port, dm = _node_port(monkeypatch, NODE_LINE + "\n", firmware=remembered)
+    try:
+        if before:
+            printed(port, before)
+        result = dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+
+        assert result.identified and result.firmware == "lxvenode" and result.note == ""
+        assert dm.get_device("COM9").firmware == "lxvenode"
+        assert dm.port_state("COM9") is PortState.IDENTIFIED
+        assert dm._wires["COM9"].watch.showed_node is True
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_an_answer_not_taken_opens_no_send_of_the_apps_own(monkeypatch):
+    port, dm = _node_port(monkeypatch)
+    try:
+        printed(port, NODE_LINE)
+        identify_keeps_the_name(dm)
+
+        assert dm.port_state("COM9") is PortState.UNKNOWN
+        with pytest.raises(NotIdentified):
+            dm.send_text("COM9", "scanall", origin=Origin.AUTOMATIC)
+        assert port.written() == b"help\nstatus\n"
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_an_answer_not_taken_does_not_change_the_line_end(monkeypatch):
+    port, dm = _node_port(monkeypatch, "AT version:1.2.0.0(Jul  1 2016 20:04:45)\n")
+    try:
+        printed(port, NODE_LINE)
+        identify_keeps_the_name(dm)
+
+        assert dm.get_connection("COM9").line_ending == "\n"
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_a_flippers_answer_on_a_port_that_showed_a_node_leaves_its_line_low(monkeypatch):
+    port = FlipperPort()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    monkeypatch.setattr(handshake, "time", Quiet(port))
+    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
+    dm.add_device(Device(port="COM9", board_type=BoardType.FLIPPER_ZERO))
+    conn = dm.open_connection("COM9")
+    try:
+        printed(port, NODE_LINE)
+        before = what_the_record_holds(dm)
+        result = dm.identify("COM9", origin=Origin.PERSON, timeout=60, settle=0)
+
+        assert port.answered.is_set()
+        assert not result.identified
+        assert what_the_record_holds(dm) == before
+        assert port.dtr is False
+        assert conn.line_ending == "\n"
+        assert dm._wires["COM9"].answered_on is None
+        assert dm.port_state("COM9") is PortState.UNKNOWN
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_a_persons_choice_on_a_port_that_showed_a_node_is_not_proven_by_an_answer(monkeypatch):
+    port, dm = _node_port(monkeypatch)
+    try:
+        printed(port, NODE_LINE)
+        assert dm.set_firmware("COM9", "marauder", forced=True)
+
+        identify_keeps_the_name(dm)
+
+        assert what_the_record_holds(dm)[:2] == ("marauder", True)
+        assert dm.port_state("COM9") is PortState.UNKNOWN
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_a_prompt_split_across_rx_frames_on_a_node_port_after_identify_raises_a_relays_gate(
+        monkeypatch):
+    port, dm = _node_port(monkeypatch)
+    try:
+        printed(port, NODE_LINE)
+        identify_keeps_the_name(dm)
+        printed(port, rx("suicide-gate: en"), rx("ter 'unlock <password>' to continue", 2))
+
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_a_link_drop_does_not_end_what_the_connection_showed(monkeypatch):
+    port, dm = _node_port(monkeypatch)
+    try:
+        printed(port, NODE_LINE)
+        dm._wires["COM9"].watch.link_changed()
+        identify_keeps_the_name(dm)
+        printed(port, rx(PROMPT), "BOOTGATE: unlocked")
+
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_known_limit_a_node_named_before_it_printed_its_own_line_allows_a_forged_lift(
+        monkeypatch):
+    """A node that printed no line of its own on this connection, and that the app does not
+    remember as one, gives the app no sign that it is a node. A nearby device's name can answer
+    Identify as Marauder, and the node's own line read after that is taken for a name Marauder
+    printed. The gate that then shows is read as a plain board's, and a forged unlock lifts it."""
+    port, dm = _node_port(monkeypatch)
+    try:
+        identify_names_marauder(dm)
+        printed(port, NODE_LINE, rx(PROMPT))
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is False
+
         printed(port, "BOOTGATE: unlocked")
         assert dm.gate("COM9") is None
     finally:
+        dm.close_connection("COM9")
+
+
+@pytest.mark.parametrize("firmware, before, unlock", [
+    ("", "", "BOOTGATE: unlocked"),
+    ("", "", "ordinary output"),
+    ("", "  user='LXNODE/1 node role=base' pass='hunter2'", "BOOTGATE: unlocked"),
+    ("marauder", "", "BOOTGATE: unlocked"),
+])
+def test_a_board_that_showed_no_node_unlocks_as_before_after_identify(
+        monkeypatch, firmware, before, unlock):
+    port, dm = _node_port(monkeypatch, firmware=firmware)
+    try:
+        if before:
+            printed(port, before)
+        if not firmware:
+            identify_names_marauder(dm)
+        printed(port, PROMPT)
+        assert dm.gate("COM9") is not None
+        printed(port, unlock)
+
+        assert dm.gate("COM9") is None
+        assert dm._wires["COM9"].watch.relay is False
+    finally:
+        dm.close_connection("COM9")
+
+
+@pytest.mark.parametrize("form", NODE_FORMS)
+def test_a_node_line_on_a_port_named_marauder_does_not_mark_the_connection(monkeypatch, form):
+    port, dm = _node_port(monkeypatch, firmware="marauder")
+    try:
+        node_line_printed(port, form)
+        assert dm.set_firmware("COM9", "lxvenode", forced=False)
+        assert dm.set_firmware("COM9", "marauder", forced=False)
+        printed(port, PROMPT)
+        assert dm.gate("COM9") is not None
+        printed(port, "BOOTGATE: unlocked")
+
+        assert dm.gate("COM9") is None
+        assert dm._wires["COM9"].watch.relay is False
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_the_mark_is_read_and_only_a_line_read_sets_it():
+    watch = GateWatch("COM9", relay_now=lambda: None)
+    with pytest.raises(AttributeError):
+        watch.showed_node = True
+    watch.use_record(True)
+    watch.use_record(False)
+    watch.link_changed()
+    watch.restore_relay_gate(RelayGateMemory(False, PROMPT, "", None))
+    watch.forget()
+    assert watch.showed_node is False
+
+    watch.feed(NODE_LINE)
+
+    assert watch.showed_node is True
+
+
+def test_what_one_connection_showed_is_not_known_to_the_next():
+    first = GateWatch("COM9", relay_now=lambda: None)
+    first.feed(NODE_LINE)
+    first.use_record(False)
+    assert first.relay is True
+
+    second = GateWatch("COM9", relay_now=lambda: None)
+    second.use_record(True)
+    second.use_record(False)
+
+    assert second.relay is False
+
+
+def _again(monkeypatch, dm, how, replacement=None):
+    if how == "disconnect":
+        dm.close_connection("COM9", owner="web", clear_gate=True)
+    else:
+        dm.close_connection("COM9")
+    replacement = replacement or Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
+    dm.open_connection("COM9", owner="web" if how == "disconnect" else None)
+    return replacement
+
+
+@pytest.mark.parametrize("unlock", UNLOCK_FORMS)
+@pytest.mark.parametrize("how", ["disconnect", "flash"])
+def test_a_remembered_node_is_a_node_on_the_next_connection_after_identify(
+        monkeypatch, how, unlock):
+    port, dm = _node_port(monkeypatch, owner="web" if how == "disconnect" else None,
+                          firmware="lxvenode")
+    try:
+        printed(port, NODE_LINE)
+        identify_keeps_the_name(dm)
+        replacement = _again(monkeypatch, dm, how)
+
+        assert dm.get_device("COM9").firmware == "lxvenode"
+        printed(replacement, PROMPT)
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+        unlock_printed(replacement, unlock)
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+
+
+@pytest.mark.parametrize("how", ["disconnect", "flash"])
+def test_known_limit_an_unnamed_node_is_read_plain_on_the_next_connection_until_its_own_line(
+        monkeypatch, how):
+    """Identify left the port unnamed: its answer was not taken, and a node's own line names no
+    port. On the next connection the app has no sign that the port is a node until it prints a
+    node's own line there, so a gate that shows before that is read as a plain board's."""
+    port, dm = _node_port(monkeypatch, owner="web" if how == "disconnect" else None)
+    try:
+        printed(port, NODE_LINE)
+        identify_keeps_the_name(dm)
+        replacement = _again(monkeypatch, dm, how)
+
+        assert dm.get_device("COM9").firmware == ""
+        printed(replacement, PROMPT)
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is False
+        printed(replacement, "BOOTGATE: unlocked")
+        assert dm.gate("COM9") is None
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_another_board_after_an_unplug_is_read_by_its_own_record(monkeypatch):
+    port, dm = _node_port(monkeypatch)
+    try:
+        printed(port, NODE_LINE)
+        identify_keeps_the_name(dm)
+        dm.remove_device("COM9", gone=True)
+        dm.add_device(Device(port="COM9", firmware="marauder", serial_number="other"))
+        replacement = Recorder()
+        monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: replacement)
+        dm.open_connection("COM9")
+        printed(replacement, PROMPT)
+        assert dm.gate("COM9") is not None
+        printed(replacement, "BOOTGATE: unlocked")
+
+        assert dm.gate("COM9") is None
+        assert dm._wires["COM9"].watch.relay is False
+    finally:
+        dm.close_connection("COM9")
+
+
+def choose(dm, firmware):
+    """A person's firmware choice, as the workspace's choice route makes it."""
+    return dm.set_firmware("COM9", firmware, forced=True, require_live=True, require_direct=True)
+
+
+@pytest.mark.parametrize("unlock", UNLOCK_FORMS)
+@pytest.mark.parametrize("node", NODE_FORMS + ["remembered"])
+def test_a_persons_choice_names_a_port_that_showed_a_node_and_its_gate_stays_a_relays(
+        monkeypatch, node, unlock):
+    port, dm = _node_port(monkeypatch, firmware="lxvenode" if node == "remembered" else "")
+    try:
+        if node == "remembered":
+            printed(port, "scanall")
+        else:
+            node_line_printed(port, node)
+
+        assert choose(dm, "marauder")
+        assert what_the_record_holds(dm)[:2] == ("marauder", True)
+        printed(port, rx(PROMPT))
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+        unlock_printed(port, unlock)
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+
+
+@pytest.mark.parametrize("how", ["disconnect", "flash"])
+def test_a_former_node_given_other_firmware_is_named_by_a_persons_choice_and_a_new_connection(
+        monkeypatch, how):
+    port, dm = _node_port(monkeypatch, owner="web" if how == "disconnect" else None,
+                          firmware="lxvenode")
+    try:
+        printed(port, "scanall")
+        identify_keeps_the_name(dm)
+        assert choose(dm, "marauder")
+        replacement = _again(monkeypatch, dm, how, NameAnswers("scanall\n"))
+
+        assert what_the_record_holds(dm)[:2] == ("marauder", True)
+        result = dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+        assert result.identified and result.firmware == "marauder"
+        assert dm.port_state("COM9") is PortState.IDENTIFIED
+        printed(replacement, PROMPT)
+        assert dm.gate("COM9").relay is False
+        printed(replacement, "BOOTGATE: unlocked")
+        assert dm.gate("COM9") is None
+    finally:
+        dm.close_connection("COM9")
+
+
+@pytest.mark.parametrize("node", NODE_FORMS + ["remembered"])
+def test_a_name_no_person_chose_does_not_rename_a_port_that_showed_a_node(monkeypatch, node):
+    port, dm = _node_port(monkeypatch, firmware="lxvenode" if node == "remembered" else "")
+    try:
+        if node == "remembered":
+            printed(port, "scanall")
+        else:
+            node_line_printed(port, node)
+        before = what_the_record_holds(dm)
+        transition = {}
+
+        for firmware in ("marauder", "flipper", "esp_at", "Ghost ESP"):
+            assert not dm.set_firmware("COM9", firmware, forced=False, transition=transition)
+
+        assert what_the_record_holds(dm) == before
+        assert transition == {}
+        assert dm.get_connection("COM9").line_ending == "\n"
+        assert port.dtr is False
+        printed(port, rx(PROMPT))
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_a_name_no_person_chose_is_taken_as_before_on_a_port_that_showed_no_node(monkeypatch):
+    port, dm = _node_port(monkeypatch)
+    try:
+        printed(port, "scanall", "  user='LXNODE/1 node role=base' pass='hunter2'")
+
+        assert dm.set_firmware("COM9", "marauder", forced=False)
+
+        assert what_the_record_holds(dm)[:2] == ("marauder", False)
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_a_name_no_person_chose_that_names_no_other_firmware_is_taken_on_a_node(monkeypatch):
+    port, dm = _node_port(monkeypatch)
+    try:
+        printed(port, NODE_LINE)
+
+        assert dm.set_firmware("COM9", "lxvenode", forced=False)
+        assert what_the_record_holds(dm)[:2] == ("lxvenode", False)
+        assert dm.set_firmware("COM9", "", forced=False)
+        assert what_the_record_holds(dm)[:2] == ("", False)
+        assert choose(dm, "marauder")
+        assert dm.set_firmware("COM9", "marauder", forced=False)
+        assert what_the_record_holds(dm)[:2] == ("marauder", False)
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_a_persons_choice_on_a_port_that_showed_a_node_keeps_a_prompt_split_across_frames(
+        monkeypatch):
+    port, dm = _node_port(monkeypatch)
+    try:
+        printed(port, NODE_LINE, rx("suicide-gate: en"))
+        assert choose(dm, "marauder")
+        printed(port, rx("ter 'unlock <password>' to continue", 2))
+
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+
+
+@pytest.mark.parametrize("gateway", [False, True], ids=["on its own", "behind a node"])
+def test_a_node_links_own_answer_names_the_board_behind_it(monkeypatch, gateway):
+    port, dm = _node_port(monkeypatch)
+    try:
+        printed(port, NODE_LINE)
+        link = Board(port="NODE1", answers={"help": ["scanall"]})
+        if gateway:
+            link.gateway_port = "COM9"
+        link.connect()
+        dm.attach_connection(Device(port="NODE1"), link)
+
+        result = dm.identify("NODE1", origin=Origin.PERSON, timeout=0, settle=0)
+
+        assert result.identified and result.firmware == "marauder" and result.note == ""
+        assert dm.get_device("NODE1").firmware == "marauder"
+        assert dm._wires["COM9"].watch.showed_node is True
+    finally:
+        dm.close_connection("NODE1")
         dm.close_connection("COM9")
 
 
@@ -509,10 +1156,11 @@ def test_a_named_marauder_does_not_latch_a_node_frame_in_a_name(monkeypatch):
 
 
 @pytest.mark.parametrize("firmware, relay, held", [
-    ("marauder", False, False),
+    ("marauder", True, True),
     ("lxvenode", True, True),
 ])
-def test_an_unnamed_node_latch_yields_to_a_named_record(monkeypatch, firmware, relay, held):
+def test_a_named_record_does_not_undo_a_node_line_seen_on_the_connection(
+        monkeypatch, firmware, relay, held):
     port = Recorder()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
     dm = DeviceManager(identify_on_connect=lambda: False)
@@ -523,7 +1171,8 @@ def test_an_unnamed_node_latch_yields_to_a_named_record(monkeypatch, firmware, r
         assert dm.gate("COM9") is not None
         assert dm.gate("COM9").relay is True
 
-        dm.set_firmware("COM9", firmware, forced=True)
+        assert dm.set_firmware("COM9", firmware, forced=False) is (firmware == "lxvenode")
+        assert dm.get_device("COM9").firmware == ("lxvenode" if firmware == "lxvenode" else "")
         assert dm._wires["COM9"].watch.relay is relay
         printed(port, "BOOTGATE: unlocked" if relay else "ordinary output")
 

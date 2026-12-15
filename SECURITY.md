@@ -54,8 +54,20 @@ is appreciated.
   disabled pre-authentication. Protected data is kept in a gate-keyed vault that stays ciphertext on disk
   until the supplied factor(s) open it for the session.
 - **Changing the gate from inside the app:** the routes under `/api/gate/` are refused unless the
-  app is open to this computer alone, the request comes from this computer and no proxy is in between.
-  A device on the network reads the gate's state and nothing more, and cannot reach its failure count.
+  app is open to this computer alone and the request was made here: from this computer's loopback
+  address, with a Host header of its own that is `localhost` or a loopback address, and with none of
+  `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP` or `Forwarded`. A Host that names anything
+  else, a missing or empty Host, and any of those headers, even empty, are refused. While a trusted
+  proxy is set (`CC_WEB_TRUSTED_PROXIES`), every route kept for this computer refuses every request,
+  at this computer too. Two cases cannot be told from a request made here: a relay on this computer
+  that writes a loopback name as the Host and adds no forwarded header, and a browser on another
+  computer that reaches its own `localhost` through a forwarded port, such as an SSH tunnel. A
+  program that is not a browser can write any Host. Of the routes that read, set, change or remove
+  the gate, a signed-in device on the network whose request reaches the app under that device's own
+  address, or under a name that is not `localhost` or a loopback address, reads the gate's state and
+  nothing more: a request that would set, change or remove the gate is refused before any proof is
+  asked and before any count of failures changes. The activity log, which a signed-in device can
+  read, records each failed proof at the gate with its count of failures.
   A gate that is set is asked again before a change: the password, the key in its drive or the recovery
   code. A wrong answer there counts toward the lockout and not toward the duress wipe, because the
   session is already open.
@@ -86,9 +98,9 @@ is appreciated.
   files and the key file does not open without the password, and the password does not open it
   without the key file. A recovery code, if one is set, is the one other way in. The price: with no
   recovery code, losing either the password or the key loses everything in the vault for good, and
-  no reset or other factor gets it back. So the app says that before it makes a vault need both,
-  offers to make a recovery code first, and goes on only once a code has been seen to open the
-  vault or the owner answers yes; it asks the same before the code of such a vault is removed. A
+  no reset or other factor gets it back. So the app says that, and makes a vault need both only
+  once a recovery code has been made, typed back and seen to open the vault. No answer stands in
+  for the code. It says the same before the code of such a vault is removed, and asks first. A
   code counts only when it opened this vault's key: when it is confirmed or used with the vault
   open, the header gets a check made with the vault's key of its keyslot's bytes and of the
   gate's verifier of that code, which a later unlock verifies without the code. A keyslot edited
@@ -96,9 +108,9 @@ is appreciated.
   is kept. A rollback of the gate's settings file and the header together to an older pair cannot
   be told from the present by anything stored in those two files.
   A vault made before this version has a keyslot for each factor. It is changed over at an unlock
-  with both factors once a recovery code has been seen to open it, or when the owner answers yes,
-  at the unlock or by choosing `both` again. Until then it still opens with either factor alone,
-  the unlock prompt says so and asks at every unlock, and the status says so. The same holds for a
+  with both factors, or by choosing `both` again, once a recovery code has been seen to open it.
+  Until then it still opens with either factor alone, the unlock prompt says so, an unlock at a
+  console asks for the code every time, and the status says so. The same holds for a
   policy that asks for one factor: the other factor's keyslot stays, and is named as a way in,
   until the owner is told what removing it costs and answers or has such a code. A change of
   policy opens every keyslot the new policy relies on, and reads the stored data with it, before

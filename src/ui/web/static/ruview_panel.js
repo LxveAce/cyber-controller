@@ -32,8 +32,12 @@
 
   const POLL_MS = 2000;
   const STALE_MS = 10000;
+  // Recording IDs have room for 64 characters. Unless the user wants
+  // the exact name, reserve seven for the underscore and suffix.
+  const nameLimit = exact => (exact ? 64 : 57);
   const MASK = "••••••••";
   const UNREADABLE = "The app sent an answer this page could not read.";
+  const LOST = "The page got no answer it could read from the app. Nothing is known about what the server did.";
   const SIMULATED = "docker run --rm -p 127.0.0.1:3000:3000 -e CSI_SOURCE=simulated " +
     "-e RUVIEW_ALLOW_UNAUTHENTICATED=1 ghcr.io/ruvnet/wifi-densepose:sha-ce8d296";
 
@@ -198,7 +202,7 @@
   }
 
   function recorderOutcome(reply, started) {
-    if (!isRecord(reply)) return UNREADABLE;
+    if (!isRecord(reply) || flag(reply.success) === null) return UNREADABLE;
     if (reply.success === true) {
       const name = text(reply.recording_id) || "";
       if (!started) return "Stopped " + name + (number(reply.duration_secs) === null ? "." : " after " + reply.duration_secs + " seconds.");
@@ -221,7 +225,9 @@
     };
     const view = { loading: true, configured: false, reachable: false, problem: null, info: null, status: null,
       latest: null, nodes: null, vitals: null, recording: null, readAt: null, recordings: null, recordingsProblem: null };
-    let timer = null, busy = false, running = false, announced = "";
+    // After an uncertain start or stop, the prior recorder state may
+    // be wrong. Wait for a definite reply before showing it again.
+    let timer = null, busy = false, running = false, announced = "", unsure = false;
 
     function card(title, id) {
       const box = el("div", "card ruview-card");
@@ -338,7 +344,17 @@
     const recordings = card("Recordings");
     const recorder = el("form", "ruview-form");
     const name = field("Name for a new recording", "ruview-recording-id", "text");
-    name.input.maxLength = 64;
+    const exact = field("Use this exact name", "ruview-recording-exact", "checkbox");
+    const fitLimit = () => { name.input.maxLength = nameLimit(exact.input.checked); };
+    fitLimit();
+    exact.input.addEventListener("change", fitLimit);
+    const nameNote = el("div", "footnote", "Up to " + nameLimit(false) + " characters, or " + nameLimit(true) +
+      " with Use this exact name. Blanks at the ends are removed.");
+    const exactNote = el("div", "footnote", "Without it, the app adds _ and six characters that no recording on the " +
+      "server's list has. A recording another program starts under that same name between the app's look at the list " +
+      "and the start can still be written over: only the server could rule that out. " +
+      "With it, the name goes as typed, and a name already on the list is refused. If another program records under " +
+      "that name at the same moment, the server writes over that recording and still answers that it started.");
     const start = el("button", "btn sm", "Start");
     start.type = "submit";
     const stop = el("button", "btn sm", "Stop recording");
@@ -346,6 +362,7 @@
     const refresh = el("button", "btn sm", "Refresh list");
     refresh.type = "button";
     recorder.appendChild(name.wrap);
+    recorder.appendChild(exact.wrap);
     recorder.appendChild(start);
     recorder.appendChild(stop);
     recorder.appendChild(refresh);
@@ -355,6 +372,8 @@
     const recordingsNote = el("div", "footnote");
     const recordingsTable = table("Recordings", ["Name", "Frames", "Size", "Last written"]);
     recordings.box.appendChild(recorder);
+    recordings.box.appendChild(nameNote);
+    recordings.box.appendChild(exactNote);
     recordings.box.appendChild(stopNote);
     recordings.box.appendChild(recorderStatus);
     recordings.box.appendChild(recordingsNote);
@@ -410,7 +429,7 @@
       view.configured = next.configured;
       view.reachable = next.reachable;
       view.problem = next.problem;
-      view.recording = next.recording;
+      view.recording = unsure ? null : next.recording;
       if (!next.configured) {
         Object.assign(view, { info: null, status: null, latest: null, nodes: null, vitals: null, readAt: null, recordings: null, recordingsProblem: null });
       } else if (next.reachable) {
@@ -467,22 +486,52 @@
         if (address.input.value) loadRecordings();
       }).catch(() => { formNote.textContent = "The address could not be saved."; });
     });
+    function doubt() {
+      unsure = true;
+      view.recording = null;
+      render();
+      if (timer !== null) deps.clearTimeout(timer);
+      poll();
+      return loadRecordings();
+    }
     function recorderCall(path, body, started) {
       recorderStatus.textContent = started ? "Starting…" : "Stopping…";
+      if (started) { exact.input.checked = false; fitLimit(); }      // one tick is one request
       postJSON(path, body).then(result => {
         const data = result.data;
-        if (!result.ok) { recorderStatus.textContent = text(data && data.error) || "The server could not be asked."; return; }
-        recorderStatus.textContent = recorderOutcome(data, started);
+        // A failure that may have started or stopped a recording carries what the app now knows of it.
+        const unknown = !result.ok && isRecord(data) && "recording" in data;
+        if (!result.ok && !unknown) { recorderStatus.textContent = text(data && data.error) || "The server could not be asked."; return; }
+        recorderStatus.textContent = (unknown ? text(data.error) || UNREADABLE : recorderOutcome(data, started)) +
+          (text(data.note) ? " " + data.note : "");
+        if (started && data.success === true) name.input.value = "";
+        if (unknown) return doubt();
+        unsure = false;
         const known = part(data.recording);
         view.recording = known && text(known.id) ? { id: known.id, startedHere: known.started_here === true, watermark: text(known.watermark) } : null;
-        if (started && data.success === true) name.input.value = "";
         render();
         return loadRecordings();
-      }).catch(() => { recorderStatus.textContent = "The request failed. Nothing is known about what the server did."; });
+      }, () => {
+        // The server may have acted even if its reply was lost or unreadable.
+        if (!started) {
+          recorderStatus.textContent = LOST + " The recording may have stopped. Press Stop again to stop whatever the server is recording then.";
+          return doubt();
+        }
+        const sent = body.exact === true ? "\"" + body.id + "\"" : "under a name that starts with \"" + body.id + "_\"";
+        recorderStatus.textContent = LOST + " The server may have begun recording " + sent + ". Refresh the list of recordings before you start again.";
+        return doubt();
+      });
     }
     recorder.addEventListener("submit", event => {
       event.preventDefault();
-      recorderCall("/api/ruview/recording/start", { id: name.input.value }, true);
+      const typed = name.input.value.trim();
+      if (typed.length > nameLimit(exact.input.checked)) {
+        recorderStatus.textContent = exact.input.checked ? "A recording name can have up to " + nameLimit(true) + " characters." :
+          "With the seven characters the app adds, a name can have up to " + nameLimit(false) + " characters. " +
+          "Shorten it, or tick Use this exact name.";
+        return;
+      }
+      recorderCall("/api/ruview/recording/start", exact.input.checked ? { id: typed, exact: true } : { id: typed }, true);
     });
     stop.addEventListener("click", () => recorderCall("/api/ruview/recording/stop", {}, false));
     refresh.addEventListener("click", () => { loadRecordings(); });

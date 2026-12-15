@@ -56,6 +56,9 @@ REMOVALS = {
         "_aircrack_exhausted": Removal(NOT_DATA, {"a slice kept": 1},
                                        "The tool's text lines after its network choice, "
                                        "used to check whether it tried the wordlist."),
+        "crack_file": Removal(NEVER_FINISHED, {"rmtree": 1},
+                              "The scratch folder of a converted hash file, removed once the "
+                              "tool tree is seen gone."),
     },
     "src/config/settings.py": {
         "_set_aside": Removal(WRITES_ITS_NEW_COPY, {"rename": 1},
@@ -138,6 +141,9 @@ REMOVALS = {
         "TargetPool.add": Removal(A_LIVE_LIST, {"popitem(last=False)": 1},
                                   "The target seen longest ago goes for a new one at the limit.",
                                   "_dropped"),
+        "_Newest.keep": Removal(A_LIVE_LIST, {"popleft": 1},
+                                "The event seen longest ago of its kind goes for a new one at the "
+                                "limit.", "dropped"),
     },
     "src/core/cyd_detect.py": {
         "_flash_probe": Removal(NOT_DATA, {"a slice kept": 1},
@@ -150,6 +156,9 @@ REMOVALS = {
     "src/core/diagnostics.py": {
         "RingLogHandler.__init__": Removal(WORKING_STATE, {"maxlen": 1},
                                            "The last lines of the log in memory, for a report."),
+        "RingLogHandler.terminal_line": Removal(
+            WORKING_STATE, {"popleft": 1},
+            "The bounded in-memory terminal tail for a report keeps its newest reader lines."),
     },
     "src/core/downloads.py": {
         "_replace": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
@@ -224,6 +233,12 @@ REMOVALS = {
         "take": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
                         "A file that arrived whole, moved onto a name held for it that no file "
                         "has. What a file that did not arrive whole left goes."),
+    },
+    "src/core/map_trails.py": {
+        "save": Removal(WRITES_ITS_NEW_COPY, {"os.remove": 1, "replace": 1},
+                        "A trail written whole into a part file is moved onto a name held "
+                        "by one save at a time. It is new, or the person said yes to replace "
+                        "it. What a failed save left goes."),
     },
     "src/core/flash_core.py": {
         "flash_suicide": Removal(NEVER_FINISHED, {"rmtree": 1},
@@ -378,7 +393,7 @@ REMOVALS = {
         "_apply_unix": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
                                "The app's own program, replaced by the checked update a person "
                                "chose."),
-        "self_update": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+        "stage": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
                                "A checked update, moved over the staged copy an earlier attempt "
                                "left."),
         "_quiet_remove": Removal(NEVER_FINISHED, {"os.remove": 1},
@@ -827,8 +842,8 @@ def test_a_live_list_counts_what_went_and_gives_the_count():
                                       next(iter(REMOVALS[file][place].kinds)))]
 
     assert not without, f"a live list with no count of what went, given as 'dropped': {without}"
-    assert len(lists) == 6, (
-        "targets, BLE reports, Meshtastic messages, survey sightings, field ring and field table")
+    assert len(lists) == 7, ("targets, BLE reports, Meshtastic messages, survey sightings, the "
+                             "event history, field ring and field table")
 
 
 def test_the_reading_finds_each_kind_by_its_place():

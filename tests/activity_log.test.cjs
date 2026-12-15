@@ -22,6 +22,36 @@ test('a command is shown as it was recorded, and says when a password was left o
     'Sent to COM8, as one of several boards: stopscan');
 });
 
+test('a command that may have reached the board says the app cannot tell, never that it was sent', () => {
+  const unsure = ' The write began and then failed, so the app cannot tell whether it reached the board.';
+  assert.equal(says('serial_command', { ip: '127.0.0.1', port: 'COM7', command: '', not_known: 'help' }),
+    'Tried to send to COM7: help.' + unsure);
+  assert.equal(says('serial_command_ws', { port: 'COM7', command: '', not_known: 'help' }),
+    'Tried to send to COM7: help.' + unsure);
+  assert.equal(says('serial_broadcast', { port: 'COM8', command: '', not_known: 'stopscan', offensive: false }),
+    'Tried to send to COM8, as one of several boards: stopscan.' + unsure);
+  assert.equal(says('serial_command', { port: 'COM7', command: '', not_known: 'join -a 3 -p [removed]',
+    secret_removed: true }),
+  'Tried to send to COM7: join -a 3 -p [removed] (a password was left out of this record).' + unsure);
+  assert.equal(says('serial_command', { port: 'COM7', command: 'help', not_known: '' }), 'Sent to COM7: help');
+});
+
+test('an arm step that may have reached the board says which step, and that the app cannot tell', () => {
+  const unsure = ' The write began and then failed, so the app cannot tell whether it reached the board.';
+  const at = { ip: '127.0.0.1', user: 'admin', port: 'COM7', answered: false, not_known: true };
+  assert.equal(says('arm_step', { ...at, step: 'disarm' }), 'Tried to send disarm to COM7.' + unsure);
+  assert.equal(says('arm_step', { ...at, step: 'confirm' }), 'Tried to send an arm code to COM7.' + unsure);
+  assert.equal(says('arm_step', { ...at, step: 'request' }),
+    'Tried to send a request for an arm code to COM7.' + unsure);
+  assert.equal(says('arm_step', { ...at, step: 'status' }),
+    'Tried to send a question about its arm state to COM7.' + unsure);
+  assert.equal(says('arm_step', { ...at, step: 'constructor' }),
+    'Tried to send a step of the arm gate to COM7.' + unsure);
+  assert.equal(says('arm_step', { step: 'disarm', not_known: true }), 'Tried to send disarm to a board.' + unsure);
+  assert.equal(says('arm_step', { ...at, step: 'disarm', not_known: 'yes' }),
+    'Sent disarm to COM7. The board did not answer about its arm state.');
+});
+
 test('the access gate is told apart from a board\'s Dead Man\'s Switch', () => {
   assert.equal(says('access_gate_unlocked', { by: 'password' }), 'The access gate was passed with the password.');
   assert.equal(says('access_gate_unlocked', { by: 'password and key' }),
@@ -33,6 +63,17 @@ test('the access gate is told apart from a board\'s Dead Man\'s Switch', () => {
     "Answered the Dead Man's Switch on COM7. The board unlocked.");
   assert.equal(says('gate_unlock', { port: 'COM7', unlocked: false }),
     "Answered the Dead Man's Switch on COM7. The board did not unlock.");
+});
+
+test('an unlock that may have reached the gate says the app cannot tell and that it may have counted', () => {
+  const unsure = ' The write began and then failed, so the app cannot tell whether the password reached ' +
+    'the board, and the gate may have counted it as a wrong attempt.';
+  assert.equal(says('gate_unlock', { ip: '127.0.0.1', user: 'admin', port: 'COM3', not_known: true }),
+    "Tried to answer the Dead Man's Switch on COM3." + unsure);
+  assert.equal(says('gate_unlock', { not_known: true }), "Tried to answer the Dead Man's Switch." + unsure);
+  assert.equal(says('gate_unlock', { port: 'COM3', not_known: 'yes' }), "Answered the Dead Man's Switch on COM3.");
+  assert.equal(says('gate_unlock', { port: 'COM3', unlocked: true, not_known: false }),
+    "Answered the Dead Man's Switch on COM3. The board unlocked.");
 });
 
 test('a start that was refused says why, and a reason with no words is still shown', () => {
@@ -154,6 +195,19 @@ test('a target that is removed by hand has its words', () => {
   assert.equal(says('target_removed', {}), 'Removed the target from the list.');
 });
 
+test('a RuView start says whether its name was checked against the server\'s list', () => {
+  assert.equal(says('ruview_recording_start', { id: 'walk_3f9a2c', exact: false, success: true, checked: true }),
+    'Asked RuView to start the recording walk_3f9a2c. Its name was checked against the server\'s list first.');
+  assert.equal(says('ruview_recording_start', { id: 'walk_3f9a2c', exact: false, success: true, checked: false }),
+    'Asked RuView to start the recording walk_3f9a2c. Its name could not be checked against the server\'s list.');
+  assert.equal(says('ruview_recording_start', { id: 'walk_3f9a2c', exact: false, success: null, checked: false }),
+    'Asked RuView to start the recording walk_3f9a2c. Its name could not be checked against the server\'s list.');
+  assert.equal(says('ruview_recording_start', { id: 'walk', exact: true, success: false, checked: true }),
+    'Asked RuView to start the recording walk. It did not. Its name was checked against the server\'s list first.');
+  assert.equal(says('ruview_recording_start', { id: 'walk', success: true }),
+    'Asked RuView to start the recording walk.', 'a record written before the check was recorded says nothing of it');
+});
+
 test('a BLE report removed by hand, and the BLE report list cleared, have their words', () => {
   assert.equal(says('ble_report_removed', { observation_id: '7' }), 'Removed a BLE report from the list.');
   assert.equal(says('ble_reports_cleared', { count: 200 }), 'The BLE report list was cleared (200 reports).');
@@ -165,6 +219,18 @@ test('a BLE history cleared by hand has its words', () => {
   assert.equal(says('ble_history_cleared', { count: 4096 }), 'The BLE history was cleared (4096 reports).');
   assert.equal(says('ble_history_cleared', { count: 1 }), 'The BLE history was cleared (1 report).');
   assert.equal(says('ble_history_cleared', {}), 'The BLE history was cleared.');
+});
+
+test('firmware choices and clears say which name the board has', () => {
+  assert.equal(says('device_firmware_chosen', {
+    port: 'COM7', from_firmware: 'marauder', to_firmware: 'ghost-esp'
+  }), 'Chose firmware ghost-esp on COM7, instead of marauder. It is unverified.');
+  assert.equal(says('device_firmware_cleared', {
+    port: 'COM7', from_firmware: 'ghost-esp', to_firmware: 'marauder'
+  }), 'Cleared the firmware choice on COM7. The earlier name marauder is back.');
+  assert.equal(says('device_firmware_cleared', {
+    port: 'COM7', from_firmware: 'ghost-esp', to_firmware: ''
+  }), 'Cleared the firmware choice on COM7. The firmware is unknown.');
 });
 
 test('a record with no words of its own is shown with its name and what it holds', () => {
@@ -452,9 +518,114 @@ test('from another computer the card says where the log is cleared, and stops of
   await p.press('Clear the log…');
   await p.press('Clear the log');
 
-  assert.ok(all(p.root, node => node.shown && node.own === log.ELSEWHERE).length === 1);
+  assert.ok(all(p.root, node => node.shown && node.own === 'x').length === 1);
   assert.ok(!p.shown('Clear the log…') && !p.shown('Clear the log'));
   assert.ok(p.shown('Check the chain'), 'reading and checking stay');
+});
+
+// A local browser reached the app through another hostname.
+const HERE_BY_ANOTHER_NAME = "The activity log is cleared only at this computer: in the app's own window, or in a " +
+  'browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost ' +
+  'with the same port.';
+
+async function clearedWith(answer) {
+  const p = await page({ answers: { '/api/activity-log/clear': answer } });
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  return p;
+}
+const footnotes = p => all(p.root, node => node.shown && node.className === 'footnote').map(node => node.own);
+
+test('a refusal here shows the words the app sent, with the address that works', async () => {
+  const p = await clearedWith({ status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } });
+  assert.deepEqual(footnotes(p), [HERE_BY_ANOTHER_NAME]);
+  assert.equal(p.said(), '');
+});
+
+test('a refusal here with no words of its own says where the log is cleared, as before', async () => {
+  for (const body of [{ error: 'not_here' }, { error: 'not_here', message: '' }, { error: 'not_here', message: null },
+    { error: 'not_here', message: ['a list'] }, { error: 'not_here', message: 7 },
+    { error: 'not_here', message: { said: 'an object' } }]) {
+    assert.deepEqual(footnotes(await clearedWith({ status: 403, body })), [log.ELSEWHERE], JSON.stringify(body));
+  }
+});
+
+test('the words a refusal sent are shown as text, never as markup', async () => {
+  const message = '<img src=x onerror="alert(1)"> & <b>bold</b>';
+  const p = await clearedWith({ status: 403, body: { error: 'not_here', message } });
+  assert.deepEqual(footnotes(p), [message]);
+  assert.deepEqual(all(p.root, node => 'innerHTML' in node), []);
+});
+
+test('an answer that is no refusal here leaves the card as it was', async () => {
+  for (const [answer, said] of [
+    [{ status: 403, body: { error: 'not_proved', message: HERE_BY_ANOTHER_NAME } }, ''],
+    [{ status: 500, body: { error: 'cleared_in_part', message: HERE_BY_ANOTHER_NAME } }, HERE_BY_ANOTHER_NAME],
+    ['no answer', 'The app did not answer. Nothing is known to have changed.']]) {
+    const p = await clearedWith(answer);
+    const note = all(p.root, node => node.className === 'footnote' && node.own === log.ELSEWHERE);
+    assert.equal(note.length, 1, JSON.stringify(answer));
+    assert.ok(!note[0].shown, JSON.stringify(answer));
+    assert.equal(p.said(), said, JSON.stringify(answer));
+  }
+});
+
+test('only words are taken for what the app said', async () => {
+  for (const message of [7, 0, { said: 'an object' }, ['a list'], true, '']) {
+    const what = JSON.stringify(message);
+    const refused = await clearedWith({ status: 409, body: { error: 'log_busy', message } });
+    assert.equal(refused.said(), 'The app refused and gave no reason.', what);
+
+    const cleared = await clearedWith({ status: 200, body: { ...CLEARED(3).body, message } });
+    assert.equal(cleared.said(), 'The log is cleared. 3 records went. The clear was recorded in the activity log.', what);
+
+    const read = await page({ shown: { ...KEPT, full: true, message } });
+    assert.equal(read.said(), 'The activity log is full. New activity may not be written.', what);
+  }
+});
+
+const fixedSentence = p => all(p.root, node => node.className === 'footnote' && node.own === log.ELSEWHERE);
+
+test('Refresh after a refusal here lets Clear ask again, and the next refusal says its own words', async () => {
+  let clear = { status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } };
+  const p = await page({ answers: { '/api/activity-log/clear': () => clear } });
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.deepEqual(footnotes(p), [HERE_BY_ANOTHER_NAME]);
+
+  await p.press('Refresh');
+  assert.deepEqual(footnotes(p), []);
+  assert.ok(p.shown('Clear the log…'));
+  assert.equal(fixedSentence(p).length, 1, 'the note does not hold its own sentence again');
+
+  clear = { status: 403, body: { error: 'not_here' } };
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.deepEqual(footnotes(p), [log.ELSEWHERE]);
+
+  await p.press('Refresh');
+  clear = { status: 403, body: { error: 'not_here', message: 'Another refusal.' } };
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.deepEqual(footnotes(p), ['Another refusal.']);
+  assert.ok(!p.shown('Clear the log…'));
+
+  await p.press('Refresh');
+  clear = CLEARED(3);
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.equal(p.said(), 'The log is cleared. 3 records went. The clear was recorded in the activity log.');
+  assert.deepEqual(footnotes(p), []);
+});
+
+test('a read of the log the page makes on its own leaves a refusal here as it was', async () => {
+  // The log is read from anywhere, and its answer does not say where it was asked.
+  const p = await clearedWith({ status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } });
+  p.world.log = { ...KEPT, records: [] };
+  await p.card.refresh();
+  assert.deepEqual(p.rows(), []);
+  assert.deepEqual(footnotes(p), [HERE_BY_ANOTHER_NAME]);
+  assert.ok(!p.shown('Clear the log…'));
 });
 
 test('a log cleared only in part says what the app said', async () => {
@@ -547,6 +718,13 @@ test('a wordlist that is deleted has its words', () => {
   assert.equal(says('wordlist_delete', { name: 'rockyou.txt' }), 'Deleted the wordlist rockyou.txt.');
 });
 
+test('a crack of a capture file of this computer has its words', () => {
+  assert.equal(says('crack_file_run', { capture: 'own.pcap', wordlist: 'rockyou.txt', engine: 'native' }),
+    'Started cracking the capture file own.pcap of this computer with the wordlist rockyou.txt ' +
+    '(native engine).');
+  assert.equal(says('crack_file_run', {}), 'Started cracking a capture file of this computer.');
+});
+
 test('a log file that is deleted has its words', () => {
   assert.equal(says('log_file_delete', { name: 'cyber-controller-1.log' }), 'Deleted the log file cyber-controller-1.log.');
 });
@@ -602,6 +780,21 @@ test('an intent says when a password was left out of its record', () => {
     'reached the board: join -a 3 -p [removed]. A password was left out of this record.');
   assert.equal(says('broadcast_intent', { ...one, command: 'scanall', status: 'sent', secret_removed: 'yes' }),
     'Sent the intent Join to COM7: scanall.');
+});
+
+test('a STOP ALL whose firmware was not proven says so once, before a password left out', () => {
+  const stop = { port: 'COM7', verb: 'stop_all', label: 'STOP ALL', offensive: false, boards: 1,
+    command: 'AT+STOP', status: 'sent', written: 1, of: 1 };
+  const sent = 'Sent the intent STOP ALL to COM7: AT+STOP.';
+  const doubt = ' STOP ALL sent the stop line of the firmware the app remembered for this board. The app had no ' +
+    'proof that the board ran that firmware, so the board may not have taken that line and may still be ' +
+    'transmitting.';
+  assert.equal(says('broadcast_intent', { ...stop, firmware_unproven: true }), sent + doubt);
+  assert.equal(says('broadcast_intent', { ...stop, firmware_unproven: true, secret_removed: true }),
+    sent + doubt + ' A password was left out of this record.');
+  for (const firmware_unproven of ['true', 1, false, null, undefined]) {
+    assert.equal(says('broadcast_intent', { ...stop, firmware_unproven }), sent);
+  }
 });
 
 test('a diagnostics report that was downloaded has its words, with its size and nothing of it', () => {
@@ -815,4 +1008,11 @@ test('the clear record field supplies its words when the server has no message',
     await p.press('Clear the log');
     assert.match(p.said(), expected);
   }
+});
+
+test('an update asked for and handed over is said as that, and never as installed', () => {
+  assert.equal(says('update_install_started', { ip: '127.0.0.1', tag: 'v9.9.9' }),
+    'Asked to download and check the update v9.9.9.');
+  assert.equal(says('update_handed_over', { ip: '127.0.0.1', tag: 'v9.9.9' }),
+    'The update v9.9.9 was handed to the helper that puts it in place after the app has closed.');
 });

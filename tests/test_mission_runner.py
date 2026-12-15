@@ -8,6 +8,7 @@ import logging
 import pytest
 
 from src.core import safety
+from src.core.device_manager import SendRefused
 from src.core.mission_planner import MissionContext, plan_mission
 from src.core.mission_runner import (
     MissionRefused,
@@ -30,7 +31,7 @@ class RecordingSender:
 
     def __call__(self, port: str, command: str) -> None:
         if command == self._fail_on:
-            raise RuntimeError(f"boom on {command}")
+            raise SendRefused(f"boom on {command}")
         self.sent.append((port, command))
 
 
@@ -126,6 +127,19 @@ def test_a_refused_command_password_is_absent_from_debug_log(caplog):
     debug = [record.getMessage() for record in caplog.records if record.levelno == logging.DEBUG]
     assert len(debug) == 1 and "hunter2" not in debug[0]
     assert debug == ["mission 'm': refused command begins: join"]
+
+
+def test_a_refused_command_password_is_absent_from_debug_log(caplog):
+    command = "join -a 3 -p hunter2 and more"
+    mission = _mission(MissionStep("COM3", command))
+    caplog.set_level(logging.DEBUG, logger="src.core.mission_runner")
+
+    run, sends, _naps = _run(mission, classify=lambda _command: "lab-only")
+
+    assert sends.sent == [] and run.refused[0].command == command
+    debug = [record.getMessage() for record in caplog.records if record.levelno == logging.DEBUG]
+    assert len(debug) == 1 and "hunter2" not in debug[0]
+    assert debug == ["mission 'm': the refused command with details: join -a 3 -p [removed]"]
 
 
 def test_offensive_verb_runs_when_port_armed():
@@ -229,7 +243,8 @@ def test_send_failure_marks_failed_and_stops_chain():
     sends = RecordingSender(fail_on="boom")
     runner = MissionRunner(sends, classify=lambda cmd: "", sleep=lambda _s: None)
     run = runner.run(plan_mission(mission))
-    assert [r.status for r in run.results] == [StepStatus.SENT, StepStatus.FAILED]
+    assert [r.status for r in run.results] == [
+        StepStatus.SENT, StepStatus.FAILED, StepStatus.NOT_RUN]
     assert sends.sent == [("COM3", "scan")]
     assert not run.ok
     assert "boom" in run.failed[0].detail
@@ -295,10 +310,23 @@ def test_device_manager_sender_sends_a_step_of_the_mission_a_person_ran():
     assert manager.origins == [Origin.STEP]
 
 
-def test_device_manager_sender_raises_without_connection():
+def test_device_manager_sender_refuses_a_port_without_connection():
     send = device_manager_sender(_FakeDM({}))
-    with pytest.raises(RuntimeError, match="No open connection"):
+    with pytest.raises(SendRefused) as refused:
         send("COM3", "scan")
+    assert str(refused.value) == "No open connection to COM3. Nothing was sent."
+
+
+def test_a_step_to_a_port_without_connection_failed_and_sent_nothing():
+    manager = _FakeDM({})
+    mission = _mission(MissionStep("COM3", "scan"), MissionStep("COM3", "list"))
+
+    run = MissionRunner(device_manager_sender(manager), classify=lambda _c: "",
+                        sleep=lambda _s: None).run(plan_mission(mission))
+
+    assert [r.status for r in run.results] == [StepStatus.FAILED, StepStatus.NOT_RUN]
+    assert run.results[0].detail == "SendRefused: No open connection to COM3. Nothing was sent."
+    assert manager.origins == []
 
 
 def test_format_plan_marks_refused_and_runnable():
