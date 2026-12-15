@@ -489,10 +489,14 @@ window.CCViews["device-fw"] = function (ctx) {
           return sel.dataset.profile === profile;
         });
         var mode = retryMode || (modeSelect ? modeSelect.value : "");
+        var backupChoice = Array.from(document.querySelectorAll(".fw-pre-backup")).find(function (input) {
+          return input.dataset.profile === profile;
+        });
+        var preBackup = Boolean(backupChoice && backupChoice.checked);
         if (!Object.hasOwn(modeReview, mode)) return;
         var review = modeReview[mode];
         var target = portless ? "the device found by its tool" : fwPort;
-        if (!window.confirm("Flash " + profile + " to " + target + "?\n\n" + review + "\n\nThis overwrites the device firmware and cannot be undone mid-write." + (portless ? "" : "\n\n" + bootHelp))) return;
+        if (!window.confirm("Flash " + profile + " to " + target + "?\n\n" + review + (preBackup ? "\n\nFirst back up the board. A failed backup stops before flashing." : "") + "\n\nThis overwrites the device firmware and cannot be undone mid-write." + (portless ? "" : "\n\n" + bootHelp))) return;
         if (modeRetry) modeRetry.hidden = true;
         if (modeResult) modeResult.textContent = "";
         retryJob = null;
@@ -504,6 +508,7 @@ window.CCViews["device-fw"] = function (ctx) {
         if (!jobs.has(current)) showJob(job);
         ensureSocket();
         var request = { port: job.port, profile_id: profile, variant: variant };
+        if (preBackup) request.pre_backup = true;
         var driveChoice = portless ? window.CCUF2?.takeDrive() : "";
         if (driveChoice) request.uf2_drive = driveChoice;
         if (mode) request.mode = mode;
@@ -639,6 +644,7 @@ window.CCViews["device-fw"] = function (ctx) {
             lastLine.textContent = message;
           } else appendLine(logEl, kind, message);
         }
+        if (d.backup_name) appendLine(logEl, "rx", "Backup saved: " + d.backup_name);
         if (bar) bar.style.width = ending.cls === "ok" ? "100%" : "0";
         if (pctEl) pctEl.textContent = ending.cls === "ok" ? "100%" : "";
         setStatusLine(ending.text, ending.cls);

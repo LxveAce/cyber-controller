@@ -799,6 +799,8 @@ ASKED_NOW = [
     field_row("api_flash", "POST", "/api/flash", {"profile_id": "Meshtastic",
                                                  "variant": "rak4631", "unproven": True,
                                                  "uf2_drive": "an-identified-drive"}),
+    field_row("api_flash", "POST", "/api/flash", {"profile_id": "ESP32 Marauder",
+                                                 "pre_backup": True}),
     trail_row("api_map_trails", "GET", "/api/maps/trails", "known", []),
     trail_row("api_map_trail_open", "GET", "/api/maps/trails/test.geojson", "load", []),
     trail_row("api_map_trail_save", "POST", "/api/maps/trails", "save", "test.geojson"),

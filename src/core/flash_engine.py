@@ -108,6 +108,7 @@ class FlashOutcome:
     #: How the work was stopped where its tool did not end by itself: ``STOPPED_SILENT`` when
     #: the app ended a tool that printed nothing for too long. Empty otherwise.
     stopped: str = ""
+    backup_name: str = ""
     # Flash outcomes compare by result, regardless of which release was written.
     #: The release of what was written, by its tag: the release of the kept copy, where it was
     #: one. Empty where nothing was written.
@@ -1446,6 +1447,7 @@ class FlashEngine:
         progress_callback: ProgressCallback | None = None,
         *,
         work_id: str = "",
+        pre_backup: bool = False,
     ) -> FlashOutcome:
         """Report the refusal reason, any builds to choose from, the detected chip and
         whether esptool verified its writes. *work_id* comes from the route. ``flash``
@@ -1453,16 +1455,43 @@ class FlashEngine:
         """
         # _do_flash keeps the shape its stand-ins have, so the id goes to it on the thread.
         self._here.work_id = work_id
+        if pre_backup:
+            return _as_outcome(self._do_flash(port, profile, progress_callback, pre_backup=True))
         return _as_outcome(self._do_flash(port, profile, progress_callback))
 
     def _do_flash(
-        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
+        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None,
+        *, pre_backup: bool = False,
     ) -> FlashOutcome:
         backend = self._backend_for(profile)
         try:
             # A flash with no port is held under its tool, which finds its board itself.
             with self._port_guard(port or flash_backends.held_as(backend), "flash",
                                   vars(self._here).pop("work_id", "")):
+                backup_name = ""
+                if pre_backup:
+                    if not port or backend != "esptool":
+                        return FlashOutcome(False, "A pre-flash backup needs an esptool serial port. Nothing was written.", wrote=False)
+                    if progress:
+                        progress(0, "Backing up the board before flashing")
+                    with self._lock:
+                        self._status = FlashStatus.BACKING_UP
+                    try:
+                        backup = self._backup_into_the_store(
+                            port, lambda _pct, msg: progress(0, msg) if progress else None,
+                            "before flash", 921600)
+                    except Exception:
+                        log.exception("pre-flash backup failed")
+                        backup = BackupOutcome(False, message="The backup could not finish.")
+                    if not backup.ok or backup.size_detected is not True:
+                        reason = backup.message or "The board's flash size could not be confirmed."
+                        with self._lock:
+                            self._status = FlashStatus.ERROR
+                        return FlashOutcome(False, f"Pre-flash backup did not pass: {reason} Nothing was written.",
+                                            wrote=False, backup_name=backup.name)
+                    backup_name = backup.name
+                    if progress:
+                        progress(0, f"Backup saved as {backup_name}. Starting flash")
                 with self._lock:
                     self._status = FlashStatus.FLASHING
                 try:
@@ -1493,7 +1522,7 @@ class FlashEngine:
                     outcome = FlashOutcome(False)
                 with self._lock:
                     self._status = FlashStatus.DONE if outcome.ok else FlashStatus.ERROR
-                return outcome
+                return replace(outcome, backup_name=backup_name)
         except _PortBusy as taken:
             if not port:
                 return replace(self._refused(progress, flash_backends.another_flash(backend)),
@@ -1627,7 +1656,6 @@ class FlashEngine:
         if cancelled := self._cancelled_here(progress, chip):
             return cancelled
         name = variant["name"]
-        # The record beside the download names the firmware, its release and the build.
         build = {**variant, "firmware": core_id, "release": tag}
         if not_asked is None:
             try:

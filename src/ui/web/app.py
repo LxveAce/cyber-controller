@@ -2756,6 +2756,12 @@ def create_app(
         data = _json_body()
         port = str(data.get("port", ""))
         profile_name = str(data.get("profile_id", ""))
+        pre_backup = data.get("pre_backup", False)
+        if not isinstance(pre_backup, bool):
+            return jsonify({"error": "pre_backup must be true or false"}), 400
+        if pre_backup:
+            gate_api.asked_here(bool(host_shell_loopback), bool(trusted_proxy_ips),
+                                "A pre-flash backup is requested")
 
         if not profile_name:
             return jsonify({"error": "profile_id is required"}), 400
@@ -2771,6 +2777,8 @@ def create_app(
         # UF2 for some Meshtastic boards. Unproven firmware needs explicit consent.
         requested_variant = str(data.get("variant", "")).strip()
         (row,) = flash_badges.rows(paths={profile_name: profile_path}, build=requested_variant)
+        if pre_backup and (row.backend != "esptool" or row.port == "none"):
+            return jsonify({"error": "Pre-flash backup needs an esptool serial port."}), 400
         refused = flash_list_api.refusal(row, data.get("unproven"))
         if refused:
             return jsonify(refused), 409
@@ -2846,8 +2854,9 @@ def create_app(
         def flash_thread() -> None:
             if left_alone:
                 progress_cb(0, flash_backends.left_alone(row.backend, left_alone))
+            options = {"pre_backup": True} if pre_backup else {}
             outcome = flash_engine.flash_outcome(port, profile, progress_callback=progress_cb,
-                                                 work_id=flash_id)
+                                                 work_id=flash_id, **options)
             if outcome.busy:
                 # A final flash_progress event would also end the running flash for
                 # listeners that follow only the port.
@@ -2877,6 +2886,7 @@ def create_app(
                     "not_asked": outcome.not_asked,
                     "wait_until": outcome.wait_until,
                     "stopped": outcome.stopped,
+                    **({"backup_name": outcome.backup_name} if outcome.backup_name else {}),
                 },
             )
 

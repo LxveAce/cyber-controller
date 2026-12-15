@@ -86,6 +86,10 @@
                   </label>
                   <span class="field-note fw-mode-review" role="status">The profile chooses the mode and may erase the whole flash. Settings and user data are not guaranteed to remain.</span>
                   {% endif %}
+                  {% if row.backend == 'esptool' and row.port != 'none' %}
+                  <label class="field-note"><input class="fw-pre-backup" type="checkbox" data-profile="{{ row.name }}"> Back up this board before flashing</label>
+                  <span class="field-note">Available on this computer with remote access off. If the backup fails or the flash size is unknown, nothing is written.</span>
+                  {% endif %}
                   <button class="btn sm green fw-flash" data-profile="{{ row.name }}" data-port="{{ row.port }}">Flash</button>
                   {% if row.port == 'none' %}<span class="field-note">This tool finds its device without a serial port selection.</span>{% endif %}
                   <div style="grid-column:1/-1;min-width:0;width:100%;overflow-wrap:anywhere">
