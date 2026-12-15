@@ -67,7 +67,8 @@ def test_capture_seeds_history_then_appends_live_rows(tmp_path):
     library = CaptureLibrary(tmp_path)
     frames = [(START + 0.25, FRAME)]
     stem = library.start([("ABC123", "", FAR), ("abc123", " AC ", NEAR)], frames)
-    assert stem == STEM and frames == []
+    assert stem == STEM
+    assert frames == [(START + 0.25, FRAME)]
     library.add_point(("DEF456", "", FAR))
     library.add_frame(1, FRAME)
     assert library.recover() == [] and library.list() == []

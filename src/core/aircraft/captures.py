@@ -155,8 +155,6 @@ class CaptureLibrary:
             files.atomic_write(self._part(stem, "track"), track)
             files.atomic_write(self._part(stem, "avr"), raw)
             self._active = _Capture(stem, base, len(track) + len(raw), time.monotonic(), shift)
-            if isinstance(frames, list):
-                frames.clear()
             self._check_limits()
             return stem
 
