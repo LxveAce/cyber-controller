@@ -635,6 +635,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A UF2 bootloader drive is found when its top-level `INFO_UF2.TXT` file uses uppercase, lowercase or mixed-case ASCII letters. The board's Model and Board-ID come from the file that was found.
 - A UF2 drive with two information files whose names differ only by case is refused before the firmware copy. The answer says to keep one information file on that drive.
 - An Nmap scan whose tool ends between exit checks now keeps its hosts and reports the exit code. If the code cannot be read after the tool ends, the scan fails with that uncertainty in its message.
+- In the workspace, an attack by number on a Marauder board (Deauth AP, Probe Flood, Deauth Client's AP, Evil Portal) asks for Safety confirmation before writing anything. After a yes, or at once when confirmation is off, it asks the board which network that number is, with `info -a` and the number. None of the attack is sent when the board names another network, gives no whole answer, or another line is written to that port during the wait. The run answers 409 and says what the app saw. The list of actions shows the question as `check`, and a check that went has its own activity record. A matching answer is in the sent run's note and is not taken as sure, since a device nearby can write it. The wait holds no port, so a typed line, a stop, a disarm, or another action can go through before the app decides whether to send the attack. Stop a running scan first, as its rows break the answer.
 
 ## [2.0.1] — 2026-09-04
 
