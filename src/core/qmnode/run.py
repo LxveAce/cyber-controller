@@ -1,0 +1,155 @@
+"""Plan and run scanner nodes through their acknowledged links."""
+
+from __future__ import annotations
+
+import threading
+import time
+
+from src.core.device_manager import Origin
+from src.core.qmnode import planner, wire
+
+
+class ScannerRun:
+    def __init__(self, links, registry, ctx):
+        self._links = links
+        self._registry = registry
+        self._ctx = ctx
+        self._lock = threading.RLock()
+        self._wake = threading.Event()
+        self._halt = threading.Event()
+        self._worker = None
+        self._unsubscribe = None
+        self._session_id = None
+        self._request = {}
+        self._plans = {}
+        self._states = {}
+        self._running = False
+
+    def start(self, session_id: str | None, request: dict) -> dict:
+        if not isinstance(request, dict):
+            return {"ok": False, "reason": "Invalid scanner request"}
+        with self._lock:
+            if self._running:
+                return {"ok": self._session_id == session_id,
+                        "reason": "Already running" if self._session_id != session_id else "",
+                        **self.status()}
+            chosen = request.get("nodes")
+            if chosen is not None and (not isinstance(chosen, list) or
+                                       any(not isinstance(key, str) for key in chosen)):
+                return {"ok": False, "reason": "Invalid node selection"}
+            bands = request.get("bands")
+            if bands is not None and (not isinstance(bands, (list, tuple)) or
+                                      any(band not in ("2.4", "5") for band in bands)):
+                return {"ok": False, "reason": "Invalid bands"}
+            if not isinstance(request.get("country", "US"), str) or type(request.get("ble", False)) is not bool:
+                return {"ok": False, "reason": "Invalid scanner options"}
+            self._request = dict(request)
+            self._session_id = session_id
+            self._running = True
+            self._halt.clear()
+            self._wake.clear()
+            self._plans = {}
+            self._states = {}
+            self._unsubscribe = self._links.on_record(self._on_record)
+        self._reconcile()
+        with self._lock:
+            self._worker = threading.Thread(target=self._watch, daemon=True)
+            self._worker.start()
+        return {"ok": True, **self.status()}
+
+    def _on_record(self, port, source, record, received_at):
+        if isinstance(record, (wire.Hello, wire.Ack, wire.Status, wire.Member, wire.Relayed)):
+            self._wake.set()
+
+    def _watch(self):
+        while not self._halt.is_set():
+            self._wake.wait(1.0)
+            self._wake.clear()
+            if not self._halt.is_set():
+                self._reconcile()
+
+    def _reconcile(self):
+        with self._lock:
+            if not self._running or self._halt.is_set():
+                return
+            nodes = [node.to_json() for node in self._registry.snapshot()]
+            chosen = self._request.get("nodes")
+            if chosen is not None:
+                nodes = [node for node in nodes if node["id"] in chosen]
+            ready = [node for node in nodes if node["link_state"] == "ready"
+                     and self._links.reach(node["id"])]
+            try:
+                plans = planner.plan(ready, self._request.get("country", "US"),
+                                     self._request.get("bands"),
+                                     self._request.get("ble", False), self._plans)
+            except (TypeError, ValueError):
+                return
+            for node_id, plan in plans.items():
+                state = self._states.get(node_id, {})
+                if state.get("version") == plan.version and state.get("plan_state") in (
+                        "accepted", "sent") or (
+                        state.get("version") == plan.version and
+                        str(state.get("plan_state", "")).startswith("rejected:")):
+                    continue
+                self._plans[node_id] = plan
+                args = (plan.version, plan.country, f"{plan.mask24:04X}",
+                        f"{plan.mask5:X}", plan.active_min_ms, plan.active_max_ms,
+                        plan.passive_ms, int(plan.ble))
+                ticket = self._links.send(node_id, "PLAN", *args, origin=Origin.STEP)
+                self._states[node_id] = {"version": plan.version, "plan_state": "sent",
+                                         "run_state": "idle"}
+                if ticket.wait(3.0) != "ok":
+                    detail = ticket.detail if ticket.state == "err" else ticket.state
+                    self._states[node_id]["plan_state"] = f"rejected:{detail}" if ticket.state == "err" else detail
+                    continue
+                self._states[node_id]["plan_state"] = "accepted"
+                started = self._links.send(node_id, "START", origin=Origin.STEP)
+                outcome = started.wait(3.0)
+                self._states[node_id]["run_state"] = (
+                    "run" if outcome == "ok" else
+                    "starting" if outcome in ("waiting", "unanswered") else outcome)
+
+    def stop(self) -> dict:
+        with self._lock:
+            if not self._running:
+                return {"ok": True, **self.status()}
+            self._halt.set()
+            self._wake.set()
+            worker = self._worker
+        if worker and worker is not threading.current_thread():
+            worker.join(timeout=3.0)
+        with self._lock:
+            tickets = {key: self._links.send(key, "STOP", origin=Origin.STEP)
+                       for key, state in self._states.items()
+                       if state["run_state"] in ("run", "starting")}
+            deadline = time.monotonic() + 3.0
+            for key, ticket in tickets.items():
+                self._states[key]["run_state"] = (
+                    "idle" if ticket.wait(max(0.0, deadline - time.monotonic())) == "ok"
+                    else ticket.state)
+            if self._unsubscribe:
+                self._unsubscribe()
+                self._unsubscribe = None
+            self._running = False
+            self._worker = None
+            self._session_id = None
+            return {"ok": True, **self.status()}
+
+    def status(self) -> dict:
+        with self._lock:
+            return {"running": self._running, "session_id": self._session_id,
+                    "nodes": {key: dict(value) for key, value in self._states.items()}}
+
+    def cancel_all(self):
+        self.stop()
+
+    def close(self):
+        self.stop()
+
+
+def build(ctx):
+    links = ctx.service("qm_links")
+    registry = ctx.service("node_registry")
+    if links is None or registry is None:
+        return None
+    return ScannerRun(links, registry, ctx)
