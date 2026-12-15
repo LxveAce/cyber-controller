@@ -1,3 +1,4 @@
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -24,6 +25,62 @@ def fleet(rows=()):
     ctx = SimpleNamespace(load_settings=lambda: {"scanners": {"nodes": list(rows)}},
                           patch_settings=patches.append)
     return registry.build(ctx), patches
+
+
+def test_saved_node_before_first_report_and_worldwide_country_round_trip():
+    nodes, _ = fleet([{"id": BOARD, "name": "Front"}])
+    absent, = nodes.saved()
+    assert nodes.snapshot() == [absent]
+    assert (absent.id, absent.link_state, absent.last_heard_at) == (BOARD, "unplugged", None)
+    assert absent.board == absent.country == ""
+    assert ScannerNode.from_json(absent.to_json()) == absent
+
+    nodes.apply(PORT, replace(hello(), country="01"), 100)
+    heard, = nodes.snapshot()
+    assert (heard.id, heard.name, heard.country, heard.board) == (BOARD, "Front", "01", "c3")
+    assert ScannerNode.from_json(heard.to_json()) == heard
+
+
+def test_plan_result_belongs_to_one_connection_and_boot():
+    nodes, patches = fleet([{"id": BOARD}])
+    nodes.apply(PORT, hello(), 100)
+    nodes.apply(PORT, wire.Ack(7, "HELLO", "ok", ""), 101)
+    nodes.set_plan_state(CHILD, 1, "sent")
+    for version, state in ((1, "sent"), (1, "accepted"), (2, "rejected:country")):
+        nodes.set_plan_state(BOARD, version, state)
+        nodes.apply(PORT, hello(), 102)
+        node, = nodes.snapshot()
+        assert (node.health.plan_version, node.health.plan_state) == (version, state)
+
+    nodes.apply(PORT, wire.Status(8, 5000, 1, 100, 2, 0, 0, 1, 51000, "run"), 103)
+    assert nodes.snapshot()[0].health.plan_version == 2
+    nodes.apply(PORT, wire.Note(0, "boot"), 104)
+    health = nodes.snapshot()[0].health
+    assert (health.plan_version, health.plan_state) == (None, "none")
+
+    nodes.set_plan_state(BOARD, 3, "sent")
+    nodes.disconnect(PORT)
+    nodes.set_plan_state(BOARD, 3, "accepted")
+    health = nodes.snapshot()[0].health
+    assert (health.plan_version, health.plan_state) == (None, "none")
+    assert not patches
+
+
+def test_hub_switch_and_disable_remember_the_last_wired_node():
+    nodes, patches = fleet([{"id": BOARD, "name": "Front", "ble": True}])
+    nodes.set_hub(BOARD)
+    assert nodes.snapshot()[0].is_hub and nodes.last_hub() == BOARD
+    nodes.apply(PORT, hello(CHILD), 100)
+    nodes.set_hub(CHILD)
+    first, second = nodes.snapshot()
+    assert not first.is_hub and first.name == "Front" and first.ble_enabled
+    assert second.is_hub and second.role == "hub"
+    restored = registry.NodeRegistry(lambda: patches[-1], patches.append)
+    assert [n.id for n in restored.saved() if n.is_hub] == [CHILD]
+    restored.set_hub(None)
+    assert restored.last_hub() == CHILD
+    restarted = registry.NodeRegistry(lambda: patches[-1], patches.append)
+    assert restarted.last_hub() == CHILD and not any(n.is_hub for n in restarted.snapshot())
 
 
 def test_discovery_preferences_and_disconnect():

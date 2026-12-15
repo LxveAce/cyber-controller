@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from threading import RLock
 
+from ..field.codec import integer
 from ..field.node import NodeHealth, ScannerNode
 from ..field.source import SourceRef
 from . import wire
@@ -13,6 +14,7 @@ from .feed import AIR_LATE_MS
 
 _LIMITS = {"wired": 8, "wireless": 17, "total": 20}
 _ID = re.compile(r"[0-9a-f]{12}")
+_PLAN_FIELD = re.compile(r"[a-zA-Z0-9_]{1,55}")
 _LIGHTS = {
     "c3": {"ws2812,8", "gpio,8,1"},
     "c5": {"gpio,27,1", "ws2812,27", "gpio,28"},
@@ -132,13 +134,16 @@ class _Link:
     rssi: int | None = None
     state: str = "found"
 
+    def forget_plan(self):
+        self.health = replace(self.health, plan_version=None, plan_state="none")
+
     def report(self, record, at):
         self.heard, self.activity = at, time.monotonic()
+        h = self.health
         if isinstance(record, wire.Hello):
             self.hello = record
-            self.health = replace(self.health, plan_version=record.plan_version, run_state=record.state)
+            self.health = replace(h, plan_version=_reported_version(h, record), run_state=record.state)
             return
-        h = self.health
         if self.expected is not None:
             gap, restart = wire.seq_gap(self.expected, record.seq)
             if restart and record.seq != ((self.expected - 1) & 0xFFFFFFFF):
@@ -153,7 +158,7 @@ class _Link:
                 h, uptime_ms=record.uptime_ms, sweeps=record.sweeps,
                 last_sweep_ms=record.last_sweep_ms, networks=record.networks,
                 devices=record.devices, board_dropped=record.dropped,
-                plan_version=record.plan_version, free_heap=record.free_heap, run_state=record.state,
+                plan_version=_reported_version(h, record), free_heap=record.free_heap, run_state=record.state,
             )
         elif isinstance(record, wire.Ack):
             self.state = "ready"
@@ -199,6 +204,13 @@ class _Link:
         )
 
 
+def _reported_version(health, record):
+    # A board can still report the previous plan while the new one is pending or rejected.
+    if health.plan_state != "none":
+        return health.plan_version
+    return record.plan_version or None
+
+
 def _acknowledged(health, record, at):
     ack = {"result": record.result, "detail": record.detail, "at": at}
     health = replace(health, last_acks={**health.last_acks, record.command: ack})
@@ -208,7 +220,7 @@ def _acknowledged(health, record, at):
             if re.fullmatch(r"[0-9]{1,10}", record.detail):
                 version = int(record.detail)
             return replace(health, plan_state="accepted", plan_version=version)
-        reason = record.detail if re.fullmatch(r"[a-zA-Z0-9_]{1,55}", record.detail) else "unknown"
+        reason = record.detail if _PLAN_FIELD.fullmatch(record.detail) else "unknown"
         return replace(health, plan_state=f"rejected:{reason}")
     if record.ok and record.command in ("START", "STOP"):
         return replace(health, run_state="run" if record.command == "START" else "idle")
@@ -226,6 +238,38 @@ class NodeRegistry:
 
     def limits(self) -> dict:
         return _LIMITS.copy()
+
+    def set_plan_state(self, node_id: str, version: int, state: str) -> None:
+        with self._lock:
+            link = self._seen.get(node_id)
+            if not link or not link.port or link.state == "lost":
+                return
+            if state not in ("sent", "accepted") and not (
+                isinstance(state, str) and state.startswith("rejected:")
+                and _PLAN_FIELD.fullmatch(state.removeprefix("rejected:"))
+            ):
+                raise ValueError("Invalid plan state")
+            link.health = replace(link.health, plan_version=integer(version), plan_state=state)
+
+    def set_hub(self, node_id: str | None) -> None:
+        with self._lock:
+            entries = {key: row.copy() for key, row in self._saved.items()}
+            for row in entries.values():
+                row.pop("hub", None)
+                if node_id is not None:
+                    row.pop("last_hub", None)
+            if node_id is not None:
+                link = self._seen.get(node_id)
+                if entries.get(node_id, {}).get("wireless") or (link and link.wireless):
+                    raise ValueError("A wireless node cannot be the hub")
+                if node_id not in entries:
+                    if not link or not link.port:
+                        raise ValueError("Expected a known wired node")
+                    _check_room(entries, False)
+                    entries[node_id] = {"id": node_id, "name": "", "ble": False}
+                entries[node_id].update(hub=True, last_hub=True)
+            if entries != self._saved:
+                self._persist(entries)
 
     def last_hub(self) -> str | None:
         with self._lock:
@@ -332,6 +376,8 @@ class NodeRegistry:
                         child.heard = received_at - age
                     child.activity = time.monotonic() - age
                     child.state = {"lost": "lost", "new": "connecting", "up": link.state}[record.link]
+                    if child.state == "lost":
+                        child.forget_plan()
                     child.via = record.via or link.hello.node_id
                     child.hops = record.hops
                     child.rssi = record.rssi if record.rssi is not None and -127 <= record.rssi <= 0 else None
@@ -355,6 +401,7 @@ class NodeRegistry:
             for link in self._seen.values():
                 if link.port == port:
                     link.port = ""
+                    link.forget_plan()
                     if updating and not link.wireless:
                         link.state = "updating"
 
