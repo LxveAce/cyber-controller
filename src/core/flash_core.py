@@ -1569,8 +1569,6 @@ class MarauderProfile(FirmwareProfile):
 
 
 def _fetch_flashfile(rel_path: str, dest: str, on_line: Line) -> str:
-    # `dest` is a full path built from a hardcoded (non-attacker) name; download_to now takes
-    # (cache_dir, name) and re-sanitizes the name, so split the trusted dest into its parts.
     cache_dir_, name = os.path.split(dest)
     last = None
     for branch in RAW_BRANCHES:
@@ -1589,7 +1587,7 @@ def _fetch_flashfile(rel_path: str, dest: str, on_line: Line) -> str:
 #   classic ESP32 (DIV v1):     bootloader@0x1000, partitions@0x8000, boot_app0@0xE000,
 #                               app@0x10000, flash_mode dio, flash_freq 40m
 #
-# This is plain firmware flashing — no jamming functionality is added or enabled.
+# Flashing does not add or enable jamming.
 
 _DIV_API = "https://api.github.com/repos/cifertech/ESP32-DIV/releases/latest"
 _DIV_RAW_TMPL = "https://raw.githubusercontent.com/cifertech/ESP32-DIV/{branch}/{path}"
@@ -1667,8 +1665,6 @@ class Esp32DivProfile(FirmwareProfile):
 
 
 def _fetch_div_file(rel_path: str, dest: str, on_line: Line) -> str:
-    # `dest` is a full path built from a hardcoded (non-attacker) name; download_to now takes
-    # (cache_dir, name) and re-sanitizes the name, so split the trusted dest into its parts.
     cache_dir_, name = os.path.split(dest)
     last = None
     for branch in _DIV_BRANCHES:
@@ -3197,6 +3193,10 @@ _PROFILE_FILES = (
     # prerelease. Downloads require authentication. Offensive commands require arming and are
     # lab-only. Hardware flashing requires owner approval pending validation.
     "lxveos.json",
+    # Quartermaster Node (valleytechsolutions/Quartermaster, GPL-3.0-only) stores images in the
+    # repository with upstream SHA-256 digests. The merged images are for first installs.
+    # Preserving settings during an update requires reading the board's partition table.
+    "quartermaster_node.json",
 )
 
 

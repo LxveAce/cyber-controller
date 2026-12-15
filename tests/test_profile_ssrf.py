@@ -55,13 +55,4 @@ def test_runtime_chokepoint_blocks_evil_api():
 
 
 def test_bundled_profiles_all_pass_url_validation():
-    # Every shipped profile uses allowlisted hosts -> none rejected at load; registry intact.
-    # 38 = 18 original + trex/mclite/bit_pirate + hydra32 + flipper_roguemaster + m5stick_nemo +
-    # esp8266_deauther + m5gotchi/porkchop + esp32_wifi_pentest + wifi_duck + nrf_bluenullifier2 +
-    # bluestress + esp_at + meshcore + drone_mesh_mapper + nautilus + rnode + esp32_wardriver + ble_collector
-    # + rnode_nrf + whad_butterfly (round-2 nrf_dfu/uf2 profiles bundled into 1.7.0).
-    # + lxveos (LxveAce/lxveos ci-latest prerelease, github_release/esptool, esp32+esp32s3).
-    # + poseidon (github_release/esptool, esp32s3 Cardputer-Adv, merged single-bin @ 0x0).
-    # + m5launcher (bmorcelli/Launcher, github_release/esptool, ~70 boards, merged single-bin @ 0x0).
-    # (all drop-in JSON; github/raw hosts, or the local resolver with no URLs). ble_collector is pinned_release.
-    assert len(flash_core.PROFILES) == 48
+    assert len(flash_core.PROFILES) == 49

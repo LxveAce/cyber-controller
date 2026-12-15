@@ -36,6 +36,7 @@ CORE_ID_MAP: dict[str, str] = {
     "flipper_momentum": "momentum",
     "flipper_unleashed": "unleashed",
     "flipper_roguemaster": "roguemaster",
+    "quartermaster_node": "quartermaster-node",
     # ids that are already canonical / new profiles map to themselves; unknown -> custom
 }
 

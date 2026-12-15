@@ -6,12 +6,12 @@
 
 ### Firmware flashing and device tools for your workbench.
 
-**52 firmware profiles** across 5 flash backends, in a desktop and web interface.
+**53 firmware profiles** across 5 flash backends, in a desktop and web interface.
 
 🚧 **Under active development.** Release builds and development source can differ. Check the known limits for your hardware.
 
 [![Latest](https://img.shields.io/github/v/release/LxveAce/cyber-controller?style=for-the-badge&label=release&color=39FF14)](https://github.com/LxveAce/cyber-controller/releases)
-[![Firmwares](https://img.shields.io/badge/firmware%20profiles-52-success?style=for-the-badge)](#-supported-firmware)
+[![Firmwares](https://img.shields.io/badge/firmware%20profiles-53-success?style=for-the-badge)](#-supported-firmware)
 [![Platform](https://img.shields.io/badge/Windows%20·%20Linux%20·%20macOS%20·%20ARM-blue?style=for-the-badge)](#-interfaces)
 [![License](https://img.shields.io/github/license/LxveAce/cyber-controller?style=for-the-badge)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/LxveAce/cyber-controller?style=for-the-badge&logo=github)](https://github.com/LxveAce/cyber-controller/stargazers)
@@ -77,14 +77,14 @@ Offline Vault caching is still being connected to the single-window interface: i
 
 ## 🧩 Supported firmware
 
-52 firmware profiles ship in `src/config/profiles/`. These are download and board definitions, not a bundled image library. Depending on the profile, the source is the latest upstream release, a named or pinned build, or a local file. Some entries have no downloadable image yet.
+53 firmware profiles ship in `src/config/profiles/`. These are download and board definitions, not a bundled image library. Depending on the profile, the source is the latest upstream release, a named or pinned build, or a local file. Some entries have no downloadable image yet.
 
 Check the exact board variant before flashing, especially for display, pinout and flash-size differences. The app reads the chip from the board and cannot tell which board that chip is on. Where a firmware has several builds for the chip, it stops before writing and asks which one.
 
 > [Hardware Guides](https://github.com/LxveAce/cyber-controller-guides) contains selected firmware, operating-system, and detector guides with PDF copies. Coverage is incomplete; check the guide repository for the hardware you need.
 
 <details>
-<summary><b>See all 52 firmware profiles</b> (click to expand)</summary>
+<summary><b>See all 53 firmware profiles</b> (click to expand)</summary>
 
 <br>
 
@@ -113,6 +113,7 @@ Check the exact board variant before flashing, especially for display, pinout an
 | **Sky-Spy** | Drone Remote-ID sniffer | ESP32-S3 / C5 | esptool |
 | **Drone Mesh Mapper** | Passive WiFi drone Remote-ID detector, RX-only (mesh node-relay) | ESP32-C3 / S3 (Xiao) | esptool (merged) |
 | **ESP32 Dual-Band Wardriver** | Passive 2.4+5 GHz WiFi/BLE WiGLE logger (RX-only, SD) | ESP32-C5-DevKitC-1 | esptool (pinned) |
+| **Quartermaster Node** | Wi-Fi/BLE scanner node (a flash is a first install and clears the node's settings) | ESP32-C5 / C3 / C6 / S3 (Seeed XIAO, Espressif DevKit) | esptool (SHA-256-pinned) |
 | **ESP32 BLE Collector** | Passive BLE advert logger to SD (app-only update) | M5Stack Core2/Fire/Basic, Odroid-GO, CoreS3 | esptool (pinned) |
 | **RNode (nRF52)** | Reticulum LoRa transport (nRF52840) | RAK4631 / T-Echo / Heltec T114 | nrf_dfu (Nordic DFU) |
 | **WHAD ButteRFly** | Multi-protocol BLE/Zigbee/ESB/Unifying/Mosart/ANT research fw | nRF52840 (Nordic dongle / Makerdiary MDK) | nrf_dfu / uf2 |
