@@ -554,7 +554,8 @@ def test_the_ruview_guide_names_only_controls_the_page_builds_and_each_has_its_r
         assert name in named, f"The guide does not say what {name} does."
     assert {path for path, _method in calls} == {
         "/api/ruview/config", "/api/ruview/state", "/api/ruview/recordings",
-        "/api/ruview/recording/start", "/api/ruview/recording/stop"}
+        "/api/ruview/recording/start", "/api/ruview/recording/stop",
+        "/api/ruview/profile/select", "/api/ruview/capabilities"}
     for path, method in calls:
         _route(app, path, method)
 
