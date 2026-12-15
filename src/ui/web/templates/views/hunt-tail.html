@@ -1,6 +1,16 @@
     <div class="sub" data-sub="tail" id="subpanel-hunt-tail" role="tabpanel" aria-labelledby="subtab-hunt-tail"><div class="card"><h3><span class="t">Follower / Tail Detection</span><span class="r">counter-surveillance</span></h3>
-      <div class="footnote" style="margin:-4px 0 10px">Flags a device that keeps reappearing near you across time. Awareness-first &#8212; it never confirms a follower and never acts. Method: ArgeliusLabs/Chasing-Your-Tail-NG (MIT).</div>
-      <div class="between" style="margin-bottom:8px"><span>Min persistence <b class="mono">0.50</b></span><span id="tail-summary" class="dim">&#8212;</span></div>
-      <div class="tail-scroll" tabindex="0" role="region" aria-label="Repeated device observations"><table class="tail-table"><thead><tr><th>Device</th><th>Label</th><th class="r">Persistence</th><th class="r">Windows</th></tr></thead>
-        <tbody id="tail-rows"><tr><td class="off" colspan="4">no persistent followers &#8212; a device must reappear across time windows to flag</td></tr></tbody></table></div>
+      <p class="field-note">Persistence is the fraction of recent time windows in which a device appeared. A score of 0.50 means half. This view never confirms a follower and never acts on a device. Method by ArgeliusLabs/Chasing-Your-Tail-NG (MIT).</p>
+      <div class="field-row">
+        <label for="tail-threshold">Minimum persistence</label>
+        <input id="tail-threshold" type="range" min="0" max="1" step="0.01" value="0.50">
+        <output id="tail-value" for="tail-threshold">0.50</output>
+        <span id="tail-summary" class="field-state" role="status"></span>
+      </div>
+      <p id="tail-scope" class="field-note">The threshold and ignored personal devices apply only to this tab.</p>
+      <div class="tail-scroll" tabindex="0" role="region" aria-label="Repeated device observations"><table class="tail-table"><thead><tr><th>Device</th><th>Label</th><th class="r">Persistence</th><th class="r">Windows</th><th>Personal device</th></tr></thead>
+        <tbody id="tail-rows"></tbody></table></div>
+      <details id="tail-ignored" hidden>
+        <summary>Ignored personal devices (<span id="tail-ignored-count">0</span>)</summary>
+        <div id="tail-restore" class="field-actions"></div>
+      </details>
     </div></div>

@@ -3991,11 +3991,15 @@ def create_app(
     @app.route("/api/tails")
     @requires_auth
     def api_tails():
-        """Follower/tail detection: personal devices (BLE/clients) that keep reappearing across
-        recent time windows, strongest-first. Awareness-only — it flags, never acts. Empty until a
-        device actually reappears; wall-clock-free scorer (we pass time.time())."""
+        """List BLE devices and clients meeting this viewer's minimum persistence, strongest first."""
+        minimum = 0.5
+        if "min_persistence" in request.args:
+            minimum = request.args.get("min_persistence", type=float)
+            if (len(request.args.getlist("min_persistence")) != 1
+                    or minimum is None or not 0 <= minimum <= 1):
+                return jsonify({"error": "Supply one min_persistence value from 0 to 1"}), 400
         try:
-            hits = tail_tracker.tails(time.time(), min_persistence=0.5)
+            hits = tail_tracker.tails(time.time(), min_persistence=minimum)
         except Exception:
             log.exception("tail read failed")
             hits = []
