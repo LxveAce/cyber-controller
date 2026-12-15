@@ -201,6 +201,8 @@ window.CCViews["device-dash"] = function (ctx) {
     connection.textContent = "";
     connection.classList.toggle("on", !!(show && selDev.connected && status === "ready"));
     if (show) connection.textContent = (ctx.connectionLine || connectionText)(selDev);
+    var arrivalNote = document.getElementById("sel-arrival-note");
+    if (arrivalNote) arrivalNote.textContent = show ? (selDev.arrival_note || "") : "";
     document.getElementById("sel-readiness").textContent = show && status === "ready" ? readinessText(selDev) : "";
     var detected = document.getElementById("sel-detected-chip");
     var detectedChip = show ? reportedText(selDev.detected_chip) : "";

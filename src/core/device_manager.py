@@ -382,6 +382,13 @@ def identify_on_connect_enabled() -> bool:
     return isinstance(safety, dict) and safety.get("identify_on_connect") is True
 
 
+def connect_on_arrival_enabled() -> bool:
+    from src.config.settings import load_settings
+
+    safety = load_settings().get("safety")
+    return isinstance(safety, dict) and safety.get("connect_on_arrival") is True
+
+
 def _gate_said(watch: GateWatch) -> tuple:
     """What moves when the board of *watch*'s gate answers an unlock: it refuses with a line,
     asks before an erase, or prints on. The same prompt printed again moves nothing."""
@@ -573,7 +580,10 @@ class DeviceManager:
 
         self._callback_lock = threading.Lock()
         self._on_connected: list[DeviceCallback] = []
+        self._on_arrived: list[DeviceCallback] = []
         self._on_disconnected: list[DeviceCallback] = []
+        self._manual_disconnects: set[str] = set()
+        self._arrival_notes: dict[str, str] = {}
         # The hub needs (port, conn) for both serial ports and injected links so scans reach the
         # shared pool regardless of who opened the connection.
         self._on_conn_opened: list = []
@@ -590,6 +600,34 @@ class DeviceManager:
     def on_device_connected(self, cb: DeviceCallback) -> None:
         with self._callback_lock:
             self._on_connected.append(cb)
+
+    def on_device_arrived(self, cb: DeviceCallback) -> None:
+        with self._callback_lock:
+            self._on_arrived.append(cb)
+
+    def remove_device_arrived_callback(self, cb: DeviceCallback) -> None:
+        self._remove_callback(self._on_arrived, cb)
+
+    def arrival_status(self, port: str) -> str:
+        with self._lock:
+            if port in self._manual_disconnects:
+                return "Disconnected by hand. Connect manually or reconnect the device."
+            if port in self._held:
+                return "Port is held by another job. Connect manually when it finishes."
+            if port in self._connections and self._connections[port].is_connected:
+                return "Already connected."
+            return ""
+
+    def set_arrival_note(self, port: str, note: str) -> None:
+        with self._lock:
+            if note:
+                self._arrival_notes[port] = note
+            else:
+                self._arrival_notes.pop(port, None)
+
+    def arrival_note(self, port: str) -> str:
+        with self._lock:
+            return self._arrival_notes.get(port, "")
 
     def remove_device_connected_callback(self, cb: DeviceCallback) -> None:
         self._remove_callback(self._on_connected, cb)
@@ -717,6 +755,9 @@ class DeviceManager:
         removing a board takes that with it."""
         with self.firmware_choice(port):
             with self._lock:
+                if gone:
+                    self._manual_disconnects.discard(port)
+                    self._arrival_notes.pop(port, None)
                 self._probe_tokens.pop(port, None)
                 self._choice_before.pop(port, None)
                 self._firmware_generation[port] = self._firmware_generation.get(port, 0) + 1
@@ -1116,6 +1157,9 @@ class DeviceManager:
         link. An untagged release forces it closed on shutdown or unplug.
         """
         with self._lock:
+            if clear_gate:
+                self._manual_disconnects.add(port)
+                self._arrival_notes.pop(port, None)
             owners = self._conn_owners.get(port)
             if owner and owners is not None:
                 owners.discard(owner)
@@ -1988,6 +2032,13 @@ class DeviceManager:
             except Exception:
                 log.exception("on_connected callback error")
 
+    def _fire_arrived(self, device: Device) -> None:
+        for cb in self._callback_snapshot(self._on_arrived):
+            try:
+                cb(device)
+            except Exception:
+                log.error("on_arrived callback error")
+
     def _fire_disconnected(self, device: Device) -> None:
         for cb in self._callback_snapshot(self._on_disconnected):
             try:
@@ -2060,6 +2111,7 @@ class HotPlugMonitor(threading.Thread):
                         dev = current_map[port]
                         self._manager.add_device(dev)
                     self._manager._fire_connected(dev)
+                    self._manager._fire_arrived(dev)
                     log.info("HotPlug: device connected — %s", dev.display_name)
 
                 for port in self._known_ports - current_ports:

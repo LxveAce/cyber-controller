@@ -145,7 +145,10 @@
     host_shell_open: () => "A terminal on this computer was asked for.",
     host_shell_input: () => "Something was typed into the terminal on this computer.",
 
-    device_connect: d => "Connected" + named(d.port, " to ") + ".",
+    device_connect: d => "Connected" + named(d.port, " to ") +
+      (d.on_arrival === true ? " on arrival." : "."),
+    device_connect_failed: d => "Connection on arrival failed" + named(d.port, " to ") +
+      ". Connect manually to try again.",
     device_disconnect: d => "Disconnected" + named(d.port, " from ") + ".",
     device_identify: d => "Asked the board" + on(d) + " what it is." +
       (d.gated === true ? " It is waiting at its Dead Man's Switch prompt." :

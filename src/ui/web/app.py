@@ -888,6 +888,57 @@ def create_app(
     def _on_device_connected(device) -> None:
         socketio.emit("device_connected", device.to_dict())
 
+    def _on_device_arrived(device) -> None:
+        from src.core.device_manager import (
+            Origin, PortState, SendRefused, connect_on_arrival_enabled,
+        )
+
+        if not connect_on_arrival_enabled():
+            return
+        port = device.port
+        reason = device_manager.arrival_status(port)
+        if not reason and flash_engine.is_port_busy(port):
+            reason = "Port is busy with another operation. Connect manually when it finishes."
+        if reason:
+            if reason != "Already connected.":
+                device_manager.set_arrival_note(port, reason)
+            return
+        try:
+            baud = int(app_settings.load_settings().get("serial", {}).get("default_baud", 115200))
+            device_manager.open_connection(port, baud=baud, owner="web")
+        except Exception:
+            device_manager.set_arrival_note(port, "Connection on arrival failed. Connect manually to try again.")
+            if audit is not None:
+                try:
+                    audit.record("device_connect_failed", {"port": port, "on_arrival": True})
+                except Exception:
+                    log.error("connection activity record failed")
+            log.warning("connection on arrival failed")
+            return
+        conn = device_manager.get_connection(port)
+        if conn is not None and hasattr(conn, "on_line"):
+            with _gps_connections_lock:
+                earlier = _gps_connections.pop(id(conn), None)
+                if earlier is not None:
+                    conn.remove_line_callback(earlier[1])
+                feed = callbacks.guard(functools.partial(_gps_tracker.update, port=port))
+                _gps_connections[id(conn)] = (conn, feed)
+                conn.on_line(feed)
+        state = device_manager.listen(port)
+        if state is PortState.UNKNOWN:
+            try:
+                device_manager.identify(port, origin=Origin.IDENTIFY_ON_CONNECT)
+            except SendRefused:
+                pass
+            except Exception:
+                log.debug("identification on arrival failed")
+        device_manager.set_arrival_note(port, "Connected on arrival. Opening the port can restart some boards.")
+        if audit is not None:
+            try:
+                audit.record("device_connect", {"port": port, "on_arrival": True})
+            except Exception:
+                log.error("connection activity record failed")
+
     def _on_device_disconnected(device) -> None:
         socketio.emit("device_disconnected", device.to_dict())
 
@@ -897,6 +948,8 @@ def create_app(
                        lambda cb: event_bus.unsubscribe("target.updated", cb), _on_target_updated)
     callbacks.register(device_manager.on_device_connected,
                        device_manager.remove_device_connected_callback, _on_device_connected)
+    callbacks.register(device_manager.on_device_arrived,
+                       device_manager.remove_device_arrived_callback, _on_device_arrived)
     callbacks.register(device_manager.on_device_disconnected,
                        device_manager.remove_device_disconnected_callback, _on_device_disconnected)
 
@@ -2300,6 +2353,7 @@ def create_app(
                 "confirm_dangerous": s["safety"]["confirm_dangerous"],
                 "suppress_all_warnings": s["safety"]["suppress_all_warnings"],
                 "identify_on_connect": s["safety"].get("identify_on_connect") is True,
+                "connect_on_arrival": s["safety"].get("connect_on_arrival") is True,
             },
             "security": {"secure_container": s["security"]["secure_container"]},
             "vault": {"dir": s["vault"]["dir"]},
@@ -2453,6 +2507,7 @@ def create_app(
         _apply_bool("safety", "confirm_dangerous")
         _apply_bool("safety", "suppress_all_warnings")
         _apply_bool("safety", "identify_on_connect")
+        _apply_bool("safety", "connect_on_arrival")
         _apply_bool("security", "secure_container")
 
         vdir = _sec("vault").get("dir")
@@ -3020,6 +3075,7 @@ def create_app(
             # The connection default would ignore the saved serial baud.
             serial_baud = int(app_settings.load_settings().get("serial", {}).get("default_baud", 115200))
             device_manager.open_connection(port, baud=serial_baud, owner="web")
+            device_manager.set_arrival_note(port, "")
         except Exception:  # noqa: BLE001 — surface a clean 400; the OS/serial error text is logged, not leaked
             log.exception("web connect failed on %s", port)
             return jsonify({"error": f"Could not open a connection on {port}"}), 400
@@ -3705,6 +3761,7 @@ def create_app(
             rows.append({
                 **d.to_dict(),
                 "port_state": state.value if state else None,
+                "arrival_note": device_manager.arrival_note(d.port),
                 "readiness": _device_readiness(d),
             })
         return jsonify(rows)

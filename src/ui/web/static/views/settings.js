@@ -233,7 +233,7 @@ window.CCViews["settings"] = function (ctx) {
     // Every chip is a keyboard-operable switch (WCAG 2.1.1/4.1.2); click OR Enter/Space toggles it,
     // and Save reads its state.
     ["set-updates-enabled", "set-confirm-dangerous", "set-suppress-warnings",
-     "set-identify-on-connect", "set-secure-container"].forEach(function (id) {
+     "set-identify-on-connect", "set-connect-on-arrival", "set-secure-container"].forEach(function (id) {
       var el = document.getElementById(id);
       if (!el) return;
       el.setAttribute("role", "switch");
@@ -260,7 +260,7 @@ window.CCViews["settings"] = function (ctx) {
     var savedPort, portRequest = null;
     var settingIds = ["set-serial-baud", "set-flash-baud", "set-theme", "set-wigle-token",
       "set-vault-dir", "set-vault-browse", "set-updates-enabled", "set-confirm-dangerous", "set-suppress-warnings",
-      "set-identify-on-connect", "set-secure-container", "set-save", "set-discard", "set-reset"];
+      "set-identify-on-connect", "set-connect-on-arrival", "set-secure-container", "set-save", "set-discard", "set-reset"];
     function settingsLocked() {
       return !lastConfirmed || settingsWriting || settingsLoading;
     }
@@ -397,6 +397,7 @@ window.CCViews["settings"] = function (ctx) {
           typeof s.safety.confirm_dangerous !== "boolean" ||
           typeof s.safety.suppress_all_warnings !== "boolean" ||
           typeof s.safety.identify_on_connect !== "boolean" ||
+          (s.safety.connect_on_arrival !== undefined && typeof s.safety.connect_on_arrival !== "boolean") ||
           typeof s.security.secure_container !== "boolean" ||
           typeof s.uploads.wigle_token_set !== "boolean" ||
           typeof s.vault.dir !== "string" || !s.vault.dir.trim()) return null;
@@ -426,6 +427,11 @@ window.CCViews["settings"] = function (ctx) {
       setChip(document.getElementById("set-confirm-dangerous"), s.safety.confirm_dangerous);
       setChip(document.getElementById("set-suppress-warnings"), s.safety.suppress_all_warnings);
       setChip(document.getElementById("set-identify-on-connect"), s.safety.identify_on_connect);
+      setChip(document.getElementById("set-connect-on-arrival"), s.safety.connect_on_arrival === true);
+      var arrivalSummary = document.getElementById("dash-arrival-setting");
+      if (arrivalSummary) arrivalSummary.textContent = s.safety.connect_on_arrival === true
+        ? "Connect on arrival is on. Boards connect when they arrive. Opening the port restarts some boards."
+        : "Connect on arrival is off. You can turn it on in Safety settings.";
       setChip(document.getElementById("set-secure-container"), s.security.secure_container);
       var vd = document.getElementById("set-vault-dir");
       if (vd) vd.value = s.vault.dir;
@@ -475,6 +481,7 @@ window.CCViews["settings"] = function (ctx) {
           confirm_dangerous: chipOn(document.getElementById("set-confirm-dangerous")),
           suppress_all_warnings: chipOn(document.getElementById("set-suppress-warnings")),
           identify_on_connect: chipOn(document.getElementById("set-identify-on-connect")),
+          connect_on_arrival: chipOn(document.getElementById("set-connect-on-arrival")),
         },
         security: { secure_container: chipOn(document.getElementById("set-secure-container")) },
         vault: { dir: valOf("set-vault-dir") },

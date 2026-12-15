@@ -26,6 +26,7 @@
             <div class="row" style="margin-top:9px">
               <button class="btn green sm" id="dash-connect">Connect</button>
               <button class="btn sm" id="dash-disconnect">Disconnect</button>
+              <div class="footnote" id="dash-arrival-setting">If enabled in Safety settings, boards connect when they arrive. Opening the port restarts some boards.</div>
               <button class="btn sm" id="dash-scan">Scan Ports</button>
             </div>
             <div class="footnote" id="dash-dev-msg" style="margin-top:6px;min-height:14px"></div>
@@ -68,6 +69,7 @@
             <div id="sel-body" hidden>
               <div class="row sel-section">
                 <span class="chip wrap-value" id="sel-connection"></span>
+                <span class="footnote" id="sel-arrival-note" role="status"></span>
               </div>
               <div class="field-note" id="sel-readiness"></div>
 {% include 'views/device-gate.html' %}
