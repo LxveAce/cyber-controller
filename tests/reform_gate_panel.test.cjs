@@ -4,9 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 
-const source = require("./reform_views.cjs").source();
+const { devicePanels } = require("./reform_views.cjs");
+const source = devicePanels();
 const start = source.indexOf('  var safetyRequest = 0;');
-const end = source.indexOf('  // Native file bridge', start);
+const end = source.indexOf('  Object.assign(ctx, { connectionText', start);
 assert(start >= 0 && end > start);
 
 const plain = value => JSON.parse(JSON.stringify(value));

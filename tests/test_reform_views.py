@@ -1,5 +1,8 @@
 """The page Flask serves must have all the mounts the source fixtures exercise."""
+import shutil
+import subprocess
 from html.parser import HTMLParser
+from pathlib import Path
 
 import pytest
 from reform_views import WEB, scripts, template
@@ -70,3 +73,11 @@ def test_each_partial_is_included_once():
     template(mounted=mounted)
     root = WEB / "templates"
     assert mounted == {p.relative_to(root).as_posix() for p in root.glob("views/*.html")}
+
+
+def test_factories_focus_url_cleanup_and_subscriptions():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not available to exercise the workspace")
+    subprocess.run([node, str(Path(__file__).with_name("reform_views.cjs"))],
+                   check=True, timeout=60)

@@ -30,4 +30,101 @@ function source() {
     .map(([, text]) => text).join("\n");
 }
 
-module.exports = { template, scripts, source };
+function devicePanels() {
+  const files = scripts();
+  const gate = files.get("views/device-gate.js");
+  const identify = files.get("views/device-identify.js");
+  return gate.slice(0, gate.indexOf("  Object.assign(ctx,")) +
+    identify.slice(identify.indexOf("  function connectionText("));
+}
+
+module.exports = { template, scripts, source, devicePanels };
+
+if (require.main === module) {
+  const assert = require("node:assert/strict");
+  const vm = require("node:vm");
+  const files = scripts();
+  const views = [...files.keys()].filter(name => name.startsWith("views/"));
+
+  function boot(username) {
+    const events = [], nodes = new Map(), listeners = {};
+    let shared;
+    const document = {
+      getElementById(id) {
+        if (!nodes.has(id)) nodes.set(id, {
+          id, getAttribute: () => null, matches: () => false,
+          dataset: {}, style: {}, value: "", textContent: "", options: [],
+          classList: { contains: () => false, toggle() {}, add() {}, remove() {} },
+          addEventListener() {}, setAttribute() {}, removeAttribute() {},
+          querySelectorAll: () => [], querySelector: () => null,
+          focus() { document.activeElement = this; events.push("focus " + id); },
+        });
+        return nodes.get(id);
+      },
+      querySelector: () => null, querySelectorAll: () => [],
+      addEventListener(type, fn, capture) { listeners[capture ? "capture " + type : type] = fn; },
+    };
+    const location = {
+      username, origin: "https://example.test", pathname: "/reform", search: "?x", hash: "#device",
+      replace(url) { events.push(url); },
+    };
+    const context = vm.createContext({
+      document, location,
+      addEventListener() {}, matchMedia: () => ({addEventListener() {}}),
+      MutationObserver: class { observe() {} disconnect() {} },
+      fetch(url) { events.push(url); return new Promise(() => {}); },
+      setTimeout(fn, delay) { events.push(delay); return 1; }, clearTimeout() { events.push("cancel"); },
+      io() {
+        events.push("socket");
+        return {
+          on(type, fn) { events.push("on " + type); listeners[type] = fn; },
+          emit(type, data) { events.push(type + " " + data.port); },
+        };
+      },
+      CCUpdatesTransport: {create() {}}, CCUpdatesCard: {create: () => ({ start() {} })},
+      CCTargetSelection: { mount: () => ({}) },
+      CCTargetSnapshots: { create: () => ({ refresh() { events.push("targets"); } }) },
+      CCBLEReports: { create: () => ({}) }, CCBLEHistory: { create: () => ({}) },
+    });
+    context.window = context;
+    for (const name of views) vm.runInContext(files.get(name), context, { filename: name });
+    assert.deepEqual(events, []);
+    for (const name of views) {
+      const key = path.basename(name, ".js");
+      const factory = context.CCViews[key];
+      context.CCViews[key] = ctx => {
+        if (!shared) shared = ctx;
+        assert.equal(ctx, shared);
+        events.push(key);
+        return factory(ctx);
+      };
+    }
+    vm.runInContext(files.get("reform.js"), context, { filename: "reform.js" });
+    return { events, listeners, document, shared };
+  }
+
+  assert.deepEqual(boot("user").events, ["https://example.test/reform?x#device"]);
+  const { events, listeners, document, shared } = boot("");
+  for (const name of views) assert.equal(events.filter(x => x === path.basename(name, ".js")).length, 1, name);
+  for (const event of ["socket", "on connect", "on serial_output", "on safety_changed", 5000, "targets"]) {
+    assert.equal(events.filter(x => x === event).length, 1, event);
+  }
+  assert.ok(events.includes("focus first-run-text"));
+  listeners["capture keydown"]({ key: "Tab", preventDefault() {} });
+  assert.equal(events.at(-1), "focus first-run-accept");
+  assert.ok(events.indexOf("settings") < events.indexOf("first-run"));
+  assert.ok(events.indexOf("first-run") < events.indexOf("navigation"));
+  assert.equal(typeof shared.settingsWriteFeedback, "function");
+  const pane = document.getElementById("dash-term");
+  shared.bindTerminal("test", pane);
+  shared.bindTerminal("test", pane);
+  assert.equal(events.filter(x => x === "subscribe_serial test").length, 1);
+  listeners.connect();
+  assert.equal(events.filter(x => x === "subscribe_serial test").length, 2);
+  shared.unbindTerminalEl(pane);
+  listeners.connect();
+  assert.equal(events.filter(x => x === "subscribe_serial test").length, 2);
+  document.hidden = true;
+  listeners.visibilitychange();
+  assert.equal(events.at(-1), "cancel");
+}

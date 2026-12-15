@@ -340,7 +340,7 @@ ENGINES = ("native", "aircrack", "hashcat")
 
 #: Runs the page's own crackSelect on a fake document and prints what it put in the run card.
 SELECT_ON_THE_PAGE = """
-const fs = require('fs'), vm = require('vm');
+const vm = require('vm');
 const source = require(process.argv[1]).scripts().get("views/crack.js");
 const start = source.indexOf('  function crackSelect(c) {');
 if (start < 0) throw new Error('crackSelect is not in the page');

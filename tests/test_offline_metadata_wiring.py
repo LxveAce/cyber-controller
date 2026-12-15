@@ -1,20 +1,10 @@
-"""Source/AST wiring checks for the Offline Data view (no execution, no app/router import).
-
-Reads only the candidate source files by relative path (matching the repo layout) and inspects them
-statically: the rail navitem + view section + script/style includes in reform.html, the crumbNames entry in
-reform.js, and -- via AST -- that the app.py route is bound with BOTH existing auth decorators and injects the
-accepted parser callable. It never imports Flask, the app, or the parser, and runs nothing.
-
-Import-safe: importing this file runs no assertions and never exits; the discoverable
-``test_offline_metadata_wiring()`` raises AssertionError on the first failed check; direct invocation runs the
-same assertions and exits nonzero on failure.
-"""
+"""Check navigation and both route guards without importing the app or running the parser."""
 
 import ast
 import os
 import sys
 
-from reform_views import template
+from reform_views import scripts, template
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -53,10 +43,9 @@ def test_offline_metadata_wiring():
         check("preserves job destination " + v, ('data-view="%s" id="railtab-%s"' % (v, v)) in html, v + " missing")
     check("no inline onclick handlers added", "onclick" not in html.split('id="view-offline-data"')[1].split("</section>")[0], "inline handler present")
 
-    # ---- reform.js: crumbNames entry only ----
-    js = _read(("..", "src", "ui", "web", "static", "reform.js"))
-    check("reform.js crumbNames has offline-data label", '"offline-data": "OFFLINE DATA"' in js, "crumbNames entry missing")
-    check("reform.js binds CCOfflineData.syncVisibility on nav", "window.CCOfflineData.syncVisibility()" in js, "visibility hook not wired")
+    js = scripts()["views/navigation.js"]
+    check("navigation.js crumbNames has offline-data label", '"offline-data": "OFFLINE DATA"' in js, "crumbNames entry missing")
+    check("navigation.js binds CCOfflineData.syncVisibility on nav", "window.CCOfflineData.syncVisibility()" in js, "visibility hook not wired")
 
     app_src = _read(("..", "src", "ui", "web", "app.py"))
     tree = ast.parse(app_src)
