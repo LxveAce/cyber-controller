@@ -587,6 +587,9 @@ class _Newest:
             self.dropped += 1
         self.records.append(record)
 
+    def state(self, after: int) -> dict[str, int | bool]:
+        return {"limit": self.limit, "dropped": self.dropped, "gap": after < self.gone}
+
 
 class EventHistory:
     """What the target list and the routing rules did, kept in memory for a page to read.
@@ -625,11 +628,9 @@ class EventHistory:
         above *after* went (``gap``). ``message`` says how many went, or is None."""
         with self._lock:
             latest = self._sequence
-            held = [(list(kind.records), kind.limit, kind.dropped, kind.gone)
-                    for kind in (self._targets, self._rules)]
-        records = sorted((r for rows, *_ in held for r in rows if r["sequence"] > after),
+            held = [*self._targets.records, *self._rules.records]
+            targets, rules = self._targets.state(after), self._rules.state(after)
+        records = sorted((r for r in held if r["sequence"] > after),
                          key=lambda r: r["sequence"])
-        targets, rules = ({"limit": limit, "dropped": dropped, "gap": after < gone}
-                          for _rows, limit, dropped, gone in held)
         return {"records": records, "latest": latest, "targets": targets, "rules": rules,
                 "message": _events_went(targets["dropped"], rules["dropped"])}
