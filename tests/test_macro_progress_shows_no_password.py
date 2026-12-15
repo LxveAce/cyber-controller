@@ -56,6 +56,15 @@ def test_a_step_that_holds_the_password_of_the_step_before_is_shown_as_removed(t
     assert sent == ["join -a 0 -p", SECRET]
 
 
+def test_limit_a_harmless_step_after_a_bare_password_flag_is_shown_as_removed(tmp_path):
+    # The step after "-p" may be the password itself, so it is hidden whatever it is. A page
+    # tells the steps apart by their number, which every progress event carries.
+    messages, sent = played(tmp_path, ["join -a 0 -p", "scanall"])
+
+    assert messages == ["Sending: join -a 0 -p", "Sending: [removed]", "Playback complete"]
+    assert sent == ["join -a 0 -p", "scanall"]
+
+
 def test_a_step_with_no_password_is_shown_as_it_is(tmp_path):
     messages, sent = played(tmp_path, ["scanall", "stopscan"])
 

@@ -129,6 +129,15 @@ STEP_NOT_KNOWN = (
     "Step {step} of {total} may have reached the board: {shown}. Sending it failed, so the app "
     "cannot tell whether the board got it. {rest}Check the board before you play the macro again.")
 
+#: How a run ends when a step's reply did not match its pattern. Every signed-in tab gets these
+#: words, and a pattern can hold a password, so the person finds it in the step where they wrote it.
+REPLY_NOT_MET = ("Step {step} of {total}: the reply did not match what this step expects. "
+                 "The macro stopped here.")
+
+#: How a run ends when the reply to a step could not be read. The error's text can repeat the
+#: step, so only its kind goes to the log.
+REPLY_NOT_READ = "Step {step} of {total}: the reply could not be read. The macro stopped here."
+
 
 def file_stem(name: str) -> str:
     """The file name a macro's name gives, without the extension. An empty or all-separator name
@@ -601,13 +610,18 @@ class MacroRecorder:
                 try:
                     send_command(cmd)
                 except Exception as exc:
-                    log.error("Macro playback send error at step %d: %s", i + 1, exc)
+                    log.error("Macro playback send error at step %d: %s", i + 1,
+                              type(exc).__name__)
                     if complete:
                         from src.core.action_resolver import _not_written
                         from src.core.device_manager import SendRefused
 
-                        if isinstance(exc, SendRefused) or _not_written(exc):
+                        # A refusal's words are the app's own and name a port. Any other error's
+                        # text may repeat the step, password and all.
+                        if isinstance(exc, SendRefused):
                             complete(False, f"Send error at step {i + 1}: {exc}")
+                        elif _not_written(exc):
+                            complete(False, f"Send error at step {i + 1}: nothing was sent.")
                         else:
                             after = total - (i + 1)
                             rest = (f"Steps {i + 2} to {total} were not sent. " if after > 1
@@ -624,17 +638,15 @@ class MacroRecorder:
                         try:
                             resp = read_response(_RESPONSE_TIMEOUT_S / (speed or 1.0)) or ""
                         except Exception as exc:
-                            log.error("Macro playback read error at step %d: %s", i + 1, exc)
+                            log.error("Macro playback read error at step %d: %s", i + 1,
+                                      type(exc).__name__)
                             if complete:
-                                complete(False, f"Response read error at step {i + 1}: {exc}")
+                                complete(False, REPLY_NOT_READ.format(step=i + 1, total=total))
                             return
                         if not re.search(pattern, resp):
-                            log.info("Macro step %d response did not match %r", i + 1, pattern)
+                            log.info("Macro step %d response did not match", i + 1)
                             if complete:
-                                complete(
-                                    False,
-                                    f"step {i + 1}/{total}: response did not match {pattern!r}",
-                                )
+                                complete(False, REPLY_NOT_MET.format(step=i + 1, total=total))
                             return
                         met += 1
                     else:

@@ -120,7 +120,8 @@ def test_a_check_that_was_not_met_leaves_out_the_words_about_met_checks(tmp_path
                                  lambda n: "AP: 00:11:22:33:44:55" if n == 1 else "nothing")
 
     assert sent == ["one", "two"]
-    assert done == [(False, "step 2/2: response did not match 'AP'")]
+    assert done == [(False, "Step 2 of 2: the reply did not match what this step expects. "
+                            "The macro stopped here.")]
 
 
 def test_a_stop_after_a_met_check_leaves_out_the_words_about_met_checks(tmp_path):
