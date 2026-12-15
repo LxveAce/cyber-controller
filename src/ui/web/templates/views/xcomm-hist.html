@@ -1,1 +1,14 @@
-            <div class="sub pro" data-sub="hist" id="subpanel-xcomm-hist" role="tabpanel" aria-labelledby="subtab-xcomm-hist"><div class="dim" style="font-size:11px">No action history yet.</div></div>
+            <div class="sub pro" data-sub="hist" id="subpanel-xcomm-hist" role="tabpanel" aria-labelledby="subtab-xcomm-hist">
+              <p class="field-note">Event history stays in memory for this app session and clears on restart. The separate audit trail can survive a restart when saved to disk.</p>
+              <p class="field-state" id="xc-events-retention"></p>
+              <div class="field-actions">
+                <button type="button" id="xc-events-refresh">Refresh</button>
+                <button type="button" id="xc-events-newer" disabled>Newer</button>
+                <button type="button" id="xc-events-older" disabled>Older</button>
+                <span class="field-state" id="xc-events-state" role="status"></span>
+              </div>
+              <table class="field-table" id="xc-events" aria-label="Cross-Comm events, newest first" hidden>
+                <thead><tr><th scope="col">Local time</th><th scope="col">Event</th></tr></thead>
+                <tbody id="xc-events-rows"></tbody>
+              </table>
+            </div>
