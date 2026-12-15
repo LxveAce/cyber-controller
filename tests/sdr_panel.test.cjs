@@ -8,7 +8,7 @@ const { mount } = require("../src/ui/web/static/sdr_panel.js");
 const receiver = { id: "rtlsdr:one", kind: "rtlsdr", label: "Stick" };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-async function panel(name, routes) {
+async function panel(name, routes, confirm) {
   const doc = fakeDocument(), root = doc.createElement("div");
   doc.getElementById = id => id === "sdr-" + name + "-root" ? root : null;
   doc.createElementNS = (_, tag) => doc.createElement(tag);
@@ -16,10 +16,11 @@ async function panel(name, routes) {
   let visible = true, timer;
   const data = {
     receivers: { rows: [receiver] },
-    state: { available: true, local: true, active: 0, owners: {}, operations: [] },
+    state: { available: true, can_delete: true, local: true, active: 0, owners: {}, operations: [] },
     ...routes,
   };
   const app = mount(doc, {
+    confirm,
     visible: tab => visible && tab === name,
     csrf: () => "test",
     setTimeout: fn => { timer = fn; },
@@ -42,12 +43,44 @@ test("jobs advance the record cursor only on the visible decoder tab", async () 
     "jobs/j/records?cursor=1&limit=100": { rows: [], next_cursor: 1 },
   });
   assert.ok(button(tab.root, "Stop"));
+  assert.equal(button(tab.root, "Delete"), undefined);
   await tab.tick();
   assert.match(tab.calls.at(-1).url, /records\?cursor=1&limit=100/);
   assert.match(tab.root.textContent, /<img>/);
   assert.equal(tagged(tab.root, "img").length, 0);
   tab.hide();
   assert.equal(tab.scheduled(), false);
+});
+
+test("a finished job needs receiver release and confirmation before deletion", async () => {
+  let approved = false;
+  const job = { id: "j", receiver_id: receiver.id, decoder: "rtl_433", state: "failed", started_at: 1 };
+  const tab = await panel("decoders", {
+    decoders: { rows: [] },
+    jobs: { rows: [job] },
+    state: { can_delete: true, owners: { [receiver.id]: job.id }, operations: [] },
+    "jobs/j/records?cursor=0&limit=100": { rows: [{ seq: 1, model: "Sensor" }], next_cursor: 1 },
+    "jobs/j/records?cursor=1&limit=100": { rows: [], next_cursor: 1 },
+    "jobs/j": { deleted: true },
+  }, () => approved);
+  assert.equal(button(tab.root, "Delete"), undefined);
+  tab.data.state.owners[receiver.id] = null;
+  await tab.tick();
+  await tab.tick();
+  const remove = button(tab.root, "Delete");
+  remove.click();
+  const deletes = () => tab.calls.filter(c => c.options.method === "DELETE");
+  assert.equal(deletes().length, 0);
+  assert.match(tab.root.textContent, /Sensor/);
+  approved = true;
+  tab.data.jobs.rows = [];
+  remove.click();
+  await settle();
+  assert.equal(deletes().length, 1);
+  assert.equal(deletes()[0].url, "/api/sdr/jobs/j");
+  assert.equal(deletes()[0].options.headers["X-CSRF-Token"], "test");
+  assert.doesNotMatch(tab.root.textContent, /Sensor/);
+  assert.match(tab.root.textContent, /No decoder jobs/);
 });
 
 test("spectrum requires a receiver and replaces old bars on an empty sweep", async () => {

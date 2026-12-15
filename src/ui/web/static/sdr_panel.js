@@ -205,19 +205,20 @@
       for (const format of ["csv", "jsonl"]) {
         actions.append(button(format.toUpperCase(), () => env.download(base + jobPath(job.id) + "/export?format=" + format)));
       }
-      if (state.can_delete && !live) actions.append(button("Delete", () => {
-        if (env.confirm("Delete this job and its saved records?")) act(decoders, "Deleting…", async () => {
-          await request(jobPath(job.id), {}, "DELETE");
-          if (job.id === selected) selectJob("");
-        });
-      }));
+      const finished = job.state === "ended" || job.state === "failed";
+      if (state.can_delete && finished && state.owners[job.receiver_id] !== job.id) {
+        actions.append(button("Delete", () => {
+          if (!env.confirm("Delete " + job.decoder + " job " + job.id + " and its saved records?")) return;
+          act(decoders, "Deleting…", () => request(jobPath(job.id), {}, "DELETE"));
+        }));
+      }
       return [job.program || job.decoder, job.receiver_id, new Date(job.started_at * 1000).toLocaleString(),
         [job.state, job.end_words].filter(Boolean).join(" · "), job.records, job.dropped, actions];
     }
     async function showJobs(token) {
       const page = await request("jobs");
       if (token !== generation) return;
-      if (!selected && page.rows.length) selectJob(page.rows[0].id);
+      if (!page.rows.some(job => job.id === selected)) selectJob(page.rows[0]?.id || "");
       jobs.replaceChildren(page.rows.length ? table(
         ["Decoder", "Receiver", "Started", "State", "Records", "Dropped", "Actions"], page.rows.map(jobRow))
         : el("p", "No decoder jobs yet."));

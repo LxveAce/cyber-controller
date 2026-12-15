@@ -1,24 +1,22 @@
 from contextlib import nullcontext
 from functools import wraps
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from flask import Flask, request
 
 from src.core.field.codec import Page
-from src.core.field.sdr import DecoderJob, Receiver
-from src.core.sdr import calibration, discovery, programs, runner, spectrum
-from src.core.sdr.owner import ReceiverOwner
-from src.core.sdr.service import SdrService
+from src.core.field.sdr import Receiver
+from src.core.sdr import calibration, discovery, programs, runner, service, spectrum
 from src.ui.web import sdr_api
+from src.ui.web.field_wiring import FieldContext
 
 
 STICK = Receiver("rtlsdr:abc", "rtlsdr", 0, "abc", "RTL", "", "Stick", None, None, None, None)
 
 
 @pytest.fixture
-def radio(monkeypatch):
+def radio(monkeypatch, tmp_path):
     def require(header, status):
         def decorate(view):
             @wraps(view)
@@ -29,15 +27,18 @@ def radio(monkeypatch):
             return wrapped
         return decorate
 
-    owner = ReceiverOwner()
-    sdr = Mock(spec=SdrService)
-    sdr.jobs.return_value = []
-    ctx = SimpleNamespace(
+    store = Mock(spec=service.JobStore)
+    store.load.return_value = []
+    monkeypatch.setattr(service, "JobStore", lambda root: store)
+    monkeypatch.setattr(service.install, "sdr_dir", lambda: tmp_path)
+    ctx = FieldContext(
         requires_auth=require("Signed-In", 401), requires_csrf=require("X-CSRF-Token", 403),
-        service={"sdr": sdr, "receiver_owner": owner}.get, starting=lambda: nullcontext(True),
+        requires_csrf_header=Mock(), limited=Mock(), starting=lambda: nullcontext(True),
         audit=Mock(), local_only=True, behind_proxy=False, load_settings=lambda: {},
-        patch_settings=Mock(),
+        patch_settings=Mock(), device_manager=None, event_bus=None, ingestor=None,
+        gps_tracker=None, health=Mock(), vault=Mock(), work_dispatch=Mock(), app_version="test",
     )
+    monkeypatch.setattr(programs, "find", lambda name: programs.ProgramInfo(name, name, "help"))
     monkeypatch.setattr(discovery, "list_receivers", lambda: [STICK])
     monkeypatch.setattr(calibration, "applied_ppm", lambda key: 0)
     app = Flask(__name__)
@@ -45,7 +46,7 @@ def radio(monkeypatch):
     sdr_api.register(app, ctx)
     client = app.test_client()
     client.environ_base.update(HTTP_SIGNED_IN="yes", HTTP_X_CSRF_TOKEN="yes")
-    return client, ctx, owner, sdr
+    return client, ctx, ctx.service("receiver_owner"), store
 
 
 def test_program_path_requires_local_verified_choice(radio, monkeypatch):
@@ -88,21 +89,48 @@ def test_correction_is_a_separate_choice_on_an_idle_receiver(radio, monkeypatch)
 
 
 def test_decoder_job_pages_and_export(radio):
-    client, _, _, sdr = radio
-    job = DecoderJob("one", "rtl_433", STICK.id, {}, "running", 10, None, "", 1, 0, "rtl_433")
-    sdr.start.return_value = sdr.job.return_value = job
-    sdr.jobs.return_value = [job]
-    sdr.records.return_value = Page([{"seq": 1}], 1, 0)
-    sdr.export.return_value = iter([b"seq\n", b"1\n"])
+    client, _, _, store = radio
+    store.records.return_value = Page([{"seq": 1}], 1, 0)
+    store.export.return_value = iter([b"seq\n", b"1\n"])
     path = "/api/sdr/jobs"
-    result = client.post(path, json={"decoder": job.decoder, "receiver_id": STICK.id})
+    result = client.post(path, json={"decoder": "rtl_433", "receiver_id": STICK.id})
     assert result.status_code == 202 and result.json == client.get(path).json["rows"][0]
-    sdr.start.assert_called_once_with(job.decoder, STICK.id, {})
-    assert client.get(path + "/one/records?cursor=-1").status_code == 400
-    assert client.get(path + "/one/records?limit=999").json["next_cursor"] == 1
-    sdr.records.assert_called_once_with("one", 0, 500)
-    assert client.get(path + "/one/export?format=csv").data == b"seq\n1\n"
-    assert client.delete(path + "/one").status_code == 409
+    job = store.create.call_args.args[0]
+    path += "/" + job.id
+    assert client.get(path + "/records?cursor=-1").status_code == 400
+    assert client.get(path + "/records?limit=999").json["next_cursor"] == 1
+    store.records.assert_called_once_with(job, 0, 500)
+    assert client.get(path + "/export?format=csv").data == b"seq\n1\n"
+    assert client.delete(path).status_code == 409
+    store.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("released", [False, True])
+def test_decoder_uses_saved_correction_and_protects_busy_jobs(radio, monkeypatch, released):
+    client, ctx, owner, store = radio
+    monkeypatch.setattr(calibration, "applied_ppm", lambda key: -7)
+    run = Mock(return_value=runner.EndInfo(1, released, False, "Decoder failed", 0))
+    monkeypatch.setattr(runner, "run_program", run)
+    path = "/api/sdr/jobs"
+    job = client.post(path, json={"decoder": "rtl_433", "receiver_id": STICK.id}).json
+    ctx.work_dispatch.call_args.args[1]()
+    argv = run.call_args.args[0]
+    assert argv[argv.index("-p") + 1] == "-7"
+    url = path + "/" + job["id"]
+    assert client.get(url).json["state"] == "failed"
+    assert client.delete(url, headers={"X-CSRF-Token": ""}).status_code == 403
+    store.delete.assert_not_called()
+    if not released:
+        assert owner.owner_of(STICK.id) == job["id"]
+        assert client.delete(url).status_code == 409
+        store.delete.assert_not_called()
+        return
+    assert client.get("/api/sdr/state").json["can_delete"]
+    assert client.delete(url).json == {"deleted": True}
+    assert client.get(path).json["rows"] == []
+    assert client.delete(url).status_code == 404
+    store.delete.assert_called_once_with(job["id"])
+    ctx.audit.assert_called_with("sdr_delete")
 
 
 def test_sweep_stops_only_its_claim_and_reads_saved_result(radio, monkeypatch):
@@ -119,7 +147,6 @@ def test_sweep_stops_only_its_claim_and_reads_saved_result(radio, monkeypatch):
         return runner.EndInfo(1, True, False, "Stopped", 0)
 
     monkeypatch.setattr(calibration, "select_receiver", lambda key: STICK)
-    monkeypatch.setattr(programs, "find", lambda name: programs.ProgramInfo(name, name, "help"))
     monkeypatch.setattr(runner, "run_program", run)
     monkeypatch.setattr(spectrum, "save", lambda result: saved.update({result.id: result}))
     monkeypatch.setattr(spectrum, "load", saved.get)

@@ -151,7 +151,7 @@ def register(app, ctx):
         return {
             **ops.state(), "available": sdr is not None, "local": local(),
             "active": sum(job.state in ("starting", "running", "stopping") for job in jobs),
-            "can_delete": callable(getattr(sdr, "delete", None)),
+            "can_delete": sdr is not None,
         }
 
     @app.route("/api/sdr/programs")
@@ -288,13 +288,7 @@ def register(app, ctx):
     @ctx.requires_csrf
     @_refusals
     def sdr_delete(job_id):
-        sdr = service()
-        job = sdr.job(job_id)
-        if job.state not in ("ended", "failed"):
-            raise Busy("Stop the decoder and wait for it to finish first.")
-        if not callable(getattr(sdr, "delete", None)):
-            return {"error": "unavailable", "message": "This decoder cannot delete jobs."}, 501
-        sdr.delete(job_id)
+        service().delete(job_id)
         ctx.audit("sdr_delete")
         return {"deleted": True}
 
