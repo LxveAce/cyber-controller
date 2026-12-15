@@ -100,6 +100,9 @@ def test_what_of_qt_a_folder_build_holds_is_found_wherever_it_is(build_script, t
 def test_a_windows_folder_build_that_still_holds_qt_fails(build_script, monkeypatch, tmp_path,
                                                           capsys, system, held, code):
     monkeypatch.setattr(platform, "system", lambda: system)
+    # Reading the machine type can start a program of the system, and the stand-in below
+    # for subprocess.run gives that program no output to read.
+    monkeypatch.setattr(platform, "machine", lambda: "AMD64")
     monkeypatch.setattr(sys, "argv", ["build.py", "--onedir"])
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(build_script, "_ROOT", tmp_path)
@@ -346,6 +349,7 @@ def test_a_windows_build_writes_the_version_of_the_source_into_its_resource(buil
                                                                             tmp_path):
     from src.version import __version__
     monkeypatch.setattr(platform, "system", lambda: "Windows")
+    monkeypatch.setattr(platform, "machine", lambda: "AMD64")
     monkeypatch.setattr(sys, "argv", ["build.py", "--onedir"])
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(build_script, "_ROOT", tmp_path)
