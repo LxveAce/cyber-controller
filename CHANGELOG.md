@@ -620,6 +620,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A plain backup saved to a chosen file now appears only after the requested byte count and its metadata are complete. A cancelled, failed or short read leaves the chosen file and its metadata in place. If the app cannot remove a private incomplete file, the failure message names it.
 - The firmware card says a write may have happened and asks you to check the board before retrying when the final flash result cannot prove what was written. It says "Flashed and verified" only when success, writing and verification are all confirmed. Its desktop notice gives the same warning.
 - A successful flash whose final event confirms writing but has no verification result now says "Flashed" on the card, not that the write may have happened. It does not claim verification.
+- A qFlipper flash and its CLI version check run in an owned tool tree and use only the command-line program. An esptool or qFlipper flash whose tool exits but whose tree is not seen gone is not reported as successful. The app says what is on the board is unknown and, where the tool held a port, warns that the port may still be held.
 
 ## [2.0.1] — 2026-09-04
 
