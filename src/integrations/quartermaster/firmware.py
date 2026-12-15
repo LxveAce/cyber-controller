@@ -55,12 +55,16 @@ def offered() -> dict[str, Any]:
         "profile_id": PROFILE_ID,
         "name": shipped["name"],
         "version": pinned["tag"],
+        "provenance": shipped.get("firmware_urls", {}).get("tree", ""),
         "builds": [{"chip": asset["chip"], "file": asset["name"], "sha256": asset["sha256"],
                     "offset": asset["offset"]} for asset in pinned["assets"]],
         "boards": [{"name": board["name"], "chip": board["chip"]}
                    for board in profile_loader.list_boards(shipped)],
         "first_install_note": FIRST_INSTALL_NOTE,
         "update_note": UPDATE_NOT_OFFERED,
+        "installation": "First install is available from the flash list. This panel does not report an installation outcome.",
+        "verification": "The flash path checks the downloaded image's SHA-256 before writing. A matching file is not proof that a board was flashed.",
+        "return_to_service": "After flashing, reconnect the node and check its reported firmware and settings. Return to service is not verified here.",
     }
 
 
@@ -105,6 +109,8 @@ def read_manifest(folder: str | Path) -> dict[str, Any]:
         "name": pins["name"],
         "version": version,
         "first": first,
+        "provenance": pins["provenance"],
+        "verification": "The local first-install files match the pinned SHA-256 values. No board was checked.",
         "first_install_note": FIRST_INSTALL_NOTE,
         "update": {"chips": update_chips, "offered": False, "why": UPDATE_NOT_OFFERED},
     }

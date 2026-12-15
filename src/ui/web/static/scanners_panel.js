@@ -297,15 +297,25 @@
     button(row, "Check folder", () => {
       const path = folder.value;
       send("firmware/folder", { folder: path }, "POST", data => {
-        if (folder.value === path) result.textContent = data.name + " " + data.version + " · " +
-          data.first.map(build => build.file).join(", ");
+        if (folder.value === path) result.textContent = data.name + " " + data.version + ": " +
+          data.first.map(build => build.chip + " " + build.file).join(", ") + ". " +
+          data.verification + " " + data.update.why;
       });
     });
     return { render(state) {
       const f = state.firmware;
       info.replaceChildren();
-      add(info, "p", f.name + " " + f.version + " available");
+      add(info, "p", f.name + " " + f.version + " first install");
+      for (const board of f.boards) {
+        const build = f.builds.find(item => item.chip === board.chip);
+        if (build) add(info, "p", board.name + " (" + board.chip + "): " +
+          build.file + " at " + build.offset + ", SHA-256 " + build.sha256);
+      }
+      add(info, "p", "Pinned upstream source: " + f.provenance, "field-note");
       for (const n of state.nodes) add(info, "p", [n.name, n.firmware || "Unknown version", n.firmware_status].join(" · "));
+      add(info, "p", f.installation, "field-note");
+      add(info, "p", f.verification, "field-note");
+      add(info, "p", f.return_to_service, "field-note");
       add(info, "p", f.first_install_note, "field-warn");
       add(info, "p", f.update_note, "field-note");
     } };
