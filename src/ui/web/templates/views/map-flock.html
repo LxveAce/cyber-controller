@@ -18,4 +18,39 @@
         <div class="maplegend"><div class="li"><span class="dot9" style="background:#f85149"></span>ALPR camera (OSM)</div></div>
       </div>
       <div class="footnote" id="flock-attr" style="margin-top:8px"></div>
-    </div></div>
+    </div>
+    <fieldset class="field-card">
+      <legend>Local GPS log and heatmap</legend>
+      <p class="field-note">Open a Flock GeoJSON log on this computer (up to 16 MiB and 5,000 features). The offline map shows only timestamped local rows. It leaves the community map above unchanged.</p>
+      <div class="field-row">
+        <label for="flock-log-path">Full local path</label>
+        <input id="flock-log-path" autocomplete="off" spellcheck="false" placeholder="cameras.geojson">
+        <button type="button" id="flock-log-open">Open log</button>
+        <button type="button" id="flock-log-clear">Clear</button>
+      </div>
+      <p id="flock-log-status" role="status"></p>
+      <div id="flock-log-review" hidden>
+        <svg width="100%" viewBox="0 0 960 400" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Offline heatmap of local GPS log rows">
+          <defs><pattern id="flock-log-grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#29323d"/></pattern></defs>
+          <rect width="960" height="400" fill="#0b0f14"/>
+          <rect width="960" height="400" fill="url(#flock-log-grid)"/>
+          <g id="flock-log-outline"></g>
+          <g id="flock-log-heat"></g>
+          <g id="flock-log-points"></g>
+        </svg>
+        <div class="field-state" id="flock-log-extent"></div>
+        <p class="field-note">Each dot marks a logged GPS position. Brighter squares contain more rows. The grid fits this log. The bundled Natural Earth outline shows coastlines and borders only.</p>
+        <span id="flock-log-map-status" role="status"></span>
+        <button type="button" id="flock-log-retry" hidden>Retry outline</button>
+        <table class="field-table">
+          <thead><tr><th>First seen (UTC)</th><th>Last seen (UTC)</th><th>GPS time (UTC)</th><th>Latitude</th><th>Longitude</th></tr></thead>
+          <tbody id="flock-log-rows"></tbody>
+        </table>
+        <div class="field-actions">
+          <button type="button" id="flock-log-previous">Previous</button>
+          <span id="flock-log-range" role="status"></span>
+          <button type="button" id="flock-log-next">Next</button>
+        </div>
+      </div>
+    </fieldset>
+    </div>

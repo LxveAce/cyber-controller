@@ -13,6 +13,7 @@
   let points = [];
 
   if (local) setupPreview();
+  if (document.getElementById("flock-log-path")) setupFlockLog();
   if (!card) return;
 
   function action(button, progress, run) {
@@ -92,6 +93,159 @@
 
   function pointCount(count) {
     return count + (count === 1 ? " point" : " points");
+  }
+
+  function setupFlockLog() {
+    const get = id => document.getElementById("flock-log-" + id);
+    const path = get("path"), open = get("open"), message = get("status");
+    const review = get("review"), heat = get("heat"), dots = get("points"), rows = get("rows");
+    const previous = get("previous"), next = get("next"), retry = get("retry");
+    const width = 960, height = 400, cell = 40, pageSize = 25;
+    const map = window.CCMapOutline;
+    const outline = map.create({
+      group: get("outline"), status: get("map-status"), width, height,
+      load: signal => map.boundedLoad(fetch, "/api/maps/world-outline", {}, 8 * 1024 * 1024, signal),
+      onState(state) { retry.hidden = state !== "error" && state !== "unavailable"; }
+    });
+    let entries = [], start = 0, revision = 0;
+
+    function seenTime(value) {
+      if (!/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d{1,9})?Z?$/.test(value)) return "";
+      const iso = value.replace(" ", "T").replace(/Z$/, "");
+      const time = Date.parse(iso + "Z");
+      if (!Number.isFinite(time) || !new Date(time).toISOString().startsWith(iso.slice(0, 19))) return "";
+      return iso.replace("T", " ");
+    }
+
+    function localEntries({ columns, rows }) {
+      const result = [];
+      for (const row of rows) {
+        const read = key => row[columns.indexOf(key)];
+        if (read("source") !== "Local file (unverified)") continue;
+        const lat = Number(read("lat")), lon = Number(read("lon"));
+        if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) continue;
+        const first = seenTime(read("first_seen")), last = seenTime(read("last_seen"));
+        const gps = /^([01]\d|2[0-3])([0-5]\d)([0-5]\d(?:\.\d{1,9})?)$/.exec(read("utc"));
+        const utc = gps ? gps.slice(1).join(":") : "";
+        if (first || last || utc) result.push({ lat, lon, first, last, utc });
+      }
+      return result;
+    }
+
+    function showPage(offset) {
+      start = offset;
+      rows.replaceChildren();
+      const end = Math.min(start + pageSize, entries.length);
+      for (const { first, last, utc, lat, lon } of entries.slice(start, end)) {
+        const tr = document.createElement("tr");
+        for (const value of [first, last, utc, lat, lon]) {
+          const td = document.createElement("td");
+          td.textContent = value === "" ? "Unavailable" : value;
+          tr.appendChild(td);
+        }
+        rows.appendChild(tr);
+      }
+      get("range").textContent = "Rows " + (start + 1) + " to " + end + " of " + entries.length;
+      previous.disabled = start === 0;
+      next.disabled = end === entries.length;
+    }
+
+    function drawLog() {
+      const lats = entries.map(p => p.lat), lons = entries.map(p => p.lon);
+      const s = Math.min(...lats), n = Math.max(...lats), w = Math.min(...lons), e = Math.max(...lons);
+      const degreesPerPixel = Math.max((n - s) / height, (e - w) / width, 0.00001) * 1.1;
+      const halfHeight = height * degreesPerPixel / 2, halfWidth = width * degreesPerPixel / 2;
+      const lat = (s + n) / 2, lon = (w + e) / 2;
+      const bounds = [Math.max(-90, lat - halfHeight), Math.max(-180, lon - halfWidth),
+                      Math.min(90, lat + halfHeight), Math.min(180, lon + halfWidth)];
+      outline.area(bounds);
+      get("extent").textContent = "Latitude " + bounds[0].toFixed(5) + " to " + bounds[2].toFixed(5) +
+        " · Longitude " + bounds[1].toFixed(5) + " to " + bounds[3].toFixed(5);
+      const cells = new Map();
+      const svg = tag => document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const entry of entries) {
+        const [x, y] = map.project(entry.lat, entry.lon, bounds, width, height);
+        const col = Math.min(Math.floor(x / cell), width / cell - 1);
+        const row = Math.min(Math.floor(y / cell), height / cell - 1);
+        const key = row * (width / cell) + col;
+        if (!cells.has(key)) cells.set(key, { col, row, count: 0 });
+        cells.get(key).count++;
+        const dot = svg("circle");
+        dot.setAttribute("cx", x);
+        dot.setAttribute("cy", y);
+        dot.setAttribute("r", 3);
+        dot.setAttribute("fill", "#fff");
+        const title = svg("title");
+        title.textContent = (entry.first || entry.last || entry.utc) + " UTC";
+        dot.appendChild(title);
+        dots.appendChild(dot);
+      }
+      const peak = Math.max(...Array.from(cells.values(), c => c.count));
+      for (const { col, row, count } of cells.values()) {
+        const square = svg("rect");
+        square.setAttribute("x", col * cell);
+        square.setAttribute("y", row * cell);
+        square.setAttribute("width", cell);
+        square.setAttribute("height", cell);
+        square.setAttribute("fill", "#ffb454");
+        square.setAttribute("opacity", 0.2 + 0.65 * count / peak);
+        const title = svg("title");
+        title.textContent = count + (count === 1 ? " row" : " rows");
+        square.appendChild(title);
+        heat.appendChild(square);
+      }
+    }
+
+    function resetLog() {
+      revision++;
+      entries = [];
+      open.disabled = false;
+      review.hidden = true;
+      rows.replaceChildren();
+      dots.replaceChildren();
+      heat.replaceChildren();
+      get("range").textContent = get("extent").textContent = "";
+      message.textContent = "";
+    }
+
+    previous.addEventListener("click", () => showPage(start - pageSize));
+    next.addEventListener("click", () => showPage(start + pageSize));
+    retry.addEventListener("click", outline.retry);
+    path.addEventListener("input", resetLog);
+    get("clear").addEventListener("click", () => {
+      path.value = "";
+      resetLog();
+    });
+    open.addEventListener("click", async () => {
+      if (open.disabled) return;
+      resetLog();
+      const file = path.value, version = revision;
+      if (!file.trim()) {
+        message.textContent = "Enter the full path of a local Flock GeoJSON log.";
+        path.focus();
+        return;
+      }
+      open.disabled = true;
+      message.textContent = "Reading local log…";
+      try {
+        const data = await request("/api/maps/camera-file", { action: "review", path: file });
+        if (version !== revision || path.value !== file) return;
+        entries = localEntries(data);
+        const skipped = data.rows.length - entries.length + (data.rejected || 0);
+        message.textContent = entries.length ? pointCount(entries.length) + " from this log (unverified)." :
+          "No timestamped local GPS rows to show.";
+        if (skipped) message.textContent += " Skipped " + skipped +
+          (skipped === 1 ? " community, invalid or untimed entry." : " community, invalid or untimed entries.");
+        if (!entries.length) return;
+        showPage(0);
+        drawLog();
+        review.hidden = false;
+      } catch (error) {
+        if (version === revision) message.textContent = error.message;
+      } finally {
+        if (version === revision) open.disabled = false;
+      }
+    });
   }
 
   function setupPreview() {
