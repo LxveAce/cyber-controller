@@ -87,6 +87,7 @@ from src.ui.web import (
     logs_api,
     macro_api,
     map_cache_api,
+    map_files_api,
     mesh_api,
     recon_api,
     recon_boards,
@@ -685,6 +686,9 @@ def create_app(
 
     logs_api.register(app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit)
     event_log_api.register(app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth)
+    map_files_api.register(app, requires_auth=requires_auth,
+                           requires_csrf=requires_csrf_header,
+                           behind_proxy=bool(trusted_proxy_ips))
 
     # A process-local HMAC key keeps clients from deriving job owner IDs.
     from src.core import tool_jobs as _tool_jobs
