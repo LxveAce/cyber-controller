@@ -591,6 +591,11 @@ def create_app(
         requires_csrf=requires_csrf, body=lambda: _json_body(),
         known_port=lambda port: _known_port(port))
 
+    from src.ui.web import firmware_choice_api
+    firmware_choice_api.register(
+        app, dm=device_manager, requires_auth=requires_auth,
+        requires_csrf=requires_csrf, body=lambda: _json_body(), audit=_audit)
+
     from src.ui.web import broadcast_api
     broadcast_api.register(
         app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth,
@@ -2815,9 +2820,12 @@ def create_app(
                          "before sending anything else.",
                 "gated": True, "gate": _gate_body(port)}), 409
         state = device_manager.port_state(port)
+        selected = device_manager.get_device(port)
         return jsonify({"port": port, "identified": result.identified, "alive": result.alive,
                         "firmware": result.firmware, "banner": result.banner,
-                        "state": state.value if state else None})
+                        "selected_firmware": selected.firmware if selected else "",
+                        "firmware_forced": selected.firmware_forced if selected else False,
+                        "note": result.note, "state": state.value if state else None})
 
     @app.route("/api/remote-access")
     @requires_auth

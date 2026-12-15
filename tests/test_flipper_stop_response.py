@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from src.core.broadcast import BroadcastEngine, BroadcastVerb
+from src.core.broadcast import CHOSEN_STOP_IDENTIFIED, BroadcastEngine, BroadcastVerb
 from src.core.device_manager import Origin
 from src.core.serial_handler import SerialConnection
 from src.protocols import flipper
@@ -79,10 +79,12 @@ def test_a_chat_message_reaches_the_listener_through_the_serial_reader(
     if whole:
         assert result.said == flipper.without_colour(line)
         assert result.detail == flipper.STOP_ALL_PRINTED.format(
-            port="COM4", meaning=meaning, air=flipper.NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR)
+            port="COM4", meaning=meaning, air=flipper.NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR
+        ) + " " + CHOSEN_STOP_IDENTIFIED
     else:
         assert result.said is None
-        assert result.detail == flipper.STOP_ALL_PRINTED_NOTHING.format(port="COM4", n=0)
+        assert result.detail == (flipper.STOP_ALL_PRINTED_NOTHING.format(port="COM4", n=0)
+                                 + " " + CHOSEN_STOP_IDENTIFIED)
 
 
 @pytest.mark.parametrize("line,meaning", LINES)
@@ -127,7 +129,8 @@ def test_the_first_matching_line_wins_wherever_a_chat_line_arrives(
     first_meaning = meaning if position == "first" else "its RFID read ends"
     assert result.said == flipper.without_colour(first)
     assert result.detail == flipper.STOP_ALL_PRINTED.format(
-        port="COM4", meaning=first_meaning, air=flipper.NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR)
+        port="COM4", meaning=first_meaning, air=flipper.NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR
+    ) + " " + CHOSEN_STOP_IDENTIFIED
 
 
 def test_a_marauder_sends_its_stop_while_a_flipper_listens(monkeypatch):
@@ -186,8 +189,8 @@ def test_the_first_flipper_line_is_shown_without_claiming_a_stop(monkeypatch):
         "sent", "Packets received 4",
         flipper.STOP_ALL_PRINTED.format(
             port="COM4", meaning="its Sub-GHz receive ends",
-            air=flipper.NOTHING_SENT_THAT_PRINTS_FROM_THE_AIR))
-    assert "stopped" not in result.detail.replace("Whether the Flipper stopped is not known", "")
+            air=flipper.NOTHING_SENT_THAT_PRINTS_FROM_THE_AIR) + " " + CHOSEN_STOP_IDENTIFIED)
+    assert not says_it_stopped({"status": result.status, "detail": result.detail})
     assert board._listeners == listeners
     event = next(payload for topic, payload in bus.events if topic == "action.executed")
     assert event["said"] == "Packets received 4"
@@ -243,7 +246,8 @@ def test_no_answer_keeps_the_sent_status_and_leaves_no_listener(monkeypatch):
     result, = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.PERSON)
 
     assert result.status == "sent" and result.said is None
-    assert result.detail == flipper.STOP_ALL_PRINTED_NOTHING.format(port="COM4", n=0)
+    assert result.detail == (flipper.STOP_ALL_PRINTED_NOTHING.format(port="COM4", n=0)
+                             + " " + CHOSEN_STOP_IDENTIFIED)
     assert board._listeners == listeners
 
 

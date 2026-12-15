@@ -167,6 +167,18 @@ test('a BLE history cleared by hand has its words', () => {
   assert.equal(says('ble_history_cleared', {}), 'The BLE history was cleared.');
 });
 
+test('firmware choices and clears say which name the board has', () => {
+  assert.equal(says('device_firmware_chosen', {
+    port: 'COM7', from_firmware: 'marauder', to_firmware: 'ghost-esp'
+  }), 'Chose firmware ghost-esp on COM7, instead of marauder. It is unverified.');
+  assert.equal(says('device_firmware_cleared', {
+    port: 'COM7', from_firmware: 'ghost-esp', to_firmware: 'marauder'
+  }), 'Cleared the firmware choice on COM7. The earlier name marauder is back.');
+  assert.equal(says('device_firmware_cleared', {
+    port: 'COM7', from_firmware: 'ghost-esp', to_firmware: ''
+  }), 'Cleared the firmware choice on COM7. The firmware is unknown.');
+});
+
 test('a record with no words of its own is shown with its name and what it holds', () => {
   assert.equal(says('mission_start', { ip: '127.0.0.1', user: 'admin', name: 'sweep', nodes: 3, on: true }),
     'mission start: name sweep, nodes 3, on true.');

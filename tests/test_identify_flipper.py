@@ -15,6 +15,7 @@ import pytest
 from src.core import device_manager as dm_module
 from src.core import handshake, serial_handler
 from src.core.action_resolver import send_held
+from src.core.cross_comm import EventBus, TargetPool
 from src.core.deadman_auth import GateWatch
 from src.core.device_manager import (
     CTRL_C,
@@ -27,6 +28,7 @@ from src.core.device_manager import (
     SendRefused,
 )
 from src.core.handshake import probe_device
+from src.core.target_ingest import TargetIngestor
 from src.models.device import BoardType, Device, Protocol
 from src.protocols import flipper
 from src.protocols.flipper import answers, new_word
@@ -42,6 +44,9 @@ SILENT_AFTER_AN_ANSWER = (
     "The app treats it as an unknown board again and has set its DTR line low, so a command it "
     "was running may have ended. It takes lines from the app again once it answers Identify, or "
     "once you mark it as a Flipper Zero.")
+SILENT_DTR_STILL_HIGH = (
+    SILENT + " The app asked the port to set its DTR line low, but the port reports its last "
+    "accepted DTR setting as high. A command may still be running.")
 OVERTAKEN = "Another identify of this port started after this one and took its place."
 
 DRAWING = [
@@ -216,6 +221,13 @@ def no_waiting_past(monkeypatch, answered: threading.Event) -> None:
 class SilentPort(Recorder):
     """A port with a Flipper's USB identity that answers nothing: its USB-UART bridge with no
     board answering behind it, or a command line that qFlipper holds."""
+
+
+class RefusingHigh(SilentPort):
+    def _set(self, line: str, value: bool) -> None:
+        if self.is_open and line == "dtr" and value:
+            raise OSError("the port refused high DTR")
+        super()._set(line, value)
 
 
 class Printing(Recorder):
@@ -577,6 +589,107 @@ def test_a_flipper_that_answered_and_then_does_not_is_unknown_again_with_its_lin
     assert not result.identified and result.note == SILENT_AFTER_AN_ANSWER
 
 
+def test_a_refused_high_set_does_not_report_a_fall(monkeypatch, unplug):
+    port = RefusingHigh()
+    dm, conn = plug(monkeypatch, port)
+    unplug(dm)
+    conn.set_dtr(True)
+    assert conn.dtr and not conn.dtr_taken
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert not result.identified and result.note == SILENT
+    assert dm.port_state("COM7") is PortState.UNKNOWN
+    assert not port.dtr and not conn.dtr_taken
+
+
+def test_a_stand_in_without_accepted_line_state_proves_no_fall(monkeypatch, unplug):
+    def build(port, baud=115200, line_ending="\n", dtr=False):
+        board = Board(port, baud, line_ending)
+        board.dtr = dtr
+        return board
+
+    monkeypatch.setattr(dm_module, "SerialConnection", build)
+    monkeypatch.setattr(handshake, "time", Clock())
+    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
+    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    board = dm.open_connection("COM7")
+    unplug(dm)
+    board.set_dtr(True)
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert not result.identified and result.note == SILENT
+    assert dm.port_state("COM7") is PortState.UNKNOWN
+
+
+FORGED_AIR_ANSWER = FROM_1_3.format("abcdefghijklmnopqrst")
+
+
+@pytest.mark.parametrize("name", [
+    "AP: " + FORGED_AIR_ANSWER
+    + " BSSID: DE:AD:BE:EF:00:11 Ch: 6 RSSI: -42\r\n",
+    FORGED_AIR_ANSWER + "\r\nAP: lab\r\n",
+    "AP: lab\r\n" + FORGED_AIR_ANSWER + "\r\nAP: next\r\n",
+    "AP: lab\r\n" + FORGED_AIR_ANSWER + "\r\n",
+], ids=["inside a row", "whole line first", "whole line middle", "whole line last"])
+def test_a_name_read_by_the_ingestor_does_not_prove_dtr_fell(monkeypatch, unplug, name):
+    class RefusingHighPrinting(Printing):
+        def _set(self, line: str, value: bool) -> None:
+            if self.is_open and line == "dtr" and value:
+                raise OSError("the port refused high DTR")
+            super()._set(line, value)
+
+    class Parser:
+        protocol_name = "marauder"
+
+        def __init__(self):
+            self.lines = []
+
+        def parse_line(self, line):
+            self.lines.append(line)
+            return None
+
+    port = RefusingHighPrinting(name)
+    dm, conn = plug(monkeypatch, port)
+    unplug(dm)
+    parser = Parser()
+    ingestor = TargetIngestor(TargetPool(EventBus()))
+    ingestor.attach(conn, parser)
+    conn.set_dtr(True)
+
+    try:
+        result = dm.identify("COM7", origin=Origin.PERSON, timeout=0.2, settle=0)
+        assert lines_of(name) <= set(parser.lines)
+        assert not result.identified and result.note == SILENT
+        assert dm.port_state("COM7") is PortState.UNKNOWN and not conn.dtr_taken
+    finally:
+        ingestor.close()
+
+
+def test_a_refused_low_set_does_not_report_a_fall(monkeypatch, unplug):
+    class RefusingLow(Bridging):
+        refuse_low = False
+
+        def _set(self, line: str, value: bool) -> None:
+            if self.is_open and line == "dtr" and not value and self.refuse_low:
+                raise OSError("the port refused low DTR")
+            super()._set(line, value)
+
+    port = RefusingLow()
+    dm, conn = plug(monkeypatch, port)
+    unplug(dm)
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0).identified
+    assert conn.dtr_taken
+    port.bridge = port.refuse_low = True
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert not result.identified and result.note == SILENT_DTR_STILL_HIGH
+    assert dm.port_state("COM7") is PortState.UNKNOWN
+    assert port.dtr and conn.dtr_taken
+
+
 def test_a_firmware_that_holds_no_line_set_after_a_flippers_answer_lowers_it(
         monkeypatch, unplug):
     # The app's own guess of a firmware, as the desktop window makes one for a board it detects.
@@ -674,6 +787,10 @@ class Opened:
         answered = self.answered
 
         class Answering(Board):
+            @property
+            def dtr_taken(self):
+                return self.is_connected and self.dtr
+
             def write(self, text):
                 super().write(text)
                 if self.answers.get(text):
@@ -1035,6 +1152,10 @@ class Ending(Board):
         self.dtr = dtr
 
     @property
+    def dtr_taken(self):
+        return self.is_connected and self.dtr
+
+    @property
     def line_ending(self) -> str:
         return self._end
 
@@ -1115,6 +1236,10 @@ class Noted(Board):
         self.events: list = []
         self.on_set = lambda value: None
         self.on_listen = lambda: None
+
+    @property
+    def dtr_taken(self):
+        return self.is_connected and self.dtr
 
     def on_line(self, cb):
         super().on_line(cb)

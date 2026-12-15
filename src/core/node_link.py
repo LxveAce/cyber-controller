@@ -155,6 +155,10 @@ class NodeLink:
         such a frame, so it shows what is on the far end of the gateway's port."""
         return self._authenticated_at
 
+    def forget_authentication(self) -> None:
+        """Drop proof of the far end after its selected firmware changes."""
+        self._authenticated_at = None
+
     # Save these values before teardown and restore them when reopening the link.
     @property
     def tx_epoch(self) -> int:

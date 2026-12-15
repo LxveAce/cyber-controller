@@ -141,9 +141,17 @@ def sent_words(port):
         "chat the Flipper sends its leave message before it stops.")
 
 
+def chosen_words(words, *, unverified=False):
+    proof = " and is unverified" if unverified else ""
+    return (words + f" The firmware was chosen by you{proof}. "
+            "The app cannot tell whether the board stopped transmitting.")
+
+
 def says_it_stopped(result: dict) -> bool:
     """Check for a claim that the Flipper stopped, excluding warnings about uncertainty."""
-    words = result["detail"].replace("Whether the Flipper stopped is not known", "")
+    words = (result["detail"]
+             .replace("Whether the Flipper stopped is not known", "")
+             .replace("The app cannot tell whether the board stopped transmitting", ""))
     return result["status"] == "stopped" or "stopped" in words.lower()
 
 
@@ -165,7 +173,7 @@ def test_a_flipper_sent_its_stop_is_said_to_have_been_sent_it_and_no_more(ws):  
         {"port": "COM7", "firmware": "marauder", "lines": ["stopscan"], "status": "sent",
          "written": 1, "of": 1, "detail": ""},
         {"port": "COM8", "firmware": "flipper", "lines": [SHOWN], "status": "sent",
-         "written": 1, "of": 1, "detail": sent_words("COM8")}]
+         "written": 1, "of": 1, "detail": chosen_words(sent_words("COM8"))}]
     assert not any(says_it_stopped(result) for result in answer.get_json()["results"])
 
 
@@ -198,7 +206,7 @@ def test_a_flipper_s_own_stop_all_is_the_same_presses_and_words(bench):  # noqa:
     assert [(c.port, c.lines, c.danger) for c in plan.concrete] == [
         ("COM4", ("\x03\x03\x03",), "")]
     assert [(r.status, r.detail, r.written, r.of) for r in results] == [
-        ("sent", sent_words("COM4"), 1, 1)]
+        ("sent", chosen_words(sent_words("COM4")), 1, 1)]
     assert board.wire == [PRESSES]
 
 
@@ -227,7 +235,7 @@ def test_stop_all_named_for_a_flipper_alone_goes_to_it_alone(ws):  # noqa: F811
 
     assert [(result["port"], result["status"], result["detail"])
             for result in answer.get_json()["results"]] == [
-        ("COM8", "sent", sent_words("COM8"))]
+        ("COM8", "sent", chosen_words(sent_words("COM8")))]
     assert (marauder.wire, flipper_board.wire) == ([], [PRESSES])
 
 
@@ -240,7 +248,9 @@ def test_a_flipper_whose_firmware_is_not_known_is_still_left_out(bench):  # noqa
     results = eng.dispatch(plan, origin=PERSON)
 
     assert (plan.concrete, plan.skipped, results) == (
-        [], [("COM4", "(unknown)", "firmware unknown")], [])
+        [], [("COM4", "(unknown)",
+              "firmware unknown. STOP ALL sent this board nothing. "
+              "The board may still be transmitting.")], [])
     assert board.wire == []
 
 
@@ -272,7 +282,7 @@ def test_stop_all_waits_for_a_run_that_holds_a_flipper_and_presses_after_it(
     assert [(r.status, r.written) for r in scan] == [("sent", 1)]
     assert released.asked[-1] == 3600.0
     assert [(r.port, r.status, r.detail) for r in stops[0]] == [
-        ("COM4", "sent", sent_words("COM4"))]
+        ("COM4", "sent", chosen_words(sent_words("COM4")))]
     assert board.wire == ["subghz rx", PRESSES]
 
 
@@ -325,7 +335,8 @@ def test_a_flipper_whose_line_is_high_is_pressed_and_its_line_is_left_high(bench
 
     results = eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
 
-    assert [(r.status, r.detail) for r in results] == [("sent", sent_words("COM4"))]
+    assert [(r.status, r.detail) for r in results] == [
+        ("sent", chosen_words(sent_words("COM4")))]
     assert board.wire == [("dtr", True), PRESSES]
 
 
@@ -338,8 +349,9 @@ def test_a_flipper_whose_write_is_refused_is_written_nothing_and_told_why(bench)
     results = eng.dispatch(plan, origin=PERSON)
 
     assert [(r.status, r.detail, r.written) for r in results] == [
-        ("failed", "COM4 is waiting at its Dead Man's Switch prompt. Nothing was sent. "
-                   "Unlock the board first.", 0)]
+        ("failed", chosen_words("COM4 is waiting at its Dead Man's Switch prompt. "
+                                "Nothing was sent. Unlock the board first.",
+                                unverified=True), 0)]
     assert board.wire == []
 
 
@@ -377,7 +389,8 @@ def test_stop_all_refused_to_a_flipper_is_said_not_to_have_gone(ws, refuse):  # 
     assert (said["sent"], said["failed"], said["unknown"]) == (1, 1, 0)
     [result] = [result for result in said["results"] if result["port"] == "COM8"]
     assert result == {"port": "COM8", "firmware": "flipper", "lines": [SHOWN],
-                      "status": "failed", "written": 0, "of": 1, "detail": refusal}
+                      "status": "failed", "written": 0, "of": 1,
+                      "detail": chosen_words(refusal, unverified=refuse is gated_after_the_plan)}
     assert "Ctrl+C went" not in json.dumps(said)
     assert [record["port"] for record in records(ws)] == ["COM7"]
     assert (marauder.wire, flipper_board.wire) == (["stopscan\n"], [])
@@ -404,7 +417,7 @@ def test_stop_all_from_the_workspace_waits_for_a_run_that_holds_a_flipper(
     [answer] = answers
     assert [(result["port"], result["status"], result["detail"])
             for result in answer.get_json()["results"]] == [
-        ("COM7", "sent", ""), ("COM8", "sent", sent_words("COM8"))]
+        ("COM7", "sent", ""), ("COM8", "sent", chosen_words(sent_words("COM8")))]
     assert watched.asked == [3600.0]
     assert (marauder.wire, flipper_board.wire) == (["stopscan\n"], [PRESSES])
 
@@ -418,7 +431,8 @@ def test_a_line_that_falls_as_the_presses_go_is_not_said_to_be_low(bench):  # no
     results = eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
 
     assert board.dtr is False
-    assert [(r.status, r.detail) for r in results] == [("sent", sent_words("COM4"))]
+    assert [(r.status, r.detail) for r in results] == [
+        ("sent", chosen_words(sent_words("COM4")))]
 
 
 def test_a_line_that_rises_as_the_presses_go_is_not_said_to_be_low(bench):  # noqa: F811
@@ -569,7 +583,7 @@ def test_no_case_of_a_flipper_s_stop_says_it_stopped(ws):  # noqa: F811
     high = send(ws, "stop_all").get_json()["results"]
 
     assert [result["detail"] for result in (*low, *high) if result["port"] == "COM8"] == [
-        stop_all_line_low_words("COM8"), sent_words("COM8")]
+        stop_all_line_low_words("COM8"), chosen_words(sent_words("COM8"))]
     assert not any(says_it_stopped(result) for result in (*low, *high))
 
 

@@ -10,6 +10,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager, Origin, PortGated, SendRefused, Stop
 from src.core.flash_engine import FlashEngine
+from src.core.handshake import NAMES_TWO_TOOK_NEITHER
 from src.models.device import Device
 from src.ui.web import app as webapp
 from tests.ports import identified
@@ -189,7 +190,7 @@ def test_a_line_from_a_visitor_before_the_port_is_named_a_node_cannot_lift_it_la
         printed(port, PROMPT)
         assert dm.gate("COM9") is not None
 
-        dm.set_firmware("COM9", "lxvenode", forced=True)
+        assert dm.set_firmware("COM9", "lxvenode", forced=False)
         assert dm.gate("COM9").relay is True
         name_writes(port, line, place)
         name_writes(port, "BOOTGATE: unlocked", "middle")
@@ -434,7 +435,7 @@ def test_an_rx_prompt_raises_a_guard_even_when_record_names_marauder(monkeypatch
         dm.close_connection("COM9")
 
 
-def test_known_limit_a_person_naming_a_node_marauder_allows_a_forged_lift(monkeypatch):
+def test_persons_forced_marauder_name_is_refused_at_a_node_gate(monkeypatch):
     port = Recorder()
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
     dm = DeviceManager(identify_on_connect=lambda: False)
@@ -443,14 +444,39 @@ def test_known_limit_a_person_naming_a_node_marauder_allows_a_forged_lift(monkey
         dm.open_connection("COM9")
         printed(port, "LXNODE/1 node role=base fw=0.1.0", rx(PROMPT))
         assert dm.gate("COM9") is not None
-        dm.set_firmware("COM9", "marauder", forced=True)
+        assert dm.gate("COM9").relay is True
+        assert not dm.set_firmware("COM9", "marauder", forced=True)
+        assert dm.get_device("COM9").firmware == ""
+        assert not dm.get_device("COM9").firmware_forced
+        printed(port, "BOOTGATE: unlocked")
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+    finally:
+        dm.close_connection("COM9")
+
+
+def test_known_limit_unforced_marauder_name_at_a_node_gate_allows_a_forged_lift(monkeypatch):
+    port = Recorder()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9"))
+    try:
+        dm.open_connection("COM9")
+        printed(port, "LXNODE/1 node role=base fw=0.1.0", rx(PROMPT))
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+
+        assert dm.set_firmware("COM9", "marauder", forced=False)
+        assert dm.get_device("COM9").firmware == "marauder"
+        assert not dm.get_device("COM9").firmware_forced
+        assert dm.gate("COM9").relay is False
         printed(port, "BOOTGATE: unlocked")
         assert dm.gate("COM9") is None
     finally:
         dm.close_connection("COM9")
 
 
-def test_known_limit_identify_naming_a_node_marauder_allows_a_forged_lift(monkeypatch):
+def test_identify_answer_claimed_by_two_firmwares_keeps_the_relay_gate(monkeypatch):
     class NearNode(Recorder):
         def answer(self, payload):
             if payload.strip() == b"help":
@@ -464,14 +490,62 @@ def test_known_limit_identify_naming_a_node_marauder_allows_a_forged_lift(monkey
     try:
         dm.open_connection("COM9")
         printed(port, "LXNODE/1 node role=base fw=0.1.0")
-        dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+        result = dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+        assert dm.get_device("COM9").firmware == ""
+        assert dm.get_device("COM9").firmware != "marauder"
+        assert result.note == NAMES_TWO_TOOK_NEITHER.format(
+            port="COM9", first="ESP32 Marauder", second="lxvenode")
+        printed(port, rx(PROMPT))
+        assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is True
+        printed(port, "BOOTGATE: unlocked")
+        assert dm.gate("COM9") is not None
+    finally:
+        dm.close_connection("COM9")
+
+
+def _identify_from_marauder_only_then_unlock(monkeypatch, answer, remembered=""):
+    class NearNode(Recorder):
+        def answer(self, payload):
+            if payload.strip() == b"help":
+                self.print(answer)
+
+    port = NearNode()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM9", firmware=remembered))
+    try:
+        dm.open_connection("COM9")
+        printed(port, "LXNODE/1 node role=base fw=0.1.0")
+        result = dm.identify("COM9", origin=Origin.PERSON, settle=0.0)
+        assert result.identified
         assert dm.get_device("COM9").firmware == "marauder"
         printed(port, rx(PROMPT))
         assert dm.gate("COM9") is not None
+        assert dm.gate("COM9").relay is False
         printed(port, "BOOTGATE: unlocked")
         assert dm.gate("COM9") is None
     finally:
         dm.close_connection("COM9")
+
+
+def test_known_limit_three_marauder_lines_name_a_new_node_and_allow_a_forged_lift(monkeypatch):
+    _identify_from_marauder_only_then_unlock(
+        monkeypatch, "ESP32 Marauder v1.4.0\nscanall\nsniffpmkid\n")
+
+
+def test_known_limit_scanall_names_a_new_node_and_allows_a_forged_lift(monkeypatch):
+    _identify_from_marauder_only_then_unlock(monkeypatch, "scanall\n")
+
+
+def test_known_limit_three_marauder_lines_rename_a_remembered_node_and_allow_a_forged_lift(
+        monkeypatch):
+    _identify_from_marauder_only_then_unlock(
+        monkeypatch, "ESP32 Marauder v1.4.0\nscanall\nsniffpmkid\n", "lxvenode")
+
+
+def test_known_limit_scanall_renames_a_remembered_node_and_allows_a_forged_lift(monkeypatch):
+    _identify_from_marauder_only_then_unlock(monkeypatch, "scanall\n", "lxvenode")
 
 
 def test_a_node_frame_latches_the_guard_before_identify(monkeypatch):
@@ -523,7 +597,7 @@ def test_an_unnamed_node_latch_yields_to_a_named_record(monkeypatch, firmware, r
         assert dm.gate("COM9") is not None
         assert dm.gate("COM9").relay is True
 
-        dm.set_firmware("COM9", firmware, forced=True)
+        assert dm.set_firmware("COM9", firmware, forced=False)
         assert dm._wires["COM9"].watch.relay is relay
         printed(port, "BOOTGATE: unlocked" if relay else "ordinary output")
 

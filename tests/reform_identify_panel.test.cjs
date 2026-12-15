@@ -113,6 +113,16 @@ test('a board that stays silent is told apart from one that answered', async () 
     'The board did not answer. One command was sent and nothing more.');
 });
 
+test('Identify shows the route note as plain text', async () => {
+  const note = 'The port reports DTR high. <img src=x onerror=alert(1)>';
+  const p = page({ replies: [{ ok: true, status: 200,
+    data: { identified: false, alive: false, note } }] });
+  p.click();
+  await settle();
+  assert.equal(p.element('identify-status').textContent, note);
+  assert.deepEqual(p.messages, []);
+});
+
 test('a 409 from a gated board shows the unlock panel with what the server said', async () => {
   const error = "COM7 answered from its Dead Man's Switch prompt. The command that was sent may " +
     'have counted as a failed attempt. Unlock the board before sending anything else.';
