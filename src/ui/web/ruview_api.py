@@ -264,6 +264,48 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             return jsonify({"error": "No RuView server is set up."}), 409
         return jsonify(_read_catalog(target))
 
+    @app.route("/api/ruview/calibration/status")
+    @requires_auth
+    def api_ruview_calibration_status():
+        target = server()
+        if target is None:
+            return jsonify({"error": "No RuView server is set up."}), 409
+        try:
+            return jsonify(client.read_calibration(target))
+        except RuViewError as error:
+            return jsonify({"error": str(error)}), 502
+
+    def calibration_request(*, start: bool):
+        target = server()
+        if target is None:
+            return jsonify({"error": "No RuView server is set up.", "acknowledged": False}), 409
+        action = "ruview_calibration_start" if start else "ruview_calibration_stop"
+        try:
+            if start:
+                acknowledged = client.start_calibration(target, body().get("node_id"))
+            else:
+                acknowledged = client.stop_calibration(target, body().get("capture"))
+        except ValueError as refused:
+            return jsonify({"error": str(refused), "acknowledged": False}), 400 if start else 409
+        except RuViewError as error:
+            acknowledged = None if error.maybe_done else False
+            audit(action, success=acknowledged)
+            return jsonify({"error": str(error), "acknowledged": acknowledged}), 502
+        audit(action, success=acknowledged)
+        return jsonify({"acknowledged": acknowledged})
+
+    @app.route("/api/ruview/calibration/start", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_ruview_calibration_start():
+        return calibration_request(start=True)
+
+    @app.route("/api/ruview/calibration/stop", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_ruview_calibration_stop():
+        return calibration_request(start=False)
+
     def read_round() -> dict:
         target = server()
         state: dict = {"configured": target is not None, "reachable": False, "problem": None,

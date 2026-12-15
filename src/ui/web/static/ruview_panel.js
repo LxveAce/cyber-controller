@@ -239,7 +239,8 @@
       "To keep a separate profile, enter a new profile name. Choose Save. To switch back, select a saved profile and choose Use profile.",
       "Wait for the connection message. Check Source and the age of the latest reading. The example should say Simulation. If readings go stale, check that the server is still running.",
       "Choose Check server operations. It tests reads and asks about commands without running them. " + operationKey,
-      "In Recordings, check support for Start and Stop before you record. The server can still refuse a command. Other commands in Server operations are for reference only.",
+      "In Recordings, check support for Start and Stop before you record. The server can still refuse a command.",
+      "For calibration, choose an attached node. The simulation has none. Use Check calibration to read the measured state.",
     ]) {
       const item = doc.createElement("li");
       item.textContent = step;
@@ -355,7 +356,7 @@
     const intro = el("div", "ruview-intro");
     intro.appendChild(el("p", "", "RuView is a Wi-Fi sensing server that you run yourself, on this computer or on your network. " +
       "It reads signal data from Wi-Fi hardware and reports presence and motion, and breathing and heart rate once it is calibrated. " +
-      "This view shows what your server reports and works its recorder."));
+      "This view shows what your server reports and lets you record and calibrate."));
     const guide = walkthrough(doc);
     server.box.appendChild(form);
     server.box.appendChild(formNote);
@@ -457,6 +458,43 @@
     vitals.box.appendChild(vitalsNoteEl);
     vitals.box.appendChild(vitalsTable.scroll);
 
+    const calibration = card("Calibration");
+    const calibrationNode = el("select", "field");
+    calibrationNode.setAttribute("aria-label", "Calibration node");
+    const begin = el("button", "btn sm", "Start calibration");
+    const finish = el("button", "btn sm", "Finish calibration");
+    const check = el("button", "btn sm", "Check calibration");
+    const outcome = el("div", "footnote");
+    const measurement = el("div", "kv");
+    outcome.setAttribute("role", "status");
+    measurement.setAttribute("role", "status");
+    calibration.box.appendChild(el("p", "footnote", "Choose a node and keep the room empty during capture. " +
+      "Check progress, then finish when both minimums are met. An acknowledgement alone does not confirm calibration."));
+    calibration.box.appendChild(calibrationNode);
+    for (const button of [begin, finish, check]) {
+      button.type = "button";
+      calibration.box.appendChild(button);
+    }
+    calibration.box.appendChild(outcome);
+    calibration.box.appendChild(measurement);
+    let profileRevision = 0, capture = null, listedNodes = null;
+
+    function calibrationControls() {
+      const ids = !view.loading && view.reachable && view.nodes ?
+        view.nodes.map(node => node.node_id).filter(id => Number.isInteger(id) && id >= 0 && id <= 255) : [];
+      if (listedNodes !== ids.join(",")) {
+        listedNodes = ids.join(",");
+        const selected = calibrationNode.value;
+        calibrationNode.textContent = "";
+        calibrationNode.appendChild(el("option", "", ids.length ? "Choose a node" : "No nodes available")).value = "";
+        ids.forEach(id => { calibrationNode.appendChild(el("option", "", "Node " + id)).value = String(id); });
+        calibrationNode.value = ids.some(id => String(id) === selected) ? selected : "";
+      }
+      begin.disabled = check.disabled || !calibrationNode.value;
+      finish.disabled = check.disabled || !capture;
+    }
+    calibrationNode.addEventListener("change", calibrationControls);
+
     // Exact names can collide with recordings started elsewhere.
     const recordings = card("Recordings");
     const recorder = el("form", "ruview-form");
@@ -504,7 +542,7 @@
 
     const live = [source, latest, nodes, vitals];
     const grid = el("div", "ruview-grid");
-    [server, capabilities, catalog, source, latest, nodes, vitals, recordings].forEach(c => grid.appendChild(c.box));
+    [server, capabilities, catalog, source, latest, nodes, calibration, vitals, recordings].forEach(c => grid.appendChild(c.box));
     root.appendChild(grid);
 
     function showOperations(note, operations = []) {
@@ -517,6 +555,11 @@
         note;
     }
     function resetOperations() {
+      profileRevision += 1;
+      capture = null;
+      check.disabled = false;
+      outcome.textContent = "";
+      measurement.textContent = "Calibration has not been checked.";
       capabilityRequest += 1;
       showOperations("Choose Check server operations to check support without running commands.");
       catalogRequest += 1;
@@ -531,7 +574,8 @@
       capabilities.box.hidden = !view.configured;
       catalog.box.hidden = !view.configured;
       const connected = view.configured && view.readAt !== null;
-      [source, latest, nodes, vitals, recordings].forEach(c => { c.box.hidden = !view.configured; });
+      [source, latest, nodes, calibration, vitals, recordings].forEach(c => { c.box.hidden = !view.configured; });
+      calibrationControls();
       const fresh = freshness(view.readAt, deps.now());
       live.forEach(c => {
         c.side.textContent = connected ? fresh.text : "";
@@ -563,6 +607,54 @@
     const getJSON = path => deps.fetch(path, { credentials: "same-origin" }).then(r => r.json());
     const postJSON = (path, body) => deps.fetch(path, { method: "POST", credentials: "same-origin", headers, body: JSON.stringify(body || {}) })
       .then(r => r.json().then(data => ({ ok: r.ok, data })));
+
+    async function checkCalibration(command) {
+      if (check.disabled) return;
+      const revision = profileRevision;
+      check.disabled = true;
+      calibrationControls();
+      measurement.textContent = "Checking calibration…";
+      if (command) {
+        outcome.textContent = "Requesting " + command + "…";
+        let result;
+        try {
+          result = command === "start" ?
+            await postJSON("/api/ruview/calibration/start", { node_id: Number(calibrationNode.value) }) :
+            await postJSON("/api/ruview/calibration/stop", { capture });
+        } catch {
+          result = null;
+        }
+        if (revision !== profileRevision) return;
+        const ack = result?.data?.acknowledged;
+        if (ack === true && result.ok) outcome.textContent = "RuView acknowledged the " + command + " request.";
+        else if (ack === false) outcome.textContent = text(result.data.error) || "RuView refused the " + command + " request.";
+        else outcome.textContent = "The " + command + " request may have reached RuView. Its outcome is unknown.";
+      }
+      capture = null;
+      try {
+        const state = await getJSON("/api/ruview/calibration/status");
+        if (revision !== profileRevision) return;
+        if (!["none", "uncalibrated", "collecting", "fresh", "stale", "expired"].includes(state?.status)) {
+          throw new Error(UNREADABLE);
+        }
+        const nodes = Array.isArray(state.source_node_ids) ? state.source_node_ids.filter(Number.isInteger) : [];
+        const value = n => shown(n) || "unknown";
+        measurement.textContent = "Last measured state: " + state.status + "." +
+          (nodes.length ? " Nodes: " + nodes.join(", ") + "." : "") +
+          (state.status === "none" ? "" : " Frames: " + value(state.frame_count) + " (minimum " + value(state.min_frames) +
+            "). Seconds: " + value(state.elapsed_s) + " (minimum " + value(state.min_duration_s) + ").");
+        if (["collecting", "uncalibrated"].includes(state.status)) capture = text(state.capture);
+      } catch {
+        if (revision === profileRevision) measurement.textContent = "Measured calibration state unknown. Check again.";
+      }
+      if (revision === profileRevision) {
+        check.disabled = false;
+        calibrationControls();
+      }
+    }
+    begin.addEventListener("click", () => { if (!begin.disabled) checkCalibration("start"); });
+    finish.addEventListener("click", () => { if (!finish.disabled) checkCalibration("finish"); });
+    check.addEventListener("click", () => checkCalibration());
 
     function showProfiles(reply) {
       const names = Array.isArray(reply.profiles) ? reply.profiles.filter(name => typeof name === "string") : [];
@@ -598,7 +690,11 @@
       timer = null;
       if (!running || busy) return;
       busy = true;
-      getJSON("/api/ruview/state").then(take).catch(() => {
+      const revision = profileRevision;
+      getJSON("/api/ruview/state").then(reply => {
+        if (revision === profileRevision) take(reply);
+      }).catch(() => {
+        if (revision !== profileRevision) return;
         view.loading = false;
         view.problem = { kind: "app", message: "This page could not read the app. The values shown are the last ones read." };
         view.reachable = false;

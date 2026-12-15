@@ -7,10 +7,12 @@ value. Reply formats follow ruvnet/RuView at ce8d296 (crate 0.3.5).
 """
 from __future__ import annotations
 
+import hashlib
 import http.client
 import ipaddress
 import json
 import re
+import secrets
 import socket
 from dataclasses import dataclass
 from typing import Any, NamedTuple
@@ -360,6 +362,59 @@ def read_vitals(server: Server) -> dict:
         "abstention_reason": _text(reply.get("abstention_reason"), 400),
         "source": _text(reply.get("source")),
     }
+
+
+def _calibration_status(server: Server) -> tuple[dict, dict | None]:
+    reply = _object(server, "GET", "/api/v1/calibration/status")
+    status = reply.get("status")
+    if status not in ("none", "uncalibrated", "collecting", "fresh", "stale", "expired"):
+        raise RuViewError("bad_reply", "RuView did not report a known calibration state.")
+    nodes = reply.get("source_node_ids")
+    if not (isinstance(nodes, list) and len(nodes) <= 16
+            and all(type(node) is int and 0 <= node <= 255 for node in nodes)
+            and nodes == sorted(set(nodes))):
+        nodes = None
+    measured = {"status": status, "frame_count": _whole(reply.get("frame_count")),
+                "min_frames": _whole(reply.get("min_frames")), "source_node_ids": nodes,
+                "capture": None}
+    for field in ("elapsed_s", "min_duration_s"):
+        value = reply.get(field)
+        measured[field] = value if type(value) in (int, float) and 0 <= value <= MAX_SAFE_INTEGER else None
+
+    identity = None
+    if (status in ("collecting", "uncalibrated") and reply.get("binding_mode") == "bound"
+            and nodes and all(isinstance(reply.get(key), str) and 0 < len(reply[key]) <= 256
+                              for key in ("boot_epoch", "session_id", "binding_digest"))
+            and re.fullmatch("[0-9a-f]{64}", reply["binding_digest"])):
+        identity = {key: reply[key] for key in ("boot_epoch", "session_id", "binding_digest", "source_node_ids")}
+        measured["capture"] = hashlib.sha256(json.dumps([server.url, identity]).encode()).hexdigest()
+    return measured, identity
+
+
+def read_calibration(server: Server) -> dict:
+    measured, _ = _calibration_status(server)
+    return measured
+
+
+def start_calibration(server: Server, node_id: int) -> bool | None:
+    if type(node_id) is not int or not 0 <= node_id <= 255:
+        raise ValueError("Choose a calibration node from the server's list.")
+    reply = _object(server, "POST", f"/api/v1/calibration/start?source_node_id={node_id}",
+                    {"binding_digest": secrets.token_hex(32), "source_node_ids": [node_id]})
+    return _flag(reply.get("success"))
+
+
+def stop_calibration(server: Server, capture: str) -> bool | None:
+    if not isinstance(capture, str) or not re.fullmatch("[0-9a-f]{64}", capture):
+        raise ValueError("Check calibration before finishing a capture.")
+    try:
+        measured, identity = _calibration_status(server)
+    except RuViewError as error:
+        raise RuViewError(error.kind, "The capture could not be checked. No finish request was sent.") from None
+    if identity is None or capture != measured["capture"]:
+        raise ValueError("The capture changed. Check calibration again before finishing.")
+    reply = _object(server, "POST", "/api/v1/calibration/stop", identity)
+    return _flag(reply.get("success"))
 
 
 class Listing(NamedTuple):
