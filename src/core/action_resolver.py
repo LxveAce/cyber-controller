@@ -446,14 +446,23 @@ _NO_RECEIPT = object()
 
 
 def _receipt_of(failure: Exception) -> object:
-    """What *failure* carries as its receipt, looked up in its own dictionary, where the serial
-    layer puts one, and in its class, without running any code of the failure's: a property
-    comes back as itself, which is no receipt. ``_NO_RECEIPT`` when neither has one. A class
-    that puts something of its own where the dictionary is looked for hides what is in it, so
-    such a failure carries something that cannot be read (``None``)."""
+    """Read only the receipt on *failure* itself, where the serial layer puts one.
+
+    An inherited value says nothing about this write. A class that hides the instance
+    dictionary or supplies a receipt descriptor makes the receipt unreadable (``None``).
+    Neither lookup runs failure code.
+    """
     if type(inspect.getattr_static(failure, "__dict__", None)) is not GetSetDescriptorType:
         return None
-    return inspect.getattr_static(failure, "receipt", _NO_RECEIPT)
+    receipt = BaseException.__dict__["__dict__"].__get__(failure, BaseException).get(
+        "receipt", _NO_RECEIPT)
+    if receipt is not _NO_RECEIPT:
+        return receipt
+    inherited = inspect.getattr_static(failure, "receipt", _NO_RECEIPT)
+    if (inherited is not _NO_RECEIPT
+            and inspect.getattr_static(type(inherited), "__get__", None) is not None):
+        return None
+    return _NO_RECEIPT
 
 
 def _not_written(failure: Exception) -> bool:

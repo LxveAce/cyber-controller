@@ -282,6 +282,17 @@ def test_a_refusal_before_the_port_is_no_receipt_of_a_write_of_no_byte():
     assert _never_raising(_not_written, SendRefused(NO_CHANNEL)) is False
 
 
+def test_an_inherited_receipt_does_not_classify_this_write():
+    class Failure(ValueError):
+        receipt = NONE_WRITTEN
+
+    refusal = Failure(CONTROL)
+    assert failed_write(refusal) is FailedWrite.REFUSED
+
+    refusal.receipt = UNCERTAIN
+    assert failed_write(refusal) is FailedWrite.MAY_HAVE_GONE
+
+
 LINE = "join -a 3 -p hunter2"
 SECRET = "hunter2"
 MASKED = "join -a 3 -p [removed]"
