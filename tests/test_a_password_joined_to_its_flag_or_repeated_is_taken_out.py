@@ -32,6 +32,7 @@ RULES = {
     (("crypto", "type_from_file"), None, 3), (("decrypt",), None, 2), (("encrypt",), None, 2),
     (("join",), "-p", 1), (("saeflood",), None, 1), (("unlock",), None, 1),
     (("wifi", "add"), None, 3), (("wigle", "api"), None, 2),
+    (("#hub",), None, 2),
 }
 
 

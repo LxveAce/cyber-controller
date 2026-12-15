@@ -10,11 +10,14 @@ import pytest
 
 from src.core.action_resolver import ActionResolver, execute_action
 from src.core.device_manager import Origin
+from src.core.diagnostics import first_word
 from src.models.action import TargetAction
 from src.models.target import Target, TargetType
 from src.protocols import marauder
 
 NAME = "Home Net 5G"
+#: The key of a Quartermaster hub command: thirty-two hex digits that stand nowhere else.
+KEY = "5f3a9c1e7b2d4f608a1c3e5d7f9b0a2c"
 
 
 class StandIn:
@@ -100,6 +103,25 @@ def test_info_gets_the_first_word_whatever_space_ends_it(caplog, command, word):
 
     told = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
     assert told == [f"Action sent to COM3: {word}"]
+
+
+@pytest.mark.parametrize("command, word", [
+    ("#STOP", "#STOP"),
+    (f"#HUB,6,{KEY}*69", "#HUB"),
+    (f"#HUB,,{KEY.upper()}", "#HUB"),
+    (f"#TO,ab12,HUB,6,{KEY}", "#TO"),
+    (f"#HUB;6;{KEY}", "#HUB"),
+])
+def test_info_gets_only_the_name_of_a_node_command_which_has_no_space(caplog, command, word):
+    caplog.set_level(logging.DEBUG, logger="src.core.action_resolver")
+    action = TargetAction(name="Hub", command_template=command, description="")
+
+    execute_action(action, "COM3", StandIn(), origin=Origin.PERSON)
+
+    assert first_word(command) == word
+    told = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
+    assert told == [f"Action sent to COM3: {word}"]
+    assert not [r.getMessage() for r in caplog.records if KEY in r.getMessage().lower()]
 
 
 @pytest.mark.parametrize("at, told", [(1, []), (2, ["Pre-command sent to COM3: ssid"])])

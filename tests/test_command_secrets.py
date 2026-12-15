@@ -2,16 +2,18 @@
 firmware command tables themselves: every entry with a password in it, and every entry without."""
 from __future__ import annotations
 
+import logging
 import re
 
 import pytest
 
-from src.core import command_secrets
+from src.core import command_secrets, diagnostics, redaction
 from src.core.command_secrets import (
     ALSO,
     REMOVED,
     SECRET_NAMES,
     lines_without_secrets,
+    password_start,
     rule_for,
     without_secrets,
 )
@@ -42,9 +44,11 @@ def has_password(entry: str) -> bool:
 
 
 def typed(entry: str) -> str:
-    """The entry as a user would type it: a value for each placeholder."""
-    return PLACEHOLDER.sub(
-        lambda found: PASSWORD if found.group(1).lower() in SECRET_NAMES else "NET7", entry)
+    """The entry as a user would type it: a value for each placeholder, a number for a channel."""
+    def value(found: re.Match[str]) -> str:
+        name = found.group(1).lower()
+        return PASSWORD if name in SECRET_NAMES else "6" if name == "channel" else "NET7"
+    return PLACEHOLDER.sub(value, entry)
 
 
 def before_the_password(command: str) -> str:
@@ -219,3 +223,121 @@ def test_each_line_of_a_run_loses_its_password(lines, recorded):
         "no line"])
 def test_lines_whose_password_is_not_due_are_recorded_as_they_are(lines):
     assert lines_without_secrets(lines) == (lines, False)
+
+
+#: Thirty-two hex digits that stand nowhere else.
+KEY = "5f3a9c1e7b2d4f608a1c3e5d7f9b0a2c"
+#: A hub command where its key can be placed, and what is kept of the line: all before the key.
+#: ``{key}`` is the key and ``{sum}`` what follows it, a checksum or none.
+PLACED = [
+    ("#HUB,6,{key}{sum}", "#HUB,6,"),
+    ("#HUB,,{key}{sum}", "#HUB,,"),
+    ("#hub,11,{key}{sum}", "#hub,11,"),
+    ("#HUB,6 {key}{sum}", "#HUB,6 "),
+    ("#HUB,6,,{key}{sum}", "#HUB,6,"),
+    ("#HUB,,,{key}{sum}", "#HUB,,"),
+    ("sent:#HUB,6,{key}{sum}", "sent:#HUB,6,"),
+    ('line="#HUB,6,{key}{sum}"', 'line="#HUB,6,'),
+    ("port=COM7 cmd=#HUB,6,{key}{sum}", "port=COM7 cmd=#HUB,6,"),
+    ("'#HUB,,{key}{sum}'", "'#HUB,,"),
+    ("#TO,a1b2c3d4e5f6,HUB,6,{key}{sum}", "#TO,a1b2c3d4e5f6,HUB,6,"),
+    ("#TO,a1b2c3d4e5f6,hub,,{key}{sum}", "#TO,a1b2c3d4e5f6,hub,,"),
+    ("#to,a1b2c3d4e5f6,#Hub,6,{key}{sum}", "#to,a1b2c3d4e5f6,#Hub,6,"),
+    ("sent:#TO,a1b2c3d4e5f6,HUB,6,{key}{sum}", "sent:#TO,a1b2c3d4e5f6,HUB,6,"),
+    ("#TO,HUB,6,{key}{sum}", "#TO,HUB,6,"),
+]
+#: A hub command where it cannot: what follows its name is not a comma, a channel and a key.
+#: Nothing after the name is kept.
+NOT_PLACED = [
+    ("#HUB,{key}{sum}", "#HUB"),
+    ("#HUB,{key},6{sum}", "#HUB"),
+    ("#HUB,165,{key}{sum}", "#HUB"),
+    ("#HUB;6;{key}{sum}", "#HUB"),
+    ("#HUB 6,{key}{sum}", "#HUB"),
+    ("#HUB 6 {key}{sum}", "#HUB"),
+    ("#HUB*69,6,{key}{sum}", "#HUB"),
+    ('"#HUB","6","{key}{sum}"', '"#HUB'),
+    ("cmd=#HUB:6:{key}{sum}", "cmd=#HUB"),
+    ("#TO,a1b2c3d4e5f6,HUB,{key}{sum}", "#TO,a1b2c3d4e5f6,HUB"),
+    ("#TO;a1b2c3d4e5f6;HUB;6;{key}{sum}", "#TO;a1b2c3d4e5f6;HUB"),
+]
+#: No checksum, a whole one, and three broken ones.
+SUMS = ["", "*69", "*6", "*ZZ", "**69"]
+HUB_LINES = list(dict.fromkeys(
+    (case(form.format(key=KEY, sum=ending)), case(kept))
+    for form, kept in PLACED + NOT_PLACED for ending in SUMS
+    for case in (str, str.upper, str.lower)))
+HUB_IDS = [re.sub(KEY, "<key>", line, flags=re.IGNORECASE) for line, _kept in HUB_LINES]
+
+
+@pytest.mark.parametrize("line, kept", HUB_LINES, ids=HUB_IDS)
+def test_the_key_of_a_hub_command_is_in_no_recorded_command(line, kept):
+    recorded, removed = without_secrets(line)
+
+    assert KEY not in recorded.lower()
+    assert (recorded, removed) == (kept + REMOVED, True)
+
+
+@pytest.mark.parametrize("line, kept", HUB_LINES, ids=HUB_IDS)
+def test_the_key_of_a_hub_command_is_found_in_a_line_of_other_words(line, kept):
+    assert password_start(line) == len(kept)
+    assert password_start(f"12:01:07 wrote {line}") == len("12:01:07 wrote " + kept)
+    assert KEY not in line[:password_start(line)].lower()
+
+
+def test_the_key_of_a_hub_command_is_in_no_report(monkeypatch):
+    lines = [line for line, _kept in HUB_LINES]
+    # A report holds the newest lines of the log only, so it is made of a hundred at a time.
+    for first in range(0, len(lines), 100):
+        ring = diagnostics.RingLogHandler()
+        monkeypatch.setattr(diagnostics, "_RING", ring)
+        for line in lines[first:first + 100]:
+            ring.emit(logging.LogRecord("cc.board", logging.DEBUG, __file__, 1, "wrote %s",
+                                        (line,), None))
+
+        report = diagnostics.build_report("", facts={}, logs="this_run",
+                                          known=redaction.Known())
+
+        assert report.text.count("wrote ") == len(lines[first:first + 100]), "lines not read"
+        assert [line for line in report.text.splitlines() if KEY in line.lower()] == []
+
+
+@pytest.mark.parametrize("command", [
+    "#TO,a1b2c3d4e5f6,PLAN,4,US,07fe,0001,30,80,110,1",
+    "#TO,a1b2c3d4e5f6,LED,rgb,8,1",
+    "#TO,a1b2c3d4e5f6,IDENT,10",
+    "#TO,a1b2c3d4e5f6,HELLO",
+    "#TO,a1b2c3d4e5f6,REBOOT",
+], ids=["PLAN", "LED", "IDENT", "HELLO", "REBOOT"])
+def test_a_command_passed_on_to_another_board_keeps_its_arguments(command):
+    for line in (command, command + "*5A", command.lower()):
+        assert without_secrets(line) == (line, False)
+        assert password_start(f"wrote {line} to the hub") is None
+
+
+@pytest.mark.parametrize("command", [
+    "#HUB", "#HUB,", "#HUB,6", "#TO,a1b2c3d4e5f6,HUB", "#TO,a1b2c3d4e5f6,HUB,6",
+    'ssid -a -n "#Hub"', "#HUBS,6,7", "#PAIR,60", "#ADMIT,a1b2c3d4e5f6",
+])
+def test_a_hub_command_with_no_key_after_it_is_recorded_as_typed(command):
+    assert without_secrets(command) == (command, False)
+    assert password_start(command) is None
+
+
+@pytest.mark.parametrize("lines", [
+    ["#HUB,6,", KEY], ["#HUB,6", KEY], ["#HUB,", f"6,{KEY}"], ["#HUB", f"6,{KEY}"],
+    ["#HUB", f",6,{KEY}"], ["#TO,a1b2c3d4e5f6,HUB", f"6,{KEY}"],
+], ids=["after the channel's comma", "after the channel", "after the name's comma",
+        "after the name", "before the name's comma", "after a name passed on"])
+def test_a_key_that_begins_the_next_line_of_a_run_goes_with_that_line(lines):
+    recorded, removed = lines_without_secrets(lines)
+
+    assert removed is True
+    assert recorded[1] == REMOVED and KEY not in "".join(recorded)
+
+
+def test_a_hub_key_is_held_against_the_other_lines_of_its_run_without_its_checksum():
+    lines = [f"sent:#HUB,6,{KEY}*69", f"#TO,a1b2c3d4e5f6,IDENT,{KEY.upper()}", "#PAIR,69"]
+
+    assert lines_without_secrets(lines) == (
+        ["sent:#HUB,6,[removed]", "#TO,a1b2c3d4e5f6,IDENT,[removed]", "#PAIR,69"], True)
