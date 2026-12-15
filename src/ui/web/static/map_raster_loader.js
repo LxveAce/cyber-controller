@@ -1,43 +1,43 @@
-/* Cache-only browser loader for offline raster tiles.
+/* A tile read stays on this origin.
  *
- * Fetches ONE already-cached tile from the fixed same-origin endpoint
- * `GET /api/map-tiles/<provider>/<z>/<x>/<y>.png` and returns a decode-verified result. It never
- * reaches an external host, never retries, and never downloads: online tiles remain the Qt tab's
- * opt-in path. It is the piece the future Cached-tiles view calls per visible tile.
+ * GET /api/map-tiles/<provider>/<z>/<x>/<y>.png reads the local cache
+ * once. Only the separate Download button asks the app to fill gaps.
+ * The suffix is fixed even when the cached image is a JPEG.
  *
- * Settled-result contract (loadTile resolves to exactly one of these; it never rejects):
- *   { status: "ok", url, mime }   a real PNG/JPEG that DECODED; `url` is a data: URL (CSP img-src
- *                                 allows 'self' and data:, NOT blob:). Count a tile only on "ok".
- *   { status: "missing" }         a genuine 204 cache miss -> draw a blank square.
- *   { status: "http-error", code } any other non-200 (400/404/502/...) or a transport failure (code 0).
- *   { status: "too-large" }       a body / chunk that would exceed the byte budget (rejected without
- *                                 being retained).
- *   { status: "read-error" }      the body stream errored / interrupted mid-read.
- *   { status: "decode-error" }    bytes present but not a decodable PNG/JPEG (magic bytes alone are
- *                                 NOT enough -- the image must actually decode).
- *   { status: "timeout" }         the deadline (headers + body + decode) elapsed.
- *   { status: "aborted" }         a caller abort signal fired.
- *   { status: "invalid" }         provider/coordinate failed validation -- no request was made.
+ * loadTile resolves with a status so callers can distinguish missing
+ * tiles from failures even though both leave a blank square.
  *
- * Lifecycle: readBoundedResp owns the body reader and CANCELS + RELEASES it on EVERY terminal path
- * (EOF, over-budget, interrupted read, abort via signal) so `response.body.locked` is false
- * afterward and no rejected cancel promise is left unhandled; it never rejects (it resolves a status).
- * loadTile wraps it behind a single finalizer that clears the deadline timer, removes the caller's
- * abort listener, cancels the image decode, and (via the shared abort signal) makes readBoundedResp
- * release the reader; an interrupted read settles promptly (not at the deadline); a response arriving
- * after the call settled has its body cancelled.
+ *   ok             A PNG or JPEG decoded. The result includes url and mime.
+ *   missing        The cache returned 204.
+ *   http-error     The code is the HTTP status, or 0 for transport failure.
+ *   too-large      Keeping the next chunk would exceed the byte limit.
+ *   read-error     The body stream failed during a read.
+ *   decode-error   The bytes did not yield a usable image.
+ *   timeout        The deadline covers headers, body and image decoding.
+ *   aborted        The caller cancelled the read.
+ *   invalid        Bad provider or coordinates. No request went out.
  *
- * Byte-budget guarantee (honest): `maxBytes` bounds the RETAINED ENCODED image bytes (the accumulated
- * chunks), NOT total browser memory -- decoding also stores the base64 data: URL (~4/3 the bytes) plus
- * a concatenation buffer and the decoded bitmap. A stream chooses its own chunk sizes, so one transient
- * chunk may itself exceed the budget; the loader rejects such a chunk as "too-large" WITHOUT
- * accumulating it (peak retained encoded bytes stay <= maxBytes). Caller overrides for maxBytes and the
- * deadline are clamped to the module ceilings (1 MiB, DEFAULT_DEADLINE_MS). */
+ * The page allows data: images but blocks blob: URLs. Check the signature
+ * before building the data URL and count a hit only after decoding it.
+ *
+ * readBoundedResp releases the reader even on abort or a failed read.
+ * A read failure should reach the caller without waiting for the timeout.
+ * The shared abort signal lets loadTile stop a pending read while it
+ * clears the timer, removes the listener and cancels the decoder.
+ * A response arriving after that still needs its body cancelled.
+ *
+ * maxBytes limits the encoded chunks we keep. The stream can hand us
+ * a larger chunk, which we reject without appending it. Browser memory
+ * also includes the joined buffer, the base64 URL (about a third larger
+ * than the encoded image) and the decoded bitmap.
+ *
+ * Callers can shorten the deadline or lower the 1 MiB limit per tile.
+ * The upper bounds are DEFAULT_DEADLINE_MS and MAX_TILE_BYTES. */
 (function (root, factory) {
   "use strict";
   if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.CCMapRasterLoader = factory();
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  else root.CCMapRasterLoader = factory(root);
+})(typeof globalThis !== "undefined" ? globalThis : this, function (root) {
   "use strict";
 
   var MIN_ZOOM = 0, MAX_ZOOM = 19;
@@ -46,6 +46,128 @@
   // Keep IDs in sync with map_tiles.py. Reject unknown names before
   // building a URL even though the server would return 404.
   var KNOWN_PROVIDERS = ["carto-dark", "carto-light", "carto-voyager", "osm", "osm-de"];
+  var displayed = null;
+
+  function bindDownloads(doc, raster) {
+    const byId = id => doc.getElementById(id);
+    const review = byId("rt-review"), download = byId("rt-download");
+    if (!review || !download || !raster || !root.CCMapOutline) return;
+    const view = byId("rt-view"), provider = byId("rt-provider"), area = byId("rt-bbox");
+    const message = byId("rt-review-msg"), show = byId("rt-show");
+    const coarse = doc.querySelector('.mapo-pane[data-mode="coarse"]');
+
+    function clearReview() {
+      displayed = null;
+      review.disabled = true;
+      download.hidden = download.disabled = true;
+      message.textContent = "";
+      byId("rt-result").textContent = "";
+    }
+
+    function showRaster() {
+      clearReview();
+      byId("rt-map").hidden = false;
+      coarse.hidden = true;
+    }
+
+    area.addEventListener("input", clearReview);
+    provider.addEventListener("change", clearReview);
+    byId("rt-stop").addEventListener("click", clearReview);
+    byId("rt-reset").addEventListener("click", showRaster);
+    byId("mapo-mode-coarse").addEventListener("click", clearReview);
+    byId("mapo-mode-raster").addEventListener("click", function () {
+      if (byId("rt-map").hidden) coarse.hidden = false;
+    });
+
+    show.addEventListener("click", function prepareRasterView() {
+      showRaster();
+      const viewport = { width: view.clientWidth, height: view.clientHeight };
+      const bbox = root.CCMapOutline.parseBbox(area.value);
+      const plan = raster.planView({ bbox, viewport, provider: provider.value });
+      if (!plan.ok || !plan.tiles.length) return;
+      const visible = plan.tiles.filter(({ px }) => px.left < viewport.width && px.top < viewport.height &&
+        px.left + px.size > 0 && px.top + px.size > 0);
+      if (!visible.length) return;
+      const first = visible[0], last = visible[visible.length - 1];
+      const pending = new Set(visible.map(t => t.x + "/" + t.y));
+      const missing = [];
+      let loaded = 0, bytes = 0;
+      displayed = {
+        area: area.value, provider: plan.provider,
+        request: { action: "review", provider: plan.provider, zoom: plan.zoom,
+                   bounds: [first.x, first.y, last.x, last.y], missing },
+        settle(p, z, x, y, result) {
+          if (p !== plan.provider || z !== plan.zoom || !pending.delete(x + "/" + y)) return;
+          if (result.status === "missing") missing.push([x, y]);
+          if (result.status === "ok") { loaded++; bytes += result.bytes; }
+          if (pending.size) return;
+          if (!loaded) {
+            byId("rt-map").hidden = true;
+            coarse.hidden = false;
+          }
+          const label = raster.getProvider(plan.provider).label;
+          message.textContent = label + " · " + Math.ceil(bytes / 1024) + " KiB in view · " +
+            missing.length + " missing." + (loaded ? "" : " Showing the coarse overview below.");
+          review.disabled = !missing.length || plan.tiles.length > raster.MAX_TILES_PER_VIEW;
+        }
+      };
+    }, { capture: true });
+
+    async function submit(confirm) {
+      const current = displayed;
+      if (!current || current.area !== area.value || current.provider !== provider.value) {
+        clearReview();
+        return;
+      }
+      const body = confirm ? current.confirmation : current.request;
+      if (!body || (confirm ? download : review).disabled) return;
+      review.disabled = download.disabled = true;
+      message.textContent = confirm ? "Downloading this area once…" : "Saving the tile source…";
+      try {
+        const response = await root.fetch("/api/maps/tile-cache", {
+          method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": root.CSRF_TOKEN || "" },
+          body: JSON.stringify(body)
+        });
+        const data = response.status === 404 ? {} : await response.json();
+        if (displayed !== current) return;
+        if (!response.ok) {
+          clearReview();
+          message.textContent = data.error === "not_here" ? "Downloads require the local app on this computer."
+            : data.error === "storage" ? "Only the app’s own map-tiles folder can receive downloads."
+            : data.error === "settings" ? "Could not save the tile source in settings. Check storage and try again."
+            : data.error === "stale" ? "The review expired or the source changed. Press Show to review again."
+            : data.error === "busy" ? "A download is in progress. Press Show when it finishes."
+            : "Tile downloads are unavailable. You can still use the offline map.";
+          return;
+        }
+        if (confirm) {
+          show.click();
+          byId("rt-result").textContent = data.saved + " saved, " + data.cached + " already cached, " +
+            data.failed + " not saved.";
+          return;
+        }
+        if (data.provider !== current.provider || data.count !== body.missing.length ||
+            data.count > raster.MAX_TILES_PER_VIEW || !data.review) throw new Error();
+        current.confirmation = { action: "download", review: data.review, count: data.count, confirm: true };
+        message.textContent = raster.getProvider(data.provider).label + " saved in settings · " + data.attribution +
+          " · area " + current.area + " · z" + body.zoom + " · " + data.count + " of " + data.cap +
+          " allowed · up to " + data.count + " MiB on disk.";
+        download.textContent = "Download " + data.count + (data.count === 1 ? " tile" : " tiles") + " once";
+        download.hidden = download.disabled = false;
+      } catch {
+        if (displayed !== current) return;
+        clearReview();
+        message.textContent = "No reply from the app. Press Show to check the cache.";
+      }
+    }
+    review.addEventListener("click", () => submit(false));
+    download.addEventListener("click", () => submit(true));
+  }
+
+  if (root && root.document) {
+    root.document.addEventListener("DOMContentLoaded", () => bindDownloads(root.document, root.CCMapRaster));
+  }
 
   function isInt(n) { return typeof n === "number" && isFinite(n) && Math.floor(n) === n; }
   function quiet(p) { if (p && p.then) p.then(null, function () {}); }   // Cleanup can fail after the load has settled.
@@ -159,15 +281,19 @@
 
     function loadTile(provider, z, x, y, signal) {
       if (!validCoord(provider, z, x, y)) return Promise.resolve({ status: "invalid" });
+      const shown = displayed;
       var ab = makeAbort();
       return new Promise(function (resolve) {
         var settled = false, t = null, decodeCtl = null, onAbort = null;
-        function finalize(res) {
+        function finalize(res, bytes) {
           if (settled) return; settled = true;
           if (t != null && untimer) untimer(t);
           if (onAbort && signal && signal.removeEventListener) { try { signal.removeEventListener("abort", onAbort); } catch (e) {} }
           if (decodeCtl && decodeCtl.cancel) { try { decodeCtl.cancel(); } catch (e) {} }
           resolve(res);
+          if (shown && shown === displayed && res.status !== "aborted") {
+            shown.settle(provider, z, x, y, { status: res.status, bytes });
+          }
         }
         function abortFetch() { if (ab) { try { ab.abort(); } catch (e) {} } }        // -> readBoundedResp releases the reader
         function cancelBody(resp) { if (resp && resp.body && resp.body.cancel) { try { quiet(resp.body.cancel()); } catch (e) {} } }
@@ -193,7 +319,7 @@
             var url = bytesToDataUrl(rb.bytes, mime);
             try {
               decodeCtl = decode(url);
-              decodeCtl.promise.then(function () { finalize({ status: "ok", url: url, mime: mime }); },
+              decodeCtl.promise.then(function () { finalize({ status: "ok", url: url, mime: mime }, rb.bytes.length); },
                                      function () { finalize({ status: "decode-error" }); });
             } catch (e) {
               finalize({ status: "decode-error" });   // a synchronous decoder throw must not hang or go unhandled

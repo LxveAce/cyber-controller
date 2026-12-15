@@ -10,16 +10,24 @@ from __future__ import annotations
 
 import math
 import os
+import stat
 import urllib.error
 import urllib.request
+from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
+from threading import Lock
 from typing import Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
+
+from src.core import kept_files, local_paths
+from src.core.field import files
 
 # Earth's equatorial circumference in metres. This must match flock_heatmap_tab._WORLD_PX or
 # map tiles and camera markers will drift apart.
 WORLD_PX: float = 40_075_016.0
 
 TILE_SIZE: int = 256          # standard slippy-tile edge in pixels
+MAX_TILE_BYTES = 1024 * 1024
 MIN_ZOOM: int = 0
 MAX_ZOOM: int = 19            # OSM's deepest standard raster zoom
 
@@ -308,3 +316,84 @@ class TileCache:
         if allow_network:
             return self.fetch(x, y, z)
         return None
+
+
+_WEB_TILES = kept_files.Kept("map-tiles", ".png")
+_PUBLISH_LOCK = Lock()
+
+
+def _plain_folders(folder: Path) -> bool:
+    """Reject links and junctions before following them to the next component."""
+    current = Path.home()
+    try:
+        for part in folder.relative_to(current).parts:
+            current /= part
+            info = current.lstat()
+            attributes = getattr(info, "st_file_attributes", 0)
+            if not stat.S_ISDIR(info.st_mode) or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                return False
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def web_cache_available() -> bool:
+    """Only the app's own local cache may receive new tiles from the workspace."""
+    root = default_cache_root()
+    return (root == Path.home() / ".cyber-controller" / _WEB_TILES.name
+            and not local_paths.refusal(str(root), folder=True) and _plain_folders(root))
+
+
+def _web_tile_status(cache: TileCache, x: int, y: int, z: int) -> str:
+    path = cache.path_for(x, y, z)
+    if not _plain_folders(path.parent):
+        return "failed"
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return "missing"
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return "failed"
+    _, data = cache.read_bounded(x, y, z, MAX_TILE_BYTES)
+    return "cached" if data and image_mime(data) else "failed"
+
+
+def acquire_tile(provider: Provider, x: int, y: int, z: int) -> str:
+    """Request one missing tile from the chosen source, without redirects or retries."""
+    if PROVIDERS.get(provider.key) is not provider or not web_cache_available():
+        return "failed"
+    if any(type(value) is not int for value in (x, y, z)):
+        return "failed"
+    cache = TileCache(provider.key)
+    try:
+        status = _web_tile_status(cache, x, y, z)
+        if status != "missing":
+            return status
+        url = urlsplit(provider.url(x, y, z))
+        if url.scheme != "https" or not url.hostname:
+            return "failed"
+        connection = HTTPSConnection(url.hostname, timeout=3)
+        try:
+            connection.request("GET", url.path, headers={"User-Agent": TileCache.USER_AGENT})
+            response = connection.getresponse()
+            if response.status != 200:
+                return "failed"
+            data = response.read(MAX_TILE_BYTES + 1)
+            if getattr(response, "length", None):
+                return "failed"  # a short read with bytes still promised
+        finally:
+            connection.close()
+        if len(data) > MAX_TILE_BYTES or not image_mime(data):
+            return "failed"
+        with _PUBLISH_LOCK:
+            status = _web_tile_status(cache, x, y, z)
+            if status != "missing":
+                return status
+            if Path(_WEB_TILES.folder()) != cache.root:
+                return "failed"
+            files.atomic_write_private(cache.path_for(x, y, z), data)
+        return "saved"
+    except (OSError, HTTPException, ValueError):
+        return "failed"

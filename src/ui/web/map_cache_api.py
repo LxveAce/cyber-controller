@@ -1,4 +1,4 @@
-"""Cache-only web API for the offline XYZ raster map tiles.
+"""Offline XYZ tiles and local requests to fill visible gaps.
 
 Both same-origin GETs work offline. Tile math stops at coordinate checks for any projection. The
 provider list includes id, label, attribution, max_zoom and default id. The cache names both PNG
@@ -6,29 +6,24 @@ and JPEG files .png, so read the image type from the bytes. Return 204 for a mis
 unknown provider, 400 for invalid coordinates and 502 for bad signatures, oversized or
 unreadable tiles.
 
-* :func:`tile_providers_response` -- the code-defined provider list (id / label / attribution /
-  max_zoom) plus the default id. No filesystem path, location, or cache inventory is exposed, and
-  never an upstream tile URL.
-* :func:`tile_response` -- the cached tile's bytes with a content-sniffed image MIME. The cache
-  stores PNG or JPEG under a ``.png`` name, so the type is read from the bytes. 204 when the tile
-  is not cached, 404 for an unknown provider, 400 for an out-of-range coordinate, and 502 when a
-  cached tile is present but unusable (corrupt magic bytes, over the byte budget, or unreadable).
-
-Read-only and offline by contract: it reads at most one cached tile per call through a bounded
-reader (never the whole file, never more than :data:`MAX_TILE_BYTES`) and NEVER fetches, writes,
-scans, or falls back to the network -- online tiles remain the Qt tab's opt-in path. The route
-serves cached bytes only; it never renders a map or decides a projection.
+Only a confirmed local POST can use a reviewed selection, once, against the source saved in
+settings.
 """
 from __future__ import annotations
 
-from flask import Response, jsonify
+import secrets
+import time
+from dataclasses import dataclass
+from threading import Lock
 
+from flask import Response, jsonify, request
+
+from src.config import settings
 from src.core import map_tiles
+from src.ui.web import gate_api
 
-# A generous per-tile ceiling read BEFORE allocation: real 256px street tiles are a few KB to tens
-# of KB, so 1 MiB is far above any legitimate tile yet bounds a corrupt or oversized cache file (the
-# reader takes at most MAX_TILE_BYTES + 1 bytes, never the whole file).
-MAX_TILE_BYTES = 1024 * 1024
+MAX_TILE_BYTES = map_tiles.MAX_TILE_BYTES
+MAX_VIEW_TILES = 64
 
 
 def tile_providers_response():
@@ -71,3 +66,103 @@ def tile_response(provider: str, z: int, x: int, y: int, cache_root=None):
     if mime is None:
         return jsonify({"error": "cached tile is not a usable image"}), 502
     return Response(data, mimetype=mime)
+
+
+@dataclass(frozen=True)
+class _Review:
+    provider: map_tiles.Provider
+    zoom: int
+    missing: tuple[tuple[int, int], ...]
+    number: str
+    expires: float
+
+
+def _review(body: dict) -> _Review | None:
+    if set(body) != {"action", "provider", "zoom", "bounds", "missing"}:
+        return None
+    key, z, bounds, missing = body["provider"], body["zoom"], body["bounds"], body["missing"]
+    provider = map_tiles.PROVIDERS.get(key) if isinstance(key, str) else None
+    if (not provider or type(z) is not int or not isinstance(bounds, list)
+            or len(bounds) != 4 or any(type(n) is not int for n in bounds)
+            or not isinstance(missing, list) or not 1 <= len(missing) <= MAX_VIEW_TILES):
+        return None
+    x0, y0, x1, y1 = bounds
+    limit = min(map_tiles.MAX_ZOOM, provider.max_zoom)
+    if (not _coord_in_range(z, x0, y0, limit) or not _coord_in_range(z, x1, y1, limit)
+            or x1 < x0 or y1 < y0 or (x1 - x0 + 1) * (y1 - y0 + 1) > MAX_VIEW_TILES):
+        return None
+    for pair in missing:
+        if (not isinstance(pair, list) or len(pair) != 2 or any(type(n) is not int for n in pair)
+                or not x0 <= pair[0] <= x1 or not y0 <= pair[1] <= y1):
+            return None
+    tiles = tuple((x, y) for x, y in missing)
+    if len(set(tiles)) != len(tiles):
+        return None
+    return _Review(provider, z, tiles, secrets.token_hex(16), time.monotonic() + 300)
+
+
+def register(app, ctx):
+    latest_review = None
+    busy = Lock()
+
+    def configured(provider):
+        source = ctx.load_settings().get("maps")
+        return isinstance(source, dict) and source.get("tile_provider") == provider.key
+
+    @app.route("/api/maps/tile-cache", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @gate_api.refusals
+    def api_map_tile_cache():
+        nonlocal latest_review
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "The tile source and downloads are managed")
+        if request.content_length is None or request.content_length > 8192:
+            return jsonify(error="invalid"), 400
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="invalid"), 400
+        if not busy.acquire(blocking=False):
+            return jsonify(error="busy"), 409
+        try:
+            if body.get("action") == "review":
+                review = _review(body)
+                if not review:
+                    return jsonify(error="invalid"), 400
+                if not map_tiles.web_cache_available():
+                    return jsonify(error="storage"), 409
+                if not configured(review.provider):
+                    ctx.patch_settings({"maps": {"tile_provider": review.provider.key}})
+                if not settings.last_change_written():
+                    return jsonify(error="settings"), 503
+                latest_review = review
+                return jsonify(review=review.number, count=len(review.missing), cap=MAX_VIEW_TILES,
+                               provider=review.provider.key, attribution=review.provider.attribution)
+
+            if (set(body) != {"action", "review", "count", "confirm"} or body["action"] != "download"
+                    or body["confirm"] is not True or type(body["count"]) is not int):
+                return jsonify(error="invalid"), 400
+            review = latest_review
+            if (not review or body["review"] != review.number or body["count"] != len(review.missing)
+                    or time.monotonic() >= review.expires):
+                return jsonify(error="stale"), 409
+            latest_review = None
+            if not configured(review.provider):
+                return jsonify(error="stale"), 409
+            if not map_tiles.web_cache_available():
+                return jsonify(error="storage"), 409
+            saved = cached = 0
+            deadline = time.monotonic() + 20
+            for x, y in review.missing:
+                if time.monotonic() >= deadline:
+                    break
+                with ctx.starting() as open_for_work:
+                    if not open_for_work:
+                        break
+                status = map_tiles.acquire_tile(review.provider, x, y, review.zoom)
+                saved += status == "saved"
+                cached += status == "cached"
+            return jsonify(saved=saved, cached=cached, failed=len(review.missing) - saved - cached)
+        except (OSError, ValueError):
+            return jsonify(error="settings"), 503
+        finally:
+            busy.release()

@@ -3031,6 +3031,7 @@ def create_app(
     )
     app.extensions["cc_field"] = field_ctx
     field_wiring.register_field_routes(app, field_ctx)
+    map_cache_api.register(app, field_ctx)
 
     @app.route("/api/gps")
     @requires_auth
