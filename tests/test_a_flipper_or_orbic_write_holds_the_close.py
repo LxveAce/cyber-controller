@@ -1,0 +1,365 @@
+"""qFlipper and Rayhunter run on request threads outside the engine, so closing the app must
+wait for their reservations. This includes backups, which write local files. Only one
+qFlipper command may run at once.
+
+The web qFlipper control and the Rayhunter install run their tool on the request's own thread,
+outside the engine's board work. Each reserves itself as work that must finish, so that a close
+asked while it runs names it and waits for it, instead of saying nothing is running. A qFlipper
+backup only reads the Flipper and is not reserved. One qFlipper write runs at a time.
+
+Every tool is stood in for, and the stand-in asks the close from inside the run. No program is
+started, no port is opened and nothing is fetched. A second request made while one runs is made
+on the same thread in a context of its own, as a second thread would make it, so that the two do
+not share Flask's ``g``.
+"""
+from __future__ import annotations
+
+import contextvars
+import sys
+
+import pytest
+
+from src.core import flash_core, qflipper_tool, tool_process
+from src.core.backends import adb_backend
+from src.ui.web import server_lifecycle
+from src.ui.web.server_lifecycle import CloseWork
+from tests.test_a_write_is_marked_when_its_tool_starts import (
+    off_the_ways,
+    port_named,
+    the_way_here,
+)
+from tests.test_every_tool_start_is_listed import (
+    RESERVED,
+    ROOT,
+    STARTS,
+    callers_wrong,
+    references,
+    sources_under,
+    what_is_wrong,
+)
+from tests.test_web_send_gate import _creds, rig, settings  # noqa: F401
+
+CLI = "C:/tools/qFlipper-cli.exe"
+FLIPPER = "the Flipper over USB"
+FIRMWARE = "The board may be left without working firmware."
+CLOSING = "Cyber Controller is closing, so this was not started."
+
+
+@pytest.fixture(autouse=True)
+def _a_close_that_waits_for_nothing(monkeypatch):
+    """A leaked reservation would stall teardown for 15 minutes. A zero timeout reports
+    it immediately.
+    """
+    monkeypatch.setattr(server_lifecycle, "FLASH_WAIT_SECONDS", 0)
+
+
+class Tool:
+    """Record each invocation and call *inside* on the first, while the reservation is
+    live.
+    """
+
+    def __init__(self, web, monkeypatch, inside=None):
+        self.web, self.inside, self.argvs, self.seen = web, inside, [], []
+        monkeypatch.setattr(flash_core, "_run_stream", self.run)
+
+    def run(self, argv, on_line, *, result=False):
+        self.argvs.append(argv)
+        if len(self.argvs) == 1:
+            if self.inside is not None:
+                self.inside()
+            self.seen.append((self.web.app.extensions["cc_close_hold"].request(),
+                              self.web.app.extensions["cc_runtime_work"].snapshot()))
+        return flash_core.StreamResult(0, True)
+
+
+@pytest.fixture
+def here(rig, monkeypatch):  # noqa: F811
+    """The app, with qFlipper-cli found, and requests made at this computer."""
+    monkeypatch.setattr(qflipper_tool, "find_qflipper",
+                        lambda: qflipper_tool.QFlipperTools(CLI, None, "PATH"))
+    rig.start()
+    return rig
+
+
+def control(web, op, folder):
+    body = {"op": op, "confirm": True}
+    if op in ("backup", "restore"):
+        body["path"] = str(folder)
+    return web.post("/api/qflipper/control", body)
+
+
+def apart(call):
+    """Make *call* in a context of its own, as a request of another thread would be made."""
+    return contextvars.Context().run(call)
+
+
+def nothing_reserved(web):
+    return web.app.extensions["cc_runtime_work"].snapshot() == ()
+
+
+@pytest.mark.parametrize("op, kind, sentence", [
+    ("update", "qFlipper update", FIRMWARE),
+    ("restore", "qFlipper restore", FIRMWARE),
+    ("erase", "erase", "The erase may still be running on the chip."),
+    ("wipe", "qFlipper wipe", FIRMWARE),
+])
+def test_a_qflipper_write_is_named_by_the_close_and_held_until_it_ends(
+        here, monkeypatch, tmp_path, op, kind, sentence):
+    tool = Tool(here, monkeypatch)
+
+    answer = control(here, op, tmp_path)
+
+    assert answer.status_code == 200, answer.get_json()
+    (decision, _work), = tool.seen
+    assert decision.may_close is False
+    assert decision.work == (CloseWork(kind, FLIPPER, "unknown", sentence, False, "on"),)
+    assert nothing_reserved(here)
+
+
+def test_a_qflipper_backup_reads_the_flipper_and_is_not_held(here, monkeypatch, tmp_path):
+    tool = Tool(here, monkeypatch)
+
+    answer = control(here, "backup", tmp_path)
+
+    assert answer.status_code == 200
+    (_decision, work), = tool.seen
+    assert work == ()
+
+
+def test_a_qflipper_write_that_raises_is_let_go(here, monkeypatch, tmp_path):
+    def raises(argv, on_line, *, result=False):
+        raise RuntimeError("the stand-in of the tool broke")
+
+    monkeypatch.setattr(flash_core, "_run_stream", raises)
+    here.app.testing = False
+
+    answer = control(here, "wipe", tmp_path)
+
+    assert answer.status_code == 500
+    assert nothing_reserved(here)
+
+
+def test_a_qflipper_write_let_in_before_the_close_began_is_not_started(here, monkeypatch,
+                                                                     tmp_path):
+    tool = Tool(here, monkeypatch)
+
+    def found_as_the_close_begins():
+        here.app.extensions["cc_begin_close"]()
+        return qflipper_tool.QFlipperTools(CLI, None, "PATH")
+
+    monkeypatch.setattr(qflipper_tool, "find_qflipper", found_as_the_close_begins)
+
+    answer = control(here, "wipe", tmp_path)
+
+    assert (answer.status_code, answer.get_json()) == (503, {"error": CLOSING})
+    assert tool.argvs == []
+    assert nothing_reserved(here)
+
+
+def test_a_second_qflipper_write_is_refused_while_one_runs(here, monkeypatch, tmp_path):
+    second = []
+    tool = Tool(here, monkeypatch, inside=lambda: second.append(
+        apart(lambda: control(here, "update", tmp_path))))
+
+    answer = control(here, "wipe", tmp_path)
+
+    assert answer.status_code == 200
+    (refused,) = second
+    assert (refused.status_code, refused.get_json()) == (409, {
+        "error": "A qFlipper wipe is running on the Flipper. Wait for it to end, then try "
+                 "again."})
+    assert tool.argvs == [qflipper_tool.build_wipe_argv(CLI)]
+    (decision, _work), = tool.seen
+    assert [item.kind for item in decision.work] == ["qFlipper wipe"]
+    assert nothing_reserved(here)
+
+
+def test_a_qflipper_write_is_taken_once_the_one_before_has_ended(here, monkeypatch, tmp_path):
+    argvs = []
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, *, result=False: (
+        argvs.append(argv) or flash_core.StreamResult(0, True)))
+
+    first = control(here, "wipe", tmp_path)
+    second = control(here, "update", tmp_path)
+
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert argvs == [qflipper_tool.build_wipe_argv(CLI),
+                          qflipper_tool.build_official_update_argv(CLI, "release")]
+
+
+def test_a_backup_runs_beside_a_qflipper_write(here, monkeypatch, tmp_path):
+    second = []
+    tool = Tool(here, monkeypatch, inside=lambda: second.append(
+        apart(lambda: control(here, "backup", tmp_path))))
+
+    control(here, "wipe", tmp_path)
+
+    assert [answer.status_code for answer in second] == [200]
+    assert tool.argvs == [qflipper_tool.build_wipe_argv(CLI),
+                          qflipper_tool.build_backup_argv(CLI, str(tmp_path))]
+
+
+def test_a_qflipper_write_runs_beside_a_backup(here, monkeypatch, tmp_path):
+    second = []
+    tool = Tool(here, monkeypatch, inside=lambda: second.append(
+        apart(lambda: control(here, "wipe", tmp_path))))
+
+    control(here, "backup", tmp_path)
+
+    assert [answer.status_code for answer in second] == [200]
+    assert tool.argvs == [qflipper_tool.build_backup_argv(CLI, str(tmp_path)),
+                          qflipper_tool.build_wipe_argv(CLI)]
+    assert nothing_reserved(here)
+
+
+def install(web):
+    return web.post("/api/rayhunter/install",
+                    {"admin_password": "a-password-of-a-test", "admin_ip": "192.168.1.1"})
+
+
+def test_a_rayhunter_install_is_named_by_the_close_and_held_until_it_ends(
+        rig, monkeypatch):  # noqa: F811
+    rig.start()
+    seen = []
+
+    def installs(password, on_line, *, admin_ip, admin_username):
+        seen.append(rig.app.extensions["cc_close_hold"].request())
+        return 0
+
+    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
+        "conflict": False})
+    monkeypatch.setattr(adb_backend, "install_orbic_network", installs)
+
+    answer = install(rig)
+
+    assert answer.status_code == 200
+    (decision,) = seen
+    assert decision.may_close is False
+    assert decision.work == (CloseWork("Rayhunter install", "the Orbic at 192.168.1.1", "unknown",
+                                       FIRMWARE, False, "on"),)
+    assert nothing_reserved(rig)
+
+
+def test_a_rayhunter_install_let_in_before_the_close_began_is_not_started(
+        rig, monkeypatch):  # noqa: F811
+    rig.start()
+    installed = []
+
+    def conflict_as_the_close_begins(admin_ip):
+        rig.app.extensions["cc_begin_close"]()
+        return {"conflict": False}
+
+    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", conflict_as_the_close_begins)
+    monkeypatch.setattr(adb_backend, "install_orbic_network",
+                        lambda *args, **kwargs: installed.append(args) or 0)
+
+    answer = install(rig)
+
+    assert (answer.status_code, answer.get_json()) == (503, {"error": CLOSING})
+    assert installed == []
+    assert nothing_reserved(rig)
+
+
+def test_a_rayhunter_install_that_raises_is_let_go(rig, monkeypatch):  # noqa: F811
+    rig.start()
+    rig.app.testing = False
+
+    def raises(password, on_line, *, admin_ip, admin_username):
+        raise RuntimeError("the stand-in of the installer broke")
+
+    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
+        "conflict": False})
+    monkeypatch.setattr(adb_backend, "install_orbic_network", raises)
+
+    answer = install(rig)
+
+    assert answer.status_code == 500
+    assert nothing_reserved(rig)
+
+
+def test_a_qflipper_write_runs_beside_a_rayhunter_install(here, monkeypatch, tmp_path):
+    """Only a qFlipper write keeps another from starting: other work that must finish does not."""
+    tool, second = Tool(here, monkeypatch), []
+
+    def installs(password, on_line, *, admin_ip, admin_username):
+        second.append(apart(lambda: control(here, "wipe", tmp_path)))
+        return 0
+
+    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
+        "conflict": False})
+    monkeypatch.setattr(adb_backend, "install_orbic_network", installs)
+
+    install(here)
+
+    assert [answer.status_code for answer in second] == [200]
+    assert tool.argvs == [qflipper_tool.build_wipe_argv(CLI)]
+
+
+def test_the_two_starts_are_listed_as_reserved():
+    assert STARTS["src/core/backends/adb_backend.py"]["_default_installer_runner"].kind \
+        == RESERVED
+    assert STARTS["src/ui/web/app.py"]["create_app.api_qflipper_control"].kind == RESERVED
+    assert what_is_wrong(sources_under(ROOT), STARTS) == []
+
+
+ADB = "src/core/backends/adb_backend.py"
+WEB = "src/ui/web/app.py"
+#: Expected callers by file, function and count. Passing a function as a value counts as a call.
+#: The qFlipper route starts its own tool. The Rayhunter route calls the installer, which
+#: supplies a default runner.
+CALLED_FROM = {
+    (WEB, "create_app.api_qflipper_control"): {},
+    (ADB, "_default_installer_runner"): {(ADB, "install_orbic_network"): 1},
+    (ADB, "install_orbic_network"): {(WEB, "create_app.api_rayhunter_install"): 1},
+}
+#: The Orbic's address a person names, which is not the installer's own.
+ADDRESS = "192.168.8.1"
+
+
+def test_every_place_that_calls_the_two_writes_is_pinned():
+    assert callers_wrong(sources_under(ROOT), CALLED_FROM) == []
+
+
+def test_the_rayhunter_installer_is_told_the_orbic_the_close_holds(rig, monkeypatch):  # noqa: F811
+    """Follow the requested Orbic address through each caller to the fake installer and
+    its reservation.
+    """
+    rig.start()
+    seen = []
+
+    def run(argv, on_line, **how):
+        seen.append((argv[argv.index("--admin-ip") + 1],
+                     rig.app.extensions["cc_close_hold"].request().work,
+                     the_way_here(sys._getframe(1))))
+        return 0
+
+    monkeypatch.setattr(adb_backend, "find_installer", lambda: "C:/tools/rayhunter-installer.exe")
+    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
+        "conflict": False})
+    monkeypatch.setattr(tool_process, "run", run)
+
+    answer = rig.post("/api/rayhunter/install",
+                      {"admin_password": "a-password-of-a-test", "admin_ip": ADDRESS})
+
+    assert answer.status_code == 200
+    (told, work, way), = seen
+    assert told == ADDRESS
+    assert [item.target for item in work] == [f"the Orbic at {ADDRESS}"]
+    sources = sources_under(ROOT)
+    assert off_the_ways([ref for function in CALLED_FROM
+                         for ref in references(sources, *function)], [way]) == []
+
+
+@pytest.mark.parametrize("op", ["update", "restore", "erase", "wipe"])
+def test_qflipper_cli_is_told_no_board_and_the_close_holds_the_flipper(here, monkeypatch,
+                                                                       tmp_path, op):
+    """qFlipper-cli finds the Flipper itself, so its command names no port, and what is held is
+    the reservation's own: the Flipper over USB."""
+    tool = Tool(here, monkeypatch)
+
+    control(here, op, tmp_path)
+
+    (argv,) = tool.argvs
+    (decision, _work), = tool.seen
+    assert port_named(argv) is None
+    assert [item.target for item in decision.work] == [FLIPPER]

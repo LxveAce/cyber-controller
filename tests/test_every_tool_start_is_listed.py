@@ -1,26 +1,8 @@
-"""Every start of a tool is listed with what it does, and a write is marked before it starts.
-
-These tests read the app's source for every start of a tool through the app's own runners:
-``tool_process.run``, ``tool_process.capture``, ``tool_process.OwnedTree``,
-``flash_core._run_stream`` and ``rtl8720_backend._run_stream``, called or handed on as a value.
-Each is held, by its file and the function it is in, against one list, ``STARTS``, with what it
-does. A new start fails until somebody says whether its tool writes or erases a board, and an
-entry that matches no start fails too.
-
-A tool that writes or erases a board inside board work has to be marked as writing first (the
-engine's ``_writing``, or ``_cancelled_at_the_write``, which makes it). Unmarked, a close or a
-cancel the person did not confirm cuts it in its middle. So the entry of such a start names
-each function that makes the mark for it and the call there that leads to the start, and the
-test holds that the mark comes first in that function. It reads by function name, so a line
-that moves does not turn it.
-
-That reading holds where the mark stands in the text, and no more: not that the mark runs, nor
-that a mark that refuses keeps the tool from starting. A mark under a condition that never holds
-stands first all the same. ``tests/test_a_write_is_marked_when_its_tool_starts.py`` runs each
-write of the list and holds both.
-
-What is not seen by either: a second caller of a function that writes, which reaches an
-existing start by a new way, and a runner reached through ``getattr``.
+"""STARTS classifies tool launches by function. Mark writes and erases before launch so an
+unconfirmed close or cancellation cannot interrupt them. Source order alone cannot prove a
+mark runs or its refusal is honored. test_a_write_is_marked_when_its_tool_starts.py checks
+both at runtime. Dynamic getattr lookups and calls through renamed callbacks can escape
+this check.
 """
 from __future__ import annotations
 
@@ -47,11 +29,14 @@ WRITES = "WRITES"
 #: It runs with no board work, so no mark can exist for it: a close neither lists it nor
 #: waits for it.
 NO_BOARD_WORK = "NO_BOARD_WORK"
+#: It runs inside a request that reserves it as work that must finish, so the close lists it
+#: and waits for it. No board work holds it, so no mark exists for it and nothing stops it.
+RESERVED = "RESERVED"
 #: It writes a board, and nothing of the app reaches it today: no other file names it. The
 #: qFlipper write of a core profile is reached by no name but by a firmware's profile, and
 #: ``firmwares_that_reach_the_qflipper_write`` holds that way shut.
 NOT_CALLED = "NOT_CALLED"
-KINDS = (RUNNER, READS, ON_THIS_COMPUTER, WRITES, NO_BOARD_WORK, NOT_CALLED)
+KINDS = (RUNNER, READS, ON_THIS_COMPUTER, WRITES, NO_BOARD_WORK, RESERVED, NOT_CALLED)
 
 #: The engine's marks: the look at a stop and the mark in one step, and the end of a flash that
 #: was asked to stop, which makes that mark.
@@ -103,8 +88,10 @@ STARTS = {
     "src/core/backends/adb_backend.py": {
         "_run_adb": Start(NO_BOARD_WORK, {"tool_process.run": 1},
                           "The old adb helpers, which no board work holds."),
-        "_default_installer_runner": Start(NO_BOARD_WORK, {"tool_process.run": 1},
-                                           "The Orbic installer, which no board work holds."),
+        "_default_installer_runner": Start(
+            RESERVED, {"tool_process.run": 1},
+            "The Orbic installer, run inside the Rayhunter install request, which reserves it "
+            "as work that must finish."),
     },
     "src/core/backends/rtl8720_backend.py": {
         "_run_stream": Start(RUNNER, {"tool_process.run": 1},
@@ -212,9 +199,10 @@ STARTS = {
     },
     "src/ui/web/app.py": {
         "create_app.api_qflipper_control": Start(
-            NO_BOARD_WORK, {"flash_core._run_stream": 1},
-            "The web qFlipper control writes, restores, erases or wipes a Flipper on the "
-            "request's thread, and no board work holds it."),
+            RESERVED, {"flash_core._run_stream": 1},
+            "The web qFlipper control runs an update, restore, erase, wipe or backup on the "
+            "request's thread, and the request reserves each but a backup as work that must "
+            "finish."),
     },
 }
 
@@ -403,6 +391,91 @@ def what_is_wrong(sources: dict[str, str], listed: dict) -> list[str]:
                           for other, source in sorted(sources.items())
                           if other != file and name in _names_used(source)]
     return wrong
+
+
+class Reference(NamedTuple):
+    """Count both calls and references passed as values."""
+
+    file: str
+    place: str
+    line: int
+    called: bool
+
+
+def named_as(sources: dict[str, str], file: str, place: str) -> tuple:
+    """Match methods by attribute name regardless of receiver. Resolve module functions by
+    local name, module or import alias.
+    """
+    outer, _, name = place.rpartition(".")
+    if not outer:
+        return ("module", file, name)
+    if isinstance(_places(_parsed(sources[file]))[outer], ast.ClassDef):
+        return ("method", name)
+    return ("inside", file, outer, name)
+
+
+def references(sources: dict[str, str], file: str, place: str) -> list[Reference]:
+    """Find direct references. Dynamic getattr lookups are invisible here."""
+    named = named_as(sources, file, place)
+    found = []
+    for other, source in sources.items():
+        tree = _parsed(source)
+        bare, modules = set(), set()
+        if named[0] == "module" and other == file:
+            bare = {named[2]}
+        elif named[0] == "module":
+            module = Path(file).stem
+            modules = _module_names(tree, module)
+            bare = {alias.asname or alias.name for node in ast.walk(tree)
+                    if isinstance(node, ast.ImportFrom) and node.module
+                    and node.module.rsplit(".", 1)[-1] == module
+                    for alias in node.names if alias.name == named[2]}
+        elif named[0] == "inside" and other == file:
+            bare = {named[3]}
+
+        def names_it(node, at: str) -> bool:
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                return node.id in bare and (named[0] != "inside" or at == named[2]
+                                            or at.startswith(named[2] + "."))
+            if not (isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load)):
+                return False
+            if named[0] == "method":
+                return node.attr == named[1]
+            return (node.attr == named[2] and isinstance(node.value, ast.Name)
+                    and node.value.id in modules)
+
+        def walk(node, at: str):
+            for child in ast.iter_child_nodes(node):
+                inside = at
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    inside = child.name if at == "<module>" else f"{at}.{child.name}"
+                if names_it(child, inside):
+                    found.append(Reference(other, inside, child.lineno,
+                                           isinstance(node, ast.Call) and node.func is child))
+                walk(child, inside)
+
+        walk(tree, "<module>")
+    return found
+
+
+def callers_wrong(sources: dict[str, str], pinned: dict) -> list[str]:
+    """Compare reference counts by caller, including functions passed as values."""
+    wrong = []
+    for (file, place), said in pinned.items():
+        found = Counter((ref.file, ref.place) for ref in references(sources, file, place))
+        for where in sorted(set(found) | set(said)):
+            if found[where] != said.get(where, 0):
+                wrong.append(f"{where[0]}, in {where[1]}: {found[where]} call(s) of {place} of "
+                             f"{file}, where the list of its callers holds "
+                             f"{said.get(where, 0)}. A write reached by a way that no test "
+                             "runs is not seen to be marked: give the place a way that runs it, "
+                             "and pin it.")
+    return wrong
+
+
+def reached_by_nothing(sources: dict[str, str], file: str, place: str) -> bool:
+    """Check whether the enclosing class or module function has any visible callers."""
+    return not references(sources, file, place.split(".")[0])
 
 
 def test_every_start_of_a_tool_is_listed_and_every_write_is_marked_first():
