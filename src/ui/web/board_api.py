@@ -30,6 +30,7 @@ from flask import jsonify, session
 
 from src.core import backup as flash_backups
 from src.core import firmware_files, flash_engine, safety
+from src.core.cyd_detect import VARIANT_LABELS
 from src.ui.web.gate_api import asked_here, refusals
 
 #: Destructive requests need explicit confirmation.
@@ -130,6 +131,64 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             "port": port, "chip": board.chip or "", "flash_mb": board.flash_mb,
             "not_read": board.why, "said": board.said,
             "message": "" if board.chip else flash_engine.board_not_read(port, board)})
+
+    @app.route("/api/board/cyd", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def api_detect_cyd():
+        asked_here(local_only, behind_proxy, "A detection probe is flashed to a named board")
+        if limited():
+            return jsonify({"error": "rate limited"}), 429
+        data = body()
+        port, wrong = port_asked(data)
+        if wrong:
+            return wrong
+        if data.get(CONFIRM) is not True:
+            return word_asked("cyd-detect", (
+                "Detection overwrites the board's current firmware with a panel probe. "
+                "After detection, flash working firmware again."))
+
+        audit("cyd_detect", user=session.get("user"), port=port)
+        which = {"port": port, "work": secrets.token_hex(4)}
+
+        def run() -> None:
+            def progress(_message: str) -> None:
+                emit("cyd_progress", {**which, "done": False, "message": "Detecting panel…"})
+
+            try:
+                found = engine.detect_cyd(port, progress=progress)
+            except flash_engine._PortBusy:
+                emit("cyd_progress", {**which, "done": True, "status": "unknown",
+                                      "message": "Port busy. Detection did not start."})
+                return
+            except Exception:
+                emit("cyd_progress", {**which, "done": True, "status": "unknown",
+                                      "message": "Detection failed. The firmware state is unknown; check the board before retrying."})
+                return
+
+            controller_for = {
+                "cyd_2432S028": "ILI9341",
+                "cyd_2432S028_2usb": "ST7789",
+                "cyd_2432S024_guition": "ST7789",
+                "cyd_3_5_inch": "ST7796",
+            }
+            known = (found.responded and found.is_cyd and not found.ambiguous
+                     and found.confidence in {"high", "medium"}
+                     and found.variant in VARIANT_LABELS
+                     and found.controller == controller_for.get(found.variant))
+            status = "cyd" if known else "not_cyd" if found.responded and not found.is_cyd else "unknown"
+            emit("cyd_progress", {**which, "done": True, "status": status,
+                                  "variant": found.variant if known else "",
+                                  "label": VARIANT_LABELS[found.variant] if known else "",
+                                  "message": ("Panel identified." if known else
+                                              "Probe reported no CYD display." if status == "not_cyd" else
+                                              "Panel identification is inconclusive. Choose the panel manually."),
+                                  "firmware_changed": True})
+
+        release_port(port)
+        dispatch(run, f"detect panel on {port}", kind="cyd-detect", target=port)
+        return jsonify({"status": "cyd-detect", **which})
 
     @app.route("/api/backup", methods=["POST"])
     @requires_auth

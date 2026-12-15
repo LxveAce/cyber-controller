@@ -19,8 +19,24 @@
   eraseResult.setAttribute("aria-atomic", "true");
   result.parentNode.appendChild(eraseResult);
 
+  const detectButton = document.createElement("button");
+  detectButton.type = "button";
+  detectButton.textContent = "Detect CYD panel";
+  detectButton.disabled = true;
+  button.parentNode.appendChild(detectButton);
+  const detectNote = document.createElement("span");
+  detectNote.className = "field-state";
+  detectNote.textContent = "Writes a temporary probe over current firmware. Reflash working firmware afterward.";
+  button.parentNode.appendChild(detectNote);
+  const detectResult = document.createElement("div");
+  detectResult.className = "field-note";
+  detectResult.setAttribute("role", "status");
+  detectResult.setAttribute("aria-atomic", "true");
+  result.parentNode.appendChild(detectResult);
+
   let inspection = null;
   let erasure = null;
+  let detection = null;
   function syncSelection() {
     const selected = picker.querySelector('.device-pick[aria-pressed="true"]');
     const port = !panel.hidden && selected ? selected.dataset.pickerPort : "";
@@ -30,6 +46,8 @@
     }
     button.disabled = !port || !!(inspection && inspection.pending);
     eraseButton.disabled = !port || !!erasure;
+    detectButton.disabled = !port || !!detection;
+    if (detection && detection.port !== port) detectResult.textContent = "";
     return port;
   }
 
@@ -91,6 +109,90 @@
     request.pending = false;
     syncSelection();
     if (inspection === request) result.textContent = message;
+  });
+
+  detectButton.addEventListener("click", function () {
+    const port = syncSelection();
+    if (detectButton.disabled) return;
+    if (!window.io) {
+      detectResult.textContent = "Live progress is unavailable. Reload the page before detecting.";
+      return;
+    }
+    if (!window.confirm("Detection overwrites the firmware on " + port +
+      " with a panel probe. You will need to flash working firmware again afterward. Continue?")) return;
+
+    const job = { port, work: null, early: [], sent: false };
+    detection = job;
+    syncSelection();
+    detectResult.textContent = "Connecting to detection progress…";
+    const socket = window.io({ auth: { csrf: window.CSRF_TOKEN || "" }, transports: ["polling"], upgrade: false });
+
+    function finish(words) {
+      if (detection !== job) return;
+      if (syncSelection() === port) detectResult.textContent = words;
+      detection = null;
+      socket.disconnect();
+      syncSelection();
+    }
+
+    function progress(update) {
+      if (detection !== job || !update || update.port !== port) return;
+      if (!job.work) {
+        job.early.push(update);
+        return;
+      }
+      if (update.work !== job.work) return;
+      if (!update.done) {
+        if (syncSelection() === port) detectResult.textContent = "Detecting panel on " + port + "…";
+        return;
+      }
+      if (update.status === "cyd" && typeof update.variant === "string" &&
+          typeof update.label === "string") {
+        finish("Detected " + update.label + ". For Marauder, choose the build matching " +
+          update.variant + " under Firmware. Confirm the board and build before flashing working firmware.");
+      } else if (update.status === "not_cyd") {
+        finish("Probe found no CYD display. Current firmware was replaced; flash working firmware again.");
+      } else {
+        finish("Panel unknown. Detection was inconclusive and firmware may have changed. Confirm the panel manually before choosing a build.");
+      }
+    }
+
+    socket.on("cyd_progress", progress);
+    socket.on("connect_error", function () {
+      finish(job.sent ? "Lost detection progress. The firmware and panel state are unknown. Check the board." :
+        "Could not connect to detection progress. No detection request was sent.");
+    });
+    socket.on("disconnect", function () {
+      finish(job.sent ? "Lost detection progress. The firmware and panel state are unknown. Check the board." :
+        "Lost the progress connection. No detection request was sent.");
+    });
+    socket.once("connect", async function () {
+      if (detection !== job) return;
+      try {
+        job.sent = true;
+        const response = await fetch("/api/board/cyd", {
+          method: "POST", credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
+          body: JSON.stringify({ port, confirm: true }),
+        });
+        if (detection !== job) return;
+        if (!response.ok) {
+          finish(response.status === 409 ? "Detection did not start. The port is busy or confirmation was refused." :
+            "Detection request failed. Check the selected port and try again.");
+          return;
+        }
+        const answer = await response.json();
+        if (!answer || answer.port !== port || !answer.work) {
+          finish("Detection response did not identify the work. Check the board before retrying.");
+          return;
+        }
+        job.work = answer.work;
+        job.early.forEach(progress);
+        job.early = [];
+      } catch {
+        finish("The detection request did not return. The firmware state is unknown. Check the board.");
+      }
+    });
   });
 
   eraseButton.addEventListener("click", async function () {

@@ -69,9 +69,11 @@ def _grab(text: str, pattern: str, default: str = "") -> str:
 
 def parse_report(raw: str) -> CydResult:
     """Parse the probe's serial output into a CydResult, using the last complete report block."""
-    blocks = [b for b in raw.split("=====CYD_PROBE=====") if "CYD=" in b]
-    responded = bool(blocks)  # no CYD= block means the probe never reported — can't judge the panel
-    block = blocks[-1] if blocks else raw
+    blocks = [b.split("=====END=====", 1)[0] for b in raw.split("=====CYD_PROBE=====")[1:]
+              if "=====END=====" in b]
+    blocks = [b for b in blocks if re.search(r"\bCYD=(?:yes|no)\b", b)]
+    responded = bool(blocks)
+    block = blocks[-1] if blocks else ""
     is_cyd = _grab(block, r"CYD=(\w+)") == "yes"
     conf = _grab(block, r"CONF=(\w+)", "none")
     ctrl = _grab(block, r"CONTROLLER=(\S+)", "none")
