@@ -225,6 +225,7 @@
       " from the Quartermaster handheld for review.",
     qm_import: d => "Imported " + (count(d.files) === null ? "files" : many(d.files, "file")) +
       " from Quartermaster into a Drive session" + (count(d.rows) === null ? "" : " (" + many(d.rows, "row") + ")") + ".",
+    cyd_detect: d => "Started a CYD panel probe on the board" + on(d) + ".",
     qm_node_link_open: d => (d.opened === false ?
       "Asked the board" + on(d) + " whether it is a scanner node. No link was opened." :
       "Opened a link to the scanner node" + on(d) + "."),
