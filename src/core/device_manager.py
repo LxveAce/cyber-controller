@@ -789,6 +789,17 @@ class DeviceManager:
         with self._lock:
             return self._devices.get(port)
 
+    def clear_app_work(self, port: str) -> dict | None:
+        """Clear the app's send record when the person dismisses it."""
+        with self._lock:
+            device = self._devices.get(port)
+            if device is None or device.app_work is None:
+                return None
+            work = device.app_work
+            device.app_work = None
+            return {"port": port, "first_sent_at": work.first_sent_time,
+                    "last_command": work.last_command}
+
     def list_devices(self) -> list[Device]:
         """Return a snapshot of all registered devices."""
         with self._lock:
@@ -1678,6 +1689,11 @@ class DeviceManager:
             return written
 
         heard = self._deliver(port, origin, bound, write, stop)
+        if stop is not None:
+            with self._lock:
+                device = self._devices.get(port)
+                if device is not None and device.app_work is not None:
+                    device.app_work = replace(device.app_work, stop_sent_time=time.time())
         for cb in self._callback_snapshot(self._on_command_sent):
             try:
                 cb(port, command)
@@ -1707,9 +1723,15 @@ class DeviceManager:
         if type(presses) is not int or not 1 <= presses <= MOST_PRESSES:
             raise ValueError(
                 f"Ctrl+C is pressed 1 to {MOST_PRESSES} times in one write, not {presses!r}.")
-        return self._deliver(
+        heard = self._deliver(
             port, origin, bound,
             lambda conn, dev: driver_for(dev).deliver_interrupt(conn, dev, presses), stop)
+        if stop is not None:
+            with self._lock:
+                device = self._devices.get(port)
+                if device is not None and device.app_work is not None:
+                    device.app_work = replace(device.app_work, stop_sent_time=time.time())
+        return heard
 
     def _deliver(self, port: str, origin: Origin, bound: ConnectionBinding | None,
                  deliver: Callable[[Any, Device | None], bool], stop: Stop | None = None) -> bool:

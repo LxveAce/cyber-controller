@@ -14,12 +14,16 @@ an attack the app sent while the board was armed starts its 2 minutes again.
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Iterable
+from dataclasses import replace
+from datetime import datetime, timezone
 
 from src.core import safety
+from src.core.command_secrets import without_secrets
 from src.core.esp_console import console_words
 from src.core.hearing import Hears
-from src.models.device import Device
+from src.models.device import AppWork, Device
 from src.protocols import PROTOCOLS, get_protocol, resolve_protocol_name
 
 _TABLES = [cls.HEARS for cls in PROTOCOLS.values() if cls.HEARS is not None]
@@ -184,10 +188,51 @@ def note_sent(device: Device, command: str, now: float) -> None:
     """Keep *now* as the time of an attack sent to *device* if it finds the board armed within
     its 2 minutes. An attack starts them again, and one that finds them over disarms the board
     (lxveos_arm.c, lxveos_arm_can_emit)."""
+    danger = safety.command_danger(command, device.firmware, device.relays)
+    if danger:
+        shown, _ = without_secrets(command)
+        previous = device.app_work
+        sent_time = time.time()
+        device.app_work = AppWork(
+            first_sent_at=previous.first_sent_at if previous else now,
+            last_sent_at=now,
+            first_sent_time=previous.first_sent_time if previous else sent_time,
+            last_sent_time=sent_time,
+            last_command=shown,
+            stop_sent_time=None,
+        )
     began = _armed_from(device)
     if (device.arm_state == "armed" and began is not None and now - began < IDLE_DISARM_S
-            and safety.command_danger(command, device.firmware, device.relays)):
+            and danger):
         device.attack_sent_at = now
+
+
+def note_stop_written(device: Device, when: float | None = None) -> bool:
+    if device.app_work is None:
+        return False
+    device.app_work = replace(device.app_work, stop_sent_time=time.time() if when is None else when)
+    return True
+
+
+def note_stop_answered(device: Device) -> bool:
+    if device.app_work is None or device.app_work.stop_sent_time is None:
+        return False
+    device.app_work = None
+    return True
+
+
+def _app_work(device: Device, now: float) -> dict | None:
+    work = device.app_work
+    if work is None:
+        return None
+    started = datetime.fromtimestamp(work.first_sent_time, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    words = f"Started by this app at {started}, not seen to stop."
+    if work.stop_sent_time is not None:
+        stopped = datetime.fromtimestamp(work.stop_sent_time, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        words += f" The app sent a stop at {stopped} without a confirmed answer."
+    return {"first_sent_at": work.first_sent_time, "last_sent_at": work.last_sent_time,
+            "last_command": work.last_command, "stop_sent_at": work.stop_sent_time,
+            "age_s": max(0.0, now - work.first_sent_at), "words": words}
 
 
 def _age(at: float | None, now: float) -> float | None:
@@ -210,7 +255,7 @@ def view(device: Device, now: float) -> dict:
         if running and device.arm_state:
             words += " " + SEEN_RUNNING.format(_names(running), _it(running),
                                                _stop_lines(device, running))
-    return {
+    result = {
         "supports_arm": supports_arm(device.firmware),
         "state": device.arm_state,
         "age_s": _age(device.arm_state_at, now),
@@ -219,6 +264,11 @@ def view(device: Device, now: float) -> dict:
         "seen_running": list(running),
         "words": words,
     }
+    if device.app_work is not None:
+        result["app_work"] = _app_work(device, now)
+        if result["words"] == SAFE:
+            result["words"] = "The board last said SAFE. " + result["app_work"]["words"]
+    return result
 
 
 def _names(running: tuple[str, ...]) -> str:
@@ -355,8 +405,10 @@ def lamp(devices: Iterable[Device], now: float) -> dict:
     """What the SAFE lamp says of *devices* as of *now*: the connected boards that say they are
     armed or wait for their code, what the app saw start on a connected board and not stop, and
     each board the app cannot be sure of (:func:`not_known`)."""
-    armed_boards, still_running, unsure = [], [], []
+    armed_boards, still_running, unsure, app_work = [], [], [], []
     for device in devices:
+        if device.app_work is not None:
+            app_work.append({"port": device.port, **_app_work(device, now)})
         if device.connected:
             said = view(device, now)
             if said["state"] in ("armed", "pending"):
@@ -367,7 +419,11 @@ def lamp(devices: Iterable[Device], now: float) -> dict:
         entry = not_known(device)
         if entry is not None:
             unsure.append(entry)
-    return {"armed_boards": armed_boards, "still_running": still_running, "not_known": unsure}
+    result = {"armed_boards": armed_boards, "still_running": still_running,
+              "not_known": unsure}
+    if app_work:
+        result["app_work"] = app_work
+    return result
 
 
 def _words(device: Device, since: float | None, idle: float | None) -> str:

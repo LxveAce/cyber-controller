@@ -35,6 +35,8 @@ AS_A_RUN = {
 }
 #: The places that mask one line with no run around it, and why there is none.
 ONE_LINE_AT_A_TIME = {
+    ("src/core/arm_gate.py", "note_sent", "without_secrets"):
+        "one command this app sent, with no run around it",
     ("src/core/action_resolver.py", "_echo_routed", "without_secrets"):
         "it echoes each line of a target action as it is written, and no target action carries "
         "a password",
@@ -56,6 +58,7 @@ ONE_LINE_AT_A_TIME = {
         "file if one does, so nothing of it is kept",
 }
 IMPORTS = {
+    ("src/core/arm_gate.py", "without_secrets"),
     ("src/core/action_resolver.py", "lines_without_secrets"),
     ("src/core/action_resolver.py", "without_secrets"),
     ("src/core/broadcast.py", "lines_without_secrets"),

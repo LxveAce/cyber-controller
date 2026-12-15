@@ -34,6 +34,16 @@ class Protocol(Enum):
     UNKNOWN = "unknown"
 
 
+@dataclass(frozen=True)
+class AppWork:
+    first_sent_at: float
+    last_sent_at: float
+    first_sent_time: float
+    last_sent_time: float
+    last_command: str
+    stop_sent_time: float | None = None
+
+
 @dataclass
 class Device:
     """A device on a serial port. firmware holds the detected identifier and name is for
@@ -90,6 +100,7 @@ class Device:
     #: Monotonic time the app last sent the board an attack that found it armed within its 2
     #: minutes, which start again with it. Not written out.
     attack_sent_at: float | None = None
+    app_work: AppWork | None = None
     #: Seconds the board gave for typing its code, with the arm line that said the state (None when
     #: that line gave none). Not written out, as arm_state_at.
     arm_window_s: int | None = None
@@ -223,6 +234,7 @@ class Device:
         self.running_when_ended += tuple(
             name for name in self.seen_running if name not in self.running_when_ended)
         self.seen_running = ()
+        self.app_work = None
         self._forget_gate()
 
     def given_back(self, gone: Device, same: bool) -> None:

@@ -566,6 +566,11 @@ class BroadcastEngine:
                         if listen and not detail:
                             if answer:
                                 said, meaning = answer[0]
+                                if self._dm.bind(cc.port) == cc.binding:
+                                    from src.core import arm_gate
+                                    device = self._dm.get_device(cc.port)
+                                    if device is not None:
+                                        arm_gate.note_stop_answered(device)
                                 air = (module.NOTHING_SENT_THAT_PRINTS_FROM_THE_AIR
                                        if self._prints_from_air is not None
                                        and self._prints_from_air(cc.port) == () else

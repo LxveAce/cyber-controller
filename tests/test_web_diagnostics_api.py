@@ -348,6 +348,7 @@ DEVICE_HANDED = {
     "link": "text in the relay's latest link state",
 }
 DEVICE_NOT_HANDED = {
+    "app_work": "the app's send record, not part of a diagnostic report",
     "description": "the name the app gives a device with no other, handed as its name",
     "firmware": "the name of a firmware the app knows",
     "firmware_forced": "yes or no",
