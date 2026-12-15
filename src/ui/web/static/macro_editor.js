@@ -69,6 +69,11 @@
     return names;
   }
 
+  function targetInputs(type, mac, ssid) {
+    return [["TARGET_TYPE", type], ["MAC", mac], ["SSID", ssid]].filter(([, value]) =>
+      typeof value === "string" && value.length <= LIMITS.value && value.trim() && !hasControl(value));
+  }
+
   /* Use server field paths so local and remote errors reach the same
    * inputs. Only the server can validate its own reply patterns. */
   function problems(macro) {
@@ -1028,7 +1033,7 @@
   }
 
   return { LIMITS, NO_ANSWER, UNREADABLE, step, blank, clone, payload, sameMacro, insertStep,
-    removeStep, moveStep, variablesOf, problems, openForm, isDirty, sameFirmware, sortMacros,
+    removeStep, moveStep, variablesOf, targetInputs, problems, openForm, isDirty, sameFirmware, sortMacros,
     withEntry, parseEntry, parseMacro, parseRecording, parseList, parseCommands, parseRefusal,
     parseRunRefusal, formTitle, storeNote, recordedText, fieldKey, mount };
 });

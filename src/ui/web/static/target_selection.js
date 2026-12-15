@@ -1,9 +1,10 @@
 /* Local target selection and device drafts. This module has no network or device writer. */
 (function (root, factory) {
   "use strict";
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./target_snapshots.js"));
-  else root.CCTargetSelection = factory(root.CCTargetSnapshots);
-})(typeof globalThis !== "undefined" ? globalThis : this, function (snapshots) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory(require("./target_snapshots.js"), () => require("./macro_editor.js"));
+  } else root.CCTargetSelection = factory(root.CCTargetSnapshots, () => root.CCMacroEditor);
+})(typeof globalThis !== "undefined" ? globalThis : this, function (snapshots, getMacroEditor) {
   "use strict";
   const TYPES = new Set(["ap", "client", "ble", "subghz", "nfc", "rfid", "alpr"]);
   const CAP = 128;
@@ -140,6 +141,7 @@
     const picker = doc.getElementById("hunt-draft-picker"), summary = doc.getElementById("hunt-selection-summary");
     let opener = null, openerRect = null, focusMemo = null, pickerSelection = null, copying = 0, selectedSignature = null;
     let menuIdentity = null, menuRow = null, menuEpoch = 0;
+    let preview = null;
     const targetBody = doc.getElementById("hunt-targets-rows");
     const bodies = [doc.getElementById("hunt-wifi-rows"), doc.getElementById("hunt-ble-rows"), targetBody];
     const search = doc.getElementById("hunt-target-search"), channel = doc.getElementById("hunt-target-channel");
@@ -189,6 +191,7 @@
       if (restore) restoreFocus();
     }
     function refresh(state) {
+      if (preview && preview.revision !== control.selectionRevision()) clearPreview();
       if (!menu.hidden && menuIdentity !== control.menuSignature()) close(true);
       const selected = new Map(state.selected.map(e => [e.key,e]));
       bodies.forEach(function (body) {
@@ -233,6 +236,41 @@
         action();
       }); menu.appendChild(b); return b;
     }
+    function clearPreview() {
+      if (!preview) return;
+      preview.panel.remove();
+      preview = null;
+    }
+    function showPreview(inputs) {
+      close(false);
+      clearPreview();
+      const panel = doc.createElement("section"), title = doc.createElement("h3");
+      title.textContent = "Macro input preview";
+      title.tabIndex = -1;
+      panel.appendChild(title);
+      inputs.forEach(([name, value]) => {
+        const line = doc.createElement("div"), literal = doc.createElement("bdi");
+        line.textContent = "{{" + name + "}} = ";
+        literal.style.whiteSpace = "pre-wrap";
+        literal.style.overflowWrap = "anywhere";
+        literal.textContent = value;
+        line.appendChild(literal);
+        panel.appendChild(line);
+      });
+      const dismiss = doc.createElement("button");
+      dismiss.type = "button";
+      dismiss.className = "btn sm";
+      dismiss.textContent = "Dismiss preview";
+      dismiss.addEventListener("click", function () {
+        clearPreview();
+        summary.querySelector("summary").focus();
+      });
+      panel.appendChild(dismiss);
+      preview = { panel, revision: control.selectionRevision() };
+      summary.appendChild(panel);
+      summary.open = true;
+      title.focus();
+    }
     function openPicker() {
       close(false); picker.hidden=false; pickerSelection=selectedIdentity();
       doc.getElementById("hunt-draft-status").textContent="";
@@ -264,6 +302,12 @@
       }
       button(state.selected.length>1?"Copy MAC addresses":"Copy MAC", control.copyValue("mac")!==null, ()=>copy("mac"));
       button(state.selected.length>1?"Copy SSIDs":"Copy SSID", control.copyValue("ssid")!==null, ()=>copy("ssid"));
+      const editor = getMacroEditor();
+      const canPreview = editor && editor.targetInputs && state.selected.length === 1 && control.fresh();
+      button("Preview macro inputs", canPreview, function () {
+        showPreview(editor.targetInputs(state.selected[0].record.target_type,
+          control.copyValue("mac"), control.copyValue("ssid")));
+      });
       button("Create local device drafts…",control.fresh() && state.devices.length>0,openPicker);
       state.drafts.forEach(d=>button("Open in Operate · "+d.port+(d.available?"":" (unavailable)"),true,function () { close(false); options.openOperate(control.getDraft(d.port)); }));
       button("Clear local selection",state.selected.length>0,function () { close(true);control.clear(); });
