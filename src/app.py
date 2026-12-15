@@ -82,6 +82,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
              "Owner-only defensive use.",
     )
     parser.add_argument(
+        "--prepare-flash",
+        action="store_true",
+        help="Review whether Dead Man's Switch provisioning is needed before flashing. "
+             "Provisioning creates a host bundle and does not flash a board.",
+    )
+    parser.add_argument(
         "--create-physical-key",
         action="store_true",
         help="Provision a USB stick as a physical unlock key, then exit. Owner-only defensive use.",
@@ -778,6 +784,29 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     except Exception:
         log.debug("install reconcile skipped", exc_info=True)
 
+    if getattr(args, "prepare_flash", False):
+        if args.deadman_setup:
+            print("Choose --prepare-flash or --deadman-setup, not both.", file=sys.stderr)
+            return 2
+        try:
+            choice = input("Prepare Dead Man's Switch setup before flashing? [yes/no/cancel]: ").strip().lower()
+        except EOFError:
+            choice = "cancel"
+        if choice == "cancel":
+            print("Flash preparation cancelled. Nothing was written.")
+            return 2
+        if choice == "no":
+            print("Ordinary flash selected. No setup bundle was created and no board was flashed.")
+            return 0
+        if choice != "yes":
+            print("Choose yes, no or cancel. Nothing was written.", file=sys.stderr)
+            return 2
+        from src.core.suicide_setup import run_cli
+        result = run_cli()
+        if result == 0:
+            print("Setup bundle prepared. Review a complete bundle before any board flash.")
+        return result
+
     # Dead Man's Switch setup runs on the host without the UI.
     if args.deadman_setup:
         from src.core.suicide_setup import run_cli
@@ -830,7 +859,7 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
         elif _pk.is_configured():
             if not _ag.enforce("console"):
                 print("Access denied — authenticate to modify the access gate.", file=sys.stderr)
-                return 1  # nonzero: the mutation was BLOCKED — a script checking $? must not read it as done
+                return 1  # Scripts must see a failure when the change is blocked.
     if args.gate_status:
         return _ag.status_cli()
     if args.create_physical_key:
