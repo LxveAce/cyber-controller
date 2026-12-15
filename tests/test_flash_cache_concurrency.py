@@ -82,7 +82,9 @@ def test_two_fetches_restore_an_older_copy_before_replacement(monkeypatch):
         if target == path + ".meta" and not record_failed:
             record_failed.append(True)
             raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
-        if target == path and record_failed and block_rollback[0]:
+        if target == path and record_failed and (block_rollback[0] or refuse_restore_once[0]):
+            if not block_rollback[0]:
+                refuse_restore_once[0] = False
             raise PermissionError(errno.EACCES, "Access is denied", origin, None, target)
         if (target == path and refuse_restore_once[0] and not restore_refused
                 and origin == str(Path(path).parent / ".recovery" / Path(path).name)):
