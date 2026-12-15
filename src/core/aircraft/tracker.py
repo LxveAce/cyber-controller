@@ -155,6 +155,10 @@ class AircraftTracker:
             baro = None
         if not self._drive or "gs" not in report:
             speed = _value(report.get("speed"), codec.nonnegative, speed)
+        airspeed = _value(report.get("tas"), codec.nonnegative)
+        if airspeed is None:
+            airspeed = _value(report.get("ias"), codec.nonnegative,
+                              current.airspeed_kt if current else None)
         geom = _value(report.get("alt_geom"))
         delta = _value(report.get("geom_delta"))
         if geom is None and baro is not None and delta is not None:
@@ -179,6 +183,9 @@ class AircraftTracker:
             )
         point = self.last_added
         latest = point or previous
+        placements = old.placements if old and old.placements is not None else 0
+        if point is not None:
+            placements += 1
         aircraft = Aircraft(
             icao=icao, callsign=callsign, squawk=squawk, category=category,
             first_seen=old.first_seen if old else heard, last_seen=heard, messages=messages,
@@ -188,6 +195,7 @@ class AircraftTracker:
             pos_time=latest.time_utc if latest else None, position_valid=latest is not None,
             source=source, closest=_extreme(old.closest if old else None, point, True),
             furthest=_extreme(old.furthest if old else None, point, False),
+            airspeed_kt=airspeed, placements=placements,
         )
         if aircraft == old:
             return None

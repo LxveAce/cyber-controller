@@ -63,16 +63,37 @@ def test_track_extremes_and_position_gaps():
     tracker.update(dict(report, lat=52, seen_pos=1), now=171)
     tracker.update(dict(report, lat=True), now=172)
     assert [p.gap_before for p in tracker.route("ABC123")] == [False, False, False, True]
+    assert tracker.get("ABC123").placements == 4
+
+
+def test_airspeed_prefers_true_speed_and_preserves_zero():
+    tracker = AircraftTracker()
+    row = dict(hex="ABC123", gs=110)
+    first = tracker.update(dict(row, tas=True, ias=-1), now=100)
+    assert first.airspeed_kt is None and first.placements == 0
+    assert tracker.update(dict(row, ias=90), now=101).airspeed_kt == 90
+    assert tracker.update(dict(row, tas=0, ias=95), now=102).airspeed_kt == 0
+    assert tracker.update(row, now=103).airspeed_kt == 0
+    assert tracker.update(row, now=404).airspeed_kt is None
+
+
+def test_placement_total_outlasts_the_route_buffer():
+    tracker = AircraftTracker()
+    for tick in range(2001):
+        tracker.update(dict(hex="123ABC", lat=50, lon=4), now=100 + tick)
+    assert len(tracker.route("123ABC")) == 2000
+    assert tracker.get("123ABC").placements == 2001
 
 
 def test_raw_counter_survives_a_decoder_restart():
     tracker = AircraftTracker()
-    row = dict(hex="ABC123", messages=2, seen=0.1, alt_baro=3000, geom_delta=125)
-    assert tracker.update(row, now=100, source="rtl_adsb").alt_geom_ft == 3125
+    row = dict(hex="ABC123", messages=2, seen=0.1, alt_baro=3000, geom_delta=125, tas=135)
+    plane = tracker.update(row, now=100, source="rtl_adsb")
+    assert plane.alt_geom_ft == 3125 and plane.airspeed_kt == 135
     assert tracker.update(dict(row, seen=0.2), now=100.14, source="rtl_adsb") is None
     tracker.new_decoder()
     new = tracker.update(dict(hex="ABC123", messages=2), now=102, source="rtl_adsb")
-    assert new.messages == 4 and new.alt_baro_ft is None
+    assert new.messages == 4 and new.alt_baro_ft is None and new.airspeed_kt is None
 
 
 def _service(tmp_path, monkeypatch):
@@ -168,7 +189,7 @@ def test_drive_keeps_counting_after_fix_loss_and_viewer_detach(tmp_path, monkeyp
         assert service.start("drive", {})["ok"]
         assert service.start_viewer()["shared"]
         assert service.stop_viewer()["drive"]
-        row = dict(hex="112233", lat=50.1, lon=4)
+        row = dict(hex="112233", lat=50.1, lon=4, tas=134, ias=120)
         service._batch("external", time.time(), [row], [])
         assert not changes
         position.fix = SimpleNamespace(lat=50, lon=4)
@@ -179,6 +200,9 @@ def test_drive_keeps_counting_after_fix_loss_and_viewer_detach(tmp_path, monkeyp
         position.fix = None
         service._batch("external", now + 4, [dict(row, lat=51)], [])
         assert changes[-1].messages == 3
+        assert [plane.placements for plane in changes] == [0, 1, 2]
+        assert changes[-1].airspeed_kt == service.detail("112233")["airspeed_kt"] == 134
+        assert service.list().rows[0]["placements"] == 4
         assert changes[-1].closest == changes[-1].furthest == changes[-2].closest
     finally:
         service.close()
