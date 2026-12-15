@@ -2,6 +2,8 @@ import logging
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from src.core.node_provision import VaultLockedError
 from src.core.qmnode.hub import Hub, build
 from src.core.qmnode import wire
@@ -95,7 +97,7 @@ def test_hub_key_is_reused_and_never_in_result():
 def test_key_stays_only_in_vault_and_send(caplog):
     hub, links, _, vault = setup()
     with caplog.at_level(logging.DEBUG):
-        result = hub.make("COM1", confirmed=True)
+        result = hub.make("COM1", confirmed=True, user="Casey")
         refusal = hub.make("missing", confirmed=True)
     key = vault.data["qm_hub_keys"][HUB]
     assert links.calls[0][2] == ("6", key)
@@ -116,6 +118,39 @@ def test_key_stays_only_in_vault_and_send(caplog):
                *(repr(value) for value in vars(hub).values()),
                *(record.getMessage() for record in caplog.records))
     assert all(key not in text for text in visible)
+
+
+@pytest.mark.parametrize("action,control", [
+    ("make", "hub_make"), ("pair", "hub_pair"), ("admit", "hub_admit"),
+    ("forget", "hub_forget"), ("unpair", "hub_unpair"), ("to", "hub_relay"),
+])
+@pytest.mark.parametrize("user", ["Casey", None])
+def test_control_records_requested_user_or_none(action, control, user):
+    hub, links, registry, _ = setup()
+    user_arg = {"user": user} if user is not None else {}
+    if action != "make":
+        assert hub.make("COM1", confirmed=True)["ok"]
+        links.audit_calls.clear()
+    if action == "make":
+        result = hub.make("COM1", confirmed=True, **user_arg)
+    elif action == "pair":
+        result = hub.pair(60, confirmed=True, **user_arg)
+    elif action == "admit":
+        report(links, wire.Candidate(1, CHILD, -60, "1.3.0", "c5"))
+        result = hub.admit(CHILD, confirmed=True, **user_arg)
+    elif action == "forget":
+        result = hub.forget(CHILD, confirmed=True, **user_arg)
+    elif action == "unpair":
+        result = hub.unpair(HUB, confirmed=True, **user_arg)
+    else:
+        report(links, wire.Member(1, CHILD, "up", 100, -60, 1, 0, None, 1))
+        registry.save(CHILD, name="", ble=False, led=None)
+        result = hub.to(CHILD, "IDENT", **user_arg)
+    assert result["ok"]
+    assert links.audit_calls == [("qm_node_control", {
+        "node": CHILD if action == "to" else HUB,
+        "control": control, "user": user, "result": "ok",
+    })]
 
 
 def test_build_defers_registry_until_first_use():

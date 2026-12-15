@@ -91,16 +91,16 @@ class Hub:
         return {"ok": state == "ok", "state": state, "detail": ticket.detail,
                 "passed_on": ticket.passed_on}
 
-    def _record(self, action, result, *, node_id=None):
+    def _record(self, action, result, *, node_id=None, user=None):
         if self._links is None:
             return
         try:
             self._links.record("qm_node_control", node=node_id or self._hub_id,
-                               control=action, result=result)
+                               control=action, user=user, result=result)
         except Exception:
             pass
 
-    def make(self, port, *, confirmed=False):
+    def make(self, port, *, confirmed=False, user: str | None = None):
         if (question := self._confirm(confirmed)) is not None:
             return question
         if self._links is None:
@@ -134,10 +134,10 @@ class Hub:
                 self._accepted.clear()
                 self._identified.clear()
                 self._cluster = None
-        self._record("hub_make", result["state"], node_id=node_id)
+        self._record("hub_make", result["state"], node_id=node_id, user=user)
         return result
 
-    def pair(self, seconds=60, *, confirmed=False):
+    def pair(self, seconds=60, *, confirmed=False, user: str | None = None):
         if (question := self._confirm(confirmed)) is not None:
             return question
         if type(seconds) is not int or not 0 <= seconds <= 600:
@@ -149,10 +149,10 @@ class Hub:
         if self._hub_reach() is None:
             return {"ok": False, "reason": "No ready hub is connected."}
         result = self._result(self._links.send(self._hub_id, "PAIR", str(seconds), origin=Origin.PERSON))
-        self._record("hub_pair_close" if seconds == 0 else "hub_pair", result["state"])
+        self._record("hub_pair_close" if seconds == 0 else "hub_pair", result["state"], user=user)
         return result
 
-    def admit(self, node_id, *, confirmed=False):
+    def admit(self, node_id, *, confirmed=False, user: str | None = None):
         if (question := self._confirm(confirmed)) is not None:
             return question
         with self._lock:
@@ -168,10 +168,10 @@ class Hub:
                 member = self._reported.get(node_id)
                 if member is not None and member.link != "lost" and node_id in self._identified:
                     self._save_member(node_id)
-        self._record("hub_admit", result["state"])
+        self._record("hub_admit", result["state"], user=user)
         return result
 
-    def forget(self, node_id, *, confirmed):
+    def forget(self, node_id, *, confirmed, user: str | None = None):
         if not confirmed:
             return {"ok": False, "error": "confirm_required", "level": "notice",
                     "reasons": ["The hub may be unreachable or its membership may differ from the saved list."], "notes": []}
@@ -183,10 +183,10 @@ class Hub:
                 self._reported.pop(node_id, None)
                 self._accepted.discard(node_id)
                 self._candidates.pop(node_id, None)
-        self._record("hub_forget", result["state"])
+        self._record("hub_forget", result["state"], user=user)
         return result
 
-    def unpair(self, node_id, *, confirmed=False):
+    def unpair(self, node_id, *, confirmed=False, user: str | None = None):
         if not confirmed:
             return {"ok": False, "error": "confirm_required", "level": "notice",
                     "reasons": ["Clearing this board's pairing makes it rejoin before it can work by radio."],
@@ -199,10 +199,10 @@ class Hub:
         if reach is None or reach["state"] != "ready":
             return {"ok": False, "reason": "The board must be linked by its own port and ready."}
         result = self._result(self._links.send(node_id, "UNPAIR", origin=Origin.PERSON))
-        self._record("hub_unpair", result["state"], node_id=node_id)
+        self._record("hub_unpair", result["state"], node_id=node_id, user=user)
         return result
 
-    def to(self, child_id, command, *args, confirmed=False):
+    def to(self, child_id, command, *args, confirmed=False, user: str | None = None):
         if command not in RELAYED_COMMANDS:
             return {"ok": False, "reason": "The hub does not pass that command on."}
         danger = safety.command_danger("#" + command, NAME)
@@ -216,7 +216,7 @@ class Hub:
                 or not any(node.id == child_id and node.saved for node in self._registry().saved())):
             return {"ok": False, "reason": "The child is not admitted by a ready hub."}
         result = self._result(self._links.send(child_id, command, *args, origin=Origin.PERSON))
-        self._record("hub_relay", result["state"], node_id=child_id)
+        self._record("hub_relay", result["state"], node_id=child_id, user=user)
         return result
 
     def members(self) -> list[HubMember]:
