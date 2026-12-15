@@ -77,6 +77,20 @@ test("Sources shows a missing family, busy and stalled inputs and the scan notic
   assert.match(root.textContent, /Scanner nodesStalled · No data.*SDR receiversMissing.*LoRa radiosMissing/);
 });
 
+test("GPS preferences stay in the request body", async () => {
+  const { show, replies, calls } = fixture();
+  replies.prefs = {
+    drive: { row_policy: "full", part_rows: 2000, ignore: [] },
+    gps: { source: "gpsd", gpsd_host: "localhost", gpsd_port: 2947 }
+  };
+  const root = await show("sources");
+  button(root, "Save preferences").click();
+  await flush();
+  const post = calls.find(call => call.method === "POST");
+  assert.equal(post.path, "prefs");
+  assert.deepEqual(JSON.parse(post.body), replies.prefs);
+});
+
 test("Failed preflight and cancelled discard send no writes, saving targets the active session", async () => {
   const { show, replies, calls, timers } = fixture();
   replies.state = { active: false, position: {} };
@@ -124,6 +138,26 @@ test("Library shows upload results by file and service and never resumes an impo
   assert.match(track.textContent, /track\.gpx.*track-digest.*No upload recorded/);
   assert.doesNotMatch(track.textContent, /WiGLE|Wardrift/);
   assert.equal(button(root, "Resume"), undefined);
+});
+
+test("Downloads encode the session, format and optional WiGLE part separately", async () => {
+  const { show, replies, win } = fixture();
+  const downloads = [];
+  win.location = { assign(url) { downloads.push(url); } };
+  replies["sessions?cursor=0&limit=21"] = { rows: [{
+    ...session, id: "a/b", state: "stopped", counts: {}, files: [],
+    parts: [{ filename: "part.csv", kind: "wigle", index: 0, rows: 1, bytes: 80 }]
+  }] };
+  const root = await show("files");
+  const format = tagged(root, "select")[0], download = button(root, "Download");
+  format.value = "csv";
+  download.click();
+  format.value = tagged(format, "option").find(option => option.textContent === "WiGLE part 0").value;
+  download.click();
+  format.value = "csv&part=4";
+  download.click();
+  const base = "/api/drive/sessions/a%2Fb/export?format=";
+  assert.deepEqual(downloads, [base + "csv", base + "wigle&part=0", base + "csv%26part%3D4"]);
 });
 
 test("The header shows GPS, pending saves and queue, warns on exit and returns to Session", async () => {

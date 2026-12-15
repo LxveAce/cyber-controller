@@ -356,8 +356,9 @@
         ignore: ignore.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
       };
       const source = gps.value === "nmea" ? "nmea:" + port.value.trim() : gps.value;
-      const location = { source, gpsd_host: host.value.trim(), gpsd_port: Number(gpsPort.value) };
-      const data = await change("prefs", { drive, gps: location });
+      const data = await change("prefs", {
+        drive, gps: { source, gpsd_host: host.value.trim(), gpsd_port: Number(gpsPort.value) }
+      });
       showPrefs(data);
       saved.textContent = "Preferences saved. Recording changes apply to the next drive.";
     }));
@@ -439,11 +440,14 @@
         kml: "KML", gpx: "GPX", json: "JSON", aircraft: "Aircraft ZIP", mesh: "Mesh ZIP"
       };
       for (const part of item.parts) {
-        if (part.kind === "wigle") formats["wigle&part=" + part.index] = "WiGLE part " + part.index;
+        if (part.kind === "wigle") formats["wigle:" + part.index] = "WiGLE part " + part.index;
       }
       const format = select(tools, "Format", formats);
       tools.appendChild(button("Download", () => {
-        win.location.assign("/api/drive/" + path + "/export?format=" + format.value);
+        const [kind, part] = format.value.split(":");
+        const query = "format=" + encodeURIComponent(kind) +
+          (part === undefined ? "" : "&part=" + encodeURIComponent(part));
+        win.location.assign("/api/drive/" + path + "/export?" + query);
       }));
       const remove = button("Delete…", () => {
         if (!win.confirm("Permanently delete local drive " + item.id + " and its files?")) return;
