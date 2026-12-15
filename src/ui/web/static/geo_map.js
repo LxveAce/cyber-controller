@@ -75,9 +75,24 @@
       if (text != null) node.textContent = text;
       return node;
     }
-    function svg(tag, attrs) {
+    function svg(tag, className) {
       const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-      for (const key in attrs) node.setAttribute(key, attrs[key]);
+      if (className) node.setAttribute("class", className);
+      return node;
+    }
+    function line(x1, y1, x2, y2) {
+      const node = svg("line");
+      node.setAttribute("x1", x1);
+      node.setAttribute("y1", y1);
+      node.setAttribute("x2", x2);
+      node.setAttribute("y2", y2);
+      return node;
+    }
+    function circle([cx, cy], radius, className) {
+      const node = svg("circle", className);
+      node.setAttribute("cx", cx);
+      node.setAttribute("cy", cy);
+      node.setAttribute("r", radius);
       return node;
     }
     function button(text, run) {
@@ -108,9 +123,13 @@
     for (const p of raster.providerList().providers) choice(provider, p.id, p.label);
     provider.value = raster.DEFAULT_PROVIDER;
 
-    const canvas = svg("svg", { viewBox: "0 0 720 480", role: "img", "aria-label": "Session positions and GPS tracks" });
-    const base = svg("g", {}), tiles = svg("g", {}), overlay = svg("g", {}), scale = svg("g", {});
-    const trailLayer = svg("g", { class: "geo-trail", "pointer-events": "none" });
+    const canvas = svg("svg");
+    canvas.setAttribute("viewBox", "0 0 720 480");
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "Session positions and GPS tracks");
+    const base = svg("g"), tiles = svg("g"), overlay = svg("g"), scale = svg("g");
+    const trailLayer = svg("g", "geo-trail");
+    trailLayer.setAttribute("pointer-events", "none");
     canvas.append(base, tiles, overlay, trailLayer, scale);
     const side = el("div"), table = el("table"), head = el("thead"), tr = el("tr"), body = el("tbody");
     side.className = "geo-rows";
@@ -133,7 +152,11 @@
 
     function onTile(tile, url) {
       const { left, top, size } = tile.px;
-      const box = svg("foreignObject", { x: left, y: top, width: size, height: size });
+      const box = svg("foreignObject");
+      box.setAttribute("x", left);
+      box.setAttribute("y", top);
+      box.setAttribute("width", size);
+      box.setAttribute("height", size);
       const img = document.createElement("img");
       img.alt = "";
       img.src = url;
@@ -143,7 +166,7 @@
 
     const viewer = raster.createViewer({ load: window.CCMapRasterLoader.createLoader().viewerLoad, onTile });
 
-    function path(coords, xy) {
+    function path(coords, xy, className) {
       let d = "", prev;
       for (const [lon, lat] of coords) {
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
@@ -151,7 +174,9 @@
         d += (Math.abs(prev - lon) <= 180 ? "L" : "M") + x.toFixed(2) + " " + y.toFixed(2);
         prev = lon;
       }
-      return d;
+      const node = svg("path", className);
+      node.setAttribute("d", d);
+      return node;
     }
 
     function drawBase(plan, view) {
@@ -166,25 +191,27 @@
       const step = Math.pow(10, Math.floor(Math.log10((e - w) / 3)));
       for (let lon = Math.ceil(w / step) * step; lon <= e; lon += step) {
         const [x] = xy(0, lon);
-        base.appendChild(svg("line", { x1: x, x2: x, y1: 0, y2: height }));
+        base.appendChild(line(x, 0, x, height));
       }
       const first = Math.ceil(Math.max(s, -raster.MERC_LAT_LIMIT) / step);
       for (let lat = first * step; lat <= Math.min(n, raster.MERC_LAT_LIMIT); lat += step) {
         const y = xy(lat, 0)[1];
-        base.appendChild(svg("line", { x1: 0, x2: width, y1: y, y2: y }));
+        base.appendChild(line(0, y, width, y));
       }
       for (const feature of geography?.features || []) {
         const g = feature.geometry;
         const polygons = g?.type === "Polygon" ? [g.coordinates] : g?.type === "MultiPolygon" ? g.coordinates : [];
         for (const polygon of polygons) {
-          for (const ring of polygon) base.appendChild(svg("path", { d: path(ring, xy) }));
+          for (const ring of polygon) base.appendChild(path(ring, xy));
         }
       }
       const unit = Math.pow(10, Math.floor(Math.log10(meters * 110)));
       const distance = Math.floor(meters * 110 / unit) * unit;
-      const text = svg("text", { x: 16, y: 450 });
+      const text = svg("text");
+      text.setAttribute("x", 16);
+      text.setAttribute("y", 450);
       text.textContent = distance >= 1000 ? distance / 1000 + " km" : distance + " m";
-      scale.append(text, svg("line", { x1: 16, x2: 16 + distance / meters, y1: 460, y2: 460 }));
+      scale.append(text, line(16, 460, 16 + distance / meters, 460));
       credit.textContent = plan.attribution + (geography ? " · Natural Earth outline" : " · Outline unavailable");
       viewer.show(plan);
     }
@@ -193,10 +220,9 @@
       trailLayer.replaceChildren();
       if (!view || !trail.length) return;
       const coords = trail.map(p => [p.lon, p.lat]);
-      trailLayer.appendChild(svg("path", { d: path(coords, view.xy) }));
+      trailLayer.appendChild(path(coords, view.xy));
       for (const { lat, lon, level } of trail) {
-        const [cx, cy] = view.xy(lat, lon);
-        trailLayer.appendChild(svg("circle", { cx, cy, r: 3 + level }));
+        trailLayer.appendChild(circle(view.xy(lat, lon), 3 + level));
       }
     }
 
@@ -226,17 +252,15 @@
       selected = null;
       for (const route of routes) {
         const coords = route.points.map(p => [p.lon, p.lat]);
-        overlay.appendChild(svg("path", { class: "geo-track", d: path(coords, view.xy) }));
+        overlay.appendChild(path(coords, view.xy, "geo-track"));
         const last = route.points[route.points.length - 1];
-        const [cx, cy] = view.xy(last.lat, last.lon);
-        overlay.appendChild(svg("circle", { class: "geo-fix", cx, cy, r: 4 }));
+        overlay.appendChild(circle(view.xy(last.lat, last.lon), 4, "geo-fix"));
         const row = el("tr");
         row.append(el("td", "GPS"), el("td", route.session), el("td", position(last)), el("td", route.total));
         body.appendChild(row);
       }
       for (const point of data.points) {
-        const [cx, cy] = view.xy(point.lat, point.lon);
-        const dot = svg("circle", { cx, cy, r: point.count > 1 ? 7 : 5, class: "geo-dot" });
+        const dot = circle(view.xy(point.lat, point.lon), point.count > 1 ? 7 : 5, "geo-dot");
         dot.classList.add("geo-" + point.kind);
         const row = el("tr"), cell = el("td");
         function choose() {
