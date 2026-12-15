@@ -1,0 +1,456 @@
+"""Finished survey files on their way to the services a person chose.
+
+Nothing is sent unless a person queued it and confirmed, or turned on ``uploads.auto_upload``. An
+imported file is never queued on its own. Keys stay inside the providers: they are in no log line,
+no audit detail and nothing this module returns.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from hashlib import sha256
+from importlib import import_module
+from pathlib import Path
+
+from src.core import install, wardrive_upload
+from src.core.field.source import FileKind
+from src.core.uploads.ledger import (
+    AUTH, DETAIL_LIMIT, DONE, DUPLICATE, NOTHING, PENDING, REJECTED, RETRY, STATES, WAITING, Ledger,
+)
+
+log = logging.getLogger(__name__)
+
+_ENDINGS = (
+    ("aircraft.json.gz", FileKind.AIRCRAFT_GZ),
+    ("mesh.json.gz", FileKind.MESH_GZ),
+    ("aircraft.csv", FileKind.AIRCRAFT_CSV),
+    ("mesh.csv", FileKind.MESH_CSV),
+    ("summary.csv", FileKind.SUMMARY),
+    ("track.csv", FileKind.TRACK),
+    ("wigle.csv", FileKind.WIGLE),
+)
+_COUNTED = {
+    DONE: "sent", DUPLICATE: "sent", REJECTED: "refused", NOTHING: "nothing",
+    PENDING: "waiting", RETRY: "waiting", AUTH: "waiting",
+}
+_SHARING_NOTES = (
+    "These files hold the places you surveyed and what was heard there.",
+    "A service keeps what it receives. This app cannot take an upload back.",
+)
+
+
+@dataclass(frozen=True)
+class UploadFile:
+    """A finished file and the name the ledger files its outcomes under.
+
+    ``sent`` is how much of it a service confirmed on an earlier try, for a provider that can go
+    on from there; the queue fills it in from the ledger."""
+    key: str
+    path: Path
+    name: str
+    kind: str
+    sent: int = 0
+
+
+def _head(path: Path) -> bytes:
+    try:
+        with path.open("rb") as stream:
+            return stream.read(wardrive_upload.CSV_HEAD)
+    except OSError:
+        return b""
+
+
+def kind_of(path: Path) -> str:
+    name = path.name.lower()
+    for ending, kind in _ENDINGS:
+        if name == ending or name.endswith("." + ending):
+            return kind.value
+    if name.endswith(".csv") and _head(path).startswith(b"WigleWifi-"):
+        return FileKind.WIGLE.value
+    return FileKind.UNKNOWN.value
+
+
+def upload_file(item) -> UploadFile:
+    """Accept an :class:`UploadFile`, a path, or a mapping with ``path`` and optionally ``key``,
+    ``name`` and ``kind``. The key defaults to the file name, so two files of one name in different
+    sessions need a key of their own."""
+    if isinstance(item, UploadFile):
+        return item
+    given = item if isinstance(item, Mapping) else {"path": item}
+    path = Path(given["path"])
+    name = str(given.get("name") or path.name)
+    return UploadFile(str(given.get("key") or name), path, name, str(given.get("kind") or kind_of(path)))
+
+
+class ServiceProvider:
+    """WiGLE or WDG Wars, with the key the person saved in settings."""
+
+    def __init__(self, service: str, load_settings: Callable[[], dict], *,
+                 transport=wardrive_upload.https_request):
+        self.service = service
+        self.label = wardrive_upload.PROVIDERS[service].label
+        self._load_settings = load_settings
+        self._transport = transport
+
+    def _token(self) -> str:
+        section = (self._load_settings() or {}).get("uploads")
+        value = section.get(f"{self.service}_token") if isinstance(section, dict) else ""
+        return value.strip() if isinstance(value, str) else ""
+
+    def describe(self) -> dict:
+        token = self._token()
+        return {"label": self.label, "configured": bool(token), "key": wardrive_upload.mask_key(token)}
+
+    def key_stamp(self) -> str:
+        """Changes when the saved key does, without being the key."""
+        return sha256(self._token().encode("utf-8")).hexdigest()
+
+    def eligible(self, file: UploadFile) -> dict:
+        if file.kind not in wardrive_upload.ACCEPTS[self.service]:
+            return {"eligible": False, "reason": f"{self.label} does not take this kind of file"}
+        if not self._token():
+            return {"eligible": False, "reason": f"No {self.label} key is saved"}
+        if not file.path.is_file():
+            return {"eligible": False, "reason": "The file is no longer there"}
+        if file.kind == FileKind.WIGLE.value and not wardrive_upload.has_data_row(_head(file.path)):
+            return {"eligible": False, "reason": "The file has no rows yet"}
+        return {"eligible": True, "reason": ""}
+
+    def send(self, file: UploadFile, *, progress=None) -> dict:
+        return wardrive_upload.send_file(
+            self.service, file.path, self._token(), kind=file.kind, name=file.name,
+            transport=self._transport, progress=progress,
+        )
+
+    def test_key(self) -> dict:
+        return wardrive_upload.test_key(self.service, self._token(), transport=self._transport)
+
+
+class UploadQueue:
+    """Sends queued files one at a time and files every answer in the ledger.
+
+    ``providers`` maps a service name to an object with ``eligible(file) -> dict``,
+    ``send(file, *, progress) -> dict`` and ``test_key() -> dict``; ``describe()`` and
+    ``key_stamp()`` are used when it has them. A file's path is remembered only while the app
+    runs, so a file still waiting after a restart is queued again by the person."""
+
+    def __init__(self, ledger: Ledger, settings, audit, providers: Mapping[str, object]):
+        self._ledger = ledger
+        self._settings = settings if callable(settings) else (lambda: settings)
+        self._audit = audit
+        self._providers = dict(providers)
+        self._lock = threading.RLock()
+        self._jobs: dict[tuple[str, str], UploadFile] = {}
+        self._blocked: dict[str, str] = {}
+        self._tests: dict[str, dict] = {}
+        self._current: dict | None = None
+        self._thread: threading.Thread | None = None
+        self._stopping = False
+        self._closed = False
+        self._failures = 0
+
+    def preview(self, files, services) -> dict:
+        """Which of the files could go to which of the services, and where each already stands.
+        Reads the files and the ledger; contacts nobody."""
+        chosen = self._chosen(services)
+        rows = []
+        for file in map(upload_file, files):
+            known = self._ledger.get(file.key)
+            per_service = {}
+            for name in chosen:
+                answer = self._eligible(name, file)
+                per_service[name] = {
+                    "eligible": answer["eligible"], "reason": answer["reason"],
+                    "state": known.get(name, {}).get("state", "new"),
+                }
+            rows.append({"key": file.key, "name": file.name, "kind": file.kind, "services": per_service})
+        return {"files": rows, "services": {name: self._describe(name) for name in chosen}}
+
+    def enqueue(self, files, services, *, user, confirmed) -> dict:
+        """Queue the files for the services. Without ``confirmed=True`` nothing is queued and the
+        answer says what would leave this computer, for the person to confirm."""
+        files = [upload_file(item) for item in files]
+        chosen = self._chosen(services)
+        if confirmed is not True:
+            labels = ", ".join(self._describe(name)["label"] for name in chosen) or "no service"
+            return {
+                "error": "confirm_required", "level": "shares-data", "queued": 0,
+                "reasons": [f"{len(files)} files would be sent to {labels}"],
+                "notes": list(_SHARING_NOTES),
+            }
+        answer = self._queue(files, chosen)
+        known = [name for name in chosen if name in self._providers]
+        self._note("uploads_queue", user=user, files=len(files), services=known, queued=answer["queued"])
+        self._wake()
+        return answer
+
+    def offer(self, files, *, imported: bool = False) -> dict:
+        """Tell the queue that files were finished. They are queued for every service with a key
+        only when ``uploads.auto_upload`` is on, and never when they came from an import."""
+        section = (self._settings() or {}).get("uploads")
+        automatic = isinstance(section, dict) and section.get("auto_upload") is True
+        if imported or not automatic:
+            return {"queued": 0, "skipped": [], "mode": "auto" if automatic else "manual"}
+        files = [upload_file(item) for item in files]
+        ready = [name for name in self._providers if self._describe(name)["configured"]]
+        answer = self._queue(files, ready)
+        self._note("uploads_auto_queue", files=len(files), services=ready, queued=answer["queued"])
+        self._wake()
+        return {**answer, "mode": "auto"}
+
+    def retry(self, file_key=None) -> dict:
+        """Reopen what a service refused, for one file or for all, then send whatever is waiting.
+        A file a service already took stays as it is."""
+        with self._lock:
+            jobs = [job for job in self._jobs if file_key is None or job[0] == file_key]
+        reopened = 0
+        for key, service in jobs:
+            if self._ledger.get(key).get(service, {}).get("state") == REJECTED:
+                reopened += self._mark(key, service, PENDING, "Waiting to send again")
+        self._note("uploads_retry", files=reopened)
+        self._wake()
+        return {"reopened": reopened, "waiting": self._waiting()}
+
+    def test(self, service=None) -> dict:
+        """Ask one service, or each of them, whether it accepts the saved key. A service that
+        refused a key takes files again once its test passes."""
+        results = {}
+        for name in ([service] if service is not None else list(self._providers)):
+            provider = self._providers.get(name)
+            if provider is None:
+                results[name] = {"ok": False, "state": REJECTED, "detail": "Unknown upload service"}
+                continue
+            try:
+                answer = dict(provider.test_key())
+            except Exception:
+                answer = {"ok": False, "state": RETRY, "detail": "The key check stopped unexpectedly"}
+            result = {
+                "ok": answer.get("ok") is True, "state": str(answer.get("state") or ""),
+                "detail": str(answer.get("detail") or "")[:DETAIL_LIMIT], "time": int(time.time()),
+            }
+            with self._lock:
+                self._tests[name] = result
+                if result["ok"]:
+                    self._blocked = {held: stamp for held, stamp in self._blocked.items() if held != name}
+            results[name] = result
+        passed = sum(1 for result in results.values() if result["ok"])
+        known = sorted(name for name in results if name in self._providers)
+        self._note("uploads_key_test", services=known, passed=passed)
+        if passed:
+            self._wake()
+        return results
+
+    def state(self) -> dict:
+        entries = self._ledger.entries()
+        with self._lock:
+            current = dict(self._current) if self._current else None
+            running = self._thread is not None
+            blocked = set(self._blocked)
+            tests = {name: dict(result) for name, result in self._tests.items()}
+            failures = self._failures
+        section = (self._settings() or {}).get("uploads")
+        automatic = isinstance(section, dict) and section.get("auto_upload") is True
+        services = {}
+        for name in self._providers:
+            counts = {"sent": 0, "waiting": 0, "refused": 0, "nothing": 0}
+            last = None
+            for file_key, per_service in entries.items():
+                entry = per_service.get(name)
+                if entry is None:
+                    continue
+                counts[_COUNTED[entry["state"]]] += 1
+                if last is None or entry["time"] >= last["time"]:
+                    last = {"file": file_key, **entry}
+            services[name] = {
+                **self._describe(name), **counts,
+                "blocked": name in blocked, "last": last, "test": tests.get(name),
+            }
+        return {
+            "available": True, "mode": "auto" if automatic else "manual", "running": running,
+            "current": current, "waiting": self._waiting(), "failures": failures, "services": services,
+        }
+
+    def wait_idle(self, timeout: float | None = None) -> bool:
+        with self._lock:
+            thread = self._thread
+        if thread is None or thread is threading.current_thread():
+            return True
+        thread.join(timeout)
+        return not thread.is_alive()
+
+    def cancel_all(self) -> None:
+        """Stop after the file being sent now. What is waiting stays waiting."""
+        with self._lock:
+            self._stopping = True
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._stopping = True
+        self.wait_idle(5.0)
+
+    def _chosen(self, services) -> list[str]:
+        names = [services] if isinstance(services, str) else list(services or self._providers)
+        return [name for name in dict.fromkeys(names) if isinstance(name, str)]
+
+    def _describe(self, name: str) -> dict:
+        describe = getattr(self._providers.get(name), "describe", None)
+        about = describe() if describe is not None else {}
+        return {
+            "label": str(about.get("label") or name),
+            "configured": about.get("configured", name in self._providers) is True,
+            "key": str(about.get("key") or ""),
+        }
+
+    def _eligible(self, name: str, file: UploadFile) -> dict:
+        provider = self._providers.get(name)
+        if provider is None:
+            return {"eligible": False, "reason": "Unknown upload service"}
+        answer = provider.eligible(file)
+        return {"eligible": answer.get("eligible") is True, "reason": str(answer.get("reason") or "")}
+
+    def _queue(self, files: list[UploadFile], services: list[str]) -> dict:
+        queued, skipped = 0, []
+        for file in files:
+            known = self._ledger.get(file.key)
+            for name in services:
+                answer = self._eligible(name, file)
+                state = known.get(name, {}).get("state")
+                if not answer["eligible"]:
+                    reason = answer["reason"]
+                elif state == REJECTED:
+                    reason = "Refused before. Use retry to send it again"
+                elif state in (DONE, DUPLICATE, NOTHING):
+                    reason = "Already settled"
+                else:
+                    with self._lock:
+                        self._jobs[(file.key, name)] = file
+                    if state in WAITING or self._mark(file.key, name, PENDING, "Waiting to send"):
+                        queued += 1
+                        continue
+                    reason = "The upload record could not be saved"
+                skipped.append({"file": file.name, "service": name, "reason": reason})
+        return {"queued": queued, "skipped": skipped}
+
+    def _mark(self, file_key: str, service: str, state: str, detail: str, ref: str = "",
+              sent: int | None = None) -> bool:
+        # One more try before giving up: a virus scanner can hold the ledger for a moment.
+        for _ in range(2):
+            try:
+                self._ledger.set(file_key, service, state, detail, ref, sent=sent)
+                return True
+            except OSError:
+                continue
+        log.warning("Upload ledger not saved, failures %d", self._failed())
+        return False
+
+    def _failed(self) -> int:
+        with self._lock:
+            self._failures += 1
+            return self._failures
+
+    def _note(self, action: str, **details) -> None:
+        if self._audit is None:
+            return
+        try:
+            self._audit(action, **details)
+        except Exception:
+            log.warning("Upload audit entry not written, failures %d", self._failed())
+
+    def _waiting(self) -> int:
+        with self._lock:
+            jobs = list(self._jobs)
+        return sum(1 for key, service in jobs if self._ledger.get(key).get(service, {}).get("state") in WAITING)
+
+    def _wake(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._stopping = False
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._drain, name="upload-queue", daemon=True)
+                self._thread.start()
+
+    def _next(self, held: set[str], gone: set[tuple[str, str]]) -> tuple[UploadFile, str] | None:
+        for service, stamp in list(self._blocked.items()):
+            current = getattr(self._providers.get(service), "key_stamp", None)
+            if current is not None and current() != stamp:
+                self._blocked = {name: kept for name, kept in self._blocked.items() if name != service}
+        for job, file in self._jobs.items():
+            service = job[1]
+            if service in held or service in self._blocked or job in gone or service not in self._providers:
+                continue
+            if self._ledger.get(file.key).get(service, {}).get("state") in WAITING:
+                return file, service
+        return None
+
+    def _drain(self) -> None:
+        # A service that asked for a later try, or refused the key, is left alone for the rest of
+        # this pass so the other services can go on.
+        held: set[str] = set()
+        gone: set[tuple[str, str]] = set()
+        while True:
+            with self._lock:
+                job = None if self._stopping else self._next(held, gone)
+                if job is None:
+                    self._current = None
+                    self._thread = None
+                    return
+                file, service = job
+                self._current = {"file": file.name, "service": service, "done": 0, "total": 0}
+            result = self._send(file, service)
+            if result is None:
+                gone.add((file.key, service))
+                continue
+            saved = self._mark(file.key, service, result["state"], result["detail"], result["ref"],
+                               result.get("sent"))
+            if not saved or result["state"] == RETRY:
+                held.add(service)
+            elif result["state"] == AUTH:
+                stamp = getattr(self._providers[service], "key_stamp", None)
+                with self._lock:
+                    self._blocked[service] = stamp() if stamp is not None else ""
+
+    def _send(self, file: UploadFile, service: str) -> dict | None:
+        """The service's answer for the ledger, or None for a file that is no longer there."""
+        if not file.path.is_file():
+            return None
+        confirmed = self._ledger.get(file.key).get(service, {}).get("sent", 0)
+        try:
+            answer = self._providers[service].send(replace(file, sent=confirmed), progress=self._progress)
+        except FileNotFoundError:
+            return None
+        except Exception:
+            log.warning("Upload stopped unexpectedly, failures %d", self._failed())
+            return {"state": RETRY, "detail": "The upload stopped unexpectedly", "ref": ""}
+        state = answer.get("state") if isinstance(answer, Mapping) else None
+        if state not in STATES or state == PENDING:
+            return {"state": RETRY, "detail": "The service gave no clear answer", "ref": ""}
+        result = {"state": state, "detail": str(answer.get("detail") or ""), "ref": str(answer.get("ref") or "")}
+        if isinstance(answer.get("sent"), int):
+            result["sent"] = answer["sent"]
+        return result
+
+    def _progress(self, done: int, total: int) -> None:
+        with self._lock:
+            if self._current is not None:
+                self._current = {**self._current, "done": done, "total": total}
+
+
+def build(ctx) -> UploadQueue:
+    providers: dict[str, object] = {
+        name: ServiceProvider(name, ctx.load_settings) for name in ("wigle", "wdgwars")
+    }
+    try:
+        wardrift = import_module("src.core.uploads.wardrift")
+    except ModuleNotFoundError as error:
+        if error.name != "src.core.uploads.wardrift":
+            raise
+    else:
+        provider = getattr(wardrift, "WardriftProvider", None)
+        if provider is not None:
+            providers["wardrift"] = provider(ctx.load_settings)
+    return UploadQueue(Ledger(install.uploads_dir() / "ledger.json"), ctx.load_settings, ctx.audit, providers)

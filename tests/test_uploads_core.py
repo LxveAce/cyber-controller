@@ -1,0 +1,298 @@
+"""Upload outcomes, the ledger and the queue. Every service answer here is made up in the test;
+nothing contacts WiGLE or WDG Wars."""
+import base64
+import gzip
+import hashlib
+import hmac
+import json
+
+import pytest
+
+from src.core import wardrive_upload as W
+from src.core.uploads import queue as Q
+from src.core.uploads.ledger import Ledger
+
+WIGLE_KEY = "QUlEYWJjZGVmMTIzNDU2Nzg5MDpzZWNyZXQ="
+WDG_KEY = "ab12" * 16
+CSV = b"WigleWifi-1.6,appRelease=1\nMAC,SSID\n00:11:22:33:44:55,cafe\n"
+
+
+class Service:
+    """Stands in for the network: answers each request from a script and keeps what was asked."""
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.asked = []
+
+    def __call__(self, method, url, headers, body, timeout):
+        self.asked.append((method, url, dict(headers), body))
+        reply = self.replies[min(len(self.asked), len(self.replies)) - 1]
+        if isinstance(reply, Exception):
+            raise reply
+        status, answer = reply
+        return status, answer if isinstance(answer, str) else json.dumps(answer)
+
+
+def settings(**uploads):
+    saved = {"wigle_token": WIGLE_KEY, "wdgwars_token": WDG_KEY, "auto_upload": False, **uploads}
+    return lambda: {"uploads": saved}
+
+
+def survey(tmp_path, name="drive1.wigle.csv", data=CSV):
+    path = tmp_path / name
+    path.write_bytes(data)
+    return path
+
+
+def queue_for(tmp_path, service, load=None, audit=None):
+    load = load or settings()
+    providers = {name: Q.ServiceProvider(name, load, transport=service) for name in ("wigle", "wdgwars")}
+    return Q.UploadQueue(Ledger(tmp_path / "ledger.json"), load, audit, providers)
+
+
+@pytest.mark.parametrize("status, answer, state", [
+    (200, {"success": True, "results": {"transids": [{"transId": "20260101-00042"}]}}, W.DONE),
+    (200, {"success": False, "message": "File already uploaded"}, W.DUPLICATE),
+    (200, {"success": False, "message": "not a WiGLE file"}, W.REJECTED),
+    (401, {"message": "bad credentials"}, W.AUTH),
+    (503, "", W.RETRY),
+    (413, "", W.REJECTED),
+])
+def test_wigle_answers_become_outcomes(status, answer, state):
+    result = W.wigle_outcome(status, answer if isinstance(answer, str) else json.dumps(answer))
+    assert result["state"] == state
+    if state == W.DONE:
+        assert result["ref"] == "20260101-00042"
+
+
+@pytest.mark.parametrize("status, answer, state", [
+    (202, {"ok": True, "job_id": "j-7"}, W.DONE),
+    (200, {"ok": False, "error": "bad header"}, W.REJECTED),
+    (409, {"error": "duplicate file"}, W.DUPLICATE),
+    (403, {}, W.AUTH),
+    (429, {}, W.RETRY),
+])
+def test_wdgwars_answers_become_outcomes(status, answer, state):
+    result = W.wdgwars_outcome(status, json.dumps(answer))
+    assert result["state"] == state
+    if state == W.DONE:
+        assert result["ref"] == "j-7"
+
+
+def test_wdgwars_falls_back_to_the_older_route_and_sends_aircraft_as_gzip(tmp_path):
+    path = survey(tmp_path, "drive1.aircraft.json.gz", gzip.compress(b'{"now": 1, "aircraft": []}'))
+    service = Service((404, ""), (200, {"ok": True, "job_id": "j-9"}))
+    result = W.send_file("wdgwars", path, WDG_KEY, kind="aircraft_gz", transport=service)
+    assert result == {"state": W.DONE, "detail": "WDG Wars took the file", "ref": "j-9"}
+    assert [url for _, url, _, _ in service.asked] == [
+        "https://wdgwars.pl/api/v2/upload-csv", "https://wdgwars.pl/api/upload-csv"]
+    _, _, headers, body = service.asked[1]
+    assert headers["X-API-Key"] == WDG_KEY
+    assert b'filename="drive1.aircraft.json.gz"' in body and b"Content-Type: application/gzip" in body
+
+
+def test_wigle_is_never_sent_aircraft_or_mesh(tmp_path):
+    service = Service((200, {"success": True}))
+    path = survey(tmp_path, "drive1.mesh.json.gz", gzip.compress(b"{}"))
+    assert W.send_file("wigle", path, WIGLE_KEY, kind="mesh_gz", transport=service)["state"] == W.NOTHING
+    assert service.asked == []
+
+
+def mesh_file(tmp_path, nodes):
+    document = {"format": "quartermaster-mesh-1", "now": 1767225600, "nodes": nodes}
+    return survey(tmp_path, "drive1.mesh.json.gz", gzip.compress(json.dumps(document).encode()))
+
+
+def node(node_id, **more):
+    return {"network": "meshtastic", "node_id": node_id, "name": "relay", "role": "ROUTER",
+            "first_seen": 1767225600, "best": {"rssi": -90, "hops": 2},
+            "reported": {"lat": 52.1234567, "lon": 21.0}, **more}
+
+
+def test_mesh_upload_sends_only_self_reported_positions_in_a_signed_envelope(tmp_path):
+    path = mesh_file(tmp_path, [node("0a1b2c3d"), node("0a1b2c3e", reported=None), node("NOT-AN-ID")])
+    service = Service((200, {"ok": True, "meshcore_imported": 1}))
+    result = W.send_file("wdgwars", path, WDG_KEY, kind="mesh_gz", transport=service)
+    assert result["state"] == W.DONE and "1 new" in result["detail"] and "2 gave no position" in result["detail"]
+    method, url, headers, body = service.asked[0]
+    assert (method, url) == ("POST", "https://wdgwars.pl/api/upload")
+    envelope = json.loads(body)
+    signed = hmac.new(WDG_KEY.encode(), (envelope["nonce"] + envelope["data"]).encode(), hashlib.sha256)
+    assert envelope["sig"] == signed.hexdigest()
+    sent = json.loads(base64.b64decode(envelope["data"]))
+    assert sent["meshcore_nodes"] == [{
+        "node_id": "0a1b2c3d", "node_type": "REPEATER", "name": "relay", "lat": 52.123457, "lon": 21.0,
+        "rssi": -90, "first_seen": "2026-01-01 00:00:00", "type": "MESHCORE", "network": "meshtastic",
+        "path_hops": 2,
+    }]
+
+
+@pytest.mark.parametrize("answer, state, words", [
+    ({"meshcore_imported": 1, "meshcore_already_seen": 1, "meshcore_rejected": 1,
+      "meshcore_reject_reasons": {"too_old": 1}}, W.DONE, "1 new, 1 already seen, 1 refused (too_old 1)"),
+    ({"meshcore_already_seen": 3}, W.DUPLICATE, "already had"),
+    ({"meshcore_rejected": 3}, W.REJECTED, "refused all 3"),
+    ({"message": "Already uploaded recently"}, W.DUPLICATE, "already had"),
+    ({}, W.REJECTED, "took none"),
+])
+def test_mesh_counts_show_partial_and_duplicate_results(tmp_path, answer, state, words):
+    path = mesh_file(tmp_path, [node("0a1b2c3d"), node("0a1b2c3e"), node("0a1b2c3f")])
+    result = W.send_file("wdgwars", path, WDG_KEY, kind="mesh_gz", transport=Service((200, answer)))
+    assert result["state"] == state and words in result["detail"]
+
+
+def test_mesh_file_with_no_reported_position_sends_nothing(tmp_path):
+    service = Service((200, {}))
+    path = mesh_file(tmp_path, [node("0a1b2c3d", reported=None)])
+    assert W.send_file("wdgwars", path, WDG_KEY, kind="mesh_gz", transport=service)["state"] == W.NOTHING
+    assert service.asked == []
+
+
+def test_key_check_reports_each_answer_without_the_key():
+    assert W.test_key("wigle", WIGLE_KEY, transport=Service((200, {"success": True})))["ok"] is True
+    refused = Service((401, {"message": f"no such key {WDG_KEY}"}))
+    answers = [
+        W.test_key("wdgwars", WDG_KEY, transport=refused),
+        W.test_key("wdgwars", WDG_KEY, transport=Service(OSError(f"X-API-Key: {WDG_KEY}"))),
+        W.test_key("wigle", "two\nlines", transport=refused),
+        W.test_key("elsewhere", WDG_KEY, transport=refused),
+    ]
+    assert [answer["state"] for answer in answers] == [W.AUTH, W.RETRY, W.AUTH, W.REJECTED]
+    assert not any(answer["ok"] for answer in answers)
+    assert WDG_KEY not in json.dumps(answers)
+    assert [url for _, url, _, _ in refused.asked] == ["https://wdgwars.pl/api/me"]
+
+
+def test_a_reply_that_repeats_the_key_is_masked(tmp_path):
+    service = Service((400, {"message": f"key {WDG_KEY} may not upload"}))
+    result = W.send_file("wdgwars", survey(tmp_path), WDG_KEY, kind="wigle", transport=service)
+    assert result["state"] == W.REJECTED and WDG_KEY not in json.dumps(result)
+
+
+def test_only_the_fixed_hosts_are_ever_contacted():
+    for url in ("http://wdgwars.pl/api/me", "https://example.org/api/me", "https://wdgwars.pl:8443/api/me"):
+        with pytest.raises(ValueError):
+            W.https_request("GET", url, {}, None, 1)
+
+
+def test_saved_keys_show_as_dots_and_the_last_four():
+    assert W.mask_key("") == ""
+    assert W.mask_key("12345678") == "••••"
+    assert W.mask_key(WDG_KEY) == "••••ab12"
+
+
+def test_ledger_keeps_outcomes_across_restarts_and_bounds_the_text(tmp_path):
+    ledger = Ledger(tmp_path / "ledger.json")
+    ledger.set("drive1.wigle.csv", "wigle", "pending", "Waiting to send", "")
+    ledger.set("drive1.wigle.csv", "wigle", "retry", "busy", "")
+    entry = ledger.set("drive1.wigle.csv", "wigle", "done", "x" * 500, "r" * 500, sent=40)
+    assert (entry["tries"], len(entry["detail"]), len(entry["ref"]), entry["sent"]) == (2, 160, 64, 40)
+    assert Ledger(tmp_path / "ledger.json").get("drive1.wigle.csv") == {"wigle": entry}
+    with pytest.raises(ValueError):
+        ledger.set("drive1.wigle.csv", "wigle", "sent?", "", "")
+
+
+def test_an_unreadable_ledger_is_kept_beside_the_new_one(tmp_path):
+    path = tmp_path / "ledger.json"
+    path.write_bytes(b"{not json")
+    ledger = Ledger(path)
+    assert ledger.entries() == {}
+    ledger.set("a.wigle.csv", "wigle", "done", "", "")
+    kept = [other for other in tmp_path.iterdir() if "unreadable" in other.name]
+    assert [other.read_bytes() for other in kept] == [b"{not json"]
+    assert Ledger(path).get("a.wigle.csv")["wigle"]["state"] == "done"
+
+
+def test_nothing_is_sent_until_the_person_confirms(tmp_path):
+    service, audit = Service((200, {"success": True})), []
+    queue = queue_for(tmp_path, service, audit=lambda action, **details: audit.append((action, details)))
+    path = survey(tmp_path)
+    asked = queue.enqueue([path], ["wigle"], user="ace", confirmed=False)
+    assert asked["error"] == "confirm_required" and asked["queued"] == 0
+    assert queue.wait_idle(5) and service.asked == [] and audit == []
+    assert queue.preview([path], ["wigle"])["files"][0]["services"]["wigle"] == {
+        "eligible": True, "reason": "", "state": "new"}
+
+
+def test_a_confirmed_file_is_sent_and_its_outcome_filed_per_service(tmp_path):
+    service, audit = Service((200, {"success": True, "results": {"transids": [{"transId": "t-1"}]}})), []
+    queue = queue_for(tmp_path, service, audit=lambda action, **details: audit.append((action, details)))
+    path = survey(tmp_path)
+    answer = queue.enqueue([path, survey(tmp_path, "drive1.aircraft.csv")], ["wigle"], user="ace", confirmed=True)
+    assert answer["queued"] == 1 and [skip["file"] for skip in answer["skipped"]] == ["drive1.aircraft.csv"]
+    assert queue.wait_idle(5)
+    entry = Ledger(tmp_path / "ledger.json").get("drive1.wigle.csv")["wigle"]
+    assert (entry["state"], entry["ref"], entry["tries"]) == ("done", "t-1", 1)
+    state = queue.state()
+    assert state["mode"] == "manual" and state["waiting"] == 0
+    assert state["services"]["wigle"]["sent"] == 1
+    assert state["services"]["wdgwars"]["key"] == "••••ab12"
+    assert audit[0] == ("uploads_queue", {"user": "ace", "files": 2, "services": ["wigle"], "queued": 1})
+    told = json.dumps([state, audit, answer])
+    assert WIGLE_KEY not in told and WDG_KEY not in told
+    again = queue.enqueue([path], ["wigle"], user="ace", confirmed=True)
+    assert again["queued"] == 0 and len(service.asked) == 1
+
+
+def test_a_refused_key_holds_the_service_until_a_test_passes(tmp_path):
+    service = Service((401, {}), (200, {}), (200, {"ok": True}))
+    queue = queue_for(tmp_path, service)
+    first, second = survey(tmp_path), survey(tmp_path, "drive2.wigle.csv")
+    queue.enqueue([first, second], ["wdgwars"], user="ace", confirmed=True)
+    assert queue.wait_idle(5)
+    assert len(service.asked) == 1 and queue.state()["services"]["wdgwars"]["blocked"] is True
+    assert queue.test("wdgwars")["wdgwars"]["ok"] is True
+    assert queue.wait_idle(5)
+    states = {key: row["wdgwars"]["state"] for key, row in Ledger(tmp_path / "ledger.json").entries().items()}
+    assert states == {"drive1.wigle.csv": "done", "drive2.wigle.csv": "done"}
+
+
+def test_retry_reopens_only_what_was_refused(tmp_path):
+    service = Service((400, {"message": "bad file"}), (503, ""), (200, {"ok": True}))
+    queue = queue_for(tmp_path, service)
+    queue.enqueue([survey(tmp_path)], ["wdgwars"], user="ace", confirmed=True)
+    assert queue.wait_idle(5)
+    assert queue.enqueue([survey(tmp_path)], ["wdgwars"], user="ace", confirmed=True)["queued"] == 0
+    assert queue.retry()["reopened"] == 1 and queue.wait_idle(5)
+    assert queue.state()["services"]["wdgwars"]["last"]["state"] == "retry"
+    assert queue.retry("drive1.wigle.csv")["reopened"] == 0 and queue.wait_idle(5)
+    entry = queue.state()["services"]["wdgwars"]["last"]
+    assert (entry["state"], entry["tries"]) == ("done", 3)
+    assert queue.retry()["reopened"] == 0 and queue.wait_idle(5) and len(service.asked) == 3
+
+
+def test_a_file_that_is_gone_gets_no_new_result(tmp_path):
+    service = Service((200, {"ok": True}))
+    queue = queue_for(tmp_path, service)
+    path = survey(tmp_path)
+    queue._queue([Q.upload_file(path)], ["wdgwars"])
+    path.unlink()
+    queue.retry()
+    assert queue.wait_idle(5) and service.asked == []
+    assert Ledger(tmp_path / "ledger.json").get("drive1.wigle.csv")["wdgwars"]["tries"] == 0
+
+
+def test_finished_files_queue_themselves_only_in_auto_mode_and_never_from_an_import(tmp_path):
+    service = Service((200, {"success": True, "ok": True}))
+    manual = queue_for(tmp_path, service)
+    assert manual.offer([survey(tmp_path)]) == {"queued": 0, "skipped": [], "mode": "manual"}
+    auto = queue_for(tmp_path, service, load=settings(auto_upload=True, wdgwars_token=""))
+    assert auto.offer([survey(tmp_path)], imported=True)["queued"] == 0
+    assert auto.wait_idle(5) and service.asked == []
+    assert auto.offer([survey(tmp_path)])["queued"] == 1
+    assert auto.wait_idle(5) and [url for _, url, _, _ in service.asked] == [W.PROVIDERS["wigle"].url]
+
+
+def test_build_keeps_the_ledger_in_the_uploads_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("CC_UPLOADS_DIR", str(tmp_path / "uploads"))
+
+    class Context:
+        load_settings = staticmethod(settings())
+        audit = None
+
+    queue = Q.build(Context())
+    assert set(queue.state()["services"]) >= {"wigle", "wdgwars"}
+    queue._ledger.set("a.wigle.csv", "wigle", "done", "", "")
+    assert (tmp_path / "uploads" / "ledger.json").is_file()
+    queue.cancel_all()
+    queue.close()
