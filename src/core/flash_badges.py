@@ -63,6 +63,7 @@ FETCH = "fetch"
 
 HARDWARE_PROVEN_BUILDS: dict[str, frozenset[str]] = {
     "cc2538_bsl": frozenset(),
+    "hackrf_spiflash": frozenset(),
 }
 
 
