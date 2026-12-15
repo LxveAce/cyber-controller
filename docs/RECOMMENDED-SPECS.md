@@ -1,66 +1,35 @@
-# Recommended specs & light-hardware guide
+# Choose a host and interface
 
-Cyber Controller runs on everything from a desktop workstation to a headless Raspberry Pi cyberdeck. It
-ships two interchangeable frontends, so instead of a single hardware bar to clear you pick the frontend
-that fits the machine you have. This page covers the **host** you run the controller on; for the boards and
-firmware it flashes, see [HARDWARE-FIRMWARE-MATRIX.md](HARDWARE-FIRMWARE-MATRIX.md).
+The host runs Cyber Controller and connects to the boards. A phone can act as its browser. For target boards, see the [hardware matrix](HARDWARE-FIRMWARE-MATRIX.md). These are setup notes, not benchmark results or guaranteed minimums.
 
-The guidance below is practical, not a benchmark table — treat the tiers as "which frontend for which
-machine," not as guaranteed minimums.
+## Choose how to start
 
-## Pick a frontend
+| Command | Requirements |
+|---|---|
+| `cyber-controller --ui desktop` | A graphical session and a working webview. Windows uses WebView2. Linux desktop dependencies include QtWebEngine. macOS uses WebKit. |
+| `cyber-controller --ui web` | A browser for the workspace. Add `--no-browser` to serve without opening one. The default address is `127.0.0.1:5000`. |
+| `cyber-controller --ui terminal` | An interactive console for serial work. Type `/help` for commands. |
 
-| Frontend | Launch | Extra deps | Best for |
-|----------|--------|-----------|----------|
-| **Desktop window** (pywebview) | `--ui desktop` | the `desktop` extra | Desktop/laptop. The dashboard in its own window. |
-| **Web Remote** (Flask + SocketIO) | `--ui web` | `flask`, `flask-socketio` | A headless Pi you drive from a browser or phone on your network. |
+The desktop and browser share one workspace. Without `--ui`, the app normally offers a picker. Linux without a display or with only Wayland and no XWayland display defaults to web mode. Windows uses native startup dialogs. On Linux and macOS the picker and graphical unlock dialog use PyQt5.
 
-Run with no `--ui` flag and a graphical picker lets you choose. Pass `--ui <name>` to go straight in, which
-also means the web frontend never touches PyQt5, so it starts on a machine that has no Qt at all. On
-Windows nothing touches it: the picker and the unlock prompt are dialogs of Windows itself.
+## Run from source
 
-## Software floor
+Use Python 3.12 or later. From the checkout, choose the installation that matches the host.
 
-- **Python 3.12.**
-- **Base dependencies** (installed for every frontend): pyserial, esptool, requests, psutil, and
-  cryptography, and on Linux and macOS PyQt5, which draws the interface picker and the unlock prompt
-  there. Windows draws those two itself and needs no Qt. `cryptography` is mandatory — secure storage
-  uses authenticated AES-256-GCM and fails closed, there is no fallback.
-- **Frontend extras** (install only what you'll use):
+```bash
+python -m pip install -e .
+python -m pip install -e ".[desktop]"
+python -m pip install -e ".[desktop,radio]"
+```
 
-  ```
-  pip install "cyber-controller[desktop]"  # Desktop window (adds pywebview)
-  pip install "cyber-controller[web]"      # Web Remote     (adds flask + flask-socketio)
-  pip install "cyber-controller[full]"     # both of the above
-  ```
+The base install includes the web server, serial support and esptool. Secure storage requires `cryptography` and authenticated AES-256-GCM. There is no fallback cipher. The desktop extra adds pywebview and platform dependencies. The radio extra adds Bleak and PyUSB. An extra does not provide a physical adapter or guarantee a driver.
 
-## Host tiers
+## Use a packaged build
 
-### Desktop / laptop — the recommended experience
-Windows, Linux, or macOS with the desktop window. This is what the prebuilt binaries give you and it's the
-smoothest way to flash and operate boards. Prebuilt downloads are published for **Windows x64**, **Linux
-x64**, **Linux arm64**, and **macOS arm64** on each release — no Python install required.
+Choose a download for the host architecture. The Linux x64 build needs glibc 2.35 or later. Linux ARM64 needs glibc 2.39 or later. Check the OS on a Raspberry Pi before choosing ARM64. A compatible processor alone is insufficient. On Windows, the installer offers separate radio and tool components. See [Windows download checks](WINDOWS-SECURITY.md).
 
-### Headless cyberdeck (Raspberry Pi and friends)
-Each release ships a **Linux arm64** binary built for exactly this case — it bundles a prebuilt aarch64
-PyQt5, so a 64-bit Raspberry Pi OS board can run the full app with no Python install (or run from source if
-you prefer). A Pi-class board also handles the web frontend comfortably:
+## Connect equipment
 
-- **From a browser or phone on your LAN:**
+Use data cables and the driver for each USB adapter, such as CP210x, CH340 or FTDI. On Linux check serial port permissions, often controlled by the `dialout` group. Several boards may need a powered hub. Check available disk space before keeping firmware, backups or survey recordings.
 
-  ```
-  CC_WEB_ALLOW_LAN=1 cyber-controller --ui web --host 0.0.0.0 --port 5000
-  ```
-
-  The web server binds to `127.0.0.1` (local only) by default. Exposing it on the network is deliberately
-  gated: you must set `CC_WEB_ALLOW_LAN=1` **and** pass `--host 0.0.0.0`. Put it behind TLS — you're
-  driving hardware that can flash firmware and run wireless operations, so treat the control surface like
-  the sensitive thing it is, and keep it to networks you trust.
-
-## Connectivity, not just compute
-
-Whatever the host, the real requirement is talking to boards: a working USB/serial stack and the right
-drivers (CP210x, CH340, FTDI, and so on for your adapters). On Linux that usually means adding your user to
-the `dialout` group so the serial ports are reachable without root. The multi-device wardrive and broadcast
-features scale with how many boards you can physically attach — a powered USB hub matters more than CPU
-once you're running several at once.
+For a headless computer, use web mode and follow the [mobile access guide](MOBILE-REMOTE.md). Keep the server on loopback unless you deliberately enable access on a trusted network with TLS. The interface controls real hardware. An authenticated phone still cannot perform local-only tasks such as board backups or drive selection.
