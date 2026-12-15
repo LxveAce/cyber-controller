@@ -97,7 +97,11 @@ class _Plan:
         body: dict[str, Any] = {"level": self.level, "reasons": self.reasons, "notes": self.notes}
         if self.command is not None:
             full = dataclasses.replace(self.command, args=(*self.command.args, *self.nmap_targets))
-            body["argv"] = nmap_command.build_argv(full, "nmap", "nmap.xml")
+            # What the app adds is read from the typed words; the person's own words are shown
+            # as the scan will keep them.
+            argv = nmap_command.build_argv(full, "nmap", "nmap.xml")
+            body["argv"] = [*argv[:len(argv) - len(full.args)],
+                            *nmap_command.kept_words(full.args)]
         if self.estimate is not None:
             body["estimate"] = self.estimate
         return body
@@ -493,7 +497,9 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
             record("recon_start", scan=scan.id, engine="radio", board=plan.board, mode=plan.mode,
                    **what)
         else:
-            record("recon_start", scan=scan.id, engine=plan.engine, targets=plan.targets_text,
+            # An Nmap scan's targets as its record keeps them: they can hold a password.
+            targets = " ".join(scan.targets) if plan.engine == "nmap" else plan.targets_text
+            record("recon_start", scan=scan.id, engine=plan.engine, targets=targets,
                    level=plan.level)
         return jsonify({"scan": _summary(scan)}), 202
 

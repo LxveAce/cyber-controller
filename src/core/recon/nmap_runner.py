@@ -4,7 +4,6 @@ import codecs
 import io
 import os
 import re
-import shlex
 import shutil
 import time
 from dataclasses import dataclass
@@ -13,7 +12,7 @@ from pathlib import Path
 from src.core import flash_core, tool_process
 
 from .model import Scan
-from .nmap_command import build_argv
+from .nmap_command import build_argv, recorded, taken, without_taken
 from .nmap_xml import NmapXmlError, NmapXmlFeed
 
 
@@ -43,14 +42,17 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
              start_tree=tool_process.OwnedTree, clock=time.monotonic) -> Scan:
     xml_path = Path(scan_dir) / "nmap.xml"
     argv = build_argv(command, nmap.path, str(xml_path))
+    # Nmap prints a word it was given back, in a line about a bad option or a name it cannot
+    # look up. What the record takes out of the command is taken out of those lines too.
+    hidden = taken(command.args)
     started = clock()
     if should_cancel():
-        return Scan(id=Path(scan_dir).name, engine="nmap", command=shlex.join(argv),
+        return Scan(id=Path(scan_dir).name, engine="nmap", command=recorded(command.args),
                     state="cancelled", message="The Nmap scan was cancelled before it started.")
     try:
         tree = start_tree(argv, None, split=False)
     except OSError:
-        return Scan(id=Path(scan_dir).name, engine="nmap", command=shlex.join(argv),
+        return Scan(id=Path(scan_dir).name, engine="nmap", command=recorded(command.args),
                     state="failed", message="The Nmap scan could not be started.")
     process = tree.process
     try:
@@ -100,6 +102,7 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
             if not end:
                 break
             line, pending_output = pending_output[:end], pending_output[end:]
+            line = without_taken(line, hidden)
             if line.strip():
                 last_line = line.strip()
             on_output(line)
@@ -165,6 +168,7 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
         scan = feed.close()
     except NmapXmlError:
         scan = Scan(state="failed", message="Nmap did not produce readable XML output.")
+    scan.message = without_taken(scan.message, hidden)
     outcome = tool_process.CANCELLED if cancelled else stop_code if stop_code is not None else code
     if outcome is None:
         scan.state = "failed"
@@ -184,7 +188,7 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
             scan.message = last_line or f"Nmap exited with status {code}."
     scan.id = Path(scan_dir).name
     scan.engine = "nmap"
-    scan.command = shlex.join(argv)
+    scan.command = recorded(command.args)
     if scan.elapsed_s is None:
         scan.elapsed_s = max(0.0, clock() - started)
     return scan

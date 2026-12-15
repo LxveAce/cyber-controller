@@ -709,6 +709,25 @@ def test_an_nmap_xml_file_is_imported_as_a_scan(rig):
     assert rig.audit.records[-1][0] == "recon_import"
 
 
+def test_an_imported_scan_shows_no_script_argument_value_but_its_file_keeps_it(rig):
+    secret = "Zq9vX7wQ"
+    data = ONE_HOST_XML.replace(
+        b'args="nmap -sn 10.0.0.5"',
+        b'args="nmap --script-args &quot;password=Zq9v X7wQ&quot; -p 80 10.0.0.5"')
+    response = upload(rig, data)
+    assert response.status_code == 201, response.get_json()
+    scan_id = response.get_json()["scan"]["id"]
+
+    for answer in (response, rig.get("/api/recon/scans"), rig.get(f"/api/recon/scans/{scan_id}"),
+                   rig.get(f"/api/recon/scans/{scan_id}/export?format=json")):
+        text = answer.get_data(as_text=True)
+        assert "nmap --script-args [removed]" in text
+        assert not any(secret[at:at + 4] in text for at in range(len(secret) - 3)), text
+    kept = rig.get(f"/api/recon/scans/{scan_id}/export?format=xml")
+    assert kept.data == data
+    kept.close()
+
+
 def test_the_label_of_an_import_is_cut_and_cleaned(rig):
     response = upload(rig, ONE_HOST_XML, name="x" * 200)
     assert response.get_json()["scan"]["label"] == "x" * 80
