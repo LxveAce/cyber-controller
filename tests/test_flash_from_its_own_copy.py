@@ -913,10 +913,12 @@ def test_a_part_that_may_be_left_out_and_cannot_be_taken_out_ends_the_flash(monk
 
     outcome = firmwares.flash("first")
 
-    assert outcome == FlashOutcome(False, wrote=False, chip="esp32")
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", mode="full", message=(
+        "Nothing was written. The app could not extract the boot files from the board archive "
+        "(The request could not be performed because of an I/O device error). "
+        "Check the archive for this board and the free space on disk."))
     assert firmwares.cores["first"].handed == []
-    assert any(line.startswith("[error] could not extract the boot chain from the board zip")
-               for line in firmwares.said["first"])
+    assert firmwares.said["first"][-1] == outcome.message
 
 
 #: Where a firmware keeps its boot files, on each branch of its tree.

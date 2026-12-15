@@ -442,9 +442,9 @@ test('a card that started a flash with no port hears none of it and then tells t
   for (const event of WITH_NO_PORT) p.ends(event);
   p.timers[0]();
 
-  assert.deepEqual(p.status(), ['No response yet — the board may not be in download mode.', 'var(--red)']);
-  assert.deepEqual(p.log().at(-1),
-    ['er', 'no progress from the flasher yet — hold BOOT and try again, or reconnect the cable.']);
+  assert.deepEqual(p.status(), ['The flash reply did not match the request.', 'var(--red)']);
+  assert.equal(p.byId['fw-bootcallout'].style.display, 'none');
+  assert.equal(p.log().some(line => line[1].includes('BOOT')), false);
   assert.equal(p.log().some(line => line[1].includes('Copied to')), false);
   assert.deepEqual(p.notes, []);
 });

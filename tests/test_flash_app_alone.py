@@ -614,11 +614,11 @@ def test_a_boot_chain_that_cannot_be_fetched_ends_the_full_flash_and_says_why(
 
     outcome = b.flash(variant="old_hardware")
 
-    assert outcome == FlashOutcome(False, wrote=False, chip="esp32")
-    assert b.ran == [] and b.said[-1] == (0, "Flash failed")
-    assert ("[error] support files unavailable (the network is down); aborting full flash — "
-            "writing the app alone would leave a non-booting board. Fix the "
-            "download/connection and retry.") in b.lines
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", mode="full", message=(
+        "Nothing was written. The app could not fetch the boot files (the network is down). "
+        "Check the connection and retry the full flash."))
+    assert b.ran == [] and b.written == {}
+    assert b.said[-1] == (0, outcome.message)
 
 
 @pytest.mark.parametrize("cfg, chip, has", [
