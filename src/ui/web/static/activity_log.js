@@ -130,6 +130,10 @@
     web_csrf_fail: d => "A request" + named(d.path, " to ") + " without the page's token was refused.",
     web_password_set: d => "The web password was set" + named(d.new_user, ", for the user ") + ".",
     web_password_reset: () => "The saved web password was removed.",
+    web_password_refused: d => "A change of the web password was refused" +
+      (d.why === "wrong" ? ": the current password given was wrong" :
+        d.why === "locked" ? ": the web sign-in is locked after failed attempts" +
+          (count(d.remaining) === null ? "" : ", with " + many(d.remaining, "second") + " to go") : "") + ".",
     web_settings_saved: () => "The settings were saved.",
     web_settings_reset: () => "The settings were put back to their defaults.",
     first_run_acknowledged: () => "The first-run notice was acknowledged.",

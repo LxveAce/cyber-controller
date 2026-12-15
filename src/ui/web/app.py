@@ -1918,9 +1918,13 @@ def create_app(
         """Captured handshakes/PMKIDs for the CRACK card, from the shared CaptureStore (auto-logged as the
         connected devices capture them). Exposes ONLY display fields — never the raw pcap path, the crackable
         hc22000 hashline, or the raw serial line. The recovered ``password`` is the operator's own result and
-        is shown on this loopback UI only once a capture has actually been cracked."""
+        is shown once a capture has actually been cracked, and only to a request made at this computer.
+        Any other request reads that the capture was cracked and no key, in text or in hex. Its answer
+        says so, since an empty password says nothing of why it is empty: ``keys_shown`` is false, and
+        ``keys_note`` says where the keys are shown."""
         if capture_store is None:
             return jsonify({"captures": []})
+        keys_shown = gate_api.made_here(bool(trusted_proxy_ips))
 
         def _hhmm(dt: Any) -> str:
             try:
@@ -1934,6 +1938,7 @@ def create_app(
             # Only inline data is usable here. Looking up a board-supplied path can
             # authenticate this computer to a host the board chose.
             crackable = bool(crack_pipeline.hashline_from_capture(c))
+            cracked = c.crack_status == "cracked"
             out.append({
                 "key": c.key,
                 "ssid": c.ssid or "",
@@ -1942,15 +1947,18 @@ def create_app(
                 "source": c.device_source or "",
                 "captured": _hhmm(c.captured_at),
                 "crack_status": c.crack_status,
-                "password": c.password if c.crack_status == "cracked" else "",
+                "password": c.password if cracked and keys_shown else "",
                 # Non-text keys use hex and leave password empty.
-                "password_hex": c.password_hex if c.crack_status == "cracked" else "",
+                "password_hex": c.password_hex if cracked and keys_shown else "",
                 # The capture name can differ from the network the key belongs to.
-                "cracked_ssid": c.cracked_ssid if c.crack_status == "cracked" else "",
-                "other_keys": capture_store.other_keys(c.key),
+                "cracked_ssid": c.cracked_ssid if cracked else "",
+                "other_keys": capture_store.other_keys(c.key) if keys_shown else [],
                 "crackable": crackable,
             })
-        return jsonify({"captures": out, **capture_store.state()})
+        withheld = {} if keys_shown else {
+            "keys_shown": False,
+            "keys_note": gate_api.only_here("A recovered key is shown", bool(trusted_proxy_ips))}
+        return jsonify({"captures": out, **withheld, **capture_store.state()})
 
     @app.route("/api/captures/<path:key>", methods=["DELETE"])
     @requires_auth
@@ -2075,7 +2083,12 @@ def create_app(
         the `crack_log` / `crack_done` socket events. The per-run authorized-use consent is RE-CHECKED here
         server-side — the UI checkbox only gates the button; a run whose body lacks `consent: true` is
         refused (403). Dictionary-only, native engine (no external tool), one run at a time. safety.py is
-        untouched; this recovers a key the operator affirms they own or are authorized to test."""
+        untouched; this recovers a key the operator affirms they own or are authorized to test.
+
+        Every signed-in socket is told that the run started, how it ended and for which network, and
+        never the key: a page reads that from ``/api/captures``, which asks where its request was made.
+        What the engine prints can hold the key, so those lines go to the sockets made at this
+        computer alone."""
         from src.core import crack_pipeline
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
@@ -2151,6 +2164,9 @@ def create_app(
         def _emit(line: Any) -> None:
             socketio.emit("crack_log", {"line": str(line)})
 
+        def _emit_here(line: Any) -> None:
+            socketio.emit("crack_log", {"line": str(line)}, to=crack_file_api.HERE)
+
         def _register_proc(handle: Any) -> None:
             with _crack_lock:
                 _crack_run["handle"] = handle
@@ -2167,11 +2183,11 @@ def create_app(
                 # The native engine stops cooperatively. Use on_proc to stop an external one.
                 if engine == "hashcat":
                     tools = crack_pipeline.detect_tools()
-                    res = crack_pipeline.run_hashcat(hash_file, wordlist, _emit, tools=tools,
+                    res = crack_pipeline.run_hashcat(hash_file, wordlist, _emit_here, tools=tools,
                                                      on_proc=_register_proc)
                 else:
                     res = crack_pipeline.run_native(
-                        hash_file, wordlist, _emit, bssid=rec.bssid,
+                        hash_file, wordlist, _emit_here, bssid=rec.bssid,
                         should_stop=lambda: _crack_run["stop"])
                 tree_seen_gone = res.tree_seen_gone
                 if not tree_seen_gone:
@@ -2180,11 +2196,10 @@ def create_app(
                     capture_store.mark_cracked(key, res.password, res.detail, wordlist,
                                                password_hex=res.password_hex, ssid=res.ssid)
                     shown = crack_pipeline.recovered_key_text(res.password, res.password_hex)
-                    _emit(f"RECOVERED -> {res.ssid or rec.ssid}: {shown}")
+                    _emit_here(f"RECOVERED -> {res.ssid or rec.ssid}: {shown}")
+                    # The native engine can put non-text key bytes in the detail field.
                     socketio.emit("crack_done", {"cracked": True, "key": key,
-                                                 "ssid": res.ssid or rec.ssid, "password": res.password,
-                                                 "password_hex": res.password_hex,
-                                                 "detail": res.detail})
+                                                 "ssid": res.ssid or rec.ssid})
                 else:
                     _emit(f"[done] {res.detail or 'key not in wordlist'}")
                     socketio.emit("crack_done", {"cracked": False, "key": key, "detail": res.detail})
@@ -3121,17 +3136,39 @@ def create_app(
     @requires_csrf
     def api_web_password():
         """Set/change the web login password from the UI (no env vars). The caller is already
-        authenticated and the request must be made at this computer, which together authorize the
-        change; the new password is hashed (scrypt) and saved owner-only, and takes effect
+        authenticated, the request must be made at this computer, and it must carry the current
+        password as ``current_password``: a session left open does not change the password by
+        itself. The new password is hashed (scrypt) and saved owner-only, and takes effect
         immediately + on every future start. Optionally also renames the login user. Sending
         ``{"reset": true}`` deletes the saved password so CC reverts to CC_WEB_PASS or a one-time
-        password on next start."""
+        password on next start.
+
+        A wrong current password counts as a failed sign-in does, and a locked sign-in refuses
+        the change before the password is looked at. A request not made at this computer is
+        refused before either, so a device on the network cannot reach that count from here."""
         if not gate_api.made_here(bool(trusted_proxy_ips)):
             return jsonify({"error": gate_api.only_here("The web login password is changed",
                                                         bool(trusted_proxy_ips))
                             + " Nothing was changed."}), 403
         from src.security import web_auth
         data = _json_body()
+        lockout = web_lockout.status()
+        if lockout["locked"]:
+            _audit_counted("web_password_refused", why="locked",
+                           remaining=lockout["remaining_secs"])
+            return jsonify({"error": "The web sign-in is locked after too many failed attempts. "
+                                     f"Try again in {lockout['remaining_secs']}s. "
+                                     "Nothing was changed."}), 429
+        current = data.get("current_password")
+        if not isinstance(current, str) or not current:
+            return jsonify({"error": "Type the current web login password to change it. "
+                                     "Nothing was changed."}), 403
+        if not creds.verify(creds.username, current):
+            web_lockout.record_failure()
+            _audit_counted("web_password_refused", user=session.get("user"), why="wrong")
+            return jsonify({"error": "That is not the current web login password. "
+                                     "Nothing was changed."}), 403
+        web_lockout.record_success()
         if bool(data.get("reset")):
             try:
                 # Deletion and rotation share the writer lock. If deletion fails, all current

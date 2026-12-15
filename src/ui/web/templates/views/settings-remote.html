@@ -35,10 +35,11 @@
         <div style="margin-top:10px;border-top:1px solid var(--bd);padding-top:10px">
           <div class="between" style="margin-bottom:6px"><span class="muted">Login password</span><span class="chip" id="pw-source-chip">&#8212;</span></div>
           <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+            <input class="field mono" id="pw-current" type="password" autocomplete="current-password" aria-label="Current password" placeholder="current password" style="width:160px">
             <input class="field mono" id="pw-user" aria-label="Login username" placeholder="username" style="width:130px">
             <input class="field mono" id="pw-new" type="password" aria-label="New password" placeholder="new password (min 8)" style="width:180px">
             <button class="btn acc" id="pw-save">Set password</button>
             <button class="btn sm" id="pw-reset" title="Forget the saved password; revert to the one-time / env password on next start">Reset</button>
           </div>
-          <div class="footnote" id="pw-status" style="margin-top:6px;min-height:14px">Pick your own password here &#8212; it&#8217;s saved on this machine and used every time. No environment variables needed.</div>
+          <div class="footnote" id="pw-status" style="margin-top:6px;min-height:14px">Pick your own password here &#8212; it&#8217;s saved on this machine and used every time. No environment variables needed. The current password is asked again before a change, and the password is changed only at this computer.</div>
         </div></div>

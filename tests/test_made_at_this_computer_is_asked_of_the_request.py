@@ -27,6 +27,7 @@ from werkzeug.test import EnvironBuilder  # noqa: E402
 
 from src.config import settings as app_settings  # noqa: E402
 from src.core import backup, firmware_files, host_shell  # noqa: E402
+from src.core.capture_store import CaptureStore  # noqa: E402
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine, FlashOutcome  # noqa: E402
@@ -34,6 +35,7 @@ from src.core.os_work import OSWorkService  # noqa: E402
 from src.core.recon.nmap_runner import NmapInfo  # noqa: E402
 from src.core.recon.scan_store import ScanStore  # noqa: E402
 from src.core.recon.service import ReconService  # noqa: E402
+from src.models.capture import CaptureRecord  # noqa: E402
 from src.models.device import Device  # noqa: E402
 from src.security import access_gate, web_auth, win_acl  # noqa: E402
 from src.security import physical_key as pk  # noqa: E402
@@ -527,8 +529,8 @@ def nmap_program(asked):
 
 def password_words(form: Form) -> str:
     return refusal("The web login password is changed", form, alone=False) + " Nothing was changed."
-SET = {"new_password": "a-new-pass-456", "username": "admin"}
-FORGET = {"reset": True}
+SET = {"new_password": "a-new-pass-456", "username": "admin", "current_password": PASS}
+FORGET = {"reset": True, "current_password": PASS}
 
 
 def watch_the_password_store(monkeypatch, reached):
@@ -547,6 +549,21 @@ def web_password(asked):
     watch_the_password_store(asked.monkeypatch, asked.reached)
     answer = asked.make().ask("/api/web-password", "POST", json=SET)
     return answer.status_code == 403 and answer.get_json() == {"error": password_words(asked.form)}
+
+
+RECOVERED = "correct horse battery"
+
+
+@sweeps("api_captures")
+def recovered_key(asked):
+    store = CaptureStore()
+    store.add(CaptureRecord(bssid="02:00:00:00:00:01", ssid="LabNet", capture_type="pmkid",
+                            crack_status="cracked", password=RECOVERED))
+    answer = asked.make(capture_store=store).ask("/api/captures")
+    if RECOVERED in answer.get_data(as_text=True):
+        asked.reached.append("recovered key shown")
+    body = answer.get_json()
+    return body.get("keys_shown") is False and body["captures"][0]["password"] == ""
 
 
 @sweeps("connect")
@@ -734,7 +751,7 @@ def flipper_folder(asked):
 HELD = [gate_drives, gate_password, os_choices, diagnostics_report, activity_log_clear,
         firmware_file_upload, flash_file_at_a_place, cyd_probe]
 ASKED_NOW = [
-    host_shell_open, generated_password, nmap_program, web_password,
+    host_shell_open, generated_password, nmap_program, web_password, recovered_key,
     socket_room, upload_format, radio_state, gps_host, map_file, local_capture, flipper_folder,
     field_row("api_flash", "POST", "/api/flash", {"profile_id": "Meshtastic",
                                                  "variant": "rak4631", "unproven": True,

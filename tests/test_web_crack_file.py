@@ -709,6 +709,14 @@ def run_said(start: str, key: str) -> list:
     ]
 
 
+def saved_run_said(key: str, *, here: bool) -> list:
+    """What a native run of the saved capture *key* says: its key only to a socket made at
+    this computer, and to every socket that it began and how it ended."""
+    told = run_said("Lab net", key)
+    ended = ("crack_done", {"cracked": True, "key": key, "ssid": "Lab net"})
+    return told[:-1] + [ended] if here else [told[0], ended]
+
+
 def test_a_file_run_is_told_only_to_sockets_made_at_this_computer(rigs, tmp_path):
     store = saved_capture()
     rig = rigs(store=store)
@@ -727,7 +735,7 @@ def test_a_file_run_is_told_only_to_sockets_made_at_this_computer(rigs, tmp_path
     saved = {"consent": True, "capture_key": key, "wordlist": str(words)}
     assert rig.client.post("/api/crack/run", json=saved, headers=HEADERS).status_code == 202
     for name, socket in {"made here": rig.socket, **elsewhere}.items():
-        assert said(socket) == run_said("Lab net", key), name
+        assert said(socket) == saved_run_said(key, here=name == "made here"), name
         assert socket.is_connected(), name
     assert store.get(key).password == PASSPHRASE
 
@@ -743,7 +751,7 @@ def test_behind_a_trusted_proxy_no_socket_is_told_a_file_run(rigs, tmp_path):
     key = store.all()[0].key
     saved = {"consent": True, "capture_key": key, "wordlist": str(words)}
     assert rig.client.post("/api/crack/run", json=saved, headers=HEADERS).status_code == 202
-    assert said(rig.socket) == run_said("Lab net", key)
+    assert said(rig.socket) == saved_run_said(key, here=False)
 
 
 def test_a_socket_that_connects_during_a_file_run_is_told_the_rest_only_if_made_here(

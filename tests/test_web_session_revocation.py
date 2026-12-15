@@ -54,14 +54,16 @@ def _login(app, user: str = "admin", pw: str = PASS):
         return c, s["csrf"], s["cred_gen"]
 
 
-def _change(c, csrf: str, new_pw: str = NEWPASS, username: str = "admin"):
+def _change(c, csrf: str, new_pw: str = NEWPASS, username: str = "admin", current: str = PASS):
     return c.post("/api/web-password",
-                  json={"new_password": new_pw, "username": username},
+                  json={"new_password": new_pw, "username": username,
+                        "current_password": current},
                   headers={"X-CSRF-Token": csrf})
 
 
 def _clear(c, csrf: str):
-    return c.post("/api/web-password", json={"reset": True}, headers={"X-CSRF-Token": csrf})
+    return c.post("/api/web-password", json={"reset": True, "current_password": PASS},
+                  headers={"X-CSRF-Token": csrf})
 
 
 def _live_gen(app) -> str:
@@ -140,7 +142,7 @@ def test_later_change_wins_earlier_actor_goes_stale():
     assert a2.get("/api/health", headers=_basic("admin", "first-pass-1")).status_code == 200
     with a2.session_transaction() as s:
         csrf2 = s["csrf"]
-    assert _change(a2, csrf2, new_pw="second-pass-2").status_code == 200
+    assert _change(a2, csrf2, new_pw="second-pass-2", current="first-pass-1").status_code == 200
     # A later change also revokes the session that made the first change.
     assert a1.get("/api/health").status_code == 401
     assert a2.get("/api/health").status_code == 200
@@ -322,7 +324,8 @@ def test_delayed_sweep_uses_live_generation_not_caller_captured(monkeypatch):
     assert actor_b.get("/api/health", headers=_basic("admin", "first-pass-A")).status_code == 200
     with actor_b.session_transaction() as s:
         csrf_b = s["csrf"]
-    assert _change(actor_b, csrf_b, new_pw="second-pass-B").status_code == 200
+    assert _change(actor_b, csrf_b, new_pw="second-pass-B",
+                   current="first-pass-A").status_code == 200
     bsock = sio.test_client(app, flask_test_client=actor_b, auth={"csrf": csrf_b})
     assert bsock.is_connected()
 

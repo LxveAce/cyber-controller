@@ -308,11 +308,39 @@ window.CCViews["crack"] = function (ctx) {
     crackUpdateRunEnabled();
   }
 
+  // Only this computer receives a local file result with a key. Saved
+  // capture events reach all browsers and omit the key. Use this browser's
+  // own list and disclosure notice for those events. A failed list read
+  // leaves the result unknown.
+  function recoveredLine(m, listed) {
+    var row = null;
+    if (!(m.password || m.password_hex) && listed) {
+      row = listed.captures.filter(function (c) { return c.key === m.key; })[0] || null;
+    }
+    var from = row || m;
+    var name = m.ssid || (row && (row.cracked_ssid || row.ssid)) || "";
+    if (from.password_hex) return "RECOVERED → " + name + " : not text, bytes in hex: " + from.password_hex;
+    if (from.password) return "RECOVERED → " + name + " : " + from.password;
+    if (!listed) return "RECOVERED → " + name + ". The list of captures could not be read, so its key is not shown here.";
+    return "RECOVERED → " + name + ". " + (listed.note || "Captured Handshakes holds no key for it now.");
+  }
+
   // A shared capture can have different visible fields in each browser.
   function initCaptures() {
     var body = document.getElementById("crack-captures-body");
     if (!body) return;
+    // Only local requests can receive recovered keys. When keys_shown
+    // is false, keys_note explains where they are available. An empty
+    // password alone cannot establish that no key exists.
+    function keysNoteWords(d) {
+      if (d.keys_shown !== false) return "";
+      return typeof d.keys_note === "string" && d.keys_note ? d.keys_note :
+        "The app did not send the recovered keys to this browser, and did not say why.";
+    }
     function pwCell(c) {
+      if (c.crack_status === "cracked" && c.key_withheld === true) {
+        return '<td class="dim">recovered &#8212; shown only at this computer</td>';
+      }
       if (c.crack_status === "cracked" && c.password_hex) {
         // Label binary keys as hex so the display cannot be mistaken
         // for a password made up of hexadecimal characters.
@@ -325,6 +353,17 @@ window.CCViews["crack"] = function (ctx) {
     }
     var lastList = [];
     var removeStatus = document.getElementById("captures-remove-status");
+    // The server may withhold keys. Keep its explanation by the table
+    // even when there was no notice on the first read.
+    var keysNote = null;
+    function sayKeysNote(words) {
+      if (!keysNote && words && removeStatus && removeStatus.parentNode) {
+        keysNote = document.createElement("div");
+        keysNote.className = "footnote";
+        removeStatus.parentNode.insertBefore(keysNote, removeStatus);
+      }
+      if (keysNote) { keysNote.textContent = words; keysNote.hidden = !words; }
+    }
     function render(list) {
       lastList = list;
       if (!list.length) {
@@ -367,15 +406,25 @@ window.CCViews["crack"] = function (ctx) {
       }
       if (c && c.crackable) { crackSelect(c); render(lastList); }
     });
+    // A successful read can have an empty notice. Reserve null for
+    // a failed read so the two cases remain distinct.
     function load() {
-      getJSON("/api/captures").then(function (d) {
-        render(d.captures || []);
+      return getJSON("/api/captures").then(function (d) {
+        var rows = d.captures || [];
+        var note = keysNoteWords(d);
+        rows.forEach(function (c) { c.key_withheld = d.keys_shown === false && c.crack_status === "cracked"; });
+        sayKeysNote(note);
+        render(rows);
         // keep the loaded capture's live status (e.g. it just cracked) in sync
         if (crackSel) {
-          var still = (d.captures || []).filter(function (x) { return x.key === crackSel.key; })[0];
+          var still = rows.filter(function (x) { return x.key === crackSel.key; })[0];
           if (!still) crackSelect(null);
         }
-      }).catch(function () { body.innerHTML = '<tr><td class="er" colspan="7">captures unavailable</td></tr>'; });
+        return { captures: rows, note: note };
+      }).catch(function () {
+        body.innerHTML = '<tr><td class="er" colspan="7">captures unavailable</td></tr>';
+        return null;
+      });
     }
     window.__ccRefreshCaptures = load;   // the rail handler re-pulls this when CRACK is opened
     // The CSV contains display fields only. Secrets must stay out of the export.
@@ -417,9 +466,10 @@ window.CCViews["crack"] = function (ctx) {
     if (ctx.socket) {
       ctx.socket.on("crack_log", function (m) { if (m) logLine(m.line || ""); });
       ctx.socket.on("crack_done", function (m) {
+        var listed = window.__ccRefreshCaptures ? window.__ccRefreshCaptures() : Promise.resolve(null);
         if (m && m.cracked) {
-          logLine("RECOVERED → " + (m.ssid || "") + " : " +
-            (m.password_hex ? "not text, bytes in hex: " + m.password_hex : (m.password || "")), "ok");
+          if (m.password || m.password_hex) logLine(recoveredLine(m, null), "ok");
+          else listed.then(function (d) { logLine(recoveredLine(m, d), "ok"); });
           // Only the network name belongs in a desktop notice. Never include a password.
           notifyDesktop("Key recovered", (m.ssid || m.key || "handshake") + " cracked");
         } else if (m) {
@@ -427,7 +477,6 @@ window.CCViews["crack"] = function (ctx) {
           notifyDesktop("Crack finished", m.detail || "key not in wordlist");
         }
         running(false);
-        if (window.__ccRefreshCaptures) window.__ccRefreshCaptures();
       });
     }
     runBtn.addEventListener("click", function () {

@@ -213,7 +213,9 @@ def test_run_cracks_real_pmkid_end_to_end(tmp_path):
             time.sleep(0.2)
     assert done is not None, "no crack_done event"
     assert done["cracked"] is True
-    assert done["password"] == pw
+    # Every browser gets this message. The key belongs only in the local list.
+    assert "password" not in done and "password_hex" not in done
+    assert c.get("/api/captures").get_json()["captures"][0]["password"] == pw
     assert store.get(key).crack_status == "cracked"
     assert store.get(key).password == pw
     sio.disconnect()
@@ -249,8 +251,7 @@ def test_a_key_that_is_not_text_reaches_the_store_and_the_page_as_bytes(tmp_path
         if done is None:
             time.sleep(0.2)
     assert done is not None, "no crack_done event"
-    assert (done["cracked"], done["password"], done["password_hex"]) == (
-        True, "", "c328706173737730")
+    assert done == {"cracked": True, "key": key, "ssid": "LabNet"}
     record = store.get(key)
     assert (record.crack_status, record.password, record.password_hex) == (
         "cracked", "", "c328706173737730")

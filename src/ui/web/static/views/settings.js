@@ -4,6 +4,29 @@ window.CCViews["settings"] = function (ctx) {
   const esc = ctx.esc;
   const { getJSON, postJSON, recoverSocketAfterAuthChange } = ctx;
 
+  // Keep the HTTP status as well as the reply body. A refusal can
+  // arrive without an error string, and the password control still
+  // needs to distinguish it from a lost response.
+  function askPasswordChange(body) {
+    return fetch("/api/web-password", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
+      body: JSON.stringify(body)
+    }).then(function (response) {
+      return response.json().catch(function () { return null; }).then(function (data) {
+        return { answered: true, ok: response.ok, status: response.status, data: data };
+      });
+    }, function () { return { answered: false, ok: false, status: 0, data: null }; });
+  }
+  // Preserve the server's reason for refusing a password change.
+  // A remote request, a wrong password and a locked sign-in each
+  // need a different explanation.
+  function passwordRefusal(answer) {
+    if (!answer.answered) return "The app did not answer, so nothing is known to have changed.";
+    var words = answer.data && typeof answer.data.error === "string" ? answer.data.error : "";
+    return words || "The app refused the change and gave no reason (status " + answer.status + ").";
+  }
+
   function settingsWriteFeedback(reply, savedText) {
     var status = document.getElementById("set-status");
     if (!status) return;
@@ -167,29 +190,42 @@ window.CCViews["settings"] = function (ctx) {
       var saveBtn = document.getElementById("pw-save");
       var resetBtn = document.getElementById("pw-reset");
       var status = document.getElementById("pw-status");
+      var currentBox = document.getElementById("pw-current");
       function say(msg, isErr) { if (status) { status.textContent = msg; status.style.color = isErr ? "var(--red)" : "var(--dim)"; } }
+      // Every change requires the current password. Send it once
+      // and clear the field before another change.
+      function typedCurrent() {
+        var typed = currentBox ? currentBox.value || "" : "";
+        if (!typed) say("Type the current password first: the app asks for it again before it changes or forgets the password.", true);
+        return typed;
+      }
+      function change(body, button, done) {
+        button.disabled = true;
+        askPasswordChange(body).then(function (answer) {
+          if (currentBox) currentBox.value = "";
+          if (!answer.ok || !answer.data) { say(passwordRefusal(answer), true); return; }
+          done(answer.data);
+          loadRemote();
+          recoverSocketAfterAuthChange();   // our cookie is re-stamped; reconnect our revoked live socket
+        }).then(function () { button.disabled = false; });
+      }
       if (saveBtn) saveBtn.addEventListener("click", function () {
         var np = (document.getElementById("pw-new").value || "");
         var un = (document.getElementById("pw-user").value || "").trim();
         if (np.length < 8) { say("Password must be at least 8 characters.", true); return; }
-        saveBtn.disabled = true;
-        postJSON("/api/web-password", { new_password: np, username: un }).then(function (d) {
+        var current = typedCurrent();
+        if (!current) return;
+        change({ new_password: np, username: un, current_password: current }, saveBtn, function () {
           document.getElementById("pw-new").value = "";
           say("Password saved. Use it next time you log in (this session stays open).");
-          loadRemote();
-          recoverSocketAfterAuthChange();   // our cookie is re-stamped; reconnect our revoked live socket
-        }).catch(function (err) {
-          say("Could not save: " + (typeof err === "string" ? err : "error"), true);
-        }).then(function () { saveBtn.disabled = false; });
+        });
       });
       if (resetBtn) resetBtn.addEventListener("click", function () {
+        var current = typedCurrent();
+        if (!current) return;
         if (!window.confirm("Forget the saved password? CC will fall back to CC_WEB_PASS or a one-time password on the next start.")) return;
-        postJSON("/api/web-password", { reset: true }).then(function (d) {
-          say(d.note || "Saved password cleared.");
-          loadRemote();
-          recoverSocketAfterAuthChange();   // our cookie is re-stamped; reconnect our revoked live socket
-        }).catch(function (err) {
-          say("Could not reset: " + (typeof err === "string" ? err : "error"), true);
+        change({ reset: true, current_password: current }, resetBtn, function (d) {
+          say(typeof d.note === "string" && d.note ? d.note : "Saved password cleared.");
         });
       });
     })();
