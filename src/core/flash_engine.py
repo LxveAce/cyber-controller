@@ -852,6 +852,7 @@ def _more_than_one_uf2_board(drives) -> str:
 
 
 def _uf2_drives(candidates: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
+    # A mount can be a link to another mount of the same board.
     found: dict[str, tuple[str, str]] = {}
     ambiguous: list[str] = []
     for drive in candidates:
