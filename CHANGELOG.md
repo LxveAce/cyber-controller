@@ -654,6 +654,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Clearing the activity log and deleting its oldest file now need the shared lock. If another program holds it, nothing is removed. Each answer gives both what was removed and whether the operation's own record was written; a failed record is said to be absent.
 - A count of activity log records that could not be written now adds this copy's pending count to the count on disk while the shared lock is held, so another copy's count is not replaced.
 - A full Recon survey keeps the most recently seen sightings. It lets the least recently seen one go when another arrives, counts what went, and says so in the running and saved answers.
+- A direct settings save reads the existing file before replacing it. If its contents cannot be read as settings, the original bytes are kept beside the file before the new settings are written. If the system refuses to open it, the file is left alone and the edit holds only until the app closes.
+- Settings save and reset, first-run acknowledgement, Recon Nmap, and RuView configuration responses include `run_only: true` when an edit holds only until the app closes. A written edit has no `run_only` field.
 
 ## [2.0.1] — 2026-09-04
 
