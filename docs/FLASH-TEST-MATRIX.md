@@ -1,17 +1,10 @@
-# Flash Engine — Hardware Validation Matrix
+# Historical flash tests
 
-Live-hardware validation of `cyber-controller`'s `flash_core` / `flash_engine` flash path,
-run against the physical board fleet with the user's real Python 3.12 + esptool v5.3.0
-(`<HOME>\AppData\Local\Programs\Python\Python312\python.exe`).
+These results describe an earlier run with Python 3.12 and esptool v5.3.0. The test checked the flash tool's output and the board's boot response separately. It did not exercise today's workspace. The [board matrix](HARDWARE-FIRMWARE-MATRIX.md) covers additional work.
 
-Harness: `projects/_smbuild/flash_test.py` — constructs a `FirmwareProfile(core_id, chip)`,
-calls `FlashEngine.flash(port, profile)` (release fetch -> variant resolve -> SSRF download ->
-`write_flash -z --flash_size detect` -> hash verify -> hard reset), then reads the serial
-boot banner and matches expected markers.
+## Release lookup for 14 profiles
 
-## Catalog discovery test (all 15 profiles, esp32/s3/c5 variant counts)
-
-The engine correctly fetches each firmware's latest release and enumerates per-chip variants:
+The table records the tags and variant counts returned during that run. The current catalog has 53 profiles. A matching release name alone cannot establish compatibility.
 
 | Firmware       | Latest tag   | esp32 | s3 | c5 | Notes                                  |
 |----------------|--------------|-------|----|----|----------------------------------------|
@@ -30,34 +23,26 @@ The engine correctly fetches each firmware's latest release and enumerates per-c
 | cyt-ng         | source-only  | 0     | 0  | 0  | no binary release                      |
 | minigotchi-v3  | (404)        | -     | -  | -  | release endpoint 404                   |
 
-The engine handled every case cleanly — no crash on source-only / S3-only / 404 releases;
-it returns a clear `[error] no firmware asset for chip <x>` instead.
+The engine handled missing assets without crashing. It returned a clear `[error] no firmware asset for chip <x>` instead.
 
-## End-to-end flash + boot (real hardware)
+## Flash and boot results
 
 | Board            | Port | Chip  | Firmware  | Variant chosen                         | Flash           | Boot                                   |
 |------------------|------|-------|-----------|----------------------------------------|-----------------|----------------------------------------|
-| Blank ESP32      | COM7 | esp32 | Bruce 1.15| merged 3.4 MB image @ 0x0              | OK, hash verify | executes (jumps to app; no serial banner — normal for Bruce on a display-less board) |
-| CYD 2.8"         | COM5 | esp32 | HaleHound v3.5.5 | CYD build                       | OK, hash verify | banner OK — `Hale` / `HaleHound` / `Found` |
-| 4" board         | COM8 | esp32 | Marauder v1.12.1 | esp32 old_hardware (app @ 0x10000) | OK, hash verify | banner OK — `ESP-IDF` / `SD`           |
-| Blank ESP32      | COM7 | esp32 | GhostESP   | (none — S3-only)                      | correctly refused | n/a — engine reported no esp32 asset   |
+| Blank ESP32      | COM7 | esp32 | Bruce 1.15| merged 3.4 MB image @ 0x0              | OK, hash verify | executes (jumps to app; no serial banner, normal for Bruce on a display-less board) |
+| CYD 2.8"         | COM5 | esp32 | HaleHound v3.5.5 | CYD build                       | OK, hash verify | banner OK, `Hale` / `HaleHound` / `Found` |
+| 4" board         | COM8 | esp32 | Marauder v1.12.1 | esp32 old_hardware (app @ 0x10000) | OK, hash verify | banner OK, `ESP-IDF` / `SD`           |
+| Blank ESP32      | COM7 | esp32 | GhostESP   | (none, S3-only)                      | correctly refused | n/a, engine reported no esp32 asset   |
 
-Marauder itself was already HW-validated end-to-end in prior sessions (CYD + bare ESP32-D0WD),
-so this sweep adds **Bruce** and **HaleHound** as two additional firmware families flashed and
+Marauder itself was already checked on hardware in earlier runs (CYD + bare ESP32-D0WD),
+so this sweep adds Bruce and HaleHound as two additional firmware families flashed and
 booted through the same engine, plus a negative test (GhostESP correctly refused on classic esp32).
 
 ## Conclusion
 
-The flash core/engine is hardware-proven across 3 firmware families on 3 distinct classic-ESP32
-boards, all hash-verified, with correct rejection of incompatible firmware. Untested still:
+This run recorded hash checks for 3 firmware families on 3 classic ESP32 boards and a rejected incompatible build. It did not cover
 ESP32-S3 / C5 targets, the ADB/SD/qFlipper backends, and the PyQt5 GUI runtime.
 
-## Pwnagotchi (Pi Zero 2 W) — still blocked, physical-layer
+## Pwnagotchi on the Pi Zero 2 W
 
-Re-probed this session: `ping 10.0.0.1/.2` 100% loss; no RNDIS/ECM USB-ethernet gadget NIC; no
-new COM serial gadget; the only failed-enumeration USB device is a months-old April phantom
-(`CM_PROB_PHANTOM`), not the Pi. Zero host enumeration => the Pi's USB gadget is not presenting
-to the host at all. Most likely: cable in the **PWR** port instead of the inner **USB/data** port,
-a power-only cable, or `dwc2`/`g_ether` not enabled in `/boot`. Fix paths: (1) move to inner USB
-port w/ a data cable, or (2) pull the microSD so `/boot` (FAT32) can be edited directly to force
-the gadget on + stage the Waveshare V4 display config.
+The earlier run recorded 100% packet loss for 10.0.0.1 and 10.0.0.2. The host saw neither a USB Ethernet adapter nor a new serial device. The cause was unresolved. Possible explanations included use of the power port instead of the USB data port, a power-only cable or missing USB gadget configuration. A Waveshare V4 display also needs its own configuration.
