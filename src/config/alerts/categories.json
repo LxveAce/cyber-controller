@@ -1,1 +1,39 @@
-[]
+{
+  "categories": [
+    {"key": "flock", "label": "Flock camera", "priority": 100, "default": true},
+    {"key": "axon", "label": "Axon body camera", "priority": 95, "default": true},
+    {"key": "glasses", "label": "Meta glasses", "priority": 90, "default": true},
+    {"key": "skimmer", "label": "Card skimmer", "priority": 50, "default": false},
+    {"key": "raven", "label": "Raven sensor", "priority": 50, "default": false},
+    {"key": "airtag", "label": "AirTag", "priority": 10, "default": false},
+    {"key": "drone", "label": "Drone", "priority": 85, "default": false},
+    {"key": "alpr", "label": "ALPR", "priority": 100, "default": false},
+    {"key": "camera", "label": "Camera", "priority": 90, "default": false},
+    {"key": "samsung_tag", "label": "Samsung tag", "priority": 10, "default": false},
+    {"key": "google_tag", "label": "Google tag", "priority": 10, "default": false},
+    {"key": "tile", "label": "Tile", "priority": 10, "default": false},
+    {"key": "ring", "label": "Ring camera", "priority": 90, "default": false},
+    {"key": "deauth", "label": "Deauth flood", "priority": 50, "default": false},
+    {"key": "eviltwin", "label": "Evil twin AP", "priority": 50, "default": false},
+    {"key": "ibeacon", "label": "Proximity beacon", "priority": 10, "default": false},
+    {"key": "hacker", "label": "Hacker hardware", "priority": 50, "default": false},
+    {"key": "lorawan", "label": "LoRaWAN network", "priority": 10, "default": false},
+    {"key": "listener", "label": "Smart speaker", "priority": 10, "default": false},
+    {"key": "adult", "label": "ADULT DEVICE", "priority": 10, "default": false},
+    {"key": "karr", "label": "KARR car alarm", "priority": 10, "default": true},
+    {"key": "mine", "label": "My alert", "priority": 100, "default": true}
+  ],
+  "maker_families": [
+    {"contains": "axon enterprise", "category": "axon", "confidence": "high"},
+    {"contains": "ring llc", "category": "ring", "confidence": "medium"},
+    {"contains": "hikvision", "category": "camera", "confidence": "medium"},
+    {"contains": "dahua", "category": "camera", "confidence": "medium"},
+    {"contains": "axis communications", "category": "camera", "confidence": "medium"},
+    {"contains": "gopro", "category": "camera", "confidence": "medium"},
+    {"contains": "dji", "category": "drone", "confidence": "medium"},
+    {"contains": "parrot", "category": "drone", "confidence": "low"},
+    {"contains": "sonos", "category": "listener", "confidence": "medium"},
+    {"contains": "flock safety", "category": "flock", "confidence": "medium"}
+  ],
+  "research_prefixes": ["70C94E", "3C9180", "D8F3BC", "803049", "B83532", "145AFC", "744CA1", "083A88", "9C2F9D", "C03532", "940853", "E4AAEA", "F46ADD", "E00AF6", "24B2B9", "00F48D", "D03957", "E8D0FC", "E04F43", "B81EA4", "700894", "588E81", "EC1BBD", "5800E3", "9035EA", "5C93A2", "646E69", "14B5CD", "B41E52", "00037F"]
+}
