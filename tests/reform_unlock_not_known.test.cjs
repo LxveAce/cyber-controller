@@ -13,7 +13,7 @@ const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform
 const start = source.indexOf('  var safetyRequest = 0;');
 const end = source.indexOf('  // Native file bridge', start);
 assert(start >= 0 && end > start);
-const html = fs.readFileSync(path.join(__dirname, '../src/ui/web/templates/reform.html'), 'utf8');
+const html = require("./reform_views.cjs").template();
 
 async function settle() { for (let n = 0; n < 12; n++) await Promise.resolve(); }
 

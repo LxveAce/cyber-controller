@@ -3,11 +3,12 @@ or all of them."""
 from __future__ import annotations
 
 import threading
-from pathlib import Path
 
 import pytest
 
 pytest.importorskip("flask")
+
+from reform_views import template
 
 from src.core import target_ingest
 from src.core.cross_comm_hub import CrossCommHub
@@ -310,8 +311,7 @@ def test_a_removal_needs_the_request_token_and_a_session(method, path):
 
 
 def test_the_card_says_that_the_list_shows_the_latest_reports():
-    page = (Path(__file__).resolve().parents[1] / "src/ui/web/templates/reform.html").read_text(
-        "utf-8")
+    page = template()
     start = page.index("Recent scan output from connected devices.")
     footnote = page[start:page.index("</p>", start)]
 

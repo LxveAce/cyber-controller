@@ -674,7 +674,7 @@ test('a second press while the first is still out sends nothing more', async () 
 // Settings page integration
 
 test('the page gives the card its place, for every user, and reads it again when Settings is opened', () => {
-  const html = fs.readFileSync(path.join(__dirname, '../src/ui/web/templates/reform.html'), 'utf8');
+  const html = require("./reform_views.cjs").template();
   const script = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.css'), 'utf8');
   assert.match(html, /<div class="card" id="activity-card"><h3><span class="t">Activity Log<\/span>/);

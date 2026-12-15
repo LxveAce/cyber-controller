@@ -1,0 +1,107 @@
+    <div class="sub on" data-sub="dash" id="subpanel-device-dash" role="tabpanel" aria-labelledby="subtab-device-dash">
+      <div class="grid dash">
+        <div class="grid" style="align-content:start">
+          <div class="card">
+            <h3><span class="t">Devices</span><span class="r">select &#183; Connect</span></h3>
+            <table class="device-picker-table">
+              <tbody id="dash-devices" tabindex="-1" aria-label="Device selection">
+                {% for d in devices %}
+                <tr data-port="{{ d.port }}" class="dev-row"><td class="{{ 'con' if d.connected else 'off' }}"><button type="button" class="device-pick" data-picker-port="{{ d.port }}" aria-pressed="false"><span aria-hidden="true">{{ '&#9679;'|safe if d.connected else '&#9675;'|safe }}</span><span>{{ d.port }} &#8212; {{ d.name or d.firmware or 'device' }}</span></button></td></tr>
+                {% else %}
+                <tr><td class="off">&#9675; no devices &#8212; press Scan Ports</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            <div class="row" style="margin-top:9px">
+              <button class="btn green sm" id="dash-connect">Connect</button>
+              <button class="btn sm" id="dash-disconnect">Disconnect</button>
+              <button class="btn sm" id="dash-scan">Scan Ports</button>
+            </div>
+            <div class="footnote" id="dash-dev-msg" style="margin-top:6px;min-height:14px"></div>
+          </div>
+          <div class="card pro">
+            <h3><span class="t">Device Health</span></h3>
+            <table class="device-health-table">
+              <thead><tr><th>Port</th><th>FW</th><th class="r">Up</th><th class="r">Sig</th></tr></thead>
+              <tbody id="dash-health-rows">
+                {% for d in devices %}
+                <tr><td class="mono {{ 'con' if d.connected else 'off' }}">{{ d.port }}</td><td class="{{ '' if d.connected else 'off' }}">{{ d.firmware or '&#8212;'|safe }}</td><td class="r off">--</td><td class="r off">--</td></tr>
+                {% else %}
+                <tr><td class="off" colspan="4">no devices attached</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="grid" style="align-content:start">
+          <div class="card">
+            <h3><span class="t">System Health</span><span class="r">host &#183; live 5s</span></h3>
+            <div class="gauges" id="dash-gauges">
+              <div class="gauge" data-metric="cpu" style="--v:{{ sys.cpu_v }};--c:{{ sys.cpu_c }}"><div class="ring"><div class="num">{{ sys.cpu_n }}</div></div><div class="cap">CPU</div><div class="det">{{ sys.cpu_d }}</div></div>
+              <div class="gauge" data-metric="ram" style="--v:{{ sys.ram_v }};--c:{{ sys.ram_c }}"><div class="ring"><div class="num">{{ sys.ram_n }}</div></div><div class="cap">RAM</div><div class="det">{{ sys.ram_d }}</div></div>
+              <div class="gauge pro" data-metric="disk" style="--v:{{ sys.disk_v }};--c:{{ sys.disk_c }}"><div class="ring"><div class="num">{{ sys.disk_n }}</div></div><div class="cap">Disk</div><div class="det">{{ sys.disk_d }}</div></div>
+              <div class="gauge pro" data-metric="batt" style="--v:{{ sys.batt_v }};--c:{{ sys.batt_c }}"><div class="ring"><div class="num">{{ sys.batt_n }}</div></div><div class="cap">Battery</div><div class="det">{{ sys.batt_d }}</div></div>
+            </div>
+            <div class="gps"><span class="muted">GPS:</span> <span class="{{ 'con' if sys.gps else 'dim' }}" style="font-weight:600" id="dash-gps">{{ '&#9679; GPS fix'|safe if sys.gps else '&#9675; no fix'|safe }}</span></div>
+          </div>
+
+          <div class="card" id="selected-device-card">
+            <h3><span class="t">Selected Device</span><span class="r wrap-value" id="sel-title">none selected</span></h3>
+            <div class="kv wrap-value" id="unlock-not-known" role="status" hidden style="color:var(--amber);white-space:pre-wrap;margin-bottom:8px"></div>
+            <div class="footnote" id="sel-inventory-status" role="status">Loading device inventory…</div>
+            <div class="card2" id="sel-empty">Select a device to view its reported details.</div>
+            <div id="sel-body" hidden>
+              <div class="row sel-section">
+                <span class="chip wrap-value" id="sel-connection"></span>
+              </div>
+{% include 'views/device-gate.html' %}
+{% include 'views/device-identify.html' %}
+              <div class="row sel-section">
+                <span class="muted">Operator consent</span>
+                <span class="armlamp unsure" id="armlamp-sel" role="status" title="The app has not answered whether anything is armed."><span class="d"></span> <span class="lt">NOT SURE</span></span>
+              </div>
+              <div class="footnote" id="sel-cap-label">Reported capabilities</div>
+              <div class="row sel-section wrap-value" id="sel-capabilities"></div>
+              <div class="footnote" id="sel-detail-label">Last reported details</div>
+              <div class="kv mono muted wrap-value sel-section" id="sel-detail"></div>
+            </div>
+            <div class="kv mono wrap-value" id="sel-pool-count">Shared pool: waiting for targets</div>
+            <div class="footnote" id="sel-pool-status" data-target-status role="status" hidden></div>
+          </div>
+
+          <div class="card">
+            <h3><span class="t">Relay Link</span><span class="r">LxveNode</span></h3>
+            <div class="card2" style="padding:18px">No relay link. Attach an LxveNode gateway under Devices to arm Wi-Fi &#8594; LoRa failover.</div>
+          </div>
+
+{% include 'views/device-flipper.html' %}
+
+{% include 'views/device-orbic.html' %}
+        </div>
+
+        <div class="grid" style="align-content:start">
+          <div class="card">
+            <h3><span class="t">Cross-Comm</span><span class="r"><span id="xc-count">{{ target_count }}</span> targets</span></h3>
+            <div class="subtabs" style="margin:-4px 0 9px" data-tabs="xcomm">
+              <button class="on" data-sub="pool" id="subtab-xcomm-pool" aria-controls="subpanel-xcomm-pool">Pool</button>
+              <button data-sub="rules" class="pro-tab" id="subtab-xcomm-rules" aria-controls="subpanel-xcomm-rules">Rules</button>
+              <button data-sub="hist" class="pro-tab" id="subtab-xcomm-hist" aria-controls="subpanel-xcomm-hist">History</button>
+              <button data-sub="stream" class="pro-tab" id="subtab-xcomm-stream" aria-controls="subpanel-xcomm-stream">Stream</button>
+            </div>
+{% include 'views/xcomm-pool.html' %}
+{% include 'views/xcomm-rules.html' %}
+{% include 'views/xcomm-hist.html' %}
+{% include 'views/xcomm-stream.html' %}
+          </div>
+
+          <details class="card collapsible" id="dash-term-card">
+            <summary><span class="t">Serial Terminal</span><span class="r" id="term-title">{% if selected %}{{ selected.port }} &#8212; {{ selected.firmware }}{% else %}no device{% endif %}</span></summary>
+            <div class="term" id="dash-term" style="margin-top:9px" tabindex="0" aria-label="Serial terminal output">
+              {% if selected %}<div class="p">[Connected to {{ selected.port }}]</div><div class="p">Live serial output streams here&#8230;</div>{% else %}<div class="p">Connect a device to stream its serial output. Full per-port terminals live under TERMINAL.</div>{% endif %}
+            </div>
+          </details>
+        </div>
+{% include 'views/device-dash-home.html' %}
+      </div>
+    </div>

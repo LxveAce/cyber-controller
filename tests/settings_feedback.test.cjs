@@ -7,7 +7,7 @@ const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), vm = require("node:vm"), path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
-const markup = fs.readFileSync(path.join(__dirname, "../src/ui/web/templates/reform.html"), "utf8");
+const markup = require("./reform_views.cjs").template();
 const feedback = source.slice(source.indexOf("  function settingsWriteFeedback("),
   source.indexOf("  (function firstRunNotice()"));
 // The Settings block runs from the switches through the Reset handler.

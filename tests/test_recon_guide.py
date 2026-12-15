@@ -9,6 +9,7 @@ import string
 from pathlib import Path
 
 import pytest
+from reform_views import template
 
 from src.core import install
 from src.core.recon import builtin_scan, nmap_command, radio_model, radio_net, service, targets
@@ -18,7 +19,7 @@ from src.ui.web import recon_api
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = (ROOT / "docs" / "RECON.md").read_text(encoding="utf-8")
 PAGE = (ROOT / "src" / "ui" / "web" / "static" / "recon_panel.js").read_text(encoding="utf-8")
-WORKSPACE = (ROOT / "src" / "ui" / "web" / "templates" / "reform.html").read_text(encoding="utf-8")
+WORKSPACE = template()
 
 
 def _level(line: str) -> int:

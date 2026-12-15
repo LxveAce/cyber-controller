@@ -1,0 +1,20 @@
+            <div class="sub on" data-sub="pool" id="subpanel-xcomm-pool" role="tabpanel" aria-labelledby="subtab-xcomm-pool">
+              <p class="footnote" data-target-status role="status" hidden></p>
+              <details class="card collapsible pool-disclosure" id="cross-comm-pool" open>
+                <summary><span class="t">Discovered targets</span><span class="r">Expand / collapse</span></summary>
+                <div class="pool-scroll" role="region" aria-label="Discovered targets" tabindex="0">
+              <table>
+                <thead><tr><th>Type</th><th>SSID</th><th class="r">RSSI</th><th class="r">Ch</th></tr></thead>
+                <tbody id="dash-pool">
+                  {% set tlabels = {'ap':'AP','client':'Client','ble':'BLE','subghz':'SubGHz','nfc':'NFC','rfid':'RFID','alpr':'ALPR'} %}
+                  {% for t in targets %}
+                  <tr><td>{{ tlabels.get(t.target_type, t.target_type) or '&#8212;'|safe }}</td><td>{{ t.ssid or t.mac or '&#8212;'|safe }}</td><td class="r">{{ t.rssi if t.rssi is not none and not (t.target_type == 'ble' and t.rssi == 0) else '&#8212;'|safe }}</td><td class="r">{{ t.channel if t.channel is not none else '&#8212;'|safe }}</td></tr>
+                  {% else %}
+                  <tr><td class="off" colspan="4">pool empty &#8212; targets appear as devices discover them</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+                </div>
+              </details>
+              <div class="row" style="margin-top:8px"><button class="btn sm" id="pool-refresh">Refresh</button><button class="btn sm danger" id="pool-clear">Clear Pool</button></div>
+            </div>

@@ -1,0 +1,25 @@
+  <section class="view" data-view="hunt" id="view-hunt" role="tabpanel" aria-labelledby="railtab-hunt">
+    <h2 class="view-title visually-hidden" id="heading-hunt" tabindex="-1">Hunt</h2>
+    <div class="subtabs" data-tabs="hunt">
+      <button data-sub="wifi" id="subtab-hunt-wifi" aria-controls="subpanel-hunt-wifi">Wi-Fi</button>
+      <button class="on" data-sub="ble" id="subtab-hunt-ble" aria-controls="subpanel-hunt-ble">BLE</button>
+      <button data-sub="incidents" id="subtab-hunt-incidents" aria-controls="subpanel-hunt-incidents">Incidents</button>
+      <button data-sub="targets" id="subtab-hunt-targets" aria-controls="subpanel-hunt-targets">Targets</button>
+      <button data-sub="tail" id="subtab-hunt-tail" aria-controls="subpanel-hunt-tail">Tail Detect</button>
+      <button data-sub="sense" class="pro-tab" id="subtab-hunt-sense" aria-controls="subpanel-hunt-sense">Sense</button>
+      <button data-sub="graph" id="subtab-hunt-graph" aria-controls="subpanel-hunt-graph">Node Graph</button>
+    </div>
+    <p id="hunt-selection-status" class="footnote" role="status" aria-live="polite"></p>
+    <details id="hunt-selection-summary" class="card hunt-selection-summary" hidden>
+      <summary>Local selection and device drafts</summary>
+      <p class="footnote">Selection stays in this browser tab. No targets are sent to a device.</p>
+      <ul id="hunt-selected-list"></ul><p id="hunt-drafts-summary" class="footnote"></p>
+    </details>
+{% include 'views/hunt-wifi.html' %}
+{% include 'views/hunt-ble.html' %}
+{% include 'views/hunt-targets.html' %}
+{% include 'views/hunt-tail.html' %}
+{% include 'views/hunt-sense.html' %}
+{% include 'views/hunt-incidents.html' %}
+{% include 'views/hunt-graph.html' %}
+  </section>

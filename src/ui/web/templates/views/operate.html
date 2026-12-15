@@ -1,0 +1,13 @@
+  <section class="view" data-view="operate" id="view-operate" role="tabpanel" aria-labelledby="railtab-operate">
+    <h2 class="view-title visually-hidden" id="heading-operate" tabindex="-1">Operate</h2>
+    <div class="subtabs" data-tabs="operate">
+      <button class="on" data-sub="console" id="subtab-operate-console" aria-controls="subpanel-operate-console">Console</button>
+      <button data-sub="macros" id="subtab-operate-macros" aria-controls="subpanel-operate-macros">Macros</button>
+      <button data-sub="broadcast" class="pro-tab" id="subtab-operate-broadcast" aria-controls="subpanel-operate-broadcast">Broadcast</button>
+      <button data-sub="antenna" id="subtab-operate-antenna" aria-controls="subpanel-operate-antenna">Antenna</button>
+    </div>
+{% include 'views/operate-console.html' %}
+{% include 'views/operate-macros.html' %}
+{% include 'views/operate-broadcast.html' %}
+{% include 'views/operate-antenna.html' %}
+  </section>

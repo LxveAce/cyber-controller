@@ -3,13 +3,11 @@ aria-labelledby. JavaScript manages selection and focus. Parsing the raw templat
 inert and cannot verify screen reader behavior.
 """
 
-import os
 import unittest
 from collections import Counter
 from html.parser import HTMLParser
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_TEMPLATE = os.path.join(_HERE, "..", "src", "ui", "web", "templates", "reform.html")
+from reform_views import template
 
 # Each bar is named by its rail view or its data-tabs value.
 RAIL_VIEWS = ["device", "hunt", "operate", "crack", "recon", "ruview", "drive", "scanners",
@@ -56,8 +54,7 @@ def _classes(attrs):
 class NavAriaPanelsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with open(_TEMPLATE, encoding="utf-8") as fh:
-            cls.html = fh.read()
+        cls.html = template()
         p = _Collector()
         p.feed(cls.html)
         cls.tags = p.tags

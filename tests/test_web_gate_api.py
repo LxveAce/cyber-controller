@@ -545,10 +545,13 @@ def test_the_route_refuses_the_yes_for_both(home, rig):
 
 def test_the_way_the_refusal_of_both_names_leads_to_both(home, rig):
     from pathlib import Path
+
+    from reform_views import template
+
     a_waiting_vault(home)
     said = rig.post("/api/gate/policy", {"policy": "both", "current": "p0"}).get_json()["message"]
     web = Path(__file__).parents[1] / "src/ui/web"
-    page = (web / "templates/reform.html").read_text("utf-8")
+    page = template()
     card = (web / "static/gate_card.js").read_text("utf-8")
     settings = page.split('id="view-settings"')[1].split("</section>")[0]
 

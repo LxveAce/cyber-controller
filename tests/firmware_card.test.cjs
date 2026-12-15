@@ -11,7 +11,7 @@ const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform
 const start = source.indexOf('  // ── firmware card: how a flash ended ──');
 const end = source.indexOf('  initFirmware();', start);
 assert(start >= 0 && end > start);
-const template = fs.readFileSync(path.join(__dirname, '../src/ui/web/templates/reform.html'), 'utf8');
+const template = require("./reform_views.cjs").template();
 
 async function settle() { for (let n = 0; n < 16; n++) await Promise.resolve(); }
 // Compare values in the host realm so VM prototypes don't affect equality.

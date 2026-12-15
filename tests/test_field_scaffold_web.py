@@ -1,9 +1,11 @@
 from pathlib import Path
 
+from reform_views import template
+
 from src.config import settings
 
 WEB = Path(__file__).resolve().parents[1] / "src" / "ui" / "web"
-HTML = (WEB / "templates" / "reform.html").read_text(encoding="utf-8")
+HTML = template()
 
 
 def test_field_assets_load_before_navigation():

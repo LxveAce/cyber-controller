@@ -7,7 +7,7 @@ const fs = require("node:fs"), vm = require("node:vm"), path = require("node:pat
 const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
 const feedback = source.slice(source.indexOf("  function settingsWriteFeedback("),
   source.indexOf("  (function firstRunNotice()"));
-const page = fs.readFileSync(path.join(__dirname, "../src/ui/web/templates/reform.html"), "utf8");
+const page = require("./reform_views.cjs").template();
 const serialOptions = page.match(/id="set-serial-baud"[^>]*>(.*?)<\/select>/s)[1]
   .match(/<option>\d+<\/option>/g).map(function (option) { return option.slice(8, -9); });
 

@@ -731,6 +731,7 @@ def template_failures(rel: str, src: str) -> list[Failure]:
 
 def page_sources() -> dict[str, str]:
     files = sorted((WEB / "static").glob("*.js")) + sorted((WEB / "templates").glob("*.html"))
+    files += sorted((WEB / "templates/views").glob("*.html"))
     return {f.relative_to(ROOT).as_posix(): f.read_text(encoding="utf-8") for f in files}
 
 

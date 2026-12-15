@@ -1,0 +1,34 @@
+    <div class="sub on" data-sub="ble" id="subpanel-hunt-ble" role="tabpanel" aria-labelledby="subtab-hunt-ble">
+      <div class="card"><h3><span class="t">BLE scan reports</span><span class="r"><span id="ble-observation-count">0</span> reports</span></h3>
+        <p class="footnote">Recent scan output from connected devices. Some firmware reports a name or address in the same field, so these labels cannot identify a device. The latest 200 reports stay here until CC closes.</p>
+        <p class="footnote" id="ble-observation-status" role="status">Open this tab to load scan reports.</p>
+        <button type="button" class="btn sm" id="ble-observation-refresh">Refresh reports</button>
+        <div class="ble-observation-scroll" tabindex="0" role="region" aria-label="Recent BLE scan reports">
+          <table><thead><tr><th>Reported label</th><th class="r">RSSI</th><th>Source</th><th>Report</th><th class="r">Age</th></tr></thead>
+            <tbody id="ble-observation-rows"><tr><td class="off" colspan="5">No reports loaded.</td></tr></tbody></table>
+        </div>
+      </div>
+      <details class="card collapsible" id="ble-history-card">
+        <summary><span class="t">BLE session history</span><span class="r"><span id="ble-history-count">0</span> reports</span></summary>
+        <p class="footnote">Oldest first, newest at the bottom. Memory only &#8212; not saved to disk and cleared when CC restarts. These are reports, not devices: no address or selection authority. Off unless session history is turned on at startup.</p>
+        <p class="footnote" id="ble-history-status" role="status" aria-live="polite">Expand to load session history.</p>
+        <p class="footnote" id="ble-history-trim" hidden></p>
+        <p class="footnote" id="ble-history-retained" hidden></p>
+        <p class="footnote" id="ble-history-rejected" hidden></p>
+        <div class="ble-observation-scroll" tabindex="0" role="region" aria-label="BLE session history, oldest first">
+          <table><thead><tr><th>Reported label</th><th class="r">RSSI</th><th>Source</th><th>Kind</th><th class="r">Seen</th></tr></thead>
+            <tbody id="ble-history-rows"><tr><td class="off" colspan="5">No session history loaded.</td></tr></tbody></table>
+        </div>
+        <button type="button" class="btn sm" id="ble-history-more" disabled>Load more (newer)</button>
+        <button type="button" class="btn sm" id="ble-history-check-newer" disabled>Check for newer</button>
+        <button type="button" class="btn sm" id="ble-history-refresh">Refresh (oldest first)</button>
+      </details>
+      <div class="card"><h3><span class="t">BLE Analyzer</span><span class="r" id="hunt-ble-sub">addresses reported by firmware</span></h3>
+        <div class="tiles" id="hunt-ble-tiles" style="margin-bottom:12px"></div>
+        <p class="footnote" data-target-status role="status" hidden></p>
+        <div class="graphbox" id="hunt-ble-spark" style="margin-bottom:12px"><div class="bars"></div></div>
+        <div class="hunt-selection-toolbar"><span data-hunt-count>0 selected</span><button type="button" class="btn sm" data-hunt-visible="hunt-ble-rows">Select visible</button><button type="button" class="btn sm" data-hunt-actions="hunt-ble-rows" aria-label="BLE target actions" aria-haspopup="menu" aria-expanded="false" aria-controls="hunt-target-menu">Actions</button></div>
+        <div class="hunt-target-scroll" tabindex="0" role="region" aria-label="BLE addresses"><table><thead><tr><th>Select</th><th>Name</th><th>Address</th><th>Vendor</th><th class="r">RSSI</th><th class="r">Age</th></tr></thead>
+          <tbody id="hunt-ble-rows"><tr><td class="off" colspan="6">no BLE targets yet &#8212; scan BLE from a connected device</td></tr></tbody></table></div>
+      </div>
+    </div>

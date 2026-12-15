@@ -224,7 +224,7 @@ test('a late answer to an older state request does not overwrite a newer one', a
 });
 
 test('the panel markup has a labelled password field and the wipe warning', () => {
-  const html = fs.readFileSync(path.join(__dirname, '../src/ui/web/templates/reform.html'), 'utf8');
+  const html = require("./reform_views.cjs").template();
   const panel = html.slice(html.indexOf('id="gate-panel"'), html.indexOf('</form>', html.indexOf('id="gate-panel"')));
   assert.match(panel, /<label[^>]*for="gate-password"/);
   assert.match(panel, /id="gate-password" type="password"/);
@@ -234,7 +234,7 @@ test('the panel markup has a labelled password field and the wipe warning', () =
 });
 
 test('the markup keeps the password field apart from the erase notice, which starts hidden', () => {
-  const html = fs.readFileSync(path.join(__dirname, '../src/ui/web/templates/reform.html'), 'utf8');
+  const html = require("./reform_views.cjs").template();
   const panel = html.slice(html.indexOf('id="gate-panel"'), html.indexOf('</form>', html.indexOf('id="gate-panel"')));
   const entry = panel.slice(panel.indexOf('id="gate-entry"'), panel.indexOf('id="gate-erase"'));
   assert.match(entry, /id="gate-password"/);

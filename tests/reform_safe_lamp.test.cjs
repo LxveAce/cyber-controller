@@ -12,7 +12,7 @@ const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform
 const start = source.indexOf('  var safetyState');
 const end = source.indexOf('  if (gatePanel) gatePanel.addEventListener("submit"', start);
 assert(start >= 0 && end > start);
-const html = fs.readFileSync(path.join(__dirname, '../src/ui/web/templates/reform.html'), 'utf8');
+const html = require("./reform_views.cjs").template();
 const css = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.css'), 'utf8');
 
 const LAMPS = ['lamp-top', 'armlamp-sel', 'armlamp-op'];

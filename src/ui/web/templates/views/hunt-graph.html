@@ -1,0 +1,22 @@
+    <div class="sub" data-sub="graph" id="subpanel-hunt-graph" role="tabpanel" aria-labelledby="subtab-hunt-graph"><div class="card"><h3><span class="t">Node Graph</span><span class="r">mesh topology &#183; illustrative preview</span></h3>
+      <div class="footnote" style="margin:-4px 0 8px">Illustration of the mesh layout. Live topology renders once a Meshtastic mesh is connected under DEVICE &#9656; Mesh.</div>
+      <div class="mapwrap">
+        <svg viewBox="0 0 1000 320" preserveAspectRatio="xMidYMid meet" role="img" aria-label="mesh node graph">
+          <rect width="1000" height="320" fill="#0b0f14"/>
+          <g stroke="#a371f7" stroke-width="2">
+            <line x1="500" y1="160" x2="250" y2="90" opacity="0.7"/>
+            <line x1="500" y1="160" x2="760" y2="110" opacity="0.7"/>
+            <line x1="500" y1="160" x2="300" y2="250" opacity="0.45" stroke-dasharray="5 5"/>
+            <line x1="760" y1="110" x2="820" y2="240" opacity="0.45" stroke-dasharray="5 5"/>
+          </g>
+          <g font-family="ui-monospace,Consolas,monospace" font-size="12" text-anchor="middle">
+            <g><circle cx="500" cy="160" r="26" fill="#161b22" stroke="#3fb950" stroke-width="2.5"/><text x="500" y="164" fill="#f0f6fc">base</text><text x="500" y="205" fill="#8b949e">this node</text></g>
+            <g><circle cx="250" cy="90" r="22" fill="#161b22" stroke="#a371f7" stroke-width="2"/><text x="250" y="94" fill="#c9d1d9">!7c19</text><text x="250" y="52" fill="#8b949e">trail-1 &#183; 1 hop</text></g>
+            <g><circle cx="760" cy="110" r="22" fill="#161b22" stroke="#a371f7" stroke-width="2"/><text x="760" y="114" fill="#c9d1d9">relay-N</text><text x="760" y="72" fill="#8b949e">direct RF</text></g>
+            <g><circle cx="300" cy="250" r="20" fill="#161b22" stroke="#58a6ff" stroke-width="2"/><text x="300" y="254" fill="#c9d1d9">!22b8</text><text x="300" y="288" fill="#8b949e">via mqtt</text></g>
+            <g><circle cx="820" cy="240" r="20" fill="#161b22" stroke="#58a6ff" stroke-width="2"/><text x="820" y="244" fill="#c9d1d9">!91af</text><text x="820" y="278" fill="#8b949e">2 hops</text></g>
+          </g>
+        </svg>
+        <div class="maplegend"><div class="li"><span class="dot9" style="background:#3fb950"></span>this node</div><div class="li"><span class="dot9" style="background:#a371f7"></span>direct RF &#183; solid link</div><div class="li"><span class="dot9" style="background:#58a6ff"></span>multi-hop &#183; dashed</div></div>
+      </div>
+    </div></div>

@@ -14,6 +14,8 @@ import ast
 import os
 import sys
 
+from reform_views import template
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -35,7 +37,7 @@ def check(name, cond, detail: object = ""):
 def test_offline_metadata_wiring():
     _passed[0] = 0
 
-    html = _read(("..", "src", "ui", "web", "templates", "reform.html"))
+    html = template()
     check("html has offline-data navitem", 'data-view="offline-data" id="railtab-offline-data"' in html, "navitem missing")
     check("html has offline-data view section", 'id="view-offline-data"' in html and 'role="tabpanel"' in html, "view missing")
     check("html view has ARIA link to railtab", 'aria-labelledby="railtab-offline-data"' in html, "aria-labelledby missing")

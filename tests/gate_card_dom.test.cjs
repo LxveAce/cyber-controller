@@ -734,7 +734,7 @@ test('a copy that was wiped offers nothing', async () => {
 // Settings page integration
 
 test('the page gives the card its place and no longer says the gate is set up elsewhere', () => {
-  const html = fs.readFileSync(path.join(__dirname, '../src/ui/web/templates/reform.html'), 'utf8');
+  const html = require("./reform_views.cjs").template();
   const script = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.css'), 'utf8');
   assert.match(html, /<div id="gate-card-root"><\/div>/);

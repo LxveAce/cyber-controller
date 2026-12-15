@@ -1,0 +1,25 @@
+    <div class="sub on" data-sub="console" id="subpanel-operate-console" role="tabpanel" aria-labelledby="subtab-operate-console">
+      <div class="card" style="margin-bottom:12px">
+        <div class="between">
+          <div class="row" style="align-items:center">
+            <span class="muted">Device</span>
+            <select class="field" id="op-device" aria-label="Operate device" style="width:auto"><option value="">no connected device</option></select>
+            <span class="armlamp unsure" id="armlamp-op" role="status" title="The app has not answered whether anything is armed."><span class="d"></span> <span class="lt">NOT SURE</span></span>
+          </div>
+          <span class="dim" id="op-status" style="font-size:11px"></span>
+        </div>
+        <div class="footnote" style="margin-top:8px">Commands come from the selected firmware. Commands that require confirmation prompt before they are sent.</div>
+        <div id="op-target-draft" class="hunt-local-draft" hidden><p id="op-target-draft-text"></p><details><summary>View draft records</summary><ul id="op-target-draft-records"></ul></details><button type="button" class="btn sm" id="op-target-draft-clear">Clear local device drafts</button></div>
+      </div>
+      <div class="split ops">
+        <div class="card">
+          <h3><span class="t">Commands</span><span class="r" id="op-fw">&#8212;</span></h3>
+          <div class="cmdcats" id="op-cmdgrid"><div class="dim" style="font-size:12px">Connect a device (DEVICE &#9656; Dashboard) to load its command set.</div></div>
+        </div>
+        <div class="card">
+          <h3><span class="t">Activity</span><span class="r">shared terminal</span></h3>
+          <div class="term operate-output" id="op-term" role="region" tabindex="0" aria-label="Operate console output"><div class="p">Sent commands and device output appear here.</div></div>
+          <div class="terminput" style="margin-top:8px"><span class="pr">&gt;</span><input class="field mono" id="op-input" aria-label="Raw command" placeholder="type a raw command (danger verbs still confirm)&#8230;"><button class="btn" id="op-send">Send</button></div>
+        </div>
+      </div>
+    </div>

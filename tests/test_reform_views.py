@@ -1,0 +1,72 @@
+"""The page Flask serves must have all the mounts the source fixtures exercise."""
+from html.parser import HTMLParser
+
+import pytest
+from reform_views import WEB, scripts, template
+
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
+from src.security.web_auth import new_csrf_token
+from src.ui.web.app import create_app
+
+
+class Page(HTMLParser):
+    def __init__(self, html):
+        super().__init__()
+        self.ids = []
+        self.scripts = []
+        self.focus = []
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if "id" in attrs:
+            self.ids.append(attrs["id"])
+        if tag == "script":
+            self.scripts.append(attrs)
+        if "tabindex" in attrs:
+            self.focus.append((attrs.get("id"), attrs["tabindex"]))
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+def test_rendered_workspace(monkeypatch, tmp_path, desktop):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    app, _ = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                        desktop_token="test-only" if desktop else None)
+    try:
+        client = app.test_client()
+        with client.session_transaction() as session:
+            session.update(authenticated=True, csrf=new_csrf_token(),
+                           cred_gen=app.extensions["cc_web_credentials"].generation)
+        response = client.get("/reform")
+        assert response.status_code == 200
+        page = Page(response.get_data(as_text=True))
+        source = Page(template())
+        assert page.ids == [name for name in source.ids
+                            if desktop or not name.startswith("desktop-close-")]
+        assert len(set(page.ids)) == len(page.ids)
+        assert page.focus == source.focus
+        assert ("first-run-text", "0") in page.focus
+        nonce = page.scripts[0]["nonce"]
+        assert nonce and f"'nonce-{nonce}'" in response.headers["Content-Security-Policy"]
+        assert all(tag["nonce"] == nonce for tag in page.scripts)
+        expected = list(scripts())
+        assert expected[-2:] == ["reform.js", "desktop_close_notice.js"]
+        if not desktop:
+            expected.pop()
+        assert [tag["src"] for tag in page.scripts if "src" in tag] == [
+            "/static/" + name for name in expected
+        ]
+    finally:
+        app.extensions["cc_begin_close"]()
+        app.extensions["cc_finish_close"]()
+
+
+def test_each_partial_is_included_once():
+    mounted = set()
+    template(mounted=mounted)
+    root = WEB / "templates"
+    assert mounted == {p.relative_to(root).as_posix() for p in root.glob("views/*.html")}

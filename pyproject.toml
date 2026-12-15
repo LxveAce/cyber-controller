@@ -128,6 +128,7 @@ src = [
     "ui/web/static/icons/*",
     "ui/web/static/vendor/*",
     "ui/web/templates/*.html",
+    "ui/web/templates/views/*.html",
 ]
 
 [tool.setuptools.data-files]

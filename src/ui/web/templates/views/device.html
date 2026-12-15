@@ -1,0 +1,17 @@
+  <section class="view on" data-view="device" id="view-device" role="tabpanel" aria-labelledby="railtab-device">
+    <h2 class="view-title visually-hidden" id="heading-device" tabindex="-1">Device</h2>
+    <div class="subtabs" data-tabs="device">
+      <button class="on" data-sub="dash" id="subtab-device-dash" aria-controls="subpanel-device-dash">Dashboard</button>
+      <button data-sub="fw" id="subtab-device-fw" aria-controls="subpanel-device-fw">Firmware</button>
+      <button data-sub="sw" id="subtab-device-sw" aria-controls="subpanel-device-sw">Software OS</button>
+      <button data-sub="mesh" id="subtab-device-mesh" aria-controls="subpanel-device-mesh">Mesh</button>
+    </div>
+
+{% include 'views/device-dash.html' %}
+
+{% include 'views/device-fw.html' %}
+
+{% include 'views/device-sw.html' %}
+
+{% include 'views/device-mesh.html' %}
+  </section>

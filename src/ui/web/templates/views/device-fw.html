@@ -1,0 +1,79 @@
+    <div class="sub" data-sub="fw" id="subpanel-device-fw" role="tabpanel" aria-labelledby="subtab-device-fw">
+      <div class="fw-workspace">
+        <div class="fw-setup" role="region" tabindex="0" aria-label="Firmware setup">
+        <div class="fw-guidance">
+      <div class="notebar warnbar">Flashing writes to the device and cannot be undone mid-write. Pick the target port + a firmware, then Flash. The port must be free (disconnect any serial monitor first).</div>
+      <details class="fw-help notebar"><summary>Download mode help</summary><div tabindex="0" aria-label="Download mode instructions"> many boards (the CYD, and anything with a CP210x/CH340 USB chip) don&#8217;t auto-enter the bootloader. If Flash can&#8217;t connect, <b>hold BOOT</b> (a.k.a. IO0/FLASH), tap EN/RST once, and keep holding BOOT until it connects &#8212; then release. Use a data USB cable, not charge-only.</div></details>
+        </div>
+        <div class="card fw-port-panel">
+          <h3><span class="t">Target Port</span><span class="r">Scan</span></h3>
+          <table class="device-picker-table"><tbody id="fw-ports" tabindex="-1" aria-label="Firmware device selection"><tr><td class="off">scanning ports&#8230;</td></tr></tbody></table>
+          <div class="footnote" id="fw-port-msg" style="margin-top:6px;min-height:14px"></div>
+        </div>
+        <div class="card fw-catalog">
+          <h3><span class="t">Firmware</span><span class="r">{{ flash.flashable | length }} ready to flash</span></h3>
+          <div class="fw-controls" style="display:flex;gap:8px;margin-bottom:8px;align-items:center">
+            <input class="field" id="fw-search" type="search" placeholder="Search firmware&#8230;" aria-label="Search firmware" style="flex:1 1 auto;width:auto;min-width:0">
+            <select class="field" id="fw-cat" aria-label="Filter firmware by category" style="flex:0 0 auto;width:auto;min-width:180px">
+              <option value="">All categories</option>
+              {% for c in flash.cats %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+            <button class="btn sm" id="fw-collapse-all" type="button" title="Collapse or expand all groups">Collapse all</button>
+          </div>
+          <div id="fw-profiles">
+            {# One row shape for both groups: name, how it is flashed, and any danger label. #}
+            {% macro fw_what(row) %}<span class="fwrow-description"><span class="fwrow-name" title="{{ row.name }}">{{ row.name }}</span>{% if row.label and not row.reason %}<span class="chip" style="flex:none">{{ row.label }}</span>{% endif %}{% if row.danger %}<span class="chip" style="flex:none;border-color:#8a6100;color:var(--amber)">{{ row.danger }}</span>{% endif %}</span>{% endmacro %}
+            {% for c in flash.cats %}
+            {% set group = flash.flashable | selectattr('cat','equalto',c) | list %}
+            {% if group %}
+            <details class="fwgroup" open data-cat="{{ c }}">
+              <summary><span class="fwg-name">{{ c }}</span><span class="fwg-count">{{ group | length }}</span></summary>
+              <div class="fwrows">
+                {% for row in group %}
+                <div class="fwrow" data-name="{{ row.name|lower }}" data-cat="{{ row.cat }}">
+                  {{ fw_what(row) }}
+                  <select class="field fw-variant" data-profile="{{ row.name }}" aria-label="Build of {{ row.name }} for your board"><option value="">No build chosen</option></select>
+                  <button class="btn sm green fw-flash" data-profile="{{ row.name }}">Flash</button>
+                </div>
+                {% endfor %}
+              </div>
+            </details>
+            {% endif %}
+            {% endfor %}
+            {% if flash.unavailable %}
+            <details class="fwgroup" data-cat="unavailable">
+              <summary><span class="fwg-name">Not available from this workspace</span><span class="fwg-count">{{ flash.unavailable | length }}</span></summary>
+              <div class="fwrows">
+                {% for row in flash.unavailable %}
+                <div class="fwrow fwrow-unavailable" data-name="{{ row.name|lower }}" data-cat="{{ row.cat }}">
+                  {{ fw_what(row) }}
+                  <span class="fwrow-why footnote">{{ row.reason }}</span>
+                </div>
+                {% endfor %}
+              </div>
+            </details>
+            {% endif %}
+            {% if not flash.flashable and not flash.unavailable %}
+            <div class="off" style="padding:8px">no firmware profiles found</div>
+            {% endif %}
+          </div>
+          <div class="footnote off" id="fw-nomatch" style="display:none">No firmware matches your search.</div>
+          <div class="footnote">Builds load from each firmware&#8217;s own release. With no build chosen, the app uses a sole build only when its checks allow it. It asks you to choose among multiple builds, and says why when the profile&#8217;s board rules accept none.</div>
+        </div>
+        </div><!-- /.fw-setup -->
+        <section class="card fw-output" aria-label="Flash output">
+          <h3><span class="t">Flash output</span></h3>
+          <div class="fw-output-status" role="region" tabindex="0" aria-label="Flash status and recovery help">
+          <div class="row" style="align-items:center;gap:8px;justify-content:space-between"><span class="mono" id="fw-status" style="font-size:12px">idle</span><span class="mono muted" id="fw-pct" style="font-size:12px"></span></div>
+          <div style="margin-top:6px"><div class="progress" style="height:6px;background:#0d1117;border:1px solid var(--bd);border-radius:4px;overflow:hidden"><div id="fw-bar" style="height:100%;width:0;background:var(--acc);transition:width .2s"></div></div></div>
+          <div class="notebar warnbar" id="fw-bootcallout" style="display:none;margin:8px 0 0">&#9888;&#xFE0E; <b>Can&#8217;t connect to the board.</b> It isn&#8217;t in download mode. <b>Hold BOOT</b> (IO0/FLASH), tap EN/RST once, keep holding BOOT until it connects &#8212; then release &amp; Flash again. Use a data USB cable, not charge-only.</div>
+          </div>
+          <div class="term" id="fw-log" role="region" tabindex="0" aria-label="Flash terminal"><div class="p">Pick a port + firmware, then Flash.</div></div>
+        </section>
+      </div>
+{% include 'views/device-fw-downloads.html' %}
+{% include 'views/device-fw-backups.html' %}
+{% include 'views/device-fw-firmware-files.html' %}
+{% include 'views/device-fw-setup.html' %}
+{% include 'views/device-fw-queue.html' %}
+    </div>

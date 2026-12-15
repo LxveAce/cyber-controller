@@ -1,0 +1,13 @@
+    <div class="sub" data-sub="antenna" id="subpanel-operate-antenna" role="tabpanel" aria-labelledby="subtab-operate-antenna"><div class="card"><h3><span class="t">Antenna Length Calculator</span><span class="r">wavelength &#8594; element lengths</span></h3>
+      <div class="footnote" style="margin:-2px 0 10px">Pure math, no radio &#8212; enter a frequency to get the wavelength and cut lengths (full / 5&#8260;8 / half / quarter / eighth) in metric and imperial. Set a velocity factor for real wire (~0.95) or coax (RG-58 ~0.66).</div>
+      <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <input class="field mono" id="ant-freq" aria-label="Frequency" placeholder="e.g. 433 or 2.4GHz" style="width:150px">
+        <select class="field" id="ant-unit" aria-label="Frequency unit" style="width:auto">
+          <option value="mhz" selected>MHz</option><option value="ghz">GHz</option><option value="khz">kHz</option><option value="hz">Hz</option>
+        </select>
+        <span class="muted">VF</span>
+        <input class="field mono" id="ant-vf" aria-label="Velocity factor" value="1.0" style="width:70px" title="Velocity factor 0-1 (1.0 free-space, ~0.95 bare wire, 0.66 RG-58)">
+        <button class="btn acc" id="ant-calc">Calculate</button>
+      </div>
+      <div id="ant-result"><div class="card2">Enter a frequency and press Calculate.</div></div>
+    </div></div>
