@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 # Top-level flags such as _disclaimer_ack share this dict with the settings sections.
 DEFAULTS: dict[str, Any] = {
     "serial": {
+        "default_port": "",
         "default_baud": 115200,
         # Keep the on-disk field in sync with SerialConnection's default. The UI never sets it
         # and device_manager omits the timeout argument.

@@ -2170,10 +2170,18 @@ def create_app(
     _SETTINGS_BAUDS = (9600, 115200, 230400, 460800, 921600)
     _SERIAL_BAUDS = (9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)
 
+    def _live_serial_ports() -> set[str] | None:
+        """Registered ports can outlive their devices. Only a fresh scan confirms presence."""
+        try:
+            return {d.port for d in device_manager.scan_ports() if d.port and d.port == _named_port(d.port)}
+        except Exception:
+            return None
+
     def _settings_public(s: dict) -> dict:
         """A secret-free projection of the settings the reform surface shows."""
         return {
-            "serial": {"default_baud": s["serial"]["default_baud"]},
+            "serial": {"default_baud": s["serial"]["default_baud"],
+                       "default_port": _named_port(s["serial"].get("default_port"))},
             "flash": {"flash_baud": s["flash"]["flash_baud"]},
             "interface": {"mode": s["interface"]["mode"],
                           "theme": s["interface"]["theme"]},
@@ -2295,6 +2303,20 @@ def create_app(
             _put("flash", "flash_baud", iv)
 
         _apply_int("serial", "default_baud", (*_SERIAL_BAUDS, stored["serial"]["default_baud"]))
+        serial = _sec("serial")
+        if "default_port" in serial:
+            port = serial["default_port"]
+            if port != _named_port(port):
+                errors.append("serial.default_port")
+            elif port != stored["serial"].get("default_port"):
+                ports = _live_serial_ports() if port else set()
+                if ports is None:
+                    return jsonify({"ok": False, "errors": ["serial.default_port"],
+                                    "error": "Could not check serial ports. Refresh ports and try again."}), 503
+                if port and port not in ports:
+                    errors.append("serial.default_port")
+                else:
+                    _put("serial", "default_port", port)
         _apply_flash_baud()
         interface = _sec("interface")
         mode = interface.get("mode")
@@ -2339,6 +2361,8 @@ def create_app(
             body = {"ok": False, "errors": errors}
             if vault_problem is not None:
                 body["error"] = vault_problem
+            elif "serial.default_port" in errors:
+                body["error"] = "Refresh ports and choose an available serial port or no preference."
             elif "interface.theme" in errors:
                 body["error"] = "Only Dark is available as a theme."
             return jsonify(body), 400
@@ -3492,6 +3516,11 @@ def create_app(
     @app.route("/api/devices")
     @requires_auth
     def api_devices():
+        if request.args.get("ports") == "live":
+            ports = _live_serial_ports()
+            if ports is None:
+                return jsonify({"error": "Could not list serial ports."}), 503
+            return jsonify([{"port": port} for port in sorted(ports)])
         # The registry can miss boards that were plugged in before startup.
         rows = []
         for d in _devices_for_display():

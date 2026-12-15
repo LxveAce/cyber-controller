@@ -108,11 +108,17 @@ window.CCViews["settings"] = function (ctx) {
 
     var statusEl = document.getElementById("set-status");
     var settingsReady = false, settingsWriting = false, settingsLoading = false, savedShown = false;
+    var portPicker = document.getElementById("set-serial-port");
+    var refreshBtn = document.getElementById("set-refresh-ports");
+    var portStatus = document.getElementById("set-port-status");
+    var savedPort, portRequest = null;
     var settingIds = ["set-serial-baud", "set-flash-baud", "set-theme", "set-wigle-token",
       "set-vault-dir", "set-updates-enabled", "set-confirm-dangerous", "set-suppress-warnings",
       "set-identify-on-connect", "set-secure-container", "set-save", "set-reset"];
     function updateSettingControls() {
       var locked = !settingsReady || settingsWriting || settingsLoading;
+      if (portPicker) portPicker.disabled = locked || savedPort === undefined;
+      if (refreshBtn) refreshBtn.disabled = locked || savedPort === undefined || !!portRequest;
       settingIds.forEach(function (id) {
         var el = document.getElementById(id);
         if (!el) return;
@@ -138,10 +144,50 @@ window.CCViews["settings"] = function (ctx) {
         setStatus("");
       }
     }
-    ["set-serial-baud", "set-flash-baud", "set-theme", "set-vault-dir", "set-wigle-token"].forEach(function (id) {
+    ["set-serial-port", "set-serial-baud", "set-flash-baud", "set-theme", "set-vault-dir", "set-wigle-token"].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) { el.addEventListener("change", markEdited); el.addEventListener("input", markEdited); }
     });
+
+    function showPorts(selected, live) {
+      portPicker.options.length = 1;
+      var choices = new Set(live);
+      if (savedPort) choices.add(savedPort);
+      if (selected) choices.add(selected);
+      choices.forEach(function (name) {
+        var option = document.createElement("option");
+        option.value = name;
+        option.textContent = name + (live && !live.has(name) ? " (not present)" : "");
+        portPicker.add(option);
+      });
+      portPicker.value = selected;
+      if (live) {
+        portStatus.textContent = savedPort && !live.has(savedPort) ? "Saved port " + savedPort + " is not present." :
+          live.size ? "" : "No serial ports found.";
+      }
+    }
+    function refreshPorts() {
+      portStatus.textContent = "Checking serial ports…";
+      var request = getJSON("/api/devices?ports=live");
+      portRequest = request;
+      updateSettingControls();
+      request.then(function (rows) {
+        if (request !== portRequest) return;
+        if (!Array.isArray(rows) || !rows.every(function (row) { return row && typeof row.port === "string" && row.port; })) {
+          throw new Error("Invalid port list");
+        }
+        showPorts(portPicker.value, new Set(rows.map(function (row) { return row.port; })));
+      }).catch(function () {
+        if (request !== portRequest) return;
+        showPorts(portPicker.value, null);
+        portStatus.textContent = "Could not check serial ports. Refresh ports to try again.";
+      }).then(function () {
+        if (request !== portRequest) return;
+        portRequest = null;
+        updateSettingControls();
+      });
+    }
+    if (refreshBtn) refreshBtn.addEventListener("click", refreshPorts);
 
     // Reject incomplete replies before filling any control. Otherwise a
     // partial load can overwrite a draft or leave template defaults looking
@@ -155,6 +201,7 @@ window.CCViews["settings"] = function (ctx) {
       var sections = ["serial", "flash", "interface", "updates", "safety", "security", "vault", "uploads"];
       if (!sections.every(function (name) { return record(s[name]); })) return null;
       if (!Number.isInteger(s.serial.default_baud) ||
+          ((savedPort !== undefined || s.serial.default_port !== undefined) && typeof s.serial.default_port !== "string") ||
           (s.flash.flash_baud !== null && !Number.isInteger(s.flash.flash_baud)) ||
           ["pro", "simple"].indexOf(s.interface.mode) < 0 ||
           s.interface.theme !== "dark" ||
@@ -171,6 +218,11 @@ window.CCViews["settings"] = function (ctx) {
     // Only a complete server reply can replace the last confirmed settings.
     function hydrate(s) {
       if (!s) return;
+      savedPort = s.serial.default_port;
+      if (portPicker && savedPort !== undefined) {
+        showPorts(savedPort, null);
+        refreshPorts();
+      }
       setSelect(document.getElementById("set-serial-baud"), s.serial.default_baud);
       // Missing or null means the firmware supplies its own baud rate.
       setSelect(document.getElementById("set-flash-baud"), s.flash.flash_baud == null ? "auto" : s.flash.flash_baud);
@@ -233,6 +285,9 @@ window.CCViews["settings"] = function (ctx) {
         security: { secure_container: chipOn(document.getElementById("set-secure-container")) },
         vault: { dir: valOf("set-vault-dir") },
       };
+      if (portPicker && savedPort !== undefined && portPicker.value !== savedPort) {
+        body.serial.default_port = portPicker.value;
+      }
       // Only send the token when the user typed a new one (blank field = leave the stored one alone).
       if (tok && tok.value.trim()) body.uploads = { wigle_token: tok.value.trim() };
       return body;

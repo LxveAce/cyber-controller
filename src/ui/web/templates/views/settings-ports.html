@@ -1,1 +1,10 @@
-      <div class="card"><h3><span class="t">Serial Defaults</span></h3><label class="dim" style="font-size:11px">Default baud</label><select class="field" id="set-serial-baud" aria-label="Default baud"><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option><option>230400</option><option>460800</option><option>921600</option></select></div>
+      <div class="card">
+        <h3><span class="t">Serial Defaults</span></h3>
+        <label class="dim" for="set-serial-port">Default serial port</label>
+        <select class="field" id="set-serial-port" aria-describedby="set-port-note set-port-status" disabled><option value="">No preference</option></select>
+        <button type="button" class="btn sm" id="set-refresh-ports" disabled>Refresh ports</button>
+        <div class="dim" id="set-port-status" role="status"></div>
+        <p class="dim" id="set-port-note">Saving a port does not connect to it. Check which board is plugged in before connecting.</p>
+        <label class="dim" for="set-serial-baud" style="font-size:11px">Default baud</label>
+        <select class="field" id="set-serial-baud" aria-label="Default baud"><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option><option>230400</option><option>460800</option><option>921600</option></select>
+      </div>
