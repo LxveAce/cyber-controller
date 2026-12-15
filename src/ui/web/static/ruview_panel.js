@@ -216,6 +216,39 @@
   }
 
   // A failed capability check doesn't establish that an operation is unavailable.
+  const operationKey = "Available means a read succeeded or the server advertised the command in its Allow header. " +
+    "Unavailable means the server returned 404. Unknown means the check was inconclusive.";
+
+  function walkthrough(doc) {
+    const topic = doc.createElement("details");
+    const title = doc.createElement("summary");
+    title.textContent = "RuView walkthrough";
+    topic.appendChild(title);
+    const steps = doc.createElement("ol");
+    steps.className = "field-note";
+    const setup = doc.createElement("li");
+    setup.textContent = "Start your RuView server. To try a simulation instead, run this Docker command on the computer running Cyber Controller. " +
+      "Keep it on 127.0.0.1 because it allows access without a token.";
+    const example = doc.createElement("pre");
+    example.className = "mono ruview-command";
+    example.textContent = SIMULATED;
+    setup.appendChild(example);
+    steps.appendChild(setup);
+    for (const step of [
+      "In RuView, enter the server address and a token if required. For the simulation, use http://127.0.0.1:3000 and leave the token blank.",
+      "To keep a separate profile, enter a new profile name. Choose Save. To switch back, select a saved profile and choose Use profile.",
+      "Wait for the connection message. Check Source and the age of the latest reading. The example should say Simulation. If readings go stale, check that the server is still running.",
+      "Choose Check server operations. It tests reads and asks about commands without running them. " + operationKey,
+      "In Recordings, check support for Start and Stop before you record. The server can still refuse a command. Other commands in Server operations are for reference only.",
+    ]) {
+      const item = doc.createElement("li");
+      item.textContent = step;
+      steps.appendChild(item);
+    }
+    topic.appendChild(steps);
+    return topic;
+  }
+
   function mount(doc, root, deps) {
     const el = (tag, className, content) => {
       const node = doc.createElement(tag);
@@ -323,18 +356,18 @@
     intro.appendChild(el("p", "", "RuView is a Wi-Fi sensing server that you run yourself, on this computer or on your network. " +
       "It reads signal data from Wi-Fi hardware and reports presence and motion, and breathing and heart rate once it is calibrated. " +
       "This view shows what your server reports and works its recorder."));
-    intro.appendChild(el("p", "", "For a first look with no hardware, the RuView project gives this command for a simulated source. " +
-      "Run it, then enter http://127.0.0.1:3000 above."));
-    intro.appendChild(el("pre", "mono ruview-command", SIMULATED));
+    const guide = walkthrough(doc);
     server.box.appendChild(form);
     server.box.appendChild(formNote);
     server.box.appendChild(connection);
     server.box.appendChild(intro);
+    server.box.appendChild(guide);
 
     const capabilities = card("Server operations");
     const checkCapabilities = el("button", "btn sm", "Check server operations");
     checkCapabilities.type = "button";
-    const capabilityNote = el("div", "footnote", "Check this server's operations without running commands.");
+    const capabilityNote = el("div", "footnote");
+    capabilityNote.setAttribute("role", "status");
     const capabilityTable = table("Server operations", ["Operation", "Kind", "Availability"]);
     capabilities.box.appendChild(checkCapabilities);
     capabilities.box.appendChild(capabilityNote);
@@ -391,11 +424,16 @@
     recorder.appendChild(stop);
     recorder.appendChild(refresh);
     const stopNote = el("div", "footnote");
+    const recorderAvailability = el("div", "footnote");
+    recorderAvailability.id = "ruview-recorder-availability";
+    start.setAttribute("aria-describedby", recorderAvailability.id);
+    stop.setAttribute("aria-describedby", recorderAvailability.id);
     const recorderStatus = el("div", "kv ruview-recorder-status");
     recorderStatus.setAttribute("role", "status");
     const recordingsNote = el("div", "footnote");
     const recordingsTable = table("Recordings", ["Name", "Frames", "Size", "Last written"]);
     recordings.box.appendChild(recorder);
+    recordings.box.appendChild(recorderAvailability);
     recordings.box.appendChild(nameNote);
     recordings.box.appendChild(exactNote);
     recordings.box.appendChild(stopNote);
@@ -408,6 +446,21 @@
     const grid = el("div", "ruview-grid");
     [server, capabilities, source, latest, nodes, vitals, recordings].forEach(c => grid.appendChild(c.box));
     root.appendChild(grid);
+
+    function showOperations(note, operations = []) {
+      const status = row => ["available", "unavailable"].includes(row?.status) ? row.status : "unknown";
+      const command = name => status(operations.find(row => row.kind === "command" && row.name === name));
+      fill(capabilityTable, operations.map(row => [text(row.name), text(row.kind), status(row)]), false);
+      capabilityNote.textContent = note;
+      recorderAvailability.textContent = operations.length ?
+        "At the last check, Start recording was " + command("Start recording") + " and Stop recording was " + command("Stop recording") + "." :
+        note;
+    }
+    function resetOperations() {
+      capabilityRequest += 1;
+      showOperations("Choose Check server operations to check support without running commands.");
+    }
+    resetOperations();
 
     function render() {
       const line = connectionLine(view);
@@ -464,6 +517,8 @@
 
     function take(reply) {
       const next = parseState(reply);
+      if (view.loading && !next.configured) guide.open = true;
+      if (view.configured && !next.configured) resetOperations();
       view.loading = false;
       view.configured = next.configured;
       view.reachable = next.reachable;
@@ -524,9 +579,7 @@
             address.input.value ? "Saved." : "Cleared.");
         formNote.style.color = runOnly ? "var(--red)" : "";
         Object.assign(view, { loading: true, readAt: null, recordings: null, recordingsProblem: null });
-        capabilityRequest += 1;
-        fill(capabilityTable, [], false);
-        capabilityNote.textContent = "Check this server's operations without running commands.";
+        resetOperations();
         render();
         if (timer !== null) deps.clearTimeout(timer);
         poll();
@@ -542,9 +595,7 @@
         showProfiles(result.data);
         formNote.textContent = result.data.run_only === true ? "In use now, but not written to disk." : "Profile selected.";
         Object.assign(view, { loading: true, readAt: null, recordings: null, recordingsProblem: null });
-        capabilityRequest += 1;
-        fill(capabilityTable, [], false);
-        capabilityNote.textContent = "Check this server's operations without running commands.";
+        resetOperations();
         render();
         if (timer !== null) deps.clearTimeout(timer);
         poll();
@@ -553,14 +604,15 @@
     });
     checkCapabilities.addEventListener("click", () => {
       const requestId = ++capabilityRequest;
-      capabilityNote.textContent = "Checking server operations…";
+      showOperations("Checking server operations…");
       getJSON("/api/ruview/capabilities").then(reply => {
         if (requestId !== capabilityRequest) return;
         if (!Array.isArray(reply.operations)) throw new Error(UNREADABLE);
-        fill(capabilityTable, reply.operations.filter(isRecord).map(row => [text(row.name), text(row.kind), text(row.status)]), false);
-        capabilityNote.textContent = "Available commands were reported by this server's Allow header. Unknown means it did not confirm support.";
+        const operations = reply.operations.filter(isRecord);
+        if (!operations.length) throw new Error(UNREADABLE);
+        showOperations(operationKey, operations);
       }).catch(() => {
-        if (requestId === capabilityRequest) capabilityNote.textContent = "The app could not check this server's operations.";
+        if (requestId === capabilityRequest) showOperations("The app could not check this server's operations.");
       });
     });
     function doubt() {
@@ -629,6 +681,6 @@
 
   return {
     POLL_MS, STALE_MS, MASK, parseState, parseRecordings, sourceLabel, freshness, connectionLine, shown,
-    latestRows, latestNote, nodeRows, vitalRows, vitalsNote, recordingRows, stopWording, recorderOutcome, bytes, when, mount,
+    latestRows, latestNote, nodeRows, vitalRows, vitalsNote, recordingRows, stopWording, recorderOutcome, bytes, when, walkthrough, mount,
   };
 });

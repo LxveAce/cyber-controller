@@ -60,4 +60,8 @@
   bindDocument("help-recon", "/api/help/recon");
   bindDocument("help-parity", "/api/help/recon", showParity);
   bindDocument("help-terms", "/api/help/terms");
+
+  const ruview = globalThis.CCRuViewPanel.walkthrough(document);
+  ruview.setAttribute("name", "help-topic");
+  document.getElementById("help-parity").after(ruview);
 })();
