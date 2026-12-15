@@ -12,6 +12,22 @@
         <select class="field" id="uf2-drive" aria-label="UF2 bootloader drive" disabled><option value="">Find drives first</option></select>
         <span class="field-note" id="uf2-message" role="status"></span>
       </div>
+      <div class="card" id="sd-images">
+        <h3>SD card images</h3>
+        <p class="field-note">Writing an image overwrites the entire selected drive. Cancellation waits for a safe stop; once writing begins, it runs through readback. Readback compares the image with the card, but does not prove the device will boot.</p>
+        <label for="sd-profile">Image profile</label>
+        <select class="field" id="sd-profile"><option value="">Choose profile</option><option value="pwnagotchi">Pwnagotchi</option><option value="raspyjack">RaspyJack</option></select>
+        <button class="btn sm" id="sd-find-images" type="button">Find images</button>
+        <label for="sd-image">Image release</label>
+        <select class="field" id="sd-image" disabled><option value="">Find images first</option></select>
+        <button class="btn sm" id="sd-find-drives" type="button">Find removable drives</button>
+        <label for="sd-drive">Target drive</label>
+        <select class="field" id="sd-drive" disabled><option value="">Find drives first</option></select>
+        <p class="field-note" id="sd-review" role="status">Choose an image and drive to review the write.</p>
+        <button class="btn sm" id="sd-write" type="button" disabled>Review and write image</button>
+        <button class="btn sm" id="sd-cancel" type="button" hidden>Request safe stop</button>
+        <p class="field-note" id="sd-status" role="status"></p>
+      </div>
         </div>
         <div class="card fw-port-panel">
           <h3><span class="t">Target Port</span><span class="r">Scan</span></h3>

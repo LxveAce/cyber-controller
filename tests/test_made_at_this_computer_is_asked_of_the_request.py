@@ -27,6 +27,7 @@ from werkzeug.test import EnvironBuilder  # noqa: E402
 
 from src.config import settings as app_settings  # noqa: E402
 from src.core import backup, firmware_files, host_shell  # noqa: E402
+from src.core.backends import sd_backend  # noqa: E402
 from src.core.capture_store import CaptureStore  # noqa: E402
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
@@ -40,7 +41,7 @@ from src.models.device import Device  # noqa: E402
 from src.security import access_gate, web_auth, win_acl  # noqa: E402
 from src.security import physical_key as pk  # noqa: E402
 from src.security.audit_trail import AuditTrail  # noqa: E402
-from src.ui.web import activity_api, diagnostics_api, gate_api  # noqa: E402
+from src.ui.web import activity_api, board_api, diagnostics_api, gate_api  # noqa: E402
 from src.ui.web import app as webapp  # noqa: E402
 from tests.support.gate_home import GateHome  # noqa: E402
 
@@ -702,6 +703,23 @@ def field_row(route, method, path, body=None):
     return row
 
 
+@sweeps("api_sd_write")
+def sd_write_row(asked):
+    check = board_api.asked_here
+    stop = stops(asked.reached, "api_sd_write")
+
+    def before_work(*args, **kwargs):
+        check(*args, **kwargs)
+        stop()
+
+    made = asked.make()
+    asked.monkeypatch.setattr(board_api, "asked_here", before_work)
+    answer = made.ask("/api/sd/write", "POST", json={"confirm": True})
+    if asked.reached:
+        assert answer.status_code == 418
+    return refused_as_not_here(answer)
+
+
 FIELD = [
     field_row("uploads_test", "POST", "/api/uploads/test", {"service": "wigle"}),
     field_row("uploads_stats_refresh", "POST", "/api/uploads/stats/refresh", {"service": "wigle"}),
@@ -772,6 +790,9 @@ ENDPOINTS = [
      (DeviceManager, "list_devices")),
     ("api_backups", "GET", "/api/backups", {}, (backup, "known")),
     ("api_uf2_drives", "GET", "/api/uf2/drives", {}, (FlashEngine, "uf2_drives")),
+    ("api_sd_drives", "GET", "/api/sd/drives", {}, (sd_backend, "detect_sd_cards")),
+    ("api_sd_images", "GET", "/api/sd/images?profile=pwnagotchi", {},
+     (sd_backend, "discover_images")),
     ("api_backup_check", "POST", "/api/backups/check", {"json": {"name": "kept.bin"}}, (backup, "path_of")),
     ("api_backup_delete", "DELETE", "/api/backups/kept.bin", {}, (backup, "delete")),
     ("api_restore", "POST", "/api/restore",
@@ -823,7 +844,7 @@ def endpoint_row(route, method, path, sent, first):
 
 #: Every row of the sweep: one for each route and socket event that asks whether the request
 #: was made at this computer.
-SWEPT = HELD + ASKED_NOW + FIELD + [
+SWEPT = HELD + ASKED_NOW + FIELD + [sd_write_row] + [
     endpoint_row(*endpoint) for endpoint in ENDPOINTS
     if endpoint[0] not in {row.route for row in HELD}]
 

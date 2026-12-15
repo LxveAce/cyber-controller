@@ -25,10 +25,11 @@ import os
 import secrets
 from typing import Any, Callable
 
-from flask import jsonify, session
+from flask import jsonify, request, session
 
 from src.core import backup as flash_backups
 from src.core import firmware_files, flash_backends, flash_engine, safety
+from src.core.backends import sd_backend
 from src.core.cyd_detect import VARIANT_LABELS
 from src.ui.web.gate_api import asked_here, refusals, sent
 
@@ -76,6 +77,99 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
     def api_uf2_drives():
         asked_here(local_only, behind_proxy, "UF2 bootloader drives are listed")
         return jsonify({"drives": engine.uf2_drives()})
+
+    @app.route("/api/sd/drives")
+    @requires_auth
+    @refusals
+    def api_sd_drives():
+        asked_here(local_only, behind_proxy, "SD image drives are listed")
+        cards = sd_backend.detect_sd_cards(lambda _line: None)
+        fields = ("device", "name", "size", "bus", "identity", "medium_id", "disk_id",
+                  "removable", "system", "boot", "fixed", "labels", "labels_known")
+        selected = [{key: card.get(key) for key in fields} for card in cards
+                    if card.get("identity") and card.get("removable") and
+                    card.get("fixed") is not True and
+                    not card.get("system") and not card.get("boot") and
+                    card.get("size", 0) < sd_backend._MAX_SD_BYTES]
+        session["sd_drives"] = selected[:6]
+        return jsonify({"drives": [{"device": card["device"], "name": card["name"],
+                                    "size": card["size"], "bus": card["bus"]}
+                                   for card in session["sd_drives"]],
+                        "permission": sd_backend.raw_write_permission_reason()})
+
+    @app.route("/api/sd/images")
+    @requires_auth
+    @refusals
+    def api_sd_images():
+        asked_here(local_only, behind_proxy, "SD image releases are looked up")
+        profile = str(request.args.get("profile", ""))
+        if profile not in ("pwnagotchi", "raspyjack"):
+            return jsonify({"error": "Choose a supported SD image profile."}), 400
+        try:
+            images = sd_backend.discover_images(profile, lambda _line: None)
+        except Exception:
+            return jsonify({"error": "Could not look up image releases."}), 503
+        return jsonify({"images": images})
+
+    @app.route("/api/sd/write", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def api_sd_write():
+        asked_here(local_only, behind_proxy, "An SD image is written")
+        if limited():
+            return jsonify({"error": "rate limited"}), 429
+        data = body()
+        if data.get("confirm") is not True:
+            return word_asked("sd-image", "This overwrites the entire selected drive.")
+        profile, device = data.get("profile"), data.get("device")
+        if profile not in ("pwnagotchi", "raspyjack") or not isinstance(device, str):
+            return jsonify({"error": "Choose a supported image and drive."}), 400
+        cards = session.get("sd_drives", [])
+        selected = [card for card in cards if card.get("device") == device]
+        if len(selected) != 1:
+            return jsonify({"error": "Refresh and choose the drive again."}), 409
+        expected = selected[0]
+        if engine.is_port_busy(device):
+            return busy(device)
+        try:
+            images = sd_backend.discover_images(profile, lambda _line: None)
+        except Exception:
+            return jsonify({"error": "Could not check the image release."}), 503
+        matches = [image for image in images if image.get("name") == data.get("image")]
+        if len(matches) != 1 or matches[0].get("url") != data.get("url"):
+            return jsonify({"error": "The image changed. Look up releases again."}), 409
+        asset = matches[0]
+        work_id = secrets.token_hex(4)
+        audit("sd_image", user=session.get("user"), profile=profile)
+
+        def run():
+            phase = "preparing"
+            last_message = ""
+            def progress(percent, message):
+                nonlocal phase
+                nonlocal last_message
+                if message:
+                    last_message = message
+                if message.startswith("[sd] writing"):
+                    phase = "writing"
+                elif message.startswith("[sd] verifying"):
+                    phase = "readback"
+                emit("sd_progress", {"work": work_id, "device": device,
+                                     "phase": phase, "percent": percent, "message": message})
+            try:
+                ok = engine.flash_sd_image(profile, asset, device, progress_callback=progress,
+                                           confirmed=True, verify=True, expected_target=expected,
+                                           work_id=work_id)
+                message = "Readback matched the image." if ok else (
+                    last_message or "Image job ended before a result was reported.")
+            except Exception as failed:
+                ok, message = False, last_message or str(failed)
+            emit("sd_progress", {"work": work_id, "device": device, "done": True,
+                                 "verified": ok, "message": message})
+
+        dispatch(run, f"sd image on {device}", kind="sd-image", target=device)
+        return jsonify({"work": work_id, "device": device})
 
     def word_asked(what: str, message: str):
         """The answer that asks for the word that something destructive is meant."""

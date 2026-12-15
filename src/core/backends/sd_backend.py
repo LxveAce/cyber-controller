@@ -1082,7 +1082,8 @@ def sd_cache_dir() -> str:
 def flash_sd(profile_id: str, asset: Dict, device: str, on_line: Line,
              on_progress: Optional[Callable[[float], None]] = None,
              confirmed: bool = False, verify: bool = True,
-             before_open: Optional[Callable[[], None]] = None) -> int:
+             before_open: Optional[Callable[[], None]] = None,
+             expected_target: Optional[Dict] = None) -> int:
     """Full pipeline: download -> decompress -> write -> verify. Returns 0 on success.
     *before_open* is handed to :func:`write_image`."""
     if not confirmed:
@@ -1098,6 +1099,8 @@ def flash_sd(profile_id: str, asset: Dict, device: str, on_line: Line,
 
     on_line(f"[sd] writing to {device}...")
     kwargs = {"before_open": before_open} if before_open is not None else {}
+    if expected_target is not None:
+        kwargs["expected_target"] = expected_target
     rc = write_image(img_path, device, on_line, on_progress, confirmed=True, **kwargs)
     if rc != 0:
         on_line(f"[sd] write FAILED (exit {rc})")

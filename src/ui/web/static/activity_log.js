@@ -156,6 +156,7 @@
       (said(d.to_firmware) ? ". The earlier name " + said(d.to_firmware) + " is back." :
         ". The firmware is unknown."),
     flash: d => "Started flashing" + named(d.profile) + named(d.port, " to ") + ".",
+    sd_image: () => "An SD card image was requested.",
     board_read: d => "Asked esptool what chip the board" + on(d) + " has.",
     backup: d => "Started a backup of the board" + on(d) + ".",
     backup_delete: d => "Deleted the backup" + named(d.name) + ".",

@@ -2636,6 +2636,8 @@ class FlashEngine:
         *,
         confirmed: bool = False,
         verify: bool = True,
+        expected_target: dict | None = None,
+        work_id: str = "",
     ) -> bool:
         """Image a Raspberry-Pi SD firmware to a removable *device*: download -> decompress ->
         block-write -> read-back verify, via the hardened :mod:`sd_backend` pipeline.
@@ -2661,13 +2663,14 @@ class FlashEngine:
 
         try:
             # Reserve the card across the write. Jobs on different cards can still run together.
-            with self._port_guard(device, "sd-image"):
+            with self._port_guard(device, "sd-image", work_id):
                 with self._lock:
                     self._status = FlashStatus.FLASHING
                 try:
+                    kwargs = {"expected_target": expected_target} if expected_target is not None else {}
                     rc = sd_backend.flash_sd(profile_id, asset, device, on_line, on_progress,
                                              confirmed=True, verify=verify,
-                                             before_open=before_open)
+                                             before_open=before_open, **kwargs)
                     ok = rc == 0
                 except _StoppedBeforeTheDrive:
                     on_line(_cancelled("flash"))
