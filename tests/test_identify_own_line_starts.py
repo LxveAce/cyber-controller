@@ -18,6 +18,9 @@ WIRE_LINES = {
     "ghost esp": "Ghost ESP",
     "rtl_halblemacinit": "RTL_HalBleMacInit",
     "amebad": "AmebaD",
+    "@h,1,": "@H,1,a1b2c3d4e5f6,1.3.0,0.2,8,0,c5-8mb,wifi24+wifi5+ble+espnow,US,4,idle*5A",
+    "alert ": "ALERT Flipper: Flipper Zero / -61 dBm / name",
+    "badge_info ": "BADGE_INFO 2.4.1",
 }
 
 

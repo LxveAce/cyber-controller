@@ -135,8 +135,10 @@ class QuartermasterNodeProtocol(BaseProtocol):
                         "Tell the board which pin its light is on, or that it has none",
                         args=",none | ,<kind>,<gpio>[,<active_low>]"),
             CommandInfo("#REBOOT", _NODE, "Restart the board"),
-            CommandInfo("#HUB", _HUB, f"Make this board the hub of a group. {HUB_NOTE}",
-                        args=",<channel>,<psk>"),
+            # The key's placeholder is in the name: the activity log reads names to learn where
+            # a command carries a secret, and cuts the key from a hub line there.
+            CommandInfo("#HUB,<channel>,<psk>", _HUB,
+                        f"Make this board the hub of a group. {HUB_NOTE}"),
             CommandInfo("#PAIR", _HUB, f"Let boards ask to join the hub for a while. {HUB_NOTE}",
                         args="[,<seconds>]"),
             CommandInfo("#ADMIT", _HUB, f"Take a board that asked into the hub. {HUB_NOTE}",

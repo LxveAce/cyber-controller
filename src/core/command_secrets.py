@@ -25,7 +25,9 @@ kept from one run to the next.
 
 A command is split at every space and, for an AT command, at every comma, whatever quotes it has.
 A firmware that reads quotes sees fewer and longer words than that, never more, so the cut falls
-at the start of the password or before it and never after. A flag joined to its value by an
+at the start of the password or before it and never after. A Quartermaster node command
+(``#HUB,6,<key>*5A``) is split at every comma and at the ``*`` of its checksum as well, an empty
+argument still counting as one, as the node counts it. A flag joined to its value by an
 equals sign, ``join -a 0 -p=x``, is read as the flag with the value after it, so the password is
 cut there too, but only for a flag the command's own table entry reads: ``apcred -x=Guest`` is a
 network's name and no password. Held against a password, the value of any such flag is a word
@@ -67,6 +69,10 @@ _PLACEHOLDER = re.compile(r"[<\[]([^<>\[\]]*)[>\]]")
 _NAME = re.compile(r"-{0,2}[A-Za-z][A-Za-z0-9_-]*")
 _WORD = re.compile(r"\S+")
 _AT = re.compile(r"\s*AT\+", re.IGNORECASE)
+#: A Quartermaster node command starts with ``#`` and its name. No other firmware's does.
+_NODE = re.compile(r"\s*#[A-Za-z]")
+#: What ends an argument of a node command: a comma, or the ``*`` its checksum follows.
+_NODE_END = re.compile(r"[,*]")
 #: Split on spaces, commas and equals signs so an embedded AT command is still checked.
 _PART = re.compile(r"[^\s,=]+")
 #: The quotes and white space at an end of a field, left aside when it is held against a password.
@@ -77,7 +83,7 @@ def _fields(line: str, joined: frozenset[str] | None = None) -> list[tuple[int, 
     """*line* as its fields, each with where it starts. An AT command is its name and the
     arguments between its commas. Any other line is its words, and a flag joined to its value by
     an equals sign (``-p=x``) is two of them, the flag and the value: every such flag, or only
-    those of *joined*, in small letters."""
+    those of *joined*, in small letters. The words of a node command are cut at its commas too."""
     if not _AT.match(line):
         words = []
         for found in _WORD.finditer(line):
@@ -89,13 +95,25 @@ def _fields(line: str, joined: frozenset[str] | None = None) -> list[tuple[int, 
             words.append((found.start(), flag))
             if value:
                 words.append((found.start() + len(flag) + 1, value))
-        return words
+        return _node_fields(words) if _NODE.match(line) else words
     name, equals, arguments = line.partition("=")
     fields = [(len(name) - len(name.lstrip()), name.strip())]
     start = len(name) + 1
     for argument in arguments.split(",") if equals else ():
         fields.append((start, argument))
         start += len(argument) + 1
+    return fields
+
+
+def _node_fields(words: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """*words* of a node command as its fields: each cut at its commas and at the ``*`` of a
+    checksum. What stands between two commas is a field when it is empty too: the node counts
+    its arguments so, and takes ``#HUB,,<key>`` for a key with no channel before it."""
+    fields = []
+    for start, word in words:
+        for part in _NODE_END.split(word):
+            fields.append((start, part))
+            start += len(part) + 1
     return fields
 
 
@@ -166,7 +184,15 @@ def password_start(line: str) -> int | None:
     fields = [(found.start(), found.group()) for found in _PART.finditer(line)]
     firsts = {head[0] for head, _flag, _offset in _rules()}
     begins = [index for index, (_start, text) in enumerate(fields) if text.lower() in firsts]
-    return min(_table_starts(fields, begins), default=None)
+    starts = list(_table_starts(fields, begins))
+    if "#" in line:
+        # That split loses an empty argument, and a node command may have one before its key.
+        # Such a command is one word of the line, so each is read again as the command it is.
+        for word in _WORD.finditer(line):
+            if _NODE.match(word.group()):
+                starts += (word.start() + at
+                           for at in _table_starts(_fields(word.group()), (0,)))
+    return min(starts, default=None)
 
 
 @lru_cache(maxsize=1)

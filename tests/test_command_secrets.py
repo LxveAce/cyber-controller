@@ -27,6 +27,7 @@ CARRY_A_PASSWORD = {
               "crypto decrypt_from_file <path> <pwd>", "crypto encrypt_to_file <path> <pwd>",
               "crypto type_from_file <path> <pwd>"},
     "esp_at": {'AT+CWSAP="<ssid>","<pwd>",<chl>,<ecn>'},
+    "quartermaster-node": {"#HUB,<channel>,<psk>"},
 }
 
 
@@ -47,10 +48,11 @@ def typed(entry: str) -> str:
 
 
 def before_the_password(command: str) -> str:
-    """*command* up to the field its password is in: the last space before it, or for an AT
-    command the last comma or the equals sign."""
+    """*command* up to the field its password is in: the last space before it, for an AT
+    command the last comma or the equals sign, for a node command the last comma."""
     before = command[:command.index(PASSWORD)]
-    separators = "=," if command.upper().startswith("AT+") else " "
+    separators = ("=," if command.upper().startswith("AT+")
+                  else "," if command.startswith("#") else " ")
     return before[:max(before.rfind(separator) for separator in separators) + 1]
 
 

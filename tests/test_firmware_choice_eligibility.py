@@ -125,6 +125,8 @@ def test_every_registered_firmware_needs_a_line_command_and_a_stop_row_for_hand_
         "drone-mesh": False,
         "csi-sensor": False,
         "esp_at": False,
+        "quartermaster-node": True,
+        "dragon-detector": False,
         "generic": False,
         "raw": False,
     }
