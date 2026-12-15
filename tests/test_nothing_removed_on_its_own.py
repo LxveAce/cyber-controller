@@ -186,6 +186,24 @@ REMOVALS = {
         "_parse_number": Removal(NOT_DATA, {"a slice kept": 1},
                                  "A size's K or M read off its text."),
     },
+    "src/core/field/files.py": {
+        "atomic_write": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
+                                "A complete new copy replaces the old one, or the unfinished "
+                                "temp file goes if the write fails."),
+        "promote": Removal(WRITES_ITS_NEW_COPY, {"rename": 1, "unlink": 1},
+                           "A finished part file takes a final name no file has."),
+        "remove_tree": Removal(A_PERSONS_ACT, {"rmtree": 1},
+                               "A folder the person asked to remove."),
+        "remove_file": Removal(A_PERSONS_ACT, {"unlink": 1},
+                               "A file the person asked to remove."),
+        "LiveRing.add": Removal(A_LIVE_LIST, {"popleft": 1},
+                                "The oldest live item makes room for the next one.", "dropped"),
+        "BoundedTable.put": Removal(A_LIVE_LIST, {"popitem(last=False)": 1},
+                                    "The lowest ranked live row makes room for a new key.",
+                                    "retired"),
+        "LineBuffer.feed": Removal(NOT_DATA, {"del a slice": 1},
+                                   "Bytes of a line already handed on or counted as too long."),
+    },
     "src/core/firmware_artifact.py": {
         "_copy_verified_file": Removal(NOT_DATA, {"a slice kept": 1},
                                        "The bytes of a copy that are still to be written."),
@@ -806,7 +824,8 @@ def test_a_live_list_counts_what_went_and_gives_the_count():
                                       next(iter(REMOVALS[file][place].kinds)))]
 
     assert not without, f"a live list with no count of what went, given as 'dropped': {without}"
-    assert len(lists) == 4, "targets, BLE reports, Meshtastic messages and survey sightings"
+    assert len(lists) == 6, (
+        "targets, BLE reports, Meshtastic messages, survey sightings, field ring and field table")
 
 
 def test_the_reading_finds_each_kind_by_its_place():

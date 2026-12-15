@@ -109,6 +109,40 @@ def recon_dir() -> Path:
     return d
 
 
+def _field_dir(variable: str, folder: str) -> Path:
+    override = os.environ.get(variable)
+    path = Path(override) if override else config_dir() / folder
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        log.debug("could not create field storage folder")
+    return path
+
+
+def drive_dir() -> Path:
+    return _field_dir("CC_DRIVE_DIR", "drive")
+
+
+def sdr_dir() -> Path:
+    return _field_dir("CC_SDR_DIR", "sdr")
+
+
+def aircraft_dir() -> Path:
+    return _field_dir("CC_AIRCRAFT_DIR", "aircraft")
+
+
+def alerts_dir() -> Path:
+    return _field_dir("CC_ALERTS_DIR", "alerts")
+
+
+def uploads_dir() -> Path:
+    return _field_dir("CC_UPLOADS_DIR", "uploads")
+
+
+def qm_import_dir() -> Path:
+    return _field_dir("CC_QM_IMPORT_DIR", "qm-import")
+
+
 def _version_file() -> Path:
     return _CONFIG_DIR / ".installed_version"
 

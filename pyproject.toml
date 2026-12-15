@@ -60,6 +60,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+radio = ["bleak>=0.22", "pyusb>=1.2"]
 web = ["flask>=3.0", "flask-socketio>=5.3"]
 # Linux pywebview needs an explicit renderer. Keep one Qt binding (Qt5) across the launcher,
 # pywebview and the direct Qt shell; installing plain pywebview supplies neither Linux backend.
@@ -112,10 +113,13 @@ src = [
     # Where each table comes from. The Bluetooth one holds the licence its source asks to be
     # passed on with the table.
     "config/*.SOURCE.md",
+    "config/alerts/*.json",
     "config/dms_partitions/*.csv",
+    "config/lora/*.json",
     "config/maps/*.geojson",
     "config/probes/*.bin",
     "config/profiles/*.json",
+    "config/sdr/*.json",
     "config/wordlists/*.md",
     "config/wordlists/*.txt",
     "core/default_macros/*.json",

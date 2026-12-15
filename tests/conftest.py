@@ -207,10 +207,16 @@ _DEVICE_TOOLS = {
     "upload_image_tool_macos": (), "cc2538-bsl": (), "adafruit-nrfutil": (), "nrfutil": (),
     # A device on USB.
     "dfu-util": (), "hackrf_spiflash": (), "qflipper-cli": (), "qflipper": (), "adb": (),
+    "rtl_433": ("--version",), "rtl_power": ("--help",), "rtl_sdr": ("--help",),
+    "rtl_test": ("--help",), "rtl_fm": ("--help",), "rtl_adsb": ("--help",),
+    "readsb": ("--version",), "dump1090": ("--help",), "dump1090-fa": ("--help",),
+    "hackrf_info": ("--help",), "hackrf_sweep": ("--help",),
     # A drive.
     "dd": (), "umount": (), "diskutil": ("list", "info"),
     # The network, and the table of who is on it.
     "nmap": ("--version", "-V", "--help", "-h"),
+    "tshark": ("--version",), "iw": ("--version",), "nmcli": ("--version",),
+    "netsh": (), "timedatectl": ("--version",),
     "ip": ("neigh", "neighbour", "neighbor"), "arp": ("-a", "-an"),
     # The air: the programs of the aircrack-ng suite that send, listen or serve one that does.
     "aireplay-ng": (), "airbase-ng": (), "airodump-ng": (), "airserv-ng": (), "airtun-ng": (),

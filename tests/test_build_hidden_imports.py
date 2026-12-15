@@ -14,14 +14,18 @@ from pathlib import Path
 
 import pytest
 
+from src.ui.web.field_wiring import SERVICE_MODULES
+
 ROOT = Path(__file__).resolve().parents[1]
+FIELD_SERVICES = tuple(name for name in SERVICE_MODULES.values()
+                       if ROOT.joinpath(*name.split(".")).with_suffix(".py").is_file())
 QT_WEB = ("PyQt5.QtWebEngineWidgets", "PyQt5.QtWebEngineCore")
 MANDATORY_QT = ("PyQt5", "PyQt5.sip", "PyQt5.QtCore", "PyQt5.QtGui", "PyQt5.QtWidgets",
                 "PyQt5.QtSvg", "PyQt5.QtWebChannel", "PyQt5.QtNetwork", "PyQt5.QtPrintSupport")
 HIDDEN = ("serial", "serial.tools.list_ports", "src.ui.dialogs", *MANDATORY_QT, *QT_WEB,
-          "src.ui.launcher")
+          "src.ui.launcher", *FIELD_SERVICES)
 WINDOWS_HIDDEN = ("serial", "serial.tools.list_ports", "src.ui.dialogs",
-                  "src.ui.native.chooser_dialog", "src.ui.native.gate_dialog")
+                  "src.ui.native.chooser_dialog", "src.ui.native.gate_dialog", *FIELD_SERVICES)
 
 
 @pytest.fixture(scope="module")
@@ -135,6 +139,8 @@ def test_nothing_the_app_starts_is_imported_by_a_computed_name():
     known = {
         # Every protocol module it can name is also imported by a statement at the top of the file.
         "src/protocols/__init__.py",
+        # The web package is collected whole and each field service is a hidden import.
+        "src/ui/web/field_wiring.py",
     }
     found = {path.relative_to(ROOT).as_posix()
              for path in (ROOT / "src").rglob("*.py")

@@ -1,0 +1,114 @@
+import sys
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
+
+import pytest
+
+from src.core import install
+from src.core.field import files
+from src.ui.web.app import create_app
+from src.ui.web.field_wiring import SERVICE_MODULES, FieldContext
+
+
+def test_field_state_requires_sign_in():
+    app, _ = create_app(MagicMock(), MagicMock(), MagicMock(), MagicMock(),
+                        desktop_token="single-use")
+    try:
+        guest = app.test_client()
+        signed_in = app.test_client()
+        assert signed_in.get("/desktop-auth?token=single-use").status_code == 302
+        families = ("drive", "geo", "hostradio", "scanners", "qm/import", "qm/link",
+                    "sdr", "sdr/listen", "aircraft", "lora", "alerts", "uploads")
+        for i, family in enumerate(families, 1):
+            path = f"/api/{family}/state"
+            peer = {"REMOTE_ADDR": f"127.0.0.{i}"}
+            assert guest.get(path, environ_overrides=peer).status_code == 401, family
+            assert signed_in.get(path).status_code == 200, family
+    finally:
+        app.extensions["cc_begin_close"]()
+        app.extensions["cc_finish_close"]()
+
+
+def test_services_build_once_and_close_after_their_users(monkeypatch):
+    calls = []
+    ctx = FieldContext(
+        requires_auth=Mock(), requires_csrf=Mock(), requires_csrf_header=Mock(),
+        audit=Mock(), limited=Mock(), starting=Mock(), local_only=True, behind_proxy=False,
+        load_settings=Mock(), patch_settings=Mock(), device_manager=None, event_bus=None,
+        ingestor=None, gps_tracker=None, health=Mock(), vault=Mock(), work_dispatch=Mock(),
+        app_version="test",
+    )
+
+    def build_drive(ctx):
+        ctx.service("drive_store")
+        ctx.service("boards")
+        return SimpleNamespace(close=lambda: calls.append("drive"))
+
+    store = SimpleNamespace(cancel_all=lambda: calls.append("stop"),
+                            close=lambda: calls.append("store"))
+    broken = Mock(side_effect=ValueError)
+    builders = {"drive": Mock(side_effect=build_drive), "drive_store": lambda ctx: store,
+                "boards": lambda ctx: object(), "hostradio": broken}
+    for name, build in builders.items():
+        monkeypatch.setitem(sys.modules, SERVICE_MODULES[name], SimpleNamespace(build=build))
+
+    assert ctx.service("unknown") is None
+    assert ctx.service("drive") is ctx.service("drive")
+    builders["drive"].assert_called_once_with(ctx)
+    assert ctx.service("hostradio") is None
+    assert ctx.service("hostradio") is None
+    assert ctx.build_failures == 1
+    broken.assert_called_once_with(ctx)
+    ctx.stop_all()
+    ctx.close_all()
+    assert calls == ["stop", "drive", "store"]
+
+
+def test_store_overrides_open_separate_folders(tmp_path, monkeypatch):
+    for folder in (install.drive_dir, install.sdr_dir, install.aircraft_dir, install.alerts_dir,
+                   install.uploads_dir, install.qm_import_dir):
+        target = tmp_path / folder.__name__
+        monkeypatch.setenv(f"CC_{folder.__name__.upper()}", str(target))
+        assert folder() == target
+        assert target.is_dir()
+
+
+def test_finished_file_never_overwrites_another(tmp_path):
+    part = tmp_path / "track.part"
+    final = tmp_path / "track"
+    files.atomic_write(part, b"00")
+    assert files.append_bytes(part, b"\n") == 1
+    files.write_at(part, 0, b"01")
+    assert files.append_lines(part, ["two", "three\n"]) == 2
+    files.promote(part, final)
+    assert final.read_bytes() == b"01\ntwo\nthree\n"
+    assert not part.exists()
+    files.atomic_write(part, b"new")
+    with pytest.raises(FileExistsError):
+        files.promote(part, final)
+    assert part.read_bytes() == b"new"
+    assert final.read_bytes() == b"01\ntwo\nthree\n"
+
+
+def test_live_views_count_missed_rows_and_retire_by_rank():
+    ring = files.LiveRing(2)
+    table = files.BoundedTable(2, lambda row: (row["rank"],))
+    for n in (2, 1, 3):
+        row = {"rank": n}
+        ring.add(row)
+        table.put(n, row)
+    page = ring.since(0)
+    assert page.rows == ring.items() == [{"rank": 1}, {"rank": 3}]
+    assert page.next_cursor == 3 and page.dropped == ring.dropped == 1
+    assert ring.since(1).dropped == 0
+    assert not ring.since(page.next_cursor).rows
+    assert table.retired == 1 and table.get(1) is None
+    assert table.rows() == [{"rank": 2}, {"rank": 3}]
+
+
+def test_long_line_is_dropped_once_through_its_newline():
+    lines = files.LineBuffer(3)
+    assert lines.feed(b"abc\r") == []
+    assert lines.feed(b"\n1234") == ["abc"]
+    assert lines.feed(b"567\nok\n") == ["ok"]
+    assert lines.dropped == 1

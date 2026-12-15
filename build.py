@@ -220,6 +220,10 @@ def _assemble_command(onedir: bool, *, available=_module_available,
     profiles_dir = _ROOT / "src" / "config" / "profiles"
     if profiles_dir.is_dir():
         cmd.extend(["--add-data", f"{profiles_dir}{sep}src/config/profiles"])
+    for folder in ("sdr", "lora", "alerts"):
+        field_dir = _ROOT / "src" / "config" / folder
+        if field_dir.is_dir():
+            cmd.extend(["--add-data", f"{field_dir}{sep}src/config/{folder}"])
 
     # PyInstaller skips .bin files. Detect board needs the merged CYD probe image.
     probes_dir = _ROOT / "src" / "config" / "probes"
@@ -364,6 +368,13 @@ def _assemble_command(onedir: bool, *, available=_module_available,
     # Collect web modules even when they have no direct imports. Outside Windows the chooser,
     # gate dialog and icon come in through their imports. The unused Qt tab window stays out.
     cmd.extend(["--collect-submodules", "src.ui.web"])
+
+    # Field services load on demand, so PyInstaller cannot follow their imports.
+    from src.ui.web.field_wiring import SERVICE_MODULES
+
+    for module in SERVICE_MODULES.values():
+        if _ROOT.joinpath(*module.split(".")).with_suffix(".py").is_file():
+            cmd.extend(["--hidden-import", module])
 
     cmd.append(str(_ENTRY))
     return cmd

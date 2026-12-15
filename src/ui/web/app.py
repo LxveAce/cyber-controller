@@ -77,6 +77,7 @@ from src.ui.web import (
     board_api,
     diagnostics_api,
     downloads_api,
+    field_wiring,
     firmware_files_api,
     flash_list_api,
     gate_api,
@@ -195,6 +196,7 @@ def create_app(
     recon=None,
     clock: Callable[[], float] | None = None,
     analyzer_ingestor: Any = None,
+    field: Callable[..., field_wiring.FieldContext] | None = None,
 ) -> tuple[Flask, SocketIO]:
     """Return the Flask app and SocketIO server.
 
@@ -206,17 +208,12 @@ def create_app(
     including the app's auth and CSRF decorators. *capture_store* is the optional CaptureStore
     shared with the hub.
 
-    ``capture_store`` (optional): the shared CaptureStore from the cross-comm spine. Threaded so
-    the CRACK captures surface can read it once wired; ``None`` keeps every existing caller (and
-    the tests) unchanged.
-
-    ``desktop_token`` (loopback desktop shell only): a one-time secret or an in-process
-    DesktopBootstrap holder whose owner issues the secret. When set, the
-    ``/desktop-auth?token=`` route consumes it once to establish a session WITHOUT credentials in the
-    URL — a browser refuses relative fetch() from a ``user:pass@host`` document, so the desktop window
-    must reach a clean URL. It is inert (404) for the LAN ``--ui web`` server, which never sets it, so
-    this is not a network auth bypass. A holder made by a desktop shell also carries the web login
-    for this server, so the shell does not have to put it in the environment."""
+    Only the loopback desktop shell supplies *desktop_token*, a one-time secret or a
+    DesktopBootstrap whose owner issues it. /desktop-auth?token= consumes it once and opens a
+    session at a clean URL. Browsers refuse relative fetch() from a user:pass@host page. The
+    holder can also carry the server login without putting it in the environment. On the LAN web
+    server the route returns 404.
+    """
 
     app = Flask(
         __name__,
@@ -2676,10 +2673,34 @@ def create_app(
 
     # One tracker combines serial updates by port so the map can follow live GPS.
     from src.core.gps_tracker import GpsTracker
+    from src.version import __version__
 
     _gps_tracker = GpsTracker(lambda port: _prints_from_air(app.config.get("cc_hub"), port))
     _gps_connections: dict[int, tuple[Any, Callable[[str], None]]] = {}
     _gps_connections_lock = threading.Lock()
+
+    def _field_health():
+        try:
+            from src.core.health_monitor import HealthMonitor
+
+            return HealthMonitor.get_system_health()
+        except Exception:
+            return None
+
+    make_field = field if field is not None else field_wiring.FieldContext
+    field_ctx = make_field(
+        requires_auth=requires_auth, requires_csrf=requires_csrf,
+        requires_csrf_header=requires_csrf_header, audit=_audit,
+        limited=lambda: not cmd_limiter.allow(_client_ip()), starting=_starting_stoppable_work,
+        local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips),
+        load_settings=lambda: app_settings.load_settings(),
+        patch_settings=lambda changes: app_settings.patch_settings(changes),
+        device_manager=device_manager, event_bus=event_bus, ingestor=analyzer_ingestor,
+        gps_tracker=_gps_tracker, health=_field_health, vault=node_provision.current_vault,
+        work_dispatch=work.dispatch, app_version=__version__,
+    )
+    app.extensions["cc_field"] = field_ctx
+    field_wiring.register_field_routes(app, field_ctx)
 
     @app.route("/api/gps")
     @requires_auth
@@ -4107,7 +4128,7 @@ def create_app(
         failed is raised together afterwards."""
         failed = []
         for stop in (_stop_crack, macro_recorder.stop_playback, _tool_job_registry.cancel_all,
-                     recon_service.cancel_all, flash_engine.cancel_all):
+                     recon_service.cancel_all, field_ctx.stop_all, flash_engine.cancel_all):
             try:
                 stop()
             except Exception as error:  # noqa: BLE001 -- the other stops still have to be sent
@@ -4150,6 +4171,10 @@ def create_app(
             try:
                 work.close(server_lifecycle.STOP_WAIT_SECONDS, server_lifecycle.FLASH_WAIT_SECONDS)
             finally:
+                try:
+                    field_ctx.close_all()
+                except Exception:
+                    log.error("Some field services could not close")
                 try:
                     recon_service.close()
                 except Exception:  # noqa: BLE001 -- the rest of the close still has to run
