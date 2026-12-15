@@ -3,6 +3,10 @@
 {% block content %}
 <section class="remote">
   <h1>Remote</h1>
+  <p>Keep the server running. The installed app caches only static files.
+    Sign-in, device lists, live updates and commands require a connection to the server.</p>
+  <p style="margin:.5rem 0 1rem">To install on your phone, open this page over HTTPS and choose
+    <strong>Install app</strong> or <strong>Add to Home Screen</strong> from the browser menu if available.</p>
   <p class="remote-disclaimer">
     <strong>Authorized use only.</strong> These controls transmit from real radios and can disrupt networks
     and devices — run them only on hardware and networks you own or are explicitly permitted to test.
@@ -49,6 +53,11 @@
 
 <script nonce="{{ csp_nonce }}">
 (function () {
+  var icon = document.createElement('link');
+  icon.rel = 'apple-touch-icon';
+  icon.href = '/static/icons/ace-192.png';
+  document.head.appendChild(icon);
+
   var status = document.getElementById('remote-status');
   function send(port, command, confirmed) {
     fetch('/api/command', {

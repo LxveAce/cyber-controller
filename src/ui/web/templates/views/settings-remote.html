@@ -1,3 +1,34 @@
+      <div class="field-card">
+        <h3 style="margin:0"><a href="/remote" style="display:block;line-height:44px;color:var(--acc-lt)">Open touch remote</a></h3>
+        <p class="field-note">Even after installation, you need a live server to open the app,
+          view devices and send commands.</p>
+        <p id="remote-install" role="status">
+          {% if ui == "desktop" %}
+          This desktop server runs on this computer only. A phone needs a separate network server.
+          {% else %}
+          On your phone, open the workspace over HTTPS. In the browser menu, choose
+          <strong>Install app</strong> or <strong>Add to Home Screen</strong> if available.
+          {% endif %}
+        </p>
+      </div>
+      {% if ui == "web" %}
+      <template data-remote-links>
+        <link rel="manifest" href="/manifest.webmanifest">
+        <link rel="apple-touch-icon" href="/static/icons/ace-192.png">
+      </template>
+      <script nonce="{{ csp_nonce }}">
+        window.addEventListener('load', function () {
+          if (location.username || location.password) return;
+          document.head.appendChild(document.querySelector('template[data-remote-links]').content);
+          if (window.isSecureContext && 'serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js').catch(function () {
+              document.getElementById('remote-install').textContent =
+                'Could not save the app shell. You can still use the remote in this browser while connected.';
+            });
+          }
+        });
+      </script>
+      {% endif %}
       <div class="card pro"><h3><span class="t">Remote Access</span><span class="r" id="set-remote-scope">checking access mode</span></h3>
         <div class="kv mono" id="set-remote" style="line-height:1.7">reading&#8230;</div>
         <div class="footnote" id="set-remote-source" style="margin:6px 0 0">Checking where this server is available.</div>
