@@ -168,7 +168,7 @@ def test_gate_status_returns_booleans_never_secrets():
     from src.security import access_gate
     c = _client(DeviceManager())
     data = c.get("/api/gate-status").get_json()
-    assert set(data) == set(access_gate.gate_state()) | {"configured"}
+    assert set(data) == set(access_gate.gate_state()) | {"configured", "recovery_proven"}
     assert data["state"] in ("unconfigured", "configured", "corrupt")
     assert data["configured"] is (data["state"] == "configured")
     assert "password" not in data and "key" not in data and "verifier" not in data

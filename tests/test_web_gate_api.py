@@ -13,6 +13,7 @@ from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.security import access_gate, gate_admin, recovery_code, vault
 from src.security import physical_key as pk
+from src.security.macro_storage_owner import StorageUnavailable
 from src.ui.web import app as webapp
 from tests.support.gate_home import NOTE, GateHome, assert_secret_absent, holds_the_note
 
@@ -299,6 +300,72 @@ def test_only_the_code_that_was_shown_confirms_it(home, rig):
         assert answer.status_code == 409 and "not the recovery code" in answer.get_json()["message"]
 
     assert pk.recovery_pending() and pk.recovery_match(old) is not None
+
+
+def test_the_answer_to_a_change_says_whether_the_code_was_seen_to_open_this_vault(home, rig):
+    opened = home.with_password("p0")
+    unlocked(home, opened)
+
+    made = rig.post("/api/gate/recovery-code", {"current": "p0"}).get_json()
+
+    assert made["state"]["has_recovery"] is True and made["state"]["recovery_proven"] is False
+
+    confirmed = rig.post("/api/gate/recovery-code/confirm", {"code": made["code"]}).get_json()
+
+    assert confirmed["state"]["recovery_confirmed"] is True
+    assert confirmed["state"]["recovery_proven"] is True
+    assert_secret_absent(made["code"], json.dumps(confirmed), "the answer to the confirmation")
+
+
+def test_a_code_confirmed_with_no_open_vault_is_not_said_to_open_it(home, rig):
+    opened = home.with_password("p0")
+    unlocked(home, opened)
+    code = rig.post("/api/gate/recovery-code", {"current": "p0"}).get_json()["code"]
+    access_gate.revoke_current_vault()
+
+    confirmed = rig.post("/api/gate/recovery-code/confirm", {"code": code}).get_json()
+
+    assert confirmed["state"]["recovery_confirmed"] is True
+    assert confirmed["state"]["recovery_proven"] is None
+
+
+def test_a_store_whose_lock_cannot_be_had_leaves_the_proof_unsaid(home, rig, monkeypatch):
+    opened = home.with_password("p0")
+    unlocked(home, opened)
+
+    def held(_authority):
+        raise StorageUnavailable("storage owner busy")
+
+    monkeypatch.setattr(gate_admin, "way_out", held)
+
+    answer = rig.post("/api/gate/duress", {"threshold": "0", "current": "p0"})
+
+    assert answer.status_code == 200 and answer.get_json()["state"]["recovery_proven"] is None
+    assert rig.state()["recovery_proven"] is None
+
+
+def test_a_page_load_repeats_the_last_check_of_the_code_and_makes_none(home, rig, monkeypatch):
+    opened = home.with_password("p0")
+    unlocked(home, opened)
+    assert rig.state()["recovery_proven"] is None, "nothing was checked yet"
+    code = rig.post("/api/gate/recovery-code", {"current": "p0"}).get_json()["code"]
+    assert rig.post("/api/gate/recovery-code/confirm", {"code": code}).status_code == 200
+
+    def checked(_authority):
+        raise AssertionError("a read of the state checked the vault")
+
+    monkeypatch.setattr(gate_admin, "way_out", checked)
+
+    assert rig.state()["recovery_proven"] is True
+
+    access_gate.revoke_current_vault()
+    assert rig.state()["recovery_proven"] is None, "this session holds no open vault"
+    unlocked(home, opened)
+    assert rig.state()["recovery_proven"] is True
+
+    other = gate_admin.make_recovery_code(opened)
+    gate_admin.confirm_recovery_code(other, None)
+    assert rig.state()["recovery_proven"] is None, "the gate takes another code than was checked"
 
 
 def test_a_waiting_code_is_dropped_and_the_code_is_removed(home, rig):

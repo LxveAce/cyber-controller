@@ -155,3 +155,27 @@ test('a slot kept beside a one-factor policy is said to open the vault still', (
   assert.match(card.summary(kept), / The encrypted vault still opens with the key alone too, though a start asks only for the password\. Apply the policy again to take that away: after a recovery code is confirmed, or with your yes to going on without one\./);
   assert.doesNotMatch(card.summary({ ...kept, vault_opens_alone: [] }), /still opens/);
 });
+
+test('a code that is set is said to be seen to open this vault only when the app says so', () => {
+  const coded = set({ has_recovery: true, recovery_confirmed: true, recovery_unconfirmed: false });
+  assert.match(card.summary(coded), /A recovery code is set\.$/);
+  assert.match(card.summary({ ...coded, recovery_proven: null }), /A recovery code is set\.$/);
+  assert.match(card.summary({ ...coded, recovery_proven: true }), /A recovery code is set\. It was seen to open this vault\.$/);
+  assert.match(card.summary({ ...coded, recovery_proven: false }),
+    /A recovery code is set\. It has not been seen to open this vault yet: that is checked when it is next used at the gate\.$/);
+  assert.match(card.summary({ ...coded, recovery_unconfirmed: true, recovery_proven: true }),
+    /Both work until then\. The one that is set was seen to open this vault\.$/);
+  assert.doesNotMatch(card.summary({ ...coded, recovery_confirmed: false, recovery_unconfirmed: true, recovery_proven: false }),
+    /seen to open/);
+  assert.doesNotMatch(card.summary(set({ recovery_proven: false })), /recovery|seen to open/);
+});
+
+test('the policy whose change of the vault is not finished is read from the state', () => {
+  const pair = set({ has_key: true, key_id: 'CCK-1' });
+  assert.equal(card.unfinished({ ...pair, vault_both: 'waiting' }), 'both');
+  assert.equal(card.unfinished({ ...pair, vault_both: 'failed' }), 'both');
+  assert.equal(card.unfinished({ ...pair, vault_both: 'done' }), null);
+  assert.equal(card.unfinished({ ...pair, policy: 'key', vault_both: null, vault_opens_alone: ['password'] }), 'key');
+  assert.equal(card.unfinished({ ...pair, policy: 'either', vault_both: null, vault_opens_alone: ['key'] }), null);
+  assert.equal(card.unfinished({ ...pair, policy: 'password', vault_both: null, vault_opens_alone: [] }), null);
+});

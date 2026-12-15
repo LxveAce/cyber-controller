@@ -896,3 +896,88 @@ test('the password alone is offered only to a session opened by the code of a ga
   const p = await page({ state: withBoth() });
   assert.ok(!p.texts().includes(gate.ALONE_WORDS));
 });
+
+// Policy changes pending a recovery code
+
+const codeMadeFor = state => ({ status: 200, body: { ok: true, code: CODE,
+  state: { ...state, has_recovery: true, recovery_unconfirmed: true, recovery_proven: false } } });
+const confirmedFor = (state, proven = true) => ok({ ...state, has_recovery: true, recovery_confirmed: true,
+  recovery_proven: proven });
+const eitherNow = withBoth({ policy: 'either', vault_factors: ['key', 'password'] });
+
+test('a policy that was priced is kept while a code is made, and goes on once the code is proven', async () => {
+  let proven = false;
+  const p = await page({ state: eitherNow, answers: {
+    '/api/gate/policy': () => (proven ? confirmedFor(withBoth({ policy: 'password', vault_factors: ['password', 'recovery'] })) : priced),
+    '/api/gate/recovery-code': codeMadeFor(eitherNow),
+    '/api/gate/recovery-code/confirm': () => { proven = true; return confirmedFor(eitherNow); } } });
+  p.type('gate-policy', 'password');
+  p.type('gate-current', 'p0');
+  await p.press('Apply');
+  p.type('gate-current', 'p0');
+  await p.press('Make a recovery code first');
+  assert.equal(p.field('gate-policy').value, 'password', 'the choice is still the one that was made');
+  assert.equal(p.said(), 'Confirm the code to go on with a start that asks for the password alone.');
+  p.type('gate-code-ending', 'B1EF');
+  await p.press('Confirm');
+  assert.equal(p.said(), "Confirmed. This is the gate's recovery code now. It was seen to open this vault.");
+  assert.ok(p.texts().includes('The policy that waited can go on now: a start that asks for the password alone.'));
+  assert.ok(!p.shown('Yes, go on without a recovery code') && !p.shown('Make a recovery code first'));
+  assert.equal(p.posts().length, 3, 'the policy goes on only when it is pressed');
+  p.type('gate-current', 'p0');
+  await p.press('Apply it now');
+  assert.deepEqual(p.posts()[3].body, { policy: 'password', current: 'p0' });
+  assert.equal(p.said(), 'The policy is changed.');
+  assert.equal(answerBox(p).shown, false);
+  assert.match(p.words(), /A recovery code is set\. It was seen to open this vault\./);
+  assert.doesNotMatch(all(p.root, () => true).map(node => node.own).join('\n'), /7KQ2|B1EF/);
+});
+
+test('both that was refused for want of a code is offered again when the code is proven', async () => {
+  const p = await page({ state: eitherNow, answers: {
+    '/api/gate/policy': { status: 409, body: { error: 'refused', message: BOTH_REFUSAL } },
+    '/api/gate/recovery-code': codeMadeFor(eitherNow), '/api/gate/recovery-code/confirm': confirmedFor(eitherNow) } });
+  p.type('gate-policy', 'both');
+  await p.press('Apply');
+  await p.press('Make a recovery code');
+  assert.equal(p.field('gate-policy').value, 'both');
+  assert.equal(p.said(), 'Confirm the code to go on with a start that asks for the password and the key together.');
+  p.type('gate-code-ending', 'B1EF');
+  await p.press('Confirm');
+  assert.ok(p.texts().includes('The policy that waited can go on now: a start that asks for the password and the key together.'));
+  assert.ok(p.shown('Apply it now'));
+  await p.press('Keep things as they are');
+  assert.equal(p.field('gate-policy').value, 'either');
+  assert.equal(p.posts().length, 3);
+});
+
+test('a confirmed code that was not seen to open the vault is said to be so, and no policy is offered', async () => {
+  for (const proven of [false, null]) {
+    const p = await page({ state: keptSlot, answers: { '/api/gate/policy': priced,
+      '/api/gate/recovery-code': codeMadeFor(keptSlot),
+      '/api/gate/recovery-code/confirm': confirmedFor(keptSlot, proven) } });
+    await p.press('Apply');
+    await p.press('Make a recovery code first');
+    p.type('gate-code-ending', 'B1EF');
+    await p.press('Confirm');
+    assert.equal(p.said(), "Confirmed. This is the gate's recovery code now." + (proven === false ?
+      ' It has not been seen to open this vault yet: that is checked when it is next used at the gate.' : ''));
+    assert.equal(answerBox(p).shown, false);
+    assert.ok(!p.shown('Apply it now'));
+    assert.doesNotMatch(p.words(), /was seen to open/);
+  }
+});
+
+test('a vault that still waits to need both is offered its change-over when a code is proven', async () => {
+  const joint = withBoth({ vault_factors: ['both', 'recovery'], vault_both: 'done' });
+  const p = await page({ state: waitingBoth, answers: {
+    '/api/gate/recovery-code': codeMadeFor(waitingBoth),
+    '/api/gate/recovery-code/confirm': confirmedFor({ ...waitingBoth, both_needs_answer: false }),
+    '/api/gate/policy': confirmedFor(joint) } });
+  await p.press('Make a recovery code');
+  p.type('gate-code-ending', 'B1EF');
+  await p.press('Confirm');
+  await p.press('Apply it now');
+  assert.deepEqual(p.posts()[2].body, { policy: 'both' });
+  assert.match(p.words(), /The password and the key together open the encrypted vault\. The recovery code is the one other way in\./);
+});

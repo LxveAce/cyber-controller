@@ -21,6 +21,8 @@ where the gate is asked.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from ipaddress import ip_address
 from typing import Any, Callable
@@ -46,18 +48,47 @@ def duress() -> dict:
             "keeps": [item.words for item in duress_wipe.KEPT]}
 
 
+#: What the last check of the recovery code found, and what it was a check of.
+_last_check: tuple[tuple, bool] | None = None
+
+
+def _checked_of() -> tuple:
+    """What a check of the recovery code is a check of: the vault on disk, and the code the
+    gate accepts, named by a digest of its verifier. Read without the store's lock."""
+    code = pk.load_config().get("recovery")
+    return (vault.generation(), None if code is None else hashlib.sha256(
+        json.dumps(code, sort_keys=True).encode("utf-8")).hexdigest())
+
+
 def state() -> dict:
     """The gate as the card shows it: ``access_gate.gate_state()``, and under
     ``recovery_proven`` whether the recovery code the gate accepts was seen to open this vault
     (``gate_admin.way_out``). A code that is set, or confirmed, works at the gate and says
-    nothing of that. None when it cannot be checked now: this session holds no open vault, or
-    the store's lock could not be had."""
-    opened = access_gate.get_current_vault()
+    nothing of that.
+
+    A page reads this while it loads, so nothing is checked here: no lock is taken and nothing
+    is waited for. It repeats what the last change found (:func:`checked_state`), while this
+    session holds an open vault and the vault and the gate's code are the ones that were
+    checked. Otherwise it says None."""
+    last = _last_check
+    known = (last is not None and access_gate.get_current_vault() is not None
+             and last[0] == _checked_of())
+    return {**access_gate.gate_state(), "recovery_proven": last[1] if known else None}
+
+
+def checked_state() -> dict:
+    """:func:`state` for the answer to a change, after the recovery code is checked against the
+    open vault. The check takes the store's lock and can wait for it. What it finds is None
+    when it cannot be made now: this session holds no open vault, or the lock could not be
+    had."""
+    global _last_check
+    opened, of = access_gate.get_current_vault(), _checked_of()
     try:
         proven = None if opened is None else gate_admin.way_out(opened)
     except StorageUnavailable:
         proven = None
-    return {**access_gate.gate_state(), "recovery_proven": proven}
+    _last_check = None if proven is None else (of, proven)
+    return state()
 
 
 class _Refused(Exception):
@@ -189,7 +220,7 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
         return access_gate.open_vault_for_change((lambda: current) if current else None)
 
     def done(**also: Any):
-        return jsonify({"ok": True, "state": state(), **also})
+        return jsonify({"ok": True, "state": checked_state(), **also})
 
     def change(make: Callable[[], Any]) -> Any:
         try:

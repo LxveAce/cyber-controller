@@ -2153,11 +2153,11 @@ def create_app(
     @requires_auth
     def api_gate_status():
         """The access gate's state for the SETTINGS card: what the command line prints, from the
-        same function. It holds no password, key or verifier byte. A state that cannot be read
-        is an error here, never a gate that looks unconfigured."""
-        from src.security import access_gate
+        same function, and what the last change found of the recovery code. It holds no
+        password, key or verifier byte. A state that cannot be read is an error here, never a
+        gate that looks unconfigured."""
         try:
-            state = access_gate.gate_state()
+            state = gate_api.state()
         except Exception:
             log.exception("gate-status read failed")
             return jsonify({"error": "The access gate's state could not be read."}), 503
