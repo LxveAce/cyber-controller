@@ -6,6 +6,7 @@ from src.ui.web import gate_api
 
 
 SERVICES = ("wigle", "wdgwars", "wardrift")
+KEY_FIELDS = {"wigle": "wigle_token", "wdgwars": "wdgwars_token", "wardrift": "wardrift_key"}
 
 
 def register(app, ctx):
@@ -41,7 +42,7 @@ def register(app, ctx):
             if private:
                 return "••••" if item else ""
             if isinstance(item, dict):
-                return {key: scrub(val, str(key)) for key, val in item.items()}
+                return {scrub(str(key)): scrub(val, str(key)) for key, val in item.items()}
             if isinstance(item, (list, tuple)):
                 return [scrub(val) for val in item]
             if isinstance(item, str):
@@ -73,10 +74,7 @@ def register(app, ctx):
         work = queue()
         if work is None:
             return unavailable()
-        settings = ctx.load_settings().get("uploads", {})
-        configured = {service: bool(settings.get(service + "_key")) for service in SERVICES}
-        return safe({"available": True, "queue": work.state(), "configured": configured,
-                     "auto_upload": bool(settings.get("auto_upload", False))})
+        return safe(work.state())
 
     @app.route("/api/uploads/keys", methods=["POST"])
     @ctx.requires_auth
@@ -88,7 +86,7 @@ def register(app, ctx):
         key = data.get("key")
         if service is None or not isinstance(key, str) or not key.strip() or len(key) > 1024:
             return {"error": "invalid_key"}, 400
-        ctx.patch_settings({"uploads": {service + "_key": key.strip()}})
+        ctx.patch_settings({"uploads": {KEY_FIELDS[service]: key.strip()}})
         return {"ok": True, "service": service, "configured": True}
 
     @app.route("/api/uploads/keys/<service>", methods=["DELETE"])
@@ -98,7 +96,7 @@ def register(app, ctx):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload key")
         if service_name(service) is None:
             return {"error": "invalid_service"}, 400
-        ctx.patch_settings({"uploads": {service + "_key": ""}})
+        ctx.patch_settings({"uploads": {KEY_FIELDS[service]: ""}})
         return {"ok": True, "service": service, "configured": False}
 
     @app.route("/api/uploads/test", methods=["POST"])
@@ -161,7 +159,7 @@ def register(app, ctx):
         work = queue()
         if work is None:
             return unavailable()
-        return safe({"entries": work.ledger.entries()})
+        return safe({"entries": work._ledger.entries()})
 
     @app.route("/api/uploads/stats")
     @ctx.requires_auth

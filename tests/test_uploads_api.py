@@ -8,11 +8,15 @@ from src.ui.web.uploads_api import register
 
 class Queue:
     def __init__(self):
-        self.ledger = SimpleNamespace(entries=lambda: [{"file_key": "sample.csv", "state": "done"}])
+        self._ledger = SimpleNamespace(entries=lambda: {"sample.csv": {"wigle": {"state": "done"}}})
         self.calls = []
 
     def state(self):
-        return {"pending": 0}
+        return {"available": True, "mode": "manual", "waiting": 1,
+                "waiting_files": [{"key": "sample.csv", "name": "sample.csv", "ready": False,
+                                   "services": {"wigle": "pending"}}],
+                "services": {"wigle": {"configured": True, "key": "secret-value"},
+                             "wdgwars": {"configured": False}, "wardrift": {"configured": False}}}
 
     def preview(self, files, services):
         return {"files": files, "services": services}
@@ -33,7 +37,7 @@ def app_client(local=True):
     app.secret_key = "test"
     app.register_error_handler(gate_api._Refused, lambda error: ({"error": "not_here"}, 403))
     queue = Queue()
-    settings = {"uploads": {"wigle_key": "secret-value", "auto_upload": False}}
+    settings = {"uploads": {"wigle_token": "secret-value", "auto_upload": False}}
 
     def auth(view):
         return view
@@ -67,9 +71,12 @@ def test_keys_are_local_and_never_echoed():
     client, _, settings = app_client()
     assert client.post("/api/uploads/keys", json={"service": "wigle", "key": "new-secret"}).json == {
         "ok": True, "service": "wigle", "configured": True}
-    assert settings["uploads"]["wigle_key"] == "new-secret"
-    assert "new-secret" not in client.get("/api/uploads/state").text
-    assert client.get("/api/uploads/ledger").json["entries"][0]["file_key"] == "sample.csv"
+    assert settings["uploads"]["wigle_token"] == "new-secret"
+    state = client.get("/api/uploads/state").json
+    assert state["waiting"] == 1
+    assert state["waiting_files"][0]["name"] == "sample.csv"
+    assert "secret-value" not in str(state) and "new-secret" not in str(state)
+    assert client.get("/api/uploads/ledger").json["entries"]["sample.csv"]["wigle"]["state"] == "done"
     client, _, _ = app_client(local=False)
     assert client.post("/api/uploads/keys", json={"service": "wigle", "key": "new-secret"}).status_code == 403
 
@@ -84,3 +91,18 @@ def test_retry_without_result_still_answers():
     client, queue, _ = app_client()
     queue.retry = lambda file_key=None: None
     assert client.post("/api/uploads/retry", json={}).json == {"ok": True}
+
+
+def test_credentials_match_provider_fields_and_never_return():
+    client, _, settings = app_client()
+    for service, field in (("wigle", "wigle_token"), ("wdgwars", "wdgwars_token"),
+                           ("wardrift", "wardrift_key")):
+        secret = service + "-private"
+        saved = client.post("/api/uploads/keys", json={"service": service, "key": secret})
+        assert saved.status_code == 200
+        assert secret not in saved.text
+        assert settings["uploads"][field] == secret
+        assert secret not in client.get("/api/uploads/state").text
+        cleared = client.delete("/api/uploads/keys/" + service)
+        assert cleared.status_code == 200
+        assert settings["uploads"][field] == ""

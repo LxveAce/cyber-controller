@@ -33,6 +33,7 @@
     var path = element("textarea", "uploads-path");
     var selection = element("div", "field-actions");
     var preview = element("pre", "field-note");
+    var waiting = element("pre", "field-note");
     var ledger = element("pre", "field-note");
     var stats = element("pre", "field-note");
     var checks = {};
@@ -48,11 +49,17 @@
         request("/api/uploads/stats")
       ]).then(function (values) {
         var state = values[0];
-        status.textContent = state.available ? (state.auto_upload ? "Automatic uploads enabled" : "Manual uploads") : "Uploads unavailable";
+        status.textContent = state.available ?
+          (state.mode === "auto" ? "Automatic uploads" : "Manual uploads") +
+          " · " + state.waiting + " waiting" : "Uploads unavailable";
         SERVICES.forEach(function (name) {
           var marker = root.querySelector('[data-upload-status="' + name + '"]');
-          if (marker) marker.textContent = state.configured && state.configured[name] ? "Key saved" : "Key needed";
+          var service = state.services && state.services[name];
+          if (marker) marker.textContent = service && service.configured ? "Key saved" : "Key needed";
         });
+        show(waiting, (state.waiting_files || []).map(function (file) {
+          return { name: file.name, ready: file.ready, services: file.services };
+        }));
         show(ledger, values[1].entries || values[1]);
         show(stats, values[2]);
       }).catch(say);
@@ -136,6 +143,8 @@
     }));
     root.appendChild(preview);
     root.appendChild(element("h3", "", "Upload ledger"));
+    root.appendChild(element("h4", "", "Waiting files"));
+    root.appendChild(waiting);
     root.appendChild(ledger);
     root.appendChild(element("h3", "", "Statistics"));
     root.appendChild(button("Refresh statistics", function () {
