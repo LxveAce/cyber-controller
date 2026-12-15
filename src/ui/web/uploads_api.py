@@ -1,5 +1,182 @@
+"""Routes for the Share panel."""
+
+from flask import request, session
+
+from src.ui.web import gate_api
+
+
+SERVICES = ("wigle", "wdgwars", "wardrift")
+
+
 def register(app, ctx):
+    def queue():
+        return ctx.service("uploads")
+
+    def unavailable():
+        return {"error": "not_available"}, 503
+
+    def body():
+        value = request.get_json(silent=True)
+        return value if isinstance(value, dict) else {}
+
+    def service_name(value):
+        return value if value in SERVICES else None
+
+    def secrets():
+        uploads = ctx.load_settings().get("uploads", {})
+        if not isinstance(uploads, dict):
+            return ()
+        return tuple(str(value) for name, value in uploads.items()
+                     if any(word in name.lower() for word in ("key", "token", "secret"))
+                     and isinstance(value, str) and value)
+
+    def safe(value):
+        hidden = secrets()
+
+        def scrub(item, name=""):
+            private = name.lower() in ("key", "token", "secret") or (
+                name.lower().endswith(("_key", "_token", "_secret"))
+                and name.lower() != "file_key"
+            )
+            if private:
+                return "••••" if item else ""
+            if isinstance(item, dict):
+                return {key: scrub(val, str(key)) for key, val in item.items()}
+            if isinstance(item, (list, tuple)):
+                return [scrub(val) for val in item]
+            if isinstance(item, str):
+                for secret in hidden:
+                    item = item.replace(secret, "••••")
+            return item
+
+        return scrub(value)
+
+    def file_list(source):
+        files = source.get("files", [])
+        if isinstance(files, str):
+            files = [files]
+        if not isinstance(files, list) or len(files) > 100:
+            return None
+        return files if all(isinstance(item, (str, dict)) for item in files) else None
+
+    def service_list(source):
+        value = source.get("services", [])
+        if isinstance(value, str):
+            value = [value]
+        if not isinstance(value, list) or not value or any(item not in SERVICES for item in value):
+            return None
+        return value
+
     @app.route("/api/uploads/state")
     @ctx.requires_auth
     def uploads_state():
-        return {"available": False, "message": "not ready yet"}
+        work = queue()
+        if work is None:
+            return unavailable()
+        settings = ctx.load_settings().get("uploads", {})
+        configured = {service: bool(settings.get(service + "_key")) for service in SERVICES}
+        return safe({"available": True, "queue": work.state(), "configured": configured,
+                     "auto_upload": bool(settings.get("auto_upload", False))})
+
+    @app.route("/api/uploads/keys", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    def uploads_key_save():
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload key")
+        data = body()
+        service = service_name(data.get("service"))
+        key = data.get("key")
+        if service is None or not isinstance(key, str) or not key.strip() or len(key) > 1024:
+            return {"error": "invalid_key"}, 400
+        ctx.patch_settings({"uploads": {service + "_key": key.strip()}})
+        return {"ok": True, "service": service, "configured": True}
+
+    @app.route("/api/uploads/keys/<service>", methods=["DELETE"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    def uploads_key_delete(service):
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload key")
+        if service_name(service) is None:
+            return {"error": "invalid_service"}, 400
+        ctx.patch_settings({"uploads": {service + "_key": ""}})
+        return {"ok": True, "service": service, "configured": False}
+
+    @app.route("/api/uploads/test", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    def uploads_test():
+        work = queue()
+        if work is None:
+            return unavailable()
+        service = body().get("service")
+        if service_name(service) is None:
+            return {"error": "invalid_service"}, 400
+        return safe(work.test(service))
+
+    @app.route("/api/uploads/preview")
+    @ctx.requires_auth
+    def uploads_preview():
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload file")
+        work = queue()
+        if work is None:
+            return unavailable()
+        files = request.args.getlist("file")
+        services = request.args.getlist("service")
+        if not files or len(files) > 100 or not services or any(s not in SERVICES for s in services):
+            return {"error": "invalid_selection"}, 400
+        return safe(work.preview(files, services))
+
+    @app.route("/api/uploads/queue", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    def uploads_enqueue():
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload file")
+        work = queue()
+        if work is None:
+            return unavailable()
+        data = body()
+        files, services = file_list(data), service_list(data)
+        if not files or services is None:
+            return {"error": "invalid_selection"}, 400
+        result = safe(work.enqueue(files, services, user=session.get("user", ""),
+                                   confirmed=data.get("confirm") is True))
+        return (result, 409) if isinstance(result, dict) and result.get("error") == "confirm_required" else result
+
+    @app.route("/api/uploads/retry", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    def uploads_retry():
+        work = queue()
+        if work is None:
+            return unavailable()
+        file_key = body().get("file_key")
+        if file_key is not None and (not isinstance(file_key, str) or len(file_key) > 512):
+            return {"error": "invalid_file"}, 400
+        result = work.retry(file_key)
+        return safe(result if result is not None else {"ok": True})
+
+    @app.route("/api/uploads/ledger")
+    @ctx.requires_auth
+    def uploads_ledger():
+        work = queue()
+        if work is None:
+            return unavailable()
+        return safe({"entries": work.ledger.entries()})
+
+    @app.route("/api/uploads/stats")
+    @ctx.requires_auth
+    def uploads_stats():
+        reader = ctx.service("upload_stats")
+        return safe(reader.overview()) if reader is not None else unavailable()
+
+    @app.route("/api/uploads/stats/refresh", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    def uploads_stats_refresh():
+        reader = ctx.service("upload_stats")
+        if reader is None:
+            return unavailable()
+        service = body().get("service")
+        if service is not None and service_name(service) is None:
+            return {"error": "invalid_service"}, 400
+        return safe(reader.refresh(service))

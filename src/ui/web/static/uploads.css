@@ -1,0 +1,8 @@
+.uploads-panel { display: grid; gap: .8rem; }
+.uploads-panel h3, .uploads-panel h4 { margin: .2rem 0; }
+.uploads-services { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .7rem; }
+.uploads-services .field-card { display: grid; gap: .5rem; }
+.uploads-panel .field-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.uploads-key, .uploads-path { width: 100%; box-sizing: border-box; }
+.uploads-path { min-height: 5rem; }
+.uploads-panel pre { overflow: auto; max-height: 16rem; white-space: pre-wrap; overflow-wrap: anywhere; }

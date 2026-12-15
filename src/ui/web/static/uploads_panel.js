@@ -1,10 +1,164 @@
-(function () {
+(function (global) {
   "use strict";
 
-  var root = document.getElementById("uploads-root");
-  if (root) {
-    root.classList.add("field-note");
-    root.textContent = "not ready yet";
+  var SERVICES = ["wigle", "wdgwars", "wardrift"];
+  var names = { wigle: "WiGLE", wdgwars: "WDG Wars", wardrift: "Wardrift" };
+
+  function element(tag, className, label) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (label !== undefined) node.textContent = String(label);
+    return node;
   }
-  window.CCUploads = { syncVisibility: function () {} };
-})();
+
+  function request(path, method, data) {
+    var options = { method: method || "GET", credentials: "same-origin", headers: {} };
+    if (data !== undefined) {
+      options.headers["Content-Type"] = "application/json";
+      options.headers["X-CSRF-Token"] = global.CSRF_TOKEN || "";
+      options.body = JSON.stringify(data);
+    }
+    return global.fetch(path, options).then(function (response) {
+      return response.json().then(function (value) {
+        if (!response.ok && value.error !== "confirm_required") throw new Error(value.error || "Request failed");
+        return value;
+      });
+    });
+  }
+
+  function mount(root) {
+    var timer = null;
+    var status = element("p", "field-state", "Loading share status");
+    var services = element("div", "uploads-services");
+    var path = element("textarea", "uploads-path");
+    var selection = element("div", "field-actions");
+    var preview = element("pre", "field-note");
+    var ledger = element("pre", "field-note");
+    var stats = element("pre", "field-note");
+    var checks = {};
+
+    function say(error) { status.textContent = error.message || String(error); }
+    function chosen() { return SERVICES.filter(function (name) { return checks[name].checked; }); }
+    function files() { return path.value.split(/\r?\n/).map(function (value) { return value.trim(); }).filter(Boolean); }
+    function show(node, value) { node.textContent = JSON.stringify(value, null, 2); }
+    function refresh() {
+      return Promise.all([
+        request("/api/uploads/state"),
+        request("/api/uploads/ledger"),
+        request("/api/uploads/stats")
+      ]).then(function (values) {
+        var state = values[0];
+        status.textContent = state.available ? (state.auto_upload ? "Automatic uploads enabled" : "Manual uploads") : "Uploads unavailable";
+        SERVICES.forEach(function (name) {
+          var marker = root.querySelector('[data-upload-status="' + name + '"]');
+          if (marker) marker.textContent = state.configured && state.configured[name] ? "Key saved" : "Key needed";
+        });
+        show(ledger, values[1].entries || values[1]);
+        show(stats, values[2]);
+      }).catch(say);
+    }
+    function button(label, action) {
+      var node = element("button", "", label);
+      node.type = "button";
+      node.addEventListener("click", function () { Promise.resolve().then(action).catch(say); });
+      return node;
+    }
+
+    root.textContent = "";
+    root.classList.add("uploads-panel");
+    root.appendChild(status);
+    root.appendChild(element("h3", "", "Services and keys"));
+    SERVICES.forEach(function (name) {
+      var card = element("section", "field-card");
+      var title = element("h4", "", names[name]);
+      var marker = element("span", "field-note", "Checking key");
+      marker.setAttribute("data-upload-status", name);
+      var key = element("input", "uploads-key");
+      key.type = "password";
+      key.autocomplete = "new-password";
+      key.placeholder = "New key";
+      var checkLabel = element("label", "field-row");
+      var check = element("input");
+      check.type = "checkbox";
+      checks[name] = check;
+      checkLabel.appendChild(check);
+      checkLabel.appendChild(element("span", "", "Send to " + names[name]));
+      var actions = element("div", "field-actions");
+      actions.appendChild(button("Save key", function () {
+        if (!key.value) throw new Error("Enter a key first");
+        return request("/api/uploads/keys", "POST", { service: name, key: key.value }).then(function () {
+          key.value = "";
+          return refresh();
+        });
+      }));
+      actions.appendChild(button("Clear key", function () {
+        return request("/api/uploads/keys/" + name, "DELETE", {}).then(refresh);
+      }));
+      actions.appendChild(button("Test", function () {
+        return request("/api/uploads/test", "POST", { service: name }).then(function (value) { show(preview, value); return refresh(); });
+      }));
+      card.appendChild(title);
+      card.appendChild(marker);
+      card.appendChild(key);
+      card.appendChild(actions);
+      card.appendChild(checkLabel);
+      services.appendChild(card);
+    });
+    root.appendChild(services);
+    root.appendChild(element("h3", "", "Finished files"));
+    root.appendChild(element("p", "field-note", "Enter one local file path per line. Preview before sharing."));
+    path.setAttribute("aria-label", "Files to share");
+    root.appendChild(path);
+    root.appendChild(selection);
+    selection.appendChild(button("Preview", function () {
+      var query = new URLSearchParams();
+      files().forEach(function (file) { query.append("file", file); });
+      chosen().forEach(function (name) { query.append("service", name); });
+      return request("/api/uploads/preview?" + query.toString()).then(function (value) { show(preview, value); });
+    }));
+    selection.appendChild(button("Queue selected", function () {
+      var payload = { files: files(), services: chosen(), confirm: false };
+      return request("/api/uploads/queue", "POST", payload).then(function (value) {
+        if (value.error === "confirm_required") {
+          show(preview, value);
+          if (global.confirm("Share these files with the selected services?")) {
+            payload.confirm = true;
+            return request("/api/uploads/queue", "POST", payload).then(function (answer) { show(preview, answer); return refresh(); });
+          }
+        } else {
+          show(preview, value);
+          return refresh();
+        }
+      });
+    }));
+    selection.appendChild(button("Retry refusals", function () {
+      return request("/api/uploads/retry", "POST", {}).then(refresh);
+    }));
+    root.appendChild(preview);
+    root.appendChild(element("h3", "", "Upload ledger"));
+    root.appendChild(ledger);
+    root.appendChild(element("h3", "", "Statistics"));
+    root.appendChild(button("Refresh statistics", function () {
+      return request("/api/uploads/stats/refresh", "POST", {}).then(refresh);
+    }));
+    root.appendChild(stats);
+
+    function visible() {
+      return root.getClientRects().length > 0;
+    }
+    function syncVisibility() {
+      if (timer) { global.clearInterval(timer); timer = null; }
+      if (visible()) {
+        refresh();
+        timer = global.setInterval(refresh, 2000);
+      }
+    }
+    syncVisibility();
+    return { syncVisibility: syncVisibility, refresh: refresh };
+  }
+
+  var root = global.document && global.document.getElementById("uploads-root");
+  var panel = root ? mount(root) : { syncVisibility: function () {} };
+  global.CCUploads = panel;
+  if (typeof module !== "undefined") module.exports = { mount: mount, services: SERVICES };
+})(typeof window !== "undefined" ? window : globalThis);
