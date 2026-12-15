@@ -1,5 +1,8 @@
 import json
+import os
+import stat
 
+from src.core.field import files
 from src.core.uploads.stats import StatsReader
 
 
@@ -53,8 +56,16 @@ def test_unreadable_reply_never_invents_zero_and_new_key_hides_old_account(tmp_p
     assert reader.overview()["services"]["wdgwars"]["growth"] is None
 
 
-def test_wardrift_session_is_private_and_refusal_hides_counts(tmp_path):
+def test_wardrift_session_is_private_and_refusal_hides_counts(tmp_path, monkeypatch):
     calls = []
+    writes = []
+    private_write = files.atomic_write_private
+
+    def save_private(path, data):
+        writes.append(path)
+        private_write(path, data)
+
+    monkeypatch.setattr(files, "atomic_write_private", save_private)
 
     def answer(method, url, headers, body, timeout):
         calls.append((method, url))
@@ -68,8 +79,11 @@ def test_wardrift_session_is_private_and_refusal_hides_counts(tmp_path):
     assert reader.overview()["services"]["wardrift"]["state"] == "sign_in_needed"
     assert reader.sign_in("visitor", " spaced secret ") == {"state": "signed_in"}
     assert reader.refresh("wardrift")["services"]["wardrift"]["numbers"]["total"] == 12
+    assert writes == [path, path]
     assert "spaced secret" not in path.read_text(encoding="utf-8")
     assert "private-session" not in json.dumps(reader.overview())
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert reader.sign_out() == {"state": "signed_out"}
     assert reader.overview()["services"]["wardrift"]["numbers"] == {}
     assert len(calls) == 2

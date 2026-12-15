@@ -4,7 +4,6 @@ from __future__ import annotations
 import http.client
 import json
 import math
-import os
 import threading
 import time
 from datetime import datetime
@@ -115,9 +114,7 @@ class StatsReader:
     def _save(self):
         document = {"version": 1, "services": self._services, "history": self._history,
                     "wardrift_session": self._session}
-        files.atomic_write(self._path, json.dumps(document, ensure_ascii=False, sort_keys=True).encode("utf-8"))
-        if os.name != "nt":
-            os.chmod(self._path, 0o600)
+        files.atomic_write_private(self._path, json.dumps(document, ensure_ascii=False, sort_keys=True).encode("utf-8"))
 
     def _identity(self, service):
         settings = self._load_settings() or {}
