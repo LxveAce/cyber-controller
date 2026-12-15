@@ -1,59 +1,47 @@
-# Security Policy
+# Security policy
 
 Cyber Controller drives real RF-attack, flashing, and anti-forensic hardware. It is built for
-**authorized** security testing, education, and CTF use only (see the
-[disclaimer](https://esp32marauder.com/disclaimer.html)). The codebase is hardened accordingly.
+authorized security testing, education, and CTF use only (see the
+[disclaimer](https://esp32marauder.com/disclaimer.html)). See also the [project disclaimer](DISCLAIMER.md).
 
 ## Reporting a vulnerability
 
 Email **lxveace@proton.me** with details and reproduction steps. Please do **not** open public
-issues for security-sensitive reports. You will receive an acknowledgement; coordinated disclosure
-is appreciated.
+issues for security-sensitive reports. You will receive an acknowledgement. Coordinated disclosure is appreciated.
 
 ## Hardening summary
 
-### Web remote (`src/ui/web/`)
-- **Authenticated WebSockets**: the SocketIO `connect` handler rejects any unauthenticated session
-  and validates a per-session CSRF/connection token; every `subscribe_serial` / `send_command` event
-  re-checks the session and validates the target port against the device registry.
-- **Local by default**: binds `127.0.0.1`; LAN exposure requires the explicit `CC_WEB_ALLOW_LAN=1`
-  opt-in, and TLS via `CC_WEB_CERT` / `CC_WEB_KEY` is encouraged.
-- **No default credentials**: set your own password in **Settings ▸ Remote Access** (saved
-  owner-only, scrypt-hashed) — it takes precedence and needs no environment variable. If none is set
-  and `CC_WEB_PASS` is unset, a strong one-time password is generated and printed at startup.
-  Credentials are verified in **constant time** against a salted scrypt hash.
-- **CSRF** tokens on state-changing POSTs and the socket handshake; **per-IP rate limiting** on auth
-  and command/flash actions; **CORS allowlist** (never `*`); `SameSite=Strict` + `HttpOnly` cookies;
-  stable file-persisted (`0600`) secret key; strict `Content-Security-Policy` and security headers;
-  request body size cap.
-- **XSS-safe rendering**: over-the-air scan data (SSIDs/MACs) is rendered via DOM `textContent`,
-  never `innerHTML` string concatenation.
+### Browser access
 
-### Firmware supply chain (`src/core/flash_core.py`, `firmware_vault.py`)
-- **SSRF-safe downloads**: pinned to an HTTPS GitHub host allowlist with **redirect validation**
-  (a 302 cannot bounce the downloader to a metadata/LAN endpoint); body **size-capped**.
-- **Path-traversal guards** on every remote asset / bundle filename, with realpath containment.
-- **SHA-256 integrity pinning**: profiles may pin `firmware_sha256`; a mismatch hard-fails and the
-  download is deleted. The arbitrary `assets[0]` fallback was removed (name-matched `.bin` required).
-- **TOCTOU-safe bundle flashing**: Suicide-Marauder bundles are verified per file, staged into a
-  `0700` tempdir, and re-hashed before a single atomic `write_flash`; suicide-schema bundles refuse
-  to flash without a SHA-256 for every file (no trust-on-first-use downgrade).
+The web server binds to `127.0.0.1` by default. Direct LAN access requires both `CC_WEB_ALLOW_LAN=1` and `CC_WEB_ALLOW_DEV_SERVER=1`. The built-in server can run without encryption. Use HTTPS on trusted networks only. See [mobile access](docs/MOBILE-REMOTE.md) for certificate settings and the limits of a proxy.
 
-### Encryption & secrets (`src/security/`)
-- **AES-256-GCM** (scrypt KDF) is the only cipher and **fails closed**: there is no unauthenticated
-  XOR fallback, and `cryptography` is a mandatory dependency.
-- Secret-bearing files are written with `0600` permissions (owner-only NTFS ACL on Windows).
+- The app verifies a salted scrypt password hash with a constant-time comparison. The saved login takes precedence over environment credentials. Otherwise the app generates a password for the run if `CC_WEB_PASS` is absent. A generated password can appear in the console. Remote Access reveals it only to an authenticated local request on a loopback-only server.
+- A password change or reset at `/api/web-password` requires a local request and the current password. A wrong password counts toward the web lockout. Successful changes invalidate other sessions and disconnect open sockets. The acting browser keeps its session. Reset clears the saved login for the next start.
+- The web app uses a signed session cookie with `HttpOnly` and `SameSite=Strict`. The server checks CSRF tokens on protected writes and at socket connection. Serial subscriptions and commands recheck the session and target device. Sign-in, command and flash requests have rate limits.
+- The server limits request sizes, sets a Content Security Policy and uses an origin list. Do not configure wildcard origins. Set `CC_WEB_COOKIE_SECURE=1` behind a TLS terminator. Treat network names, device output and imported files as untrusted text. Even a correctly displayed name can look like an instruction or a board reply.
+- A signed-in network session can operate equipment and read sensitive records. Use this computer for backup and restore, SD and OS writes, UF2 drive selection, local firmware uploads, custom Recon commands, original XML exports and viewing recovered keys. The optional host shell runs general commands on this computer. It is off by default.
+- Upload keys, account checks, file previews and new queue entries require a local-only server and a local request. This restriction does not cover every way to send data. An authenticated network client can request a retry or submit a qualifying WiGLE CSV via `/api/wardrive/upload`. Inspect locations and identifiers before sharing.
+- The home-screen service worker caches selected public files only. The application supplies its own Socket.IO script. A connection to the running server is still required.
 
-### Access gate & at-rest protection (`src/security/access_gate.py`, `vault.py`, `secure_store.py`)
-- **Optional access gate** (admin password and/or physical USB key) is enforced **once at startup,
-  before any UI or device bootstrap**, and **fails closed**: a denied/cancelled gate exits the process,
-  and if an encrypted vault is present but the gate config is missing the app refuses to start (so
-  removing the gate config cannot be used to skip the opening sequence; the data stays encrypted).
-- **Boot/startup-bypass resistance:** modifying an already-configured gate (change password, add a key,
-  change policy, clear the gate) requires **passing the existing gate first**; it can't be reset or
-  disabled pre-authentication. Protected data is kept in a gate-keyed vault that stays ciphertext on disk
-  until the supplied factor(s) open it for the session.
-- **Changing the gate from inside the app:** the routes under `/api/gate/` are refused unless the
+### Firmware and updates
+
+The firmware downloader restricts GitHub hosts and redirects, checks paths and limits download sizes. It rejects a mismatch when a profile supplies a SHA-256 pin. Some releases have no pin. A matching image header cannot authenticate the publisher. The bundle writer checks each required hash, stages files privately and checks the copies before writing. A single tool invocation can still leave a partial write.
+
+The Windows single-file app can download an offered stable update at your request. It checks the executable and release SHA-256 before a separate restart confirmation. Only its own window offers installation and return to one identified previous program. Check the version after restart. Going back does not restore data files. An older program may not read a newer vault.
+
+A flash, restore, erase or panel detection probe can destroy data. Check the board if a result is uncertain. STOP ALL cannot guarantee that a transmitter stopped. A disconnected, locked or unidentified device may receive no command. Check the equipment directly.
+
+### Encryption and secrets (`src/security/`)
+- Secure storage requires `cryptography` and uses AES-256-GCM. Password-based protection uses scrypt. There is no unauthenticated XOR fallback.
+- The app restricts gate files to the account on Unix and the account and SYSTEM on Windows. Protect copies and exports separately.
+
+### Access gate and stored data (`src/security/access_gate.py`, `vault.py`, `secure_store.py`)
+- The optional access gate checks a password, a physical USB key or both before starting devices
+  in an interactive session. Denial or cancellation stops startup. A vault without its gate settings
+  also prevents startup. Removing the settings cannot unlock the data.
+- Before changing a configured gate, you must pass the existing gate. The vault keeps its data
+  encrypted on disk. An unlock opens the vault for the session.
+- Changing the gate from inside the app: the routes under `/api/gate/` are refused unless the
   app is open to this computer alone and the request was made here: from this computer's loopback
   address, with a Host header of its own that is `localhost` or a loopback address, and with none of
   `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP` or `Forwarded`. A Host that names anything
@@ -71,7 +59,7 @@ is appreciated.
   A gate that is set is asked again before a change: the password, the key in its drive or the recovery
   code. A wrong answer there counts toward the lockout and not toward the duress wipe, because the
   session is already open.
-- **Where a key is looked for:** in the top folder of every removable drive. On Windows also of
+- Where a key is looked for: in the top folder of every removable drive. On Windows also of
   every drive that reports as fixed and is not on the same volume as Windows, the gate's settings or
   the vault. An external SSD reports as fixed, and so do many large sticks, so the app cannot tell
   such a drive from one that stays in the computer. A key on a drive that stays in is always
@@ -81,11 +69,11 @@ is appreciated.
   was made, so a drive that comes back under another letter is still found. The key file is read by
   its fixed name and checked against the gate's verifier, so a file that someone else puts on a
   drive is not a key. Nothing else on a drive is read.
-- **Brute-force hardening:** failed unlocks increment a counter persisted in the ACL'd gate state
-  (survives restart) with an exponential-backoff lockout window; password comparison is constant-time.
+- Brute-force hardening: failed unlocks increment a counter persisted in the ACL'd gate state
+  (survives restart) with an exponential-backoff lockout window. Password comparison is constant-time.
   The web sign-in keeps a count of its own in a file beside it, with the same back-off, so failed web
   sign-ins from the network do not lock the unlock at the machine, and the other way round.
-- **Recovery code (optional):** a code made on request and shown once, for a forgotten password or a
+- Recovery code (optional): a code made on request and shown once, for a forgotten password or a
   lost key. Typed at the unlock prompt it passes the gate whatever the policy, and it opens the vault.
   It is 130 random bits. The app keeps a salted scrypt verifier of it and a vault keyslot wrapped by it,
   so it cannot be read back from the disk. It is a third way into the vault: whoever has the code and
@@ -93,7 +81,7 @@ is appreciated.
   A wrong code is a failed unlock. A code with a typing slip, caught by its check characters, counts
   toward the lockout and not toward the duress wipe. A new code works beside the one before it until it
   is confirmed or used, and then the earlier one stops working.
-- **The policy `both` holds in the vault too.** With a password and a key under `both`, the vault
+- The policy `both` holds in the vault too. With a password and a key under `both`, the vault
   has one keyslot wrapped by the two together, and none for either alone: a copy of the vault's
   files and the key file does not open without the password, and the password does not open it
   without the key file. A recovery code, if one is set, is the one other way in. The price: with no
@@ -120,14 +108,14 @@ is appreciated.
   made before the change-over still opens with one factor, and nothing this app writes can make
   that copy secret again. Whoever suspects such a copy was taken should treat the node keys and the
   container key as known and replace them. The change-over keeps the vault's own key, so a keyslot
-  taken from such a copy and put back into the header opens the vault again with one factor; the
+  taken from such a copy and put back into the header opens the vault again with one factor. The
   status then says the vault still opens with that factor and not that it needs both. A vault that
   was copied before its change-over is safe again only once the keys stored in it are replaced.
   A change of policy writes the new policy's keyslots
   first, then the gate, then removes the old keyslots: an end in between can leave an extra keyslot,
   which still opens a copy of the files, until the next unlock with both factors removes it. An
   older version of the app does not know the joint keyslot and cannot open such a vault.
-- **Removing the gate keeps the vault.** `--clear-gate` takes the password, the key, the recovery code
+- Removing the gate keeps the vault. `--clear-gate` takes the password, the key, the recovery code
   and the duress threshold away, and the app starts without asking. The vault is not deleted. It gets a
   keyslot whose secret is written into the gate's settings file, and the app opens it with that. From
   then on the vault's data is protected by the file permissions of the account and nothing else:
@@ -136,35 +124,34 @@ is appreciated.
   vault held while the gate was off as readable by anyone who could read the disk in that time. A vault
   with no settings file beside it, or with one whose secret does not open it, still refuses to start,
   so writing a settings file is no way round a gate.
-- **Opt-in duress wipe:** after a number of wrong secrets in a row that the owner chose, the app
+- Opt-in duress wipe: after a number of wrong secrets in a row that the owner chose, the app
   destroys its own keys. Off by default. It is set in Settings, Access Gate, at this computer and
   after the gate's question, with the number typed twice. The number is 3 or more: one slip at the
   prompt, or two, must not destroy everything.
-  - **What goes:** the encrypted vault (the node keys, and the key that opens encrypted macros and
+  - What goes: the encrypted vault (the node keys, and the key that opens encrypted macros and
     saved sessions), the access gate's settings, and the secure container. Each file is overwritten
     and then deleted.
-  - **What stays:** macros that are not encrypted, captures and wardrive logs, Recon scans and
+  - What stays: macros that are not encrypted, captures and wardrive logs, Recon scans and
     saved Flock data, the settings with the WiGLE token in them, the web sign-in, the app's log and
-    the activity log, and downloaded firmware, tools, wordlists and map tiles. The activity log
-    holds the failed attempts that led to the wipe and every command that was sent to a board.
-  - **Only a wrong secret counts.** A password that does not match, a recovery code that is
+    the activity log, and downloaded firmware, tools, wordlists and map tiles. The activity log can retain failed attempts and commands sent to boards.
+  - Only a wrong secret counts. A password that does not match, a recovery code that is
     well-formed and is not the gate's, a key file on the stick that belongs to another gate. A
     stick that is not in, or nothing typed, counts toward the lockout and not toward the wipe, so
     an owner who left the stick at home cannot destroy their own data. A wrong answer inside an
     open session does not count, and neither does a failed web sign-in.
-  - **The app stays shut afterwards.** The wipe puts a mark in the place of the gate's settings, as
+  - The app stays shut afterwards. The wipe puts a mark in the place of the gate's settings, as
     its first step and in one step, so a wipe that is cut off still leaves a copy that does not
     open. A start then says what happened and what is left. `--reset-after-wipe` destroys what
     is left, removes the mark and starts fresh. A packaged build asks the same in a box. Whoever
     still holds a password, a key or a recovery code that opens a vault the wipe did not reach can
     put a gate back with `--recover-gate`. A backup of the data folder that is restored over a
     wiped copy brings its own gate back.
-  - It defeats casual access and a seizure of the machine. It does **not** defeat a forensic lab
+  - Do not assume the wipe protects against seizure or forensic recovery
     on a solid-state drive, where an overwritten block may live on. The mark of the wipe, and the
     files that stay, show that a wipe ran.
-- **Secure container (opt-in):** when enabled, app-internal saves (e.g. recorded command sessions) are
+- Secure container (opt-in): when enabled, app-internal saves (e.g. recorded command sessions) are
   encrypted at rest under `~/.cyber-controller/secure` with a key held only inside the unlocked vault,
-  so the container is **sealed and unreadable while the gate is locked**. Ciphertext is written directly
+  so the container is sealed and unreadable while the gate is locked. Ciphertext is written directly
   (no transient plaintext), GCM-authenticated (tamper fails closed). Files the user explicitly exports
   to share (e.g. a WiGLE CSV) stay plaintext by design.
 
@@ -176,42 +163,45 @@ is appreciated.
 
 ### The activity log
 - The app keeps a log of what was done with it: starts and unlocks, sign-ins and the ones that were
-  refused, connections, flashes, every command sent to a board, and changes to the settings and to
-  the access gate. It is `audit-trail.jsonl` in the user data folder, readable by the owner of the
-  account only.
-- **It is not encrypted.** It is not part of the encrypted vault or of the secure container, and the
+  refused, connections, flashes, board commands, and changes to the settings and to
+  the access gate. It is `audit-trail.jsonl` in the user data folder, protected by file permissions. Signed-in users can also read activity through the app.
+- It is not encrypted. It is not part of the encrypted vault or of the secure container, and the
   duress wipe does not remove it. Whoever can read the account's files can read it.
-- **A password in a command is left out.** `join -a 3 -p <password>` is recorded as
+- The app masks recognized password fields. `join -a 3 -p <password>` is recorded as
   `join -a 3 -p [removed]`, and the record says that something was left out. Which commands carry a
   password is read from the app's command lists for each firmware. On any firmware, what follows a
   word that names a secret (`--password`, `ap_psk`, `token=`) is left out too. A command that is in no
   list and names nothing is recorded as typed. A card key, a Sub-GHz code, the data of an RFID tag and
-  text typed through BadUSB are recorded as typed.
-- **A log from an earlier version keeps what it holds.** Versions up to 2.0.1 recorded every command
-  as typed, and this version continues their file and does not rewrite it. Until those records are
-  cleared, or pushed out by the limit, they are still there with any password that was typed in a
-  command. The Activity Log card says so while such records are kept. Clear the log to remove them.
+  text typed through BadUSB can remain visible. An equals sign after a password flag is recognized.
+  A colon after the flag or a password inside a longer word can still expose it. Matching words
+  can disappear from other fields of a single action. Lines written separately can still show them.
+  Check board echoes, recorded macros and exports for secrets.
+- A log from an earlier version keeps what it holds. Versions up to 2.0.1 recorded every command
+  as typed. This version continues their file without rewriting earlier entries. They can contain passwords until you remove them. The Activity Log card says so while such records are kept. Clear the log to remove them.
 - A failed web sign-in records the user name only when it is the right one. Anything else may be a
   password typed into the wrong box.
 - The access gate records an unlock and what it was made with, each wrong attempt, a start that was
   refused, and each change of the gate. It never records what was typed, and never a verifier.
-- The log takes about 16 MB at most. At 4 MB the file is set aside and a new one is started, and three
-  older files are kept. A refusal that a client with no session can cause is written once and then
-  counted, so a flood of them costs a line a minute.
+- At 4 MiB the app sets the current file aside. It keeps up to three older files. At about 16 MiB
+  it stops writing and counts missed records. Actions can still proceed. The app does not delete
+  old records to make room. Repeated unauthenticated refusals are counted together within a minute.
 - Each record carries the SHA-256 hash of the one before it. Checking that chain finds a record that
-  was damaged, cut off, moved, or edited by hand. It does **not** prove that nobody rewrote the file:
+  was damaged, cut off, moved, or edited by hand. It does not prove that nobody rewrote the file:
   the chain has no secret key, so someone who can write to the file can rebuild it.
-- Settings, Activity Log shows the last 200 records in words, checks the chain and clears the log.
-  Clearing is taken only at this computer and after the access gate has been asked again, and it
-  leaves one record that says the log was cleared and how many records went.
+- Settings → Activity Log shows the latest 200 records and offers a redacted export. Read any
+  warnings about gaps, unchecked records or unconfirmed writes. A partial check covers only the
+  records read. Clearing or removing the oldest archive requires a local-only session and fresh
+  proof if a gate is set. A clear normally leaves a record of the removal. Check for failures.
 
-## Download & distribution trust
+### Other files and reports
 
-The release binaries are **not code-signed yet**, so Windows SmartScreen may warn and a few antivirus
-engines may show a heuristic false positive, the normal pattern for an unsigned PyInstaller build.
-Every release publishes **SHA-256 checksums** (`SHA256SUMS.txt`) so you can verify the download, the files
-are scanned on **VirusTotal**, and the project is open source so you can build it yourself. See
-[`docs/WINDOWS-SECURITY.md`](docs/WINDOWS-SECURITY.md) for the full explanation and verification steps.
+Application Logs is separate. The app keeps up to 32 files of 1 MiB each. At capacity it counts missed lines until you remove an old file. Request logs omit queries and session tokens. Diagnostics holds up to four report previews in memory for 30 minutes. Inspect the redacted text before saving or sharing it. Clearing terminal output does not remove serial history from diagnostics.
+
+Persistent BLE history is optional and unencrypted. Location logs, captures and recovered keys can remain on disk across restarts. Local display restrictions do not encrypt the underlying files. Original Nmap XML can include passwords. A RuView recording stays on its server after you close this app.
+
+## Download and distribution trust
+
+Windows SmartScreen or an antivirus product may warn about an unsigned executable. Verify the exact file against the release checksum and investigate any warning. A hash match alone cannot prove that the software is safe. See [Windows download checks](docs/WINDOWS-SECURITY.md).
 
 ## Supported versions
 
