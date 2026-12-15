@@ -1,0 +1,46 @@
+.sdr-panel { overflow-wrap: anywhere; }
+
+.sdr-inventory {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  column-gap: 12px;
+}
+
+.sdr-panel .field-card h3 { margin: 0 0 8px; }
+.sdr-panel .field-row h3 { margin: 0; }
+.sdr-panel .field-row { align-items: baseline; }
+.sdr-panel .field-row label {
+  display: grid;
+  flex: 1 1 10rem;
+  gap: 5px;
+  min-width: 0;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.sdr-panel .field-row .field { width: 100%; min-width: 0; }
+.sdr-path { min-width: 16rem; }
+.sdr-path .field-row,
+#sdr-decoders-root .field-card > .field-row { align-items: end; }
+.sdr-path .field-state { margin-bottom: 6px; }
+.sdr-panel .field-table th { color: var(--dim); }
+.sdr-panel .field-table td { min-width: 5rem; }
+.sdr-panel .field-table .field-row { min-width: 12rem; }
+
+#sdr-spectrum-root svg[role="img"] {
+  display: block;
+  width: 100%;
+  margin: 16px 0;
+  fill: var(--acc);
+  border-bottom: 1px solid var(--bd);
+  background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), var(--bd) calc(25% - 1px) 25%);
+}
+
+.sdr-peaks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 8px 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sdr-peaks span:first-child { color: var(--acc); }

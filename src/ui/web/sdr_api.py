@@ -1,5 +1,338 @@
+"""Receive-only radio controls, decoder jobs and saved spectrum checks."""
+
+from contextlib import contextmanager
+from functools import wraps
+from threading import Lock
+from uuid import uuid4
+
+from flask import Response, request
+
+from src.config import settings
+from src.core import tool_process
+from src.core.field import codec
+from src.core.sdr import bands, calibration, discovery, programs, spectrum
+from src.core.sdr.decoders import DECODERS
+from src.core.sdr.owner import Busy
+
+from . import gate_api
+
+
+def _refusals(view):
+    @gate_api.refusals
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        try:
+            return view(*args, **kwargs)
+        except Busy as exc:
+            return {"error": "busy", "message": str(exc)}, 409
+        except KeyError:
+            return {"error": "not_found", "message": "No such job or spectrum check."}, 404
+        except ValueError as exc:
+            return {"error": "invalid", "message": str(exc)}, 400
+        except RuntimeError as exc:
+            return {"error": "unavailable", "message": str(exc)}, 503
+        except OSError:
+            return {"error": "io", "message": "Could not access the program or saved data."}, 503
+    return wrapped
+
+
+def _body(*fields):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or data.keys() - {*fields, "_csrf"}:
+        raise ValueError("Send a JSON object with the requested fields.")
+    return data
+
+
+def _bounds():
+    try:
+        cursor = codec.integer(int(request.args.get("cursor", "0")))
+        limit = codec.integer(int(request.args.get("limit", "500")), 1)
+    except ValueError:
+        raise ValueError("Use a nonnegative cursor and a positive limit.") from None
+    return cursor, min(limit, 500)
+
+
+def _page(rows):
+    cursor, limit = _bounds()
+    batch = rows[cursor:cursor + limit]
+    return codec.Page(batch, cursor + len(batch), 0).to_json()
+
+
+class _Operations:
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.lock = Lock()
+        self.running = {}
+        self.receivers = ()
+        self.checks = {}
+        self.measurements = {}
+
+    def owner(self):
+        owner = self.ctx.service("receiver_owner")
+        if owner is None:
+            raise RuntimeError("Receiver access is unavailable.")
+        return owner
+
+    def claim(self, receiver_id, job_id, *, kind="spectrum"):
+        with self.ctx.starting() as ready:
+            if not ready:
+                raise RuntimeError("The app is closing.")
+            claim = self.owner().claim(receiver_id, job_id)
+            with self.lock:
+                self.running[job_id] = (kind, claim)
+            return claim
+
+    def release(self, claim):
+        self.owner().release(claim)
+        with self.lock:
+            self.running.pop(claim.job_id)
+
+    @contextmanager
+    def diagnostic(self, receiver_id, kind):
+        claim = self.claim(receiver_id, uuid4().hex, kind=kind)
+        try:
+            with tool_process.for_work(claim.cancel):
+                yield claim
+        finally:
+            self.release(claim)
+
+    def state(self):
+        with self.lock:
+            ids = self.receivers
+            operations = [
+                {"id": claim.job_id, "kind": kind, "receiver_id": claim.receiver_id}
+                for kind, claim in self.running.values()
+            ]
+        owner = self.ctx.service("receiver_owner")
+        owners = {key: owner.owner_of(key) for key in ids} if owner else {}
+        return {"operations": operations, "owners": owners}
+
+    def inventory(self):
+        owner = self.owner()
+        devices = discovery.list_receivers()
+        with self.lock:
+            self.receivers = tuple(device.id for device in devices)
+            checks = self.checks.copy()
+            measurements = self.measurements.copy()
+        rows = []
+        for device in devices:
+            row = device.to_json()
+            row["owner"] = owner.owner_of(device.id) or device.owner
+            row["last_check"] = checks.get(device.id, device.last_check)
+            if device.kind == "rtlsdr":
+                row["ppm_applied"] = calibration.applied_ppm(device.id)
+                row["measurement"] = measurements.get(device.id)
+                if row["measurement"]:
+                    row["ppm_pending"] = row["measurement"]["ppm_pending"]
+            rows.append(row)
+        return rows
+
+
 def register(app, ctx):
+    ops = _Operations(ctx)
+
+    def service():
+        instance = ctx.service("sdr")
+        if instance is None:
+            raise RuntimeError("Decoder jobs are unavailable.")
+        return instance
+
+    def local():
+        return ctx.local_only and gate_api.made_here(ctx.behind_proxy)
+
+    def asked_here():
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Receiver controls are available")
+
     @app.route("/api/sdr/state")
     @ctx.requires_auth
     def sdr_state():
-        return {"available": False, "message": "not ready yet"}
+        sdr = ctx.service("sdr")
+        jobs = sdr.jobs() if sdr else []
+        return {
+            **ops.state(), "available": sdr is not None, "local": local(),
+            "active": sum(job.state in ("starting", "running", "stopping") for job in jobs),
+            "can_delete": callable(getattr(sdr, "delete", None)),
+        }
+
+    @app.route("/api/sdr/programs")
+    @ctx.requires_auth
+    @_refusals
+    def sdr_programs():
+        page = _page(programs.status())
+        page["local"] = local()
+        if page["local"]:
+            prefs = ctx.load_settings().get("sdr")
+            paths = prefs.get("program_paths") if isinstance(prefs, dict) else None
+            for row in page["rows"]:
+                path = paths.get(row["name"]) if isinstance(paths, dict) else None
+                row["path"] = path if isinstance(path, str) else ""
+        return page
+
+    @app.route("/api/sdr/programs", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_refusals
+    def sdr_set_program():
+        asked_here()
+        data = _body("name", "path")
+        name = codec.choice(*programs.PROGRAM_NAMES)(data.get("name"))
+        path = codec.text(data.get("path"), 4096).strip()
+        if path:
+            path = programs.verify(path, name).path
+        ctx.patch_settings({"sdr": {"program_paths": {name: path}}})
+        ctx.audit("sdr_program_path")
+        return {"name": name, "run_only": not settings.last_change_written()}
+
+    @app.route("/api/sdr/receivers")
+    @ctx.requires_auth
+    @_refusals
+    def sdr_receivers():
+        return _page(ops.inventory())
+
+    @app.route("/api/sdr/receivers/<receiver_id>/check", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_refusals
+    def sdr_check(receiver_id):
+        asked_here()
+        with ops.diagnostic(receiver_id, "check"):
+            report = discovery.check(calibration.select_receiver(receiver_id))
+            with ops.lock:
+                ops.checks[receiver_id] = report
+            return report
+
+    @app.route("/api/sdr/receivers/<receiver_id>/calibrate", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_refusals
+    def sdr_calibrate(receiver_id):
+        asked_here()
+        with ops.diagnostic(receiver_id, "calibrate") as claim:
+            report = calibration.measure(receiver_id, should_cancel=claim.cancel.is_set)
+            with ops.lock:
+                ops.measurements[receiver_id] = report
+            return report
+
+    @app.route("/api/sdr/receivers/<receiver_id>/correction", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_refusals
+    def sdr_correction(receiver_id):
+        asked_here()
+        ppm = codec.integer(_body("ppm").get("ppm"), -200, 200)
+        with ops.lock:
+            measurement = ops.measurements.get(receiver_id, {})
+        if ppm not in (0, calibration.applied_ppm(receiver_id), measurement.get("ppm_pending")):
+            raise ValueError("Choose zero, the current correction or the new measurement.")
+        calibration.apply(receiver_id, ppm)
+        with ops.lock:
+            if ops.measurements.get(receiver_id) is measurement and measurement["ppm_pending"] == ppm:
+                ops.measurements.pop(receiver_id)
+        ctx.audit("sdr_correction")
+        return {"ppm_applied": ppm, "run_only": not settings.last_change_written()}
+
+    @app.route("/api/sdr/decoders")
+    @ctx.requires_auth
+    @_refusals
+    def sdr_decoders():
+        return _page([{"name": key, "options": spec.options} for key, spec in DECODERS.items()])
+
+    @app.route("/api/sdr/jobs", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_refusals
+    def sdr_start():
+        asked_here()
+        data = _body("decoder", "receiver_id", "options")
+        decoder = codec.identifier(data.get("decoder"))
+        receiver = codec.identifier(data.get("receiver_id"))
+        with ctx.starting() as ready:
+            if not ready:
+                raise RuntimeError("The app is closing.")
+            job = service().start(decoder, receiver, data.get("options", {}))
+        ctx.audit("sdr_start")
+        return job.to_json(), 202
+
+    @app.route("/api/sdr/jobs")
+    @ctx.requires_auth
+    @_refusals
+    def sdr_jobs():
+        return _page([job.to_json() for job in service().jobs()])
+
+    @app.route("/api/sdr/jobs/<job_id>")
+    @ctx.requires_auth
+    @_refusals
+    def sdr_job(job_id):
+        return service().job(job_id).to_json()
+
+    @app.route("/api/sdr/jobs/<job_id>/records")
+    @ctx.requires_auth
+    @_refusals
+    def sdr_records(job_id):
+        return service().records(job_id, *_bounds()).to_json()
+
+    @app.route("/api/sdr/jobs/<job_id>/stop", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_refusals
+    def sdr_stop(job_id):
+        with ops.lock:
+            if job_id in ops.running:
+                _, claim = ops.running[job_id]
+                claim.cancel.set()
+                return {"id": job_id, "state": "stopping"}
+        return service().stop(job_id).to_json()
+
+    @app.route("/api/sdr/jobs/<job_id>", methods=["DELETE"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_refusals
+    def sdr_delete(job_id):
+        sdr = service()
+        job = sdr.job(job_id)
+        if job.state not in ("ended", "failed"):
+            raise Busy("Stop the decoder and wait for it to finish first.")
+        if not callable(getattr(sdr, "delete", None)):
+            return {"error": "unavailable", "message": "This decoder cannot delete jobs."}, 501
+        sdr.delete(job_id)
+        ctx.audit("sdr_delete")
+        return {"deleted": True}
+
+    @app.route("/api/sdr/jobs/<job_id>/export")
+    @ctx.requires_auth
+    @_refusals
+    def sdr_export(job_id):
+        fmt = codec.choice("csv", "jsonl")(request.args.get("format", "csv"))
+        mime = "text/csv" if fmt == "csv" else "application/x-ndjson"
+        response = Response(service().export(job_id, fmt), mimetype=mime)
+        response.headers.set("Content-Disposition", "attachment", filename=f"decoder.{fmt}")
+        return response
+
+    @app.route("/api/sdr/spectrum", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_refusals
+    def sdr_sweep():
+        asked_here()
+        data = _body("receiver_id", "start_hz", "stop_hz", "bin_hz", "seconds")
+        result = spectrum.run_sweep(
+            ops, codec.identifier(data.get("receiver_id")), data.get("start_hz"),
+            data.get("stop_hz"), data.get("bin_hz"), data.get("seconds", 8),
+        )
+        ctx.audit("sdr_sweep")
+        return result.to_json()
+
+    @app.route("/api/sdr/spectrum/<result_id>")
+    @ctx.requires_auth
+    @_refusals
+    def sdr_spectrum(result_id):
+        result = spectrum.load(result_id)
+        if result is None:
+            return {"error": "not_found", "message": "No such spectrum check."}, 404
+        return result.to_json()
+
+    @app.route("/api/sdr/bands")
+    @ctx.requires_auth
+    @_refusals
+    def sdr_bands():
+        return _page(bands.presets(request.args.get("country", "")))
