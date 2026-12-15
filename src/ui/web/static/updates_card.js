@@ -77,6 +77,75 @@
     return notices.join(" ");
   }
 
+  function mountInstall() {
+    if (typeof document === "undefined") return;
+    const review = document.getElementById("set-update-install-review");
+    const result = document.getElementById("set-update-install-result");
+    const install = document.getElementById("set-update-install");
+    const restart = document.getElementById("set-update-restart");
+    const status = document.getElementById("set-update-status");
+    if (!review || !result || !install || !restart || !status) return;
+    let busy = false, timer = null;
+
+    async function request(path, body) {
+      const options = { credentials: "same-origin", cache: "no-store", redirect: "error" };
+      if (body !== undefined) {
+        options.method = "POST";
+        options.headers = { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" };
+        options.body = JSON.stringify(body);
+      }
+      const response = await fetch(path, options);
+      const value = await response.json();
+      if (!response.ok) throw new Error(typeof value.message === "string" ? value.message : "Update request failed.");
+      return value;
+    }
+
+    function show(value) {
+      const offered = status.querySelector("a");
+      const offeredTag = offered && tag(offered.textContent) ? offered.textContent : null;
+      const allowed = value && value.in_place === true;
+      review.textContent = value && typeof value.not_in_place === "string" ? value.not_in_place :
+        value && typeof value.replaces === "string" ? value.replaces : "Update installation status unavailable.";
+      result.textContent = value && typeof value.said === "string" ? value.said : updateNotice(value);
+      install.hidden = !allowed || !offeredTag || busy || value.phase === "downloading" || value.phase === "handed_over";
+      restart.hidden = !allowed || busy || value.phase !== "staged";
+      if (value && value.phase === "downloading") {
+        timer = setTimeout(read, 1000);
+      }
+    }
+
+    async function read() {
+      clearTimeout(timer);
+      try { show(await request("/api/updates/install")); }
+      catch (error) { review.textContent = error.message; install.hidden = true; restart.hidden = true; }
+    }
+
+    async function act(path, body) {
+      if (busy) return;
+      busy = true;
+      install.disabled = restart.disabled = true;
+      try { show(await request(path, body)); }
+      catch (error) { result.textContent = error.message; }
+      finally {
+        busy = false;
+        install.disabled = restart.disabled = false;
+        await read();
+      }
+    }
+
+    install.addEventListener("click", function () {
+      const offered = status.querySelector("a");
+      const offeredTag = offered && offered.textContent;
+      if (tag(offeredTag)) act("/api/updates/install", { confirm: "install-update", tag: offeredTag });
+    });
+    restart.addEventListener("click", function () {
+      act("/api/updates/install/restart", { confirm: "restart-to-install" });
+    });
+    new MutationObserver(read).observe(status, { childList: true, characterData: true, subtree: true });
+    window.addEventListener("pagehide", function () { clearTimeout(timer); });
+    read();
+  }
+
   function parseReply(value, cachedVersion) {
     if (!record(value) || typeof value.ok !== "boolean") throw new Error("Invalid update reply");
     const current = has(value, "current") ? value.current : null;
@@ -213,5 +282,6 @@
       },
     };
   }
+  mountInstall();
   return { create, describe, parseReply, releaseURL, updateNotice, RELEASES };
 });
