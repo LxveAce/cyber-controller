@@ -736,6 +736,20 @@ def _not_downloaded(build: str, why) -> str:
     return f"Nothing was written. {build} could not be downloaded: {why}"
 
 
+def _boot_files_unavailable(why: Exception, *, archive: bool) -> str:
+    if archive:
+        reason = "The app could not extract the boot files from the board archive"
+        advice = "Check the archive for this board and the free space on disk."
+    else:
+        reason = "The app could not fetch the boot files"
+        advice = "Check the connection and retry the full flash."
+    detail = why.strerror if isinstance(why, OSError) and why.strerror else str(why)
+    detail = " ".join(redaction.redact(detail, redaction.Known()).text.split())
+    if detail:
+        reason += f" ({detail})"
+    return f"Nothing was written. {reason}. {advice}"
+
+
 def _not_the_pinned_file(name: str) -> str:
     return (f"Nothing was written. {name} does not match the SHA-256 this firmware pins, so it is "
             "not the file that was meant.")
@@ -1583,7 +1597,12 @@ class FlashEngine:
             on_line(f"[error] no firmware asset for chip {chip} in the {core_id} release")
             return self._refused(progress, _no_build_for(chip), chip=chip)
 
-        cache = flash_core.cache_dir()
+        try:
+            cache = flash_core.cache_dir()
+        except OSError:
+            return self._refused(progress, (
+                "Nothing was written. The app could not open the downloads folder. "
+                "Check free space and folder permissions."), chip=chip)
         if cancelled := self._cancelled_here(progress, chip):
             return cancelled
         name = variant["name"]
@@ -1631,17 +1650,18 @@ class FlashEngine:
         if variant.get("sha256"):
             try:
                 flash_core.verify_sha256(app_path, variant["sha256"], on_line)
-            except Exception as exc:
-                on_line(f"[error] firmware integrity check FAILED (pinned SHA-256 mismatch); "
-                        f"refusing to flash a tampered or altered image: {exc}")
-                if progress:
-                    progress(0, "Flash failed")
-                return unwritten
+            except OSError:
+                return self._refused(progress, _nothing_to_write(name), chip=chip)
+            except ValueError:
+                return self._refused(progress, _not_the_pinned_file(name), chip=chip)
 
         # Build names can be ambiguous or newer than the profile. Check the header too because
         # esptool won't inspect a header at 0x1000 inside a merged image.
-        with open(app_path, "rb") as file:
-            what = firmware_file.read(file.read(firmware_file.HEAD))
+        try:
+            with open(app_path, "rb") as file:
+                what = firmware_file.read(file.read(firmware_file.HEAD))
+        except OSError:
+            return self._refused(progress, _nothing_to_write(name), chip=chip)
         if what.chip and what.chip != chip:
             return self._refused(
                 progress, _file_for_another_chip(name, what.chip, port, chip), chip=chip,
@@ -1672,56 +1692,30 @@ class FlashEngine:
                                               try_mode="full" if full else ""),
                 then)
 
-        support = None
-        if variant.get("support_members"):
-            # RNode-style: the boot chain rides in the SAME per-board zip as the app (already cached
-            # by the app extraction above). Pull each member out of that one zip and map it to its
-            # flash offset — no core.support_files() call (this firmware has many boards per chip, so
-            # the boot chain can't be keyed on chip alone; it must come from the selected board's zip).
-            # A kept app came out of the archive its record names, and so must its boot chain:
-            # the archive of that SHA-256, as an address can be given another archive.
-            of_the_app = variant
-            if kept is not None:
-                archive = flash_core.downloads.Address(kept.address)
-                archive.said = flash_core.downloads.Said(archive=kept.archive)
-                of_the_app = {**variant, "url": archive}
-            try:
-                with flash_core.copies_into(scratch), _fetching_nothing_if(kept is not None):
+        bundled = bool(variant.get("support_members"))
+        if not bundled and (cancelled := self._cancelled_here(progress, chip)):
+            return cancelled
+        try:
+            with flash_core.copies_into(scratch), _fetching_nothing_if(kept is not None):
+                if bundled:
+                    # A kept app and its boot files must come from the same archive, even
+                    # when another archive has since appeared at that address.
+                    of_the_app = variant
+                    if kept is not None:
+                        archive = flash_core.downloads.Address(kept.address)
+                        archive.said = flash_core.downloads.Said(archive=kept.archive)
+                        of_the_app = {**variant, "url": archive}
                     support = _support_from_zip_members(of_the_app, cache, on_line)
-            except flash_core.downloads.NotKept as not_kept:
-                return self._refused(
-                    progress, _not_kept(not_kept, not_kept.name, not_asked, firmware), chip=chip)
-            except flash_core.downloads.Refused as refused:
-                return self._refused(progress, str(refused), chip=chip)
-            except Exception as exc:
-                on_line(f"[error] could not extract the boot chain from the board zip ({exc}); aborting "
-                        f"full flash — writing the app alone would leave a non-booting board.")
-                if progress:
-                    progress(0, "Flash failed")
-                return unwritten
-        else:
-            if cancelled := self._cancelled_here(progress, chip):
-                return cancelled
-            try:
-                # Merged-image profiles legitimately return None here (no fetch, no raise). An EXCEPTION
-                # is a real failure to obtain the bootloader/partitions/boot_app0 a multi-file profile
-                # needs — and writing only the app to a blank board produces a non-booting device.
-                with flash_core.copies_into(scratch), _fetching_nothing_if(kept is not None):
+                else:
                     support = core.support_files(chip, cache, on_line)
-            except flash_core.downloads.NotKept as not_kept:
-                return self._refused(
-                    progress, _not_kept(not_kept, not_kept.name, not_asked, firmware), chip=chip)
-            except flash_core.downloads.Refused as refused:
-                return self._refused(progress, str(refused), chip=chip)
-            except Exception as exc:
-                # Do NOT silently downgrade to app-only and report success (the old behavior wrote a
-                # dead board yet showed "Flash complete"). Abort loudly so the failure is visible.
-                on_line(f"[error] support files unavailable ({exc}); aborting full flash — writing "
-                        "the app alone would leave a non-booting board. Fix the "
-                        "download/connection and retry.")
-                if progress:
-                    progress(0, "Flash failed")
-                return unwritten
+        except flash_core.downloads.NotKept as not_kept:
+            return self._refused(
+                progress, _not_kept(not_kept, not_kept.name, not_asked, firmware), chip=chip)
+        except flash_core.downloads.Refused as refused:
+            return self._refused(progress, str(refused), chip=chip)
+        except Exception as exc:
+            return self._refused(progress, _boot_files_unavailable(exc, archive=bundled),
+                                 chip=chip, mode=mode)
 
         app_offset = variant.get("offset") or core.app_offset(chip)
 

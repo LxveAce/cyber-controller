@@ -3,7 +3,7 @@
         <div class="fw-setup" role="region" tabindex="0" aria-label="Firmware setup">
         <div class="fw-guidance">
       <div class="notebar warnbar">Flashing writes to the device and cannot be undone mid-write. Pick the target port + a firmware, then Flash. The port must be free (disconnect any serial monitor first).</div>
-      <details class="fw-help notebar"><summary>Download mode help</summary><div tabindex="0" aria-label="Download mode instructions"> many boards (the CYD, and anything with a CP210x/CH340 USB chip) don&#8217;t auto-enter the bootloader. If Flash can&#8217;t connect, <b>hold BOOT</b> (a.k.a. IO0/FLASH), tap EN/RST once, and keep holding BOOT until it connects &#8212; then release. Use a data USB cable, not charge-only.</div></details>
+      <details class="fw-help notebar"><summary>Download mode help</summary><div tabindex="0" aria-label="Download mode instructions">Some boards need help entering the bootloader. If the board does not answer, check the port and USB data cable. <b>Hold BOOT</b> (IO0/FLASH), tap EN/RST once and keep holding BOOT until the board connects, then release.</div></details>
         </div>
         <div class="card fw-port-panel">
           <h3><span class="t">Target Port</span><span class="r">Scan</span></h3>
@@ -99,7 +99,7 @@
           <div class="fw-output-status" role="region" tabindex="0" aria-label="Flash status and recovery help">
           <div class="row" style="align-items:center;gap:8px;justify-content:space-between"><span class="mono" id="fw-status" style="font-size:12px">idle</span><span class="mono muted" id="fw-pct" style="font-size:12px"></span></div>
           <div style="margin-top:6px"><div class="progress" style="height:6px;background:#0d1117;border:1px solid var(--bd);border-radius:4px;overflow:hidden"><div id="fw-bar" style="height:100%;width:0;background:var(--acc);transition:width .2s"></div></div></div>
-          <div class="notebar warnbar" id="fw-bootcallout" style="display:none;margin:8px 0 0">&#9888;&#xFE0E; <b>Can&#8217;t connect to the board.</b> It isn&#8217;t in download mode. <b>Hold BOOT</b> (IO0/FLASH), tap EN/RST once, keep holding BOOT until it connects &#8212; then release &amp; Flash again. Use a data USB cable, not charge-only.</div>
+          <div class="notebar warnbar" id="fw-bootcallout" role="alert" style="display:none;margin:8px 0 0"></div>
           </div>
           <div class="term" id="fw-log" role="region" tabindex="0" aria-label="Flash terminal"><div class="p">Pick a port + firmware, then Flash.</div></div>
         </section>

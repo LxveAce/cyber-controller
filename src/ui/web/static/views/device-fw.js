@@ -13,7 +13,16 @@ window.CCViews["device-fw"] = function (ctx) {
       if (d.verified === true) {
         return { text: "✔ Flashed and verified", cls: "ok", note: "Flash complete" };
       }
-      return { text: "✔ Flashed", cls: "ok", note: "Flash complete" };
+      if (/^Copied to .+\. The app cannot see whether the board took the file\.$/.test(d.message)) {
+        return { text: "File copied. Board acceptance unknown", cls: "ok", note: "File copied" };
+      }
+      // Only esptool names a chip on success. A tool's exit code confirms no board contents.
+      if (d.chip === "") {
+        return { text: "Tool finished. Board contents unverified", cls: "ok", note: "Tool finished",
+                 detail: "The tool finished without reporting an error. The app did not verify the board." };
+      }
+      return { text: "✔ Flashed", cls: "ok", note: "Flash complete",
+               hint: "The write finished. The app did not verify the board contents." };
     }
     if (d.success === false && d.wrote === false && d.verified === false &&
         d.choose_from && d.choose_from.length) {
@@ -261,13 +270,36 @@ window.CCViews["device-fw"] = function (ctx) {
     var current = {};
     var latest;
 
-    // esptool markers that mean "the board never entered the ROM bootloader" — the hold-BOOT case.
-    var DL_MARKERS = ["failed to connect", "wrong boot mode", "no serial data received",
-                      "invalid head of packet", "a fatal error occurred", "could not open",
-                      "the board did not answer"];
-    function isDownloadModeFail(msg) {
-      var m = (msg || "").toLowerCase();
-      return DL_MARKERS.some(function (k) { return m.indexOf(k) !== -1; });
+    const readHelp = new Map([
+      ["no answer", "The board did not answer. Check the port and USB data cable. Hold BOOT, tap EN/RST, then release BOOT when the board connects."],
+      ["no port", "The port could not open. Close any serial monitor, reconnect the board and select its port."],
+      ["no tool", "esptool could not start. Check its installation in Tools."],
+      ["unknown chip", "The board answered. Check whether your esptool version supports this chip."],
+      ["not read", "esptool could not read the board. Check the cable and port, then review the error in Flash output."],
+      ["ended", "The read stopped. Press the board's reset button before you use it again."],
+      ["cancelled", "The read was cancelled. Start again when ready."]
+    ]);
+    const resetNote = "[note] The work is done. esptool could not restart the board over its USB port. " +
+                      "Press the board's reset button to start it.";
+    const resetAfterStop = "Press the board's reset button before you use it again.";
+
+    function showHelp(text) {
+      if (!bootCallout) return;
+      bootCallout.textContent = text || "";
+      bootCallout.style.display = text ? "" : "none";
+    }
+
+    function recovery(job, d) {
+      if (d.success === true) {
+        if (job.reset && d.wrote === true && d.verified === true) return resetNote.slice(7);
+        return "";
+      }
+      if (d.stopped && d.message && d.message.endsWith(resetAfterStop)) return resetAfterStop;
+      if (d.not_read === undefined && d.message === "Nothing was written. The board did not answer, " +
+          "so its chip is not known. Hold BOOT while you press Flash, and check the cable and the port.") {
+        return readHelp.get("no answer");
+      }
+      return readHelp.get(d.not_read);
     }
     // Keep the raw esptool output in the log. Only phase changes belong in the status line.
     function phaseOf(msg) {
@@ -289,7 +321,7 @@ window.CCViews["device-fw"] = function (ctx) {
     function renderProgress(job) {
       if (bar) bar.style.width = job.percent || "0";
       if (pctEl) pctEl.textContent = job.transfer || job.percent || "";
-      if (bootCallout) bootCallout.style.display = job.boot ? "" : "none";
+      showHelp("");
       setStatusLine(job.status, "");
     }
 
@@ -349,11 +381,10 @@ window.CCViews["device-fw"] = function (ctx) {
             job.portless = answer.port === "";
             job.timer = setTimeout(function () {
               if (!job.timer || current !== job) return;
-              setStatusLine("No response yet — the board may not be in download mode.", "er");
-              if (bootCallout) bootCallout.style.display = "";
-              appendLine(logEl, "er", "no progress from the flasher yet — hold BOOT and try again, or reconnect the cable.");
+              setStatusLine("Waiting for the first progress update…", "");
             }, 12000);
             if ((answer.profile && answer.profile !== profile) || (answer.port && answer.port !== job.port)) {
+              stopWatching(job);
               jobs.delete(job);
               if (current === job) setStatusLine("The flash reply did not match the request.", "er");
               return;
@@ -399,7 +430,12 @@ window.CCViews["device-fw"] = function (ctx) {
           job.status = phase;
           job.transfer = "";
         }
-        if (isDownloadModeFail(msg)) job.boot = true;
+        if (msg === resetNote) job.reset = true;
+        if (msg.startsWith("[error] could not extract the boot chain from the board zip")) {
+          job.refusal = "The boot files could not be extracted. Check the board archive and available disk space.";
+        } else if (msg.startsWith("[error] support files unavailable")) {
+          job.refusal = "The boot files were unavailable. Check the download connection and available disk space.";
+        }
         if (typeof d.percent === "number" && d.percent > 0 && d.percent <= 100) {
           if (job.transfer) job.status = "Writing firmware…";
           job.transfer = "";
@@ -417,22 +453,31 @@ window.CCViews["device-fw"] = function (ctx) {
 
     function finishFlash(job, d) {
       var ending = flashEnding(d);
+      var message = d.message;
+      if (d.success === false && d.wrote === false && job.refusal && (!message || message === "Flash failed")) {
+        message = job.refusal;
+      }
+      if (ending.detail && (!message || message === "Flash complete")) message = ending.detail;
+      var help = recovery(job, d);
       if (job === current) {
-        if (d.message) {
+        if (message) {
           var kind = ending.cls || "rx";
           var lastLine = job.lastLine;
-          if (lastLine && lastLine.parentNode === logEl && lastLine.textContent === d.message) lastLine.className = kind;
-          else appendLine(logEl, kind, d.message);
+          if (lastLine && lastLine.parentNode === logEl && lastLine.textContent === d.message) {
+            lastLine.className = kind;
+            lastLine.textContent = message;
+          } else appendLine(logEl, kind, message);
         }
         if (bar) bar.style.width = ending.cls === "ok" ? "100%" : "0";
         if (pctEl) pctEl.textContent = ending.cls === "ok" ? "100%" : "";
         setStatusLine(ending.text, ending.cls);
         if (ending.choose && job.picker) offerBuilds(job.picker, d.choose_from, d.chip);
-        if (!d.success && bootCallout && isDownloadModeFail(d.message)) bootCallout.style.display = "";
+        showHelp(help || ending.hint);
       }
       var target = d.port || "device";
       if (job.id) target = job.profile + " on " + target;
-      notifyDesktop(ending.note, target + (d.message ? " — " + d.message : ""));
+      if (d.success === true && d.chip && (help || ending.hint)) message = help || ending.hint;
+      notifyDesktop(ending.note, target + (message ? " — " + message : ""));
     }
 
     function flashProgress(d) {
