@@ -4,4 +4,11 @@
   <div class="notebar warnbar" id="fw-downloads-warning" role="alert" hidden></div>
   <div id="fw-downloads-status" role="status" aria-live="polite">Loading kept downloads…</div>
   <div id="fw-downloads-list" aria-label="Kept download list"></div>
+  <p class="footnote">The Firmware Vault folder in Settings is left from older versions. The app keeps no firmware there now and flashes nothing from it: every build a flash writes is kept in this list, and a flash with no network takes it from here. Changing the folder in Settings only checks that it can be written to and saves it. Files an older version left in it stay until you remove them yourself.</p>
+</section>
+<section class="card" id="fw-updates" aria-label="Firmware updates">
+  <h3><span class="t">Firmware updates</span><button class="btn sm" id="fw-updates-check" type="button">Check for updates</button></h3>
+  <p class="footnote">Asks GitHub for the latest release of each firmware kept above, one request for each, only when you press the button. The app&#8217;s own updates are checked in Settings.</p>
+  <div id="fw-updates-status" role="status" aria-live="polite"></div>
+  <div id="fw-updates-list" aria-label="Firmware update list"></div>
 </section>

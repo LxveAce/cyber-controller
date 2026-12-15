@@ -89,6 +89,50 @@
     }
   }
 
+  var check = document.getElementById("fw-updates-check");
+  var checked = document.getElementById("fw-updates-status");
+  var updates = document.getElementById("fw-updates-list");
+
+  function said(name, words) {
+    var item = document.createElement("div");
+    item.className = "row";
+    var details = document.createElement("div");
+    field(details, "strong", name);
+    field(details, "div", words, "footnote");
+    item.appendChild(details);
+    updates.appendChild(item);
+  }
+
+  async function checkUpdates() {
+    check.disabled = true;
+    checked.textContent = "Asking GitHub for the latest releases…";
+    try {
+      var data = await fetch("/api/firmware-updates", {
+        method: "POST", credentials: "same-origin",
+        headers: { "X-CSRF-Token": window.CSRF_TOKEN || "" }
+      }).then(responseJson);
+      var rows = Array.isArray(data.firmwares) ? data.firmwares : [];
+      var unknown = Array.isArray(data.unknown) ? data.unknown : [];
+      updates.replaceChildren();
+      rows.forEach(function (row) {
+        var kept = Array.isArray(row.kept) ? row.kept.join(", ") : "";
+        said(row.firmware, "Kept " + kept + ". " + (row.said || ""));
+      });
+      unknown.forEach(function (name) {
+        said(name, "Kept, and the firmware it is of is not known.");
+      });
+      var current = rows.filter(function (row) { return row.current === true; }).length;
+      checked.textContent = rows.length || unknown.length
+        ? "Kept firmwares at GitHub’s latest release: " + current + " of " + rows.length + "."
+        : "No firmware is kept on this computer.";
+    } catch (error) {
+      checked.textContent = "Could not check for firmware updates. " + error.message;
+    } finally {
+      check.disabled = false;
+    }
+  }
+
   refresh.addEventListener("click", function () { load(); });
+  check.addEventListener("click", checkUpdates);
   load();
 })();
