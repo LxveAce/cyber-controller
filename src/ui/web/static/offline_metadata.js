@@ -1,19 +1,14 @@
-/* Offline Data view: paste SigMF .sigmf-meta text, Analyze -> same-origin summarize, render text-only.
- *
- * Boundaries: no file read/picker, no IQ/sample data, no external fetch, no map,
- * no device discovery, no persistence/upload, and NO request on opening the view. The only request sends the
- * explicitly pasted bytes to CC's own backend after Analyze. Output is text-only (textContent); filenames,
- * URLs and location values are shown inert (never linked/opened). Clear, editing the input, or leaving the
- * view invalidates any in-flight request so a late response cannot repopulate discarded data.
- *
- * Self-initializes on load (loaded before reform.js). Exposes window.CCOfflineData for testing; the rail
- * controller needs no hook -- staleness is enforced here via a generation token + AbortController + an
- * active-view check.
- */
+/* Analyze sends only the selected file's bytes or pasted text to CC. Results are inert text. */
 (function () {
   "use strict";
 
   var ENDPOINT = "/api/offline-metadata/summarize";
+  var FORMATS = {
+    sigmf: "Paste a SigMF .sigmf-meta descriptor as JSON. Leave out IQ samples.",
+    "remote-id": "Use one detector JSON object or one mesh line beginning with “Drone:” or “Pilot:”.",
+    subghz: "Use a JSON array of positive EV1527 pulse durations in microseconds, including the sync gap.",
+    ble: "Use hex bytes for iBeacon manufacturer data (include the company ID) or Eddystone service data (omit FEAA).",
+  };
   var MAX_BYTES = 262144; // The server checks the same limit independently.
   var MAX_VALUE_CHARS = 2000; // applies to the JSON text of structured values too
 
@@ -75,6 +70,8 @@
   }
 
   function create(doc, root) {
+    var decoder = root.querySelector("#od-decoder");
+    var fileInput = root.querySelector("#od-file");
     var input = root.querySelector("#od-input");
     var analyzeBtn = root.querySelector("#od-analyze");
     var clearBtn = root.querySelector("#od-clear");
@@ -177,7 +174,15 @@
 
     function render(result) {
       var status = result.status;
-      if (status === "summarized") {
+      if (result.decoder && status === "summarized" && result.summary) {
+        setState("summarized", result.decoder + " decoded.");
+        detailEl.textContent = Object.keys(result.summary).map(function (label) {
+          return label + ": " + toText(result.summary[label]);
+        }).join("\n");
+      } else if (result.decoder && (status === "invalid" || status === "unsupported")) {
+        setState(status, result.decoder + (status === "invalid" ? " (invalid input)." : " (unsupported input)."));
+        detailEl.textContent = result.message;
+      } else if (status === "summarized") {
         setState("summarized", "Summarized. Recognized descriptors were checked (not a full-conformance verdict).");
         detailEl.textContent = renderSummary(result);
       } else if (status === "unsupported") {
@@ -196,12 +201,25 @@
       }
     }
 
+    function signalMode() {
+      return decoder && decoder.value !== "sigmf";
+    }
+
+    function promptText() {
+      return signalMode() ? "Choose a file or paste text, then Analyze." : "Paste SigMF metadata, then Analyze.";
+    }
+
     function analyze() {
       invalidateInFlight();
       var myGen = gen;
-      var text = input.value != null ? input.value : "";
-      if (text.length === 0) { setState("empty", "Paste SigMF metadata, then Analyze."); detailEl.textContent = ""; return; }
-      var nbytes = utf8Bytes(text);
+      var file = signalMode() && fileInput && fileInput.files[0];
+      var body = file || input.value || "";
+      var nbytes = file ? file.size : utf8Bytes(body);
+      if (!nbytes) {
+        setState("empty", file ? "The selected file is empty." : promptText());
+        detailEl.textContent = "";
+        return;
+      }
       if (nbytes > MAX_BYTES) {   // avoid sending a body the server would reject for size
         setState("request-failure", "Input is " + nbytes + " bytes; exceeds the " + MAX_BYTES + "-byte limit. Not sent.");
         detailEl.textContent = "";
@@ -212,8 +230,11 @@
       detailEl.textContent = "";
       fetch(ENDPOINT, {
         method: "POST",
-        headers: { "Content-Type": "application/octet-stream", "X-CSRF-Token": csrfToken() },
-        body: text,
+        headers: {
+          "Content-Type": signalMode() ? "application/vnd.cc." + decoder.value : "application/octet-stream",
+          "X-CSRF-Token": csrfToken(),
+        },
+        body: body,
         cache: "no-store",
         signal: controller ? controller.signal : undefined,
       }).then(function (res) {
@@ -228,7 +249,8 @@
           if (isEstablishedRejection(r.status, parsed && parsed.error)) {
             // A documented status/error pair: the API guarantees rejection before the summarizer runs.
             setState("request-failure", "Request failed (" + code + ").");
-            detailEl.textContent = "The request was rejected before analysis. No metadata was interpreted.";
+            detailEl.textContent = signalMode() ? "The request was rejected before decoding." :
+              "The request was rejected before analysis. No metadata was interpreted.";
           } else {
             // The status and error code must agree before we can say
             // that analysis never started.
@@ -254,20 +276,34 @@
     function clear() {
       invalidateInFlight();
       input.value = "";
-      setState("empty", "Cleared. Paste SigMF metadata, then Analyze.");
+      if (fileInput) fileInput.value = "";
+      setState("empty", promptText());
+      detailEl.textContent = "";
+    }
+
+    function updateDecoder() {
+      clear();
+      root.querySelector("#od-format").textContent = FORMATS[decoder.value];
+      root.querySelector("#od-file-row").hidden = !signalMode();
+      root.querySelector("#od-label").textContent = signalMode() ? "Or paste text" : "Paste metadata";
+    }
+
+    function inputChanged() {
+      invalidateInFlight();
+      setState("empty", "Input changed. Analyze to summarize.");
       detailEl.textContent = "";
     }
 
     analyzeBtn.addEventListener("click", analyze);
     clearBtn.addEventListener("click", clear);
-    // Any edit invalidates an in-flight request AND settles out of any non-empty state: the page never
-    // sticks at "busy", and a completed result is never left labeled current for changed input.
+    if (decoder) decoder.addEventListener("change", updateDecoder);
+    if (fileInput) fileInput.addEventListener("change", function () {
+      if (fileInput.files.length) input.value = "";
+      inputChanged();
+    });
     input.addEventListener("input", function () {
-      invalidateInFlight();
-      if (root.getAttribute("data-state") !== "empty") {
-        setState("empty", "Input changed — Analyze to summarize.");
-        detailEl.textContent = "";
-      }
+      if (fileInput) fileInput.value = "";
+      inputChanged();
     });
 
     // Leaving cancels the request and clears the busy state. Invalidate
@@ -280,7 +316,8 @@
       if (wasBusy) { setState("empty", "Analysis canceled (left the view). Analyze to retry."); detailEl.textContent = ""; }
     }
 
-    setState("empty", "Paste SigMF metadata, then Analyze.");   // initial state; NO request on open
+    if (decoder) updateDecoder();
+    else setState("empty", promptText());
     return { analyze: analyze, clear: clear, render: render, renderSummary: renderSummary,
              syncVisibility: syncVisibility, _invalidate: invalidateInFlight, _gen: function () { return gen; } };
   }

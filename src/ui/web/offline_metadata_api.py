@@ -1,4 +1,4 @@
-"""Request-shape handler for the offline SigMF metadata summarize route (Reform > Offline Data).
+"""Bounded summaries of SigMF metadata and saved signal samples for Offline Data.
 
 The Flask route supplies the content type, validated raw CONTENT_LENGTH, bounded WSGI reader and
 summarize_sigmf_metadata. Return (status, body_bytes, headers) without Flask globals. Signal
@@ -9,23 +9,15 @@ with 411 and lengths above the parser's 262144 bytes with 413. This keeps the gl
 limit. Read exactly the declared length in bounded chunks without probing past it (PEP 3333).
 Early EOF gives incomplete-body before parsing. Zero reads nothing and passes empty input.
 
-* Only the caller-supplied request BYTES are read -- never a filename or a client-provided filesystem path.
-* Descriptor bytes are capped at the parser's 262144-byte limit, which EQUALS the application's global
-  ``MAX_CONTENT_LENGTH`` (256 KiB): this route does NOT widen the global cap. A declared ``Content-Length``
-  above the cap is rejected (413) BEFORE any body read; it is validated up front from the raw
-  ``CONTENT_LENGTH`` (an invalid/negative declaration -> 411, not a framework-normalized 0).
-* The body is read as EXACTLY the validated declared length N (0 <= N <= cap), one bounded chunk at a time,
-  requesting only the bytes still outstanding, and never probing past the declared framing (PEP 3333). An EOF
-  before N bytes is a fixed ``incomplete-body`` failure raised BEFORE any parsing. N == 0 reads nothing and is
-  summarized as the ordinary empty input.
-* Error responses carry a FIXED code string with no supplied value. Raw bytes, filenames, paths and free text
-  are never logged or persisted here, and nothing is sent outward. The SigMF parser is INJECTED (this module
-  imports no parser) so tests can load it by file path without importing the app path; there is no second
-  parser and no schema change.
+Errors carry fixed codes without request values. Never log or persist raw bytes, filenames,
+paths or free text.
 """
 from __future__ import annotations
 
 import json
+import math
+import re
+from dataclasses import asdict
 from typing import Any, Callable, Dict, Optional, Tuple
 
 # The descriptor limit already matches the app's MAX_CONTENT_LENGTH.
@@ -101,6 +93,99 @@ def _display_safe(obj: Any) -> Any:
     return obj
 
 
+def _remote_id(text: str) -> dict | None:
+    from src.core.remote_id import parse_detection_json, parse_mesh_line
+
+    detection = parse_detection_json(text)
+    event = asdict(detection) if detection else parse_mesh_line(text)
+    if not event:
+        return None
+
+    fields: dict[str, str | int] = {}
+    if "mac" in event:
+        if not re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", event["mac"]):
+            raise ValueError
+        fields["MAC"] = event["mac"]
+        fields["RSSI (dBm)"] = event["rssi"] or "Unavailable"
+    if detection:
+        if not re.fullmatch(r"[A-Za-z0-9 ._-]{0,32}", detection.basic_id):
+            raise ValueError
+        fields["Basic ID"] = detection.basic_id or "Not broadcast"
+        fields["Altitude (m)"] = detection.drone_altitude or "Zero or unavailable"
+    for subject in ("drone", "pilot"):
+        if not detection and event["kind"] != subject:
+            continue
+        lat = event.get(subject + "_lat", 0)
+        lon = event.get(subject + "_long", 0)
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError
+        position = "Unavailable"
+        if lat and lon:
+            position = f"{lat}, {lon}" if subject == "drone" else "Present"
+        fields[subject.title() + " position"] = position
+    return fields
+
+
+def _subghz(text: str) -> dict | None:
+    from src.core.subghz_ook import decode_ev1527, signal_from_ev1527
+
+    pulses = json.loads(text)
+    if not isinstance(pulses, list) or not pulses or any(
+        type(p) not in (int, float) or not math.isfinite(p) or p <= 0 for p in pulses
+    ):
+        raise ValueError
+    signal = signal_from_ev1527(decode_ev1527(pulses))
+    if not signal:
+        return None
+    return {"Protocol": signal.protocol.upper(), "Pulses": len(pulses),
+            "Frame bits": signal.bits, "Data nibble": signal.data_hex()}
+
+
+def _ble(text: str) -> dict | None:
+    from src.core.ble_beacon import parse_eddystone, parse_ibeacon
+
+    payload = bytes.fromhex(text)
+    if not payload or len(payload) > 255:
+        raise ValueError
+    beacon = parse_ibeacon(payload)
+    if beacon:
+        return {"Frame": "iBeacon", "UUID": beacon.uuid, "Major": beacon.major,
+                "Minor": beacon.minor, "Measured power at 1 m (dBm)": beacon.tx_power}
+    frame = parse_eddystone(payload)
+    if not frame:
+        return None
+    fields: dict[str, str | int | float] = {"Frame": "Eddystone " + frame["frame"].upper()}
+    if frame["frame"] == "tlm":
+        fields.update({"Version": frame["version"], "Battery (mV)": frame["vbatt_mv"],
+                       "Temperature (°C)": frame["temperature_c"], "Advertisements": frame["adv_count"],
+                       "Uptime (s)": frame["uptime_s"]})
+    else:
+        fields["Tx power (dBm)"] = frame["tx_power"]
+        if frame["frame"] == "uid":
+            fields.update({"Namespace": frame["namespace"], "Instance": frame["instance"]})
+        else:
+            fields["URL scheme"] = frame["url"].partition(":")[0]
+    return fields
+
+
+_DECODERS = {
+    "application/vnd.cc.remote-id": ("Drone Remote ID", _remote_id),
+    "application/vnd.cc.subghz": ("Sub-GHz", _subghz),
+    "application/vnd.cc.ble": ("BLE advertisement", _ble),
+}
+
+
+def _signal_summary(media: str, data: bytes) -> dict:
+    name, decode = _DECODERS[media]
+    try:
+        fields = decode(data.decode("utf-8-sig").strip())
+    except (ValueError, OverflowError, RecursionError):
+        return {"status": "invalid", "decoder": name, "message": "Check the sample format and UTF-8 encoding."}
+    if not fields:
+        return {"status": "unsupported", "decoder": name, "message": "No matching frame or event found."}
+    return {"status": "summarized", "decoder": name, "summary": fields}
+
+
 def summarize_response(*, content_type: Optional[str], content_length: Optional[int],
                        read_body: Callable[[int], bytes],
                        summarize: Callable[[bytes], Dict[str, Any]]) -> Result:
@@ -109,7 +194,7 @@ def summarize_response(*, content_type: Optional[str], content_length: Optional[
     parser reports unsupported or invalid input. Reserve 4xx for transport and framing errors.
     """
     media = (content_type or "").split(";", 1)[0].strip().lower()
-    if media != _ACCEPTED_MEDIA_TYPE:
+    if media != _ACCEPTED_MEDIA_TYPE and media not in _DECODERS:
         return _error(415, "unsupported-content-type")
 
     # Check the declared size before reading from the stream.
@@ -125,7 +210,5 @@ def summarize_response(*, content_type: Optional[str], content_length: Optional[
     except _InvalidBodyStream:
         return _error(400, "invalid-body")
 
-    # Accepted parser: bytes -> deterministic dict, never raises on ordinary bytes, bounded output. A genuine
-    # internal programming error is deliberately NOT caught here (it must surface, not silently 200).
-    result = summarize(data)
+    result = summarize(data) if media == _ACCEPTED_MEDIA_TYPE else _signal_summary(media, data)
     return 200, json.dumps(_display_safe(result)).encode("utf-8"), dict(_JSON_NO_STORE)
