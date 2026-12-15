@@ -155,3 +155,55 @@ def test_stopping_a_drive_prevents_late_delivery(monkeypatch):
         host.close()
     workers[0].join(2)
     assert not workers[0].is_alive() and not rows and not host.status()["running"]
+
+
+def test_deep_scan_gets_all_adapters_and_reserves_only_live_radios(monkeypatch):
+    adapters = [
+        ADAPTER,
+        dict(ADAPTER, interface="usb1", phy="phy1", external=True),
+        dict(ADAPTER, interface="alias1", phy="phy1", external=True),
+        dict(ADAPTER, interface="usb2", phy="phy2", external=True),
+    ]
+    calls = []
+    deep = SimpleNamespace(
+        status=lambda: {"running": False},
+        start=lambda plan, inventory: calls.append((plan, inventory)) or {
+            "ok": True, "running": True,
+            "listeners": [{"original": "usb1", "interface": "mon1"},
+                          {"interface": "usb2", "error": "Unavailable"}],
+        },
+        stop=lambda: calls.append("stop"),
+    )
+    host = service.build(SimpleNamespace(service=lambda key: deep))
+    monkeypatch.setattr(host, "adapters", lambda: adapters)
+    monkeypatch.setattr(wifi_sweep.Scanner, "sweep", lambda self: [])
+    try:
+        state = host.start("drive", {"deep_scan": True, "deep_scan_plan": "flock"})
+        assert calls == [("flock", adapters)]
+        assert state["selected"] == ["wifi0", "usb2"]
+        assert not host.sweep_now("alias1")["ok"]
+    finally:
+        host.close()
+    assert calls[-1] == "stop"
+
+
+@pytest.mark.parametrize("already_running", [False, True])
+def test_listener_conflict_stops_only_new_services(monkeypatch, already_running):
+    calls = []
+    status = {"ok": True, "running": True, "listeners": [{"interface": "usb1"}]}
+    deep = SimpleNamespace(
+        status=lambda: status if already_running else {"running": False},
+        start=lambda plan, inventory: calls.append("start") or status,
+        stop=lambda: calls.append("stop"),
+    )
+    host = service.build(SimpleNamespace(service=lambda key: deep))
+    adapters = [ADAPTER, dict(ADAPTER, interface="usb1", external=True)]
+    monkeypatch.setattr(host, "adapters", lambda: adapters)
+    monkeypatch.setattr(wifi_sweep.Scanner, "sweep", lambda self: [])
+    try:
+        state = host.start("drive", {"deep_scan": True, "wifi_adapters": ["usb1"]})
+        assert not state["ok"] and state["reason"]
+        assert not host.status()["running"]
+    finally:
+        host.close()
+    assert calls == ([] if already_running else ["start", "stop"])

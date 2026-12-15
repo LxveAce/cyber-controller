@@ -38,6 +38,17 @@ def _identity(adapter):
     return tuple(adapter.get(key) for key in ("guid", "phy", "mac", "driver", "usb_id"))
 
 
+def _listener_radios(adapters: list[dict], status: dict) -> set[str]:
+    if status.get("running") is False:
+        return set()
+    names = {
+        listener.get("original") or listener.get("interface")
+        for listener in status.get("listeners", ())
+        if not listener.get("error") and listener.get("running", True)
+    }
+    return {_radio(adapter) for adapter in adapters if adapter["interface"] in names}
+
+
 @dataclass
 class _Worker:
     adapter: dict
@@ -115,27 +126,31 @@ class HostRadioService:
             if not wifi and not services:
                 return {"ok": False, "reason": "No host radio source selected."}
             adapters = self.adapters() if wifi or deep else []
-            reserved = set()
             preference = options.get("wifi_adapters", "all")
-            if deep:
-                name = options.get("deep_scan_adapter", "auto")
-                radios = [a for a in adapters if name == "auto" or a["interface"] == name]
-                if wifi:
-                    managed, _ = _select(adapters, preference)
-                    busy = {_radio(a) for a in managed}
-                    spare = [a for a in radios if _radio(a) not in busy]
-                    radios = spare or [a for a in radios if a.get("monitor") or a.get("guid")][:1]
-                if not radios:
-                    return {"ok": False, "reason": "No spare adapter for deep scan."}
-                reserved = {_radio(a) for a in radios}
             if wifi:
-                selected, reason = _select(adapters, preference, reserved)
+                selected, reason = _select(adapters, preference)
                 if not selected:
                     return {"ok": False, "reason": reason}
+            inventory = adapters
+            name = options.get("deep_scan_adapter", "auto")
+            if deep and name != "auto":
+                if not any(a["interface"] == name for a in adapters):
+                    return {"ok": False, "reason": "Deep scan adapter not found."}
+                # DeepScan accepts only a plan and an inventory. Keep every band visible
+                # while excluding other external radios from a named request.
+                inventory = [
+                    dict(a, reason="Another adapter was selected for deep scan.")
+                    if a.get("external") and a["interface"] != name and not a.get("reason") else a
+                    for a in adapters
+                ]
+            reserved = set()
             for key, service in services.items():
-                if service.status().get("running"):
+                result = service.status()
+                if result.get("running"):
+                    if key == "deepscan":
+                        reserved = _listener_radios(adapters, result)
                     continue
-                args = () if key == "host_ble" else (options.get("deep_scan_plan", "balanced"), radios)
+                args = () if key == "host_ble" else (options.get("deep_scan_plan", "balanced"), inventory)
                 try:
                     result = service.start(*args)
                 except (OSError, RuntimeError, ValueError):
@@ -144,6 +159,15 @@ class HostRadioService:
                     self.stop()
                     return result or {"ok": False, "reason": f"Could not start {key}."}
                 self._owned.append(service)
+                if key == "deepscan":
+                    if not isinstance(result, dict) or "listeners" not in result:
+                        result = service.status()
+                    reserved = _listener_radios(adapters, result)
+            if wifi and reserved:
+                selected, reason = _select(adapters, preference, reserved)
+                if not selected:
+                    self.stop()
+                    return {"ok": False, "reason": reason}
             with self._lock:
                 self._stop = Event()
                 self._session_id = session_id
