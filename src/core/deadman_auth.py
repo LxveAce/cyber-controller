@@ -234,8 +234,10 @@ class GateWatch:
 
     A node's port can print a nearby device's line. While the record names a node, or names
     nothing and a node frame named the port, its gate stays up until a person's disconnect.
-    A record that names another firmware returns the watch to the plain rule. Printed node
-    answers are shown, never taken as proof that the far board left its gate.
+    A record that names another firmware returns the watch to the plain rule, unless the port
+    printed a line on this connection while the record named a node, or printed a node's own
+    line while it named nothing: then the relay rule holds until the connection ends. Printed
+    node answers are shown, never taken as proof that the far board left its gate.
     """
 
     def __init__(self, port: str = "", *, barrier=None,
@@ -277,6 +279,10 @@ class GateWatch:
         self._said = ""  # the gate's last line: it decides the form of the unlock
         self._rx_tail = ""
         self._remember_relay_gate = True
+        # The port showed itself a node on this connection: a line was read while the record
+        # named a node, or a node's own line while it named nothing. Kept until the connection
+        # ends, which ends this watch.
+        self._showed_node = False
 
     def feed(self, line: str) -> str:
         """Take one line from the device, as it came, and give the line the port's other
@@ -291,10 +297,13 @@ class GateWatch:
         not known here, so a write can still cross a prompt that is on its way in."""
         record = self._relay_now() if self._relay_now is not None else None
         if record is not None:
-            self.use_record(record)
+            with self._changed:
+                if record:
+                    self._showed_node = True
+                self.use_record(record)
         elif _NODE_FRAME.match(line) is not None:
             with self._changed:
-                self._line_relay = self.relay = True
+                self._showed_node = self._line_relay = self.relay = True
         rx_frame = _NODE_RX_FRAME.match(line) is not None
         if self.relay or rx_frame:
             from src.protocols.lxvenode import LxveNodeProtocol
@@ -353,6 +362,12 @@ class GateWatch:
     def sure(self) -> bool:
         """Whether no device was known to print others' lines on this port."""
         return not self.doubt and not self.relay
+
+    @property
+    def showed_node(self) -> bool:
+        """Whether the port showed itself a node on this connection: it printed a line while the
+        record named a node, or a node's own line while it named nothing."""
+        return self._showed_node
 
     def _take(self, kind: Optional[str], line: str, passed_on: str,
               doubt: tuple[str, ...]) -> None:
@@ -421,10 +436,12 @@ class GateWatch:
             self.doubt = ()
 
     def use_record(self, node: bool | None) -> None:
-        """A named firmware decides the port rule. With no name, a line may have named a node."""
+        """A named firmware decides the port rule. With no name, a line may have named a node.
+        A port that showed itself a node on this connection keeps the relay rule whatever the
+        record names then: a nearby device can write the answer that renamed it."""
         with self._changed:
             self._record_node = node is True
-            if node is not None:
+            if node or (node is False and not self._showed_node):
                 self._line_relay = node
                 if not node:
                     self._rx_tail = ""
