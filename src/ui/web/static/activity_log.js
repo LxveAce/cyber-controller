@@ -445,6 +445,33 @@
       counts.every(name => !(name in record) || count(record[name]) !== null));
   }
 
+  function sessionSummary(data) {
+    const { records, totals } = data;
+    if (data.schema !== "cc.session-activity.v1" || data.scope !== "runtime" ||
+        data.observations !== "writer_returns_only" || data.state !== "available" ||
+        !Array.isArray(records) || records.length > 64 || !totals ||
+        [totals.recorded, totals.evicted, totals.dropped].some(n => count(n) === null || n > 2147483647) ||
+        typeof totals.saturated !== "boolean" || records.length !== Math.min(64, totals.recorded) ||
+        totals.recorded !== totals.evicted + records.length) {
+      return null;
+    }
+    const sources = new Map([["http_command", 0], ["http_broadcast", 0], ["socket_command", 0]]);
+    for (const [index, record] of records.entries()) {
+      if (!record || record.sequence !== totals.evicted + index + 1 ||
+          record.outcome !== "returned" || !sources.has(record.source)) return null;
+      sources.set(record.source, sources.get(record.source) + 1);
+    }
+    const lines = [many(totals.recorded, "write") + " recorded."];
+    if (records.length) {
+      lines.push("Last " + many(records.length, "write") + " · HTTP commands " + sources.get("http_command") +
+        " · HTTP broadcast writes " + sources.get("http_broadcast") + " · Socket commands " + sources.get("socket_command") + ".");
+    }
+    if (totals.evicted) lines.push(many(totals.evicted, "older record") + " no longer in memory.");
+    if (totals.dropped) lines.push(many(totals.dropped, "write") + " left out of the count.");
+    if (totals.saturated) lines.push("Counts reached their limit and may be low.");
+    return lines.join(" ");
+  }
+
   function mount(doc, root, deps) {
     const el = (tag, className, content) => {
       const node = doc.createElement(tag);
@@ -538,6 +565,29 @@
     root.textContent = "";
     [words, row(refreshButton, checkButton, reviewButton, clearButton), checked, review, warning, elsewhereNote, note, scroller]
       .forEach(part => root.appendChild(part));
+
+    const session = el("section", "field-card");
+    session.setAttribute("aria-label", "Current session activity");
+    const readSession = button("Read session activity");
+    const sessionStatus = el("div");
+    sessionStatus.setAttribute("role", "status");
+    session.appendChild(el("h4", "", "Current session activity"));
+    session.appendChild(el("p", "field-note", "The app counts completed writes, one per board in a broadcast. " +
+      "A completed write does not confirm delivery. The app keeps the source of the last 64 writes in memory, " +
+      "separate from the activity log. Restarting the app resets the counts."));
+    session.appendChild(sessionStatus);
+    session.appendChild(readSession);
+    root.appendChild(session);
+    readSession.addEventListener("click", async () => {
+      if (readSession.disabled) return;
+      readSession.disabled = true;
+      sessionStatus.textContent = "Reading session activity…";
+      const answer = await ask("/api/session-activity");
+      sessionStatus.textContent = (answer.ok && sessionSummary(answer.data)) ||
+        "Session activity is unavailable. Refresh to try again.";
+      readSession.textContent = "Refresh session activity";
+      readSession.disabled = false;
+    });
 
     function say(message) {
       saidText = message || "";

@@ -86,6 +86,15 @@ class SessionActivityStore:
             # One immutable commit cannot expose partially updated counters on interruption.
             self._data = next_rows, sequence, dropped, saturated
 
+    def note_return(self, source: str) -> None:
+        """Observe an already completed write from a post-write listener."""
+        try:
+            self._record_return(self._admit(source))
+        except ActivityClosedError:
+            return
+        except Exception:
+            self._healthy = False
+
     def snapshot(self) -> dict[str, object]:
         with self._lock:
             if self._state == "retired":

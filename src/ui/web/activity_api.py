@@ -16,10 +16,11 @@ from datetime import datetime
 from pathlib import Path, PurePath
 from typing import Any
 
-from flask import jsonify
+from flask import appcontext_pushed, g, has_request_context, jsonify, request
 
 from src.core.command_secrets import REMOVED, without_secrets
 from src.core.redaction import Known, from_home, names_a_secret
+from src.core.session_activity import SessionActivityStore, session_activity_response
 from src.security import audit_trail
 from src.security.audit_trail import AuditTrail
 from src.ui.web.gate_api import asked_here, proved, refusals, sent
@@ -184,9 +185,52 @@ def _shown_details(value: Any, homes: tuple[str, ...], action: str = "") -> Any:
     return value
 
 
+class _SessionObserver:
+    """Socket.IO pushes a Flask context but skips before_request."""
+
+    def __init__(self, store: SessionActivityStore) -> None:
+        self.store = store
+
+    def context_pushed(self, app, **kwargs) -> None:
+        field = app.extensions.get("cc_field")
+        if field is None or "_cc_session_listener" in g:
+            return
+        manager = field.device_manager
+
+        def returned(_port, _command):
+            # The manager also calls listeners belonging to concurrent requests.
+            if not has_request_context() or g.get("_cc_session_listener") is not returned:
+                return
+            if request.endpoint == "api_command":
+                self.store.note_return("http_command")
+            elif request.endpoint == "api_broadcast":
+                self.store.note_return("http_broadcast")
+            elif getattr(request, "event", {}).get("message") == "send_command":
+                self.store.note_return("socket_command")
+
+        manager.on_command_sent(returned)
+        g._cc_session_listener = returned
+        g._cc_session_manager = manager
+
+    def context_ended(self, _error) -> None:
+        returned = g.pop("_cc_session_listener", None)
+        if returned is not None:
+            g.pop("_cc_session_manager").remove_command_sent_callback(returned)
+
+
 def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
              local_only: bool, behind_proxy: bool) -> None:
-    """Add the ``/api/activity-log`` routes to *app*. *trail* is None when the app keeps none."""
+    """Keep a separate in-memory summary even when the app has no audit trail."""
+    store = SessionActivityStore()
+    observer = _SessionObserver(store)
+    appcontext_pushed.connect(observer.context_pushed, sender=app)
+    app.teardown_appcontext(observer.context_ended)
+
+    @app.route("/api/session-activity")
+    @requires_auth
+    def session_activity():
+        payload, status = session_activity_response(store)
+        return jsonify(payload), status, {"Cache-Control": "no-store"}
 
     def picture() -> dict:
         if trail is None:
