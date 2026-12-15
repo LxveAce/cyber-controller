@@ -1,0 +1,110 @@
+from types import SimpleNamespace
+
+from src.core.alerts.dragon import DragonLink, _CATEGORIES
+from src.core.device_manager import Origin
+from src.protocols.dragon_detector import DragonDetectorProtocol
+
+
+class Ingestor:
+    def __init__(self):
+        self.parser = DragonDetectorProtocol()
+        self.observer = None
+
+    def add_event_observer(self, callback):
+        self.observer = callback
+
+    def remove_event_observer(self, callback):
+        self.observer = None
+
+    def parser_for(self, port):
+        return self.parser
+
+
+class Manager:
+    def __init__(self):
+        self.connection = object()
+        self.device = SimpleNamespace(port="COM4", firmware="dragon-detector")
+        self.sent = []
+
+    def on_connection_opened(self, callback):
+        self.opened = callback
+
+    def on_device_changed(self, callback):
+        self.changed = callback
+
+    def on_device_disconnected(self, callback):
+        self.disconnected = callback
+
+    def remove_connection_opened_callback(self, callback):
+        self.opened = None
+
+    def remove_device_changed_callback(self, callback):
+        self.changed = None
+
+    def remove_device_disconnected_callback(self, callback):
+        self.disconnected = None
+
+    def get_device(self, port):
+        return self.device
+
+    def bind(self, port):
+        return SimpleNamespace(conn=self.connection)
+
+    def send_text(self, port, command, *, origin, bound):
+        self.sent.append((port, command, origin, bound.conn))
+        return True
+
+
+class Hub:
+    def __init__(self):
+        self.rows = []
+        self.notices = []
+
+    def publish(self, channel, item):
+        if channel == "detector":
+            self.rows.append((channel, item))
+        else:
+            self.notices.append((channel, item))
+
+
+def test_every_known_title_reaches_detector_gate():
+    ingestor, manager, hub = Ingestor(), Manager(), Hub()
+    link = DragonLink(ingestor, manager, hub)
+    for title in _CATEGORIES:
+        event = ingestor.parser.parse_line(f"ALERT {title}: Detector / -57 dBm / payload marker")
+        assert event is not None
+        ingestor.observer(event, "COM4")
+    assert len(hub.rows) == len(_CATEGORIES)
+    assert all(channel == "detector" for channel, _ in hub.rows)
+    assert all(alert.transport == "dragon" and alert.sources[0].family == "dragon"
+               for _, alert in hub.rows)
+    assert link.status()["alerts"] == len(_CATEGORIES)
+    assert manager.sent == [("COM4", "badge info", Origin.AUTOMATIC, manager.connection)]
+    assert hub.notices == [("status", {"source": "dragon", "port": "COM4", "state": "connected"})]
+    link.close()
+
+
+def test_long_and_unknown_lines_are_discarded():
+    ingestor, manager, hub = Ingestor(), Manager(), Hub()
+    link = DragonLink(ingestor, manager, hub)
+    assert ingestor.parser.parse_line("ALERT Flock: -55 dBm / " + "x" * 500) is None
+    assert ingestor.parser.dropped == 1
+    event = ingestor.parser.parse_line("ALERT Unknown: -55 dBm / clue")
+    ingestor.observer(event, "COM4")
+    assert link.status()["unknown"] == 1
+    assert hub.rows == []
+    link.close()
+
+
+def test_version_query_once_per_connection():
+    ingestor, manager, hub = Ingestor(), Manager(), Hub()
+    link = DragonLink(ingestor, manager, hub)
+    manager.opened("COM4", manager.connection)
+    manager.changed(manager.device)
+    ingestor.observer(ingestor.parser.parse_line("BADGE_INFO 1.2.3"), "COM4")
+    assert link.status()["versions"] == {"COM4": "1.2.3"}
+    assert len(manager.sent) == 1
+    manager.connection = object()
+    manager.opened("COM4", manager.connection)
+    assert len(manager.sent) == 2
+    link.close()
