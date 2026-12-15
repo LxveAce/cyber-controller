@@ -11,7 +11,10 @@
 }
 #view-offline-data #od-input:focus { outline: 2px solid var(--acc, #1a73e8); outline-offset: 1px; }
 
-#view-offline-data .od-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#view-offline-data .od-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#view-offline-data .od-actions > * { min-width: 0; max-width: 100%; }
+#view-offline-data #od-file { display: block; width: 100%; margin-top: 4px; }
+#view-offline-data .od-actions button { white-space: normal; overflow-wrap: anywhere; }
 
 #view-offline-data #od-status {
   font-size: 12px; padding: 4px 0; min-height: 1.2em;

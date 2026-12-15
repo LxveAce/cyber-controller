@@ -14,16 +14,18 @@
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--tx);font-family:var(--ui);font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased}
-.app{display:grid;grid-template-columns:196px minmax(0,1fr);grid-template-rows:44px minmax(0,1fr);height:100vh;overflow:hidden}
+.app{display:grid;grid-template-columns:196px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:100vh;overflow:hidden}
 
-.topbar{grid-column:1 / 3;display:flex;align-items:center;gap:14px;padding:0 14px;background:var(--rail);border-bottom:1px solid var(--bd2)}
+.topbar{grid-column:1 / 3;display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;padding:6px 14px;min-height:44px;max-height:50vh;overflow:auto;background:var(--rail);border-bottom:1px solid var(--bd2)}
+.topbar .seg,.topbar .icon-btn{flex:none}
+.topbar #field-status-root,.topbar .drive-status{white-space:normal;overflow-wrap:anywhere}
 .brand{display:flex;align-items:center;gap:9px;font-weight:650;color:var(--tx2);letter-spacing:.2px;padding-right:15px;border-right:1px solid var(--bd2);white-space:nowrap;flex-shrink:0}
 .brand .mark{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,var(--acc),#6e40c9);display:grid;place-items:center;color:#fff}
 .brand .mark svg{width:13px;height:13px}
 .crumb{color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .crumb b{color:var(--tx);font-weight:600}
 .spacer{flex:1}
-.lamp{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 12px;border:1px solid #2ea043;border-radius:8px;background:linear-gradient(#10251a,#0d1f15);color:var(--green);font-weight:650;font-size:11px;letter-spacing:.7px;white-space:nowrap;flex-shrink:0}
+.lamp{display:inline-flex;align-items:center;gap:7px;min-height:28px;padding:0 12px;border:1px solid #2ea043;border-radius:8px;background:linear-gradient(#10251a,#0d1f15);color:var(--green);font-weight:650;font-size:11px;letter-spacing:.7px;white-space:nowrap;flex-shrink:0}
 .lamp .dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green),0 0 2px var(--green)}
 .lamp.armed{border-color:var(--red);background:linear-gradient(#2a1113,#1f0d0f);color:var(--red)}
 .lamp.armed .dot{background:var(--red);box-shadow:0 0 6px var(--red),0 0 2px var(--red)}
@@ -76,18 +78,18 @@ body{margin:0;background:var(--bg);color:var(--tx);font-family:var(--ui);font-si
 .card{min-width:0;overflow-wrap:anywhere;background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px 13px}
 /* Empty panels can override the padding inline when space is tight. */
 .card2{background:var(--card2);text-align:center;color:var(--mut);padding:22px;border:1px dashed var(--bd);border-radius:7px}
-.card > h3{margin:0 0 10px;font-size:11px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;color:var(--mut);display:flex;align-items:center;gap:8px}
+.card > h3{margin:0 0 10px;font-size:11px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;color:var(--mut);display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .card > h3 .t{color:var(--acc-lt)}
-.card > h3 .r{margin-left:auto;color:var(--dim);font-weight:600;letter-spacing:.3px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card > h3 .r{margin-left:auto;color:var(--dim);font-weight:600;letter-spacing:.3px;min-width:0}
 /* Keep the summary aligned with .card > h3. */
 .card.collapsible{padding:0}
-.card.collapsible>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;margin:0;padding:12px 13px;font-size:11px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;color:var(--mut);user-select:none}
+.card.collapsible>summary{list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0;padding:12px 13px;font-size:11px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;color:var(--mut);user-select:none}
 .card.collapsible>summary::-webkit-details-marker{display:none}
 .card.collapsible>summary::before{content:"";width:7px;height:7px;border-right:1.6px solid var(--mut);border-bottom:1.6px solid var(--mut);transform:rotate(-45deg);transition:transform .15s;flex:0 0 auto}
 .card.collapsible[open]>summary::before{transform:rotate(45deg)}
 .card.collapsible>summary:hover{color:var(--tx2)}
 .card.collapsible>summary .t{color:var(--acc-lt)}
-.card.collapsible>summary .r{margin-left:auto;color:var(--dim);font-weight:600;letter-spacing:.3px;text-transform:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card.collapsible>summary .r{margin-left:auto;color:var(--dim);font-weight:600;letter-spacing:.3px;text-transform:none;min-width:0}
 .card.collapsible>*:not(summary){margin-left:13px;margin-right:13px}
 .card.collapsible[open]{padding-bottom:13px}
 .pool-disclosure .pool-scroll{max-height:18rem;overflow:auto}
@@ -97,12 +99,12 @@ body{margin:0;background:var(--bg);color:var(--tx);font-family:var(--ui);font-si
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center} .between{display:flex;align-items:center;justify-content:space-between;gap:10px}
 
 .gauges{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
-.gauge{--v:0;--c:var(--green);width:92px;text-align:center}
-.gauge .ring{width:84px;height:84px;margin:0 auto;border-radius:50%;
+.gauge{--v:0;--c:var(--green);width:5.75em;max-width:100%;font-size:16px;text-align:center}
+.gauge .ring{width:5.25em;height:5.25em;margin:0 auto;border-radius:50%;
   background:conic-gradient(from 225deg,var(--c) calc(var(--v)*2.7deg),var(--bd2) calc(var(--v)*2.7deg) 270deg,transparent 270deg);
   position:relative}
 .gauge .ring::before{content:"";position:absolute;inset:9px;border-radius:50%;background:var(--card)}
-.gauge .num{position:absolute;inset:0;display:grid;place-items:center;font-family:var(--mono);font-weight:600;font-size:16px;color:var(--tx2)}
+.gauge .num{position:absolute;inset:0;display:grid;place-items:center;font-family:var(--mono);font-weight:600;color:var(--tx2)}
 .gauge .cap{margin-top:5px;font-size:11px;color:var(--mut);font-weight:600}
 .gauge .det{font-size:10px;color:var(--dim);font-family:var(--mono)}
 .gps{display:flex;align-items:center;gap:8px;font-size:12px;margin-top:4px}
@@ -151,6 +153,7 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 .dev-row.sel td{background:var(--card);box-shadow:inset 3px 0 0 var(--acc)}
 .device-picker-table{table-layout:fixed}
 .device-picker-table td{padding:0}
+.device-picker-table h4{margin:0;padding:6px 8px;color:var(--acc-lt);font-size:inherit}
 .device-pick{display:flex;align-items:flex-start;gap:5px;width:100%;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;padding:6px 8px;cursor:pointer}
 .device-pick>span:last-child{min-width:0;overflow-wrap:anywhere}
 .termrow{width:100%;background:transparent;color:inherit;font:inherit;text-align:left}
@@ -164,7 +167,7 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 #sel-pool-count{color:var(--blue)}
 .device-health-table{table-layout:fixed}
 .device-health-table td{overflow-wrap:anywhere}
-.device-health-table th.r{width:3rem}
+.device-health-table th.r{width:22%}
 .tail-scroll{max-width:100%;overflow:auto}
 .tail-table{table-layout:fixed;min-width:440px}
 .tail-table th:first-child{width:10rem}
@@ -231,7 +234,7 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 .footnote{color:var(--dim);font-size:11px;margin-top:8px}
 .split{display:grid;gap:12px}
 @media(min-width:1080px){
-  .dash{grid-template-columns:232px 1.15fr 1fr}
+  .dash{grid-template-columns:min(18em,36%) 1.15fr 1fr}
   .split.two{grid-template-columns:1fr 1fr}
   .split.side{grid-template-columns:260px 1fr}
   /* Fix the terminal width so auto-fill can fit two or three command columns. */
@@ -357,15 +360,14 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 .table-scroll:focus-visible,.rail-menu:focus-visible,.view-title:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 @keyframes rail-enter{from{transform:translateX(-100%)}to{transform:translateX(0)}}
 @media(max-width:719px){
- .app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
- .topbar{grid-column:1;flex-wrap:wrap;gap:8px;padding:8px}
+ .app{grid-template-columns:minmax(0,1fr)}
+ .topbar{grid-column:1;gap:8px;padding:8px}
  .rail-menu{display:grid;flex:none}
  .brand{min-width:0;flex:1 1 calc(100% - 44px);white-space:normal;border:0;padding:0}
  .brand .mark{flex:none}
  .topbar .crumb{order:1;flex-basis:100%;white-space:normal;overflow:visible}
  .topbar .spacer{display:none}
- .topbar .icon-btn{flex:none}
- .lamp,.icon-btn{min-height:28px;height:auto}
+ .icon-btn{min-height:28px;height:auto}
  .seg{flex-wrap:wrap;max-width:100%}
  .rail,.rail-backdrop,.main{grid-column:1;grid-row:2}
  .rail{width:min(18rem,calc(100vw - 36px));min-height:0;z-index:20}
@@ -378,8 +380,6 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
  .main{padding:12px 10px 32px}
  .view-title.visually-hidden{position:static!important;width:auto;height:auto;margin:0 0 10px;overflow:visible;clip:auto;white-space:normal;font-size:16px;color:var(--tx2)}
  .card{padding:11px}
- .card > h3,.card.collapsible>summary{flex-wrap:wrap}
- .card > h3 .r,.card.collapsible>summary .r{white-space:normal;overflow:visible;text-overflow:clip}
  .row > *,.between > *{min-width:0;max-width:100%}
  .between,.pill-row,.notebar,.terminput{flex-wrap:wrap}
  .btn,.chip,.pill-row button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
@@ -438,8 +438,7 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 /* Scale fixed-pixel text with its controls. A zoomed 100vh would extend below the window. */
 .app.text-large{zoom:1.15;height:100%}
 .app.text-largest{zoom:1.3;height:100%}
-.app:is(.text-large,.text-largest,.touch-controls){grid-template-rows:auto minmax(0,1fr)}
-.app:is(.text-large,.text-largest,.touch-controls) .topbar{min-height:44px;flex-wrap:wrap;gap:8px;padding:6px 8px}
+.app:is(.text-large,.text-largest,.touch-controls) .topbar{gap:8px;padding:6px 8px}
 .touch-controls :is(button,input,select,textarea,summary,.navitem,[role="button"],[role="switch"]){min-height:44px;min-width:44px}
 .touch-controls .rail-tabs{min-height:min-content}
 @media(max-width:719px){

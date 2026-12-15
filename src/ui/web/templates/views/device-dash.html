@@ -5,8 +5,19 @@
             <h3><span class="t">Devices</span><span class="r">select &#183; Connect</span></h3>
             <table class="device-picker-table">
               <tbody id="dash-devices" tabindex="-1" aria-label="Device selection">
+                {% set by_firmware = {} %}
                 {% for d in devices %}
-                <tr data-port="{{ d.port }}" class="dev-row"><td class="{{ 'con' if d.connected else 'off' }}"><button type="button" class="device-pick" data-picker-port="{{ d.port }}" aria-pressed="false"><span aria-hidden="true">{{ '&#9679;'|safe if d.connected else '&#9675;'|safe }}</span><span>{{ d.port }} &#8212; {{ d.name or d.firmware or 'device' }}</span></button></td></tr>
+                  {% set _ = by_firmware.setdefault((d.firmware or '')|trim, []).append(d) %}
+                {% endfor %}
+                {% for firmware, group in by_firmware.items() %}
+                  <tr><td><h4>Firmware: {{ firmware or 'Unknown' }}</h4></td></tr>
+                  {% for d in group %}
+                  <tr data-port="{{ d.port }}" class="dev-row">
+                    <td class="{{ 'con' if d.connected else 'off' }}">
+                      <button type="button" class="device-pick" data-picker-port="{{ d.port }}" aria-pressed="false"><span aria-hidden="true">{{ '&#9679;'|safe if d.connected else '&#9675;'|safe }}</span><span>{{ d.port }} &#8212; {{ d.name or firmware or 'device' }}</span></button>
+                    </td>
+                  </tr>
+                  {% endfor %}
                 {% else %}
                 <tr><td class="off">&#9675; no devices &#8212; press Scan Ports</td></tr>
                 {% endfor %}
