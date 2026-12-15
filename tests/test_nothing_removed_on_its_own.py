@@ -150,6 +150,9 @@ REMOVALS = {
     "src/core/diagnostics.py": {
         "RingLogHandler.__init__": Removal(WORKING_STATE, {"maxlen": 1},
                                            "The last lines of the log in memory, for a report."),
+        "RingLogHandler.terminal_line": Removal(
+            WORKING_STATE, {"popleft": 1},
+            "The bounded in-memory terminal tail for a report keeps its newest reader lines."),
     },
     "src/core/downloads.py": {
         "_replace": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},

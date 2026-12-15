@@ -9,6 +9,7 @@ person reads is the text that is saved.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import platform
@@ -58,13 +59,40 @@ def first_word(command: str) -> str:
     return next(iter(command.split(maxsplit=1)), "")
 
 
-class RingLogHandler(logging.Handler):
-    """A logging handler that keeps the most recent formatted records in a fixed-size ring."""
+@dataclass(frozen=True)
+class _TerminalLine:
+    owner: object
+    incarnation: int
+    port: str
+    text: str
+    byte_size: int
 
-    def __init__(self, capacity: int = 500) -> None:
+
+@dataclass(frozen=True)
+class _TerminalSource:
+    incarnation: int
+    port: str
+    lines: tuple[str, ...]
+    truncated: bool
+
+
+#: The most terminal lines the ring keeps for a report, the newest, and the most bytes they may
+#: have together.
+TERMINAL_LINES = 500
+TERMINAL_BYTES = 128 * 1024
+
+
+class RingLogHandler(logging.Handler):
+    """Recent log records and a bounded, source-tagged tail of terminal lines."""
+
+    def __init__(self, capacity: int = 500, *, terminal_bytes: int = TERMINAL_BYTES) -> None:
         super().__init__()
         self.setFormatter(LogLineFormatter(_LOG_FORMAT))
         self._buf: deque[str] = deque(maxlen=capacity)
+        self._terminal: deque[_TerminalLine] = deque()
+        self._terminal_bytes = terminal_bytes
+        self._terminal_size = 0
+        self._terminal_truncated = False
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
@@ -75,8 +103,40 @@ class RingLogHandler(logging.Handler):
     def records(self) -> list[str]:
         return list(self._buf)
 
+    def terminal_line(self, owner: object, incarnation: int, port: str, line: str) -> None:
+        """Keep a reader line with its app-owned identity, never inferred from its text."""
+        size = len(line.encode("utf-8", "replace"))
+        with self.lock:
+            if size > self._terminal_bytes:
+                # The reader normally caps a line. A larger adapter result could have a
+                # BEGIN anywhere in it, so omit it and guard every later retained source.
+                self._terminal.clear()
+                self._terminal_size = 0
+                self._terminal_truncated = True
+                return
+            while self._terminal and (self._terminal_size + size > self._terminal_bytes
+                                      or len(self._terminal) >= TERMINAL_LINES):
+                self._terminal_size -= self._terminal.popleft().byte_size
+                self._terminal_truncated = True
+            self._terminal.append(_TerminalLine(owner, incarnation, port, line, size))
+            self._terminal_size += size
+
+    def terminal_sources(self) -> tuple[_TerminalSource, ...]:
+        with self.lock:
+            groups: dict[tuple[object, int], tuple[str, list[str]]] = {}
+            for line in self._terminal:
+                port, lines = groups.setdefault((line.owner, line.incarnation), (line.port, []))
+                lines.append(line.text)
+            return tuple(_TerminalSource(incarnation, port, tuple(lines),
+                                         self._terminal_truncated)
+                         for (_, incarnation), (port, lines) in groups.items())
+
     def clear(self) -> None:
-        self._buf.clear()
+        with self.lock:
+            self._buf.clear()
+            self._terminal.clear()
+            self._terminal_size = 0
+            self._terminal_truncated = False
 
 
 def install_ring_handler(capacity: int = 500, level: int = logging.INFO) -> RingLogHandler:
@@ -187,7 +247,8 @@ def _built(note: str, fact_lines: list[_FactLine], logs: str, known: redaction.K
                 "been looked for." for kind in sorted(set(not_listed), key=list(KIND_WORDS).index)]
     handed = _Pass(known)
     top = ["## What happened", _note(note, handed), "", "## This computer and this app",
-           *(own + (handed(given) if given else "") for own, given in fact_lines)]
+           *(own + (handed(_Source("this computer and this app", given)) if given else "")
+             for own, given in fact_lines)]
     # What was not looked for is of *known* alone, and of what the caller passed over.
     not_looked_for = redaction.redact("", known).not_looked_for
     for kind in passed_over:
@@ -209,33 +270,58 @@ def _built(note: str, fact_lines: list[_FactLine], logs: str, known: redaction.K
                   on.removed, not_looked_for, logs, made_at)
 
 
+@dataclass(frozen=True)
+class _Source:
+    """One app-supplied report boundary with fixed words for its count."""
+
+    name: str
+    text: str
+    truncated: bool = False
+
+
 @dataclass
 class _Pass:
     """The redactor's pass over what a report was handed, one part at a time: the note, the
     facts not of the report's own and the log's records. The report's own words stand as
     written: a known name that is one of them would tell the reader the name by its mark. A
     port keeps the number it was given where it was first seen, and ``removed`` counts every
-    part, as ``key_lines`` counts the lines that lost something to a private key and
-    ``key_runs`` what was taken out after a key that did not end plainly."""
+    part, as ``key_lines_by_source`` counts the lines that lost something to a private key in
+    each known section. ``cut_only`` names each section of the terminal that lost lines to a
+    key only because its oldest lines were let go: no first line of a key is in what was kept."""
 
     known: redaction.Known
     ports: tuple[str, ...] = ()
     removed: dict[str, int] = field(default_factory=dict)
-    key_lines: int = 0
-    key_runs: int = 0
+    key_lines_by_source: dict[str, int] = field(default_factory=dict)
+    cut_only: set[str] = field(default_factory=set)
 
-    def __call__(self, text: str) -> str:
-        done = _redacted(text, self.known, self.ports)
+    def __call__(self, source: _Source) -> str:
+        # A ring tail can begin inside a key. An app-owned BEGIN holds its first possible
+        # continuation lines; its own mark and count are removed before the report is written.
+        prefix = "-----BEGIN PRIVATE KEY-----\n" if source.truncated else ""
+        done = _redacted(prefix + source.text, self.known, self.ports)
+        if source.truncated:
+            removed = dict(done.removed)
+            removed["private-key"] -= 1
+            if not removed["private-key"]:
+                del removed["private-key"]
+            done = replace(done, text=done.text[len("<key>"):], removed=removed,
+                           key_lines=done.key_lines - 1)
+            if done.key_lines and "private-key" not in removed:
+                self.cut_only.add(source.name)
         self.ports = done.ports
         for kind, count in done.removed.items():
             self.removed[kind] = self.removed.get(kind, 0) + count
-        self.key_lines += done.key_lines
-        self.key_runs += done.key_runs
+        if done.key_lines:
+            self.key_lines_by_source[source.name] = (self.key_lines_by_source.get(source.name, 0)
+                                                     + done.key_lines)
         return done.text
 
     def going_on(self) -> _Pass:
         """A pass that goes on from where this one is, which stays as it is."""
-        return replace(self, removed=dict(self.removed))
+        return replace(self, removed=dict(self.removed),
+                       key_lines_by_source=dict(self.key_lines_by_source),
+                       cut_only=set(self.cut_only))
 
 
 def _note(note: str, handed: _Pass) -> str:
@@ -244,7 +330,7 @@ def _note(note: str, handed: _Pass) -> str:
     half of a value."""
     if not note.strip():
         return "(no description given)"
-    text = handed(note)
+    text = handed(_Source("your description", note))
     return text[:NOTE_MOST] if len(note) > NOTE_MOST else text
 
 
@@ -266,9 +352,15 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
             f"the report under {REPORT_MOST // 1024} KiB."]
         body += ["", f"## {log.heading}", *cut_said, *log.said]
         if kept := log.records[cut:]:
-            body.append(handed("\n".join(kept)))
+            body.append(handed(_Source("the " + log.heading.lower(), "\n".join(kept))))
         elif not (log.records or log.said):
             body.append("Nothing was logged.")
+        for number, terminal in enumerate(log.terminal, 1):
+            source = f"terminal source {number}"
+            body += ["", f"## Terminal source {number}",
+                     f"Port: {json.dumps(handed(_Source(source, terminal.port)))}",
+                     f"Link session: {terminal.incarnation}",
+                     handed(_Source(source, "\n".join(terminal.lines), terminal.truncated))]
     head = ["Cyber Controller diagnostics report",
             f"Made {made_at:%Y-%m-%d %H:%M:%S} UTC by Cyber Controller {__version__}.",
             "The app has not sent this report anywhere. It leaves this computer only if you send "
@@ -276,16 +368,24 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
             f"Taken out before you saw it: {_counted(handed.removed)}." if handed.removed
             else "Nothing that the app looked for was found." if not_looked_for
             else "Nothing private that the app knows of was found."]
-    keys = handed.removed.get("private-key", 0)
-    if handed.key_lines > keys:
-        head.append(f"The private key took {handed.key_lines} lines of the text with it."
-                    if keys == 1 else
-                    f"The private keys took {handed.key_lines} lines of the text with them.")
-    if handed.key_runs:
-        head.append("After a private key that did not end as a key ends, "
-                    + ("1 piece of text that could be part of it was" if handed.key_runs == 1 else
-                       f"{handed.key_runs} pieces of text that could be part of it were")
-                    + " taken out of the lines after it.")
+    if handed.key_lines_by_source.keys() - handed.cut_only:
+        head.append("After a private key begins, possible key-data lines and up to "
+                    f"{redaction.KEY_REACH} lines "
+                    "after each are withheld wherever they occur in that source.")
+    for source, count in handed.key_lines_by_source.items():
+        if source in handed.cut_only:
+            head.append("The oldest terminal lines were let go to keep the report small, and a "
+                        "private key may have begun in one of them. No first line of a private "
+                        f"key is in what was kept of {source}, but possible key-data lines and "
+                        f"up to {redaction.KEY_REACH} lines after each are withheld there as if "
+                        "one had begun.")
+        head.append("Possible private-key data was withheld from "
+                    f"{count} {'line' if count == 1 else 'lines'} in {source}.")
+    if handed.cut_only:
+        head.append("To make a report without this, close Cyber Controller and open it again. "
+                    f"It keeps the last {TERMINAL_LINES} terminal lines, up to "
+                    f"{TERMINAL_BYTES // 1024} KiB, for a report, and withholds nothing for this "
+                    "reason until it lets one go.")
     if not_looked_for:
         head.append("Not looked for, as shorter than three letters (four for a secret), not "
                     f"text, past the first {redaction.MOST_VALUES:,} values, or a part of an "
@@ -349,11 +449,13 @@ class _Log:
     heading: str
     said: tuple[str, ...]
     records: list[str]
+    terminal: tuple[_TerminalSource, ...] = ()
 
 
 def _this_run() -> _Log:
     handler = get_ring_handler()
-    return _Log("Log of this run", (), handler.records()[-LOG_RECORDS:] if handler else [])
+    return _Log("Log of this run", (), handler.records()[-LOG_RECORDS:] if handler else [],
+                handler.terminal_sources() if handler else ())
 
 
 #: The start of a record in the log file: its date and time, then the word that may name its

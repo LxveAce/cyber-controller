@@ -5,6 +5,8 @@ are stripped from echoes. SerialConnection processes the test lines with fictiti
 """
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 pytest.importorskip("flask")
@@ -93,7 +95,8 @@ class Readers:
         conn.on_line(lambda line: self.noted.append((line, watch.gated)))
 
     def page(self) -> list[str]:
-        return [data["line"] for event, data in self.emitted if event == "serial_output"]
+        return [data["line"] for event, data in self.emitted
+                if event == "serial_output" and "line" in data]
 
     def close(self) -> None:
         self.app.extensions["cc_begin_close"]()
@@ -480,7 +483,7 @@ def test_anything_else_a_reader_returns_changes_nothing(returns):
     assert all(mine is theirs for mine, theirs in zip(after, seen))
 
 
-def test_a_reader_that_fails_leaves_the_line_as_it_came_for_the_readers_after_it():
+def test_a_first_reader_failure_withholds_the_line_from_later_readers():
     seen: list[str] = []
     after: list[str] = []
 
@@ -490,5 +493,72 @@ def test_a_reader_that_fails_leaves_the_line_as_it_came_for_the_readers_after_it
 
     _read(fails, after.append)
 
-    assert after == ["#help", "> -50 Ch: 6"]
-    assert all(mine is theirs for mine, theirs in zip(after, seen))
+    assert seen == ["#help", "> -50 Ch: 6"]
+    assert after == []
+
+
+def test_a_failed_gate_mask_sends_no_password_to_any_reader_or_log(marauder, monkeypatch,
+                                                                    caplog):
+    port, dm, readers = marauder
+    watch = dm._wires["COM7"].watch
+    watch.unlock(PASSWORD, lambda _line: None, timeout=0)
+    watch.feed("ordinary output")
+    assert not watch.gated
+
+    def fails():
+        raise RuntimeError("a private value was in this failure: " + PASSWORD)
+
+    monkeypatch.setattr(watch, "_relay_now", fails)
+    with caplog.at_level("DEBUG"):
+        prints(port, f"#unlock {PASSWORD}\r\n".encode())
+
+    displayed = str(readers.emitted) + str(readers.parsed) + str(readers.noted)
+    assert not any(PASSWORD in place for place in (displayed, caplog.text))
+    assert "A serial line was withheld because its mask failed" in caplog.text
+    assert readers.page() == []
+    assert [data for event, data in readers.emitted if event == "serial_notice"] == [
+        {"port": "COM7", "message": "A line from COM7 was withheld because it could not be masked."}
+    ]
+    assert readers.parsed == readers.noted == []
+    assert readers.replies.read(0) == ""
+    assert watch.gated
+    monkeypatch.setattr(watch, "_relay_now", None)
+    watch.feed("ordinary output")
+    assert watch.gated
+
+
+def test_a_later_reader_failure_cannot_restore_the_unmasked_line():
+    after: list[str] = []
+
+    def fails(_line):
+        raise RuntimeError("a later reader failed")
+
+    _read(lambda line: line.replace("#help", "[removed]"), fails, after.append)
+
+    assert after == ["[removed]", "> -50 Ch: 6"]
+
+
+def test_a_gate_air_rule_failure_logs_no_exception_text(monkeypatch):
+    logged: list[str] = []
+
+    class Logger:
+        def warning(self, message, *args):
+            logged.append(message % args if args else message)
+
+        def error(self, message, *args):
+            logged.append(message % args if args else message)
+
+        def exception(self, message, *args):
+            self.warning(message, *args)
+            logged.append(str(sys.exc_info()[1]))
+
+    monkeypatch.setattr("src.core.deadman_auth.log", Logger())
+
+    def fails(_port):
+        raise RuntimeError("air lookup failed: " + PASSWORD)
+
+    watch = GateWatch("COM7", air=fails)
+    watch.feed("BOOTGATE enter password")
+
+    assert not any(PASSWORD in line for line in logged)
+    assert logged == ["the air rule failed for COM7: its gate is taken as one the app is sure of"]

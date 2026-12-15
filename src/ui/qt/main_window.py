@@ -43,6 +43,7 @@ from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.health_monitor import HealthMonitor
 from src.core.macro_recorder import MacroRecorder
+from src.core.serial_handler import WithheldLine
 from src.ui.qt.cross_comm_tab import CrossCommTab
 from src.ui.qt.detachable_tabs import DetachableTabWidget
 from src.ui.qt.device_tab import DeviceTab
@@ -52,6 +53,7 @@ from src.ui.qt.health_tab import HealthTab
 from src.ui.qt.icons import label_icon
 from src.ui.qt.macro_tab import MacroTab
 from src.ui.qt.nodes_tab import NodesTab
+from src.ui.qt.plain_text import escaped
 from src.ui.qt.screen import (
     adaptive_launch_size,
     adaptive_minimum_size,
@@ -1122,9 +1124,11 @@ class CyberControllerWindow(QMainWindow):
 
         class _PTermLineSignal(QObject):
             line_received = _sig(str, str)  # (port, line)
+            notice_received = _sig(str, str)
 
         self._pterm_line_signal = _PTermLineSignal()
         self._pterm_line_signal.line_received.connect(self._pterm_on_line)
+        self._pterm_line_signal.notice_received.connect(self._pterm_on_notice)
 
         from src.core.activity_log import activity_log
         self._activity_log = activity_log()
@@ -1292,8 +1296,12 @@ class CyberControllerWindow(QMainWindow):
                 color = self._pterm_assign_color(port)
                 # Capture port in closure
                 _port = port
-                cb = lambda line, p=_port: self._pterm_line_signal.line_received.emit(p, line)
-                conn.on_line(cb)
+                def cb(event: str | WithheldLine, p: str = _port) -> None:
+                    if isinstance(event, WithheldLine):
+                        self._pterm_line_signal.notice_received.emit(p, event.message)
+                    else:
+                        self._pterm_line_signal.line_received.emit(p, event)
+                getattr(conn, "on_terminal_line", conn.on_line)(cb)
                 self._pterm_line_cbs[port] = cb
                 self._pterm_output.append(
                     f'<span style="color:{color};">[{port}] Connected</span>'
@@ -1507,6 +1515,13 @@ class CyberControllerWindow(QMainWindow):
             ingestor.add_event_observer(_observer)
         except Exception:  # noqa: BLE001 — analyzer wiring must never break app startup
             log.exception("Wi-Fi analyzer: failed to register ingestor observer")
+
+    @pyqtSlot(str, str)
+    def _pterm_on_notice(self, port: str, message: str) -> None:
+        self._pterm_output.append(
+            f'<span style="color:#d29922;">[{escaped(port)}] '
+            f'{escaped(message)}</span>'
+        )
 
     @pyqtSlot(str, str)
     def _pterm_on_line(self, port: str, line: str) -> None:

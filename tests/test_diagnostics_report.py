@@ -336,6 +336,8 @@ KEY_OF_28_LINES = "\n".join([
 #: A private key on one line, as a JSON log line writes it.
 KEY_ON_ONE_LINE = ('{"log": "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\\n'
                    '-----END PRIVATE KEY-----\\n"}')
+KEY_REACH_WORDS = ("After a private key begins, possible key-data lines and up to 32 lines "
+                   "after each are withheld wherever they occur in that source.")
 
 
 def test_the_head_says_how_many_lines_a_private_key_took_with_it(ring):
@@ -343,67 +345,67 @@ def test_the_head_says_how_many_lines_a_private_key_took_with_it(ring):
                   logs="none")
     assert made.text.splitlines()[3:6] == [
         "Taken out before you saw it: 1 private key.",
-        "The private key took 28 lines of the text with it.",
-        CANNOT,
+        KEY_REACH_WORDS,
+        "Possible private-key data was withheld from 29 lines in your description.",
     ]
-    assert "and the flash stopped" in made.text
+    assert "and the flash stopped" not in made.text
 
 
 def test_the_lines_the_private_keys_took_are_counted_over_the_note_and_the_log(ring):
     said(ring, KEY_ON_ONE_LINE)
     made = report(f"pasted the key:\n{KEY_OF_28_LINES}", known=Known())
-    assert made.text.splitlines()[3:5] == [
+    assert made.text.splitlines()[3:6] == [
         "Taken out before you saw it: 2 private keys.",
-        "The private keys took 29 lines of the text with them.",
+        KEY_REACH_WORDS,
+        "Possible private-key data was withheld from 28 lines in your description.",
     ]
+    assert "Possible private-key data was withheld from 1 line in the log of this run." in made.text
 
 
-def test_a_private_key_on_one_line_took_no_more_lines_than_itself_and_the_head_says_nothing_of_it(
+def test_a_private_key_on_one_line_counts_once_and_names_its_reach(
         ring):
     made = report(KEY_ON_ONE_LINE, known=Known(), logs="none")
-    assert made.text.splitlines()[3:5] == ["Taken out before you saw it: 1 private key.", CANNOT]
+    assert made.text.splitlines()[3:6] == [
+        "Taken out before you saw it: 1 private key.",
+        KEY_REACH_WORDS,
+        "Possible private-key data was withheld from 1 line in your description."]
 
 
 KEY_START = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"
 
 
-@pytest.mark.parametrize("text, lines, after", [
-    # Cut off: the key goes by its letters, and a line after it with none stays.
-    (KEY_START + "wrote 4 regions", "The private key took 2 lines of the text with it.",
-     "After a private key that did not end as a key ends, 1 piece of text that could be part of "
-     "it was taken out of the lines after it."),
+@pytest.mark.parametrize("text, lines", [
+    (KEY_START + "wrote 4 regions",
+     "Possible private-key data was withheld from 3 lines in your description."),
     # Cut off, with the lines of another task between those of the key.
     (KEY_START + "flash failed\nI (100) app: BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n"
      "I (101) app: AoIBAQC7VJTUt9Us8cKjMIIEvQIB",
-     "The private key took 4 lines of the text with it.",
-     "After a private key that did not end as a key ends, 3 pieces of text that could be part of "
-     "it were taken out of the lines after it."),
+     "Possible private-key data was withheld from 5 lines in your description."),
     # An END line a name wrote, with more of the key after it: the key went on by its letters.
     (KEY_START + "-----END PRIVATE KEY-----\nBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n"
-     "-----END PRIVATE KEY-----", "The private key took 4 lines of the text with it.",
-     "After a private key that did not end as a key ends, 1 piece of text that could be part of "
-     "it was taken out of the lines after it."),
+     "-----END PRIVATE KEY-----",
+     "Possible private-key data was withheld from 5 lines in your description."),
 ], ids=["cut off", "other lines between", "an END a name wrote"])
 def test_the_head_says_how_many_pieces_after_a_key_that_did_not_end_were_taken_out(
-        ring, text, lines, after):
+        ring, text, lines):
     made = report(text, known=Known(), logs="none")
     assert made.text.splitlines()[3:7] == [
-        "Taken out before you saw it: 1 private key.", lines, after, CANNOT]
+        "Taken out before you saw it: 1 private key.",
+        KEY_REACH_WORDS, lines, CANNOT]
 
 
-def test_a_private_key_that_ended_as_a_key_ends_says_nothing_of_pieces_after_it(ring):
+def test_a_printed_end_keeps_the_next_quiet_line_in_the_key_count(ring):
     made = report(KEY_START + "-----END PRIVATE KEY-----\nwrote 4 regions", known=Known(),
                   logs="none")
     assert made.text.splitlines()[3:6] == [
         "Taken out before you saw it: 1 private key.",
-        "The private key took 3 lines of the text with it.",
-        CANNOT,
+        KEY_REACH_WORDS,
+        "Possible private-key data was withheld from 4 lines in your description.",
     ]
 
 
 EACH_KIND = "\n".join([
     "password=hunter2",
-    "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----",
     "ghp_" + "A" * 30,
     "dana@example.org",
     "robin", "deskbox", "HomeNet", "MarauderV6",
@@ -411,6 +413,7 @@ EACH_KIND = "\n".join([
     "C:\\Users\\robin\\x", "D:\\fw\\a.bin",
     "WPA*02*abc*def",
     "COM3",
+    "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----",
 ])
 EACH_KNOWN = dataclasses.replace(HOST, network_names=("HomeNet",), device_names=("MarauderV6",))
 
@@ -426,7 +429,8 @@ def test_every_kind_the_redactor_takes_out_has_its_words(ring):
 
 
 def test_more_than_one_of_every_kind_has_its_words(ring):
-    made = report(f"{EACH_KIND}\n{EACH_KIND}", known=EACH_KNOWN, logs="none")
+    said(ring, EACH_KIND)
+    made = report(EACH_KIND, known=EACH_KNOWN)
     assert made.text.splitlines()[3] == (
         "Taken out before you saw it: 2 secrets, 2 private keys, 2 GitHub tokens, "
         "2 email addresses, 2 user names, 2 computer names, 2 network names, "
