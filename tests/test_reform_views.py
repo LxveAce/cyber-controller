@@ -56,7 +56,17 @@ def test_rendered_workspace(monkeypatch, tmp_path, desktop):
         nonce = page.scripts[0]["nonce"]
         assert nonce and f"'nonce-{nonce}'" in response.headers["Content-Security-Policy"]
         assert all(tag["nonce"] == nonce for tag in page.scripts)
-        expected = list(scripts())
+        files = scripts()
+        expected = list(files)
+        assert {name for name in files if name.startswith("views/")} == {
+            "views/" + p.name for p in (WEB / "static/views").glob("*.js")
+        }
+        for name, source in files.items():
+            if name.startswith("views/") or not source:
+                asset = client.get("/static/" + name)
+                assert asset.status_code == 200
+                assert asset.get_data(as_text=True).replace("\r\n", "\n") == source
+                asset.close()
         assert expected[-2:] == ["reform.js", "desktop_close_notice.js"]
         if not desktop:
             expected.pop()

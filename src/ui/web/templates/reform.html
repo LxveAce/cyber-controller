@@ -90,7 +90,6 @@
 
 {% include 'views/map.html' %}
 
-  <!-- ============ TERMINAL (design preview) ============ -->
 {% include 'views/offline-data.html' %}
 
 {% include 'views/terminal.html' %}
@@ -164,6 +163,32 @@
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='views/map-offline.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='views/drive-share.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='views/hunt-sense.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='help.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='requirements.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='downloads.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='board.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='backups.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='firmware_files.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='log_files.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='diagnostics.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='survey.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='wifi_view.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='ble_view.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='mesh_list.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='mesh_messages.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='mesh_graph.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='palette.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='target_graph.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='uf2.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='sd.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='flash_queue.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='os_images.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='stop_all.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='setup.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='event_log.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='map_files.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='trails.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='home.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='reform.js') }}"></script>
 {% if ui == "desktop" %}<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='desktop_close_notice.js') }}"></script>{% endif %}
 </body>
