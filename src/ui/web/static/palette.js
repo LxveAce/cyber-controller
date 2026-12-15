@@ -131,7 +131,10 @@ window.CCPalette = (function () {
         layout.tabs[group.name] = button.dataset.sub;
       }
       // The bootstrap already followed explicit deep links before the panels mounted.
-      if (!location.hash && stored && stored.view !== current && showPage(stored.view, {}, false)) return;
+      if (!location.hash && stored && stored.view !== current) {
+        const visible = pages.some(item => item.dataset.view === stored.view && !item.hidden);
+        if (visible && showPage(stored.view, {}, false)) return;
+      }
       selectView(current);
     });
 
