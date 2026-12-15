@@ -814,6 +814,76 @@
       });
     }
 
+    function missionPreview() {
+      const choices = new WeakMap();
+      const devices = ["A", "B", "C", "D"].map(id => [id, "Device " + id]);
+      const connected = new Set(["A"]);
+      const conditions = [
+        ["always", "Always"],
+        ["device_connected", "If device is connected"],
+        ["previous_success", "If an earlier step succeeds"],
+      ];
+      const summary = el("p", { id: "macro-plan-summary", role: "status" });
+      const list = el("div", {});
+      let rows = [];
+
+      function updatePreview() {
+        let active = 0;
+        for (const { choice, result } of rows) {
+          if (choice.condition === "device_connected" && !connected.has(choice.device)) {
+            result.textContent = "Skipped because device " + choice.device + " is disconnected.";
+          } else if (choice.condition === "previous_success" && !active) {
+            result.textContent = "Skipped because no earlier step would run.";
+          } else {
+            result.textContent = "Would run";
+            active++;
+          }
+        }
+        summary.textContent = active + " would run · " + (rows.length - active) + " skipped";
+      }
+
+      function setSteps(steps) {
+        rows = steps.map((item, index) => {
+          if (!choices.has(item)) choices.set(item, { device: "A", condition: "always" });
+          const choice = choices.get(item);
+          const id = "macro-plan-" + index;
+          const label = "Step " + (index + 1);
+          function planSelect(key, options) {
+            const control = el("select", { class: "field", id: id + "-" + key,
+              "aria-label": label + " " + key, "aria-describedby": id + "-result", onchange: event => {
+                choice[key] = event.target.value;
+                updatePreview();
+              } }, ...options.map(([value, text]) => el("option", { value, text })));
+            control.value = choice[key];
+            return control;
+          }
+          const result = el("span", { id: id + "-result" });
+          const row = el("div", { class: "row" }, el("strong", { text: label }),
+            planSelect("device", devices), planSelect("condition", conditions), result);
+          return { row, choice, result };
+        });
+        list.replaceChildren(...rows.map(item => item.row));
+        updatePreview();
+      }
+
+      const toggles = devices.map(([device, label]) => {
+        const box = el("input", { type: "checkbox", id: "macro-plan-connected-" + device,
+          onchange: () => {
+            if (box.checked) connected.add(device);
+            else connected.delete(device);
+            updatePreview();
+          } });
+        box.checked = connected.has(device);
+        return el("label", {}, box, el("span", { text: label }));
+      });
+      const panel = el("details", {}, el("summary", { text: "Offline mission preview" }),
+        el("p", { class: "footnote", text: "This simulation sends nothing. Save and Play ignore " +
+          "these choices. The preview assumes each step that would run succeeds." }),
+        el("div", { class: "row" }, el("strong", { text: "Simulated connections" }), ...toggles),
+        summary, list);
+      return { panel, setSteps };
+    }
+
     function stepRow(item, index) {
       const number = index + 1, key = "step-" + index, id = "macro-step-" + index;
       const describe = id + "-error";
@@ -859,6 +929,7 @@
       for (const key of Object.keys(controls)) if (key.slice(0, 5) === "step-") delete controls[key];
       stepControls = [];
       stepList.replaceChildren(...form.draft.steps.map(stepRow));
+      form.preview.setSteps(form.draft.steps);
     }
     /* Rebuilding the step rows would otherwise lose keyboard focus. */
     function restep(next, index, what) {
@@ -879,6 +950,7 @@
       stepControls = [];
       if (!form) { formHost.replaceChildren(); return; }
       const draft = form.draft;
+      if (!form.preview) form.preview = missionPreview();
       title = el("h4", { class: "macro-form-title", id: "macro-form-title" });
       dirtyMark = chip("unsaved changes", "macro-chip-dirty");
       const name = el("input", { class: "field", id: "macro-name", type: "text",
@@ -949,6 +1021,7 @@
         el("div", { class: "footnote", text: "“Wait” is the pause before a step is sent. " +
           "“Expect in reply” is optional: a pattern the board's answer must contain within " +
           "two seconds, or the macro stops at that step." }),
+        form.preview.panel,
         ...(destination ? [field("destination", "Save to", destination)] : []),
         formNote,
         el("div", { class: "row macro-buttons" }, saveButton, saveAsButton, revertButton,
