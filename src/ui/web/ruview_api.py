@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 
 MAX_TOKEN = 512
 MAX_PROFILES = 12
+MAX_CATALOG_ROWS = 256
+MAX_DATE_SECONDS = 8_640_000_000_000
 #: Leave room in the 64-character ID for an underscore and six random characters.
 MAX_TYPED_RECORDING_ID = 57
 #: Limit retries if the server already has a recording with the chosen ID.
@@ -64,6 +66,61 @@ class _Rounds:
 
 def _problem(error: RuViewError) -> dict:
     return {"kind": error.kind, "message": str(error)}
+
+
+def _catalog_name(value: Any, target: Server) -> str | None:
+    if (isinstance(value, str) and 0 < len(value) <= 256 and value.strip()
+            and value.isprintable() and not (target.token and target.token in value)):
+        return value
+    return None
+
+
+def _catalog_rows(items: Any, field: str, target: Server) -> tuple[list[dict] | None, bool]:
+    if not isinstance(items, list):
+        return None, False
+    rows = []
+    for item in items:
+        if len(rows) == MAX_CATALOG_ROWS:
+            break
+        if not isinstance(item, dict):
+            continue
+        name = _catalog_name(item.get(field), target)
+        if name is None:
+            continue
+        row: dict = {field: name}
+        if field == "id":
+            modified = client._whole(item.get("modified_epoch"))
+            if modified is not None and modified > MAX_DATE_SECONDS:
+                modified = None
+            row["modified_epoch"] = modified
+            row["size_bytes"] = client._whole(item.get("size_bytes"))
+        rows.append(row)
+    return sorted(rows, key=lambda row: row[field]), len(rows) != len(items)
+
+
+def _read_catalog(target: Server) -> dict:
+    def read(path: str) -> dict:
+        try:
+            return client._object(target, "GET", path)
+        except RuViewError:
+            return {}
+
+    listed = read("/api/v1/models")
+    selection = read("/api/v1/models/active")
+    lora = read("/api/v1/models/lora/profiles")
+    models, models_partial = _catalog_rows(listed.get("models"), "id", target)
+    profiles, profiles_partial = _catalog_rows(lora.get("profiles"), "name", target)
+    total = client._whole(listed.get("total"))
+    if models is not None and total is not None and total != len(models):
+        models_partial = True
+    active = selection.get("active")
+    identifier = _catalog_name(active.get("id"), target) if isinstance(active, dict) else None
+    unselected = "active" in selection and active is None
+    return {
+        "models": models, "models_partial": models_partial,
+        "profiles": profiles, "profiles_partial": profiles_partial,
+        "active": identifier, "active_known": identifier is not None or unselected,
+    }
 
 
 def _unlisted_name(typed: str, listed: set[str]) -> str | None:
@@ -198,6 +255,14 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         if target is None:
             return jsonify({"error": "No RuView server is set up."}), 409
         return jsonify({"operations": client.read_capabilities(target)})
+
+    @app.route("/api/ruview/catalog")
+    @requires_auth
+    def api_ruview_catalog():
+        target = server()
+        if target is None:
+            return jsonify({"error": "No RuView server is set up."}), 409
+        return jsonify(_read_catalog(target))
 
     def read_round() -> dict:
         target = server()

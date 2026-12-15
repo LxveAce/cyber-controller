@@ -373,6 +373,66 @@
     capabilities.box.appendChild(capabilityNote);
     capabilities.box.appendChild(capabilityTable.scroll);
 
+    const catalog = card("Models and LoRA profiles");
+    const refreshCatalog = el("button", "btn sm", "Refresh catalog");
+    refreshCatalog.type = "button";
+    const catalogNote = el("div", "footnote");
+    catalogNote.setAttribute("role", "status");
+    const inspect = el("select", "field");
+    inspect.setAttribute("aria-label", "Inspect catalog entry");
+    const catalogTable = table("Available catalog entries", ["Type", "Name", "Size", "Last modified"]);
+    catalog.box.appendChild(refreshCatalog);
+    catalog.box.appendChild(catalogNote);
+    catalog.box.appendChild(inspect);
+    catalog.box.appendChild(catalogTable.scroll);
+    let catalogRequest = 0;
+    let entries = [];
+
+    function showCatalog(note, rows = []) {
+      catalogNote.textContent = note;
+      entries = rows;
+      inspect.hidden = rows.length === 0;
+      inspect.textContent = "";
+      const all = el("option", "", "Inspect all available entries");
+      all.value = "";
+      inspect.appendChild(all);
+      rows.forEach(([kind, name], index) => {
+        const option = el("option", "", kind + " · " + name);
+        option.value = String(index);
+        inspect.appendChild(option);
+      });
+      inspect.value = "";
+      fill(catalogTable, rows, false);
+    }
+    inspect.addEventListener("change", () => {
+      const row = entries[inspect.value];
+      fill(catalogTable, row ? [row] : entries, false);
+    });
+
+    function showCatalogReply(reply) {
+      const models = Array.isArray(reply.models) ? reply.models.filter(row => text(row?.id)) : null;
+      const profiles = Array.isArray(reply.profiles) ? reply.profiles.filter(row => text(row?.name)) : null;
+      const active = text(reply.active);
+      const modelsPartial = reply.models_partial || models?.length !== reply.models?.length;
+      const profilesPartial = reply.profiles_partial || profiles?.length !== reply.profiles?.length;
+      let selection = "the model selection was unknown.";
+      if (reply.active_known === true && reply.active === null) selection = "no model was selected.";
+      if (reply.active_known === true && active) {
+        const absent = models && !modelsPartial && !models.some(row => row.id === active);
+        selection = "the selected model was " + active + (absent ? " (not listed)." : ".");
+      }
+      function availability(label, rows, partial) {
+        if (!rows) return "The " + label + " list was unavailable.";
+        if (partial) return "The " + label + " list was incomplete (" + rows.length + " shown).";
+        return "RuView listed " + rows.length + " " + label + (rows.length === 1 ? "." : "s.");
+      }
+      const note = ["At the last check,", selection, "RuView does not report the selected LoRA profile.",
+        availability("model", models, modelsPartial), availability("LoRA profile", profiles, profilesPartial)];
+      const rows = (models || []).map(row => ["Model", row.id, bytes(row.size_bytes), when(row.modified_epoch)]);
+      for (const row of profiles || []) rows.push(["LoRA profile", row.name, null, null]);
+      showCatalog(note.join(" "), rows);
+    }
+
     // Source and freshness answer different questions.
     const source = card("Source");
     const sourceLine = el("div", "kv ruview-source");
@@ -444,7 +504,7 @@
 
     const live = [source, latest, nodes, vitals];
     const grid = el("div", "ruview-grid");
-    [server, capabilities, source, latest, nodes, vitals, recordings].forEach(c => grid.appendChild(c.box));
+    [server, capabilities, catalog, source, latest, nodes, vitals, recordings].forEach(c => grid.appendChild(c.box));
     root.appendChild(grid);
 
     function showOperations(note, operations = []) {
@@ -459,6 +519,8 @@
     function resetOperations() {
       capabilityRequest += 1;
       showOperations("Choose Check server operations to check support without running commands.");
+      catalogRequest += 1;
+      showCatalog("Refresh to inspect entries without changing the server selection.");
     }
     resetOperations();
 
@@ -467,6 +529,7 @@
       if (line !== announced) { connection.textContent = line; announced = line; }
       intro.hidden = view.loading || view.configured;
       capabilities.box.hidden = !view.configured;
+      catalog.box.hidden = !view.configured;
       const connected = view.configured && view.readAt !== null;
       [source, latest, nodes, vitals, recordings].forEach(c => { c.box.hidden = !view.configured; });
       const fresh = freshness(view.readAt, deps.now());
@@ -613,6 +676,17 @@
         showOperations(operationKey, operations);
       }).catch(() => {
         if (requestId === capabilityRequest) showOperations("The app could not check this server's operations.");
+      });
+    });
+    refreshCatalog.addEventListener("click", () => {
+      const requestId = ++catalogRequest;
+      showCatalog("Reading the catalog…");
+      getJSON("/api/ruview/catalog").then(reply => {
+        if (requestId !== catalogRequest) return;
+        if (!isRecord(reply) || reply.error) throw new Error(UNREADABLE);
+        showCatalogReply(reply);
+      }).catch(() => {
+        if (requestId === catalogRequest) showCatalog("The app could not read the catalog.");
       });
     });
     function doubt() {
