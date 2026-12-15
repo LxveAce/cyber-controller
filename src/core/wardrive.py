@@ -17,16 +17,28 @@ import os
 import re
 import tempfile
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Dict, Optional, TextIO
+from typing import TYPE_CHECKING, Dict, Optional, TextIO
+
+if TYPE_CHECKING:
+    from src.core.field.observation import Observation
 
 WIGLE_HEADER = ("MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,"
                 "CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type")
+WIGLE_NUMERIC = (4, 5, 6, 7, 8, 9, 10, 12)
+
+
+def wigle_preamble(app_version: str) -> str:
+    return csv_line((
+        "WigleWifi-1.6", f"appRelease={app_version}", "model=CyberController",
+        f"release={app_version}", "device=cyber-controller", "display=", "board=",
+        "brand=LxveAce", "star=Sol", "body=3", "subBody=0",
+    ))
 
 
 def wigle_preheader(app_version: str = "1.0") -> str:
-    return (f"WigleWifi-1.6,appRelease={app_version},model=CyberController,release={app_version},"
-            "device=cyber-controller,display=,board=,brand=LxveAce,star=Sol,body=3,subBody=0")
+    return wigle_preamble(app_version)
 
 
 @dataclass
@@ -293,6 +305,23 @@ def _csv_field(s: str) -> str:
     return s
 
 
+_CSV_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
+_CSV_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def clean_csv_text(s: str) -> str:
+    return _CSV_CONTROLS.sub(" ", s)
+
+
+def csv_line(cells: Iterable[object], numeric: tuple[int, ...] = ()) -> str:
+    """Keep signed numbers numeric without trusting arbitrary text in numeric columns."""
+    fields = []
+    for index, cell in enumerate(cells):
+        value = "" if cell is None else clean_csv_text(str(cell))
+        fields.append(value if index in numeric and _CSV_NUMBER.fullmatch(value) else _csv_field(value))
+    return ",".join(fields)
+
+
 def _atomic_write_text(path, text: str, *, newline: str = "") -> None:
     """Sync a temporary sibling before replacing the destination with os.replace. Direct writes
     truncate immediately, so an interruption, full disk or lost drive could destroy a good
@@ -333,6 +362,31 @@ def to_wigle_row(obs: ApObservation, fix: GpsFix, first_seen: str) -> str:
         "",           # MfgrId
         obs.kind,
     ])
+
+
+def wigle_time(epoch: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(epoch))
+
+
+def to_wigle_row_full(obs: Observation) -> list[str]:
+    """Return unquoted WiGLE 1.6 cells in WIGLE_HEADER order."""
+    wifi = obs.kind == "wifi"
+    return [
+        obs.address.lower(),
+        clean_csv_text(obs.name),
+        clean_csv_text(obs.auth) or ("[ESS]" if wifi else "Misc [LE]"),
+        wigle_time(obs.heard_at),
+        str(obs.channel or 0) if wifi else "0",
+        str(obs.frequency_mhz) if wifi and obs.frequency_mhz is not None else "",
+        str(obs.rssi) if obs.rssi is not None else "",
+        f"{obs.lat:.7f}" if obs.lat is not None else "",
+        f"{obs.lon:.7f}" if obs.lon is not None else "",
+        f"{obs.alt_m:.1f}" if obs.alt_m is not None else "",
+        f"{obs.accuracy_m:.1f}" if obs.accuracy_m is not None else "",
+        clean_csv_text(obs.rcois),
+        str(obs.mfgr_id) if obs.mfgr_id is not None else "",
+        obs.kind.upper(),
+    ]
 
 
 @dataclass(frozen=True)

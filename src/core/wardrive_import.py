@@ -1,8 +1,8 @@
 """Read WiGLE fields by header name for summaries, maps and planning. Session imports use
 read_wigle_file to preserve producer metadata and complete 1.6 rows.
 
-Every WiGLE reader in the app (the summarizer, the map-point builder, the channel planner, and any
-future importer) goes through :func:`iter_wigle_rows`, so they all handle the format the same way.
+The summarizer, map and channel planner use the tolerant iterator. Session imports use
+read_wigle_file to preserve the producer metadata and every field of a complete 1.6 row.
 
 The point of the seam is version tolerance. The WigleWifi CSV ships in two column layouts we care about:
 
@@ -26,11 +26,91 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
+from dataclasses import dataclass
 from typing import Dict, Iterator, List, Optional
 
+from src.core.drive.summary_csv import HEADER as SUMMARY_HEADER
+from src.core.field import codec
+from src.core.field.source import FileKind
 from src.core.wardrive import (
+    WIGLE_HEADER, WIGLE_NUMERIC, csv_line,
     _MAC_RE,  # a row is DATA iff field 0 is a colon MAC — reuse the one validator
 )
+
+_WIGLE_COLUMNS = tuple(WIGLE_HEADER.split(","))
+
+
+@dataclass(frozen=True)
+class WigleFile:
+    preamble: dict[str, str]
+    header: tuple[str, ...]
+    rows: tuple[dict[str, str], ...]
+    bad: int
+
+    def to_csv(self) -> str:
+        metadata = [f"{k}={v}" for k, v in self.preamble.items()]
+        lines = [csv_line(["WigleWifi-1.6", *metadata]), csv_line(self.header)]
+        lines.extend(csv_line((row[key] for key in self.header), WIGLE_NUMERIC) for row in self.rows)
+        return "\n".join(lines) + "\n"
+
+
+def _wigle_header(first: list[str], second: list[str]) -> dict[str, str]:
+    if not first or first[0] != "WigleWifi-1.6" or tuple(second) != _WIGLE_COLUMNS:
+        raise ValueError("expected WiGLE 1.6 preamble and header")
+    metadata = {}
+    for field in first[1:]:
+        key, separator, value = field.partition("=")
+        if not key or not separator or key in metadata:
+            raise ValueError("invalid WiGLE preamble field")
+        metadata[key] = value
+    return metadata
+
+
+def sniff_kind(name: str, head: str | bytes) -> FileKind:
+    """A filename or MAC prefix alone cannot distinguish a summary from WiGLE."""
+    if isinstance(head, bytes):
+        head = head.decode("utf-8", errors="replace")
+    lines = csv.reader(io.StringIO(head.lstrip("\ufeff"), newline=""), strict=True)
+    try:
+        first = next(lines, [])
+        if tuple(first) == SUMMARY_HEADER:
+            return FileKind.SUMMARY
+        _wigle_header(first, next(lines, []))
+    except (ValueError, csv.Error):
+        return FileKind.UNKNOWN
+    return FileKind.WIGLE
+
+
+def read_wigle_file(text: str) -> WigleFile:
+    """Preserve raw cells, counting damaged or unfinished physical rows separately."""
+    lines = io.StringIO(text.lstrip("\ufeff"), newline="")
+    header = csv.reader(lines, strict=True)
+    try:
+        preamble = _wigle_header(next(header, []), next(header, []))
+    except csv.Error as exc:
+        raise ValueError("invalid WiGLE header") from exc
+
+    rows = []
+    bad = 0
+    for line in lines:
+        try:
+            if not line.endswith("\n"):
+                raise ValueError("unfinished WiGLE row")
+            cells = next(csv.reader([line], strict=True))
+            row = dict(zip(_WIGLE_COLUMNS, cells, strict=True))
+            codec.mac(row["MAC"])
+            if row["Type"] not in ("WIFI", "BLE", "BT") or not re.fullmatch(r"-?[0-9]+", row["RSSI"]):
+                raise ValueError("invalid WiGLE type or RSSI")
+            codec.rssi(int(row["RSSI"]))
+            if row["AccuracyMeters"]:
+                codec.nonnegative(float(row["AccuracyMeters"]))
+        except (ValueError, csv.Error):
+            bad += 1
+            continue
+        rows.append(row)
+    return WigleFile(preamble, _WIGLE_COLUMNS, tuple(rows), bad)
+
 
 # Canonical field -> its index in the WigleWifi-1.6 / 14-col layout. This is the positional FALLBACK used
 # until (and unless) a real column-header row rebinds the mapping.
@@ -90,6 +170,8 @@ def iter_wigle_rows(text: str) -> Iterator[Dict[str, str]]:
             yield {k: (row[idx[k]] if (idx.get(k) is not None and idx[k] < len(row)) else "")
                    for k in _YIELD}
             continue
+        if tuple(row) == SUMMARY_HEADER:
+            return
         header = _map_from_header(row)  # otherwise it might be a (re-)binding column header
         if header is not None:
             idx = header
@@ -174,6 +256,8 @@ def sniff_wardrive_format(text: str) -> str:
         first = s.split(",", 1)[0].strip().strip('"')
         if first.lower().startswith("epoch_ms"):   # ESP32-DIV native SD log (its own CSV)
             return "div_native"
+        if first.upper() == "MAC" and sniff_kind("", s) is FileKind.SUMMARY:
+            return "unknown"
         if first.upper() == "MAC" or _MAC_RE.fullmatch(first):
             return "wigle"
         break  # the first non-empty line settles it
