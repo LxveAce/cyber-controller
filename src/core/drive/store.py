@@ -1,0 +1,207 @@
+"""Session manifests, append-only streams and checkpoint snapshots."""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import replace
+from datetime import UTC, datetime
+from hashlib import sha256
+from itertools import count, islice
+from pathlib import Path, PureWindowsPath
+from threading import RLock
+
+from src.core import install
+from src.core.field import files
+from src.core.field.codec import Page, filename, integer, pattern
+from src.core.field.drive import DriveSession
+from src.core.field.source import FileKind, SourceFile
+
+
+_APPEND = {"observations", "track", "mesh_packets", "alerts"}
+_SNAPSHOTS = {"aircraft", "mesh_nodes"}
+_session_id = pattern(r"[0-9]{8}-[0-9]{6}(?:-[0-9]+)?")
+
+
+def _child(parent: Path, name: str) -> Path:
+    path = parent / name
+    if path.is_symlink() or path.is_junction():
+        raise ValueError("unexpected link in session storage")
+    return path
+
+
+def _attachment(folder: Path, name: str) -> Path:
+    filename(name)
+    if name.endswith((" ", ".")) or any(c in name for c in '<>"|?*'):
+        raise ValueError("invalid file name")
+    if PureWindowsPath(name).is_reserved():
+        raise ValueError("invalid file name")
+    return _child(folder, name)
+
+
+def _line(row: dict) -> str:
+    if not isinstance(row, dict):
+        raise ValueError("expected a row")
+    return json.dumps(row, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def _torn_tail(path: Path) -> bool:
+    if not path.exists() or not path.stat().st_size:
+        return False
+    with path.open("rb") as stream:
+        stream.seek(-1, 2)
+        return stream.read(1) != b"\n"
+
+
+def _read_page(path: Path, cursor: int, limit: int) -> Page:
+    rows = []
+    dropped = 0
+    if not path.exists():
+        return Page([], cursor, 0)
+    with path.open("rb") as source:
+        for line in islice(source, cursor, None):
+            cursor += 1
+            try:
+                row = json.loads(line.decode("utf-8"))
+            except (ValueError, RecursionError):
+                row = None
+            if not line.endswith(b"\n") or not isinstance(row, dict):
+                dropped += 1
+                continue
+            rows.append(row)
+            if len(rows) == limit:
+                break
+    return Page(rows, cursor, dropped)
+
+
+class SessionStore:
+    def __init__(self, root: Path, *, app_version: str = ""):
+        self.root = Path(root)
+        self.app_version = app_version
+        self._io = RLock()
+
+    @property
+    def _sessions(self) -> Path:
+        return _child(self.root, "sessions")
+
+    def session_dir(self, id: str) -> Path:
+        folder = _child(self._sessions, _session_id(id))
+        if not _child(folder, "session.json").is_file():
+            raise FileNotFoundError("unknown session")
+        return folder
+
+    def create(self, origin: str, name: str) -> DriveSession:
+        now = time.time()
+        stem = datetime.fromtimestamp(now, UTC).strftime("%Y%m%d-%H%M%S")
+        session = DriveSession.from_json(dict(
+            id=stem, name=name, origin=origin, state="waiting", started_at=now,
+            stopped_at=None, row_policy="representative", sources=[], counts={},
+            parts=[], files=[], warnings=[], app_version=self.app_version,
+        ))
+        sessions = self._sessions
+        sessions.mkdir(parents=True, exist_ok=True)
+        for suffix in count():
+            folder = sessions / (f"{stem}-{suffix}" if suffix else stem)
+            try:
+                folder.mkdir()
+            except FileExistsError:
+                continue
+            break
+        session = replace(session, id=folder.name)
+        (folder / "originals").mkdir()
+        (folder / "exports").mkdir()
+        files.atomic_write(folder / "session.json", _line(session.to_json()).encode())
+        return session
+
+    def load(self, id: str) -> DriveSession:
+        with self._io:
+            data = (self.session_dir(id) / "session.json").read_bytes()
+        session = DriveSession.from_json(json.loads(data))
+        if session.id != id:
+            raise ValueError("session id mismatch")
+        return session
+
+    def save(self, session: DriveSession) -> None:
+        session = DriveSession.from_json(session.to_json())
+        data = _line(session.to_json()).encode()
+        with self._io:
+            files.atomic_write(self.session_dir(session.id) / "session.json", data)
+
+    def list(self) -> list[DriveSession]:
+        sessions = self._sessions
+        if not sessions.is_dir():
+            return []
+        result = []
+        for folder in sessions.iterdir():
+            try:
+                session = self.load(folder.name)
+            except (FileNotFoundError, ValueError, RecursionError):
+                continue
+            if session.origin != "import" or session.state == "stopped":
+                result.append(session)
+        return sorted(result, key=lambda s: s.started_at, reverse=True)
+
+    def open_incomplete(self) -> list[str]:
+        return [s.id for s in self.list() if s.state in ("waiting", "running", "stopping")]
+
+    def _stream(self, id: str, stream: str, allowed: set[str]) -> Path:
+        if stream not in allowed:
+            raise ValueError("invalid session stream")
+        return _child(self.session_dir(id), f"{stream}.jsonl")
+
+    def append(self, id: str, stream: str, rows: list[dict]) -> int:
+        lines = [_line(row) for row in rows]
+        with self._io:
+            path = self._stream(id, stream, _APPEND)
+            if not lines:
+                return 0
+            if _torn_tail(path):
+                lines[0] = "\n" + lines[0]
+            return files.append_lines(path, lines)
+
+    def write_snapshot(self, id: str, stream: str, rows: list[dict]) -> int:
+        data = "".join(_line(row) + "\n" for row in rows).encode()
+        with self._io:
+            files.atomic_write(self._stream(id, stream, _SNAPSHOTS), data)
+        return len(rows)
+
+    def read(self, id: str, stream: str, cursor: int, limit: int) -> Page:
+        integer(cursor)
+        integer(limit, low=1)
+        with self._io:
+            path = self._stream(id, stream, _APPEND | _SNAPSHOTS)
+            return _read_page(path, cursor, limit)
+
+    def add_original(self, id: str, name: str, data: bytes) -> SourceFile:
+        with self._io:
+            path = _attachment(_child(self.session_dir(id), "originals"), name)
+            if path.exists():
+                raise FileExistsError("original already stored")
+            files.atomic_write(path, data)
+        return SourceFile(
+            name=name, kind=FileKind.UNKNOWN, sha256=sha256(data).hexdigest(),
+            bytes=len(data), schema="", preamble={}, imported_at=time.time(),
+            origin="upload", host_label="", rows_ok=0, rows_bad=0, notes=(),
+        )
+
+    def write_export(self, id: str, name: str, data: bytes) -> None:
+        with self._io:
+            path = _attachment(_child(self.session_dir(id), "exports"), name)
+            files.atomic_write(path, data)
+
+    def delete(self, id: str, *, confirm: bool = False) -> None:
+        if confirm is not True:
+            raise ValueError("session removal needs confirmation")
+        with self._io:
+            self.load(id)
+            files.remove_tree(self.session_dir(id), reason="confirmed session removal")
+
+    def cancel_all(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def build(ctx) -> SessionStore:
+    return SessionStore(install.drive_dir(), app_version=ctx.app_version)

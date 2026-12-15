@@ -1,0 +1,96 @@
+from dataclasses import replace
+from hashlib import sha256
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from src.core import install
+from src.core.drive.store import SessionStore, build
+from src.core.field import files
+from src.core.field.codec import Page
+
+
+def test_cursor_counts_a_torn_line_once_and_resumes(tmp_path):
+    store = SessionStore(tmp_path)
+    session = store.create("live", "Walk")
+    rows = [{"seq": 10}, {"seq": 20}]
+    assert store.append(session.id, "observations", rows) == 2
+    path = tmp_path / "sessions" / session.id / "observations.jsonl"
+    files.append_bytes(path, b'{"name":"\xe2\x82')
+
+    first = store.read(session.id, "observations", 0, 1)
+    assert first == Page([rows[0]], 1, 0)
+    tail = store.read(session.id, "observations", first.next_cursor, 10)
+    assert tail == Page([rows[1]], 3, 1)
+
+    store.append(session.id, "observations", [{"seq": 30}])
+    assert store.read(session.id, "observations", tail.next_cursor, 10) == Page([{"seq": 30}], 4, 0)
+
+
+def test_snapshot_replaces_every_row(tmp_path):
+    store = SessionStore(tmp_path)
+    session = store.create("live", "Track")
+    rows = [{"icao": "aaaaaa"}, {"icao": "bbbbbb"}]
+    assert store.write_snapshot(session.id, "aircraft", rows) == 2
+    latest = [{"icao": "bbbbbb", "count": 2}]
+    assert store.write_snapshot(session.id, "aircraft", latest) == 1
+    assert store.read(session.id, "aircraft", 0, 10) == Page(latest, 1, 0)
+    assert store.write_snapshot(session.id, "aircraft", []) == 0
+    assert store.read(session.id, "aircraft", 0, 10) == Page([], 0, 0)
+
+
+def test_import_is_listed_only_after_completion(tmp_path):
+    store = SessionStore(tmp_path)
+    session = store.create("import", "Library")
+    assert store.list() == []
+    data = b"\x00\xff\r\n"
+    source = store.add_original(session.id, "walk.wav", data)
+    assert source.sha256 == sha256(data).hexdigest()
+    assert source.bytes == len(data)
+    with pytest.raises(FileExistsError):
+        store.add_original(session.id, "walk.wav", b"other")
+    store.write_export(session.id, "walk.wav", b"export")
+    folder = tmp_path / "sessions" / session.id
+    assert (folder / "originals" / source.name).read_bytes() == data
+    assert (folder / "exports" / source.name).read_bytes() == b"export"
+
+    saved = replace(session, files=(source,), state="stopped", stopped_at=session.started_at)
+    store.save(saved)
+    reopened = SessionStore(tmp_path)
+    assert reopened.load(session.id) == saved
+    assert reopened.list() == [saved]
+    assert reopened.open_incomplete() == []
+
+
+def test_rejects_paths_and_stream_mixups(tmp_path):
+    store = SessionStore(tmp_path)
+    session = store.create("live", "Walk")
+    with pytest.raises(ValueError):
+        store.load("../sessions")
+    with pytest.raises(ValueError):
+        store.add_original(session.id, r"..\session.json", b"")
+    with pytest.raises(ValueError):
+        store.write_export(session.id, "../session.json", b"")
+    with pytest.raises(ValueError):
+        store.append(session.id, "aircraft", [{}])
+    with pytest.raises(ValueError):
+        store.write_snapshot(session.id, "track", [{}])
+    assert store.load(session.id) == session
+
+
+def test_interrupted_session_and_confirmed_removal(tmp_path, monkeypatch):
+    monkeypatch.setattr(install, "drive_dir", lambda: tmp_path)
+    remove = Mock()
+    monkeypatch.setattr(files, "remove_tree", remove)
+    store = build(SimpleNamespace(app_version="1.2"))
+    session = store.create("live", "Walk")
+    assert session.app_version == "1.2"
+    store.save(replace(session, state="running"))
+    assert SessionStore(tmp_path).open_incomplete() == [session.id]
+    with pytest.raises(ValueError):
+        store.delete(session.id)
+    remove.assert_not_called()
+    store.delete(session.id, confirm=True)
+    remove.assert_called_once()
+    assert remove.call_args.args == (tmp_path / "sessions" / session.id,)
