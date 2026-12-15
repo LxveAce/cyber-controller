@@ -152,6 +152,7 @@
     const status = el("strong"), chosen = el("div", "", "field-note");
     overview.append(status, chosen);
     const warnings = notice(overview), stateError = notice(overview), result = notice(overview);
+    const stoppedParts = overview.appendChild(el("div", null, "drive-parts"));
     const setup = el("div"), inputs = el("div", null, "field-row");
     const name = field(setup, "Session name", el("input"));
     name.maxLength = 64;
@@ -182,6 +183,7 @@
         body[key] = Object.fromEntries(allowed.filter(k => k in prefs).map(k => [k, prefs[k]]));
       }
       await change("sessions", body);
+      stoppedParts.replaceChildren();
       afterChange();
     }), "btn green");
     setup.append(inputs, el("p", scanNote, "field-note"), start);
@@ -206,7 +208,19 @@
       action(control, result, async () => {
         const saved = await change("sessions/" + encodeURIComponent(id) + "/stop",
           keep ? { keep } : { keep, confirm_discard: true });
-        result.textContent = ["Drive " + saved.id, saved.state, ...saved.warnings.map(w => w.text)].join(" · ");
+        result.textContent = ["Drive " + saved.id, saved.state,
+          ...(saved.warnings || []).map(w => w.text)].join(" · ");
+        stoppedParts.replaceChildren();
+        const parts = saved.parts || [];
+        const outcome = saved.state === "stopped" ? "Kept" :
+          saved.state === "discarded" ? "Discarded" : "Storage uncertain";
+        stoppedParts.appendChild(el("strong", outcome + " parts (" + parts.length + ")"));
+        if (!parts.length) stoppedParts.appendChild(el("p", "No recorded parts.", "field-note"));
+        for (const part of parts) {
+          const state = saved.state === "discarded" ? "discarded" : part.state;
+          stoppedParts.appendChild(el("div", [part.filename, state,
+            part.rows + " rows", part.bytes + " bytes"].join(" · "), "drive-file"));
+        }
         afterChange();
       });
     }
