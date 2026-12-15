@@ -10,12 +10,26 @@ Whatever the firmware, what follows a word that names a secret is taken out too:
 
 The command is cut at the password and ``[removed]`` is put in its place. Everything from there to
 the end goes with it, because a password may hold spaces and where it ends cannot be told. The
-lines of a run are commands of their own, each cleaned on its own, and a line that ends where its
-password is due takes the next line with it.
+lines of a run are commands of their own, each cut at its own password, and a line that ends
+where its password is due takes the next line with it. A word that is the same as what was taken
+out, or as one of its words, in its command or in another line of the run, goes too, its case
+and the quotes and white space around it aside: a network name typed as its own password would
+show it, and so would the second word of a password with a space. The words a table knows a
+command by stay at the start of its line, the name of an AT command too: every such command has
+them.
+
+``lines_without_secrets`` masks the lines of a run it is given at once. A caller that meets the
+lines of a run one at a time keeps one ``Run`` for the run's life: a line is then masked by what
+it and the lines met before it held, and a record already written stays as it was. Nothing is
+kept from one run to the next.
 
 A command is split at every space and, for an AT command, at every comma, whatever quotes it has.
 A firmware that reads quotes sees fewer and longer words than that, never more, so the cut falls
-at the start of the password or before it and never after.
+at the start of the password or before it and never after. A flag joined to its value by an
+equals sign, ``join -a 0 -p=x``, is read as the flag with the value after it, so the password is
+cut there too, but only for a flag the command's own table entry reads: ``apcred -x=Guest`` is a
+network's name and no password. Held against a password, the value of any such flag is a word
+of its own. A flag joined by a colon is not read so: no table writes one.
 
 Not removed: a card key, a Sub-GHz code, the data of an RFID tag, text typed through BadUSB. A
 command that is in no table and names no secret is recorded as typed.
@@ -31,6 +45,7 @@ from bisect import bisect
 from collections.abc import Iterable, Iterator, Sequence
 from functools import lru_cache
 from itertools import takewhile
+from typing import NamedTuple
 
 from src.protocols import get_protocol, list_protocols
 
@@ -54,13 +69,27 @@ _WORD = re.compile(r"\S+")
 _AT = re.compile(r"\s*AT\+", re.IGNORECASE)
 #: Split on spaces, commas and equals signs so an embedded AT command is still checked.
 _PART = re.compile(r"[^\s,=]+")
+#: The quotes and white space at an end of a field, left aside when it is held against a password.
+_EDGE = re.compile(r"[\s\"']*")
 
 
-def _fields(line: str) -> list[tuple[int, str]]:
+def _fields(line: str, joined: frozenset[str] | None = None) -> list[tuple[int, str]]:
     """*line* as its fields, each with where it starts. An AT command is its name and the
-    arguments between its commas. Any other line is its words."""
+    arguments between its commas. Any other line is its words, and a flag joined to its value by
+    an equals sign (``-p=x``) is two of them, the flag and the value: every such flag, or only
+    those of *joined*, in small letters."""
     if not _AT.match(line):
-        return [(found.start(), found.group()) for found in _WORD.finditer(line)]
+        words = []
+        for found in _WORD.finditer(line):
+            flag, equals, value = found.group().partition("=")
+            if not (equals and flag.startswith("-") and _NAME.fullmatch(flag)
+                    and (joined is None or flag.lower() in joined)):
+                words.append((found.start(), found.group()))
+                continue
+            words.append((found.start(), flag))
+            if value:
+                words.append((found.start() + len(flag) + 1, value))
+        return words
     name, equals, arguments = line.partition("=")
     fields = [(len(name) - len(name.lstrip()), name.strip())]
     start = len(name) + 1
@@ -140,9 +169,33 @@ def password_start(line: str) -> int | None:
     return min(_table_starts(fields, begins), default=None)
 
 
-def _cut(command: str) -> int | None:
-    """Where the first password in *command* starts, or None."""
-    fields = _fields(command)
+@lru_cache(maxsize=1)
+def _by_first_word() -> dict[str, list[Rule]]:
+    """The rules of the tables by the word their command starts with."""
+    rules: dict[str, list[Rule]] = {}
+    for rule in _rules():
+        rules.setdefault(rule[0][0], []).append(rule)
+    return rules
+
+
+def _starting(fields: list[tuple[int, str]]) -> list[Rule]:
+    """The rules of the tables whose words begin the command of *fields*."""
+    named = _by_first_word().get(fields[0][1].lower(), []) if fields else []
+    return [rule for rule in named
+            if tuple(text.lower() for _start, text in fields[:len(rule[0])]) == rule[0]]
+
+
+def _cut(line: str) -> tuple[int, str] | None:
+    """Where the first password in the command *line* starts, and the rest of the field it
+    starts in, or None.
+
+    A value joined to a flag by an equals sign is a field of its own only for a flag that a rule
+    beginning the line reads: ``join -a 0 -p=x`` is cut at ``x``, and ``apcred -x=Guest`` is a
+    network named ``-x=Guest`` with no password, as the firmware reads it."""
+    fields = _fields(line, frozenset())
+    flags = frozenset(flag for _head, flag, _offset in _starting(fields) if flag)
+    if flags:
+        fields = _fields(line, flags)
     starts = list(_table_starts(fields, (0,)))
     for index, (start, text) in enumerate(fields):
         name, equals, value = text.partition("=")
@@ -152,28 +205,110 @@ def _cut(command: str) -> int | None:
             starts.append(start + len(name) + 1)
         elif index + 1 < len(fields):
             starts.append(fields[index + 1][0])
-    return min(starts, default=None)
+    if not starts:
+        return None
+    at = min(starts)
+    return at, next((text[at - start:] for start, text in fields
+                     if start <= at < start + len(text)), "")
+
+
+def _compared(field: str) -> str:
+    """*field* as it is held against a password taken out: its case folded (``ß`` is ``ss``),
+    and the quotes and white space of any kind at its ends, a tab or a no-break space too, left
+    aside."""
+    start = _EDGE.match(field).end()
+    end = len(field) - _EDGE.match(field[::-1]).end()
+    return field[start:end].casefold()
+
+
+def _values(*taken: str) -> set[str]:
+    """What a cut took out, as it is held against the other fields of its run: each of *taken*
+    whole and each of its words."""
+    return {_compared(value) for text in taken for value in (text, *text.split())} - {""}
+
+
+class _Kept(NamedTuple):
+    """What is kept of a line, the fields of that held against the run's passwords, and whether
+    its end went."""
+
+    text: str
+    fields: list[tuple[int, str]]
+    ended: bool
+
+
+class Run:
+    """The lines of one run of commands, masked as one: what was taken out of each line it met,
+    held against every line it meets after, for the run's life and no longer.
+
+    Each line is a command of its own and is cut at its own password. A line that ends where its
+    password is due, after a flag or a name that says one follows, has it in the first word of
+    the next line: that line goes whole, as the rest of a line does after a password in it.
+
+    A whole field of a line that is the same as a password taken out, as ``_compared`` holds them,
+    goes too: a network name typed as its own password, or the password again in a later line.
+    What a cut took is held whole and word by word, and so is the field the cut falls in, from
+    the cut to that field's end: the second word of a password with a space and a second password
+    after the first go wherever they stand. A line that went whole is what was taken of it. A
+    part of a field is kept, and so are the words a table's entry begins with at the start of a
+    line: ``join`` of ``join -a 0 -p join``.
+    """
+
+    def __init__(self) -> None:
+        self._values: set[str] = set()
+        self._before = ""
+
+    def without_secrets(self, line: str) -> tuple[str, bool]:
+        """*line*, the next of the run, as it may be recorded, and whether it lost anything: its
+        end, or a word that is the same as a password of this line or of one met before. A line
+        met before is not met again."""
+        return self._shown(self._met(line))
+
+    def _met(self, line: str) -> _Kept:
+        """What is kept of *line*, the next of the run. What its cut took is held from now on."""
+        before, self._before = self._before, line
+        first = line.split(maxsplit=1)[:1]
+        # Where the word put after the line begins: after the space, or straight after the
+        # comma an AT command ends in.
+        due = _cut(f"{before} {first[0]}") if first else None
+        if due is not None and len(before) <= due[0] <= len(before) + 1:
+            # The field it falls in is read with the line whole: an AT argument may hold a space.
+            self._values |= _values(line, _cut(f"{before} {line}")[1])
+            return _Kept("", [], True)
+        every = _fields(line)
+        # The words a table knows the command by stay: every such command has them.
+        fields = every[max((len(head) for head, _flag, _offset in _starting(every)), default=0):]
+        cut = _cut(line)
+        if cut is None:
+            return _Kept(line, fields, False)
+        at, field = cut
+        self._values |= _values(line[at:], field)
+        return _Kept(line[:at], [(start, text) for start, text in fields
+                                 if start + len(text) <= at], True)
+
+    def _shown(self, kept: _Kept) -> tuple[str, bool]:
+        """*kept* as it may be recorded, every field the same as a password held now taken out,
+        and whether it lost anything."""
+        pieces, after = [], 0
+        for start, field in kept.fields:
+            if _compared(field) in self._values:
+                pieces += [kept.text[after:start], REMOVED]
+                after = start + len(field)
+        shown = "".join([*pieces, kept.text[after:], REMOVED if kept.ended else ""])
+        return shown, kept.ended or bool(pieces)
 
 
 def without_secrets(command: str) -> tuple[str, bool]:
     """*command* as it may be recorded, and whether a password was taken out of it."""
-    cut = _cut(command)
-    return (command, False) if cut is None else (command[:cut] + REMOVED, True)
+    (recorded,), removed = lines_without_secrets([command])
+    return recorded, removed
 
 
 def lines_without_secrets(lines: Sequence[str]) -> tuple[list[str], bool]:
     """The lines of a run as they may be recorded, and whether a password was taken out of one.
 
-    Each line is a command of its own and is cleaned on its own. A line that ends where its
-    password is due, after a flag or a name that says one follows, has it in the first word of
-    the next line: that line goes whole, as the rest of a line does after a password in it.
+    The lines are masked as one ``Run`` that meets all of them first, so that a password of a
+    later line is taken out of an earlier one too.
     """
-    kept = []
-    for before, line in zip(["", *lines], lines):
-        first = line.split(maxsplit=1)[:1]
-        # Where the word put after the line begins: after the space, or straight after the
-        # comma an AT command ends in.
-        cut = _cut(f"{before} {first[0]}") if first else None
-        due = cut is not None and len(before) <= cut <= len(before) + 1
-        kept.append((REMOVED, True) if due else without_secrets(line))
-    return [line for line, _removed in kept], any(removed for _line, removed in kept)
+    run = Run()
+    shown = [run._shown(kept) for kept in [run._met(line) for line in lines]]
+    return [text for text, _lost in shown], any(lost for _text, lost in shown)

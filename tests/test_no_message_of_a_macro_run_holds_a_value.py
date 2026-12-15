@@ -65,12 +65,6 @@ FORMS = [
     ("two passwords", lambda s, t: [f"join -a 0 -p {s} --token {t}"]),
 ]
 SPLIT = {"password with blanks", "password with line end"}
-# The shared mask of command_secrets shows these passwords in the progress message: it keeps
-# "-p=<password>" as one word, and it takes the password out of "apcred" but not the same bytes
-# out of the network's name before it.
-MASK = pytest.mark.xfail(strict=True, reason=(
-    "command_secrets' mask shows this password in the progress message until unit E9m mends it"))
-MASKED = {"equals flag", "same as network name"}
 
 PLAYS, NOT_MET, NOT_READ, MAY_HAVE_GONE, NOTHING_SENT = (
     "played through", "reply does not match", "reply cannot be read", "write may have gone",
@@ -146,8 +140,7 @@ def cases():
                         ["" if index != at else pattern for index in range(1, at + 1 + len(after))],
                         {"PASSWORD": secret} if label == "placeholder" else None, values,
                         rng.choice([PLAYS, NOT_MET, NOT_READ, MAY_HAVE_GONE, NOTHING_SENT]), at)
-            yield pytest.param(case, id=f"{seed} {label} {case.ending}",
-                               marks=[MASK] if label in MASKED else [])
+            yield pytest.param(case, id=f"{seed} {label} {case.ending}")
 
 
 CASES = list(cases())
