@@ -287,6 +287,50 @@ def test_a_transport_that_raises_before_it_took_a_byte_is_still_said_to_have_may
             if action == "gate_unlock"] == [True]
 
 
+ANSWER_NOT_READ = (
+    "The password went to the Dead Man's Switch gate on COM3, and the gate counted it if it was "
+    "wrong. The app failed before it read the gate's answer, so it cannot tell whether the gate "
+    "took the password. The gate erases the board after " + MOST_WRONG + " wrong ones. Do not "
+    "type the password again yet. Read what the board on COM3 printed after it first: its prompt "
+    "again, or the attempts it has left. If it printed nothing, check the board itself before "
+    "you try again.")
+
+
+@pytest.mark.parametrize("kind", [RuntimeError, ValueError])
+def test_a_line_that_went_whole_and_an_answer_the_app_failed_to_read_are_said_so(
+        rig, opened, monkeypatch, kind):
+    # Waiting for a reply can fail on a live connection. Only the later refusal with a count
+    # resolves the warning.
+    board = _connect(rig, opened)
+    changed = rig.dm.gate("COM3")._changed
+    wait_for, broke = changed.wait_for, []
+
+    def breaks_once(*args, **kwargs):
+        if not broke:
+            broke.append(True)
+            raise kind("the wait for the answer broke")
+        return wait_for(*args, **kwargs)
+
+    monkeypatch.setattr(changed, "wait_for", breaks_once)
+
+    response = _unlock(rig, "guess")
+
+    assert (response.status_code, response.get_json()) == (
+        502, {"status": "unknown", "error": ANSWER_NOT_READ})
+    assert board.written() == b"unlock guess\n"
+    conn = rig.dm.get_connection("COM3")
+    assert (conn.state.name, conn.is_connected) == ("CONNECTED", True)
+    state = _state(rig)
+    assert [gate["port"] for gate in state["gates"]] == ["COM3"]
+    assert state["unlocks_not_known"] == [{"port": "COM3", "words": ANSWER_NOT_READ}]
+    assert [details for action, details in rig.audit.records if action == "gate_unlock"] == [
+        {"ip": "127.0.0.1", "user": None, "port": "COM3", "not_known": True}]
+
+    _refuses(board)
+    assert _unlock(rig, "hunter2").get_json()["status"] == "refused"
+    assert _state(rig)["unlocks_not_known"] == []
+
+
 NO_BYTE_SENT = ("No byte of the password was sent to COM3. Check the connection, then try "
                 "again.")
 

@@ -142,6 +142,41 @@ test('a list that is not a list shows no line and the lamp is still read', async
   }
 });
 
+// Answers whose list is not a list of objects each with a text port and text words.
+const MALFORMED = {
+  'no list': undefined, 'a text': 'COM3', 'a number': 3, 'one entry, not in a list': said(),
+  'a null entry': [null], 'a number entry': [12], 'a false entry': [false], 'a text entry': ['COM3'],
+  'an entry with no words': [{ port: 'COM3' }], 'an entry with no port': [{ words: WORDS }],
+  'a port that is a number': [{ port: 3, words: WORDS }], 'words that are null': [{ port: 'COM3', words: null }],
+  'a good entry and a null one': [said('COM9', 'Other words.'), null],
+};
+
+test('an answer not of the server\'s shape keeps the words shown and the lamp is still read', async () => {
+  for (const [name, list] of Object.entries(MALFORMED)) {
+    const p = page({ state: { gates: [], unlocks_not_known: [said()] } });
+    let lamps = 0;
+    p.context.refreshArmed = () => { lamps += 1; };
+    await p.context.refreshSafetyState();
+    p.server.state = { gates: [], unlocks_not_known: list };
+    await assert.doesNotReject(p.context.refreshSafetyState(), name);
+    assert.deepEqual(line(p), [false, 'COM3 · Not in the device list at last read\n' + WORDS], name);
+    assert.equal(lamps, 2, name);
+  }
+});
+
+test('a list of the server\'s shape after one that was not is taken', async () => {
+  const p = page({ state: { gates: [], unlocks_not_known: [said()] } });
+  await p.context.refreshSafetyState();
+  p.server.state = { gates: [], unlocks_not_known: [null] };
+  await p.context.refreshSafetyState();
+  p.server.state = { gates: [], unlocks_not_known: [said('COM9', 'Other words.')] };
+  await p.context.refreshSafetyState();
+  assert.deepEqual(line(p), [false, 'COM9 · Not in the device list at last read\nOther words.']);
+  p.server.state = { gates: [], unlocks_not_known: [] };
+  await p.context.refreshSafetyState();
+  assert.deepEqual(line(p), [true, '']);
+});
+
 test('the panel of a board at its prompt is as before, element for element', async () => {
   const p = page({ state: { gates: [{ ...waiting, attempts_left: 1, notice: 'suicide-gate: wrong. attempts left: 1' }],
     unlocks_not_known: [] } });

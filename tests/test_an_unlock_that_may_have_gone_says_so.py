@@ -19,7 +19,7 @@ pytest.importorskip("flask")
 
 from src.core import serial_handler
 from src.core.deadman_auth import MOST_WRONG
-from src.core.device_manager import DeviceManager
+from src.core.device_manager import DeviceManager, UnlockMayHaveCounted
 from src.core.serial_handler import (
     IncompleteSerialWrite,
     WriteDisposition,
@@ -264,6 +264,30 @@ def test_no_four_characters_of_a_password_reach_anything_a_person_or_the_log_rea
         assert _runs_found(password, said) == [], password
 
 
+def test_no_four_characters_of_a_password_whose_answer_was_not_read_reach_anything_read(
+        rig, caplog, monkeypatch):
+    # The whole line goes each time, and the app fails while it waits for the board's answer.
+    _at_its_prompt(rig)
+
+    def breaks(*_args, **_kwargs):
+        raise RuntimeError("the wait for the answer broke")
+
+    monkeypatch.setattr(rig.dm.gate("COM3")._changed, "wait_for", breaks)
+    passwords = _passwords(len(FAILURES), 10)
+
+    with caplog.at_level(logging.DEBUG):
+        for password in passwords:
+            response = _unlock(rig, password)
+            assert (response.status_code, response.get_json()["status"]) == (502, "unknown")
+            texts = [*_words(response.get_json()), *_words(rig.audit.records), caplog.text,
+                     *_words(rig.client.get("/api/safety-state").get_json())]
+            assert _runs_found(password, texts) == [], password
+
+    said = _card_says(rig.audit.records)
+    for password in passwords:
+        assert _runs_found(password, said) == [], password
+
+
 def _prints(port, text):
     """The board prints *text*, and every line of it reaches the watch before this returns."""
     port.print(text)
@@ -389,9 +413,9 @@ def scanning(monkeypatch):
 def _unlock_that_broke(port, dm):
     """A person's unlock whose write broke after the port took it, as the route calls it."""
     port.write = _takes_then_fails(port, OSError("transport lost after write"))
-    with pytest.raises(OSError) as raised:
+    with pytest.raises(UnlockMayHaveCounted) as raised:
         dm.unlock_gate("COM3", "guess", timeout=60, settle=0)    # 60: a way to fail
-    assert raised.value.receipt.disposition is WriteDisposition.DELIVERY_UNCERTAIN
+    assert raised.value.__cause__.receipt.disposition is WriteDisposition.DELIVERY_UNCERTAIN
     assert port.written() == b"unlock guess\n"
 
 
