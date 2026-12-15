@@ -1,3 +1,4 @@
+import json
 import logging
 import time
 from types import SimpleNamespace
@@ -5,8 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 from src.core.node_provision import VaultLockedError
+from src.core.field.files import atomic_write
 from src.core.qmnode.hub import Hub, build
 from src.core.qmnode import wire
+from src.core.qmnode.registry import NodeRegistry
 
 
 HUB = "aabbccddeeff"
@@ -30,15 +33,18 @@ class Links:
         self.reply = Ticket()
         self.audit_calls = []
         self.direct = {HUB}
+        self.connected = True
 
     def on_record(self, callback):
         self.listener = callback
         return lambda: None
 
     def links(self):
-        return [{"port": "COM1", "node_id": HUB, "state": "ready"}]
+        return [{"port": "COM1", "node_id": HUB, "state": "ready"}] if self.connected else []
 
     def reach(self, node_id):
+        if not self.connected:
+            return None
         return {"port": "COM1", "via": "" if node_id in self.direct else HUB, "state": "ready"}
 
     def send(self, node_id, command, *args, origin):
@@ -63,6 +69,16 @@ class Vault:
 class Registry:
     def __init__(self):
         self.nodes = []
+        self.active = None
+        self.last = None
+
+    def set_hub(self, node_id):
+        self.active = node_id
+        if node_id is not None:
+            self.last = node_id
+
+    def last_hub(self):
+        return self.last
 
     def saved(self):
         return self.nodes
@@ -186,6 +202,54 @@ def test_unpair_needs_direct_ready_link_and_confirmation():
     assert hub.unpair(CHILD, confirmed=True)["ok"]
     assert links.calls[-1][0:3] == (CHILD, "UNPAIR", ())
     assert links.audit_calls[-1][1]["control"] == "hub_unpair"
+
+
+def test_unpairing_the_hub_clears_its_active_role():
+    hub, _, registry, _ = setup()
+    assert hub.make("COM1", confirmed=True)["ok"]
+    assert registry.active == HUB
+    assert hub.unpair(HUB, confirmed=True)["ok"]
+    assert registry.active is None and registry.last_hub() == HUB
+
+
+def test_remembered_hub_is_passive_until_its_cluster_report(tmp_path):
+    settings = tmp_path / "settings.json"
+
+    def load():
+        return json.loads(settings.read_text("utf-8")) if settings.exists() else {"scanners": {"nodes": []}}
+
+    def patch(changes):
+        atomic_write(settings, json.dumps(changes).encode("utf-8"))
+
+    registry = NodeRegistry(load, patch)
+    registry.apply("COM1", wire.Hello(1, HUB, "1.3.0", "0.0", 4, 0,
+                                      "c5", ("wifi24",), "US", 0, "idle"), time.time())
+    links = Links()
+    hub = Hub(links, registry, lambda: Vault(), None)
+    assert hub.make("COM1", confirmed=True)["ok"]
+    assert registry.last_hub() == HUB
+    assert registry.saved()[0].is_hub
+    assert "qm_hub_keys" not in settings.read_text("utf-8")
+
+    restored_registry = NodeRegistry(load, patch)
+    restored_links = Links()
+    restored_links.connected = False
+    restored = Hub(restored_links, restored_registry, lambda: Vault(), None)
+    assert restored._hub_id == "" and restored_links.calls == []
+    assert [(member.id, member.state) for member in restored.members()] == [(HUB, "lost")]
+    assert restored.discrepancies() == [{"id": HUB, "kind": "hub_not_linked",
+                                         "reason": "The remembered hub is not linked."}]
+    restored_links.connected = True
+    assert restored._hub_id == ""
+    assert restored.discrepancies() == [{"id": HUB, "kind": "hub_role_unconfirmed",
+                                         "reason": "The linked board has not reported a hub role."}]
+    report(restored_links, wire.Cluster(1, 6, 0, 0, "idle", 0, 0))
+    assert restored._hub_id == HUB and restored_links.calls == []
+    assert restored.discrepancies() == []
+    report(restored_links, wire.Ack(2, "USB", "ok", ""))
+    assert restored_registry.last_hub() == HUB
+    assert not restored_registry.saved()[0].is_hub
+    assert restored._hub_id == ""
 
 
 def test_locked_gate_refuses_without_disturbing_running_hub():

@@ -43,6 +43,11 @@ class Hub:
 
     def _on_record(self, port, source, record, received_at):
         with self._lock:
+            if (not self._hub_id and isinstance(record, wire.Cluster) and source is not None
+                    and source.id == self._registry().last_hub()):
+                reach = self._links.reach(source.id)
+                if reach and reach["port"] == port and reach["state"] == "ready" and not reach["via"]:
+                    self._hub_id, self._port = source.id, port
             if port != self._port or not self._hub_id or source is None:
                 return
             if isinstance(record, wire.Relayed) and isinstance(record.record, wire.Hello):
@@ -53,6 +58,9 @@ class Hub:
                 return
             if source.id != self._hub_id:
                 return
+            if isinstance(record, wire.Ack) and record.ok and record.command in ("USB", "UNPAIR"):
+                self._clear_hub()
+                return
             if isinstance(record, wire.Cluster):
                 self._cluster = record
                 self._reported.clear()
@@ -62,6 +70,16 @@ class Hub:
                 self._reported[record.node_id] = record
                 if record.node_id in self._accepted and record.node_id in self._identified and record.link != "lost":
                     self._save_member(record.node_id)
+
+    def _clear_hub(self):
+        self._registry().set_hub(None)
+        self._hub_id = ""
+        self._port = ""
+        self._reported.clear()
+        self._candidates.clear()
+        self._accepted.clear()
+        self._identified.clear()
+        self._cluster = None
 
     def _save_member(self, node_id):
         registry = self._registry()
@@ -79,6 +97,14 @@ class Hub:
             return None
         reach = self._links.reach(self._hub_id)
         return reach if reach and reach["port"] == self._port and not reach["via"] and reach["state"] == "ready" else None
+
+    def _remembered_state(self, node_id):
+        if not node_id or self._hub_reach() is not None:
+            return ""
+        reach = self._links.reach(node_id) if self._links is not None else None
+        if not reach or reach["state"] != "ready" or reach["via"]:
+            return "hub_not_linked"
+        return "hub_role_unconfirmed"
 
     @staticmethod
     def _confirm(confirmed):
@@ -128,6 +154,7 @@ class Hub:
         result = self._result(ticket)
         if result["ok"]:
             with self._lock:
+                self._registry().set_hub(node_id)
                 self._hub_id, self._port = node_id, port
                 self._reported.clear()
                 self._candidates.clear()
@@ -199,6 +226,9 @@ class Hub:
         if reach is None or reach["state"] != "ready":
             return {"ok": False, "reason": "The board must be linked by its own port and ready."}
         result = self._result(self._links.send(node_id, "UNPAIR", origin=Origin.PERSON))
+        if result["ok"] and node_id == self._hub_id:
+            with self._lock:
+                self._clear_hub()
         self._record("hub_unpair", result["state"], node_id=node_id, user=user)
         return result
 
@@ -221,7 +251,9 @@ class Hub:
 
     def members(self) -> list[HubMember]:
         with self._lock:
-            saved = {node.id: node for node in self._registry().saved() if node.wireless}
+            registry = self._registry()
+            remembered = registry.last_hub()
+            saved = {node.id: node for node in registry.saved() if node.wireless}
             ids = set(saved) | set(self._reported) | set(self._candidates)
             rows = []
             for node_id in sorted(ids):
@@ -236,14 +268,24 @@ class Hub:
                                       hops=member.hops if member else None,
                                       foreign=bool(candidate and candidate[1] in ("jcmk", "jcmk6g", "piglet")),
                                       requested_at=candidate[0] if candidate else None))
+            if self._remembered_state(remembered) == "hub_not_linked":
+                rows.append(HubMember(id=remembered, state="lost", age_ms=None, rssi=None,
+                                      via="", hops=None, foreign=False, requested_at=None))
             return rows
 
     def discrepancies(self) -> list[dict]:
         with self._lock:
-            saved = {node.id for node in self._registry().saved() if node.wireless}
+            registry = self._registry()
+            saved = {node.id for node in registry.saved() if node.wireless}
             reported = set(self._reported)
-            return ([{"id": key, "kind": "missing_from_hub"} for key in sorted(saved - reported)]
-                    + [{"id": key, "kind": "not_saved_here"} for key in sorted(reported - saved)])
+            remembered = registry.last_hub()
+            state = self._remembered_state(remembered)
+            reason = ("The remembered hub is not linked." if state == "hub_not_linked"
+                      else "The linked board has not reported a hub role.")
+            rows = [{"id": remembered, "kind": state, "reason": reason}] if state else []
+            rows.extend({"id": key, "kind": "missing_from_hub"} for key in sorted(saved - reported))
+            rows.extend({"id": key, "kind": "not_saved_here"} for key in sorted(reported - saved))
+            return rows
 
     def cancel_all(self):
         pass
