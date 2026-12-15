@@ -657,6 +657,21 @@ test('an intent says when a password was left out of its record', () => {
     'Sent the intent Join to COM7: scanall.');
 });
 
+test('a STOP ALL whose firmware was not proven says so once, before a password left out', () => {
+  const stop = { port: 'COM7', verb: 'stop_all', label: 'STOP ALL', offensive: false, boards: 1,
+    command: 'AT+STOP', status: 'sent', written: 1, of: 1 };
+  const sent = 'Sent the intent STOP ALL to COM7: AT+STOP.';
+  const doubt = ' STOP ALL sent the stop line of the firmware the app remembered for this board. The app had no ' +
+    'proof that the board ran that firmware, so the board may not have taken that line and may still be ' +
+    'transmitting.';
+  assert.equal(says('broadcast_intent', { ...stop, firmware_unproven: true }), sent + doubt);
+  assert.equal(says('broadcast_intent', { ...stop, firmware_unproven: true, secret_removed: true }),
+    sent + doubt + ' A password was left out of this record.');
+  for (const firmware_unproven of ['true', 1, false, null, undefined]) {
+    assert.equal(says('broadcast_intent', { ...stop, firmware_unproven }), sent);
+  }
+});
+
 test('a diagnostics report that was downloaded has its words, with its size and nothing of it', () => {
   assert.equal(says('diagnostics_given', { size: 2048, sha256: 'ab'.repeat(32) }),
     'A diagnostics report was downloaded (2 KB).');

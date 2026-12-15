@@ -678,7 +678,7 @@ def test_identify_route_returns_the_line_note_as_plain_data(rig, monkeypatch):
     note = "The port reports its last accepted DTR setting as high. <img src=x>"
     monkeypatch.setattr(rig.dm, "identify", lambda *_a, **_k: SimpleNamespace(
         stale=False, gated=False, identified=False, alive=False, firmware="", banner="",
-        note=note))
+        note=note, proof_ended=False))
 
     body = rig.post("/api/device/identify", {"port": "COM7"}).get_json()
 

@@ -247,6 +247,9 @@
         named(d.command, ": ") + "." +
         (count(d.written) !== null && count(d.of) !== null && d.written < d.of ?
           " Only " + d.written + " of " + d.of + " commands were sent." : "")) +
+      (d.firmware_unproven === true ? " STOP ALL sent the stop line of the firmware the app remembered for " +
+        "this board. The app had no proof that the board ran that firmware, so the board may not have taken " +
+        "that line and may still be transmitting." : "") +
       (d.secret_removed === true ? " A password was left out of this record." : ""),
     diagnostics_given: d => "A diagnostics report was downloaded" + bracketed(size(d.size)) + ".",
     kept_download_delete: d => "Deleted the kept download" + named(d.name) + ".",
