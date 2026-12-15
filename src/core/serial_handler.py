@@ -154,6 +154,26 @@ def nothing_written(failure: Exception, requested: int) -> Exception:
     return failure
 
 
+def command_payload(data: str, line_ending: str = "\n", encoding: str = "utf-8") -> bytes:
+    """Validate and encode one text command before any transport I/O: the bytes
+    :meth:`SerialConnection.write` puts on the port for *data*.
+
+    Raises:
+        ValueError: *data* holds a control character, or cannot be encoded
+            (``UnicodeEncodeError``).
+    """
+    cleaned = data.rstrip("\r\n")
+    # C0 controls (0x00–0x1F), DEL (0x7F): never legitimate inside a single command. Validate
+    # the input up front (before touching the port) so bad input is rejected fast.
+    bad = [ch for ch in cleaned if ord(ch) < 0x20 or ord(ch) == 0x7F]
+    if bad:
+        raise ValueError(
+            f"Refusing to send command with embedded control character(s) "
+            f"{[hex(ord(c)) for c in bad]} — possible command injection"
+        )
+    return (cleaned + line_ending).encode(encoding)
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class ManagedSerialLease:
     """Opaque identity; possession alone does not bypass current provider admission."""
@@ -1474,16 +1494,7 @@ class SerialConnection:
 
     def _command_payload(self, data: str) -> bytes:
         """Validate and encode one text command before any transport I/O."""
-        cleaned = data.rstrip("\r\n")
-        # C0 controls (0x00–0x1F), DEL (0x7F): never legitimate inside a single command. Validate
-        # the input up front (before touching the port) so bad input is rejected fast.
-        bad = [ch for ch in cleaned if ord(ch) < 0x20 or ord(ch) == 0x7F]
-        if bad:
-            raise ValueError(
-                f"Refusing to send command with embedded control character(s) "
-                f"{[hex(ord(c)) for c in bad]} — possible command injection"
-            )
-        return (cleaned + self.line_ending).encode(self.encoding)
+        return command_payload(data, self.line_ending, self.encoding)
 
     def write_receipt(self, data: str) -> WriteReceipt:
         """Attempt one text-command write and return payload-free delivery truth.
