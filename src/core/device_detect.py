@@ -36,6 +36,13 @@ USB_DEVICE_MAP: Dict[Tuple[int, Optional[int]], str] = {
 }
 
 FIRMWARE_SIGNATURES: Dict[str, str] = {
+    # Both are whole lines of the board's own, so they are read before the banners below: a
+    # detector's alerts name other firmwares. A Quartermaster node's greeting is `@H,1,<id>,
+    # <firmware>,...`, and a Dragon Detector prints its banner, `BADGE_INFO <version>` and
+    # `ALERT <title>: [<name> / ]<rssi> dBm / <evidence>`.
+    "quartermaster-node": r"(?m)^@H,1,[0-9a-f]{12},([^,*\s]+),",
+    "dragon-detector": (r"(?m)^BADGE_INFO[ \t]+(\S+)|^DRAGON DETECTOR\b"
+                        r"|^ALERT [^:\n]+: (?:.* / )?-?\d{1,3} dBm / "),
     "marauder":   r"(?:ESP32\s*)?Marauder\s+v?([\d.]+)",
     "ghostesp":   r"GhostESP\s+[Vv]?([\w.]+)",
     "bruce":      r"Bruce\s+[Vv]?([\d.]+)",

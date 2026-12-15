@@ -14,6 +14,7 @@ from src.protocols.bluestress import BlueStressProtocol
 from src.protocols.bruce import BruceProtocol
 from src.protocols.bw16 import BW16Protocol
 from src.protocols.csi_sensor import CsiSensorProtocol
+from src.protocols.dragon_detector import DragonDetectorProtocol
 from src.protocols.drone_mesh import DroneMeshProtocol
 from src.protocols.esp32_div import Esp32DivProtocol
 from src.protocols.esp32_div_serial import Esp32DivSerialProtocol
@@ -27,6 +28,7 @@ from src.protocols.lxveos import LxveOSProtocol
 from src.protocols.marauder import MarauderProtocol
 from src.protocols.meshtastic import MeshtasticProtocol
 from src.protocols.nrf_bluenullifier import NrfBlueNullifier2Protocol
+from src.protocols.quartermaster_node import QuartermasterNodeProtocol
 
 
 class GenericProtocol(BaseProtocol):
@@ -81,6 +83,8 @@ PROTOCOLS: dict[str, type[BaseProtocol]] = {
     "drone-mesh": DroneMeshProtocol,
     "csi-sensor": CsiSensorProtocol,
     "esp_at": EspAtProtocol,
+    "quartermaster-node": QuartermasterNodeProtocol,
+    "dragon-detector": DragonDetectorProtocol,
     # Fallbacks (both names map to the same passthrough class).
     "generic": GenericProtocol,
     "raw": GenericProtocol,
@@ -106,6 +110,9 @@ PROTOCOL_DISPLAY_NAMES: dict[str, str] = {
     "flock-you": "Flock-You (ALPR detector)",
     # drone-mesh has a parser and model only. csi-sensor compiles but still needs live capture
     # verification. Neither belongs in the public firmware count.
+    # NOTE: "quartermaster-node" and "dragon-detector" are registered in PROTOCOLS above and work
+    # via identify()/get_protocol, but have no display name until they ship, so the advertised
+    # parser count stays as it is. Same posture as csi-sensor.
     "esp_at": "ESP-AT (Espressif)",
     "generic": "Generic / Raw",
     "raw": "Generic / Raw",
@@ -248,6 +255,8 @@ _NAME_TO_MODULE: dict[str, str] = {
     "flock-you": "src.protocols.flock_you",
     "drone-mesh": "src.protocols.drone_mesh",
     "esp_at": "src.protocols.esp_at",
+    "quartermaster-node": "src.protocols.quartermaster_node",
+    "dragon-detector": "src.protocols.dragon_detector",
     "generic": "src.protocols",  # GenericProtocol lives in __init__
     "raw": "src.protocols",
 }
@@ -288,6 +297,8 @@ __all__ = [
     "LxveOSProtocol",
     "LxveNodeProtocol",
     "EspAtProtocol",
+    "QuartermasterNodeProtocol",
+    "DragonDetectorProtocol",
     "GenericProtocol",
     "PROTOCOLS",
     "PROTOCOL_DISPLAY_NAMES",

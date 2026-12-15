@@ -149,6 +149,9 @@ OWN_LINE_STARTS = {
     "lxveos": ("lxveos/",),
     "ghost-esp": ("ghostesp", "[ghost]", "ghost esp"),
     "bw16": ("[vampire deauther ready]", "rtl_halblemacinit", "rltk_wlan", "amebad"),
+    "quartermaster-node": ("@h,1,",),
+    # A detector's alert names the firmware of what it heard, so no other firmware may claim it.
+    "dragon-detector": ("alert ", "badge_info "),
 }
 
 

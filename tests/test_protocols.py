@@ -13,6 +13,8 @@ from src.protocols.bruce import BruceProtocol  # noqa: E402
 from src.protocols.flipper import FlipperProtocol  # noqa: E402
 from src.protocols.halehound import HaleHoundProtocol  # noqa: E402
 from src.protocols.meshtastic import MeshtasticProtocol  # noqa: E402
+from src.protocols.dragon_detector import DragonDetectorProtocol  # noqa: E402
+from src.protocols.quartermaster_node import QuartermasterNodeProtocol  # noqa: E402
 
 
 @pytest.mark.parametrize(
@@ -24,6 +26,9 @@ from src.protocols.meshtastic import MeshtasticProtocol  # noqa: E402
         ("flipper", FlipperProtocol),
         ("halehound", HaleHoundProtocol),
         ("meshtastic", MeshtasticProtocol),
+        ("quartermaster-node", QuartermasterNodeProtocol),
+        ("quartermaster_node", QuartermasterNodeProtocol),
+        ("dragon-detector", DragonDetectorProtocol),
     ],
 )
 def test_get_protocol_returns_expected_class(name: str, cls: type) -> None:
@@ -77,6 +82,11 @@ _SAMPLES = [
         "meshtastic",
         "Node: !a1b2c3d4 | Name: BaseCamp | SNR: 9.5 | Battery: 92%",
         "info",
+    ),
+    (
+        "quartermaster-node",
+        "@W,7,120,AA:BB:CC:DD:EE:FF,-61,6,2437,3,4,4,0002,436f66666565*3D",
+        "ap_found",
     ),
 ]
 
