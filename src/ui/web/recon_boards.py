@@ -7,8 +7,12 @@ Dead Man's Switch gate, the danger label and the confirmation that send applies.
 """
 from __future__ import annotations
 
+import logging
 import re
+from collections.abc import Iterator
 from typing import Any, Callable
+
+from flask import current_app, has_app_context
 
 from src.core.recon.radio import SEND_NOT_KNOWN, BoardInfo, RadioRefused, SendNotKnown
 from src.core.serial_handler import WriteDisposition
@@ -16,6 +20,7 @@ from src.protocols import resolve_protocol_name
 
 _VERSION = re.compile(r"\bv\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b")
 _MARAUDER = "marauder"
+log = logging.getLogger(__name__)
 #: What a survey says of a command the send held back before the port with no words of its own.
 NOT_SENT = "{command} was not sent to the board on {port}."
 
@@ -25,10 +30,27 @@ class AppBoards:
     gives the running hub, or None before it is there and after it is gone."""
 
     def __init__(self, device_manager: Any, send: Callable[[str, str], tuple[int, dict]],
-                 hub: Callable[[], Any]) -> None:
+                 hub: Callable[[], Any], *,
+                 record_line: Callable[[str, str], None] | None = None) -> None:
         self._devices = device_manager
         self._send = send
         self._hub = hub
+        self._record_line = record_line
+
+    def for_job(self, scan_id: str, lines: Iterator[int]) -> AppBoards:
+        # The worker has no request context. Bind only this app's recorder before it starts.
+        record = current_app.extensions.get("cc_activity_record") if has_app_context() else None
+        if record is None:
+            return self
+
+        def record_line(port: str, disposition: str) -> None:
+            try:
+                record("recon_board_line", {"scan": scan_id, "line": next(lines),
+                                            "port": port, "disposition": disposition})
+            except Exception:
+                log.warning("Could not record the board write in the activity log")
+
+        return AppBoards(self._devices, self._send, self._hub, record_line=record_line)
 
     def _ingestor(self):
         hub = self._hub()
@@ -61,10 +83,17 @@ class AppBoards:
         command sent. None of it is a refusal. Any other answer, one without the field among
         them, is not known: the board may have taken the command. The send's ``error`` is what
         a person reads only when it is text; else the survey says it in its own words."""
-        status, body = self._send(port, command)
-        answer = body if isinstance(body, dict) else {}
-        went, said = answer.get("disposition"), answer.get("error")
-        if went is WriteDisposition.HOST_WRITE_COMPLETE and status == 200 and "error" not in answer:
+        went = None
+        try:
+            status, body = self._send(port, command)
+            answer = body if isinstance(body, dict) else {}
+            went, said = answer.get("disposition"), answer.get("error")
+            if went is WriteDisposition.HOST_WRITE_COMPLETE and (status != 200 or "error" in answer):
+                went = None
+        finally:
+            if self._record_line is not None:
+                self._record_line(port, went.name if isinstance(went, WriteDisposition) else "UNKNOWN")
+        if went is WriteDisposition.HOST_WRITE_COMPLETE:
             return
         words = said if isinstance(said, str) and said.strip() else ""
         if went is WriteDisposition.DEFINITELY_NOT_WRITTEN:

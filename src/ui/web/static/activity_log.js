@@ -189,9 +189,18 @@
       "The rule" + named(d.name) + " was removed."),
     rule_toggle: d => "The rule" + named(d.name) + " was switched " + (d.enabled === true ? "on." : "off."),
 
-    recon_start: d => "Started a scan" + named(d.targets, " of ") +
+    recon_start: d => d.engine === "radio" ? "Accepted a board job" + named(d.scan) + "." :
+      "Started a scan" + named(d.targets, " of ") +
       (said(d.engine) ? " with " + (d.engine === "nmap" ? "Nmap" : "the built-in scanner") : "") +
       bracketed(d.level) + ".",
+    recon_board_line: d => {
+      const line = "line" + named(count(d.line)) + " of " +
+        (said(d.scan) ? "Recon job " + said(d.scan) : "a Recon job") + on(d);
+      if (d.disposition === "HOST_WRITE_COMPLETE") return "This computer finished writing " + line + ".";
+      if (d.disposition === "DEFINITELY_NOT_WRITTEN") return "This computer did not write " + line + ".";
+      if (d.disposition === "DELIVERY_UNCERTAIN") return "The app cannot tell whether " + line + " reached the board.";
+      return "The write status is unknown for " + line + ".";
+    },
     recon_cancel: d => "Cancelled the scan" + named(d.scan) + ".",
     recon_delete: d => "Deleted the scan" + named(d.scan) + ".",
     recon_import: d => "Imported a scan" + named(d.label, ": ") + ".",

@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import threading
 import time
+from itertools import count
 from types import SimpleNamespace
 
 import pytest
@@ -20,7 +21,9 @@ from src.core.flash_engine import FlashEngine  # noqa: E402
 from src.core.recon import radio, radio_net  # noqa: E402
 from src.core.recon.scan_store import ScanStore  # noqa: E402
 from src.core.recon.service import ReconService  # noqa: E402
+from src.core.serial_handler import WriteDisposition  # noqa: E402
 from src.models.device import Device  # noqa: E402
+from src.security.audit_trail import AuditTrail  # noqa: E402
 from src.ui.web import app as webapp  # noqa: E402
 from src.ui.web.recon_boards import AppBoards  # noqa: E402
 from tests.support.sim_devices import plug  # noqa: E402
@@ -59,7 +62,7 @@ class Bench:
     """The app with boards plugged into simulated ports. A board's clock runs fast, so a scan
     that hears a row every 0.4 seconds takes no time."""
 
-    def __init__(self, tmp_path, monkeypatch, boards: dict, firmware: dict) -> None:
+    def __init__(self, tmp_path, monkeypatch, boards: dict, firmware: dict, audit=None) -> None:
         self.conns = plug(boards, monkeypatch.setattr, speed=100)
         self.dm = DeviceManager(identify_on_connect=lambda: False)
         bus = EventBus()
@@ -69,7 +72,7 @@ class Bench:
             self.dm.add_device(Device(port=port, firmware=firmware.get(port, "")))
             self.dm.open_connection(port, owner="web")
         self.app, _socketio = webapp.create_app(
-            self.dm, FlashEngine(), bus, self.pool, host_shell_loopback=True,
+            self.dm, FlashEngine(), bus, self.pool, host_shell_loopback=True, audit=audit,
             recon=lambda start_thread: self._recon(tmp_path, start_thread))
         self.app.config["cc_hub"] = self.hub
         self.client = self.app.test_client()
@@ -107,10 +110,10 @@ class Bench:
 def bench(tmp_path, monkeypatch):
     made = []
 
-    def bench_(boards=None, firmware=None):
+    def bench_(boards=None, firmware=None, audit=None):
         boards = boards if boards is not None else {"SIM7": Marauder()}
         firmware = firmware if firmware is not None else {port: "marauder" for port in boards}
-        made.append(Bench(tmp_path, monkeypatch, boards, firmware))
+        made.append(Bench(tmp_path, monkeypatch, boards, firmware, audit))
         return made[-1]
 
     yield bench_
@@ -589,3 +592,52 @@ def test_a_board_listens_again_after_a_sweep_of_its_network_was_stopped(bench):
     written = rig.conns["SIM7"].written
     assert written[0] == "stopscan\n", "the board is made quiet before the sweep"
     assert written[1:] == ["arpscan\n", "stopscan\n", "scanall\n", "stopscan\n"]
+
+
+def test_each_board_job_numbers_its_own_lines_in_the_activity_log(bench):
+    trail = AuditTrail()
+    rig = bench({"SIM7": Marauder(), "SIM8": Marauder(lan=LAN)}, audit=trail)
+    rig.client.get("/api/recon/engines")
+    rig.client.get("/api/recon/scans")
+    assert not trail.entries
+
+    survey = rig.post("/api/recon/scans", WIFI).get_json()["scan"]["id"]
+    wait_until(lambda: rig.scan(survey)["sightings"])
+    sweep = rig.post("/api/recon/scans", {**net("ping"), "board": "SIM8"}).get_json()["scan"]["id"]
+    wait_until(lambda: rig.scan(sweep)["scan"]["hosts"])
+    for scan_id in (survey, sweep):
+        rig.post(f"/api/recon/scans/{scan_id}/cancel")
+        wait_until(lambda: scan_id not in rig.service._live)
+
+    expected = [{"scan": job, "line": line, "port": port, "disposition": "HOST_WRITE_COMPLETE"}
+                for job, line, port in [(survey, 1, "SIM7"), (sweep, 1, "SIM8"), (sweep, 2, "SIM8"),
+                                        (survey, 2, "SIM7"), (sweep, 3, "SIM8")]]
+    shown = rig.client.get("/api/activity-log").get_json()["records"]
+    assert [r["details"] for r in reversed(shown) if r["action"] == "recon_board_line"] == expected
+    assert [e.details for e in trail.entries if e.action == "recon_board_line"] == expected
+
+
+@pytest.mark.parametrize("status, disposition, expected", [
+    (409, WriteDisposition.DEFINITELY_NOT_WRITTEN, "DEFINITELY_NOT_WRITTEN"),
+    (502, WriteDisposition.DELIVERY_UNCERTAIN, "DELIVERY_UNCERTAIN"),
+    (200, "host_write_complete", "UNKNOWN"),
+    (500, WriteDisposition.HOST_WRITE_COMPLETE, "UNKNOWN"),
+    (500, None, "UNKNOWN"),
+    (None, None, "UNKNOWN"),
+])
+def test_an_unsuccessful_board_write_records_only_its_receipt(bench, status, disposition, expected):
+    trail = AuditTrail()
+    rig = bench(boards={}, audit=trail)
+
+    def send(port, command):
+        if status is None:
+            raise OSError("test failure")
+        return status, {"error": command, "disposition": disposition}
+
+    with rig.app.app_context():
+        job = AppBoards(None, send, lambda: None).for_job("job", count(1))
+    with pytest.raises(OSError if status is None else radio.RadioRefused):
+        job.send("SIM7", "private text")
+    entry, = trail.entries
+    assert entry.action == "recon_board_line"
+    assert entry.details == {"scan": "job", "line": 1, "port": "SIM7", "disposition": expected}

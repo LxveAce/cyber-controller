@@ -66,7 +66,8 @@ log_cleared_in_part log_continued log_file_delete log_not_written lora_send macr
 macro_record_start macro_run macro_saved mesh_message_sent mesh_messages_cleared node_attach
 node_deprovision node_detach node_provision node_rotate qflipper_control qflipper_install
 qm_import qm_link_fetch qm_node_control qm_node_link_close qm_node_link_open rayhunter_export
-rayhunter_install recon_cancel recon_delete recon_import recon_nmap_path recon_start restore
+rayhunter_install recon_board_line recon_cancel recon_delete recon_import recon_nmap_path recon_start
+restore
 rule_add rule_remove rule_toggle ruview_config ruview_recording_start ruview_recording_stop
 sdr_correction sdr_delete sdr_program_path sdr_start sdr_sweep serial_broadcast serial_command
 serial_command_ws target_action target_removed targets_clear update_handed_over
@@ -221,6 +222,8 @@ class _SessionObserver:
 def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
              local_only: bool, behind_proxy: bool) -> None:
     """Keep a separate in-memory summary even when the app has no audit trail."""
+    if trail is not None:
+        app.extensions["cc_activity_record"] = trail.record
     store = SessionActivityStore()
     observer = _SessionObserver(store)
     appcontext_pushed.connect(observer.context_pushed, sender=app)

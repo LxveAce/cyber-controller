@@ -168,8 +168,10 @@ unreadable, the page shows **Start unconfirmed**. The job may already be running
 **Board start unconfirmed** means the app accepted the job, but the page has no progress, hosts,
 or sightings yet. A quiet board can stay in this state.
 
-If the local activity log has a `recon_start` entry for the board job, its `scan` field matches
-the **Job ID** in Recon. The log does not identify which job sent each line to the board.
+Use the **Job ID** to find the board job in the local activity log. When the app keeps a log,
+it numbers each job's lines from 1 and records the port and write outcome without the command
+text. A completed write means this computer finished writing the line. It does not confirm that
+the board acted on it. The redacted export leaves out the job and write details.
 
 - **Hosts**: one row for each host, with a filter and sortable columns. Hosts that are down are
   hidden until you tick **Show hosts that are down**. A board reports none, so its scans do not

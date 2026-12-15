@@ -424,6 +424,14 @@ def test_an_app_that_keeps_no_log_says_so(home, monkeypatch):
         rig.app.extensions["cc_begin_close"]()
 
 
+def test_the_export_names_a_board_line_without_its_job_or_write_details(rig):
+    entry = rig.trail.record("recon_board_line", {
+        "scan": "job", "line": 3, "port": "SIM7", "disposition": "DELIVERY_UNCERTAIN"})
+    answer = rig.client.post("/api/activity-log/export", headers=HDR)
+    assert answer.status_code == 200
+    assert answer.get_json()["records"] == [{"action": "recon_board_line", "at": entry.timestamp}]
+
+
 def test_a_check_walks_the_chain_and_says_where_it_breaks(home, rig):
     for name in ("one", "two", "three"):
         rig.trail.record(name)
