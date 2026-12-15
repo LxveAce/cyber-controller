@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -40,9 +41,13 @@ class _Seen(list_api._Engine):
     def __init__(self):
         super().__init__()
         self.profiles = []
+        self.drives = []
+        self.flash_seen = threading.Event()
 
     def flash_outcome(self, port, profile, progress_callback=None, **_kw):
         self.profiles.append((port, profile.name, profile.chip, profile.variant))
+        self.drives.append(profile.raw.get("uf2_selected_drive"))
+        self.flash_seen.set()
         return super().flash_outcome(port, profile, progress_callback)
 
     def is_port_busy(self, port):
@@ -54,6 +59,17 @@ class _Seen(list_api._Engine):
 @pytest.fixture
 def rig(monkeypatch):
     monkeypatch.setattr(list_api, "_Engine", _Seen)
+    made = _Rig(monkeypatch, _all_tools)
+    yield made
+    made.close()
+
+
+@pytest.fixture
+def local_rig(monkeypatch):
+    monkeypatch.setattr(list_api, "_Engine", _Seen)
+    create = list_api.create_app
+    monkeypatch.setattr(list_api, "create_app", lambda *args, **kwargs: create(
+        *args, host_shell_loopback=True, **kwargs))
     made = _Rig(monkeypatch, _all_tools)
     yield made
     made.close()
@@ -88,6 +104,47 @@ def test_a_meshtastic_uf2_build_with_the_word_is_flashed_with_the_chip_of_its_bo
     assert rig.records.made == [("flash", {"user": "admin", "port": "", "profile": MESHTASTIC,
                                            "unproven": True})]
     assert rig.devices.closed == [] and rig.devices.scans == 0
+
+
+def test_a_uf2_drive_choice_is_private_to_one_flash(local_rig, monkeypatch):
+    from src.core import flash_badges
+
+    rig = local_rig
+    profile = rig.engine.load_profile(flash_badges.profiles()[MESHTASTIC])
+    monkeypatch.setattr(rig.engine, "load_profile", lambda path: profile)
+    chosen = _post(rig, profile_id=MESHTASTIC, variant="rak4631", unproven=True,
+                   uf2_drive="an-identified-drive")
+    assert chosen.status_code == 200
+    assert rig.engine.flash_seen.wait(5)
+    rig.engine.flash_seen.clear()
+
+    unchosen = _post(rig, profile_id=MESHTASTIC, variant="rak4631", unproven=True)
+    rig.close()
+
+    assert unchosen.status_code == 200
+    assert rig.engine.drives == ["an-identified-drive", None]
+    assert "uf2_selected_drive" not in profile.raw
+
+
+def test_a_named_uf2_drive_requires_a_request_made_here(local_rig):
+    rig = local_rig
+    answer = rig.client.post("/api/flash", json={
+        "profile_id": MESHTASTIC, "variant": "rak4631", "unproven": True,
+        "uf2_drive": "an-identified-drive"}, headers={
+            "X-CSRF-Token": "tok", "X-Forwarded-For": "198.51.100.9"})
+
+    assert answer.status_code == 403
+    assert rig.nothing_left()
+
+
+def test_a_flash_without_a_drive_keeps_its_network_request_behavior(rig):
+    answer = rig.client.post("/api/flash", json={
+        "profile_id": MESHTASTIC, "variant": "rak4631", "unproven": True}, headers={
+            "X-CSRF-Token": "tok", "X-Forwarded-For": "198.51.100.9"})
+    rig.close()
+
+    assert answer.status_code == 200
+    assert rig.engine.drives == [None]
 
 
 @pytest.mark.parametrize("build, chip", [("meshtastic-pico-2.5.0", "rp2040"),

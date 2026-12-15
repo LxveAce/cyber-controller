@@ -4,6 +4,14 @@
         <div class="fw-guidance">
       <div class="notebar warnbar">Flashing writes to the device and cannot be undone mid-write. Pick a firmware, then Flash. Serial firmware also needs its target port, free of any serial monitor. Device-finding tools do not use the selected serial port.</div>
       <details class="fw-help notebar" open><summary>Download mode help</summary><div tabindex="0" aria-label="Download mode instructions">Some boards need help entering the bootloader. If the board does not answer, check the port and USB data cable. <b>Hold BOOT</b> (IO0/FLASH), tap EN/RST once and keep holding BOOT until the board connects, then release.</div></details>
+      <div class="card" id="uf2-drives">
+        <h3><span class="t">UF2 bootloader drive</span></h3>
+        <p class="field-note">A UF2 board appears as a drive. Refresh after putting it in bootloader mode. A completed copy does not verify that the board accepted or started the firmware.</p>
+        <button class="btn sm" id="uf2-refresh" type="button">Find UF2 drives</button>
+        <label class="field-note" for="uf2-drive">Target drive</label>
+        <select class="field" id="uf2-drive" aria-label="UF2 bootloader drive" disabled><option value="">Find drives first</option></select>
+        <span class="field-note" id="uf2-message" role="status"></span>
+      </div>
         </div>
         <div class="card fw-port-panel">
           <h3><span class="t">Target Port</span><span class="r">Scan</span></h3>

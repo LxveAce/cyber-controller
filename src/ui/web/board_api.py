@@ -70,6 +70,13 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         return jsonify({"error": engine.busy_words(
             port, f"Port {port} is busy with another operation")}), 409
 
+    @app.route("/api/uf2/drives")
+    @requires_auth
+    @refusals
+    def api_uf2_drives():
+        asked_here(local_only, behind_proxy, "UF2 bootloader drives are listed")
+        return jsonify({"drives": engine.uf2_drives()})
+
     def word_asked(what: str, message: str):
         """The answer that asks for the word that something destructive is meant."""
         return jsonify({"error": "confirm_required", "what": what, "message": message}), 409

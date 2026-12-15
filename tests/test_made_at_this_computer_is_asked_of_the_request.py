@@ -736,6 +736,9 @@ HELD = [gate_drives, gate_password, os_choices, diagnostics_report, activity_log
 ASKED_NOW = [
     host_shell_open, generated_password, nmap_program, web_password,
     socket_room, upload_format, radio_state, gps_host, map_file, local_capture, flipper_folder,
+    field_row("api_flash", "POST", "/api/flash", {"profile_id": "Meshtastic",
+                                                 "variant": "rak4631", "unproven": True,
+                                                 "uf2_drive": "an-identified-drive"}),
     trail_row("api_map_trails", "GET", "/api/maps/trails", "known", []),
     trail_row("api_map_trail_open", "GET", "/api/maps/trails/test.geojson", "load", []),
     trail_row("api_map_trail_save", "POST", "/api/maps/trails", "save", "test.geojson"),
@@ -751,6 +754,7 @@ ENDPOINTS = [
     ("api_backup", "POST", "/api/backup", {"json": {"port": PORT}},
      (DeviceManager, "list_devices")),
     ("api_backups", "GET", "/api/backups", {}, (backup, "known")),
+    ("api_uf2_drives", "GET", "/api/uf2/drives", {}, (FlashEngine, "uf2_drives")),
     ("api_backup_check", "POST", "/api/backups/check", {"json": {"name": "kept.bin"}}, (backup, "path_of")),
     ("api_backup_delete", "DELETE", "/api/backups/kept.bin", {}, (backup, "delete")),
     ("api_restore", "POST", "/api/restore",

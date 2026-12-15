@@ -1805,6 +1805,47 @@ def test_two_boards_are_still_two_boards_when_one_is_named_twice(rig, monkeypatc
         f"{folders[1]}. Leave one plugged in and flash again.")
 
 
+def test_a_selected_uf2_drive_must_still_be_an_identified_bootloader(rig, monkeypatch):
+    folders = drives(rig, monkeypatch, "UF2 Bootloader\n", "UF2 Bootloader\n")
+    assert len(FlashEngine().uf2_drives()) == 2
+    information_files = flash_engine._uf2_information_files
+    monkeypatch.setattr(flash_engine, "_uf2_information_files", lambda drive: (
+        [] if drive == str(folders[1]) else information_files(drive)))
+    a_uf2_build(rig)
+
+    outcome = rig.flash("uf2", raw={"uf2_selected_drive": str(folders[1])})
+
+    assert outcome == refused(
+        "Nothing was written. The selected UF2 drive is no longer an identified bootloader "
+        "drive. Refresh the drive list and choose again.")
+    assert copied(folders) == []
+
+
+def test_only_the_selected_uf2_drive_receives_the_copy(rig, monkeypatch):
+    folders = drives(rig, monkeypatch, "Model: First\n", "Model: Second\n")
+    a_uf2_build(rig)
+
+    outcome = rig.flash("uf2", raw={"uf2_selected_drive": str(folders[1])})
+
+    assert outcome == FlashOutcome(True, wrote=True, message=(
+        f"Copied to {folders[1]}. The app cannot see whether the board took the file."))
+    assert copied(folders) == [folders[1].name]
+    assert (folders[1] / "fw.uf2").read_bytes() == uf2_file()
+
+
+def test_a_later_uf2_flash_without_a_choice_still_refuses_two_drives(rig, monkeypatch):
+    folders = drives(rig, monkeypatch, "UF2 Bootloader\n", "UF2 Bootloader\n")
+    a_uf2_build(rig)
+    assert rig.flash("uf2", raw={"uf2_selected_drive": str(folders[0])}).ok
+
+    outcome = rig.flash("uf2")
+
+    assert outcome == refused(
+        f"Nothing was written. More than one board is in bootloader mode: {folders[0]}, "
+        f"{folders[1]}. Leave one plugged in and flash again.")
+    assert copied(folders) == [folders[0].name]
+
+
 NO_QFLIPPER_CLI = ("Nothing was written. qFlipper-cli, which writes the firmware, was not found "
                    "on this computer.")
 GET_QFLIPPER = " Get qFlipper, on the Flipper Zero card of the Dashboard, fetches it."

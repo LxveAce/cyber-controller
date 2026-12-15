@@ -2732,6 +2732,7 @@ def create_app(
     @app.route("/api/flash", methods=["POST"])
     @requires_auth
     @requires_csrf
+    @gate_api.refusals
     def api_flash():
         # Share the command rate limit and check it before reading the body or touching
         # the board. Repeated flash requests can leave a board unable to boot.
@@ -2782,6 +2783,14 @@ def create_app(
                 profile.chip = uf2_chip
         if mode:
             profile.flash_mode = mode
+        selected_drive = data.get("uf2_drive")
+        if selected_drive:
+            gate_api.asked_here(bool(host_shell_loopback), bool(trusted_proxy_ips),
+                                "A UF2 bootloader drive is selected")
+            if not isinstance(selected_drive, str) or row.backend != "uf2":
+                return jsonify({"error": "Choose a UF2 drive only for UF2 firmware."}), 400
+            from dataclasses import replace
+            profile = replace(profile, raw={**profile.raw, "uf2_selected_drive": selected_drive})
         # Each request has its own profile. The saved baud sets the default for this
         # flash only, subject to the engine's chip requirements.
         _saved_flash_baud = app_settings.load_settings().get("flash", {}).get("flash_baud")

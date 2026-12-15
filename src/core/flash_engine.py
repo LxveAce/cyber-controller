@@ -851,6 +851,18 @@ def _more_than_one_uf2_board(drives) -> str:
             "again.")
 
 
+def _uf2_drives(candidates: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
+    found: dict[str, tuple[str, str]] = {}
+    ambiguous: list[str] = []
+    for drive in candidates:
+        infos = _uf2_information_files(drive)
+        if len(infos) > 1:
+            ambiguous.append(drive)
+        elif infos:
+            found.setdefault(os.path.realpath(drive), (drive, infos[0]))
+    return list(found.values()), ambiguous
+
+
 def _copied_to_the_drive(drive: str) -> str:
     return f"Copied to {drive}. The app cannot see whether the board took the file."
 
@@ -2437,21 +2449,20 @@ class FlashEngine:
         if isinstance(ready, FlashOutcome):
             return ready
         target = profile.raw.get("uf2_target")
+        selected = profile.raw.get("uf2_selected_drive")
         # Resolve mount aliases so one board can't appear twice.
-        found: dict[str, tuple[str, str]] = {}
-        ambiguous: list[str] = []
-        for drive in [target] if target else self._uf2_candidate_volumes():
-            infos = _uf2_information_files(drive)
-            if len(infos) > 1:
-                ambiguous.append(drive)
-                continue
-            if infos:
-                found.setdefault(os.path.realpath(drive), (drive, infos[0]))
+        boards, ambiguous = _uf2_drives(
+            [target] if target and not selected else self._uf2_candidate_volumes())
         if ambiguous:
             return self._refused(progress, (
                 "Nothing was written. The UF2 information file has more than one spelling on "
                 f"{ambiguous[0]}. Keep one INFO_UF2.TXT file on that drive and flash again."))
-        boards = list(found.values())
+        if selected:
+            boards = [board for board in boards if board[0] == selected]
+            if not boards:
+                return self._refused(progress, (
+                    "Nothing was written. The selected UF2 drive is no longer an identified "
+                    "bootloader drive. Refresh the drive list and choose again."))
         if not boards:
             return self._refused(progress, NO_UF2_BOARD)
         if len(boards) > 1:
@@ -2502,6 +2513,10 @@ class FlashEngine:
                     except OSError:
                         continue
         return candidates
+
+    def uf2_drives(self) -> list[dict[str, str]]:
+        boards, _ambiguous = _uf2_drives(self._uf2_candidate_volumes())
+        return [{"drive": drive, "label": _uf2_board(drive, info)} for drive, info in boards]
 
     def _flash_adb(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None

@@ -504,6 +504,8 @@ window.CCViews["device-fw"] = function (ctx) {
         if (!jobs.has(current)) showJob(job);
         ensureSocket();
         var request = { port: job.port, profile_id: profile, variant: variant };
+        var driveChoice = portless ? window.CCUF2?.takeDrive() : "";
+        if (driveChoice) request.uf2_drive = driveChoice;
         if (mode) request.mode = mode;
         postJSON("/api/flash", request)
           .then(function (answer) {
