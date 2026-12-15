@@ -1,6 +1,12 @@
     <div class="sub" data-sub="wifi" id="subpanel-hunt-wifi" role="tabpanel" aria-labelledby="subtab-hunt-wifi">
       <div class="card"><h3><span class="t">Wi-Fi Analyzer</span><span class="r">from the shared target pool &#183; awareness</span></h3>
         <div class="tiles" id="hunt-wifi-tiles" style="margin-bottom:12px"></div>
+        <section class="field-card" aria-label="Passive survey">
+          <div class="field-row"><strong>Channel occupancy</strong><span id="hunt-channel-occupancy">Loading…</span></div>
+          <p class="field-note" id="hunt-channel-advice"></p>
+          <div class="field-row"><strong>Shared pool freshness</strong><span id="hunt-pool-freshness">Loading…</span></div>
+          <div class="field-state" id="hunt-pool-ages"></div>
+        </section>
         <p class="footnote" data-target-status role="status" hidden></p>
         <div class="hunt-selection-toolbar"><span data-hunt-count>0 selected</span><button type="button" class="btn sm" data-hunt-visible="hunt-wifi-rows">Select visible</button><button type="button" class="btn sm" data-hunt-actions="hunt-wifi-rows" aria-label="Wi-Fi target actions" aria-haspopup="menu" aria-expanded="false" aria-controls="hunt-target-menu">Actions</button></div>
         <div class="hunt-target-scroll" tabindex="0" role="region" aria-label="Wi-Fi targets"><table><thead><tr><th>Select</th><th>SSID</th><th>MAC</th><th>Vendor</th><th class="r">Ch</th><th class="r">RSSI</th><th>Enc</th></tr></thead>
