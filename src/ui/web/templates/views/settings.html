@@ -13,6 +13,39 @@
         <div class="footnote" role="status" id="display-status">Changes apply immediately and save in this browser.</div>
       </div>
 {% include 'views/settings-ports.html' %}
+      <fieldset class="card" id="set-loadout" disabled style="grid-column:1/-1">
+        <legend>Startup loadout</legend>
+        <div class="row">
+          <strong>Tools in the navigation bar</strong>
+          <button class="btn" type="button" id="set-loadout-restore">Restore full layout</button>
+        </div>
+        <p class="footnote">Device and Settings always stay visible. Choose Save Settings to apply this layout now and at startup. An empty selection shows every tool.</p>
+        {% set labels = {"scanners": "Scanner Nodes", "ruview": "RuView", "lora": "LoRa", "offline-data": "Offline Data",
+                         "esp32": "ESP32", "bw16": "BW16", "raspberry_pi": "Raspberry Pi", "android_adb": "Android (ADB)",
+                         "gps": "GPS", "usb_os": "USB OS", "ghostesp": "GhostESP", "halehound": "HaleHound",
+                         "esp32_div": "ESP32 DIV", "bluejammer": "BlueJammer"} %}
+        {% macro choices(group) %}
+        <div class="cmdgrid">
+          {% for item in loadout_choices[group] %}
+          <label class="display-touch">
+            <input type="checkbox" name="{{ group }}" value="{{ item }}"
+                   {% if item in startup[group] %}checked{% endif %}
+                   {% if item in loadout_defaults[group] %}data-default{% endif %}>
+            {{ labels.get(item, item|capitalize) }}
+          </label>
+          {% endfor %}
+        </div>
+        {% endmacro %}
+        {{ choices("tools") }}
+        <details>
+          <summary>Hardware and firmware</summary>
+          <p class="footnote">Save the equipment you use alongside your layout. These choices leave the navigation bar unchanged.</p>
+          <strong>Hardware</strong>
+          {{ choices("hardware") }}
+          <strong>Firmware</strong>
+          {{ choices("firmwares") }}
+        </details>
+      </fieldset>
       <div class="card"><h3><span class="t">Flash Defaults</span></h3><label class="dim" style="font-size:11px">Flash baud</label><select class="field" id="set-flash-baud" aria-label="Flash baud"><option value="auto">Auto (firmware default)</option><option>921600</option><option>460800</option><option>230400</option><option>115200</option></select></div>
       <div class="card"><h3><span class="t">Theme</span></h3><label class="dim" for="set-theme" style="font-size:11px">Theme</label><select class="field" id="set-theme"><option value="dark">Dark</option></select><div class="footnote">Dark is the only available theme. The workspace already uses it.</div></div>
 {% include 'views/settings-updates.html' %}

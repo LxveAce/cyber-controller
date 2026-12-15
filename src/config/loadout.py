@@ -28,6 +28,12 @@ HARDWARE = (
     "esp32", "bw16", "flipper", "raspberry_pi", "android_adb", "gps", "usb_os",
 )
 
+# Device is the fallback for a hidden startup tab. Settings must stay reachable to restore the layout.
+WORKSPACE_TOOLS = (
+    "hunt", "operate", "crack", "recon", "ruview", "drive", "scanners", "radio",
+    "lora", "alerts", "map", "offline-data", "terminal",
+)
+
 # Wi-Fi-scanning ESP32 firmwares (gate the scan/target/broadcast tabs).
 _SCANNING_FW = frozenset({"marauder", "ghostesp", "bruce", "halehound", "esp32_div"})
 
@@ -78,6 +84,43 @@ def normalize(loadout: "dict | None") -> dict:
         "firmwares": fw,
         "hardware": hw,
     }
+
+
+def _valid_selection(items: object, choices: tuple[str, ...]) -> bool:
+    return (isinstance(items, list) and len(items) <= len(choices)
+            and all(isinstance(item, str) and item in choices for item in items)
+            and len(set(items)) == len(items))
+
+
+def workspace_loadout(value: object) -> dict:
+    """Keep the whole rail for older loadouts without an explicit tool selection."""
+    stored = value if isinstance(value, dict) else default_loadout()
+    if stored.get("full_stack") is True:
+        return {**full_stack_loadout(), "tools": list(WORKSPACE_TOOLS)}
+    result = normalize(stored)
+    result["full_stack"] = False
+    result["configured"] = stored.get("configured") is True
+    result["firmwares"] = list(dict.fromkeys(result["firmwares"]))
+    result["hardware"] = list(dict.fromkeys(result["hardware"]))
+    tools = stored.get("tools")
+    if (result["configured"] and stored.get("full_stack") is False
+            and tools and _valid_selection(tools, WORKSPACE_TOOLS)):
+        result["tools"] = [tool for tool in WORKSPACE_TOOLS if tool in tools]
+    else:
+        result["tools"] = list(WORKSPACE_TOOLS)
+    return result
+
+
+def parse_workspace_loadout(value: object) -> dict:
+    """Reject an incomplete or invalid edit before saving any settings."""
+    if (not isinstance(value, dict)
+            or value.keys() != {"configured", "full_stack", "firmwares", "hardware", "tools"}
+            or type(value["configured"]) is not bool or type(value["full_stack"]) is not bool
+            or not _valid_selection(value["firmwares"], FIRMWARES)
+            or not _valid_selection(value["hardware"], HARDWARE)
+            or not _valid_selection(value["tools"], WORKSPACE_TOOLS)):
+        raise ValueError("Invalid workspace loadout")
+    return workspace_loadout(value)
 
 
 def is_full_stack(loadout: "dict | None") -> bool:

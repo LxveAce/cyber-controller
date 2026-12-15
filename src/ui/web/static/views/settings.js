@@ -81,6 +81,78 @@ window.CCViews["settings"] = function (ctx) {
     touch.addEventListener("change", save);
   }
 
+  function initLoadout(fieldset, markEdited) {
+    const boxes = Array.from(fieldset.querySelectorAll("input"));
+    const restore = document.getElementById("set-loadout-restore");
+    const rail = document.getElementById("rail-tabs");
+    const tabs = Array.from(rail.querySelectorAll(".navitem"));
+    const tools = boxes.filter(box => box.name === "tools");
+    let edited = false;
+    let omitted = new Set();
+
+    function edit() {
+      edited = true;
+      markEdited();
+    }
+    fieldset.addEventListener("change", edit);
+    restore.addEventListener("click", function () {
+      tools.forEach(box => { box.checked = true; });
+      edit();
+    });
+
+    // A deep link or palette command can open an omitted tool. Keep its tab until we leave it.
+    function showTabs() {
+      for (const tab of tabs) {
+        tab.hidden = omitted.has(tab.dataset.view) && !tab.classList.contains("on");
+      }
+    }
+    function apply() {
+      omitted = new Set(tools.filter(box => !box.checked).map(box => box.value));
+      showTabs();
+    }
+    apply();
+    const observer = new MutationObserver(showTabs);
+    tabs.forEach(tab => observer.observe(tab, { attributes: true, attributeFilter: ["class"] }));
+    if (!location.hash) {
+      document.addEventListener("DOMContentLoaded", function () {
+        // The browser's last workspace can predate the saved selection.
+        const current = tabs.find(tab => tab.classList.contains("on"));
+        if (current && omitted.has(current.dataset.view)) {
+          ctx.activateNav(document.getElementById("railtab-device"), false);
+        }
+      });
+    }
+
+    // The rail's roving focus uses the original tab list. Skip gaps before its handler runs.
+    rail.addEventListener("keydown", function (event) {
+      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+      const index = tabs.indexOf(document.activeElement);
+      if (!step || index < 0 || !omitted.size) return;
+      let next = (index + step + tabs.length) % tabs.length;
+      if (!tabs[next].hidden) return;
+      while (tabs[next].hidden) next = (next + step + tabs.length) % tabs.length;
+      event.preventDefault();
+      event.stopPropagation();
+      ctx.activateNav(tabs[next], true);
+    });
+
+    function fill(value) {
+      for (const box of boxes) {
+        box.checked = value ? value[box.name].includes(box.value) : box.hasAttribute("data-default");
+      }
+      edited = false;
+    }
+    function gather() {
+      const value = { configured: true, full_stack: boxes.every(box => box.checked),
+        tools: [], hardware: [], firmwares: [] };
+      for (const box of boxes) {
+        if (box.checked) value[box.name].push(box.value);
+      }
+      return value;
+    }
+    return { fill, apply, gather, get edited() { return edited; } };
+  }
+
   function initSettings() {
     const { setDepth } = ctx;
     if (!document.getElementById("view-settings")) return;   // not the reform SETTINGS view
@@ -142,6 +214,8 @@ window.CCViews["settings"] = function (ctx) {
       });
     });
 
+    var loadoutField = document.getElementById("set-loadout");
+    var loadout = loadoutField && loadoutField.elements ? initLoadout(loadoutField, markEdited) : null;
     var statusEl = document.getElementById("set-status");
     var lastConfirmed = null, settingsWriting = false, settingsLoading = false, savedShown = false;
     var portPicker = document.getElementById("set-serial-port");
@@ -156,6 +230,7 @@ window.CCViews["settings"] = function (ctx) {
     }
     function updateSettingControls() {
       var locked = settingsLocked();
+      if (loadout) loadoutField.disabled = locked;
       if (portPicker) portPicker.disabled = locked || savedPort === undefined;
       if (refreshBtn) refreshBtn.disabled = locked || savedPort === undefined || !!portRequest;
       settingIds.forEach(function (id) {
@@ -239,6 +314,14 @@ window.CCViews["settings"] = function (ctx) {
       if (!record(response) || response.ok !== true || !record(s)) return null;
       var sections = ["serial", "flash", "interface", "updates", "safety", "security", "vault", "uploads"];
       if (!sections.every(function (name) { return record(s[name]); })) return null;
+      var selection = s.interface.loadout;
+      if (selection !== undefined || (loadout && loadout.edited && settingsWriting && !response.reset)) {
+        if (!record(selection) || typeof selection.configured !== "boolean" ||
+            typeof selection.full_stack !== "boolean" ||
+            !["tools", "hardware", "firmwares"].every(function (group) {
+              return Array.isArray(selection[group]) && selection[group].every(item => typeof item === "string");
+            })) return null;
+      }
       if (!Number.isInteger(s.serial.default_baud) ||
           ((savedPort !== undefined || s.serial.default_port !== undefined) && typeof s.serial.default_port !== "string") ||
           (s.flash.flash_baud !== null && !Number.isInteger(s.flash.flash_baud)) ||
@@ -262,11 +345,13 @@ window.CCViews["settings"] = function (ctx) {
         refreshPorts();
       }
       fillSettingsForm(s);
+      if (loadout) loadout.apply();
       setDepth(s.interface.mode);
       lastConfirmed = s;
       if (retryBtn) retryBtn.hidden = true;
     }
     function fillSettingsForm(s) {
+      if (loadout) loadout.fill(s.interface.loadout);
       setSelect(document.getElementById("set-serial-baud"), s.serial.default_baud);
       // Missing or null means the firmware supplies its own baud rate.
       setSelect(document.getElementById("set-flash-baud"), s.flash.flash_baud == null ? "auto" : s.flash.flash_baud);
@@ -327,6 +412,7 @@ window.CCViews["settings"] = function (ctx) {
         security: { secure_container: chipOn(document.getElementById("set-secure-container")) },
         vault: { dir: valOf("set-vault-dir") },
       };
+      if (loadout && loadout.edited) body.interface.loadout = loadout.gather();
       if (portPicker && savedPort !== undefined && portPicker.value !== savedPort) {
         body.serial.default_port = portPicker.value;
       }

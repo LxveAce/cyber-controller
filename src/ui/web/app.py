@@ -48,6 +48,7 @@ from flask import (
 )
 from flask_socketio import SocketIO, emit, join_room
 
+from src.config import loadout
 from src.config import settings as app_settings
 from src.core import flash_backends, flash_badges, host_shell, node_provision, tool_process
 from src.core.action_resolver import FailedWrite, failed_write
@@ -999,6 +1000,10 @@ def create_app(
             sys=_gauge_ctx(),
             flash=_flash_rows(profiles=profiles),
             simple_depth=stored["interface"]["mode"] == "simple",
+            loadout_choices={"tools": loadout.WORKSPACE_TOOLS,
+                             "hardware": loadout.HARDWARE, "firmwares": loadout.FIRMWARES},
+            startup=loadout.workspace_loadout(stored["interface"].get("loadout")),
+            loadout_defaults=loadout.workspace_loadout(None),
             first_run_due=safety.needs_first_run_disclaimer(stored),
             first_run_text=safety.legal_disclaimer_text(),
             ui="desktop" if desktop_token is not None else "web",
@@ -2189,12 +2194,15 @@ def create_app(
 
     def _settings_public(s: dict) -> dict:
         """A secret-free projection of the settings the reform surface shows."""
+        interface = s["interface"]
+        display = {"mode": interface["mode"], "theme": interface["theme"]}
+        if "loadout" in interface:
+            display["loadout"] = loadout.workspace_loadout(interface["loadout"])
         return {
             "serial": {"default_baud": s["serial"]["default_baud"],
                        "default_port": _named_port(s["serial"].get("default_port"))},
             "flash": {"flash_baud": s["flash"]["flash_baud"]},
-            "interface": {"mode": s["interface"]["mode"],
-                          "theme": s["interface"]["theme"]},
+            "interface": display,
             "updates": {"enabled": s["updates"]["enabled"]},
             "safety": {
                 "confirm_dangerous": s["safety"]["confirm_dangerous"],
@@ -2329,6 +2337,11 @@ def create_app(
                     _put("serial", "default_port", port)
         _apply_flash_baud()
         interface = _sec("interface")
+        if "loadout" in interface:
+            try:
+                _put("interface", "loadout", loadout.parse_workspace_loadout(interface["loadout"]))
+            except ValueError:
+                errors.append("interface.loadout")
         mode = interface.get("mode")
         if mode in ("pro", "simple"):
             _put("interface", "mode", mode)
@@ -2375,6 +2388,8 @@ def create_app(
                 body["error"] = "Refresh ports and choose an available serial port or no preference."
             elif "interface.theme" in errors:
                 body["error"] = "Only Dark is available as a theme."
+            elif "interface.loadout" in errors:
+                body["error"] = "Check the startup tools, hardware and firmware choices."
             return jsonify(body), 400
 
         try:
