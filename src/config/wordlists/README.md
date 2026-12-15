@@ -1,14 +1,14 @@
-# Bundled WPA wordlist core
+# Bundled WPA wordlists
 
-These three small wordlists ship inside Cyber Controller so the offline WPA dictionary crack
-(Crack Lab) works out of the box with no download. They are the tiny end of the `wordlist_manager`
-catalog — larger lists (e.g. rockyou) are still downloaded on demand and integrity-checked.
+Cyber Controller includes three wordlists for offline WPA dictionary checks.
+The `wordlist_manager` catalog also lists larger downloads, such as rockyou.
+The app checks their integrity when it downloads them.
 
-| File | Lines | Purpose |
-|---|---|---|
-| `probable-v2-wpa-top62.txt` | 62 | Seconds-long smoke test |
-| `probable-v2-wpa-top4800.txt` | 4,800 | Fast, high-yield WPA pass |
-| `10k-most-common.txt` | 10,000 | Quick general first pass |
+| File | Lines |
+|---|---|
+| `probable-v2-wpa-top62.txt` | 62 |
+| `probable-v2-wpa-top4800.txt` | 4,800 |
+| `10k-most-common.txt` | 10,000 |
 
 ## Attribution
 

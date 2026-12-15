@@ -1,11 +1,13 @@
-# ble_company_ids.tsv.gz — source & attribution
+# Source of ble_company_ids.tsv.gz
 
-Bundled lookup table mapping a 16-bit Bluetooth SIG **Company Identifier** → the registering company name,
-used by `src/core/ble_numbers.py` to label BLE advertisers (e.g. `76` → "Apple, Inc.").
+The table maps each 16-bit Bluetooth SIG Company Identifier to the registered company.
+`src/core/ble_numbers.py` uses it to label BLE advertisers. For example, `76` maps to "Apple, Inc.".
 
-- **Format:** gzipped TSV, one row per company: `HEX4<TAB>name` (e.g. `004C\tApple, Inc.`), 4-hex uppercase key.
-- **Entries:** 3998 (as generated 2026-07-23).
-- **Upstream:** the public **Bluetooth SIG Assigned Numbers** (Company Identifiers), via
+- Each row in the gzipped TSV has the form `HEX4<TAB>name`, as in `004C\tApple, Inc.`.
+  The key uses 4 uppercase hexadecimal digits.
+- The table contains 3998 entries as of 2026-07-23.
+- The Bluetooth SIG publishes Company Identifiers in its Assigned Numbers.
+  The table uses the copy in
   [`NordicSemiconductor/bluetooth-numbers-database`](https://github.com/NordicSemiconductor/bluetooth-numbers-database)
   `v1/company_ids.json`.
 - **License:** BSD 3-Clause, Copyright (c) 2019 - 2020, Nordic Semiconductor ASA. The upstream `LICENSE` file
@@ -13,11 +15,12 @@ used by `src/core/ble_numbers.py` to label BLE advertisers (e.g. `76` → "Apple
   the wheel, because that licence asks a redistribution to carry it. Upstream's `package.json` says `MIT`; the
   `LICENSE` file is the text followed here. The underlying identifiers are published by the Bluetooth SIG as
   public assigned numbers.
-- **Retrieved:** 2026-07-23.
+- Retrieved on 2026-07-23.
 
-## Refresh
+## Refresh the table
 
-Re-download `v1/company_ids.json` from the upstream repo and regenerate:
+Download `v1/company_ids.json` from the upstream repository. Save it as company_ids.json
+in the project root and run the following Python code there.
 
 ```python
 import json, gzip
@@ -29,8 +32,7 @@ with gzip.open("src/config/ble_company_ids.tsv.gz", "wt", encoding="utf-8") as f
             f.write("%04X\t%s\n" % (e["code"] & 0xFFFF, name))
 ```
 
-Policy (same as the OUI table): resolve only a known id; an unknown/unparseable id returns "" — never a
-fabricated vendor.
+As with the OUI table, the lookup returns an empty string for an unknown or invalid identifier.
 
 ## Upstream licence
 
