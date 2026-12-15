@@ -1,0 +1,11 @@
+<section class="card" id="fw-files" aria-label="Local firmware files">
+  <h3><span class="t">Your firmware files</span></h3>
+  <p class="footnote">Bring in a local .bin file from this computer. Maximum 64 MB. If the next bytes stop arriving for 30 seconds, nothing is kept. The app assigns a safe name and checks the file's type, chip and version.</p>
+  <div class="row">
+    <input class="field" id="fw-file-input" type="file" accept=".bin,application/octet-stream" aria-label="Choose a firmware file">
+    <button class="btn sm" id="fw-file-upload" type="button">Bring in file</button>
+    <button class="btn sm" id="fw-file-refresh" type="button">Refresh files</button>
+  </div>
+  <p class="footnote" id="fw-file-message" role="status" aria-live="polite"></p>
+  <div id="fw-file-list" aria-label="Stored firmware files"></div>
+</section>
