@@ -90,8 +90,7 @@ def test_reform_polish_batch_honesty_and_wiring():
         assert needle in body, f"armed-state hook missing: {needle}"
     assert "Flash OS" not in body and "Get flash command" in body
     assert "Export&#8230;" not in body and "Export…" not in body
-    # wardrive maps are labelled as illustration/sample, not passed off as live telemetry
-    assert body.count(">sample<") >= 2
+    assert re.findall(r'id="subtab-map-([^"]+)"', body) == ["layers", "flock", "offline"]
     assert 'class="card2"' in body
     assert "text-align:center;color:var(--mut);padding:22px;border:1px dashed" not in body
     # The command grid needs the flexible track to fit more than one column.
