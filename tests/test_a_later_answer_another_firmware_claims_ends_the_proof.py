@@ -162,7 +162,6 @@ KEEPS = {
                                  False),
     "marauder again beside a line of a firmware with no command line": (
         (*CLEAN, "[FLOCKYOU] Detection"), False),
-    "a chosen marauder again beside bw16's lines": (CONTESTED, True),
 }
 
 
@@ -182,6 +181,21 @@ def test_an_answer_no_other_firmware_contradicts_keeps_the_proof(bench, answer, 
     _plan, (sent,) = stop_all(bench)
 
     assert sent.unproven is False
+
+
+def test_a_chosen_marauder_again_beside_bw16_lines_ends_the_proof(bench):
+    board = proven(bench, chosen=True)
+    board.data = crlf(*CONTESTED)
+
+    result = ask(bench)
+
+    assert bench.dm.port_state(PORT) is PortState.UNKNOWN
+    assert result.proof_ended is True
+    assert (result.identified, result.firmware, result.not_sure) == (False, "", "two")
+    assert MARAUDER in result.note and BW16 in result.note
+    assert "does not prove it" in result.note
+    device = bench.dm.get_device(PORT)
+    assert (device.firmware, device.firmware_forced) == ("marauder", True)
 
 
 def test_a_board_never_proven_is_told_nothing_of_a_proof(bench):

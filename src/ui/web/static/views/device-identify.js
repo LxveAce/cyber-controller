@@ -50,15 +50,98 @@ window.CCViews["device-identify"] = function (ctx) {
   }
   var identifyPanel = document.getElementById("identify-panel");
   var identifyButton = /** @type {HTMLButtonElement} */ (document.getElementById("identify-run"));
+  var choiceOpen = document.getElementById("firmware-choice-open");
+  var choiceForm = document.getElementById("firmware-choice-form");
+  var choiceName = document.getElementById("firmware-choice-name");
+  var choiceConfirm = document.getElementById("firmware-choice-confirm");
+  var choiceSet = document.getElementById("firmware-choice-set");
+  var choiceClear = document.getElementById("firmware-choice-clear");
+  var choiceStatus = document.getElementById("firmware-choice-status");
   var identifyShown = "";
   function renderIdentifyPanel(dev) {
     if (!identifyPanel) return;
-    var show = !!(dev && dev.connected && dev.port_state === "unknown" && !gateFor(dev.port));
+    var show = !!(dev && dev.connected &&
+      (dev.port_state === "unknown" || dev.firmware_forced) && !gateFor(dev.port));
     identifyPanel.hidden = !show;
     var port = show ? dev.port : "";
-    if (port !== identifyShown) document.getElementById("identify-status").textContent = "";
+    if (port !== identifyShown) {
+      document.getElementById("identify-status").textContent = "";
+      choiceStatus.textContent = "";
+      choiceForm.hidden = true;
+      choiceConfirm.checked = false;
+    }
     identifyShown = port;
+    var chosen = show && dev.firmware_forced;
+    document.getElementById("firmware-choice-start").hidden = !show || chosen;
+    document.getElementById("firmware-choice-made").hidden = !chosen;
+    if (chosen) {
+      var label = dev.firmware + (dev.port_state === "identified" ? " · Proven by Identify" :
+        " · Chosen by you, not proven");
+      document.getElementById("firmware-choice-label").textContent = label;
+      var title = document.getElementById("sel-title");
+      if (title && dev.port_state !== "identified") title.textContent += " · Chosen by you, not proven";
+      choiceForm.hidden = true;
+    }
   }
+  choiceOpen.addEventListener("click", function () {
+    var port = ctx.selectedPort;
+    if (!port || port !== identifyShown || choiceOpen.disabled) return;
+    choiceOpen.disabled = true;
+    choiceStatus.textContent = "Loading firmware choices…";
+    ctx.getJSON("/api/device/firmware/options").then(function (answer) {
+      if (port !== identifyShown) return;
+      var names = answer && answer.firmwares;
+      if (!Array.isArray(names) || !names.length || !names.every(function (name) {
+        return typeof name === "string" && name.length > 0;
+      })) throw new Error("Invalid firmware choices");
+      choiceName.replaceChildren();
+      var blank = document.createElement("option");
+      blank.value = "";
+      blank.textContent = "Choose a firmware";
+      choiceName.appendChild(blank);
+      names.forEach(function (name) {
+        var option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        choiceName.appendChild(option);
+      });
+      choiceName.value = "";
+      choiceConfirm.checked = false;
+      choiceForm.hidden = false;
+      choiceStatus.textContent = "";
+    }).catch(function () {
+      choiceStatus.textContent = "Firmware choices could not be loaded.";
+    }).then(function () { choiceOpen.disabled = false; });
+  });
+  choiceSet.addEventListener("click", function () {
+    var port = ctx.selectedPort;
+    if (!port || port !== identifyShown || choiceForm.hidden ||
+        !choiceConfirm.checked || !choiceName.value || choiceSet.disabled) return;
+    choiceSet.disabled = true;
+    ctx.postForAnswer("/api/device/firmware", { port: port, firmware: choiceName.value })
+      .then(function (res) {
+        if (port !== identifyShown) return;
+        choiceStatus.textContent = res.ok ? res.data.message :
+          (res.data && res.data.error) || "The firmware choice was refused.";
+        if (res.ok) return ctx.refreshDevices();
+      }).catch(function () {
+        choiceStatus.textContent = "The firmware choice request failed.";
+      }).then(function () { choiceSet.disabled = false; });
+  });
+  choiceClear.addEventListener("click", function () {
+    var port = ctx.selectedPort;
+    if (!port || port !== identifyShown || choiceClear.disabled) return;
+    choiceClear.disabled = true;
+    ctx.postForAnswer("/api/device/firmware", { port: port, firmware: "" })
+      .then(function (res) {
+        if (port !== identifyShown) return;
+        choiceStatus.textContent = res.ok ? res.data.message :
+          (res.data && res.data.error) || "The firmware choice could not be removed.";
+        if (res.ok) return ctx.refreshDevices();
+      }).catch(function () {
+        choiceStatus.textContent = "The removal request failed.";
+      }).then(function () { choiceClear.disabled = false; });
+  });
   if (identifyButton) identifyButton.addEventListener("click", function () {
     var port = ctx.selectedPort;
     var status = document.getElementById("identify-status");

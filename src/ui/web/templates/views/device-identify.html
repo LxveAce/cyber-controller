@@ -6,4 +6,20 @@
                 </div>
                 <div class="footnote" id="identify-warning">Sends commands to the board. On a board waiting at a Dead Man's Switch prompt they can count as failed password attempts, so unlock it first.</div>
                 <div class="footnote" id="identify-status" role="status" style="min-height:14px"></div>
+                <div id="firmware-choice-start">
+                  <button type="button" class="btn sm" id="firmware-choice-open">Choose the firmware by hand</button>
+                </div>
+                <div id="firmware-choice-form" hidden>
+                  <label for="firmware-choice-name">Firmware</label>
+                  <select id="firmware-choice-name"></select>
+                  <p>The app will speak to this board as that firmware. A command in the wrong dialect may do nothing or something else. A board waiting at its Dead Man's Switch prompt can count a wrong line as a failed password. The name is your word, not the board's.</p>
+                  <label><input type="checkbox" id="firmware-choice-confirm"> I understand these consequences.</label>
+                  <button type="button" class="btn sm" id="firmware-choice-set">Use this firmware</button>
+                </div>
+                <div id="firmware-choice-made" hidden>
+                  <div id="firmware-choice-label"></div>
+                  <p>Pressing Identify may prove it.</p>
+                  <button type="button" class="btn sm" id="firmware-choice-clear">Remove my choice</button>
+                </div>
+                <div class="footnote" id="firmware-choice-status" role="status"></div>
               </div>

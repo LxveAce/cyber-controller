@@ -79,10 +79,13 @@ def test_a_firmware_the_board_had_and_whose_line_is_there_is_kept_unproven(
     assert device.firmware == "marauder"
 
 
-def test_a_firmware_chosen_by_hand_is_kept_undoubted():
+def test_a_firmware_chosen_by_hand_stays_unproven_when_two_answer():
     device = Device(port=PORT, firmware="esp_at", firmware_forced=True)
     result, _ = asked(device, "ready", *HELP)
-    assert (result.identified, result.firmware, result.not_sure) == (True, "esp_at", "")
+    assert (result.identified, result.firmware, result.not_sure) == (False, "", "two")
+    assert MARAUDER in result.note and "ESP-AT (Espressif)" in result.note
+    assert "does not prove it" in result.note
+    assert (device.firmware, device.firmware_forced) == ("esp_at", True)
 
 
 def test_one_firmware_with_a_command_line_and_a_name_of_none_is_said():

@@ -76,13 +76,12 @@ def test_a_board_known_only_as_generic_is_named_by_a_firmware_with_no_command_li
     assert (result.identified, result.firmware, device.firmware) == (True, "esp32-div", "esp32-div")
 
 
-def test_a_firmware_chosen_by_hand_gets_its_own_note_and_not_the_two(monkeypatch):
+def test_a_firmware_chosen_by_hand_is_told_when_two_others_answer(monkeypatch):
     device = Device(port=PORT, firmware="bruce", firmware_forced=True)
     result, device, _ = identify(monkeypatch, *answer(b"\nAT+\n", "middle"), device=device)
-    assert (result.identified, result.firmware, result.not_sure) == (False, "", "")
-    assert result.note == (
-        f"The answer named {MARAUDER}, but you chose Bruce. Your choice is unverified and "
-        "remains in use. A name the board prints from the air could have supplied that answer.")
+    assert (result.identified, result.firmware, result.not_sure) == (False, "", "two")
+    assert MARAUDER in result.note and BW16 in result.note
+    assert "does not prove it" in result.note
     assert (device.firmware, device.firmware_forced) == ("bruce", True)
 
 
@@ -291,7 +290,7 @@ def test_a_board_known_to_run_the_firmware_its_own_answer_names_is_proven_by_it(
 
 @pytest.mark.parametrize("end", ENDS, ids=END_IDS)
 @pytest.mark.parametrize("had, runs, written", CASES)
-def test_a_firmware_chosen_by_hand_is_proven_by_its_own_line_in_a_contested_answer(
+def test_a_firmware_chosen_by_hand_stays_unproven_in_a_contested_answer(
         bench, had, runs, written, end):
     bench.plug(PORT, had, board=_Answers(PORT, heard(runs, written, end, "middle")),
                known=False)
@@ -299,8 +298,9 @@ def test_a_firmware_chosen_by_hand_is_proven_by_its_own_line_in_a_contested_answ
 
     result = bench.dm.identify(PORT, origin=Origin.PERSON, timeout=0, settle=0)
 
-    assert (result.identified, result.firmware, result.not_sure, result.note) == (
-        True, had, "", "")
-    assert bench.dm.port_state(PORT) is PortState.IDENTIFIED
+    assert (result.identified, result.firmware, result.not_sure) == (False, "", "two")
+    assert "printed lines that name both" in result.note
+    assert "does not prove it" in result.note
+    assert bench.dm.port_state(PORT) is PortState.UNKNOWN
     assert (bench.dm.get_device(PORT).firmware, bench.dm.get_device(PORT).firmware_forced) == (
         had, True)

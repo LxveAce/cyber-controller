@@ -175,16 +175,16 @@ def firmware_proof(lines, device, sent=()) -> "tuple[str, str]":
 
     Proof is a line a firmware's own ``protocol.identify()`` claims. If a person picked the
     device's firmware by hand it is the only one asked: the choice is kept and still has to be
-    proven. Otherwise an answer whose lines two firmwares with a command line claim proves
-    nothing, whatever the board was known to run: a name another device sent can hold either
-    line. Else the firmware already set on the device is asked first, and then
+    proven. An answer whose lines two firmwares with a command line claim proves nothing,
+    even for a hand choice: a name another device sent can hold either line. Otherwise the
+    firmware already set on the device is asked first, and then
     :func:`detect_firmware` names the board, so a firmware remembered from an earlier connection
     gives way to what the board says now, but never to a firmware with no command line when the
     one remembered has one. A line that only repeats a probe command is an echo, not an
     answer."""
     said = _said(lines, sent)
     chosen = getattr(device, "firmware_forced", False)
-    if not said or not chosen and _contested(_claims(said)):
+    if not said or _contested(_claims(said)):
         return ("", "")
 
     def claimed_by(proto, name: str) -> str:
@@ -273,10 +273,10 @@ def _doubt(named: "dict[str, int]", firmware: str, *, had: str, chosen: bool,
     """Pure. Why an answer whose lines *named* these firmwares, and that proved *firmware* on a
     board that had *had*, *chosen* by a person or not, is doubtful, and the sentence for a
     person: ``("", "")`` when it is not. An answer whose lines two firmwares with a command line
-    claim proved nothing on a board no person chose a firmware for (:func:`firmware_proof`): it
+    claim proved nothing (:func:`firmware_proof`): it
     names both, the one most lines name first, and says that the app took neither, and that the
-    board kept what it had if it had one. A firmware a person
-    chose has its own note. A board that keeps what it had, proven or not, was known to run a
+    board kept what it had if it had one. A firmware a person chose has its own note when the
+    answer names one other firmware. A board that keeps what it had, proven or not, was known to run a
     firmware with a command line: lines of a firmware with none did not rename it, and that is
     said. So is such a line beside the lines of a firmware with a command line that the app
     took."""
@@ -291,7 +291,7 @@ def _doubt(named: "dict[str, int]", firmware: str, *, had: str, chosen: bool,
         name = most(of)
         return PROTOCOL_DISPLAY_NAMES.get(name, name)
 
-    if not chosen and _contested(named):
+    if _contested(named):
         with_cli = [name for name in named if _has_a_command_line(name)]
         first = most(with_cli)
         both = {"port": port, "first": shown([first]),

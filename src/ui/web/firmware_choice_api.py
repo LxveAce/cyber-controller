@@ -7,11 +7,17 @@ from flask import jsonify, session
 
 from src.core.broadcast import BroadcastVerb, broadcast_capability
 from src.core.device_manager import DeviceManager, PortState, can_choose_firmware
-from src.protocols import resolve_protocol_name
+from src.protocols import PROTOCOLS, resolve_protocol_name
 
 
 def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
              body: Callable[[], dict], audit: Callable[..., None]) -> None:
+    @app.route("/api/device/firmware/options")
+    @requires_auth
+    def api_device_firmware_options():
+        return jsonify({"firmwares": sorted(
+            name for name in PROTOCOLS if can_choose_firmware(name))})
+
     @app.route("/api/device/firmware", methods=["POST"])
     @requires_auth
     @requires_csrf
