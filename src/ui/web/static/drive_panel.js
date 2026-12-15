@@ -17,6 +17,11 @@
     placed: "Placed", unplaced: "Unplaced", ignored: "Ignored", dropped: "Dropped"
   };
   const scanNote = "An active scan sends probe requests from this computer or scanner nodes.";
+  const uploadServices = { wigle: "WiGLE", wdgwars: "WDG Wars", wardrift: "Wardrift" };
+  const uploadStates = {
+    pending: "Pending", retry: "Retry needed", auth: "Authentication needed",
+    done: "Uploaded", duplicate: "Duplicate", rejected: "Rejected", nothing: "Nothing to upload"
+  };
 
   function statusText(data) {
     const gps = data.position || {};
@@ -394,9 +399,15 @@
       const details = [name, file.kind, file.state, (file.rows ?? file.rows_ok) + " rows", file.bytes + " bytes"];
       line.appendChild(el("div", details.filter(Boolean).join(" · ")));
       if (file.sha256) line.appendChild(el("code", file.sha256));
-      const outcome = outcomes?.[name];
-      if (outcome != null) {
-        line.appendChild(el("div", "Upload · " + (typeof outcome === "string" ? outcome : JSON.stringify(outcome))));
+      if (outcomes && typeof outcomes === "object" && Object.hasOwn(outcomes, name)) {
+        const results = Object.entries(outcomes[name]);
+        if (!results.length) line.appendChild(el("div", "No upload recorded", "field-state"));
+        for (const [service, result] of results) {
+          const { state, detail, ref, time } = result;
+          const fields = [uploadServices[service] || service, uploadStates[state] || state, detail,
+            ref && "Receipt " + ref, time && new Date(time * 1000).toLocaleString()];
+          line.appendChild(el("div", fields.filter(Boolean).join(" · ")));
+        }
       }
       parent.appendChild(line);
     }

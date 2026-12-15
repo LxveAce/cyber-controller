@@ -101,22 +101,37 @@ test("Failed preflight and cancelled discard send no writes, saving targets the 
   assert.ok(button(root, "Start drive"));
 });
 
-test("Library shows companion digests and outcomes and never resumes an import", async () => {
+test("Library shows upload results by file and service and never resumes an import", async () => {
   const { show, replies } = fixture();
+  const time = 1700000000;
   replies["sessions?cursor=0&limit=21"] = { rows: [{
-    ...session, state: "stopped", origin: "import", counts: { rows: 4 }, parts: [],
-    files: [{ name: "track.gpx", kind: "track", sha256: "digest", rows_ok: 4, bytes: 120 }],
-    outcomes: { "track.gpx": { result: "sent" } }
+    ...session, state: "stopped", origin: "import", counts: { rows: 4 },
+    parts: [{ filename: "part.csv", kind: "wigle", index: 1, sha256: "digest", rows: 4, bytes: 120 }],
+    files: [{ name: "track.gpx", kind: "track", sha256: "track-digest", rows_ok: 4, bytes: 120 }],
+    outcomes: {
+      "part.csv": {
+        wigle: { state: "done", detail: "Accepted", ref: "abc", time },
+        wardrift: { state: "retry", detail: "<busy>", ref: "", time }
+      },
+      "track.gpx": {}
+    }
   }] };
   const root = await show("files");
-  assert.match(root.textContent, /track.gpx.*digest.*sent/);
+  const [part, track] = tagged(root, "div").filter(n => n.className === "drive-file");
+  assert.match(part.textContent, /part\.csv.*digest.*WiGLE · Uploaded · Accepted · Receipt abc/);
+  assert.ok(part.textContent.includes(new Date(time * 1000).toLocaleString()));
+  assert.match(part.textContent, /Wardrift · Retry needed · <busy>/);
+  assert.match(track.textContent, /track\.gpx.*track-digest.*No upload recorded/);
+  assert.doesNotMatch(track.textContent, /WiGLE|Wardrift/);
   assert.equal(button(root, "Resume"), undefined);
 });
 
 test("The header shows GPS, pending saves and queue, warns on exit and returns to Session", async () => {
   const { win, replies, events, timers, node } = fixture();
   win.CCDrive = drive;
-  replies["/api/uploads/state"] = { waiting: 2 };
+  replies["/api/uploads/state"] = { available: true, queue: {
+    waiting: 2, waiting_files: [{ ready: true }, { ready: true }]
+  } };
   header.mount(win);
   await flush();
   assert.match(node("field-status-root").textContent, /GPS 8 sat.*Storage warning.*3 pending.*2 queued/);
@@ -126,4 +141,24 @@ test("The header shows GPS, pending saves and queue, warns on exit and returns t
   assert.ok(exit.warned);
   tagged(node("field-status-root"), "button")[0].click();
   assert.equal(win.document.activeElement, node("subtab-drive-session"));
+});
+
+test("Header counts files that need requeuing and distinguishes an empty queue from an outage", async () => {
+  const { win, replies, timers, node } = fixture();
+  win.CCDrive = drive;
+  const queue = { waiting: 2, waiting_files: [
+    { ready: false, services: { wigle: "pending", wardrift: "retry" } },
+    { ready: true, services: { wigle: "pending" } }
+  ] };
+  replies["/api/uploads/state"] = { available: true, queue };
+  header.mount(win);
+  await flush();
+  const root = node("field-status-root");
+  assert.match(root.textContent, /2 waiting · 1 to requeue/);
+  replies["/api/uploads/state"] = { available: true, queue: { waiting: 0, waiting_files: [] } };
+  await timers.get(5000)();
+  assert.match(root.textContent, /0 queued$/);
+  replies["/api/uploads/state"] = null;
+  await timers.get(5000)();
+  assert.match(root.textContent, /GPS 8 sat.*Queue unavailable$/);
 });

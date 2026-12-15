@@ -1,6 +1,13 @@
 (function () {
   "use strict";
 
+  function queueText(queue) {
+    if (!Number.isInteger(queue?.waiting)) return "Queue unavailable";
+    const requeue = (queue.waiting_files || []).filter(file => file.ready === false).length;
+    if (!requeue) return queue.waiting + " queued";
+    return queue.waiting + " waiting · " + requeue + " to requeue";
+  }
+
   function mount(win) {
     const doc = win.document;
     const root = doc.getElementById("field-status-root");
@@ -58,7 +65,7 @@
         }),
         read("/api/uploads/state", signal).then(data => {
           if (signal.aborted) return;
-          queue = Number.isInteger(data?.waiting) ? data.waiting + " queued" : "Queue unavailable";
+          queue = queueText(data?.queue);
           render();
         })
       ]);
