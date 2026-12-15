@@ -1,0 +1,20 @@
+  <section class="view" data-view="settings" id="view-settings" role="tabpanel" aria-labelledby="railtab-settings">
+    <h2 class="view-title visually-hidden" id="heading-settings" tabindex="-1">Settings</h2>
+    <div class="grid settings-grid">
+{% include 'views/settings-ports.html' %}
+      <div class="card"><h3><span class="t">Flash Defaults</span></h3><label class="dim" style="font-size:11px">Flash baud</label><select class="field" id="set-flash-baud" aria-label="Flash baud"><option value="auto">Auto (firmware default)</option><option>921600</option><option>460800</option><option>230400</option><option>115200</option></select></div>
+      <div class="card"><h3><span class="t">Theme</span></h3><label class="dim" for="set-theme" style="font-size:11px">Theme</label><select class="field" id="set-theme"><option value="dark">Dark</option></select><div class="footnote">Dark is the only available theme. The workspace already uses it.</div></div>
+{% include 'views/settings-updates.html' %}
+      <div class="card pro"><h3><span class="t">Wardrive Uploads</span></h3><label class="dim" style="font-size:11px">WiGLE token <span class="muted" id="set-wigle-state">&#183; not set</span></label><input class="field" id="set-wigle-token" type="password" aria-label="WiGLE token" placeholder="paste WiGLE 'Encoded for use' token"></div>
+      <div class="card pro"><h3><span class="t">Safety &amp; Disclaimers</span></h3><span class="chip on switch-spaced" id="set-confirm-dangerous" data-key="confirm_dangerous">&#9745;&#xFE0E; Confirm dangerous commands</span><br><span class="chip switch-spaced" id="set-suppress-warnings" data-key="suppress_all_warnings">&#9744;&#xFE0E; Suppress all safety warnings</span><br><span class="chip" id="set-identify-on-connect" data-key="identify_on_connect" aria-describedby="set-identify-note">&#9744;&#xFE0E; Identify boards as soon as they connect</span><div class="footnote" id="set-identify-note">Sends commands to the board. On a board waiting at a Dead Man's Switch prompt they can count as failed password attempts, so unlock it first.</div></div>
+      <div class="card pro" id="gate-card"><h3><span class="t">Access Gate</span><span class="r">password / USB key</span></h3>
+        <div id="gate-card-root"></div></div>
+{% include 'views/settings-activity.html' %}
+{% include 'views/settings-remote.html' %}
+      <div class="card pro"><h3><span class="t">Secure Container</span></h3><span class="chip" id="set-secure-container" data-key="secure_container">&#9744;&#xFE0E; Encrypt saved macros</span><div class="footnote">Requires an unlocked access gate. Logs, captures and shared exports are not encrypted by this setting.</div></div>
+{% include 'views/settings-firmware.html' %}
+{% include 'views/settings-help.html' %}
+{% include 'views/settings-diagnostics.html' %}
+    </div>
+    <div class="row" style="margin-top:14px;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap"><span class="muted" id="set-status" role="status" style="font-size:12px"></span><button class="btn" id="set-retry" hidden>Retry loading</button><button class="btn" id="set-reset" disabled>Reset to Defaults</button><button class="btn acc" id="set-save" disabled>Save Settings</button></div>
+  </section>

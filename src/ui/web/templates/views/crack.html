@@ -1,0 +1,46 @@
+  <section class="view" data-view="crack" id="view-crack" role="tabpanel" aria-labelledby="railtab-crack">
+    <h2 class="view-title visually-hidden" id="heading-crack" tabindex="-1">Crack</h2>
+    <div class="notebar">Offline WPA/WPA2 key recovery: capture &#8594; wordlist &#8594; per-run consent &#8594; crack. Dictionary-only; the consent gate is never bypassed.</div>
+    <div class="split crack-layout">
+      <div class="grid" style="align-content:start">
+        <div class="card">
+          <h3><span class="t">Engine</span><span class="r">built in</span></h3>
+          <select class="field" id="crack-engine" aria-label="Crack engine"><option>Built-in native cracker</option></select>
+          <div class="row" style="margin-top:8px"><button class="btn sm" id="crack-get-tools">Get tools&#8230;</button><button class="btn sm" id="crack-recheck">Re-check</button></div>
+          <div class="footnote" id="crack-tools">detecting engines&#8230;</div>
+          <div class="card2" id="crack-tool-job" hidden></div>
+          <div id="crack-tools-panel" hidden style="margin-top:8px;border-top:1px solid var(--bd);padding-top:9px"></div>
+        </div>
+        <div class="card">
+          <h3><span class="t">Wordlists</span><span class="r">dictionary attack</span></h3>
+          <select class="field" id="wl-select" aria-label="Wordlist"><option value="">loading wordlists&#8230;</option></select>
+          <div class="row" style="margin-top:8px"><button class="btn sm" id="wl-catalog">Get more&#8230;</button><button class="btn sm" id="wl-byo">Bring your own&#8230;</button><button class="btn sm" id="wl-refresh">Refresh</button></div>
+          <div class="row" id="wl-byo-row" hidden style="margin-top:8px"><input class="field mono" id="wl-byo-path" placeholder="path to your .txt wordlist" aria-label="Wordlist path"><button class="btn sm" id="wl-byo-browse" data-native-only hidden>Browse&#8230;</button><button class="btn sm" id="wl-byo-add">Add</button></div>
+          <div class="footnote" id="wl-foot">A dictionary attack needs a wordlist. A tiny WPA core is bundled (works offline); download a bigger list or point at your own.</div>
+          <div id="wl-catalog-panel" hidden style="margin-top:8px;border-top:1px solid var(--bd);padding-top:9px"></div>
+        </div>
+        <div class="card">
+          <h3><span class="t">Run</span><span class="r">consent required per run</span></h3>
+          <label class="chip warn" for="crack-consent" style="border-color:#8a6100;color:var(--amber);white-space:normal;text-align:left;line-height:1.4"><input type="checkbox" id="crack-consent" style="margin-right:6px;vertical-align:middle"> I own this network or am explicitly authorized to test it</label>
+          <div class="footnote" id="crack-sel" style="margin-top:8px">Choose a row in Captured Handshakes to load it into the run.</div>
+          <div class="row" style="margin-top:10px"><button class="btn green" id="crack-run" disabled style="opacity:.6">Recover key&#8230;</button><button class="btn" id="crack-stop" disabled style="opacity:.5">Stop</button></div>
+        </div>
+      </div>
+      <div class="grid" style="align-content:start">
+        <div class="card">
+          <h3><span class="t">Captured Handshakes</span><span class="r"><button class="btn sm" id="captures-export">Export CSV</button></span></h3>
+          <div class="footnote" style="margin:-4px 0 9px">Auto-logged as your devices capture &#8212; click a crackable row to load it into the run.</div>
+          <div class="capture-scroll" tabindex="0" role="region" aria-label="Captured handshakes"><table>
+            <thead><tr><th>SSID</th><th>BSSID</th><th>Type</th><th>Source</th><th>Captured</th><th>Password</th></tr></thead>
+            <tbody id="crack-captures-body">
+              <tr><td class="off" colspan="6">reading captures&#8230;</td></tr>
+            </tbody>
+          </table></div>
+        </div>
+        <div class="card">
+          <h3><span class="t">Log</span><span class="r">tool output</span></h3>
+          <div class="term" id="crack-log" role="region" tabindex="0" aria-label="Crack output"><div class="p">Run a crack to see live output here.</div></div>
+        </div>
+      </div>
+    </div>
+  </section>

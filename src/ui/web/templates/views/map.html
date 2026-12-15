@@ -1,0 +1,11 @@
+  <section class="view" data-view="map" id="view-map" role="tabpanel" aria-labelledby="railtab-map">
+    <h2 class="view-title visually-hidden" id="heading-map" tabindex="-1">Map</h2>
+    <div class="subtabs" data-tabs="map">
+      <button class="on" data-sub="layers" id="subtab-map-layers" aria-controls="subpanel-map-layers">Layers</button>
+      <button data-sub="flock" id="subtab-map-flock" aria-controls="subpanel-map-flock">Flock / ALPR</button>
+      <button data-sub="offline" id="subtab-map-offline" aria-controls="subpanel-map-offline">Offline maps</button>
+    </div>
+{% include 'views/map-layers.html' %}
+{% include 'views/map-flock.html' %}
+{% include 'views/map-offline.html' %}
+  </section>

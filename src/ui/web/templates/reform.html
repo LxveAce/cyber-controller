@@ -72,64 +72,11 @@
 
 {% include 'views/operate.html' %}
 
-  <!-- ============ CRACK (live: tools/wordlists/captures + gated run) ============ -->
-  <section class="view" data-view="crack" id="view-crack" role="tabpanel" aria-labelledby="railtab-crack">
-    <h2 class="view-title visually-hidden" id="heading-crack" tabindex="-1">Crack</h2>
-    <div class="notebar">Offline WPA/WPA2 key recovery: capture &#8594; wordlist &#8594; per-run consent &#8594; crack. Dictionary-only; the consent gate is never bypassed.</div>
-    <div class="split crack-layout">
-      <div class="grid" style="align-content:start">
-        <div class="card">
-          <h3><span class="t">Engine</span><span class="r">built in</span></h3>
-          <select class="field" id="crack-engine" aria-label="Crack engine"><option>Built-in native cracker</option></select>
-          <div class="row" style="margin-top:8px"><button class="btn sm" id="crack-get-tools">Get tools&#8230;</button><button class="btn sm" id="crack-recheck">Re-check</button></div>
-          <div class="footnote" id="crack-tools">detecting engines&#8230;</div>
-          <div class="card2" id="crack-tool-job" hidden></div>
-          <div id="crack-tools-panel" hidden style="margin-top:8px;border-top:1px solid var(--bd);padding-top:9px"></div>
-        </div>
-        <div class="card">
-          <h3><span class="t">Wordlists</span><span class="r">dictionary attack</span></h3>
-          <select class="field" id="wl-select" aria-label="Wordlist"><option value="">loading wordlists&#8230;</option></select>
-          <div class="row" style="margin-top:8px"><button class="btn sm" id="wl-catalog">Get more&#8230;</button><button class="btn sm" id="wl-byo">Bring your own&#8230;</button><button class="btn sm" id="wl-refresh">Refresh</button></div>
-          <div class="row" id="wl-byo-row" hidden style="margin-top:8px"><input class="field mono" id="wl-byo-path" placeholder="path to your .txt wordlist" aria-label="Wordlist path"><button class="btn sm" id="wl-byo-browse" data-native-only hidden>Browse&#8230;</button><button class="btn sm" id="wl-byo-add">Add</button></div>
-          <div class="footnote" id="wl-foot">A dictionary attack needs a wordlist. A tiny WPA core is bundled (works offline); download a bigger list or point at your own.</div>
-          <div id="wl-catalog-panel" hidden style="margin-top:8px;border-top:1px solid var(--bd);padding-top:9px"></div>
-        </div>
-        <div class="card">
-          <h3><span class="t">Run</span><span class="r">consent required per run</span></h3>
-          <label class="chip warn" for="crack-consent" style="border-color:#8a6100;color:var(--amber);white-space:normal;text-align:left;line-height:1.4"><input type="checkbox" id="crack-consent" style="margin-right:6px;vertical-align:middle"> I own this network or am explicitly authorized to test it</label>
-          <div class="footnote" id="crack-sel" style="margin-top:8px">Choose a row in Captured Handshakes to load it into the run.</div>
-          <div class="row" style="margin-top:10px"><button class="btn green" id="crack-run" disabled style="opacity:.6">Recover key&#8230;</button><button class="btn" id="crack-stop" disabled style="opacity:.5">Stop</button></div>
-        </div>
-      </div>
-      <div class="grid" style="align-content:start">
-        <div class="card">
-          <h3><span class="t">Captured Handshakes</span><span class="r"><button class="btn sm" id="captures-export">Export CSV</button></span></h3>
-          <div class="footnote" style="margin:-4px 0 9px">Auto-logged as your devices capture &#8212; click a crackable row to load it into the run.</div>
-          <div class="capture-scroll" tabindex="0" role="region" aria-label="Captured handshakes"><table>
-            <thead><tr><th>SSID</th><th>BSSID</th><th>Type</th><th>Source</th><th>Captured</th><th>Password</th></tr></thead>
-            <tbody id="crack-captures-body">
-              <tr><td class="off" colspan="6">reading captures&#8230;</td></tr>
-            </tbody>
-          </table></div>
-        </div>
-        <div class="card">
-          <h3><span class="t">Log</span><span class="r">tool output</span></h3>
-          <div class="term" id="crack-log" role="region" tabindex="0" aria-label="Crack output"><div class="p">Run a crack to see live output here.</div></div>
-        </div>
-      </div>
-    </div>
-  </section>
+{% include 'views/crack.html' %}
 
-  <!-- ============ RECON (network scans: the user's own Nmap or the built-in scanner) ============ -->
-  <section class="view" data-view="recon" id="view-recon" role="tabpanel" aria-labelledby="railtab-recon">
-    <h2 class="view-title visually-hidden" id="heading-recon" tabindex="-1">Recon</h2>
-    <div id="recon-root"></div>
-  </section>
+{% include 'views/recon.html' %}
 
-  <section class="view" data-view="ruview" id="view-ruview" role="tabpanel" aria-labelledby="railtab-ruview">
-    <h2 class="view-title visually-hidden" id="heading-ruview" tabindex="-1">RuView</h2>
-    <div id="ruview-root"></div>
-  </section>
+{% include 'views/ruview.html' %}
 
   <section class="view" data-view="drive" id="view-drive" role="tabpanel" aria-labelledby="railtab-drive">
     <h2 class="view-title visually-hidden" id="heading-drive" tabindex="-1">Drive</h2>
@@ -261,189 +208,21 @@
     </div>
   </section>
 
-  <!-- ============ MAP (live: Flock/ALPR OSINT import) ============ -->
-  <section class="view" data-view="map" id="view-map" role="tabpanel" aria-labelledby="railtab-map">
-    <h2 class="view-title visually-hidden" id="heading-map" tabindex="-1">Map</h2>
-    <div class="subtabs" data-tabs="map">
-      <button class="on" data-sub="layers" id="subtab-map-layers" aria-controls="subpanel-map-layers">Layers</button>
-      <button data-sub="flock" id="subtab-map-flock" aria-controls="subpanel-map-flock">Flock / ALPR</button>
-      <button data-sub="offline" id="subtab-map-offline" aria-controls="subpanel-map-offline">Offline maps</button>
-    </div>
-    <div class="sub on" data-sub="layers" id="subpanel-map-layers" role="tabpanel" aria-labelledby="subtab-map-layers">
-      <div id="geo-map-root"></div>
-    </div>
-    <div class="sub" data-sub="flock" id="subpanel-map-flock" role="tabpanel" aria-labelledby="subtab-map-flock"><div class="card"><h3><span class="t">Flock / ALPR camera map</span><span class="r" id="flock-count">awareness &#183; OSINT</span></h3>
-      <div class="footnote" style="margin:-4px 0 10px">Awareness map of publicly-visible ALPR cameras, imported from OpenStreetMap (Overpass). Passive OSINT &#8212; CC transmits nothing and drives no device.</div>
-      <div class="row" style="margin-bottom:10px;align-items:center">
-        <button class="btn sm" id="flock-follow" aria-pressed="false" title="Center the map on a connected device's GPS and load only the area around you, freeing areas you leave">&#9678; Follow GPS</button>
-        <span class="dim" id="flock-gps" style="font-size:11px">GPS: no device</span>
-        <span class="dim" style="font-size:11px">&#183;</span>
-        <label class="dim" style="font-size:11px">or area</label>
-        <input class="field mono" id="flock-bbox" aria-label="Bounding box S,W,N,E" style="max-width:220px" placeholder="S,W,N,E e.g. 40.70,-74.02,40.75,-73.96">
-        <button class="btn green sm" id="flock-load">Load cameras</button>
-        <span class="dim" id="flock-msg" style="font-size:11px"></span>
-      </div>
-      <div class="mapwrap">
-        <svg viewBox="0 0 1000 380" preserveAspectRatio="xMidYMid slice" role="img" aria-label="ALPR camera map">
-          <defs><pattern id="flockgrid" width="72" height="72" patternUnits="userSpaceOnUse"><path d="M72 0H0V72" fill="none" stroke="#171d25" stroke-width="1"/></pattern></defs>
-          <rect width="1000" height="380" fill="#0b0f14"/><rect width="1000" height="380" fill="url(#flockgrid)"/>
-          <g id="flock-markers"></g>
-        </svg>
-        <div class="maplegend"><div class="li"><span class="dot9" style="background:#f85149"></span>ALPR camera (OSM)</div></div>
-      </div>
-      <div class="footnote" id="flock-attr" style="margin-top:8px"></div>
-    </div></div>
-    <div class="sub" data-sub="offline" id="subpanel-map-offline" role="tabpanel" aria-labelledby="subtab-map-offline"><div class="card">
-      <h3><span class="t">Offline maps</span><span class="r">coarse &#183; offline</span></h3>
-      <div class="row map-mode-controls" role="group" aria-label="Offline map mode">
-        <button class="btn sm on" id="mapo-mode-coarse" data-mode="coarse" aria-pressed="true">Coarse overview</button>
-        <button class="btn sm" id="mapo-mode-raster" data-mode="raster" aria-pressed="false">Cached tiles</button>
-      </div>
-
-      <div class="mapo-pane" data-mode="coarse">
-        <div class="footnote" style="margin:-2px 0 10px">A coarse offline map of the world's countries and coastlines, from bundled Natural Earth data. Use it for orientation &#8212; it shows no streets and needs no download or location. Enter an area as south, west, north, east to zoom in.</div>
-        <div class="row" style="margin-bottom:10px;align-items:center">
-          <label class="dim" for="mapo-bbox" style="font-size:11px">Area</label>
-          <input class="field mono" id="mapo-bbox" aria-label="Area bounds south, west, north, east" style="max-width:240px" placeholder="S,W,N,E e.g. 35,-12,60,30">
-          <button class="btn sm" id="mapo-area">Show area</button>
-          <button class="btn sm" id="mapo-reset">World</button>
-          <button class="btn sm" id="mapo-retry" hidden>Retry</button>
-          <span class="dim" id="mapo-msg" role="status" aria-live="polite" style="font-size:11px"></span>
-        </div>
-        <div class="mapwrap">
-          <svg id="mapo-svg" viewBox="0 0 1000 380" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Offline country and coastline overview">
-            <rect width="1000" height="380" fill="#0b0f14"/>
-            <g id="mapo-paths"></g>
-          </svg>
-          <div class="maplegend"><div class="li">Natural Earth &#183; public domain</div></div>
-        </div>
-      </div>
-
-      <div class="mapo-pane" data-mode="raster" hidden>
-        <div class="footnote" style="margin:-2px 0 10px">Shows raster street tiles you already have cached, drawn in web-mercator. Nothing is downloaded or requested until you press Show &#8212; it only reads the local cache and leaves uncached tiles blank.</div>
-        <div class="row" style="margin-bottom:8px;align-items:center;flex-wrap:wrap">
-          <label class="dim" for="rt-provider" style="font-size:11px">Provider</label>
-          <select class="field" id="rt-provider" style="max-width:200px"></select>
-          <label class="dim" for="rt-bbox" style="font-size:11px">Area</label>
-          <input class="field mono" id="rt-bbox" aria-label="Area bounds south, west, north, east" style="max-width:220px" placeholder="S,W,N,E e.g. 40.70,-74.02,40.75,-73.96">
-          <button class="btn green sm" id="rt-show">Show</button>
-          <button class="btn sm" id="rt-stop">Stop</button>
-          <button class="btn sm" id="rt-reset">Reset</button>
-          <span class="dim" id="rt-msg" role="status" aria-live="polite" style="font-size:11px"></span>
-        </div>
-        <div class="mapwrap">
-          <div id="rt-view" class="rasterview" role="img" aria-label="Cached raster tiles"></div>
-          <div class="maplegend"><div class="li" id="rt-attr">&#8212;</div></div>
-        </div>
-      </div>
-    </div></div>
-  </section>
+{% include 'views/map.html' %}
 
   <!-- ============ TERMINAL (design preview) ============ -->
-  <!-- ============ OFFLINE DATA ============ -->
-  <section class="view" data-view="offline-data" id="view-offline-data" role="tabpanel" aria-labelledby="railtab-offline-data" data-state="empty">
-    <h2 class="view-title visually-hidden" id="heading-offline-data" tabindex="-1">Offline Data</h2>
-    <div class="card od-wrap">
-      <h3><span class="t">Offline Data &#8212; SigMF metadata</span><span class="r">paste &amp; summarize (no device needed)</span></h3>
-      <div class="footnote">Paste a SigMF <code>.sigmf-meta</code> descriptor (JSON) and Analyze. The pasted text is sent to this CC server to summarize &#8212; a same-origin request that contacts no outside service; no file is opened and no sample data is read. Filenames, URLs and location values are shown as inert text only.</div>
-      <label for="od-input" class="footnote" style="margin-top:8px">Metadata (paste JSON)</label>
-      <textarea id="od-input" spellcheck="false" aria-label="SigMF metadata JSON"></textarea>
-      <div class="od-actions"><button type="button" id="od-analyze">Analyze</button><button type="button" id="od-clear">Clear</button></div>
-      <div id="od-status" role="status" aria-live="polite">Paste SigMF metadata, then Analyze.</div>
-      <pre id="od-detail" role="region" tabindex="0" aria-label="Metadata summary"></pre>
-    </div>
-  </section>
+{% include 'views/offline-data.html' %}
 
-  <section class="view" data-view="terminal" id="view-terminal" role="tabpanel" aria-labelledby="railtab-terminal">
-    <h2 class="view-title visually-hidden" id="heading-terminal" tabindex="-1">Terminal</h2>
-    <div class="split side">
-      <div class="card" style="align-self:start">
-        <h3><span class="t">Terminals</span><span class="r">connected ports</span></h3>
-        <div class="termlist" id="reform-termlist" tabindex="-1" role="group" aria-label="Terminal selection"><div class="dim" style="font-size:12px;padding:6px">no connected ports &#8212; connect a device under DEVICE &#9656; Dashboard.</div></div>
-        <div class="footnote" style="margin-top:10px">Every connected serial port keeps its own live terminal. Danger verbs still confirm before sending.</div>
-      </div>
-      <div id="reform-termpanes">
-        <div class="term termbig" id="reform-term-empty"><div class="p">Select a connected port on the left to open its terminal.</div></div>
-      </div>
-    </div>
-  </section>
+{% include 'views/terminal.html' %}
 
-  <!-- ============ SETTINGS ============ -->
-  <section class="view" data-view="settings" id="view-settings" role="tabpanel" aria-labelledby="railtab-settings">
-    <h2 class="view-title visually-hidden" id="heading-settings" tabindex="-1">Settings</h2>
-    <div class="grid settings-grid">
-      <div class="card"><h3><span class="t">Serial Defaults</span></h3><label class="dim" style="font-size:11px">Default baud</label><select class="field" id="set-serial-baud" aria-label="Default baud"><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option><option>230400</option><option>460800</option><option>921600</option></select></div>
-      <div class="card"><h3><span class="t">Flash Defaults</span></h3><label class="dim" style="font-size:11px">Flash baud</label><select class="field" id="set-flash-baud" aria-label="Flash baud"><option value="auto">Auto (firmware default)</option><option>921600</option><option>460800</option><option>230400</option><option>115200</option></select></div>
-      <div class="card"><h3><span class="t">Theme</span></h3><label class="dim" for="set-theme" style="font-size:11px">Theme</label><select class="field" id="set-theme"><option value="dark">Dark</option></select><div class="footnote">Dark is the only available theme. The workspace already uses it.</div></div>
-      <div class="card"><h3><span class="t">Updates</span></h3><span class="chip on switch-spaced" id="set-updates-enabled" data-key="enabled">&#9745;&#xFE0E; Auto-check for updates</span><div class="kv mono muted" id="set-update-status">checking version&#8230;</div><button class="btn sm" id="set-check-now" style="margin-top:6px">Check now</button></div>
-      <div class="card pro"><h3><span class="t">Wardrive Uploads</span></h3><label class="dim" style="font-size:11px">WiGLE token <span class="muted" id="set-wigle-state">&#183; not set</span></label><input class="field" id="set-wigle-token" type="password" aria-label="WiGLE token" placeholder="paste WiGLE 'Encoded for use' token"></div>
-      <div class="card pro"><h3><span class="t">Safety &amp; Disclaimers</span></h3><span class="chip on switch-spaced" id="set-confirm-dangerous" data-key="confirm_dangerous">&#9745;&#xFE0E; Confirm dangerous commands</span><br><span class="chip switch-spaced" id="set-suppress-warnings" data-key="suppress_all_warnings">&#9744;&#xFE0E; Suppress all safety warnings</span><br><span class="chip" id="set-identify-on-connect" data-key="identify_on_connect" aria-describedby="set-identify-note">&#9744;&#xFE0E; Identify boards as soon as they connect</span><div class="footnote" id="set-identify-note">Sends commands to the board. On a board waiting at a Dead Man's Switch prompt they can count as failed password attempts, so unlock it first.</div></div>
-      <div class="card pro" id="gate-card"><h3><span class="t">Access Gate</span><span class="r">password / USB key</span></h3>
-        <div id="gate-card-root"></div></div>
-      <div class="card" id="activity-card"><h3><span class="t">Activity Log</span><span class="r">what was done with the app</span></h3>
-        <div id="activity-log-root"></div></div>
-      <div class="card pro"><h3><span class="t">Remote Access</span><span class="r" id="set-remote-scope">checking access mode</span></h3>
-        <div class="kv mono" id="set-remote" style="line-height:1.7">reading&#8230;</div>
-        <div class="footnote" id="set-remote-source" style="margin:6px 0 0">Checking where this server is available.</div>
-        <div style="margin-top:10px;border-top:1px solid var(--bd);padding-top:10px">
-          <div class="between" style="margin-bottom:6px"><span class="muted">Login password</span><span class="chip" id="pw-source-chip">&#8212;</span></div>
-          <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
-            <input class="field mono" id="pw-user" aria-label="Login username" placeholder="username" style="width:130px">
-            <input class="field mono" id="pw-new" type="password" aria-label="New password" placeholder="new password (min 8)" style="width:180px">
-            <button class="btn acc" id="pw-save">Set password</button>
-            <button class="btn sm" id="pw-reset" title="Forget the saved password; revert to the one-time / env password on next start">Reset</button>
-          </div>
-          <div class="footnote" id="pw-status" style="margin-top:6px;min-height:14px">Pick your own password here &#8212; it&#8217;s saved on this machine and used every time. No environment variables needed.</div>
-        </div></div>
-      <div class="card pro"><h3><span class="t">Secure Container</span></h3><span class="chip" id="set-secure-container" data-key="secure_container">&#9744;&#xFE0E; Encrypt saved macros</span><div class="footnote">Requires an unlocked access gate. Logs, captures and shared exports are not encrypted by this setting.</div></div>
-      <div class="card pro"><h3><span class="t">Firmware Vault</span></h3><input class="field mono" id="set-vault-dir" aria-label="Firmware vault path" value="~/.cyber-controller/firmware_vault"></div>
-    </div>
-    <div class="row" style="margin-top:14px;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap"><span class="muted" id="set-status" role="status" style="font-size:12px"></span><button class="btn" id="set-retry" hidden>Retry loading</button><button class="btn" id="set-reset" disabled>Reset to Defaults</button><button class="btn acc" id="set-save" disabled>Save Settings</button></div>
-  </section>
+{% include 'views/settings.html' %}
 
   </main>
 </div>
 
-<div id="hunt-target-menu" class="hunt-target-menu" role="menu" aria-label="Local target actions" hidden></div>
-<div id="hunt-draft-picker" class="hunt-draft-overlay" role="dialog" aria-modal="true" aria-labelledby="hunt-draft-title" hidden>
-  <div class="card hunt-draft-dialog"><h2 id="hunt-draft-title">Create local device drafts</h2>
-    <p class="footnote">Choose devices to remember with these records. No compatibility check or device selection is performed. New connections are not added automatically.</p>
-    <fieldset id="hunt-draft-devices"><legend>Connected devices</legend></fieldset>
-    <p id="hunt-draft-status" class="footnote" role="status"></p>
-    <div class="hunt-selection-toolbar"><button type="button" class="btn" id="hunt-draft-cancel">Cancel</button><button type="button" class="btn acc" id="hunt-draft-save">Save local drafts</button></div>
-  </div>
-</div>
-{% if ui == "desktop" %}
-<div id="desktop-close-notice" role="dialog" aria-modal="true" aria-labelledby="desktop-close-title" hidden style="position:fixed;inset:0;z-index:1200;background:#000c;display:flex;align-items:center;justify-content:center;padding:12px">
-  <div class="card" style="width:560px;max-width:100%">
-    <h2 id="desktop-close-title">Work is still running</h2>
-    <p id="desktop-close-words" style="white-space:pre-line;overflow-wrap:anywhere"></p>
-    <p id="desktop-close-status" role="status"></p>
-    <div class="row" id="desktop-close-choices" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">
-      <button type="button" class="btn" id="desktop-close-keep">Keep the app open</button>
-      <button type="button" class="btn acc" id="desktop-close-when-safe">Close when this work is safe to leave</button>
-      <button type="button" class="btn" id="desktop-close-end-now">End this work and close now</button>
-    </div>
-    <div id="desktop-close-confirmation" hidden>
-      <p>Ending now can leave this work incomplete:</p>
-      <p id="desktop-close-confirm-words" style="white-space:pre-line;overflow-wrap:anywhere"></p>
-      <div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn" id="desktop-close-back">Go back</button>
-        <button type="button" class="btn" id="desktop-close-confirm-end">Yes, end this work and close now</button>
-      </div>
-    </div>
-  </div>
-</div>
-{% endif %}
-{# Shown once per profile. Rendered open, with its text, when the notice is due. reform.js holds focus in it and records the acceptance. #}
-<div id="first-run" role="dialog" aria-modal="true" aria-labelledby="first-run-title" aria-describedby="first-run-text" style="position:fixed;top:0;right:0;bottom:0;left:0;z-index:1100;background:#000c;display:flex;align-items:center;justify-content:center;padding:12px"{% if not first_run_due %} hidden{% endif %}>
-  <div class="card" style="width:560px;max-width:100%;max-height:calc(100vh - 24px);display:flex;flex-direction:column">
-    <h2 id="first-run-title">Authorized use only</h2>
-    <div id="first-run-text" tabindex="0" style="overflow:auto;margin:10px 0;padding:6px 8px;line-height:1.5;overflow-wrap:anywhere">{% if first_run_due %}{% for paragraph in first_run_text.split('\n\n') %}<p style="margin:0 0 10px">{{ paragraph }}</p>{% endfor %}{% endif %}</div>
-    <p id="first-run-status" class="footnote" role="status"></p>
-    <div class="row" style="justify-content:flex-end"><button type="button" class="btn acc" id="first-run-accept">Accept</button></div>
-  </div>
-</div>
+{% include 'views/hunt-dialogs.html' %}
+{% include 'views/close-dialog.html' %}
+{% include 'views/first-run.html' %}
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='tool_jobs_client.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='tool_jobs_panel.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='target_snapshots.js') }}"></script>
