@@ -19,6 +19,28 @@ test('trail projection keeps its points in the panel', () => {
   assert.match(path, /^M10\.0 90\.0 L90\.0 10\.0$/);
 });
 
+test('trail uses the map and clears it when readings reset', () => {
+  const calls = [];
+  const map = {
+    setTrail(points) { calls.push(['set', points]); },
+    clearTrail() { calls.push(['clear']); },
+  };
+  const fallback = { hidden: false, firstChild: { setAttribute() { throw Error('fallback used'); } } };
+  finder.drawTrail(map, [{ lat: 40, lon: -73, level: 6, rssi: -40 }, { lat: 91, lon: 0, level: 2 }], fallback);
+  assert.equal(fallback.hidden, true);
+  assert.deepEqual(calls, [['set', [{ lat: 40, lon: -73, level: 6 }]]]);
+  finder.drawTrail(map, [], fallback);
+  assert.deepEqual(calls[1], ['clear']);
+});
+
+test('trail picture remains available without a map', () => {
+  let path;
+  const fallback = { hidden: true, firstChild: { setAttribute(name, value) { path = value; } } };
+  finder.drawTrail(null, [{ lat: 40, lon: -73, level: 0 }, { lat: 41, lon: -72, level: 6 }], fallback);
+  assert.equal(fallback.hidden, false);
+  assert.equal(path, 'M10.0 90.0 L90.0 10.0');
+});
+
 test('signal trace places recent readings across thirty seconds', () => {
   assert.equal(finder.signalPath([{ age_s: 30, rssi: -110 }, { age_s: 0, rssi: -40 }]), 'M10.0 90.0 L90.0 10.0');
 });

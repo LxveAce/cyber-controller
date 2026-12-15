@@ -22,14 +22,29 @@
     var width = Math.max(0.0001, Math.max.apply(null, lons) - west);
     return valid.map(function (p, i) { return (i ? "L" : "M") + (10 + 80 * (p.lon - west) / width).toFixed(1) + " " + (90 - 80 * (p.lat - south) / height).toFixed(1); }).join(" ");
   }
+  function mapTrail(points) {
+    return (points || []).filter(function (p) {
+      return p && Number.isFinite(p.lat) && Math.abs(p.lat) <= 90 &&
+        Number.isFinite(p.lon) && Math.abs(p.lon) <= 180 &&
+        Number.isInteger(p.level) && p.level >= 0 && p.level <= 6;
+    }).map(function (p) { return { lat: p.lat, lon: p.lon, level: p.level }; });
+  }
+  function drawTrail(map, points, fallback) {
+    var trail = mapTrail(points);
+    fallback.hidden = !!map;
+    if (map) {
+      if (trail.length) map.setTrail(trail);
+      else map.clearTrail();
+    } else fallback.firstChild.setAttribute("d", trailPath(trail));
+  }
   function signalPath(points) {
     return (points || []).filter(function (p) { return Number.isFinite(p.age_s) && Number.isFinite(p.rssi) && p.age_s <= 30; })
       .map(function (p, i) { return (i ? "L" : "M") + (90 - p.age_s * 80 / 30).toFixed(1) + " " +
         (90 - Math.max(0, Math.min(1, (p.rssi + 110) / 70)) * 80).toFixed(1); }).join(" ");
   }
-  if (!browser || !browser.document) return { meter: meter, trailPath: trailPath, signalPath: signalPath };
+  if (!browser || !browser.document) return { meter: meter, trailPath: trailPath, mapTrail: mapTrail, drawTrail: drawTrail, signalPath: signalPath };
   var document = browser.document, host = document.getElementById("finder-root");
-  if (!host) return { meter: meter, trailPath: trailPath, signalPath: signalPath, syncVisibility: function () {} };
+  if (!host) return { meter: meter, trailPath: trailPath, mapTrail: mapTrail, drawTrail: drawTrail, signalPath: signalPath, syncVisibility: function () {} };
   var active = false, timer = null, cursor = 0, snapshot = null, audio = null, lastBeep = 0, map = null, volume = "medium";
   function el(tag, text) { var node = document.createElement(tag); if (text != null) node.textContent = String(text); return node; }
   var input = el("input"), follow = el("button", "Follow"), stop = el("button", "Stop");
@@ -66,7 +81,7 @@
     sources.replaceChildren();
     (data.sources || []).forEach(function (source) { sources.appendChild(el("li", source.name + " · " + Math.round(source.rssi) + " dBm · " + source.rate.toFixed(1) + "/s · " + Math.round(source.age_s) + " s")); });
     tracePath.setAttribute("d", signalPath(data.trace));
-    path.setAttribute("d", trailPath(data.trail));
+    drawTrail(map, data.trail, svg);
     trailLabel.textContent = data.trail && data.trail.length ? data.trail.length + " placed readings" : "Waiting for a GPS fix";
   }
   function poll() {
@@ -93,8 +108,9 @@
     if (timer) { browser.clearInterval(timer); timer = null; }
     if (active) {
       if (browser.CCGeoMap && !map) map = browser.CCGeoMap.mount(mapRoot, { kinds: ["alerts"], follow: true });
+      drawTrail(map, snapshot && snapshot.trail, svg);
       poll(); timer = browser.setInterval(function () { poll(); beep(); }, 250);
-    } else { if (map) { map.destroy(); map = null; } if (audio) { audio.close(); audio = null; } }
+    } else { if (map) { map.clearTrail(); map.destroy(); map = null; } svg.hidden = false; if (audio) { audio.close(); audio = null; } }
   }
   follow.addEventListener("click", function () { if (input.value.trim()) command({ action: "start", key: input.value.trim() }); });
   stop.addEventListener("click", function () { command({ action: "stop" }); });
@@ -103,6 +119,6 @@
   hotter.addEventListener("click", function () { command({ action: "trim", amount: 4 }); });
   sound.addEventListener("click", function () { var choices = ["medium", "high", "low", "off"]; volume = choices[(choices.indexOf(volume) + 1) % choices.length]; sound.textContent = "Sound: " + volume; });
   document.addEventListener("visibilitychange", syncVisibility);
-  return { meter: meter, trailPath: trailPath, signalPath: signalPath, syncVisibility: syncVisibility,
+  return { meter: meter, trailPath: trailPath, mapTrail: mapTrail, drawTrail: drawTrail, signalPath: signalPath, syncVisibility: syncVisibility,
     follow: function (key) { input.value = key; return command({ action: "start", key: key }); } };
 });
