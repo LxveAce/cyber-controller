@@ -705,7 +705,10 @@ def create_app(
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
     logs_api.register(app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit)
-    event_log_api.register(app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth)
+    record_action = event_log_api.register(
+        app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth, now=time.time)
+    callbacks.register(lambda cb: event_bus.subscribe("action.executed", cb),
+                       lambda cb: event_bus.unsubscribe("action.executed", cb), record_action)
     map_files_api.register(app, requires_auth=requires_auth,
                            requires_csrf=requires_csrf_header,
                            behind_proxy=bool(trusted_proxy_ips))

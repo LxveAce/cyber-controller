@@ -1,10 +1,27 @@
             <div class="sub pro" data-sub="hist" id="subpanel-xcomm-hist" role="tabpanel" aria-labelledby="subtab-xcomm-hist">
-              <p class="field-note">Event history stays in memory for this app session and clears on restart. The separate audit trail can survive a restart when saved to disk.</p>
-              <p class="field-state" id="xc-events-retention"></p>
+              <p class="field-note">History stays in memory until the app restarts. Clearing a view hides its rows on this page only. Reload the page to see retained rows again. The audit trail is unchanged.</p>
               <div class="field-actions">
                 <button type="button" id="xc-events-refresh">Refresh</button>
-                <button type="button" id="xc-events-newer" disabled>Newer</button>
-                <button type="button" id="xc-events-older" disabled>Older</button>
+              </div>
+              <h4>Action history</h4>
+              <p class="field-note">Sent means the app wrote to the device. It does not confirm the result on the device. Commands and raw details are omitted.</p>
+              <p class="field-state" id="xc-actions-retention"></p>
+              <div class="field-actions">
+                <button type="button" id="xc-actions-newer" aria-controls="xc-actions" disabled>Newer</button>
+                <button type="button" id="xc-actions-older" aria-controls="xc-actions" disabled>Older</button>
+                <button type="button" id="xc-actions-clear" aria-controls="xc-actions" disabled>Clear actions</button>
+                <span class="field-state" id="xc-actions-state" role="status"></span>
+              </div>
+              <table class="field-table" id="xc-actions" aria-label="Cross-Comm actions, newest first" hidden>
+                <thead><tr><th scope="col">Local time</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Device</th><th scope="col">Status</th></tr></thead>
+                <tbody id="xc-actions-rows"></tbody>
+              </table>
+              <h4>Target and rule events</h4>
+              <p class="field-state" id="xc-events-retention"></p>
+              <div class="field-actions">
+                <button type="button" id="xc-events-newer" aria-controls="xc-events" disabled>Newer</button>
+                <button type="button" id="xc-events-older" aria-controls="xc-events" disabled>Older</button>
+                <button type="button" id="xc-events-clear" aria-controls="xc-events" disabled>Clear events</button>
                 <span class="field-state" id="xc-events-state" role="status"></span>
               </div>
               <table class="field-table" id="xc-events" aria-label="Cross-Comm events, newest first" hidden>
