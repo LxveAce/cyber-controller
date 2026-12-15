@@ -48,7 +48,7 @@
     return typeof value === "number" && Number.isFinite(value) && value !== 0 ? value : null;
   }
 
-  async function transport(signal) {
+  async function transport(signal, pool) {
     if (signal.aborted) throw new Error("Target request retired");
     let reader = null;
     function releaseBody(cancel) {
@@ -80,11 +80,15 @@
         if (signal.aborted) throw new Error("Target request retired");
         if (part.done) break;
         bytes += part.value.byteLength;
-        if (bytes > MAX_BYTES) throw new Error("Target response is too large");
+        if (bytes > MAX_BYTES) throw new RangeError("Target response is too large");
         text += decoder.decode(part.value, { stream: true });
       }
       text += decoder.decode();
       complete = true;
+      if (pool && response.headers) {
+        pool.dropped = Number(response.headers.get("X-Targets-Dropped"));
+        pool.removed = response.headers.get("X-Targets-Removed-Since-Cleared") === "1";
+      }
       return JSON.parse(text);
     } finally {
       signal.removeEventListener("abort", abortBody);
@@ -99,6 +103,30 @@
     const timeout = options.timeoutMs === undefined ? 15000 : options.timeoutMs;
     if (!Number.isInteger(timeout) || timeout < 100 || timeout > 120000) throw new Error("Invalid timeout");
     let generation = 0, active = null, retired = false;
+    const changes = typeof document !== "undefined" && document.getElementById("hunt-target-changes");
+    let previous = new Set();
+
+    function showChanges(message) {
+      if (!changes) return;
+      if (changes.textContent !== message) changes.textContent = message;
+      changes.hidden = !message;
+    }
+
+    function reportChanges(rows, pool) {
+      if (!changes) return;
+      const current = new Set(rows.map(row => row.target_type + ":" + row.mac));
+      let gone = 0;
+      previous.forEach(key => { if (!current.has(key)) gone++; });
+      previous = current;
+      const notes = [];
+      if (gone) notes.push(gone + (gone === 1 ? " target" : " targets") + " left the pool since the last refresh.");
+      if (Number.isSafeInteger(pool.dropped) && pool.dropped > 0) {
+        const count = pool.dropped + (pool.dropped === 1 ? " older target" : " older targets");
+        notes.push("Since the last clear, the pool dropped " + count + " when full.");
+      }
+      if (pool.removed) notes.push("At least one target was removed manually since the last clear.");
+      showChanges(notes.join(" "));
+    }
 
     function notifyStatus(state, token) {
       if (token !== generation || retired) return;
@@ -115,6 +143,7 @@
       // A newer generation owns its slot before this older invocation continues.
       if (token !== generation || retired) return Promise.resolve(false);
       const abort = new AbortController();
+      const pool = {};
       const operation = { promise: null, cancel: null };
       let finished = false, timer = null, resolve;
       operation.promise = new Promise(function (done) { resolve = done; });
@@ -124,16 +153,22 @@
         if (timer !== null) cancelTimer(timer);
         if (active === operation) active = null;
         if (token !== generation || retired) { resolve(false); return; }
+        let rejected = value instanceof SyntaxError || value instanceof RangeError;
         if (ok) {
           try { value = validate(value); }
-          catch (error) { ok = false; value = error; }
+          catch (error) { ok = false; value = error; rejected = true; }
         }
         let state = "error";
         try {
           if (ok) {
             options.onSnapshot(value, { kind: "snapshot", generation: token });
+            if (token === generation && !retired) reportChanges(value, pool);
             state = "fresh";
+          } else if (rejected) {
+            showChanges("Target update rejected. The list was invalid or too large.");
           } else if (value && (value.status === 401 || value.status === 403)) {
+            previous.clear();
+            showChanges("");
             options.onSnapshot([], { kind: "auth-loss", generation: token });
             state = "unauthorized";
           }
@@ -152,7 +187,7 @@
         finish(false, new Error("Target request timed out"));
       }, timeout);
       Promise.resolve().then(function () {
-        if (!finished) return load(abort.signal);
+        if (!finished) return load(abort.signal, pool);
       }).then(function (rows) { finish(true, rows); }, function (error) { finish(false, error); });
       return operation.promise;
     }

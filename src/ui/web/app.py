@@ -3539,7 +3539,12 @@ def create_app(
     @app.route("/api/targets")
     @requires_auth
     def api_targets():
-        return jsonify([t.to_dict() for t in target_pool.all()])
+        rows = target_pool.all()
+        state = target_pool.state()
+        response = jsonify([t.to_dict() for t in rows])
+        response.headers["X-Targets-Dropped"] = str(state["dropped"])
+        response.headers["X-Targets-Removed-Since-Cleared"] = str(int(state["removed_since_cleared"]))
+        return response
 
     @app.route("/api/targets/state")
     @requires_auth

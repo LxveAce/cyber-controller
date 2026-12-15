@@ -63,6 +63,7 @@
       }
       selected.forEach(reconcile);
       drafts.forEach(draft => draft.targets.forEach(reconcile));
+      if (options.onSnapshot) options.onSnapshot(rows);
       publish();
     }
     function setDevices(rows) {
@@ -125,6 +126,7 @@
     }
     function authLoss() {
       records.clear(); selected.clear(); drafts.clear(); devices.clear(); anchor = null; authorized = false; revision++;
+      if (options.onSnapshot) options.onSnapshot([]);
       publish("Sign in again. Local selection and device drafts were cleared.");
     }
     return { view, snapshot, setDevices, select, selectVisible, clear, remove, assign, authLoss, copyValue, selectionSignature, menuSignature,
@@ -138,10 +140,35 @@
     const picker = doc.getElementById("hunt-draft-picker"), summary = doc.getElementById("hunt-selection-summary");
     let opener = null, openerRect = null, focusMemo = null, pickerSelection = null, copying = 0, selectedSignature = null;
     let menuIdentity = null, menuRow = null, menuEpoch = 0;
-    const bodies = ["hunt-wifi-rows", "hunt-ble-rows", "hunt-targets-rows"].map(id => doc.getElementById(id));
+    const targetBody = doc.getElementById("hunt-targets-rows");
+    const bodies = [doc.getElementById("hunt-wifi-rows"), doc.getElementById("hunt-ble-rows"), targetBody];
+    const search = doc.getElementById("hunt-target-search"), channel = doc.getElementById("hunt-target-channel");
+    const recent = doc.getElementById("hunt-target-recent"), results = doc.getElementById("hunt-target-results");
+    let targets = [];
+    function filterTargets() {
+      const query = search.value.trim().toLowerCase(), ch = channel.value.trim();
+      const cutoff = Date.now() - 120000;
+      let shown = 0;
+      // The table follows snapshot order, including rows without a selection key.
+      targets.forEach(function (target, index) {
+        const match = (!query || target.ssid.toLowerCase().includes(query) || target.mac.toLowerCase().includes(query)) &&
+          (!ch || (target.channel != null && String(target.channel) === ch)) &&
+          (!recent.checked || (timestamp(target.last_seen) && Date.parse(target.last_seen) >= cutoff));
+        targetBody.rows[index].hidden = !match;
+        if (match) shown++;
+      });
+      const message = targets.length && (query || ch || recent.checked) ?
+        (shown ? "Showing " + shown + " of " + targets.length + " targets." : "No matching targets.") +
+        " CSV exports include the full pool." : "";
+      if (results.textContent !== message) results.textContent = message;
+      results.hidden = !message;
+    }
+    search.addEventListener("input", filterTargets);
+    channel.addEventListener("input", filterTargets);
+    recent.addEventListener("change", filterTargets);
     function actionButton(body) { return doc.querySelector('[data-hunt-actions="'+body.id+'"]'); }
     function rows(body) { return Array.from(body.querySelectorAll("tr[data-target-key]")); }
-    function order(body) { return rows(body).map(row => row.dataset.targetKey); }
+    function order(body) { return rows(body).filter(row => !row.hidden).map(row => row.dataset.targetKey); }
     function rowFor(control) { return control && control.closest ? control.closest("tr[data-target-key]") : null; }
     function checkGeometry() {
       if (menu.hidden || !opener || !openerRect) return;
@@ -195,7 +222,7 @@
       doc.getElementById("hunt-drafts-summary").textContent = state.drafts.length ? "Local device drafts: " + state.drafts.map(d => d.port + (!d.available || d.targets.some(e=>e.stale) ? " (unavailable)" : "")).join(", ") : "No local device drafts.";
       if (options.onDraftChange) options.onDraftChange(state);
     }
-    const control = create({onChange: refresh});
+    const control = create({onChange: refresh, onSnapshot: rows => { targets = rows; }});
     function selectedIdentity() { return JSON.stringify(control.view().selected.map(e=>[e.key,e.record.timestamp,e.stale])); }
     function button(label, enabled, action) {
       const b = doc.createElement("button"); b.type="button"; b.setAttribute("role","menuitem"); b.tabIndex=-1;
@@ -297,6 +324,7 @@
       focusMemo=row?{key:row.dataset.targetKey,body:row.parentElement}:null;
     }
     function afterRender(){
+      filterTargets();
       bodies.forEach(body=>rows(body).forEach(function(row){
         const cell=doc.createElement("td"),box=doc.createElement("input");box.type="checkbox";box.dataset.targetCheck="";
         box.setAttribute("aria-label","Select "+row.dataset.targetLabel);box.setAttribute("aria-haspopup","menu");box.setAttribute("aria-controls",menu.id);box.setAttribute("aria-expanded","false");
@@ -304,7 +332,7 @@
       }));
       refresh(control.view());
       if(!menu.hidden){
-        const row=menuRow && rows(menuRow.body).find(r=>r.dataset.targetKey===menuRow.key);
+        const row=menuRow && rows(menuRow.body).find(r=>!r.hidden && r.dataset.targetKey===menuRow.key);
         const next=menuRow?(row && row.querySelector("input")):opener;
         if(!next || !next.isConnected)close(true);
         else {
@@ -313,7 +341,7 @@
           if(!menu.hidden)opener.setAttribute("aria-expanded","true");
         }
       }
-      if(focusMemo && menu.hidden){const row=rows(focusMemo.body).find(r=>r.dataset.targetKey===focusMemo.key);(row?row.querySelector("input"):actionButton(focusMemo.body)).focus();}
+      if(focusMemo && menu.hidden){const row=rows(focusMemo.body).find(r=>!r.hidden && r.dataset.targetKey===focusMemo.key);(row?row.querySelector("input"):actionButton(focusMemo.body)).focus();}
       focusMemo=null;
     }
     refresh(control.view());
