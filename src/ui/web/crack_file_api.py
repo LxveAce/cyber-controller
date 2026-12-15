@@ -12,8 +12,8 @@ the ``X-CSRF-Token`` header alone, so that no check reads the body before that q
 
 A run of a file belongs to no saved capture. Its events carry ``"key": ""``, and nothing of
 Captured Handshakes is changed by it. They name the file and the wordlist and carry the key, so
-they go only to the sockets made at this computer (:data:`HERE`). A run of a saved capture is
-told to every signed-in socket: a device that may start it may read its key in the captures.
+they go only to the sockets made at this computer (:data:`HERE`). A run of a saved capture
+tells every signed-in socket that it began and how it ended, and its key only to :data:`HERE`.
 """
 from __future__ import annotations
 

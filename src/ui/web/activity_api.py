@@ -74,7 +74,8 @@ stop_all_not_sent
 serial_command_ws target_action target_removed targets_clear update_go_back_handed_over
 update_handed_over
 update_install_started wardrive_upload web_auth_fail web_auth_locked web_auth_ok
-web_auth_ratelimited web_csrf_fail web_password_reset web_password_set web_settings_reset
+web_auth_ratelimited web_csrf_fail web_password_refused web_password_reset web_password_set
+web_settings_reset
 web_settings_saved wordlist_byo wordlist_delete wordlist_download work_cancel ws_reject_csrf
 ws_reject_stale_gen ws_reject_unauth
 """.split())
