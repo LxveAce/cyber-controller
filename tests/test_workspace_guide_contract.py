@@ -140,6 +140,12 @@ CLAIMS = {
     ("The workspace has no control to set a boot password, arm a pin, send a duress "
      "code or ask for a Dead Man's Switch wipe."): "check_no_dms_setup",
     "It cannot tell what that firmware would erase.": "check_no_erase_claim",
+    "## Firmware and provisioning": "check_guide_route",
+    ("The proposed dedicated CC firmware and Dead Man's Switch redesign have no "
+     "defined scope yet."): "check_guide_route",
+    "The node firmware in `firmware/node/node.ino` is for remote ESP32 sensors.": "check_guide_route",
+    ("Dead Man's Switch provisioning in `src/core/suicide_setup.py` prepares a per-board "
+     "configuration on your computer without flashing the board."): "check_guide_route",
 }
 
 
