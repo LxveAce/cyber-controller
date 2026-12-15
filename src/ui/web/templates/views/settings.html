@@ -1,6 +1,17 @@
   <section class="view" data-view="settings" id="view-settings" role="tabpanel" aria-labelledby="railtab-settings">
     <h2 class="view-title visually-hidden" id="heading-settings" tabindex="-1">Settings</h2>
     <div class="grid settings-grid">
+      <div class="card">
+        <h3><span class="t">Display</span></h3>
+        <label for="display-size">Text size</label>
+        <select class="field" id="display-size">
+          <option value="normal">Normal</option>
+          <option value="large">Large</option>
+          <option value="largest">Largest</option>
+        </select>
+        <label class="display-touch"><input type="checkbox" id="display-touch"> Touch-friendly controls</label>
+        <div class="footnote" role="status" id="display-status">Changes apply immediately and save in this browser.</div>
+      </div>
 {% include 'views/settings-ports.html' %}
       <div class="card"><h3><span class="t">Flash Defaults</span></h3><label class="dim" style="font-size:11px">Flash baud</label><select class="field" id="set-flash-baud" aria-label="Flash baud"><option value="auto">Auto (firmware default)</option><option>921600</option><option>460800</option><option>230400</option><option>115200</option></select></div>
       <div class="card"><h3><span class="t">Theme</span></h3><label class="dim" for="set-theme" style="font-size:11px">Theme</label><select class="field" id="set-theme"><option value="dark">Dark</option></select><div class="footnote">Dark is the only available theme. The workspace already uses it.</div></div>

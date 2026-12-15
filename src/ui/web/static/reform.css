@@ -430,3 +430,19 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 .activity-records td{vertical-align:top;padding:4px 10px 4px 0;border-top:1px solid var(--bd)}
 .activity-when{white-space:nowrap;color:var(--dim)}
 .activity-what{overflow-wrap:anywhere}
+
+.display-touch{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+.display-touch input{margin:0;accent-color:var(--acc)}
+#display-size{appearance:auto;margin-top:4px}
+
+/* Scale fixed-pixel text with its controls. A zoomed 100vh would extend below the window. */
+.app.text-large{zoom:1.15;height:100%}
+.app.text-largest{zoom:1.3;height:100%}
+.app:is(.text-large,.text-largest,.touch-controls){grid-template-rows:auto minmax(0,1fr)}
+.app:is(.text-large,.text-largest,.touch-controls) .topbar{min-height:44px;flex-wrap:wrap;gap:8px;padding:6px 8px}
+.touch-controls :is(button,input,select,textarea,summary,.navitem,[role="button"],[role="switch"]){min-height:44px;min-width:44px}
+.touch-controls .rail-tabs{min-height:min-content}
+@media(max-width:719px){
+ .app:is(.text-large,.text-largest) .rail{max-width:calc(100% - 36px)}
+ .touch-controls .brand{flex-basis:calc(100% - 52px)}
+}

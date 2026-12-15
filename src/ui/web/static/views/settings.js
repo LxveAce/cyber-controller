@@ -46,9 +46,45 @@ window.CCViews["settings"] = function (ctx) {
     el.selectedIndex = el.options.length - 1;
   }
 
+  function initDisplay() {
+    var app = document.getElementById("app");
+    var size = document.getElementById("display-size");
+    var touch = document.getElementById("display-touch");
+    var status = document.getElementById("display-status");
+    if (!app || !size || !touch || !status) return;
+
+    function apply() {
+      app.classList.toggle("text-large", size.value === "large");
+      app.classList.toggle("text-largest", size.value === "largest");
+      app.classList.toggle("touch-controls", touch.checked);
+    }
+    function save() {
+      apply();
+      try {
+        window.localStorage.setItem("cc.display", JSON.stringify({ size: size.value, touch: touch.checked }));
+        status.textContent = "Display settings saved in this browser.";
+      } catch (e) {
+        status.textContent = "Changes applied for this page only. This browser could not save them.";
+      }
+    }
+
+    var saved;
+    try {
+      saved = JSON.parse(window.localStorage.getItem("cc.display"));
+    } catch (e) {
+      status.textContent = "Could not load display settings. Using defaults.";
+    }
+    size.value = saved && (saved.size === "large" || saved.size === "largest") ? saved.size : "normal";
+    touch.checked = !!saved && saved.touch === true;
+    apply();
+    size.addEventListener("change", save);
+    touch.addEventListener("change", save);
+  }
+
   function initSettings() {
     const { setDepth } = ctx;
     if (!document.getElementById("view-settings")) return;   // not the reform SETTINGS view
+    initDisplay();
 
     // gate_card.js and activity_log.js manage their own forms.
     // Neither belongs in the general settings request.
