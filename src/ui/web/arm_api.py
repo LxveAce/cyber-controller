@@ -27,7 +27,8 @@ from typing import Callable
 from flask import jsonify, request, session
 
 from src.core import arm_gate
-from src.core.device_manager import Origin, PortGated, SendRefused, Stop, stop_held
+from src.core.action_resolver import FailedWrite, failed_write
+from src.core.device_manager import Origin, PortGated, Stop, stop_held
 from src.protocols import resolve_protocol_name
 from src.protocols.lxveos import ANSWER_WAIT_S
 
@@ -45,6 +46,10 @@ UNKNOWN_FIRMWARE = ("The app does not know this board's firmware, so it does not
 TYPE_CODE = "Type the number the board printed after arm."
 NOT_KNOWN = ("The app failed while sending to {port}. It cannot tell whether the line reached "
              "the board.")
+NOT_SENT = ("The app failed while sending to {port}, before any of the line reached the port. "
+            "The step was not sent to the board, which is as it was before this request.")
+NOT_DISARMED = (NOT_SENT + " This request did not disarm the board. Send disarm again, or type "
+                + arm_gate.command_for("disarm") + " in its terminal.")
 NO_ANSWER = ("The board did not answer about its arm state. If it says it is locked, type agree "
              "in its terminal: the app does not accept its terms for you.")
 ALREADY_DISARMING = "Disarm is already being sent to {port}."
@@ -152,12 +157,16 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
                 if stopping.held:
                     said["error"] = stop_held(port, stopping.held)
                 return jsonify(said), status
-            except SendRefused as refusal:
-                return jsonify({"error": str(refusal)}), 400
             except Exception as failure:  # noqa: BLE001 - the line may be on the wire
+                end = failed_write(failure)
+                if end is FailedWrite.REFUSED:
+                    return jsonify({"error": str(failure)}), 400
                 # Log only the exception type so the code stays out of the log.
                 log.error("arm step %s on %s failed in the app (%s)", step, port,
                           type(failure).__name__)
+                if end is FailedWrite.NOT_WRITTEN:
+                    words = NOT_DISARMED if step == "disarm" else NOT_SENT
+                    return jsonify({"error": words.format(port=port)}), 500
                 audit("arm_step", user=session.get("user"), port=port, step=step,
                       answered=False, not_known=True)
                 return jsonify({"error": NOT_KNOWN.format(port=port)}), 500

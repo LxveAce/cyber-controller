@@ -4,11 +4,33 @@ zero-byte failure. The fake connection records the bytes received without openin
 # ruff: noqa: F811 -- the fixtures are imported by name and taken as arguments
 from __future__ import annotations
 
-from src.core.serial_handler import nothing_written
-from tests.test_web_send_gate import _creds, rig, settings, socket_handlers  # noqa: F401
+import logging
+import random
+from types import SimpleNamespace
+
+import pytest
+import serial
+
+from src.core.action_resolver import FailedWrite, _not_written, failed_write
+from src.core.device_manager import SendRefused
+from src.core.serial_handler import (
+    WriteDisposition,
+    WriteErrorCode,
+    WriteReceipt,
+    nothing_written,
+)
+from tests.test_serial_write_receipt import _FakeSerial, _make_conn
+from tests.test_web_send_gate import (  # noqa: F401
+    PROMPT_LINE,
+    _creds,
+    rig,
+    settings,
+    socket_handlers,
+)
 
 MAY_HAVE_REACHED = ("The command may have reached COM7. The write began and then failed, so the "
-                    "app cannot tell. Check the board before you send it again.")
+                    "app cannot tell. Check what the board printed in the Terminal. Do not send "
+                    "the command again until you know the board's state.")
 
 
 def _interrupted(conn):
@@ -53,7 +75,8 @@ def test_a_command_whose_write_failed_after_it_began_may_have_reached_the_board_
 
     assert response.status_code == 502
     assert response.get_json() == {"status": "unknown", "port": "COM7",
-                                   "error": MAY_HAVE_REACHED}
+                                   "error": MAY_HAVE_REACHED,
+                                   "disposition": "delivery_uncertain"}
     assert conn.wire == ["help\n"]
     (record,) = _records(rig, "serial_command")
     assert (record["port"], record["command"], record["not_known"]) == ("COM7", "", "help")
@@ -175,6 +198,495 @@ def test_a_command_the_port_took_none_of_is_still_an_error_with_no_record(rig, m
     response = rig.post("/api/command", {"port": "COM7", "command": "help"})
 
     assert response.status_code == 500
-    assert response.get_json() == {"error": "internal error sending command"}
+    assert response.get_json() == {"error": "internal error sending command",
+                                   "disposition": "definitely_not_written"}
     assert conn.wire == []
     assert _records(rig, "serial_command") == []
+
+
+NONE_WRITTEN = WriteReceipt(
+    WriteDisposition.DEFINITELY_NOT_WRITTEN, 5, 0, WriteErrorCode.ZERO_WRITE)
+UNCERTAIN = WriteReceipt(WriteDisposition.DELIVERY_UNCERTAIN, 5, None, WriteErrorCode.WRITE_ERROR)
+WHOLE = WriteReceipt(WriteDisposition.HOST_WRITE_COMPLETE, 5, 5)
+
+
+class _DispositionRaises:
+    """Something in the place of a receipt whose disposition raises when it is read."""
+
+    @property
+    def disposition(self):
+        raise RuntimeError("no disposition here")
+
+
+class _ReceiptRaises(OSError):
+    """A failure whose receipt raises when it is read."""
+
+    @property
+    def receipt(self):
+        raise RuntimeError("no receipt here")
+
+
+class _ValueErrorReceiptRaises(ValueError):
+    """A ValueError whose receipt raises when it is read."""
+
+    receipt = _ReceiptRaises.receipt
+
+
+def _carrying(receipt, kind=OSError):
+    """A failure of the transport that carries *receipt* where the serial layer puts its own."""
+    failure = kind("the port went away")
+    failure.receipt = receipt
+    return failure
+
+
+RECEIPTS = {
+    "a receipt of no byte": (NONE_WRITTEN, True),
+    "a receipt of a write that may have gone": (UNCERTAIN, False),
+    "a receipt of a whole write": (WHOLE, False),
+    "None": (None, False),
+    "an object that is no receipt": (object(), False),
+    "a disposition that raises": (_DispositionRaises(), False),
+    "a disposition that is a word": (SimpleNamespace(disposition="definitely_not_written"), False),
+    "the member of no byte on something that is no receipt": (
+        SimpleNamespace(disposition=WriteDisposition.DEFINITELY_NOT_WRITTEN), False),
+}
+
+
+def _never_raising(read, failure):
+    """What *read* makes of *failure*, or the name of what it raised: a reading of a failed
+    write never raises."""
+    try:
+        return read(failure)
+    except Exception as error:
+        return f"raised {type(error).__name__}"
+
+
+@pytest.mark.parametrize("name", RECEIPTS)
+def test_only_a_receipt_of_the_serial_layer_proves_that_no_byte_was_written(name):
+    receipt, proves = RECEIPTS[name]
+
+    assert _never_raising(_not_written, _carrying(receipt)) is proves
+
+
+def test_a_failure_with_no_receipt_or_one_that_raises_proves_nothing():
+    assert _never_raising(_not_written, OSError("the port went away")) is False
+    assert _never_raising(_not_written, _ReceiptRaises("the port went away")) is False
+
+
+LINE = "join -a 3 -p hunter2"
+SECRET = "hunter2"
+MASKED = "join -a 3 -p [removed]"
+NO_CHANNEL = "The device on COM7 has no text command channel."
+GATED = "COM7 is waiting at its Dead Man's Switch prompt. Nothing was sent. Unlock the board first."
+BROADCAST_GATED = ("COM7 is waiting at its Dead Man's Switch prompt. Nothing was sent to any "
+                   "device. Unlock it or leave it out.")
+NOT_SURE = MAY_HAVE_REACHED
+CONTROL = ("Refusing to send command with embedded control character(s) ['0x1'] — possible "
+           "command injection")
+
+
+class _Port(_FakeSerial):
+    """A stand-in port under the real serial layer. It takes the first *takes* bytes of a write
+    (all of them for None), then raises *write_exc* if it was given one."""
+
+    def __init__(self, takes=None, **given):
+        super().__init__(**given)
+        self.takes = takes
+
+    def write(self, payload):
+        return super().write(payload[:self.takes])
+
+
+def _through_the_serial_layer(port):
+    """The connection's writes go through the real serial layer onto the port *port* makes.
+    What the port took is what reaches the wire."""
+    def install(_rig, conn, monkeypatch):
+        layer, _ = _make_conn(line_ending=conn.line_ending)
+        layer._serial = taker = port()
+
+        def write(text):
+            try:
+                layer.write(text)
+            finally:
+                conn.wire.extend(taken.decode() for taken in taker.writes)
+        monkeypatch.setattr(conn, "write", write)
+    return install
+
+
+def _raising(failure, took=0):
+    """The write puts the first *took* characters of the line on the wire, then raises what
+    *failure* makes of the line as it goes to the port."""
+    def install(_rig, conn, monkeypatch):
+        def write(text):
+            line = text + conn.line_ending
+            conn.wire.extend([line[:took]] if took else [])
+            raise failure(line)
+        monkeypatch.setattr(conn, "write", write)
+    return install
+
+
+def _refused_by_the_device_layer(rig, _conn, monkeypatch):
+    def send_text(*_args, **_kwargs):
+        raise SendRefused(NO_CHANNEL)
+    monkeypatch.setattr(rig.dm, "send_text", send_text)
+
+
+def _at_the_gate(_rig, conn, _monkeypatch):
+    conn.emit(PROMPT_LINE)
+
+
+class End:
+    """One way a write can end: *kind* is what the app must make of it (sent, refused, gated,
+    not_written or may_have_gone), *install* sets it up, *words* are a refusal's own."""
+
+    def __init__(self, kind, install=None, line=LINE, words=""):
+        self.kind, self.install, self.line, self.words = kind, install, line, words
+
+
+ENDS = {
+    "the port took the whole line": End("sent"),
+    "the device layer refused it": End("refused", _refused_by_the_device_layer, words=NO_CHANNEL),
+    "the board waits at its gate": End("gated", _at_the_gate),
+    "an OSError with a receipt of no byte": End("not_written", _raising(
+        lambda line: nothing_written(OSError("the port went away"), len(line)))),
+    "an OSError after two bytes": End("may_have_gone", _through_the_serial_layer(
+        lambda: _Port(2, write_exc=OSError("the port went away")))),
+    "a timeout after one byte": End("may_have_gone", _through_the_serial_layer(
+        lambda: _Port(1, write_exc=TimeoutError("the write timed out")))),
+    "a receipt that is no receipt": End("may_have_gone", _raising(
+        lambda _line: _carrying(object()), took=1)),
+    "a receipt whose disposition raises": End("may_have_gone", _raising(
+        lambda _line: _carrying(_DispositionRaises()), took=1)),
+    "a receipt whose disposition is a word": End("may_have_gone", _raising(
+        lambda _line: _carrying(SimpleNamespace(disposition="definitely_not_written")), took=1)),
+    "a receipt that raises when it is read": End("may_have_gone", _raising(
+        lambda _line: _ReceiptRaises("the port went away"), took=1)),
+    "a control character the serial layer refuses": End(
+        "refused", _through_the_serial_layer(_Port), line=LINE + "\x01", words=CONTROL),
+    "a ValueError after two bytes": End("may_have_gone", _through_the_serial_layer(
+        lambda: _Port(2, write_exc=ValueError("I/O operation on closed file")))),
+    "a ValueError whose receipt raises when it is read": End("may_have_gone", _raising(
+        lambda _line: _ValueErrorReceiptRaises("the port went away"), took=1)),
+}
+
+
+def _start(rig, monkeypatch, end):
+    conn = rig.open()
+    rig.start()
+    if end.install is not None:
+        end.install(rig, conn, monkeypatch)
+    return conn
+
+
+def _kept(rig, action):
+    """What the records of *action* hold of the line: (command, not_known, secret_removed)."""
+    return [(d.get("command"), d.get("not_known"), d.get("secret_removed"))
+            for d in _records(rig, action)]
+
+
+#: What each kind of end leaves in the record of its route.
+KEPT = {"sent": [(MASKED, None, True)], "may_have_gone": [("", MASKED, True)]}
+
+
+@pytest.mark.parametrize("name", ENDS)
+def test_each_end_of_a_console_command(rig, monkeypatch, caplog, name):
+    end = ENDS[name]
+    _start(rig, monkeypatch, end)
+
+    with caplog.at_level(logging.DEBUG):
+        response = rig.post("/api/command", {"port": "COM7", "command": end.line})
+
+    body = response.get_json(silent=True) or {}
+    assert (response.status_code, body.get("status"), body.get("error")) == {
+        "sent": (200, "sent", None),
+        "refused": (400, None, end.words),
+        "gated": (409, None, GATED),
+        "not_written": (500, None, "internal error sending command"),
+        "may_have_gone": (502, "unknown", NOT_SURE),
+    }[end.kind]
+    assert _kept(rig, "serial_command") == KEPT.get(end.kind, [])
+    assert SECRET not in str(rig.audit.records) + caplog.text
+    assert end.kind == "sent" or SECRET not in response.get_data(as_text=True)
+
+
+#: How much of its line each kind of end put on the wire, as the send's answer says it.
+WENT = {"sent": WriteDisposition.HOST_WRITE_COMPLETE,
+        "refused": WriteDisposition.DEFINITELY_NOT_WRITTEN,
+        "gated": WriteDisposition.DEFINITELY_NOT_WRITTEN,
+        "not_written": WriteDisposition.DEFINITELY_NOT_WRITTEN,
+        "may_have_gone": WriteDisposition.DELIVERY_UNCERTAIN}
+
+
+@pytest.mark.parametrize("name", ENDS)
+def test_each_end_of_a_console_command_says_how_much_of_its_line_went(rig, monkeypatch, name):
+    end = ENDS[name]
+    _start(rig, monkeypatch, end)
+
+    body = rig.post("/api/command", {"port": "COM7", "command": end.line}).get_json()
+
+    assert body.get("disposition") == WENT[end.kind]
+
+
+def test_a_command_that_waits_for_its_confirmation_says_that_none_of_it_went(rig):
+    conn = rig.open()
+    rig.start()
+
+    response = rig.post("/api/command", {"port": "COM7", "command": "attack -t deauth"})
+
+    assert (response.status_code, response.get_json().get("disposition")) == (
+        403, WriteDisposition.DEFINITELY_NOT_WRITTEN)
+    assert conn.wire == []
+
+
+@pytest.mark.parametrize("name", ENDS)
+def test_each_end_of_a_terminal_line(rig, socket_handlers, monkeypatch, caplog, name):
+    end = ENDS[name]
+    _start(rig, monkeypatch, end)
+
+    with caplog.at_level(logging.DEBUG):
+        emitted = rig.socket(socket_handlers["send_command"],
+                             {"port": "COM7", "command": end.line}, monkeypatch)
+
+    assert emitted == [("serial_output", {"port": "COM7", "line": {
+        "sent": f"> {end.line}",
+        "refused": f"[{end.words}]",
+        "gated": f"[{GATED}]",
+        "not_written": "[Error sending command]",
+        "may_have_gone": f"[{NOT_SURE}]",
+    }[end.kind]})]
+    assert _kept(rig, "serial_command_ws") == KEPT.get(end.kind, [])
+    assert SECRET not in str(rig.audit.records) + caplog.text
+    assert end.kind == "sent" or SECRET not in str(emitted)
+
+
+@pytest.mark.parametrize("name", ENDS)
+def test_each_end_of_a_broadcast_board(rig, monkeypatch, caplog, name):
+    end = ENDS[name]
+    _start(rig, monkeypatch, end)
+
+    with caplog.at_level(logging.DEBUG):
+        response = rig.post("/api/broadcast", {"ports": ["COM7"], "command": end.line})
+
+    body = response.get_json(silent=True) or {}
+    row = {"port": "COM7"}
+    assert (response.status_code, body.get("error"), body.get("sent"), body.get("unknown"),
+            body.get("failed"), body.get("results")) == {
+        "sent": (200, None, 1, 0, 0, [{**row, "status": "sent"}]),
+        "refused": (200, None, 0, 0, 1, [{**row, "error": end.words}]),
+        "gated": (409, BROADCAST_GATED, None, None, None, None),
+        "not_written": (200, None, 0, 0, 1, [{**row, "error": "internal error sending command"}]),
+        "may_have_gone": (200, None, 0, 1, 0, [{**row, "status": "unknown", "error": NOT_SURE}]),
+    }[end.kind]
+    assert _kept(rig, "serial_broadcast") == KEPT.get(end.kind, [])
+    assert SECRET not in str(rig.audit.records) + caplog.text
+    assert SECRET not in str(body.get("results"))
+
+
+#: Each way a transport can fail once the port was handed the write, under the real serial layer.
+AFTER_THE_PORT_TOOK_IT = {
+    "an OSError": lambda: _Port(write_exc=OSError("the port went away")),
+    "a TimeoutError": lambda: _Port(1, write_exc=TimeoutError("the write timed out")),
+    "a ValueError": lambda: _Port(2, write_exc=ValueError("I/O operation on closed file")),
+    "the serial library's own": lambda: _Port(write_exc=serial.SerialException("WriteFile failed")),
+    "the serial library's timeout": lambda: _Port(
+        2, write_exc=serial.SerialTimeoutException("Write timeout")),
+    "an error of another kind": lambda: _Port(write_exc=KeyError("handle")),
+    "a short count": lambda: _Port(2),
+    "a count that is no count": lambda: _Port(reported=None),
+    "a failed flush": lambda: _Port(flush_exc=OSError("the flush failed")),
+    "a ValueError in the flush": lambda: _Port(
+        flush_exc=ValueError("I/O operation on closed file")),
+}
+
+
+@pytest.mark.parametrize("name", AFTER_THE_PORT_TOOK_IT)
+def test_every_failure_after_the_port_took_the_write_carries_its_receipt(name):
+    layer, _ = _make_conn()
+    layer._serial = port = AFTER_THE_PORT_TOOK_IT[name]()
+
+    with pytest.raises(Exception) as raised:
+        layer.write("help")
+
+    assert port.writes, "the port was handed the write"
+    assert type(raised.value.receipt) is WriteReceipt
+    assert raised.value.receipt.disposition is WriteDisposition.DELIVERY_UNCERTAIN
+    assert failed_write(raised.value) is FailedWrite.MAY_HAVE_GONE
+
+
+def test_a_port_that_took_no_byte_of_the_write_says_so_in_its_receipt():
+    layer, _ = _make_conn()
+    layer._serial = _Port(0)
+
+    with pytest.raises(Exception) as raised:
+        layer.write("help")
+
+    assert raised.value.receipt == WriteReceipt(
+        WriteDisposition.DEFINITELY_NOT_WRITTEN, 5, 0, WriteErrorCode.ZERO_WRITE)
+    assert failed_write(raised.value) is FailedWrite.NOT_WRITTEN
+
+
+def test_a_port_that_is_not_open_is_handed_nothing_and_says_so_in_its_receipt():
+    layer, port = _make_conn()
+    port.is_open = False
+
+    with pytest.raises(RuntimeError) as raised:
+        layer.write("help")
+
+    assert port.writes == []
+    assert failed_write(raised.value) is FailedWrite.NOT_WRITTEN
+
+
+#: The lines the serial layer refuses before the port, with the encoding of the connection.
+BEFORE_THE_PORT = {
+    "a control character": ("help\x01", "utf-8"),
+    "a character its encoding has not": ("café", "ascii"),
+}
+
+
+@pytest.mark.parametrize("name", BEFORE_THE_PORT)
+def test_a_line_the_serial_layer_cannot_send_is_refused_before_the_port_with_no_receipt(name):
+    line, encoding = BEFORE_THE_PORT[name]
+    layer, port = _make_conn(encoding=encoding)
+
+    with pytest.raises(ValueError) as raised:
+        layer.write(line)
+
+    assert port.writes == []
+    assert not hasattr(raised.value, "receipt")
+    assert failed_write(raised.value) is FailedWrite.REFUSED
+
+
+#: A failure, by its receipt first and its kind only when it has none.
+FAILURES = {
+    "a refusal of the device layer": (lambda: SendRefused(NO_CHANNEL), FailedWrite.REFUSED),
+    "a ValueError with no receipt": (lambda: ValueError(CONTROL), FailedWrite.REFUSED),
+    "a UnicodeEncodeError with no receipt": (
+        lambda: UnicodeEncodeError("ascii", "café", 3, 4, "ordinal not in range(128)"),
+        FailedWrite.REFUSED),
+    "an OSError with no receipt": (lambda: OSError("lost"), FailedWrite.MAY_HAVE_GONE),
+    "a RuntimeError with no receipt": (lambda: RuntimeError("lost"), FailedWrite.MAY_HAVE_GONE),
+    "an OSError with a receipt of no byte": (
+        lambda: _carrying(NONE_WRITTEN), FailedWrite.NOT_WRITTEN),
+    "a ValueError with a receipt of no byte": (
+        lambda: _carrying(NONE_WRITTEN, ValueError), FailedWrite.NOT_WRITTEN),
+    "a refusal with a receipt of no byte": (
+        lambda: _carrying(NONE_WRITTEN, SendRefused), FailedWrite.NOT_WRITTEN),
+    "a ValueError with a receipt of a write that may have gone": (
+        lambda: _carrying(UNCERTAIN, ValueError), FailedWrite.MAY_HAVE_GONE),
+    "a refusal with a receipt of a write that may have gone": (
+        lambda: _carrying(UNCERTAIN, SendRefused), FailedWrite.MAY_HAVE_GONE),
+    "a ValueError with a receipt of a whole write": (
+        lambda: _carrying(WHOLE, ValueError), FailedWrite.MAY_HAVE_GONE),
+    "a ValueError with None for a receipt": (
+        lambda: _carrying(None, ValueError), FailedWrite.MAY_HAVE_GONE),
+    "a ValueError with an object for a receipt": (
+        lambda: _carrying(object(), ValueError), FailedWrite.MAY_HAVE_GONE),
+    "a ValueError whose receipt's disposition raises": (
+        lambda: _carrying(_DispositionRaises(), ValueError), FailedWrite.MAY_HAVE_GONE),
+    "a ValueError whose receipt's disposition is a word": (
+        lambda: _carrying(SimpleNamespace(disposition="definitely_not_written"), ValueError),
+        FailedWrite.MAY_HAVE_GONE),
+    "a ValueError whose receipt raises when it is read": (
+        lambda: _ValueErrorReceiptRaises("lost"), FailedWrite.MAY_HAVE_GONE),
+}
+
+
+@pytest.mark.parametrize("name", FAILURES)
+def test_a_failed_write_is_read_by_its_receipt_before_its_kind(name):
+    failure, reading = FAILURES[name]
+
+    assert _never_raising(failed_write, failure()) is reading
+
+
+KINDS = (OSError, TimeoutError, ValueError, serial.SerialException, RuntimeError, KeyError)
+UNREADABLE = (object(), _DispositionRaises(), SimpleNamespace(disposition="definitely_not_written"))
+
+
+class _Drawn:
+    """One end of a write drawn by chance, and what happened at its stand-in port."""
+
+    def __init__(self, chance, rig, conn, patch):
+        self.port = None
+        self.raised = False
+        if chance.random() < 0.1:
+            self.line = LINE
+            _refused_by_the_device_layer(rig, conn, patch)
+            return
+        self.line = LINE + ("\x01" if chance.random() < 0.15 else "")
+        given = {}
+        where = chance.choice(["nowhere", "nowhere", "write", "flush", "count"])
+        if where == "count":
+            given["reported"] = chance.choice([None, -1, "2"])
+        elif where != "nowhere":
+            given[f"{where}_exc"] = chance.choice(KINDS)("the port failed")
+        self.port = _Port(chance.choice([None, None, 0, 1, 2, len(LINE)]), **given)
+        unreadable = chance.choice(UNREADABLE) if chance.random() < 0.25 else None
+        layer, _ = _make_conn(line_ending=conn.line_ending)
+        layer._serial = self.port
+
+        def write(text):
+            try:
+                layer.write(text)
+            except Exception as failure:
+                self.raised = True
+                if unreadable is not None and self.port.writes:
+                    failure.receipt = unreadable
+                raise
+        patch.setattr(conn, "write", write)
+
+    def truth(self):
+        """The answers that are true of this end, by what the port was handed and took alone."""
+        if self.port is None or not self.port.writes:
+            return {"refused"}
+        if not self.raised:
+            return {"sent"}
+        if sum(map(len, self.port.writes)):
+            return {"may_have_gone"}
+        return {"not_written", "may_have_gone"}
+
+
+def _console_kind(rig, line, _patch, _handlers):
+    response = rig.post("/api/command", {"port": "COM7", "command": line})
+    body = response.get_json(silent=True)
+    if body is None:
+        return "outside"
+    return {(200, "sent"): "sent", (400, None): "refused", (500, None): "not_written",
+            (502, "unknown"): "may_have_gone"}.get(
+        (response.status_code, body.get("status")), "outside")
+
+
+def _terminal_kind(rig, line, patch, handlers):
+    emitted = rig.socket(handlers["send_command"], {"port": "COM7", "command": line}, patch)
+    (said,) = [data["line"] for event, data in emitted if event == "serial_output"]
+    return ("sent" if said == f"> {line}" else "not_written" if said == "[Error sending command]"
+            else "may_have_gone" if said == f"[{NOT_SURE}]" else "refused")
+
+
+def _broadcast_kind(rig, line, _patch, _handlers):
+    (row,) = rig.post("/api/broadcast", {"ports": ["COM7"], "command": line}).get_json()["results"]
+    return ("sent" if row.get("status") == "sent" else "may_have_gone"
+            if row.get("status") == "unknown" else "not_written"
+            if row["error"] == "internal error sending command" else "refused")
+
+
+ROUTES = {"serial_command": _console_kind, "serial_command_ws": _terminal_kind,
+          "serial_broadcast": _broadcast_kind}
+
+
+@pytest.mark.parametrize("seed", [9, 81, 2026])
+def test_no_drawn_end_of_a_write_is_answered_against_what_the_port_took(
+        rig, socket_handlers, monkeypatch, seed):
+    chance = random.Random(seed)
+    conn = _start(rig, monkeypatch, ENDS["the port took the whole line"])
+    seen = set()
+    for _ in range(40):
+        action = chance.choice(list(ROUTES))
+        before = len(_records(rig, action))
+        with monkeypatch.context() as patch:
+            drawn = _Drawn(chance, rig, conn, patch)
+            kind = ROUTES[action](rig, drawn.line, patch, socket_handlers)
+        assert kind in drawn.truth(), (action, drawn.line, kind, drawn.truth())
+        kept = _records(rig, action)[before:]
+        assert len(kept) == (kind in ("sent", "may_have_gone")), (action, kind, kept)
+        seen |= drawn.truth()
+    assert seen >= {"sent", "refused", "not_written", "may_have_gone"}

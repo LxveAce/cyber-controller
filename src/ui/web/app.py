@@ -50,7 +50,7 @@ from flask_socketio import SocketIO, emit
 
 from src.config import settings as app_settings
 from src.core import flash_backends, flash_badges, host_shell, node_provision, tool_process
-from src.core.action_resolver import _not_written
+from src.core.action_resolver import FailedWrite, failed_write
 from src.core.channel_survey import survey_channels
 from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
@@ -3051,33 +3051,44 @@ def create_app(
                             doubt=watch.doubt if watch else (), relay=bool(watch and watch.relay))
         return 409, {"error": str(refusal), "gated": True, "gate": _gate_body(port)}
 
+    def _none_of_it_went(answer: tuple[int, dict]) -> tuple[int, dict]:
+        """*answer* to a line held back before the port, saying that none of it went. Not said
+        in ``_gated`` itself: a target action stopped at a gate may have sent lines before."""
+        status, body = answer
+        return status, {**body, "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
+
     def _send(port: str, command: str, confirmed: bool, *,
               origin: Origin = Origin.PERSON) -> tuple[int, dict]:
         """Gate and send one command. Returns the HTTP status and body for the caller to relay.
-        A sent command's body has a ``note`` when the board's command line was not open for
-        it: a Flipper whose DTR line is low. A survey's line is sent as a step of the run a
-        person started, and a broadcast's as a line to several boards (*origin*)."""
+        Every body says under ``disposition`` how much of the line went to the port, as a
+        ``WriteDisposition``: none of it, maybe some, or all of it. A sent command's body has a
+        ``note`` when the board's command line was not open for it: a Flipper whose DTR line is
+        low. A survey's line is sent as a step of the run a person started, and a broadcast's as
+        a line to several boards (*origin*)."""
         if device_manager.gate(port) is not None:
-            return _gated(port)
+            return _none_of_it_went(_gated(port))
         danger = _danger_of(command, port)
         if _needs_confirm(danger) and not confirmed:
-            return 403, _confirm_body(
-                danger, command, "This command is dangerous. Confirm it to send it.", port)
+            return _none_of_it_went((403, _confirm_body(
+                danger, command, "This command is dangerous. Confirm it to send it.", port)))
         try:
             # Every path through here starts at a person's own request.
             heard = device_manager.send_text(port, command, origin=origin)
         except PortGated:
-            return _gated(port)
-        except (SendRefused, ValueError) as refusal:
-            # A control character in the command, no live connection, or no text channel. The
-            # message names the reason and carries nothing sensitive.
-            return 400, {"error": str(refusal)}
+            return _none_of_it_went(_gated(port))
         except Exception as failure:
+            end = failed_write(failure)
+            if end is FailedWrite.REFUSED:
+                # Pre-write refusals identify the problem without exposing command text.
+                return 400, {"error": str(failure),
+                             "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
             log.exception("serial command failed on %s", port)
-            if _not_written(failure):
-                return 500, {"error": "internal error sending command"}
+            if end is FailedWrite.NOT_WRITTEN:
+                return 500, {"error": "internal error sending command",
+                             "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
             return 502, {"status": "unknown", "port": port,
-                         "error": SENT_NOT_KNOWN.format(port=port)}
+                         "error": SENT_NOT_KNOWN.format(port=port),
+                         "disposition": WriteDisposition.DELIVERY_UNCERTAIN}
         # Record only after sending. A recorder fault mustn't invite the user to
         # repeat a command that already went out.
         try:
@@ -3085,7 +3096,8 @@ def create_app(
                 socketio.emit("macro_recording", macro_recorder.recording_status())
         except Exception:
             log.exception("recording a command sent to %s failed", port)
-        sent = {"status": "sent", "port": port, "command": command}
+        sent = {"status": "sent", "port": port, "command": command,
+                "disposition": WriteDisposition.HOST_WRITE_COMPLETE}
         return 200, sent if heard else {**sent, "note": FLIPPER_LINE_LOW.format(port=port)}
 
     @app.route("/api/command", methods=["POST"])

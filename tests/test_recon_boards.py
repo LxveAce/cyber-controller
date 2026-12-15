@@ -150,6 +150,35 @@ def test_a_wifi_survey_with_a_board_from_start_to_stop(bench):
     assert rig.pool.count == 5, "the shared target list no longer gets what a board sees"
 
 
+ORDINARY = {"wifi": (WIFI, "scanall", START_LINE),
+            "bluetooth": (BLUETOOTH, "sniffbt", "StartingBluetooth scan. Stop with stopscan")}
+
+
+@pytest.mark.parametrize("mode", ORDINARY)
+def test_a_survey_the_board_starts_and_stops_is_saved_as_done_with_nothing_to_warn_of(
+        bench, mode):
+    body, command, start = ORDINARY[mode]
+    rig = bench({"SIM7": Marauder(screen=True)})
+
+    started = rig.post("/api/recon/scans", body)
+    assert started.status_code == 202, started.get_json()
+    scan_id = started.get_json()["scan"]["id"]
+    output = f"/api/recon/scans/{scan_id}/output"
+    wait_until(lambda: start in rig.client.get(output).get_json()["text"])
+    assert rig.post(f"/api/recon/scans/{scan_id}/cancel").status_code == 200
+    wait_until(lambda: scan_id not in rig.service._live)
+
+    saved = rig.scan(scan_id)["scan"]
+    assert (saved["state"], saved["message"], saved["warnings"], saved["command"],
+            saved["scanner"]) == ("done", "", [], command, "ESP32 Marauder on SIM7")
+    assert rig.conns["SIM7"].written == [command + "\n", "stopscan\n"]
+    text = rig.client.get(output).get_json()["text"]
+    assert ["#" + command, start, "#stopscan", "Stopping WiFi tran/recv"] == [
+        line for line in text.splitlines()
+        if line in ("#" + command, start, "#stopscan", "Stopping WiFi tran/recv")]
+    assert rig.conns["SIM7"].listener_errors == []
+
+
 def test_a_survey_does_not_stop_a_scan_that_somebody_else_started(bench, monkeypatch):
     rig = bench()
     board = rig.conns["SIM7"].board
