@@ -605,6 +605,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - An Nmap scan whose tool ends between exit checks now keeps its hosts and reports the exit code. If the code cannot be read after the tool ends, the scan fails with that uncertainty in its message.
 - On the desktop, if work that started late held the window open after "Close when this work is safe to leave", choosing it again now closes the window when that work ends. Before, the wait ended and the window stayed open.
 - Identify says a Flipper Zero's DTR line fell only when the port accepted high and then low. If the port refused low, the note says the app asked for low while the port's last accepted setting is high. The Identify panel shows this note beside its button.
+- On Windows, access-gate files and the app's data folder lose explicit grants to other accounts when their permissions are hardened. Only the current account and SYSTEM remain.
 
 ## [2.0.1] — 2026-09-04
 
