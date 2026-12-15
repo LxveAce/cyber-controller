@@ -20,7 +20,7 @@ import inspect
 import os
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 from src.core import flash_core, tool_process
@@ -480,13 +480,28 @@ def run_cli(argv: list[str] | None = None) -> int:
             print("      Not confirmed — reverting to armed=0 (disarmed, safe).")
             cfg.armed = 0
 
+    out = os.path.abspath("suicide_bundle")
     pw = getpass.getpass("  Set boot password: ")
     pw2 = getpass.getpass("  Confirm password: ")
     if not pw or pw != pw2:
         print("Passwords empty or do not match — aborted.")
         return 2
-    out = os.path.abspath("suicide_bundle")
+
+    print("\nReview the complete provisioning choice before creating a bundle:")
+    for field in fields(cfg):
+        print(f"  {field.name}: {getattr(cfg, field.name)}")
+    print(f"  wipe tier: {'T2 permanent brick' if cfg.brick else 'T1 reflashable'}")
+    if cfg.build_dir:
+        print("  bundle mode: include firmware images from the build directory")
+    else:
+        print("  bundle mode: guardcfg-only preview, not flashable")
+    print(f"  output: {out}")
+    print("  boot password: set (hidden)")
+    print("  No bundle has been created yet.")
     try:
+        if input("  Type CREATE to make this bundle, or CANCEL to stop: ").strip() != "CREATE":
+            print("Provisioning cancelled. No bundle created.")
+            return 2
         out_dir, manifest, warnings = build(cfg, pw, out)
     except Exception as exc:
         print(f"Provisioning failed: {exc}")

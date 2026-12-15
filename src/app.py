@@ -78,7 +78,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Run the Dead Man's Switch password & duress setup (host-side provisioning) and exit. "
              "Collects a boot password (hashed host-side, never stored) + arm/wipe config and bakes "
-             "the guardcfg bundle. Owner-only defensive use.",
+             "the guardcfg bundle after a full review and explicit confirmation. "
+             "Owner-only defensive use.",
     )
     parser.add_argument(
         "--create-physical-key",
