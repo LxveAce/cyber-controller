@@ -12,7 +12,7 @@ from src.core.deadman_auth import GateWatch
 from src.core.device_manager import RELAY_STOP_HELD, Origin, PortRunning, PortState, stop_held
 from src.protocols import PROTOCOL_DISPLAY_NAMES
 from tests.support.sim_gate import PROMPT
-from tests.test_broadcast import _Bus
+from tests.test_broadcast import _Bus, joined_to_the_end  # noqa: F401
 from tests.test_first_sighting_names_no_firmware_from_two import (
     BW16,
     CONTESTED,
@@ -234,7 +234,8 @@ def test_a_board_at_a_gate_in_doubt_is_held_as_before(bench):
     told_beside(other)
 
 
-def test_a_port_held_by_another_run_the_whole_wait_did_not_go_as_before(bench, monkeypatch):
+def test_a_port_held_by_another_run_the_whole_wait_did_not_go_as_before(
+        bench, monkeypatch, joined_to_the_end):  # noqa: F811
     monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
     board = bench.plug(PORT, "marauder", known=False)
     real = bench.dm.hold
