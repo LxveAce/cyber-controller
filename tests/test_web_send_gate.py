@@ -1348,7 +1348,8 @@ def test_a_safe_rule_does_not_arm_the_lamp(rig, monkeypatch):
     hub, conn, _emitted = _rules(rig, monkeypatch)
     assert _add_rule(rig, "channel -s {channel}").get_json()["enabled"] is True
     assert _state(rig) == {"armed": False, "sure": True, "armed_rules": [], "gates": [],
-                           "armed_boards": [], "still_running": [], "not_known": []}
+                           "unlocks_not_known": [], "armed_boards": [], "still_running": [],
+                           "not_known": []}
     _see_ap(rig)
     assert conn.wire == ["channel -s 6\n"]
     hub.close()

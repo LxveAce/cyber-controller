@@ -579,8 +579,12 @@ def test_a_write_that_failed_in_the_app_is_not_known(ws, waits, caplog):
     assert board.wire[-1] == f"arm {CODE}\n"
     assert CODE not in caplog.text
     assert "arm step confirm on COM7 failed in the app (OSError)" in caplog.text
-    assert [record["step"] for record in arm_records(ws)] == ["request"], (
-        "a line that may be on the wire with no answer is no record of a step")
+    request, confirm = arm_records(ws)
+    assert request["step"] == "request"
+    assert (confirm["step"], confirm["answered"], confirm["not_known"]) == (
+        "confirm", False, True), "a line that may be on the wire is recorded as not known"
+    assert "said" not in confirm
+    assert CODE not in str(ws.audit.records)
 
 
 def test_a_disarm_the_board_did_not_answer_leaves_it_armed_everywhere(ws, waits):

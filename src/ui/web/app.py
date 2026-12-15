@@ -50,6 +50,7 @@ from flask_socketio import SocketIO, emit
 
 from src.config import settings as app_settings
 from src.core import flash_backends, flash_badges, host_shell, node_provision, tool_process
+from src.core.action_resolver import _not_written
 from src.core.channel_survey import survey_channels
 from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
@@ -114,6 +115,19 @@ def _world_outline_response(maps_dir: "Path | None" = None):
 
 _MAX_CONTENT_LENGTH = 256 * 1024
 _MAX_COMMAND_LEN = 256
+SENT_NOT_KNOWN = ("The command may have reached {port}. The write began and then failed, so the "
+                  "app cannot tell. Check the board before you send it again.")
+#: A failed write may still count toward erasing the board. The failure also
+#: puts the connection in an error state, so the gate disappears until reconnect.
+GATE_NOT_KNOWN = (
+    "The password may have reached the Dead Man's Switch gate on {port}, and the gate may have "
+    "counted it as a wrong attempt. The write began and then failed, so the app cannot tell. "
+    "The gate erases the board after {most} wrong ones. Do not type the password again yet. "
+    "The connection to {port} failed with the write, and the app shows no gate for {port} "
+    "until it is connected again. Connect {port} again and read what the board prints first: "
+    "its prompt again, or the attempts it has left. If it prints nothing, check the board "
+    "itself before you try again.")
+GATE_NOT_SENT = "No byte of the password was sent to {port}. Check the connection, then try again."
 _MAX_LABEL_LEN = 64
 
 
@@ -3018,9 +3032,12 @@ def create_app(
             # A control character in the command, no live connection, or no text channel. The
             # message names the reason and carries nothing sensitive.
             return 400, {"error": str(refusal)}
-        except Exception:
+        except Exception as failure:
             log.exception("serial command failed on %s", port)
-            return 500, {"error": "internal error sending command"}
+            if _not_written(failure):
+                return 500, {"error": "internal error sending command"}
+            return 502, {"status": "unknown", "port": port,
+                         "error": SENT_NOT_KNOWN.format(port=port)}
         # Record only after sending. A recorder fault mustn't invite the user to
         # repeat a command that already went out.
         try:
@@ -3059,7 +3076,15 @@ def create_app(
         status, body = _send(port, command, _confirmed(data))
         if status == 200:
             _audit_command("serial_command", command, user=session.get("user"), port=port)
+        elif body.get("status") == "unknown":
+            _audit_command("serial_command", [], user=session.get("user"), port=port,
+                           not_known=[command])
         return jsonify(body), status
+
+    #: For each port whose last unlock broke after its write began, what a person is told of it.
+    #: Kept until an unlock of the port gets the board's own answer, and only while the app runs:
+    #: the activity log keeps the record.
+    unlocks_not_known: dict[str, str] = {}
 
     @app.route("/api/device/gate-unlock", methods=["POST"])
     @requires_auth
@@ -3069,11 +3094,14 @@ def create_app(
 
         The password goes to the board in a single line and nowhere else: not the log, not the
         audit trail, not the response. The audit record says only that an unlock was attempted on
-        the port and whether the board reported success.
+        the port and whether the board reported success, or that the app cannot tell whether the
+        password reached it.
 
         ``status`` is ``unlocked``, ``refused``, ``no-answer``, ``not-sure`` for a node port's
         printed answer, or ``erase-asked`` when the board took the line for a request to erase
-        and now asks for the password to confirm it. A board already asking gets nothing: 409."""
+        and now asks for the password to confirm it. A board already asking gets nothing: 409.
+        A write that began and then failed is ``unknown``, 502: the gate may have counted it, and
+        the safety state says so for the port until the board answers an unlock of it."""
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
@@ -3088,24 +3116,35 @@ def create_app(
         if flash_engine.is_port_busy(port):
             return jsonify({"error": flash_engine.busy_words(
                 port, f"Port {port} is busy with a flash operation")}), 409
-        from src.core.deadman_auth import UNLOCKED
+        from src.core.deadman_auth import ERASE_ASKED, MOST_WRONG, REFUSED, UNLOCKED
 
         try:
             answer = device_manager.unlock_gate(port, password)
         except SendRefused as refusal:
             return jsonify({"error": str(refusal)}), 409
-        except ValueError:
-            # The serial layer's message describes the offending characters. Say less.
-            return jsonify({"error": "The password has a character that cannot be sent to the "
-                                     "board. Nothing was sent."}), 400
         except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, ValueError) and not hasattr(exc, "receipt"):
+                # A refusal can quote the offending characters. Keep them out of the reply.
+                # Transport errors carry a receipt for the write.
+                return jsonify({"error": "The password has a character that cannot be sent to "
+                                         "the board. Nothing was sent."}), 400
             # Name the failure without its text or traceback, so nothing typed here reaches the log.
             log.error("gate unlock failed on %s (%s)", port, type(exc).__name__)
-            return jsonify({"error": "internal error sending the unlock"}), 500
+            if _not_written(exc):
+                return jsonify({"error": GATE_NOT_SENT.format(port=port)}), 500
+            _audit("gate_unlock", user=session.get("user"), port=port, not_known=True)
+            words = GATE_NOT_KNOWN.format(port=port, most=MOST_WRONG)
+            unlocks_not_known[port] = words
+            return jsonify({"status": "unknown", "error": words}), 502
         unlocked = answer == UNLOCKED
         _audit("gate_unlock", user=session.get("user"), port=port, unlocked=unlocked)
-        return jsonify({"status": answer or "no-answer", "unlocked": unlocked,
-                        "gate": _gate_body(port)})
+        gate = _gate_body(port)
+        # Only the board's own answer tells a person where the gate stands. A refusal says it
+        # with the attempts left; the prompt again alone does not.
+        if answer in (UNLOCKED, ERASE_ASKED) or (
+                answer == REFUSED and gate is not None and gate["attempts_left"] is not None):
+            unlocks_not_known.pop(port, None)
+        return jsonify({"status": answer or "no-answer", "unlocked": unlocked, "gate": gate})
 
     @app.route("/api/safety-state")
     @requires_auth
@@ -3116,7 +3155,9 @@ def create_app(
         ``armed_boards`` lists the connected boards that say they are armed or wait for their
         arm code, ``still_running`` those attacks, which a disarm does not end, and
         ``not_known`` each board the app cannot be sure of, with why in words. ``gates`` lists
-        the boards waiting at a Dead Man's Switch prompt, with what each printed."""
+        the boards waiting at a Dead Man's Switch prompt, with what each printed, and
+        ``unlocks_not_known`` each port whose last unlock may have reached its gate and counted,
+        with what a person is told, whether or not the port is connected or gated now."""
         armed_rules = _armed_rules()
         gates = [gate for gate in (_gate_body(d.port) for d in device_manager.list_devices())
                  if gate is not None]
@@ -3125,6 +3166,8 @@ def create_app(
         armed = (bool(armed_rules) or any(b["state"] == "armed" for b in boards["armed_boards"])
                  or bool(boards["still_running"]) or not sure)
         return jsonify({"armed": armed, "sure": sure, "armed_rules": armed_rules, "gates": gates,
+                        "unlocks_not_known": [{"port": port, "words": words} for port, words
+                                              in list(unlocks_not_known.items())],
                         **boards})
 
     @app.route("/api/broadcast", methods=["POST"])
@@ -3174,7 +3217,7 @@ def create_app(
                 "This command transmits. Confirm authorized use to broadcast it.")), 403
 
         results = []
-        sent = 0
+        sent = unknown = 0
         known = _known_ports(ports)
         for port in ports:
             if port not in known:
@@ -3198,12 +3241,17 @@ def create_app(
                     said["note"] = body["note"]
                 results.append(said)
                 sent += 1
+            elif body.get("status") == "unknown":
+                _audit_command("serial_broadcast", [], user=session.get("user"), port=port,
+                               offensive=offensive, not_known=[command])
+                results.append({"port": port, "status": "unknown", "error": body["error"]})
+                unknown += 1
             else:
                 results.append({"port": port, "error": body["error"]})
 
         return jsonify({
-            "command": command, "offensive": offensive,
-            "sent": sent, "failed": len(ports) - sent, "results": results,
+            "command": command, "offensive": offensive, "sent": sent, "unknown": unknown,
+            "failed": len(ports) - sent - unknown, "results": results,
         })
 
     def _json_body() -> dict:
@@ -3978,6 +4026,10 @@ def create_app(
             emit("serial_output", {"port": port, "line": f"> {command}"})
             if "note" in body:
                 emit("serial_output", {"port": port, "line": f"[{body['note']}]"})
+        elif body.get("status") == "unknown":
+            _audit_command("serial_command_ws", [], user=session.get("user"), port=port,
+                           not_known=[command])
+            emit("serial_output", {"port": port, "line": f"[{body['error']}]"})
         elif body.get("needs_confirm"):
             emit("confirm_required", {"port": port, "command": command,
                                       "danger": body["danger"], "label": body["label"]})

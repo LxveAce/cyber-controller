@@ -22,6 +22,36 @@ test('a command is shown as it was recorded, and says when a password was left o
     'Sent to COM8, as one of several boards: stopscan');
 });
 
+test('a command that may have reached the board says the app cannot tell, never that it was sent', () => {
+  const unsure = ' The write began and then failed, so the app cannot tell whether it reached the board.';
+  assert.equal(says('serial_command', { ip: '127.0.0.1', port: 'COM7', command: '', not_known: 'help' }),
+    'Tried to send to COM7: help.' + unsure);
+  assert.equal(says('serial_command_ws', { port: 'COM7', command: '', not_known: 'help' }),
+    'Tried to send to COM7: help.' + unsure);
+  assert.equal(says('serial_broadcast', { port: 'COM8', command: '', not_known: 'stopscan', offensive: false }),
+    'Tried to send to COM8, as one of several boards: stopscan.' + unsure);
+  assert.equal(says('serial_command', { port: 'COM7', command: '', not_known: 'join -a 3 -p [removed]',
+    secret_removed: true }),
+  'Tried to send to COM7: join -a 3 -p [removed] (a password was left out of this record).' + unsure);
+  assert.equal(says('serial_command', { port: 'COM7', command: 'help', not_known: '' }), 'Sent to COM7: help');
+});
+
+test('an arm step that may have reached the board says which step, and that the app cannot tell', () => {
+  const unsure = ' The write began and then failed, so the app cannot tell whether it reached the board.';
+  const at = { ip: '127.0.0.1', user: 'admin', port: 'COM7', answered: false, not_known: true };
+  assert.equal(says('arm_step', { ...at, step: 'disarm' }), 'Tried to send disarm to COM7.' + unsure);
+  assert.equal(says('arm_step', { ...at, step: 'confirm' }), 'Tried to send an arm code to COM7.' + unsure);
+  assert.equal(says('arm_step', { ...at, step: 'request' }),
+    'Tried to send a request for an arm code to COM7.' + unsure);
+  assert.equal(says('arm_step', { ...at, step: 'status' }),
+    'Tried to send a question about its arm state to COM7.' + unsure);
+  assert.equal(says('arm_step', { ...at, step: 'constructor' }),
+    'Tried to send a step of the arm gate to COM7.' + unsure);
+  assert.equal(says('arm_step', { step: 'disarm', not_known: true }), 'Tried to send disarm to a board.' + unsure);
+  assert.equal(says('arm_step', { ...at, step: 'disarm', not_known: 'yes' }),
+    'Sent disarm to COM7. The board did not answer about its arm state.');
+});
+
 test('the access gate is told apart from a board\'s Dead Man\'s Switch', () => {
   assert.equal(says('access_gate_unlocked', { by: 'password' }), 'The access gate was passed with the password.');
   assert.equal(says('access_gate_unlocked', { by: 'password and key' }),
@@ -33,6 +63,17 @@ test('the access gate is told apart from a board\'s Dead Man\'s Switch', () => {
     "Answered the Dead Man's Switch on COM7. The board unlocked.");
   assert.equal(says('gate_unlock', { port: 'COM7', unlocked: false }),
     "Answered the Dead Man's Switch on COM7. The board did not unlock.");
+});
+
+test('an unlock that may have reached the gate says the app cannot tell and that it may have counted', () => {
+  const unsure = ' The write began and then failed, so the app cannot tell whether the password reached ' +
+    'the board, and the gate may have counted it as a wrong attempt.';
+  assert.equal(says('gate_unlock', { ip: '127.0.0.1', user: 'admin', port: 'COM3', not_known: true }),
+    "Tried to answer the Dead Man's Switch on COM3." + unsure);
+  assert.equal(says('gate_unlock', { not_known: true }), "Tried to answer the Dead Man's Switch." + unsure);
+  assert.equal(says('gate_unlock', { port: 'COM3', not_known: 'yes' }), "Answered the Dead Man's Switch on COM3.");
+  assert.equal(says('gate_unlock', { port: 'COM3', unlocked: true, not_known: false }),
+    "Answered the Dead Man's Switch on COM3. The board unlocked.");
 });
 
 test('a start that was refused says why, and a reason with no words is still shown', () => {

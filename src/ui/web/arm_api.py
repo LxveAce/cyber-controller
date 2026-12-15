@@ -158,6 +158,8 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
                 # Log only the exception type so the code stays out of the log.
                 log.error("arm step %s on %s failed in the app (%s)", step, port,
                           type(failure).__name__)
+                audit("arm_step", user=session.get("user"), port=port, step=step,
+                      answered=False, not_known=True)
                 return jsonify({"error": NOT_KNOWN.format(port=port)}), 500
             answered = answered_within(lambda: device.arm_said != before, ANSWER_WAIT_S)
         # Another state report can arrive during the wait. Record only the state we accepted.

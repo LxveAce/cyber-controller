@@ -427,14 +427,34 @@
       (gate.relay ? "The port printed " : "The firmware reports ") + gate.attempts_left +
       (gate.attempts_left === 1 ? " attempt" : " attempts") + " left." : "";
   }
+  // An unlock whose write broke may have reached the gate and counted. The server says so for the
+  // port until the board answers an unlock of it, and the gate panel goes with the connection, so
+  // the words are shown here, whichever board is selected, with the port's connection as the
+  // device list last read it.
+  var unlockNotKnown = document.getElementById("unlock-not-known");
+  function unlocksNotKnown() {
+    return Array.isArray(safetyState.unlocks_not_known) ? safetyState.unlocks_not_known : [];
+  }
+  function renderUnlocksNotKnown() {
+    if (!unlockNotKnown) return;
+    var said = unlocksNotKnown();
+    unlockNotKnown.hidden = !said.length;
+    unlockNotKnown.textContent = said.map(function (n) {
+      var dev = lastDevices.filter(function (d) { return d.port === n.port; })[0];
+      return n.port + " · " + (dev ? connectionText(dev) : "Not in the device list at last read") +
+        "\n" + n.words;
+    }).join("\n\n");
+  }
   function refreshSafetyState() {
     var request = ++safetyRequest;
     return getJSON("/api/safety-state").catch(function () { return null; }).then(function (state) {
       if (request !== safetyRequest) return;
-      // No answer, or one not of the server's shape, keeps the boards at their prompt and leaves
-      // the lamp NOT SURE. The next device poll asks again.
-      safetyState = state && Array.isArray(state.gates) ? state : { gates: safetyState.gates };
+      // No answer, or one not of the server's shape, keeps the boards at their prompt and what an
+      // unlock may have come to, and leaves the lamp NOT SURE. The next device poll asks again.
+      safetyState = state && Array.isArray(state.gates) ? state :
+        { gates: safetyState.gates, unlocks_not_known: safetyState.unlocks_not_known };
       renderGatePanel();
+      renderUnlocksNotKnown();
       refreshArmed();
     });
   }
@@ -465,7 +485,10 @@
       // goes first.
       status.textContent = outcome;
       return refreshSafetyState().then(function () {
-        status.textContent = outcome;
+        // Words that the unlock may have counted are shown outside the panel once the server's
+        // state holds them. They stay here only while it could not be read.
+        var shown = unlocksNotKnown().some(function (n) { return n.port === port; });
+        status.textContent = answer.status === "unknown" && shown ? "" : outcome;
         if (unlocked) refreshDevices();
       });
     }).catch(function () { status.textContent = "The unlock request failed. Nothing is known about what the board received."; });
