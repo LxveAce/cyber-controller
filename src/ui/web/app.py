@@ -1918,25 +1918,36 @@ def create_app(
         wardrive_upload's fixed HTTPS endpoint so callers cannot redirect the upload. Return
         only WiGLE's transid and message, never the token or file bytes.
         """
-        from src.core import wardrive_upload
+        from src.core import local_paths, wardrive_upload
         data = _json_body()
         path = str(data.get("path", "")).strip()
         if not path:
             return jsonify({"error": "path is required — pick a WiGLE CSV first"}), 400
+        refused = local_paths.refusal(path)
+        if refused:
+            return jsonify({"ok": False, "error": refused}), 400
         if not os.path.isfile(path):
             return jsonify({"error": "that file doesn't exist (or isn't a file)"}), 400
         token = str(app_settings.load_settings().get("uploads", {}).get("wigle_token", "")).strip()
         if not wardrive_upload.is_configured(token):
             return jsonify({"error": "no WiGLE token set — add it in Settings ▸ Wardrive uploads first"}), 400
         _audit("wardrive_upload", user=session.get("user"))
+        # A remote session mustn't be able to send arbitrary local files.
+        here = gate_api.made_here(bool(trusted_proxy_ips))
         try:
             res = wardrive_upload.upload_csv(path, token, provider="wigle",
-                                             donate=bool(data.get("donate", False)))
+                                             donate=bool(data.get("donate", False)),
+                                             any_format=here)
+        except wardrive_upload.NotAWigleCsv as exc:
+            return jsonify({"ok": False, "error": f"{exc} A file of another format is sent from "
+                            "the app's own window, or from a browser on this computer."}), 400
+        except wardrive_upload.NotAWardriveFile as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
         except wardrive_upload.UploadError as exc:
             # The rejection message is safe to show and contains no credentials.
             return jsonify({"ok": False, "error": str(exc)}), 502
         return jsonify({"ok": True, "transid": res.get("transid", ""),
-                        "message": res.get("message", "uploaded")})
+                        "message": res.get("message", "uploaded"), "format": res.get("format")})
 
     # Only one run can be active, so the worker can share a single stop flag.
     _crack_run = {"busy": False, "stop": False, "handle": None, "key": "", "wordlist": ""}

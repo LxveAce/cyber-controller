@@ -1,0 +1,668 @@
+"""Requests must name a full path on a local drive. Even a Windows metadata lookup can
+connect to a remote host with the user's credentials or open a device. Fakes intercept every
+such lookup, including COM3 and LPT1. No share names a real host.
+"""
+from __future__ import annotations
+
+import builtins
+import io
+import ntpath
+import os
+import pathlib
+import random
+import re
+import sys
+import tempfile
+import urllib.request
+from types import SimpleNamespace
+
+import pytest
+
+from src.config import settings as app_settings
+from src.core import crack_pipeline, firmware_vault, local_paths, wardrive_upload
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
+from src.ui.web import app as webapp
+
+BS = "\\"
+HOST = "host.invalid"
+#: A share on an address kept for documentation, so no real host has it.
+ON_A_SHARE = [BS + BS + "198.51.100.9" + BS + "share" + BS + "list.txt",
+              "//198.51.100.9/share/list.txt",
+              "/" + BS + "198.51.100.9" + BS + "share" + BS + "list.txt"]
+
+SHARE = "That path is on another computer. Copy the file to this computer and give its full path."
+SHARE_FOLDER = ("That folder is on another computer. "
+                "Give the full path of a folder on this computer.")
+PREFIX = (r"A path that starts with \\.\, \\?\ or \??\ is not taken here. "
+          "Give the full path of a file on this computer.")
+PREFIX_FOLDER = (r"A path that starts with \\.\, \\?\ or \??\ is not taken here. "
+                 "Give the full path of a folder on this computer.")
+NOT_FULL = "Give the full path of a file on this computer."
+NOT_FULL_FOLDER = "Give the full path of a folder on this computer."
+
+
+def device(name: str) -> str:
+    return (f"{name} is the name of a device on Windows, not of a file or a folder. "
+            "Rename it and give the full path of the file.")
+
+
+def device_folder(name: str) -> str:
+    return (f"{name} is the name of a device on Windows, not of a folder. "
+            "Give the full path of a folder with another name.")
+
+
+#: Every call through which a path could reach the file system, each replaced by a stand-in.
+ASKED_THROUGH = [(os, "stat"), (os, "lstat"), (os, "open"), (os, "scandir"), (os, "listdir"),
+                 (os, "access"), (os.path, "isfile"), (os.path, "isdir"), (os.path, "exists"),
+                 (os.path, "lexists"), (os.path, "realpath"), (builtins, "open")]
+
+
+def refused_without_asking(paths, *, folder=False):
+    """What ``refusal`` answers for each of *paths*, and every call that asked the file system
+    while it answered."""
+    asked = []
+
+    def stand_in(name):
+        def record(*args, **_kwargs):
+            asked.append((name, args))
+            raise OSError(5, "stand-in: the file system is not asked")
+        return record
+
+    with pytest.MonkeyPatch.context() as mp:
+        for owner, name in ASKED_THROUGH:
+            mp.setattr(owner, name, stand_in(name))
+        answers = [local_paths.refusal(p, folder=folder) for p in paths]
+    return answers, asked
+
+
+@pytest.fixture(autouse=True)
+def _on_windows(monkeypatch):
+    """Default to Windows even on other hosts so device checks run everywhere."""
+    monkeypatch.setattr(local_paths, "ON_WINDOWS", True)
+
+
+#: The spellings whose only fault is a device name. On a system that is not Windows each is taken.
+NAMING_A_DEVICE = [
+    ("C:" + BS + "x" + BS + "COM3", device("COM3"), device_folder("COM3")),
+    ("C:" + BS + "x" + BS + "nul.txt", device("nul.txt"), device_folder("nul.txt")),
+    ("C:/x/LPT1", device("LPT1"), device_folder("LPT1")),
+    ("C:" + BS + "x" + BS + "CONIN$", device("CONIN$"), device_folder("CONIN$")),
+    ("C:" + BS + "x" + BS + "com3 .log", device("com3 .log"), device_folder("com3 .log")),
+    ("C:/x/com3.txt", device("com3.txt"), device_folder("com3.txt")),
+    ("C:/x/COM3:", device("COM3:"), device_folder("COM3:")),
+    ("C:/x/a.txt:COM3", device("a.txt:COM3"), device_folder("a.txt:COM3")),
+    ("C:/x/COM3/. ", device("COM3"), device_folder("COM3")),
+    ("C:/x/COM3/..", device("COM3"), device_folder("COM3")),
+    ("C:" + BS + "COM3" + BS + "list.txt", device("COM3"), device_folder("COM3")),
+    ("/home/me/NUL", device("NUL"), device_folder("NUL")),
+    ("/./COM3", device("COM3"), device_folder("COM3")),
+]
+
+#: Each path has separate file and folder answers. Cover both orders of mixed separators.
+TABLE = [
+    # another computer
+    (BS + BS + "host" + BS + "share" + BS + "a.txt", SHARE, SHARE_FOLDER),
+    ("//host/share/a.txt", SHARE, SHARE_FOLDER),
+    ("/" + BS + "host" + BS + "share" + BS + "a.txt", SHARE, SHARE_FOLDER),
+    (BS + "/host/a.txt", SHARE, SHARE_FOLDER),
+    (BS + BS + HOST + BS + "share" + BS + "x.csv", SHARE, SHARE_FOLDER),
+    ("//" + HOST + "/share/x.csv", SHARE, SHARE_FOLDER),
+    (BS + "/" + HOST + "/share/x.csv", SHARE, SHARE_FOLDER),
+    ("/" + BS + HOST + BS + "share" + BS + "x.csv", SHARE, SHARE_FOLDER),
+    (BS + "/" + HOST + BS + "share", SHARE, SHARE_FOLDER),
+    ("/" + BS + HOST + "/share", SHARE, SHARE_FOLDER),
+    (BS + BS, SHARE, SHARE_FOLDER),
+    # the device and long-path namespaces, and the system's own
+    (BS + BS + "." + BS + "COM3", PREFIX, PREFIX_FOLDER),
+    (BS + BS + "?" + BS + "C:" + BS + "a.txt", PREFIX, PREFIX_FOLDER),
+    ("//./COM3", PREFIX, PREFIX_FOLDER),
+    ("/" + BS + "?" + BS + "UNC" + BS + HOST + BS + "share" + BS + "x.csv", PREFIX, PREFIX_FOLDER),
+    (BS + "/?/UNC/" + HOST + "/share/x.csv", PREFIX, PREFIX_FOLDER),
+    (BS + "/?" + BS + "UNC" + BS + HOST + BS + "share", PREFIX, PREFIX_FOLDER),
+    ("/" + BS + "?/UNC/" + HOST + "/share", PREFIX, PREFIX_FOLDER),
+    ("/" + BS + "." + BS + "pipe" + BS + "x", PREFIX, PREFIX_FOLDER),
+    (BS + "/./pipe/x", PREFIX, PREFIX_FOLDER),
+    (BS + "/./COM3", PREFIX, PREFIX_FOLDER),
+    ("/" + BS + "." + BS + "COM3", PREFIX, PREFIX_FOLDER),
+    ("/" + BS + "." + BS + "PhysicalDrive0", PREFIX, PREFIX_FOLDER),
+    (BS + "/./PhysicalDrive0", PREFIX, PREFIX_FOLDER),
+    (BS + "??" + BS + "C:" + BS + "a.txt", PREFIX, PREFIX_FOLDER),
+    ("/??/UNC/" + HOST + "/share/x.csv", PREFIX, PREFIX_FOLDER),
+    # not a full path
+    ("words.txt", NOT_FULL, NOT_FULL_FOLDER),
+    ("sub" + BS + "words.txt", NOT_FULL, NOT_FULL_FOLDER),
+    (BS + "words.txt", NOT_FULL, NOT_FULL_FOLDER),
+    ("C:words.txt", NOT_FULL, NOT_FULL_FOLDER),
+    ("C:a.csv", NOT_FULL, NOT_FULL_FOLDER),
+    ("", NOT_FULL, NOT_FULL_FOLDER),
+    ("COM3", NOT_FULL, NOT_FULL_FOLDER),
+    ("CONIN$", NOT_FULL, NOT_FULL_FOLDER),
+    ("1:" + BS + "a.txt", NOT_FULL, NOT_FULL_FOLDER),
+    ("Ä:" + BS + "a.txt", NOT_FULL, NOT_FULL_FOLDER),
+    # a device name in the path
+    *NAMING_A_DEVICE,
+    # on a drive of this computer
+    ("C:" + BS + "Users" + BS + "me" + BS + "list.txt", None, None),
+    ("C:/Users/me/list.txt", None, None),
+    ("Z:" + BS + "lists" + BS + "list.txt", None, None),
+    ("/home/me/list.txt", None, None),
+    ("C:" + BS + "x" + BS + "COM10.txt", None, None),
+    ("C:" + BS + "a.csv", None, None),
+    ("C:/a.csv", None, None),
+    ("C:/a.csv:stream", None, None),
+    ("C:" + BS + "Users" + BS + "Zoë Ångström" + BS + "Wörter Ελληνικά 単語" + BS + "list.txt",
+     None, None),
+    ("D:/Données de Zoë/listes à mots/lista ñ.txt", None, None),
+]
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["on Windows", "elsewhere"])
+@pytest.mark.parametrize("path, words, folder_words", TABLE, ids=[repr(r[0]) for r in TABLE])
+def test_each_spelling_is_answered_from_its_text_alone(monkeypatch, windows, path, words,
+                                                       folder_words):
+    monkeypatch.setattr(local_paths, "ON_WINDOWS", windows)
+    if not windows and (path, words, folder_words) in NAMING_A_DEVICE:
+        words = folder_words = None
+    (answer,), asked = refused_without_asking([path])
+    assert asked == [], f"{path!r} was asked of the file system: {asked}"
+    assert answer == words
+    (answer,), asked = refused_without_asking([path], folder=True)
+    assert asked == []
+    assert answer == folder_words
+
+
+# -- the one check, against a judge written apart from it ---------------------------------------
+
+#: Every name Windows keeps for a device (Microsoft, "Naming Files, Paths, and Namespaces"),
+#: typed here and not taken from the module the test holds.
+DEVICE_NAMES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+                *(f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789\u00b9\u00b2\u00b3")}
+
+
+def judged_on_this_computer(path: str) -> bool:
+    """Whether *path* names a place on a drive of this computer and no device, by a rule that
+    leans to "no": a drive must be one ASCII letter and a colon, and a part names a device when
+    any piece of it between colons, up to its first dot, with blanks and dots at its end taken
+    off, is a device name. Windows reads only the last part so, and only after it has taken
+    the blanks and dots off the end of the path and read its "." and ".." parts. Reading every
+    part covers each order in which it may do that."""
+    text = path.replace("/", BS)
+    if text.startswith(BS + BS) or text.startswith(BS + "??" + BS):
+        return False
+    drive, _rest = ntpath.splitdrive(text)
+    if drive and not (len(drive) == 2 and drive[1] == ":" and drive[0].isascii()
+                      and drive[0].isalpha()):
+        return False
+    for part in text.split(BS):
+        for piece in part.rstrip(" .").split(":"):
+            if piece.split(".", 1)[0].rstrip(" ").upper() in DEVICE_NAMES:
+                return False
+    return True
+
+
+#: What a drawn path is made of. Each is put anywhere in the path, any number of times.
+PIECES = [BS, "/", BS, "/", ".", "..", "?", "??", HOST, "C", "C:", "z:", "x", "list.txt",
+          "Wörter Ω", "COM3", "LPT1", "nul.txt", "CON", "com3.log", "AUX", "PRN", "CONIN$",
+          " ", ".", ":", "share", "UNC", "pipe"]
+ENDS = ["", "", "", " ", ".", " .", ". ", "  "]
+
+
+def drawn_paths(seed: int, count: int):
+    draw = random.Random(seed)
+    for _ in range(count):
+        parts = []
+        if draw.random() < 0.4:
+            parts.append(draw.choice(["C:", "c:", "Z:", "/", BS]) + draw.choice([BS, "/"]))
+        for _ in range(draw.randint(1, 7)):
+            piece = draw.choice(PIECES)
+            parts.append(draw.choice(ENDS) + piece + draw.choice(ENDS)
+                         if draw.random() < 0.3 else piece)
+        yield "".join(parts)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3, 4])
+def test_no_drawn_path_it_lets_through_is_off_this_computer(seed):
+    paths = list(drawn_paths(seed, 3000))
+    answers, asked = refused_without_asking(paths)
+    folder_answers, folder_asked = refused_without_asking(paths, folder=True)
+    assert asked == [] and folder_asked == []
+    taken = [p for p, a in zip(paths, answers) if a is None]
+    assert taken == [p for p, a in zip(paths, folder_answers) if a is None]
+    wrongly_taken = [p for p in taken if not judged_on_this_computer(p)]
+    assert wrongly_taken == []
+    # The draw reaches both sides: paths it takes, and paths each kind of words refuses.
+    assert len(taken) > 50
+    said = {re.sub(r"^.* is the name of a device", "device", a) for a in answers if a}
+    assert {SHARE, PREFIX, NOT_FULL} <= said and any(s.startswith("device") for s in said)
+
+
+@pytest.fixture
+def elsewhere(monkeypatch):
+    monkeypatch.setattr(local_paths, "ON_WINDOWS", False)
+
+
+def judged_elsewhere(path: str) -> bool | None:
+    """Off Windows, reject remote paths and namespace prefixes with either separator.
+    Accept other rooted paths even with Windows device names. Leave relative cases to
+    the table.
+    """
+    text = path.replace("/", BS)
+    if text.startswith(BS + BS) or text.startswith(BS + "??" + BS):
+        return False
+    return True if path.startswith("/") else None
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3, 4])
+def test_no_drawn_path_is_judged_by_the_device_names_of_windows_elsewhere(elsewhere, seed):
+    drawn = list(drawn_paths(seed, 3000))
+    # Each draw once more from /, where every path is full on such a system.
+    paths = drawn + ["/" + p for p in drawn]
+    for folder in (False, True):
+        answers, asked = refused_without_asking(paths, folder=folder)
+        assert asked == []
+        judged = [(p, a, judged_elsewhere(p)) for p, a in zip(paths, answers)]
+        assert [p for p, a, j in judged if a is None and j is False] == []
+        assert [(p, a) for p, a, j in judged if a is not None and j] == []
+    # The draw reaches both sides, and many of the paths it takes have a device name in them.
+    assert sum(judged_elsewhere(p) is False for p in paths) > 1000
+    assert sum(judged_elsewhere(p) is True and not judged_on_this_computer(p) for p in paths) > 300
+
+
+@pytest.fixture(autouse=True)
+def _isolated(monkeypatch, tmp_path):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    monkeypatch.setattr(app_settings, "SETTINGS_DIR", tmp_path)
+    monkeypatch.setattr(app_settings, "SETTINGS_PATH", tmp_path / "settings.json")
+
+
+class _Captures:
+    """One capture, so that a crack run reaches its wordlist."""
+
+    def __init__(self):
+        self.rec = SimpleNamespace(
+            key="cap1", ssid="HomeNet", bssid="aa:bb:cc:dd:ee:ff", capture_type="pmkid",
+            device_source="COM3", captured_at=None, crack_status="", password="",
+            password_hex="", cracked_ssid="")
+
+    def all(self):
+        return [self.rec]
+
+    def get(self, key):
+        return self.rec if key == self.rec.key else None
+
+    def other_keys(self, _key):
+        return []
+
+    def rows_held_apart(self):
+        return []
+
+    def state(self):
+        return {"saved": True, "problem": None}
+
+
+@pytest.fixture
+def client():
+    bus = EventBus()
+    app, _socketio = webapp.create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
+                                       capture_store=_Captures())
+    made = app.test_client()
+    with made.session_transaction() as sess:
+        sess["authenticated"] = True
+        sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
+        sess["csrf"] = "tok"
+    yield made
+    app.extensions["cc_begin_close"]()
+    app.extensions["cc_finish_close"]()
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """Record and intercept nonlocal or device paths before any route can pass them to
+    the real file system.
+    """
+    seen = []
+
+    def standing_in(real, answer):
+        def call(path, *args, **kwargs):
+            text = os.fspath(path)
+            if not judged_on_this_computer(str(text)):
+                seen.append(str(text))
+                return answer()
+            return real(path, *args, **kwargs)
+        return call
+
+    def raise_os_error():
+        raise OSError(5, "stand-in: not asked")
+
+    monkeypatch.setattr(os.path, "isfile", standing_in(os.path.isfile, lambda: False))
+    monkeypatch.setattr(os.path, "getsize", standing_in(os.path.getsize, raise_os_error))
+    monkeypatch.setattr(pathlib.Path, "mkdir", standing_in(pathlib.Path.mkdir, raise_os_error))
+    real_temporary_file = tempfile.TemporaryFile
+
+    def temporary_file(*args, dir=None, **kwargs):
+        if dir is not None and not judged_on_this_computer(str(dir)):
+            seen.append(str(dir))
+            raise_os_error()
+        return real_temporary_file(*args, dir=dir, **kwargs)
+
+    monkeypatch.setattr(tempfile, "TemporaryFile", temporary_file)
+    monkeypatch.setattr(wardrive_upload, "open", standing_in(builtins.open, raise_os_error),
+                        raising=False)
+    return seen
+
+
+def post(client, route, body):
+    return client.post(route, json=body, headers={"X-CSRF-Token": "tok"},
+                       environ_base={"REMOTE_ADDR": "127.0.0.1"})
+
+
+WORDLIST_ROUTES = {
+    "crack-run": lambda path: ("/api/crack/run",
+                               {"consent": True, "capture_key": "cap1", "wordlist": path}),
+    "byo": lambda path: ("/api/wordlists/byo", {"path": path}),
+}
+
+
+@pytest.mark.parametrize("share", ON_A_SHARE)
+@pytest.mark.parametrize("route", sorted(WORDLIST_ROUTES))
+def test_a_network_share_named_as_a_wordlist_is_never_asked(client, asked, route, share):
+    answer = post(client, *WORDLIST_ROUTES[route](share))
+    assert asked == [], f"{route} asked a network share, which signs this computer in to it"
+    assert answer.status_code == 400
+    assert answer.get_json()["error"] == SHARE
+
+
+@pytest.mark.parametrize("share", ON_A_SHARE)
+def test_a_network_share_held_by_the_page_is_left_out_of_the_wordlists_it_keeps(
+        client, asked, share, tmp_path):
+    kept = tmp_path / "kept.txt"
+    kept.write_text("password\n", encoding="utf-8")
+    answer = post(client, "/api/wordlists/byo/validate", {"paths": [share, str(kept)]})
+    assert asked == []
+    assert answer.status_code == 200
+    assert [entry["requested"] for entry in answer.get_json()["valid"]] == [str(kept)]
+
+
+def devices_under(folder) -> list[str]:
+    return ["COM3", str(folder / "COM3"), str(folder / "nul.txt"), BS + BS + "." + BS + "COM3",
+            str(folder / "LPT1" / "list.txt")]
+
+
+@pytest.mark.parametrize("route", sorted(WORDLIST_ROUTES))
+def test_a_device_named_as_a_wordlist_is_never_asked(client, asked, route, tmp_path):
+    for path in devices_under(tmp_path):
+        answer = post(client, *WORDLIST_ROUTES[route](path))
+        assert answer.status_code == 400, path
+        assert answer.get_json()["error"] == local_paths.refusal(path)
+    assert asked == [], f"{route} asked the file system about a device name"
+
+
+def test_a_device_held_by_the_page_is_left_out_of_the_wordlists_it_keeps(client, asked, tmp_path):
+    answer = post(client, "/api/wordlists/byo/validate", {"paths": devices_under(tmp_path)})
+    assert asked == []
+    assert answer.get_json() == {"valid": []}
+
+
+#: A folder and a file name with blanks and letters of other languages in them.
+ORDINARY = ("Zoë Ångström", "Wörter Ελληνικά 単語", "lista ñ.txt")
+
+
+def ordinary_file(tmp_path, text: str):
+    folder = tmp_path.joinpath(*ORDINARY[:2])
+    folder.mkdir(parents=True)
+    made = folder / ORDINARY[2]
+    made.write_text(text, encoding="utf-8")
+    return made
+
+
+def spelled_both_ways(path) -> list[str]:
+    return [str(path), path.as_posix()]
+
+
+def test_a_wordlist_on_this_computer_is_taken_by_every_route(client, monkeypatch, tmp_path):
+    wordlist = ordinary_file(tmp_path, "password\nletmein\n")
+    sized = []
+    real_getsize = os.path.getsize
+
+    def getsize(path):
+        sized.append(os.fspath(path))
+        return real_getsize(path)
+
+    monkeypatch.setattr(os.path, "getsize", getsize)
+    monkeypatch.setattr(crack_pipeline, "hashline_from_capture", lambda _rec: "")
+    for path in spelled_both_ways(wordlist):
+        sized.clear()
+        byo = post(client, "/api/wordlists/byo", {"path": path})
+        assert (byo.status_code, byo.get_json()) == (200, {"ok": True, "path": path})
+        kept = post(client, "/api/wordlists/byo/validate", {"paths": [path]})
+        assert kept.get_json() == {"valid": [{"requested": path, "path": path}]}
+        run = post(client, "/api/crack/run",
+                   {"consent": True, "capture_key": "cap1", "wordlist": path})
+        # Past the wordlist: the capture's line is what stops this run.
+        assert run.status_code == 400
+        assert run.get_json()["error"].startswith("This capture has nothing this app can crack")
+        assert sized == [path, path, path]
+
+
+def vault_answer(client, folder: str):
+    return post(client, "/api/settings", {"vault": {"dir": folder}})
+
+
+@pytest.mark.parametrize("share", [p.replace("list.txt", "vault") for p in ON_A_SHARE])
+def test_a_network_share_named_as_the_vault_folder_is_never_asked(client, asked, share):
+    answer = vault_answer(client, share)
+    assert asked == [], "the vault folder was made or written on a network share"
+    assert answer.status_code == 400
+    assert answer.get_json()["error"] == (
+        f"The firmware vault folder {share} cannot be used. {SHARE_FOLDER}")
+    assert app_settings.load_settings()["vault"]["dir"] != share
+
+
+def test_a_device_named_as_the_vault_folder_is_never_asked(client, asked, tmp_path):
+    for folder in (str(tmp_path / "NUL"), str(tmp_path / "COM3" / "vault")):
+        answer = vault_answer(client, folder)
+        assert answer.status_code == 400, folder
+        assert answer.get_json()["error"] == (
+            f"The firmware vault folder {folder} cannot be used. "
+            f"{local_paths.refusal(folder, folder=True)}")
+    # The device namespace has no root, so the vault's own check refuses it as not full.
+    answer = vault_answer(client, BS + BS + "." + BS + "COM3")
+    assert answer.get_json()["error"] == (
+        "The firmware vault folder must be a full path, starting from a drive or from /.")
+    assert asked == [], "the vault folder was asked of the file system with a device name"
+
+
+def test_a_vault_folder_on_this_computer_is_made_and_kept(client, tmp_path):
+    for n, spelled in enumerate(spelled_both_ways(tmp_path.joinpath(*ORDINARY[:2]))):
+        folder = f"{spelled} {n}"
+        answer = vault_answer(client, folder)
+        assert answer.status_code == 200, answer.get_json()
+        assert app_settings.load_settings()["vault"]["dir"] == folder
+        assert pathlib.Path(folder).is_dir()
+
+
+@pytest.fixture
+def posted(monkeypatch):
+    """A WiGLE token in settings, and a stand-in for the one network call: what it was handed."""
+    settings = app_settings.load_settings()
+    settings["uploads"]["wigle_token"] = "dGVzdDp0b2tlbg=="
+    app_settings.save_settings(settings)
+    bodies = []
+
+    class Reply(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.close()
+
+    def urlopen(request, **_kwargs):
+        bodies.append(request.data)
+        return Reply(b'{"success": true, "results": [{"transid": "stand-in"}]}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return bodies
+
+
+@pytest.mark.parametrize("share", [p.replace("list.txt", "survey.csv") for p in ON_A_SHARE])
+def test_a_network_share_named_for_the_wardrive_upload_is_never_asked(
+        client, asked, posted, share):
+    answer = post(client, "/api/wardrive/upload", {"path": share})
+    assert asked == [], "the wardrive upload asked a network share"
+    assert (answer.status_code, answer.get_json()) == (400, {"ok": False, "error": SHARE})
+    assert posted == []
+
+
+def test_a_device_named_for_the_wardrive_upload_is_never_asked(client, asked, posted, tmp_path):
+    for path in devices_under(tmp_path):
+        answer = post(client, "/api/wardrive/upload", {"path": path})
+        assert (answer.status_code, answer.get_json()) == (
+            400, {"ok": False, "error": local_paths.refusal(path)}), path
+    assert asked == [], "the wardrive upload asked the file system about a device name"
+    assert posted == []
+
+
+def test_a_wardrive_file_on_this_computer_is_read_and_sent_whole(client, posted, tmp_path):
+    survey = ordinary_file(tmp_path, "WigleWifi-1.6,appRelease=1.0\nMAC,SSID\n"
+                                     "aa:bb:cc:dd:ee:ff,Café Ω\n")
+    for path in spelled_both_ways(survey):
+        posted.clear()
+        answer = post(client, "/api/wardrive/upload", {"path": path})
+        assert answer.status_code == 200, answer.get_json()
+        assert answer.get_json()["transid"] == "stand-in"
+        assert len(posted) == 1 and survey.read_bytes() in posted[0]
+        assert f'filename="{ORDINARY[2]}"'.encode() in posted[0]
+
+
+#: Linux and macOS allow ordinary files and folders with Windows device names.
+ELSEWHERE = ["/home/user/aux/words.txt", "/home/user/con/list.txt", "/home/user/lists/nul.txt",
+             "/srv/prn/wigle.csv", "/home/user/com3/a.csv", "/opt/lists/aux.txt",
+             "/home/user/con.d/list.txt", "/home/user/lpt1.log"]
+SURVEY = b"WigleWifi-1.6,appRelease=1.0\nMAC,SSID\naa:bb:cc:dd:ee:ff,Home\n"
+
+
+def test_a_device_name_of_windows_is_an_ordinary_name_elsewhere(elsewhere):
+    for folder in (False, True):
+        answers, asked = refused_without_asking(ELSEWHERE, folder=folder)
+        assert asked == []
+        assert dict(zip(ELSEWHERE, answers)) == dict.fromkeys(ELSEWHERE), f"folder={folder}"
+
+
+def test_no_word_about_windows_is_said_elsewhere(elsewhere):
+    paths = [row[0] for row in TABLE] + ELSEWHERE + list(drawn_paths(5, 3000))
+    for folder in (False, True):
+        answers, asked = refused_without_asking(paths, folder=folder)
+        assert asked == []
+        assert [(p, a) for p, a in zip(paths, answers) if a and "Windows" in a] == []
+        # What is refused there is still said.
+        assert {NOT_FULL_FOLDER if folder else NOT_FULL,
+                PREFIX_FOLDER if folder else PREFIX,
+                SHARE_FOLDER if folder else SHARE} <= set(answers)
+
+
+@pytest.mark.parametrize("name, windows", [("nt", True), ("posix", False)])
+def test_the_module_asks_the_system_whether_it_is_windows(name, windows):
+    """Load the module under each os.name to test the platform check that other cases
+    stub out.
+    """
+    loaded = {"__name__": f"local_paths_on_{name}"}
+    code = compile(pathlib.Path(local_paths.__file__).read_text(encoding="utf-8"),
+                   local_paths.__file__, "exec")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setitem(sys.modules, "os", SimpleNamespace(name=name))
+        exec(code, loaded)
+    assert loaded["ON_WINDOWS"] is windows
+    said = loaded["refusal"]("/home/user/aux/words.txt")
+    assert said == (device("aux") if windows else None)
+    assert loaded["refusal"]("//" + HOST + "/share/a.txt") == SHARE
+
+
+@pytest.fixture
+def found(monkeypatch, elsewhere):
+    """Simulate ELSEWHERE paths as folders or files containing SURVEY. Record their
+    lookups and pass unrelated paths through.
+    """
+    seen = []
+    there = {(os.path, "isfile"): lambda: True, (os.path, "getsize"): lambda: len(SURVEY),
+             (builtins, "open"): lambda: io.BytesIO(SURVEY)}
+
+    def one_of_them(path) -> bool:
+        return isinstance(path, (str, os.PathLike)) and os.fspath(path) in ELSEWHERE
+
+    def standing_in(owner, name):
+        real = getattr(owner, name)
+
+        def call(path, *args, **kwargs):
+            if not one_of_them(path):
+                return real(path, *args, **kwargs)
+            seen.append(("os." + name if owner is os else name, os.fspath(path)))
+            if (owner, name) not in there:
+                raise OSError(5, "stand-in: not asked")
+            return there[owner, name]()
+        return call
+
+    for owner, name in [*ASKED_THROUGH, (os.path, "getsize")]:
+        monkeypatch.setattr(owner, name, standing_in(owner, name))
+    real_temporary_file = tempfile.TemporaryFile
+
+    def temporary_file(*args, dir=None, **kwargs):
+        if not one_of_them(dir):
+            return real_temporary_file(*args, dir=dir, **kwargs)
+        seen.append(("TemporaryFile", os.fspath(dir)))
+        return io.BytesIO()
+
+    monkeypatch.setattr(tempfile, "TemporaryFile", temporary_file)
+    return seen
+
+
+@pytest.mark.parametrize("route", sorted(WORDLIST_ROUTES))
+def test_a_wordlist_with_a_device_name_of_windows_is_taken_elsewhere(
+        client, found, monkeypatch, route):
+    monkeypatch.setattr(crack_pipeline, "hashline_from_capture", lambda _rec: "")
+    for path in ELSEWHERE:
+        found.clear()
+        answer = post(client, *WORDLIST_ROUTES[route](path))
+        if route == "byo":
+            assert (answer.status_code, answer.get_json()) == (200, {"ok": True, "path": path})
+        else:
+            # Past the wordlist: the capture's line is what stops this run.
+            assert answer.get_json()["error"].startswith(
+                "This capture has nothing this app can crack"), path
+        assert found == [("isfile", path), ("getsize", path)]
+
+
+def test_a_vault_folder_with_a_device_name_of_windows_is_made_elsewhere(
+        client, found, monkeypatch):
+    class Folder(pathlib.PurePosixPath):
+        """A folder of that system, made by the stand-in."""
+
+        def expanduser(self):
+            return self
+
+        def mkdir(self, *_args, **_kwargs):
+            found.append(("mkdir", str(self)))
+
+    monkeypatch.setattr(firmware_vault, "Path", Folder)
+    for folder in ELSEWHERE:
+        found.clear()
+        answer = vault_answer(client, folder)
+        assert answer.status_code == 200, answer.get_json()
+        assert app_settings.load_settings()["vault"]["dir"] == folder
+        assert found == [("mkdir", folder), ("TemporaryFile", folder)]
+
+
+def test_a_wardrive_file_with_a_device_name_of_windows_is_sent_elsewhere(client, found, posted):
+    for path in ELSEWHERE:
+        found.clear()
+        posted.clear()
+        answer = post(client, "/api/wardrive/upload", {"path": path})
+        assert answer.status_code == 200, answer.get_json()
+        assert found == [("isfile", path), ("open", path)]
+        assert len(posted) == 1 and SURVEY in posted[0]
+        assert f'filename="{path.rsplit("/", 1)[1]}"'.encode() in posted[0]
