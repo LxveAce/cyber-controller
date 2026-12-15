@@ -1,3 +1,29 @@
     <div class="sub on" data-sub="receivers" id="subpanel-radio-receivers" role="tabpanel" aria-labelledby="subtab-radio-receivers">
+      <div class="field-card">
+        <table class="field-table">
+          <thead>
+            <tr><th scope="col">Device family</th><th scope="col">Receive support in this app</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">RTL-SDR</th>
+              <td>Sample checks, clock correction, decoders, spectrum sweeps and waterfall.</td>
+            </tr>
+            <tr>
+              <th scope="row">HackRF</th>
+              <td>Spectrum sweeps and waterfall. The receiver check only confirms a response. It does not test samples.</td>
+            </tr>
+            <tr>
+              <th scope="row">PortaPack</th>
+              <td>The app cannot identify a PortaPack attached to a HackRF or confirm it as a separate receiver.</td>
+            </tr>
+            <tr>
+              <th scope="row">LoRa</th>
+              <td>In the LoRa workspace, see Radio for status and Packets for received packets.</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="field-note">Check the receiver list below for current device status.</p>
+      </div>
       <div id="sdr-receivers-root"></div>
     </div>
