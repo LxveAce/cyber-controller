@@ -4098,8 +4098,6 @@ def create_app(
         elif body.get("needs_confirm"):
             emit("confirm_required", {"port": port, "command": command,
                                       "danger": body["danger"], "label": body["label"]})
-        elif status == 500:
-            emit("serial_output", {"port": port, "line": "[Error sending command]"})
         else:
             emit("serial_output", {"port": port, "line": f"[{body['error']}]"})
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import logging
 import re
 import threading
@@ -12,6 +13,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
+from types import GetSetDescriptorType
 from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
@@ -414,21 +416,21 @@ _NO_RECEIPT = object()
 
 
 def _receipt_of(failure: Exception) -> object:
-    """The receipt *failure* carries, ``_NO_RECEIPT`` when it carries none, or ``None`` when
-    reading it raises."""
-    try:
-        return getattr(failure, "receipt", _NO_RECEIPT)
-    except Exception:  # noqa: BLE001 - an unreadable receipt is no proof that nothing went
+    """What *failure* carries as its receipt, looked up in its own dictionary, where the serial
+    layer puts one, and in its class, without running any code of the failure's: a property
+    comes back as itself, which is no receipt. ``_NO_RECEIPT`` when neither has one. A class
+    that puts something of its own where the dictionary is looked for hides what is in it, so
+    such a failure carries something that cannot be read (``None``)."""
+    if type(inspect.getattr_static(failure, "__dict__", None)) is not GetSetDescriptorType:
         return None
+    return inspect.getattr_static(failure, "receipt", _NO_RECEIPT)
 
 
 def _not_written(failure: Exception) -> bool:
     """Whether the serial layer says that the write which raised *failure* put none of its
     bytes on the port. Only a receipt the serial layer made says so. Anything else in its
-    place, or a receipt that raises when it is read, proves nothing."""
-    receipt = _receipt_of(failure)
-    return (type(receipt) is WriteReceipt
-            and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN)
+    place, or a receipt that cannot be read, proves nothing."""
+    return failed_write(failure) is FailedWrite.NOT_WRITTEN
 
 
 class FailedWrite(Enum):
@@ -447,11 +449,16 @@ def failed_write(failure: Exception) -> FailedWrite:
     when it carries none. The serial layer gives a receipt to every failure raised once the
     port was handed the write, so one with none was raised before it when it is a refusal of
     the device layer or a ``ValueError``: a line with a control character or one its encoding
-    cannot carry. Any other failure with no receipt may have put the line on the board."""
-    if _receipt_of(failure) is _NO_RECEIPT:
+    cannot carry. Any other failure with no receipt may have put the line on the board. The
+    receipt is read once (:func:`_receipt_of`)."""
+    receipt = _receipt_of(failure)
+    if receipt is _NO_RECEIPT:
         return (FailedWrite.REFUSED if isinstance(failure, (SendRefused, ValueError))
                 else FailedWrite.MAY_HAVE_GONE)
-    return FailedWrite.NOT_WRITTEN if _not_written(failure) else FailedWrite.MAY_HAVE_GONE
+    if (type(receipt) is WriteReceipt
+            and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN):
+        return FailedWrite.NOT_WRITTEN
+    return FailedWrite.MAY_HAVE_GONE
 
 
 #: What a person is told when the board named another network at the number the action uses.
@@ -549,10 +556,13 @@ def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
                                          stop=stopping)
             else:
                 went = dm.send_text(port, line, origin=origin, bound=binding, stop=stopping)
-        except SendRefused as refusal:
-            return written, str(refusal), False, heard
         except Exception as failure:  # noqa: BLE001 - the run gives its account whatever failed
-            return written, str(failure), not _not_written(failure), heard
+            end = failed_write(failure)
+            # Without a receipt, only the device layer's own refusal proves nothing was sent. A
+            # bare ValueError leaves delivery uncertain.
+            uncertain = end is FailedWrite.MAY_HAVE_GONE or (
+                end is FailedWrite.REFUSED and not isinstance(failure, SendRefused))
+            return written, str(failure), uncertain, heard
         _echo_routed(port, line)
         written += 1
         heard = heard and went

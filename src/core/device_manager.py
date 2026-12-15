@@ -1398,7 +1398,13 @@ class DeviceManager:
                 if not written:
                     for undo in take_back:
                         if callable(undo):
-                            undo()
+                            # A take-back that fails must not stand in for the write's own
+                            # failure, and its words can hold the line.
+                            try:
+                                undo()
+                            except Exception as failure:
+                                log.error("take-back of a line to %s failed (%s)", port,
+                                          type(failure).__name__)
             return written
 
         heard = self._deliver(port, origin, bound, write, stop)
