@@ -214,6 +214,21 @@
     wordlist_download: d => "Asked to download the wordlist" + named(d.wordlist) + ".",
     wordlist_byo: () => "A wordlist of the user's own was added.",
     wardrive_upload: () => "Asked to upload wardriving results.",
+    hostradio_tshark_path: d => "The TShark path was " +
+      (d.configured === true ? "set." : d.configured === false ? "cleared." : "updated."),
+    qm_link_fetch: d => "Fetched " + (count(d.files) === null ? "a file" : many(d.files, "file")) +
+      " from the Quartermaster handheld for review.",
+    qm_import: d => "Imported " + (count(d.files) === null ? "files" : many(d.files, "file")) +
+      " from Quartermaster into a Drive session" + (count(d.rows) === null ? "" : " (" + many(d.rows, "row") + ")") + ".",
+    lora_send: d => "Queued a LoRa message" +
+      (d.network === "meshtastic" ? " for Meshtastic" : d.network === "meshcore" ? " for MeshCore" : "") +
+      (count(d.frequency_hz) === null ? "" : " at " + d.frequency_hz / 1000000 + " MHz") +
+      (count(d.bytes) === null ? "" : " (" + many(d.bytes, "byte") + ")") + ".",
+    sdr_program_path: () => "The path to an SDR program was updated.",
+    sdr_correction: () => "Set the frequency correction for an SDR receiver.",
+    sdr_start: () => "The app accepted a request to start an SDR decoder.",
+    sdr_delete: () => "Deleted an SDR decoder job and its records.",
+    sdr_sweep: () => "Saved the outcome of an SDR spectrum sweep.",
     qflipper_install: () => "Asked to install qFlipper.",
     qflipper_control: d => "qFlipper was told to" + named(d.op) + ".",
     rayhunter_install: d => "Asked to install Rayhunter" + named(d.admin_ip, " on the hotspot at ") + ".",
