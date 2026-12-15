@@ -139,9 +139,11 @@
   function mount(options) {
     const doc = options.document || document, host = options.host, menu = doc.getElementById("hunt-target-menu");
     const picker = doc.getElementById("hunt-draft-picker"), summary = doc.getElementById("hunt-selection-summary");
+    const card = doc.getElementById("hunt-action-card"), cardStatus = doc.getElementById("hunt-action-status");
+    const cardList = doc.getElementById("hunt-action-list");
     let opener = null, openerRect = null, focusMemo = null, pickerSelection = null, copying = 0, selectedSignature = null;
     let menuIdentity = null, menuRow = null, menuEpoch = 0;
-    let preview = null;
+    let preview = null, cardKey = null, cardIdentity = null, cardEpoch = 0;
     const targetBody = doc.getElementById("hunt-targets-rows");
     const bodies = [doc.getElementById("hunt-wifi-rows"), doc.getElementById("hunt-ble-rows"), targetBody];
     const search = doc.getElementById("hunt-target-search"), channel = doc.getElementById("hunt-target-channel");
@@ -184,7 +186,8 @@
     }
     function close(restore) {
       menuEpoch++;
-      menu.hidden = true; picker.hidden = true; pickerSelection = null;
+      menu.hidden = true; picker.hidden = true; card.hidden = true; pickerSelection = null;
+      cardKey = null; cardIdentity = null; cardEpoch++;
       menuIdentity = null; menuRow = null;
       doc.querySelectorAll("[data-hunt-actions]").forEach(b => b.setAttribute("aria-expanded", "false"));
       if (opener && opener.isConnected && opener.hasAttribute("aria-expanded")) opener.setAttribute("aria-expanded","false");
@@ -202,6 +205,14 @@
         });
       });
       const count = state.selected.length, stale = state.selected.filter(e => e.stale).length;
+      if (cardKey !== null) {
+        const entry = state.selected.find(e => e.key === cardKey);
+        if (!entry || entry.stale || !control.eligible(cardKey) || cardIdentity !== control.selectionSignature()) {
+          cardEpoch++;
+          cardList.textContent = "";
+          cardStatus.textContent = entry && entry.stale ? "Unavailable: " + entry.reason : "Selection changed. Close and select a target again.";
+        }
+      }
       doc.querySelectorAll("[data-hunt-count]").forEach(el => { el.textContent = count + " selected" + (stale ? " · "+stale+" unavailable" : ""); });
       const status = doc.getElementById("hunt-selection-status");
       if (status.textContent !== state.message) status.textContent = state.message;
@@ -240,6 +251,64 @@
       if (!preview) return;
       preview.panel.remove();
       preview = null;
+    }
+    function openCard() {
+      const state = control.view();
+      close(false);
+      card.hidden = false;
+      cardList.textContent = "";
+      const entry = state.selected.length === 1 ? state.selected[0] : null;
+      if (!entry) {
+        cardStatus.textContent = "Select one target to review its actions.";
+        doc.getElementById("hunt-action-close").focus();
+        return;
+      }
+      cardKey = entry.key;
+      const epoch = ++cardEpoch, identity = control.selectionSignature();
+      cardIdentity = identity;
+      if (entry.stale || !control.eligible(entry.key)) {
+        cardStatus.textContent = "Unavailable: " + (entry.reason || "Record identity or first-seen time is unavailable. Select it again.");
+        doc.getElementById("hunt-action-close").focus();
+        return;
+      }
+      cardStatus.textContent = "Checking available actions…";
+      doc.getElementById("hunt-action-close").focus();
+      const load = options.loadActions || (key => fetch("/api/targets/actions?target=" + encodeURIComponent(key), {
+        credentials: "same-origin", redirect: "error", cache: "no-store"
+      }).then(async response => {
+        const answer = await response.json();
+        if (!response.ok) throw new Error(answer.error || "Actions could not be loaded.");
+        return answer;
+      }));
+      Promise.resolve().then(() => load(entry.key)).then(function (answer) {
+        if (card.hidden || epoch !== cardEpoch || identity !== control.selectionSignature()) return;
+        if (!answer || answer.target !== entry.key || !Array.isArray(answer.boards)) {
+          cardStatus.textContent = "Actions changed. Close and review again.";
+          return;
+        }
+        cardStatus.textContent = answer.boards.length ? "Listed actions can be reviewed now. A run would require its own current checks and confirmation." : (answer.none || "No applicable action is available now.");
+        answer.boards.forEach(function (board) {
+          const group = doc.createElement("section"), heading = doc.createElement("h3");
+          heading.textContent = "Board " + String(board.port || "unknown");
+          group.appendChild(heading);
+          if (Array.isArray(board.actions)) board.actions.forEach(function (action) {
+            const item = doc.createElement("p"), name = doc.createElement("strong"), detail = doc.createElement("span");
+            name.textContent = String(action.name || "Action");
+            const reasons = [];
+            if (action.needs_argument) reasons.push("Unavailable here: this action needs an argument.");
+            else reasons.push("Listed for this target and board now; availability is checked again when requested elsewhere.");
+            if (action.danger) reasons.push("Safety: " + String(action.danger));
+            if (action.doubt) reasons.push("Identity warning: " + String(action.doubt));
+            if (action.uses_index) reasons.push("The board's row number can change after another scan.");
+            detail.textContent = " — " + String(action.description || "") + " " + reasons.join(" ");
+            item.appendChild(name); item.appendChild(detail); group.appendChild(item);
+          });
+          cardList.appendChild(group);
+        });
+      }, function (error) {
+        if (card.hidden || epoch !== cardEpoch || identity !== control.selectionSignature()) return;
+        cardStatus.textContent = "Unavailable: " + (error && error.message ? error.message : "Actions could not be loaded.");
+      });
     }
     function showPreview(inputs) {
       close(false);
@@ -309,6 +378,7 @@
           control.copyValue("mac"), control.copyValue("ssid")));
       });
       button("Create local device drafts…",control.fresh() && state.devices.length>0,openPicker);
+      button("Review target actions",state.selected.length>0,openCard);
       state.drafts.forEach(d=>button("Open in Operate · "+d.port+(d.available?"":" (unavailable)"),true,function () { close(false); options.openOperate(control.getDraft(d.port)); }));
       button("Clear local selection",state.selected.length>0,function () { close(true);control.clear(); });
       button("Clear local device drafts",state.drafts.length>0,function () { close(true);control.clearDrafts(); });
@@ -344,11 +414,12 @@
       event.preventDefault();items.forEach(b=>b.tabIndex=-1);items[index].tabIndex=0;items[index].focus();
     });
     doc.addEventListener("pointerdown",event=>{if(!menu.hidden&&!menu.contains(event.target)&&event.target!==opener)close(false);});
-    doc.addEventListener("keydown",event=>{if(!picker.hidden&&event.key==="Escape"){event.preventDefault();close(true);}else if(!picker.hidden&&event.key==="Tab"){
+    doc.addEventListener("keydown",event=>{if(!card.hidden&&(event.key==="Escape"||event.key==="Tab")){event.preventDefault();if(event.key==="Escape")close(true);else doc.getElementById("hunt-action-close").focus();return;}if(!picker.hidden&&event.key==="Escape"){event.preventDefault();close(true);}else if(!picker.hidden&&event.key==="Tab"){
       const items=Array.from(picker.querySelectorAll("input,button")),index=items.indexOf(doc.activeElement);
       if(event.shiftKey&&index===0){event.preventDefault();items[items.length-1].focus();}else if(!event.shiftKey&&index===items.length-1){event.preventDefault();items[0].focus();}
     }});
     doc.getElementById("hunt-draft-cancel").addEventListener("click",()=>close(true));
+    doc.getElementById("hunt-action-close").addEventListener("click",()=>close(true));
     doc.getElementById("hunt-draft-save").addEventListener("click",function(){
       if(pickerSelection!==selectedIdentity()){doc.getElementById("hunt-draft-status").textContent="Selection changed. Cancel and review it before creating drafts.";return;}
       const ports=Array.from(picker.querySelectorAll("input:checked")).map(box=>box.value);

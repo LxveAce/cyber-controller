@@ -1,4 +1,12 @@
 <div id="hunt-target-menu" class="hunt-target-menu" role="menu" aria-label="Local target actions" hidden></div>
+<div id="hunt-action-card" class="hunt-draft-overlay" role="dialog" aria-modal="true" aria-labelledby="hunt-action-title" hidden>
+  <div class="card hunt-draft-dialog"><h2 id="hunt-action-title">Actions for selected target</h2>
+    <p class="footnote">These rows are as boards printed them, not verified. A nearby device's name can add a row. Review only; no action is sent from this card.</p>
+    <p id="hunt-action-status" class="footnote" role="status"></p>
+    <div id="hunt-action-list"></div>
+    <button type="button" class="btn" id="hunt-action-close">Close</button>
+  </div>
+</div>
 <div id="hunt-draft-picker" class="hunt-draft-overlay" role="dialog" aria-modal="true" aria-labelledby="hunt-draft-title" hidden>
   <div class="card hunt-draft-dialog"><h2 id="hunt-draft-title">Create local device drafts</h2>
     <p class="footnote">Choose devices to remember with these records. No compatibility check or device selection is performed. New connections are not added automatically.</p>
