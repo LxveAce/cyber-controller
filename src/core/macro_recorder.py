@@ -12,13 +12,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from src.core.command_secrets import Run, lines_without_secrets
+from src.core.command_secrets import REMOVED, Run, is_hub_command, lines_without_secrets
 
 log = logging.getLogger(__name__)
 
 _DEFAULT_MACROS_DIR = Path.home() / ".cyber-controller" / "macros"
 
 _VARIABLE_PATTERN = re.compile(r"\{\{(\w+)\}\}")
+_REMOVED_STEP = re.compile(r"(?<![A-Za-z0-9])" + re.escape(REMOVED) + r"(?![A-Za-z0-9])")
+REMOVED_STEP_MESSAGE = "A recorded step is missing its secret. Record that step again before playback."
 
 # resource_path locates the same starter macros in a checkout and a PyInstaller build. The
 # ledger keeps deleted starters from reappearing.
@@ -82,6 +84,11 @@ def missing_variables(macro: Macro, variables: dict[str, str] | None) -> list[st
             if name not in missing and not str(supplied.get(name, "")).strip():
                 missing.append(name)
     return missing
+
+
+def has_removed_step(macro: Macro) -> bool:
+    """Whether a resolved macro has a step with a removed-secret placeholder."""
+    return any(_REMOVED_STEP.search(step.command) is not None for step in macro.steps)
 
 
 def macro_danger(macro: Macro, firmware: str, relayed: str = "") -> str:
@@ -424,9 +431,10 @@ class MacroRecorder:
             delay_ms = (min(int((now - self._last_timestamp) * 1000), MAX_DELAY_MS)
                         if self._record_steps else 0)
             self._last_timestamp = now
-            step = MacroStep(command=command, delay_ms=delay_ms)
+            shown, _removed = self._record_run.without_secrets(command)
+            step = MacroStep(command=shown if is_hub_command(command) else command,
+                             delay_ms=delay_ms)
             self._record_steps.append(step)
-            shown = self._record_run.without_secrets(command)[0]
         log.debug("Macro recorded: %s (delay=%dms)", shown, delay_ms)
         return True
 
@@ -517,6 +525,11 @@ class MacroRecorder:
             # A placeholder can expand to a command that needs arming. Resolve once into a
             # private snapshot so later edits cannot change what the gate approved.
             resolved = resolve_macro(macro, variables)
+
+            if has_removed_step(resolved):
+                if complete_callback:
+                    complete_callback(False, REMOVED_STEP_MESSAGE)
+                return False
 
             # Every caller must explicitly arm a transmitting or offensive macro. Check here
             # because some callers have no confirmation dialog.

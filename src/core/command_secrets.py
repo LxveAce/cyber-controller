@@ -251,6 +251,11 @@ def password_start(line: str) -> int | None:
     return min((*_table_starts(fields, begins), *_key_starts(line)), default=None)
 
 
+def is_hub_command(line: str) -> bool:
+    """Whether the scanner-node hub rule finds a key in this command."""
+    return next(_key_starts(line), None) is not None
+
+
 @lru_cache(maxsize=1)
 def _by_first_word() -> dict[str, list[Rule]]:
     """The rules of the tables by the word their command starts with."""

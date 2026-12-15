@@ -3678,6 +3678,8 @@ def create_app(
         from src.core.macro_recorder import (
             Macro,
             ReplyReader,
+            REMOVED_STEP_MESSAGE,
+            has_removed_step,
             macro_danger,
             missing_variables,
             resolve_macro,
@@ -3741,6 +3743,8 @@ def create_app(
                 "missing": missing,
             }), 400
         resolved = resolve_macro(macro, variables)
+        if has_removed_step(resolved):
+            return jsonify({"error": REMOVED_STEP_MESSAGE}), 409
         firmware = _firmware_of(port)
         relayed = _relayed_of(port)
         danger = macro_danger(resolved, firmware, relayed)

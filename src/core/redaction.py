@@ -112,7 +112,19 @@ def _commands(text: str) -> Iterator[Found]:
     """The password of each command that the firmware tables say carries one, to the end of its
     line, as the activity log cuts it."""
     for line in _LINE.finditer(text):
-        if (at := password_start(line.group())) is not None:
+        body = line.group()
+        if (at := password_start(body)) is not None:
+            value = body[at:].split(maxsplit=1)[0].strip("\"',")
+            if value:
+                prefix, needle = (body[:at].lower(), value.lower()) if value.isascii() else (body[:at], value)
+                cursor = 0
+                while (found := prefix.find(needle, cursor)) != -1:
+                    end = found + len(needle)
+                    if (found == 0 or not prefix[found - 1].isascii() or
+                            not prefix[found - 1].isalnum()) and (end == at or
+                            not prefix[end].isascii() or not prefix[end].isalnum()):
+                        yield line.start() + found, line.start() + end, "<secret>", "secret"
+                    cursor = end
             yield line.start() + at, line.end(), "<secret>", "secret"
 
 

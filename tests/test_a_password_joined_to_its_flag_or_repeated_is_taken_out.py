@@ -147,11 +147,10 @@ def test_a_later_word_of_a_password_with_a_space_is_taken_out_too():
     assert without_secrets('wifi add home "my home"') == ("wifi add [removed] [removed]", True)
 
 
-def test_a_limit_a_report_still_shows_a_word_that_is_the_same_as_the_password():
+def test_a_report_masks_a_word_that_is_the_same_as_the_password():
     text = redact("12:00:01 sent to the board: apcred hunter2 hunter2", Known()).text
 
-    assert text.startswith("12:00:01 sent to the board: apcred hunter2 ")
-    assert text.count("hunter2") == 1
+    assert text == "12:00:01 sent to the board: apcred <secret> <secret>"
 
 
 #: What a person reads of these rules, at the end of Fixed under Unreleased.
