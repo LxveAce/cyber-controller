@@ -642,6 +642,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A release build that none of a firmware profile's matching boards accepts is refused before download or tool start, even when named as a variant. The workspace offers only builds allowed by the profile's board rules and says when none fit.
 - The coloured LxveOS console prompt now produces the same prompt event as the plain one. A prompt event changes no arm gate state, and a nearby name can still write a whole prompt line.
 - Identify says a Flipper Zero's DTR line fell only when the port accepted high and then low. If the port refused low, the note says the app asked for low while the port's last accepted setting is high. The Identify panel shows this note beside its button.
+- A Marauder action that uses a network number asks for a separate yes if a scan row was incomplete or a bare, different address line appeared beside a matching board answer. It says to stop the scan before checking again when a running scan may have printed the line. The yes repeats `info -a <number>` and sends if the address still matches and the doubt has not changed. Turning questions off in Safety skips the yes. A sent result and its audit record say that the number was sent under doubt. A whole contradictory answer still refuses the action.
+- If the first action write under that doubt has an unknown outcome, the route and audit say that the number may have been sent while the app could not be sure what it stands for.
+- A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 
 ## [2.0.1] — 2026-09-04
 
