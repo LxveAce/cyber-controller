@@ -66,6 +66,7 @@ window.CCViews["map-flock"] = function (ctx) {
     var followBtn = document.getElementById("flock-follow");
     var gpsLabel = document.getElementById("flock-gps");
     var FETCH_HALF = 0.02, VIEW_HALF = 0.009, REFETCH = 0.008, EVICT = 0.05, MAX_CACHE = 8;
+    var generation = 0;
     var following = false, pollTimer = null, cache = new Map(), lastFetch = null, curPos = null, fetching = false;
     var keyOf = function (lat, lon) { return lat.toFixed(3) + "," + lon.toFixed(3); };
 
@@ -102,20 +103,24 @@ window.CCViews["map-flock"] = function (ctx) {
     }
 
     function fetchAround(lat, lon) {
+      var run = generation;
       if (fetching) return;
       fetching = true;
       var bbox = [lat - FETCH_HALF, lon - FETCH_HALF, lat + FETCH_HALF, lon + FETCH_HALF].join(",");
       getJSON("/api/flock?bbox=" + encodeURIComponent(bbox)).then(function (d) {
+        if (run !== generation) return;
         cache.set(keyOf(lat, lon), { lat: lat, lon: lon, cams: d.cameras || [] });
         lastFetch = { lat: lat, lon: lon };
         evict(lat, lon);
         renderFollow();
       }).catch(function () { /* offline/rate-limited: keep showing the cache */ })
-        .then(function () { fetching = false; });
+        .then(function () { if (run === generation) fetching = false; });
     }
 
     function gpsTick() {
+      var run = generation;
       getJSON("/api/gps").then(function (g) {
+        if (run !== generation) return;
         if (!g.has_fix) {
           gpsLabel.textContent = g.stale ? "GPS: fix lost" : "GPS: waiting for a fix…";
           return;
@@ -124,10 +129,15 @@ window.CCViews["map-flock"] = function (ctx) {
         gpsLabel.textContent = "GPS: " + g.lat.toFixed(4) + ", " + g.lon.toFixed(4) + " · " + (g.sats || 0) + " sat";
         var moved = !lastFetch || Math.abs(g.lat - lastFetch.lat) > REFETCH || Math.abs(g.lon - lastFetch.lon) > REFETCH;
         if (moved) fetchAround(g.lat, g.lon); else renderFollow();
-      }).catch(function () { gpsLabel.textContent = "GPS: unavailable"; });
+      }).catch(function () {
+        if (run !== generation) return;
+        gpsLabel.textContent = "GPS: unavailable";
+      });
     }
 
     if (followBtn) followBtn.addEventListener("click", function () {
+      generation++;
+      fetching = false;
       following = !following;
       followBtn.setAttribute("aria-pressed", String(following));
       followBtn.classList.toggle("acc", following);

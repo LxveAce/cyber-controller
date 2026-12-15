@@ -14,6 +14,18 @@
     return source + " · uncertain fix" + (g.why ? ". " + g.why : "");
   }
 
+  function driveGps(position) {
+    if (!position) return null;
+    const { source, usable, reason, age_seconds, latitude, longitude, sure } = position;
+    if (!usable || !position.valid) {
+      return { has_fix: false, reason: [source, reason?.replaceAll("_", " ")].filter(Boolean).join(" · ") };
+    }
+    return {
+      has_fix: true, port: source, sure,
+      age_s: Math.round(age_seconds * 10) / 10, lat: latitude, lon: longitude
+    };
+  }
+
   function latitude(y) {
     return Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180 / Math.PI;
   }
@@ -157,9 +169,26 @@
     if (kinds.length > 1) controls.appendChild(layer);
     controls.append(provider, button("Zoom in", () => zoom(0.5)), button("Zoom out", () => zoom(2)),
       button("Fit", reset), button("Refresh", refresh));
-    const gps = options.liveGps ? el("div", "GPS: checking…") : null;
+    const gps = options.liveGps ? el("div") : null;
+    let source, center, gpsLabel, liveFix, liveMarker;
     if (gps) {
-      gps.className = "field-state";
+      gps.className = "field-row";
+      source = select("Map GPS source");
+      choice(source, "board", "Connected board");
+      choice(source, "drive", "Drive GPS");
+      choice(source, "off", "Off");
+      source.addEventListener("change", refresh);
+      center = button("Center on GPS", () => {
+        if (!liveFix) return;
+        bounds = fit(raster, null, [], true, [liveFix]);
+        refresh();
+      });
+      center.disabled = true;
+      gpsLabel = el("span", "GPS: checking…");
+      gpsLabel.className = "field-state";
+      const label = el("label", "Map GPS source ");
+      label.appendChild(source);
+      gps.append(label, center, gpsLabel);
       controls.appendChild(gps);
     }
     panel.append(controls, note, layout, credit);
@@ -297,6 +326,7 @@
         overlay.appendChild(dot);
         body.appendChild(row);
       }
+      drawGps();
       note.textContent = data.points.length + " markers · " + data.merged + " merged · " + routes.length +
         " GPS tracks" + (data.points.length ? " · Select a point to zoom around it." : "");
     }
@@ -339,7 +369,7 @@
     async function listSessions(signal) {
       const rows = [];
       let cursor = 0;
-      while (true) {
+      while (!signal.aborted) {
         const page = await read("/api/geo/layers?cursor=" + cursor, signal);
         rows.push(...page.sessions);
         if (!page.more || page.next_cursor <= cursor) break;
@@ -358,22 +388,47 @@
       return (gps && document.hidden) || (root.getClientRects && !root.getClientRects().length);
     }
 
+    function drawGps() {
+      liveMarker?.remove();
+      if (!liveFix || !view) return;
+      liveMarker = circle(view.xy(liveFix.lat, liveFix.lon), 8, "geo-fix");
+      liveMarker.setAttribute("pointer-events", "none");
+      liveMarker.appendChild(svg("title")).textContent = "Live GPS";
+      overlay.appendChild(liveMarker);
+    }
+
+    function showGps(fix, status) {
+      liveFix = fix?.has_fix && !fix.stale && fix.sure === true &&
+        Number.isFinite(fix.lat) && Math.abs(fix.lat) <= 90 &&
+        Number.isFinite(fix.lon) && Math.abs(fix.lon) <= 180 ? fix : null;
+      center.disabled = !liveFix;
+      gpsLabel.textContent = "GPS: " + status;
+      drawGps();
+    }
+
     async function refreshGps(signal) {
       if (signal.aborted || hidden()) return;
-      const fix = await read("/api/gps", signal).catch(() => null);
-      if (signal.aborted) return;
-      gps.textContent = "GPS: " + gpsStatus(fix);
+      const fix = await (source.value === "drive"
+        ? read("/api/drive/state", signal).then(data => driveGps(data.position))
+        : read("/api/gps", signal)).catch(() => null);
+      if (signal.aborted || hidden()) return;
+      showGps(fix, fix?.reason || gpsStatus(fix));
       gpsTimer = setTimeout(() => refreshGps(signal), 5000);
     }
 
     async function refresh() {
       if (destroyed) return;
+      if (hidden()) return pause();
       clearTimeout(timer);
       clearTimeout(gpsTimer);
       if (current) current.abort();
       current = new AbortController();
       const signal = current.signal;
-      if (gps && !preview) refreshGps(signal);
+      if (gps) {
+        const enabled = !preview && source.value !== "off";
+        showGps(null, enabled ? "checking…" : "off");
+        if (enabled) refreshGps(signal);
+      }
       if (!bounds) note.textContent = "Loading map…";
       try {
         const id = encodeURIComponent(session || sessions.value);
@@ -422,6 +477,11 @@
       if (current) current.abort();
       viewer.cancel();
       baseKey = null;
+      if (gps) {
+        showGps(null, "paused");
+        selected = view = geography = null;
+        for (const node of [base, tiles, overlay, scale, body]) node.replaceChildren();
+      }
     }
 
     function syncVisibility() {
@@ -451,9 +511,18 @@
   } else {
     const root = document.getElementById("geo-map-root");
     const panel = root && mount(root, { liveGps: true });
+    function stopHiddenFollow() {
+      const follow = document.getElementById("flock-follow");
+      if (follow?.getAttribute("aria-pressed") === "true" &&
+          (document.hidden || !follow.getClientRects().length)) follow.click();
+    }
+    document.addEventListener("visibilitychange", stopHiddenFollow);
     window.CCGeoMap = {
       mount, gpsStatus,
-      syncVisibility() { if (panel) panel.syncVisibility(); },
+      syncVisibility() {
+        stopHiddenFollow();
+        if (panel) panel.syncVisibility();
+      },
       preview(data) { if (panel) panel.showPreview(data); }
     };
   }
