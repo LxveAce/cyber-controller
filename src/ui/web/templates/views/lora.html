@@ -1,0 +1,15 @@
+  <section class="view" data-view="lora" id="view-lora" role="tabpanel" aria-labelledby="railtab-lora">
+    <h2 class="view-title visually-hidden" id="heading-lora" tabindex="-1">LoRa</h2>
+    <div class="subtabs" data-tabs="lora">
+      <button class="on" data-sub="radio" id="subtab-lora-radio" aria-controls="subpanel-lora-radio">Radio</button>
+      <button data-sub="nodes" id="subtab-lora-nodes" aria-controls="subpanel-lora-nodes">Nodes</button>
+      <button data-sub="chat" id="subtab-lora-chat" aria-controls="subpanel-lora-chat">Chat</button>
+      <button data-sub="packets" id="subtab-lora-packets" aria-controls="subpanel-lora-packets">Packets</button>
+      <button data-sub="operators" id="subtab-lora-operators" aria-controls="subpanel-lora-operators">Operators</button>
+    </div>
+{% include 'views/lora-radio.html' %}
+{% include 'views/lora-nodes.html' %}
+{% include 'views/lora-chat.html' %}
+{% include 'views/lora-packets.html' %}
+{% include 'views/lora-operators.html' %}
+  </section>

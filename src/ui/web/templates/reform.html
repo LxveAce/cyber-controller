@@ -78,135 +78,15 @@
 
 {% include 'views/ruview.html' %}
 
-  <section class="view" data-view="drive" id="view-drive" role="tabpanel" aria-labelledby="railtab-drive">
-    <h2 class="view-title visually-hidden" id="heading-drive" tabindex="-1">Drive</h2>
-    <div class="subtabs" data-tabs="drive">
-      <button class="on" data-sub="session" id="subtab-drive-session" aria-controls="subpanel-drive-session">Session</button>
-      <button data-sub="sources" id="subtab-drive-sources" aria-controls="subpanel-drive-sources">Sources</button>
-      <button data-sub="files" id="subtab-drive-files" aria-controls="subpanel-drive-files">Files</button>
-      <button data-sub="report" id="subtab-drive-report" aria-controls="subpanel-drive-report">Report</button>
-      <button data-sub="share" id="subtab-drive-share" aria-controls="subpanel-drive-share">Share</button>
-    </div>
-    <div class="sub on" data-sub="session" id="subpanel-drive-session" role="tabpanel" aria-labelledby="subtab-drive-session">
-      <div id="drive-session-root"></div>
-    </div>
-    <div class="sub" data-sub="sources" id="subpanel-drive-sources" role="tabpanel" aria-labelledby="subtab-drive-sources">
-      <div id="drive-sources-root"></div>
-      <div id="hostradio-root"></div>
-    </div>
-    <div class="sub" data-sub="files" id="subpanel-drive-files" role="tabpanel" aria-labelledby="subtab-drive-files">
-      <div id="drive-files-root"></div>
-      <div id="qm-import-root"></div>
-      <div id="qm-link-root"></div>
-    </div>
-    <div class="sub" data-sub="report" id="subpanel-drive-report" role="tabpanel" aria-labelledby="subtab-drive-report">
-      <div id="drive-report-root"></div>
-    </div>
-    <div class="sub" data-sub="share" id="subpanel-drive-share" role="tabpanel" aria-labelledby="subtab-drive-share">
-      <div class="field-card">
-        <button class="btn sm" id="wd-upload">Upload CSV to WiGLE&#8230;</button>
-        <div class="row" id="wd-upload-row" hidden style="margin-bottom:10px"><input class="field mono" id="wd-upload-path" placeholder="path to a WiGLE .csv you exported" aria-label="WiGLE CSV path"><button class="btn sm" id="wd-upload-browse" data-native-only hidden>Browse&#8230;</button><button class="btn green sm" id="wd-upload-go">Upload to WiGLE</button><label class="dim" style="font-size:11px;white-space:nowrap"><input type="checkbox" id="wd-upload-donate"> donate to WiGLE</label></div>
-        <div class="footnote" id="wd-msg" style="margin:-4px 0 8px;min-height:14px"></div>
-      </div>
-      <div id="uploads-root"></div>
-    </div>
-  </section>
+{% include 'views/drive.html' %}
 
-  <section class="view" data-view="scanners" id="view-scanners" role="tabpanel" aria-labelledby="railtab-scanners">
-    <h2 class="view-title visually-hidden" id="heading-scanners" tabindex="-1">Scanner nodes</h2>
-    <div class="subtabs" data-tabs="scanners">
-      <button class="on" data-sub="boards" id="subtab-scanners-boards" aria-controls="subpanel-scanners-boards">Boards</button>
-      <button data-sub="plan" id="subtab-scanners-plan" aria-controls="subpanel-scanners-plan">Plan</button>
-      <button data-sub="hub" id="subtab-scanners-hub" aria-controls="subpanel-scanners-hub">Hub</button>
-      <button data-sub="firmware" id="subtab-scanners-firmware" aria-controls="subpanel-scanners-firmware">Firmware</button>
-    </div>
-    <div class="sub on" data-sub="boards" id="subpanel-scanners-boards" role="tabpanel" aria-labelledby="subtab-scanners-boards">
-      <div id="scanners-boards-root"></div>
-    </div>
-    <div class="sub" data-sub="plan" id="subpanel-scanners-plan" role="tabpanel" aria-labelledby="subtab-scanners-plan">
-      <div id="scanners-plan-root"></div>
-    </div>
-    <div class="sub" data-sub="hub" id="subpanel-scanners-hub" role="tabpanel" aria-labelledby="subtab-scanners-hub">
-      <div id="scanners-hub-root"></div>
-    </div>
-    <div class="sub" data-sub="firmware" id="subpanel-scanners-firmware" role="tabpanel" aria-labelledby="subtab-scanners-firmware">
-      <div id="scanners-firmware-root"></div>
-    </div>
-  </section>
+{% include 'views/scanners.html' %}
 
-  <section class="view" data-view="radio" id="view-radio" role="tabpanel" aria-labelledby="railtab-radio">
-    <h2 class="view-title visually-hidden" id="heading-radio" tabindex="-1">Radio</h2>
-    <div class="subtabs" data-tabs="radio">
-      <button class="on" data-sub="receivers" id="subtab-radio-receivers" aria-controls="subpanel-radio-receivers">Receivers</button>
-      <button data-sub="decoders" id="subtab-radio-decoders" aria-controls="subpanel-radio-decoders">Decoders</button>
-      <button data-sub="spectrum" id="subtab-radio-spectrum" aria-controls="subpanel-radio-spectrum">Spectrum</button>
-      <button data-sub="listen" id="subtab-radio-listen" aria-controls="subpanel-radio-listen">Listen</button>
-      <button data-sub="aircraft" id="subtab-radio-aircraft" aria-controls="subpanel-radio-aircraft">Aircraft</button>
-    </div>
-    <div class="sub on" data-sub="receivers" id="subpanel-radio-receivers" role="tabpanel" aria-labelledby="subtab-radio-receivers">
-      <div id="sdr-receivers-root"></div>
-    </div>
-    <div class="sub" data-sub="decoders" id="subpanel-radio-decoders" role="tabpanel" aria-labelledby="subtab-radio-decoders">
-      <div id="sdr-decoders-root"></div>
-    </div>
-    <div class="sub" data-sub="spectrum" id="subpanel-radio-spectrum" role="tabpanel" aria-labelledby="subtab-radio-spectrum">
-      <div id="sdr-spectrum-root"></div>
-    </div>
-    <div class="sub" data-sub="listen" id="subpanel-radio-listen" role="tabpanel" aria-labelledby="subtab-radio-listen">
-      <div id="listen-root"></div>
-    </div>
-    <div class="sub" data-sub="aircraft" id="subpanel-radio-aircraft" role="tabpanel" aria-labelledby="subtab-radio-aircraft">
-      <div id="aircraft-root"></div>
-    </div>
-  </section>
+{% include 'views/radio.html' %}
 
-  <section class="view" data-view="lora" id="view-lora" role="tabpanel" aria-labelledby="railtab-lora">
-    <h2 class="view-title visually-hidden" id="heading-lora" tabindex="-1">LoRa</h2>
-    <div class="subtabs" data-tabs="lora">
-      <button class="on" data-sub="radio" id="subtab-lora-radio" aria-controls="subpanel-lora-radio">Radio</button>
-      <button data-sub="nodes" id="subtab-lora-nodes" aria-controls="subpanel-lora-nodes">Nodes</button>
-      <button data-sub="chat" id="subtab-lora-chat" aria-controls="subpanel-lora-chat">Chat</button>
-      <button data-sub="packets" id="subtab-lora-packets" aria-controls="subpanel-lora-packets">Packets</button>
-      <button data-sub="operators" id="subtab-lora-operators" aria-controls="subpanel-lora-operators">Operators</button>
-    </div>
-    <div class="sub on" data-sub="radio" id="subpanel-lora-radio" role="tabpanel" aria-labelledby="subtab-lora-radio">
-      <div id="lora-radio-root"></div>
-    </div>
-    <div class="sub" data-sub="nodes" id="subpanel-lora-nodes" role="tabpanel" aria-labelledby="subtab-lora-nodes">
-      <div id="lora-nodes-root"></div>
-    </div>
-    <div class="sub" data-sub="chat" id="subpanel-lora-chat" role="tabpanel" aria-labelledby="subtab-lora-chat">
-      <div id="lora-chat-root"></div>
-    </div>
-    <div class="sub" data-sub="packets" id="subpanel-lora-packets" role="tabpanel" aria-labelledby="subtab-lora-packets">
-      <div id="lora-packets-root"></div>
-    </div>
-    <div class="sub" data-sub="operators" id="subpanel-lora-operators" role="tabpanel" aria-labelledby="subtab-lora-operators">
-      <div id="lora-operators-root"></div>
-    </div>
-  </section>
+{% include 'views/lora.html' %}
 
-  <section class="view" data-view="alerts" id="view-alerts" role="tabpanel" aria-labelledby="railtab-alerts">
-    <h2 class="view-title visually-hidden" id="heading-alerts" tabindex="-1">Alerts</h2>
-    <div class="subtabs" data-tabs="alerts">
-      <button class="on" data-sub="feed" id="subtab-alerts-feed" aria-controls="subpanel-alerts-feed">Feed</button>
-      <button data-sub="recon" id="subtab-alerts-recon" aria-controls="subpanel-alerts-recon">Recon</button>
-      <button data-sub="prefs" id="subtab-alerts-prefs" aria-controls="subpanel-alerts-prefs">Preferences</button>
-      <button data-sub="finder" id="subtab-alerts-finder" aria-controls="subpanel-alerts-finder">Finder</button>
-    </div>
-    <div class="sub on" data-sub="feed" id="subpanel-alerts-feed" role="tabpanel" aria-labelledby="subtab-alerts-feed">
-      <div id="alerts-feed-root"></div>
-    </div>
-    <div class="sub" data-sub="recon" id="subpanel-alerts-recon" role="tabpanel" aria-labelledby="subtab-alerts-recon">
-      <div id="alerts-recon-root"></div>
-    </div>
-    <div class="sub" data-sub="prefs" id="subpanel-alerts-prefs" role="tabpanel" aria-labelledby="subtab-alerts-prefs">
-      <div id="alerts-prefs-root"></div>
-    </div>
-    <div class="sub" data-sub="finder" id="subpanel-alerts-finder" role="tabpanel" aria-labelledby="subtab-alerts-finder">
-      <div id="finder-root"></div>
-    </div>
-  </section>
+{% include 'views/alerts.html' %}
 
 {% include 'views/map.html' %}
 

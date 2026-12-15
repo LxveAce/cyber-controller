@@ -1,0 +1,15 @@
+  <section class="view" data-view="radio" id="view-radio" role="tabpanel" aria-labelledby="railtab-radio">
+    <h2 class="view-title visually-hidden" id="heading-radio" tabindex="-1">Radio</h2>
+    <div class="subtabs" data-tabs="radio">
+      <button class="on" data-sub="receivers" id="subtab-radio-receivers" aria-controls="subpanel-radio-receivers">Receivers</button>
+      <button data-sub="decoders" id="subtab-radio-decoders" aria-controls="subpanel-radio-decoders">Decoders</button>
+      <button data-sub="spectrum" id="subtab-radio-spectrum" aria-controls="subpanel-radio-spectrum">Spectrum</button>
+      <button data-sub="listen" id="subtab-radio-listen" aria-controls="subpanel-radio-listen">Listen</button>
+      <button data-sub="aircraft" id="subtab-radio-aircraft" aria-controls="subpanel-radio-aircraft">Aircraft</button>
+    </div>
+{% include 'views/radio-receivers.html' %}
+{% include 'views/radio-decoders.html' %}
+{% include 'views/radio-spectrum.html' %}
+{% include 'views/radio-listen.html' %}
+{% include 'views/radio-aircraft.html' %}
+  </section>

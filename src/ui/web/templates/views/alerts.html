@@ -1,0 +1,13 @@
+  <section class="view" data-view="alerts" id="view-alerts" role="tabpanel" aria-labelledby="railtab-alerts">
+    <h2 class="view-title visually-hidden" id="heading-alerts" tabindex="-1">Alerts</h2>
+    <div class="subtabs" data-tabs="alerts">
+      <button class="on" data-sub="feed" id="subtab-alerts-feed" aria-controls="subpanel-alerts-feed">Feed</button>
+      <button data-sub="recon" id="subtab-alerts-recon" aria-controls="subpanel-alerts-recon">Recon</button>
+      <button data-sub="prefs" id="subtab-alerts-prefs" aria-controls="subpanel-alerts-prefs">Preferences</button>
+      <button data-sub="finder" id="subtab-alerts-finder" aria-controls="subpanel-alerts-finder">Finder</button>
+    </div>
+{% include 'views/alerts-feed.html' %}
+{% include 'views/alerts-recon.html' %}
+{% include 'views/alerts-prefs.html' %}
+{% include 'views/alerts-finder.html' %}
+  </section>

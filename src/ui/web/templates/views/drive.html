@@ -1,0 +1,15 @@
+  <section class="view" data-view="drive" id="view-drive" role="tabpanel" aria-labelledby="railtab-drive">
+    <h2 class="view-title visually-hidden" id="heading-drive" tabindex="-1">Drive</h2>
+    <div class="subtabs" data-tabs="drive">
+      <button class="on" data-sub="session" id="subtab-drive-session" aria-controls="subpanel-drive-session">Session</button>
+      <button data-sub="sources" id="subtab-drive-sources" aria-controls="subpanel-drive-sources">Sources</button>
+      <button data-sub="files" id="subtab-drive-files" aria-controls="subpanel-drive-files">Files</button>
+      <button data-sub="report" id="subtab-drive-report" aria-controls="subpanel-drive-report">Report</button>
+      <button data-sub="share" id="subtab-drive-share" aria-controls="subpanel-drive-share">Share</button>
+    </div>
+{% include 'views/drive-session.html' %}
+{% include 'views/drive-sources.html' %}
+{% include 'views/drive-files.html' %}
+{% include 'views/drive-report.html' %}
+{% include 'views/drive-share.html' %}
+  </section>

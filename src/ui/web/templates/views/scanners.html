@@ -1,0 +1,13 @@
+  <section class="view" data-view="scanners" id="view-scanners" role="tabpanel" aria-labelledby="railtab-scanners">
+    <h2 class="view-title visually-hidden" id="heading-scanners" tabindex="-1">Scanner nodes</h2>
+    <div class="subtabs" data-tabs="scanners">
+      <button class="on" data-sub="boards" id="subtab-scanners-boards" aria-controls="subpanel-scanners-boards">Boards</button>
+      <button data-sub="plan" id="subtab-scanners-plan" aria-controls="subpanel-scanners-plan">Plan</button>
+      <button data-sub="hub" id="subtab-scanners-hub" aria-controls="subpanel-scanners-hub">Hub</button>
+      <button data-sub="firmware" id="subtab-scanners-firmware" aria-controls="subpanel-scanners-firmware">Firmware</button>
+    </div>
+{% include 'views/scanners-boards.html' %}
+{% include 'views/scanners-plan.html' %}
+{% include 'views/scanners-hub.html' %}
+{% include 'views/scanners-firmware.html' %}
+  </section>
