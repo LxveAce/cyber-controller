@@ -669,6 +669,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - An older build keeps a newer installed-version record, skips migration and warns before continuing against existing state. An invalid record is kept and reported as unknown.
 - An update check with an invalid version or a full first release page without a newer eligible release reports an error instead of claiming the build is up to date.
 - A forced `PYWEBVIEW_GUI=mshtml` choice is named when the desktop falls back to a browser, without claiming that WebView2 is missing.
+- The Settings tab opens when an update has been checked and shows whether a beta, release candidate or final release is newer than the running version.
 
 ## [2.0.1] — 2026-09-04
 
