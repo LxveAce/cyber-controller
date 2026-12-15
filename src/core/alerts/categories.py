@@ -26,7 +26,5 @@ def maker_hint(address: str) -> tuple[str, str, str] | None:
     vendor = lookup_vendor(address)
     for row in _catalog()["maker_families"]:
         if row["contains"] in vendor.lower():
-            return row["category"], row["confidence"], f"{vendor[:31]} OUI; product and activity unverified"
-    if prefix in _catalog()["research_prefixes"]:
-        return "flock", "low", "Research OUI; shared radio vendor possible"
+            return row["category"], row["confidence"], row["reason"].format(maker=vendor[:31])
     return None

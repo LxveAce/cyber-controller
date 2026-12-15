@@ -81,11 +81,6 @@ def _choose(*candidates: Verdict | None) -> list[Verdict]:
 
 
 def _maker(address: str, public: bool) -> Verdict | None:
-    prefix = address.replace(":", "").upper()[:6]
-    if prefix == "826BF2":
-        return _verdict("flock", "low", "Local address research pattern; no vendor or camera identity")
-    if prefix in {"02C0CA", "021337"}:
-        return _verdict("hacker", "low", "Local address research pattern; device identity unverified")
     hint = maker_hint(address) if public else None
     return _verdict(*hint) if hint else None
 
@@ -116,10 +111,154 @@ _COMPANIES = {
 }
 
 
+def _advertisement(raw: str) -> tuple[str, set[int], set[bytes], dict[int, bytes], dict[int, bytes]] | None:
+    data = bytes.fromhex(raw)
+    name = ""
+    services: set[int] = set()
+    long_services: set[bytes] = set()
+    service_data: dict[int, bytes] = {}
+    makers: dict[int, bytes] = {}
+    offset = 0
+    while offset < len(data):
+        size = data[offset]
+        offset += 1
+        if size == 0:
+            return (name, services, long_services, service_data, makers) if not any(data[offset:]) else None
+        if offset + size > len(data):
+            return None
+        kind = data[offset]
+        body = data[offset + 1:offset + size]
+        offset += size
+        if kind in (0x08, 0x09):
+            name = body.decode("utf-8", errors="replace")[:64]
+        elif kind in (0x02, 0x03):
+            if len(body) % 2:
+                return None
+            services.update(int.from_bytes(body[i:i + 2], "little") for i in range(0, len(body), 2))
+        elif kind in (0x04, 0x05, 0x06, 0x07):
+            width = 4 if kind in (0x04, 0x05) else 16
+            if len(body) % width:
+                return None
+            if width == 16:
+                long_services.update(body[i:i + 16] for i in range(0, len(body), 16))
+        elif kind == 0x16:
+            if len(body) < 2:
+                return None
+            service_data[int.from_bytes(body[:2], "little")] = body[2:]
+        elif kind in (0x20, 0x21):
+            width = 4 if kind == 0x20 else 16
+            if len(body) < width:
+                return None
+            if width == 16:
+                if body[:16] != _DRAGON_FOX or body[16:17] == b"\x01":
+                    long_services.add(body[:16])
+        elif kind == 0xFF:
+            if len(body) < 2:
+                return None
+            makers[int.from_bytes(body[:2], "little")] = body[2:]
+    return name, services, long_services, service_data, makers
+
+
+_FLOCK_ACCESSORY = bytes.fromhex("6F2E17DF1418E59FA846329538BBCCE8")
+_BISCUIT = bytes.fromhex("4B9131C3C9C5CC8F9E45B51F01C2AF4F")
+_DRAGON_FOX = bytes.fromhex("904B5AC6445F268E2B451471010004DD")
+_DULT = bytes.fromhex("852A9F57C52AED8826C2F41201001915")
+_LOVENSE = bytes.fromhex("53564C0E92A6D5BBD44B")
+_TOY_SERVICES = {
+    bytes.fromhex(value) for value in (
+        "F000BB0304514000B000000000000000",
+        "51361500C5E747C78A6E47EBC99D80E8",
+        "F0006900110C478BB74B6F403B364A9C",
+        "F60402A602934BDB9F206758133F7090",
+    )
+}
+
+
+def _payload_ble(name: str, services: set[int], long_services: set[bytes],
+                 service_data: dict[int, bytes], makers: dict[int, bytes]) -> Verdict | None:
+    if _DRAGON_FOX in long_services:
+        return _verdict("hacker", "low", "Dragon fox test beacon; hint only, device identity unverified")
+    remote = service_data.get(0xFFFA, b"")
+    if len(remote) >= 27 and remote[0] == 0x0D:
+        return _verdict("drone", "medium", "Remote ID service payload; aircraft identity self-reported")
+    payloads = list(makers.values()) + list(service_data.values()) + list(long_services)
+    if any(b"BWCDEVICE" in value or b"ECIVEDCWB" in value for value in payloads):
+        return _verdict("axon", "high", "Body camera payload marker; model and recording unverified")
+    if 0x034D in makers or services.intersection({0xFC81, 0xFE6B, 0xFE6C}):
+        return _verdict("axon", "high", "Axon Bluetooth identifier; model and recording unverified")
+    if _FLOCK_ACCESSORY in long_services:
+        return _verdict("flock", "high", "Flock accessory service; camera identity and operation unverified")
+    if 0x09C8 in makers and (name.startswith("Penguin-") or name == "FS Ext Battery" or re.fullmatch(r"[0-9]{10}", name)):
+        return _verdict("flock", "medium", "Xuntong battery identifier and matching name; camera identity unverified")
+    if 0x09C8 in makers:
+        return _verdict("flock", "low", "Xuntong battery identifier; shared module possible")
+    if services.intersection({0xFD5F, 0xFEB7, 0xFEB8}) and makers.keys() & {0x0D53, 0x01AB}:
+        return _verdict("glasses", "medium", "Meta maker and service identifiers; model and recording unverified")
+    if 0x03C2 in makers and 0xFE45 in services:
+        return _verdict("glasses", "medium", "Snap maker and service identifiers; model and recording unverified")
+    camera = makers.keys() & {0x0C19, 0x0E25, 0x05A1, 0x02F2}
+    if camera:
+        company = next(iter(sorted(camera)))
+        return _verdict("camera", "high", "Camera maker Bluetooth identifier; model and recording unverified", lookup_company(company))
+    raven = services & {0x3100, 0x3200, 0x3300, 0x3400, 0x3500}
+    if raven:
+        grade = "high" if len(raven) == 5 else "medium"
+        return _verdict("raven", grade, "Raven service identifiers; sensor identity unverified")
+    if _BISCUIT in long_services and name.casefold().startswith("biscuit"):
+        return _verdict("hacker", "medium", "Biscuit service and name; device identity unverified")
+    if any(value[:10] == _LOVENSE for value in long_services):
+        return _verdict("adult", "high", "Lovense service signature; device identity unverified")
+    if makers.get(0x00FF, b"")[:8] == bytes.fromhex("6DB643CE97FE427C"):
+        return _verdict("adult", "high", "LoveSpouse maker payload; device identity unverified")
+    if long_services & _TOY_SERVICES or 0x1900 in services:
+        return _verdict("adult", "medium", "Adult device service; device identity unverified")
+    if makers.get(0x026C, b"").startswith(b"\xFF\x21") or makers.get(0x0027, b"").startswith(b"SVA"):
+        return _verdict("adult", "medium", "Adult device maker payload; device identity unverified")
+    if 0xFD5A in services:
+        return _verdict("samsung_tag", "high", "Samsung SmartTag service; owner and device identity unverified")
+    google = service_data.get(0xFEAA, b"")
+    if len(google) in {21, 22, 33, 34} and google[:1] in (b"\x40", b"\x41"):
+        return _verdict("google_tag", "high", "Google Find Hub frame; owner and device identity unverified")
+    if 0x08C3 in makers or services.intersection({0xFE33, 0xFE65}):
+        return _verdict("google_tag", "medium", "Chipolo identifier; tracker identity unverified")
+    if services.intersection({0xFEED, 0xFEEC, 0xFD84}):
+        return _verdict("tile", "high", "Tile service identifier; owner and device identity unverified")
+    apple = makers.get(0x004C, b"")
+    if apple.startswith(b"\x12\x19") and len(apple) >= 29:
+        return _verdict("airtag", "high", "Apple Find My away frame; owner and device identity unverified")
+    if apple.startswith(b"\x07\x19") and len(apple) >= 7 and apple[5:7] == b"\x00\x55":
+        return _verdict("airtag", "medium", "Apple unpaired tracker frame; device identity unverified")
+    if 0xFD44 in services or _DULT in long_services or 0xFCB2 in services:
+        return _verdict("airtag", "medium", "Find My or tracker service; maker and owner unverified")
+    if apple.startswith(b"\x12\x02"):
+        return _verdict("airtag", "low", "Apple Find My near-owner frame; device identity unverified")
+    if apple.find(b"\x00\x07") >= 0 and apple.startswith(b"\x08\x07"):
+        return _verdict("listener", "high", "Apple voice-assistant advert; listening activity unverified")
+    if services.intersection({0x3081, 0x3082, 0x3083}):
+        return _verdict("hacker", "high", "Flipper service identifier; activity and intent unverified")
+    if apple.startswith(b"\x02\x15") and len(apple) >= 23:
+        return _verdict("ibeacon", "high" if len(apple) == 23 else "low", "Apple iBeacon format; beacon purpose unverified")
+    if services.intersection({0xFE07}) or 0x05A7 in makers:
+        return _verdict("listener", "medium", "Sonos Bluetooth identifier; listening activity unverified")
+    if services.intersection({0x1101}):
+        return _verdict("skimmer", "low", "Serial port service; common benign module")
+    if 0xFEAA in services:
+        return _verdict("google_tag", "low", "Google service identifier; tracker identity unverified")
+    if 0xFFFA in services:
+        return _verdict("drone", "low", "Drone service identifier; aircraft identity unverified")
+    if makers.keys() & {0x0D53, 0x01AB, 0x03C2, 0x060C} or services.intersection({0xFD5F, 0xFEB7, 0xFEB8, 0xFE45}):
+        return _verdict("glasses", "low", "Glasses maker or service identifier; model and recording unverified")
+    return None
+
+
 def classify_ble(obs: Observation) -> list[Verdict]:
     if obs.kind != "ble":
         return []
-    named = _named(obs.name, "ble")
+    parsed = _advertisement(obs.advertisement_hex) if obs.advertisement_hex is not None else None
+    if obs.advertisement_hex is not None and parsed is None:
+        return []
+    payload = _payload_ble(*parsed) if parsed is not None else None
+    named = _named(obs.name or (parsed[0] if parsed else ""), "ble")
     company = None
     if obs.mfgr_id in _COMPANIES:
         category, grade, reason = _COMPANIES[obs.mfgr_id]
@@ -129,25 +268,71 @@ def classify_ble(obs: Observation) -> list[Verdict]:
         company = _verdict(category, grade, reason, lookup_company(obs.mfgr_id))
     if obs.mfgr_id not in (None, 0x09C8) and named and named.category == "flock":
         named = None
-    return _choose(company, named, _maker(obs.address, obs.address_type == "public"))
+    chosen = _choose(payload, company, named, _maker(obs.address, obs.address_type == "public"))
+    if chosen and obs.advertisement_hex is None:
+        hit = chosen[0]
+        return [Verdict(hit.category, hit.label, hit.confidence, hit.evidence + "; no payload", hit.vendor)]
+    return chosen
+
+
+def _frame_payload(raw: str) -> Verdict | None | bool:
+    frame = bytes.fromhex(raw)
+    if len(frame) < 24 or len(frame) > 1024:
+        return False
+    control = int.from_bytes(frame[:2], "little")
+    kind = (control >> 2) & 3
+    subtype = (control >> 4) & 15
+    if kind not in (0, 2) or control & 0x0300 == 0x0300:
+        return False
+    if kind == 2 or subtype not in (4, 5, 8):
+        return None
+    start = 24 if subtype == 4 else 36
+    if len(frame) < start:
+        return False
+    pos = start
+    match = None
+    while pos < len(frame):
+        if pos + 2 > len(frame):
+            return False
+        element, size = frame[pos:pos + 2]
+        pos += 2
+        if pos + size > len(frame):
+            return False
+        value = frame[pos:pos + size]
+        pos += size
+        if element == 0 and size > 32:
+            return False
+        if element == 221 and value[:4] in (b"\xFA\x0B\xBC\x0D", b"\x90\x3A\xE6\x0D") and len(value) >= 29:
+            match = _verdict("drone", "medium", "Remote ID vendor frame; identity and position self-reported", "Remote ID broadcast")
+        if element == 221 and b'"pwnd_tot"' in value:
+            match = _verdict("hacker", "high", "Pwnagotchi beacon marker; activity and intent unverified")
+    return match
 
 
 def classify_frame(event: FrameEvent) -> list[Verdict]:
+    payload = _frame_payload(event.frame_hex) if event.frame_hex is not None else None
+    if payload is False:
+        return []
+    suffix = "; no payload" if event.frame_hex is None else ""
     if event.rule == "drone":
         raw = event.detail.get("remote_id_json")
         decoded = parse_detection_json(raw) if isinstance(raw, str) else None
         if decoded is not None and (decoded.basic_id or decoded.has_drone_location):
-            return [_verdict("drone", "high", "Decoded Remote ID broadcast; identity and position self-reported", "Remote ID broadcast")]
-        return [_verdict("drone", "medium", "Drone frame reported; identity and position self-reported", "Remote ID broadcast")]
+            return [_verdict("drone", "high", "Decoded Remote ID broadcast; identity and position self-reported" + suffix, "Remote ID broadcast")]
+        return [_verdict("drone", "medium", "Drone frame reported; identity and position self-reported" + suffix, "Remote ID broadcast")]
     if event.rule == "pwnagotchi":
-        return [_verdict("hacker", "high", "Pwnagotchi frame signature; activity and intent unknown")]
+        return [_verdict("hacker", "high", "Pwnagotchi frame signature; activity and intent unknown" + suffix)]
     if event.rule == "deauth":
-        return [_verdict("deauth", "medium", "Disconnect frames observed; sender and intent unverified")]
+        return [_verdict("deauth", "medium", "Disconnect frames observed; sender and intent unverified" + suffix)]
     if event.rule == "clash":
-        return [_verdict("eviltwin", "medium", "Conflicting access point observed; intent unverified")]
+        return [_verdict("eviltwin", "medium", "Conflicting access point observed; intent unverified" + suffix)]
     if event.rule == "probe":
         return []
-    return _choose(_maker(event.address, True))
+    chosen = _choose(payload if isinstance(payload, Verdict) else None, _maker(event.address, True))
+    if chosen and suffix:
+        hit = chosen[0]
+        return [Verdict(hit.category, hit.label, hit.confidence, hit.evidence + suffix, hit.vendor)]
+    return chosen
 
 
 def classify_operator(packet: MeshPacket) -> list[Verdict]:
