@@ -1,10 +1,10 @@
-/* Analyze sends only the selected file's bytes or pasted text to CC. Results are inert text. */
+/* SigMF sample bytes stay in the browser. Results are inert text. */
 (function () {
   "use strict";
 
   var ENDPOINT = "/api/offline-metadata/summarize";
   var FORMATS = {
-    sigmf: "Paste a SigMF .sigmf-meta descriptor as JSON. Leave out IQ samples.",
+    sigmf: "Select matching .sigmf-meta and .sigmf-data files together to preview up to 16 single-channel samples. Only metadata goes to CC. You can also open or paste metadata alone.",
     "remote-id": "Use one detector JSON object or one mesh line beginning with “Drone:” or “Pilot:”.",
     subghz: "Use a JSON array of positive EV1527 pulse durations in microseconds, including the sync gap.",
     ble: "Use hex bytes for iBeacon manufacturer data (include the company ID) or Eddystone service data (omit FEAA).",
@@ -12,6 +12,81 @@
   };
   var MAX_BYTES = 262144; // The server checks the same limit independently.
   var MAX_VALUE_CHARS = 2000; // applies to the JSON text of structured values too
+  var SAMPLE_READERS = {
+    i8: "getInt8", u8: "getUint8", i16: "getInt16", u16: "getUint16",
+    i32: "getInt32", u32: "getUint32", f32: "getFloat32", f64: "getFloat64",
+  };
+
+  function sigmfFiles(files) {
+    var pair = {};
+    var stem;
+    if (files.length > 2) return { status: "invalid", message: "Select one SigMF recording at a time." };
+    for (var file of files) {
+      var match = /^(.+)\.sigmf-(meta|data)$/i.exec(file.name);
+      if (!match) {
+        return { status: "unsupported", message: "Unsupported file type. Select .sigmf-meta and .sigmf-data files." };
+      }
+      var kind = match[2].toLowerCase();
+      if (pair[kind]) return { status: "invalid", message: "Select only one file of each type." };
+      if (stem && stem !== match[1]) {
+        return { status: "invalid", message: "Both filenames must match before the .sigmf-meta and .sigmf-data extensions." };
+      }
+      stem = match[1];
+      pair[kind] = file;
+    }
+    if (!pair.meta) {
+      return { status: "invalid", message: "Select the matching .sigmf-meta file together with the samples." };
+    }
+    if (pair.data && !pair.data.size) {
+      return { status: "invalid", message: "The sample file is empty." };
+    }
+    return pair;
+  }
+
+  async function previewSamples(file, summary) {
+    var dt = summary.datatype;
+    var global = summary.recognized_global;
+    if (global["core:metadata_only"]) {
+      return { status: "unsupported", message: "This descriptor declares a metadata-only recording." };
+    }
+    if (summary.num_channels !== null && summary.num_channels !== 1) {
+      return { status: "unsupported", message: "Sample preview supports one channel." };
+    }
+    if (summary.captures.truncated || global["core:trailing_bytes"] ||
+        summary.captures.entries.some(function (entry) { return entry.recognized["core:header_bytes"]; })) {
+      return { status: "unsupported", message: "Sample preview requires a complete capture list without headers or trailing bytes." };
+    }
+    var width = dt.bytes_per_channel_sample;
+    if (!Object.prototype.hasOwnProperty.call(SAMPLE_READERS, dt.element_format) ||
+        !Number.isInteger(width) || width < 1 || width > 16) {
+      return { status: "unsupported", message: "Unsupported sample format." };
+    }
+    if (!Number.isSafeInteger(file.size) || file.size % width) {
+      return { status: "invalid", message: "The data file must contain whole samples of " + width + " bytes each." };
+    }
+    var count = file.size / width;
+    var shown = Math.min(16, count);
+    var view;
+    try {
+      view = new DataView(await file.slice(0, shown * width).arrayBuffer());
+      if (view.byteLength !== shown * width) throw new Error();
+    } catch (e) {
+      return { status: "request-failure", message: "Could not read the local samples. Select both files again." };
+    }
+    var read = SAMPLE_READERS[dt.element_format];
+    var little = dt.byte_order === "little";
+    var lines = ["First " + shown + " of " + count + " samples (" + dt.raw +
+      (summary.num_channels === null ? ", assuming one channel" : "") + ")"];
+    for (var i = 0; i < shown; i++) {
+      var first = view[read](i * width, little);
+      var second = dt.complex ? view[read](i * width + width / 2, little) : 0;
+      if (!Number.isFinite(first) || !Number.isFinite(second)) {
+        return { status: "invalid", message: "The sample preview contains a non-finite value." };
+      }
+      lines.push(i + "  " + (dt.complex ? "I=" + first + "  Q=" + second : first));
+    }
+    return { status: "summarized", message: "Local sample preview ready.", detail: lines.join("\n") };
+  }
 
   // Only these pairs prove the server refused the request before
   // running the summarizer. A status on its own is ambiguous, as is
@@ -73,6 +148,7 @@
   function create(doc, root) {
     var decoder = root.querySelector("#od-decoder");
     var fileInput = root.querySelector("#od-file");
+    var textFormats = fileInput && fileInput.accept;
     var input = root.querySelector("#od-input");
     var analyzeBtn = root.querySelector("#od-analyze");
     var clearBtn = root.querySelector("#od-clear");
@@ -218,13 +294,24 @@
 
     function promptText() {
       if (replayMode()) return "Choose a transcript or paste JSON, then select Replay.";
-      return signalMode() ? "Choose a file or paste text, then Analyze." : "Paste SigMF metadata, then Analyze.";
+      return signalMode() ? "Choose a file or paste text, then Analyze." : "Choose SigMF files or paste metadata, then Analyze.";
     }
 
     function analyze() {
       invalidateInFlight();
       var myGen = gen;
-      var file = signalMode() && fileInput && fileInput.files[0];
+      var file = fileInput && fileInput.files[0];
+      var samples;
+      if (file && !signalMode()) {
+        var pair = sigmfFiles(fileInput.files);
+        if (!pair.meta) {
+          setState(pair.status, pair.message);
+          detailEl.textContent = "";
+          return;
+        }
+        file = pair.meta;
+        samples = pair.data;
+      }
       var body = file || input.value || "";
       var nbytes = file ? file.size : utf8Bytes(body);
       if (!nbytes) {
@@ -251,7 +338,7 @@
         signal: controller ? controller.signal : undefined,
       }).then(function (res) {
         return res.text().then(function (t) { return { ok: res.ok, status: res.status, text: t }; });
-      }).then(function (r) {
+      }).then(async function (r) {
         if (myGen !== gen || !viewActive()) return;   // stale: discarded/replaced/navigated-away
         controller = null;
         var parsed = null;
@@ -272,7 +359,20 @@
           return;
         }
         if (!parsed) { setState("request-failure", "Malformed backend response."); detailEl.textContent = ""; return; }
-        render(parsed);
+        if (samples && parsed.status === "summarized" && parsed.summary) {
+          var preview = await previewSamples(samples, parsed.summary);
+          if (myGen !== gen || !viewActive()) return;
+          setState(preview.status, preview.message);
+          detailEl.textContent = (preview.detail ? preview.detail + "\n\n" : "") + renderSummary(parsed);
+        } else if (samples && parsed.status === "invalid" && (parsed.diagnostics || []).some(function (d) {
+          return d.field === "global.core:datatype" && d.code === "grammar";
+        })) {
+          setState("unsupported", "Unsupported sample format. Check core:datatype.");
+          detailEl.textContent = "Use real or complex 8-bit integers, 16- or 32-bit integers, or 32- or 64-bit floats. " +
+            "Include _le or _be for values wider than 8 bits.";
+        } else {
+          render(parsed);
+        }
       }).catch(function (err) {
         if (myGen !== gen || !viewActive()) return;   // aborted or navigated away: not a user-facing failure
         if (err && err.name === "AbortError") return;
@@ -297,9 +397,13 @@
       clear();
       analyzeBtn.textContent = replayMode() ? "Replay" : "Analyze";
       root.querySelector("#od-format").textContent = FORMATS[decoder.value];
-      root.querySelector("#od-file-row").hidden = !signalMode();
+      var row = root.querySelector("#od-file-row");
+      row.hidden = false;
+      if (row.firstChild) row.firstChild.textContent = signalMode() ? "Open a saved text file " : "Open SigMF files ";
+      fileInput.multiple = !signalMode();
+      fileInput.accept = signalMode() ? textFormats : ".sigmf-meta,.sigmf-data";
       root.querySelector("#od-label").textContent = replayMode() ? "Or paste transcript JSON" :
-        signalMode() ? "Or paste text" : "Paste metadata";
+        signalMode() ? "Or paste text" : "Or paste metadata";
     }
 
     function inputChanged() {
