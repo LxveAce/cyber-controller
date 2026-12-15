@@ -1,21 +1,51 @@
-    <!-- Software OS — design preview -->
     <div class="sub" data-sub="sw" id="subpanel-device-sw" role="tabpanel" aria-labelledby="subtab-device-sw">
-      <div class="notebar">Write a verified bootable OS to a USB stick &#8212; PC/USB operating systems only. Board firmware is under DEVICE &#9656; Firmware.</div>
+      <div class="notebar">Prepare a bootable PC image on this computer. For board firmware, open Device &#9656; Firmware.</div>
       <div class="split two">
         <div class="card">
-          <h3><span class="t">Operating System</span><span class="r" id="os-count"></span></h3>
-          <select class="field" id="os-select" aria-label="Operating system"><option>loading catalog…</option></select>
-          <div class="footnote wrap-value" id="os-desc">Downloaded from the official source and SHA-256 verified (plus OpenPGP when the signing key is available) before writing.</div>
+          <h3><label class="t" for="os-select">Operating system</label><span class="r" id="os-count"></span></h3>
+          <select class="field" id="os-select" disabled><option>Loading catalog…</option></select>
+          <p class="field-note wrap-value" id="os-desc"></p>
+          <label for="os-source">Image source</label>
+          <select class="field" id="os-source">
+            <option value="resolved">Download latest available release</option>
+            <option value="pinned">Download pinned release</option>
+            <option value="local">Local image (offline)</option>
+          </select>
+          <div id="os-local" hidden>
+            <label for="os-path">Full image path on this computer</label>
+            <input class="field" type="text" id="os-path" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn" id="os-browse" data-native-only hidden>Browse…</button>
+          </div>
+          <p class="field-note wrap-value" id="os-checks"></p>
         </div>
         <div class="card">
-          <h3><span class="t">Target USB (removable)</span><span class="r"><button type="button" id="os-rescan" class="linkbtn">Rescan</button></span></h3>
-          <select class="field" id="os-drive" aria-label="Target USB drive"><option value="">scanning removable drives…</option></select>
-          <div class="notebar warnbar" style="margin:10px 0 0">THE ENTIRE DRIVE IS ERASED. Only removable drives are listed (system/boot disks are never shown).</div>
-          <button class="btn danger wide" id="os-flash" style="margin-top:10px;padding:9px">Get flash command</button>
-          <div class="footnote" style="margin-top:6px">Hands off to the CLI &#8212; prints the exact <span class="mono">cyber-controller --flash-os</span> command to run; the web UI never erases a drive itself.</div>
+          <h3><label class="t" for="os-target">Target drive</label><span class="r"><button type="button" id="os-rescan" class="linkbtn">Rescan</button></span></h3>
+          <select class="field" id="os-target" disabled><option value="">Choose a drive</option></select>
+          <p class="field-note wrap-value" id="os-disk"></p>
+          <p class="field-warn" id="os-unfinished" hidden>A previous write to this drive may be incomplete.</p>
+          <p class="field-warn">Writing erases every volume on the target. USB devices can include external SSDs. Preparation leaves the drive untouched.</p>
         </div>
       </div>
-      <div class="card" style="margin-top:12px"><h3><span class="t">Log</span></h3>
-        <div class="term os-output" id="os-log" role="region" tabindex="0" aria-label="OS flash log"><div class="p">Pick an OS + a removable USB. The catalog + drive list are live.</div></div>
+      <div class="field-card">
+        <div class="field-row">
+          <button type="button" class="btn" id="os-prepare" disabled>Prepare image</button>
+          <button type="button" class="btn" id="os-retry" hidden>Check status</button>
+          <button type="button" class="btn" id="os-cancel" hidden>Discard preview</button>
+          <span id="os-status" role="status"></span>
+        </div>
+        <table class="field-table" id="os-preview" aria-label="Prepared image and target" hidden>
+          <tbody>
+            <tr><th scope="row">Release</th><td id="os-release"></td></tr>
+            <tr><th scope="row">Image</th><td id="os-file"></td></tr>
+            <tr><th scope="row">SHA-256</th><td id="os-digest"></td></tr>
+            <tr><th scope="row">Verification</th><td id="os-result"></td></tr>
+            <tr><th scope="row">Target</th><td id="os-destination"></td></tr>
+          </tbody>
+        </table>
       </div>
+      <details>
+        <summary>Get flash command for source installs</summary>
+        <p class="field-note">The CLI asks you to choose a drive and confirm erasure separately. Replace any placeholders before running.</p>
+        <code id="os-cli"></code>
+      </details>
     </div>
