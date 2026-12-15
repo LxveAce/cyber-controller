@@ -246,7 +246,9 @@
       scope.querySelectorAll(":scope > .sub").forEach(function (s) { s.classList.toggle("on", s.dataset.sub === b.dataset.sub); });
       if (window.CCMeshStatus) window.CCMeshStatus.syncVisibility();   // Mesh workspace: refresh on enter, drop in-flight on leave
       if (window.CCIncidents) window.CCIncidents.syncVisibility();     // Incidents workspace: drop in-flight import on subtab leave
-      syncFieldPanels();
+      if (["drive", "scanners", "radio", "lora", "alerts", "map"].includes(bar.dataset.tabs)) {
+        syncFieldPanels();
+      }
       updateFwMode();   // entering/leaving the FW sub-tab toggles the full-height workspace layout
       if (bar.dataset.tabs && crumbNames[scope.dataset.view]) {
         crumb.innerHTML = "<b>" + crumbNames[scope.dataset.view] + "</b> ▸ " + b.textContent;
@@ -299,6 +301,7 @@
       if (next >= 0 && next !== idx) activateSub(subButtons[next], true);
     });
   });
+
   updateFwMode();   // reflect whatever sub-tab the page loaded with (e.g. a #view deep-link)
 
   document.querySelectorAll("#depth button").forEach(function (x) {
@@ -2343,7 +2346,7 @@
     var resetBtn = document.getElementById("set-reset");
     if (resetBtn) resetBtn.addEventListener("click", function () {
       if (!settingsReady || settingsWriting || settingsLoading) return;
-      if (!window.confirm("Reset settings to defaults?\n\nThis clears your WiGLE token, WDG Wars token, Wardrift key, RuView address and RuView token. A token or key without a separate copy may not be recoverable.\n\nIt also resets the GPS service address, Nmap path, tshark program selection, SDR program paths, Aircraft decoder folder, Quartermaster folder, custom vault location, BlueJammer control-map path and all other saved settings. Files and remote recordings remain.")) return;
+      if (!window.confirm("Reset settings to defaults?\n\nThis clears your WiGLE token, WDG Wars token, Wardrift key, RuView address and RuView token. A token or key without a separate copy may not be recoverable.\n\nIt also resets the GPS service address, Nmap path, tshark program selection, SDR program paths, Aircraft decoder folder, Quartermaster folder, custom vault location, BlueJammer control-map path, saved choices and extra saved settings. Files and remote recordings remain.")) return;
       settingsWriting = true;
       savedShown = false;
       updateSettingControls();
@@ -3806,6 +3809,7 @@
     wireBtn("rt-reset", reset);
   })();
 
+  // The shared desktop/browser view currently supports uploading existing CSVs to WiGLE.
   function initWardrive() {
     var msg = document.getElementById("wd-msg");
     var upRow = document.getElementById("wd-upload-row");
