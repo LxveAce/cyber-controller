@@ -1,0 +1,77 @@
+.drive-status {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 9px;
+  border: 1px solid var(--bd);
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.drive-status:hover, .drive-status:focus-visible { border-color: var(--acc); }
+.drive-status.field-warn, .drive-notice { color: var(--amber); }
+.drive-notice:not(:empty) { margin: 8px 0; overflow-wrap: anywhere; }
+
+#view-drive [hidden] { display: none; }
+
+#drive-session-root, #drive-sources-root, #drive-files-root {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+#view-drive .field-card h3 { margin: 0 0 12px; font-size: 15px; }
+#view-drive .field-card label { display: inline-flex; align-items: center; gap: 6px; }
+#view-drive .field-card .field { width: auto; min-width: 0; max-width: 100%; }
+#view-drive .field-card input[type="number"] { width: 7em; }
+#drive-session-root .field-row, #drive-sources-root .field-row { margin: 12px 0; }
+#drive-sources-root .field-card label:has(textarea) {
+  display: grid;
+  margin: 12px 0;
+}
+
+.drive-counts, .drive-hardware {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+
+.drive-counts:not(:empty) {
+  margin-top: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+}
+
+.drive-counts > div, .drive-hardware > div {
+  padding: 8px;
+  border: 1px solid var(--bd);
+  border-radius: 6px;
+}
+
+.drive-counts > div { font-size: 12px; color: var(--dim); }
+.drive-counts strong {
+  display: block;
+  margin-top: 4px;
+  color: var(--acc);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+#drive-session-root .field-table { margin-top: 10px; }
+#drive-session-root meter { display: block; max-width: 5rem; width: 100%; }
+#drive-files-root details { border-top: 1px solid var(--bd); padding: 10px 0; }
+#drive-files-root summary { cursor: pointer; font-weight: 600; }
+.drive-file { margin-top: 10px; }
+.drive-file code { font-size: 11px; color: var(--dim); }
+
+@media (max-width: 600px) {
+  #drive-session-root .field-table { font-size: 12px; table-layout: fixed; }
+  #drive-session-root .field-table :is(th, td) { padding: 5px 3px; }
+  #drive-session-root .field-table :nth-child(2) { width: 30%; }
+  #drive-sources-root .field-card label { width: 100%; justify-content: space-between; }
+}
