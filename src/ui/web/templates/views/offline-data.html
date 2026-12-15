@@ -6,13 +6,14 @@
         <label for="od-decoder">Decoder</label>
         <select id="od-decoder" aria-describedby="od-format">
           <option value="sigmf">SigMF metadata</option>
+          <option value="pcap">Packet capture (PCAP)</option>
           <option value="remote-id">Drone Remote ID</option>
           <option value="subghz">Sub-GHz (EV1527)</option>
           <option value="ble">BLE advertisement</option>
         </select>
       </div>
       <div class="footnote" id="od-format">Paste a SigMF .sigmf-meta descriptor as JSON. Leave out IQ samples.</div>
-      <div class="footnote">Analyze sends up to 256 KiB to this CC server. It does not save the input or contact outside services.</div>
+      <div class="footnote" id="od-transfer">Analyze sends up to 256 KiB to this CC server. It does not save the input or contact outside services.</div>
       <label id="od-file-row" hidden>Open a saved text file
         <input type="file" id="od-file" accept=".json,.txt,.hex,text/plain,application/json" aria-describedby="od-format">
       </label>
@@ -21,5 +22,19 @@
       <div class="od-actions"><button type="button" id="od-analyze">Analyze</button><button type="button" id="od-clear">Clear</button></div>
       <div id="od-status" role="status" aria-live="polite">Paste SigMF metadata, then Analyze.</div>
       <pre id="od-detail" role="region" tabindex="0" aria-label="Decoder summary"></pre>
+      <details>
+        <summary>Reference tools for saved captures</summary>
+        <p class="footnote">This offline directory lists external tools by task. It does not check for installed tools, start them or share your file.</p>
+        <dl>
+          <dt>File statistics · capinfos</dt>
+          <dd>Check the capture format, packet count and duration before a detailed review.</dd>
+          <dt>Packet inspection · Wireshark</dt>
+          <dd>Browse PCAP or PCAPNG files and expand the protocol fields of individual packets.</dd>
+          <dt>Text reports · TShark</dt>
+          <dd>Read saved captures from the command line and select fields for a report.</dd>
+          <dt>File conversion · editcap</dt>
+          <dd>Save a smaller selection of packets or convert a compatible capture to classic PCAP. Keep the original if you need PCAPNG metadata.</dd>
+        </dl>
+      </details>
     </div>
   </section>

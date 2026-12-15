@@ -1,21 +1,89 @@
-/* SigMF sample bytes stay in the browser. Results are inert text. */
+/* PCAP files and SigMF sample bytes stay in the browser. Results are inert text. */
 (function () {
   "use strict";
 
   var ENDPOINT = "/api/offline-metadata/summarize";
   var FORMATS = {
     sigmf: "Select matching .sigmf-meta and .sigmf-data files together to preview up to 16 single-channel samples. Only metadata goes to CC. You can also open or paste metadata alone.",
+    pcap: "Choose one classic PCAP 2.4 file up to 16 MiB. Your browser counts all packets and shows timestamps and lengths for the first 16. It does not upload the file or decode payloads. PCAPNG and compressed files are unsupported.",
     "remote-id": "Use one detector JSON object or one mesh line beginning with “Drone:” or “Pilot:”.",
     subghz: "Use a JSON array of positive EV1527 pulse durations in microseconds, including the sync gap.",
     ble: "Use hex bytes for iBeacon manufacturer data (include the company ID) or Eddystone service data (omit FEAA).",
     replay: "Use a CyberControllerTransportTranscript@1 JSON file without secrets. Replay sends it to this CC server. All writes and received lines are simulated. No board is contacted.",
   };
   var MAX_BYTES = 262144; // The server checks the same limit independently.
+  var MAX_PCAP_BYTES = 16 * 1024 * 1024;
   var MAX_VALUE_CHARS = 2000; // applies to the JSON text of structured values too
   var SAMPLE_READERS = {
     i8: "getInt8", u8: "getUint8", i16: "getInt16", u16: "getUint16",
     i32: "getInt32", u32: "getUint32", f32: "getFloat32", f64: "getFloat64",
   };
+
+  var PCAP_FORMATS = {
+    0xa1b2c3d4: { little: false, digits: 6 },
+    0xd4c3b2a1: { little: true, digits: 6 },
+    0xa1b23c4d: { little: false, digits: 9 },
+    0x4d3cb2a1: { little: true, digits: 9 },
+  };
+
+  function summarizePcap(view) {
+    if (view.byteLength < 4) return { status: "invalid", message: "Incomplete file header." };
+    var magic = view.getUint32(0);
+    var format = PCAP_FORMATS[magic];
+    if (!format) {
+      return { status: "unsupported", message: magic === 0x0a0d0d0a ?
+        "PCAPNG is unsupported. Use classic PCAP 2.4." : "Unrecognized format. Use uncompressed classic PCAP 2.4." };
+    }
+    if (view.byteLength < 24) return { status: "invalid", message: "Incomplete PCAP header." };
+    var little = format.little;
+    if (view.getUint16(4, little) !== 2 || view.getUint16(6, little) !== 4) {
+      return { status: "unsupported", message: "Only PCAP version 2.4 is supported." };
+    }
+    var snap = view.getUint32(16, little);
+    if (!snap) return { status: "invalid", message: "The PCAP snapshot length must be positive." };
+    var link = view.getUint32(20, little) & 0xffff;
+    var names = { 1: "Ethernet", 101: "Raw IP", 105: "IEEE 802.11", 113: "Linux cooked", 127: "Radiotap" };
+    var scale = 10 ** format.digits;
+    var count = 0, captured = 0, original = 0, shortened = 0;
+    var rows = [];
+    var first, last;
+    function timestamp(seconds, fraction) {
+      return seconds + "." + String(fraction).padStart(format.digits, "0");
+    }
+    var offset = 24;
+    while (offset < view.byteLength) {
+      if (view.byteLength - offset < 16) return { status: "invalid", message: "Truncated packet header." };
+      var seconds = view.getUint32(offset, little);
+      var fraction = view.getUint32(offset + 4, little);
+      var size = view.getUint32(offset + 8, little);
+      var length = view.getUint32(offset + 12, little);
+      if (fraction >= scale || size > snap || size > length) {
+        return { status: "invalid", message: "Invalid timestamp or length in packet " + (count + 1) + "." };
+      }
+      if (size > view.byteLength - offset - 16) return { status: "invalid", message: "Truncated packet data." };
+      offset += 16 + size;
+      if (!count) first = timestamp(seconds, fraction);
+      if (offset === view.byteLength) last = timestamp(seconds, fraction);
+      count++;
+      captured += size;
+      original += length;
+      if (size < length) shortened++;
+      if (count <= 16) rows.push(count + "  " + timestamp(seconds, fraction) + "  " + size + " / " + length);
+    }
+    var lines = [
+      "PCAP 2.4, " + view.byteLength + " bytes, " + (little ? "little" : "big") + "-endian, " +
+        (format.digits === 6 ? "microseconds" : "nanoseconds"),
+      "Link type: " + link + (names[link] ? " (" + names[link] + ")" : ""),
+      "Snapshot length: " + snap + " bytes",
+      "Packets: " + count + " (" + shortened + " shorter than original)",
+      "Captured / original bytes: " + captured + " / " + original,
+    ];
+    if (count) {
+      lines.push("First / last packet (Unix seconds): " + first + " / " + last,
+        "", "Packet  Unix seconds  Captured / original bytes", rows.join("\n"));
+    }
+    return { status: "summarized", message: "Local PCAP summary ready.", detail: lines.join("\n") };
+  }
 
   function sigmfFiles(files) {
     var pair = {};
@@ -292,15 +360,50 @@
       return decoder && decoder.value === "replay";
     }
 
+    function pcapMode() {
+      return decoder && decoder.value === "pcap";
+    }
+
     function promptText() {
+      if (pcapMode()) return "Choose a PCAP file, then Analyze.";
       if (replayMode()) return "Choose a transcript or paste JSON, then select Replay.";
       return signalMode() ? "Choose a file or paste text, then Analyze." : "Choose SigMF files or paste metadata, then Analyze.";
+    }
+
+    async function analyzePcap(file, myGen) {
+      detailEl.textContent = "";
+      if (!file || !file.size) {
+        setState("empty", file ? "The selected file is empty." : promptText());
+        return;
+      }
+      if (fileInput.files.length !== 1) {
+        setState("invalid", "Choose one PCAP file at a time.");
+        return;
+      }
+      if (file.size > MAX_PCAP_BYTES) {
+        setState("unsupported", "Choose a PCAP file no larger than 16 MiB.");
+        return;
+      }
+      setState("busy", "Reading PCAP locally…");
+      var view;
+      try {
+        view = new DataView(await file.arrayBuffer());
+        if (view.byteLength !== file.size) throw new Error();
+      } catch (e) {
+        if (myGen === gen && viewActive()) setState("request-failure", "Could not read the local PCAP file.");
+        return;
+      }
+      if (myGen !== gen || !viewActive()) return;
+      var result = summarizePcap(view);
+      setState(result.status, result.message);
+      detailEl.textContent = result.detail || "";
     }
 
     function analyze() {
       invalidateInFlight();
       var myGen = gen;
       var file = fileInput && fileInput.files[0];
+      if (pcapMode()) return analyzePcap(file, myGen);
       var samples;
       if (file && !signalMode()) {
         var pair = sigmfFiles(fileInput.files);
@@ -399,10 +502,20 @@
       root.querySelector("#od-format").textContent = FORMATS[decoder.value];
       var row = root.querySelector("#od-file-row");
       row.hidden = false;
+      var label = root.querySelector("#od-label");
+      var transfer = root.querySelector("#od-transfer");
+      if (transfer) transfer.hidden = pcapMode();
+      input.hidden = label.hidden = pcapMode();
+      if (pcapMode()) {
+        if (row.firstChild) row.firstChild.textContent = "Open a packet capture ";
+        fileInput.multiple = false;
+        fileInput.accept = ".pcap,.cap";
+        return;
+      }
       if (row.firstChild) row.firstChild.textContent = signalMode() ? "Open a saved text file " : "Open SigMF files ";
       fileInput.multiple = !signalMode();
       fileInput.accept = signalMode() ? textFormats : ".sigmf-meta,.sigmf-data";
-      root.querySelector("#od-label").textContent = replayMode() ? "Or paste transcript JSON" :
+      label.textContent = replayMode() ? "Or paste transcript JSON" :
         signalMode() ? "Or paste text" : "Or paste metadata";
     }
 
