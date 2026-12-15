@@ -13,7 +13,7 @@ import serial
 
 from src.core import action_resolver
 from src.core.action_resolver import FailedWrite, _not_written, failed_write
-from src.core.device_manager import SendRefused
+from src.core.device_manager import PortGated, SendRefused
 from src.core.serial_handler import (
     WriteDisposition,
     WriteErrorCode,
@@ -344,6 +344,21 @@ def _at_the_gate(_rig, conn, _monkeypatch):
     conn.emit(PROMPT_LINE)
 
 
+def _gate_shows_as_the_line_goes(rig, conn, monkeypatch):
+    """The board shows its gate after the send looked for one and before the device layer
+    admits the line: the device layer refuses it before the port."""
+    conn.emit(PROMPT_LINE)
+    looked = rig.dm.gate
+    first = [True]
+
+    def gate(port):
+        if first[0]:
+            first[0] = False
+            return None
+        return looked(port)
+    monkeypatch.setattr(rig.dm, "gate", gate)
+
+
 class End:
     """One way a write can end: *kind* is what the app must make of it (sent, refused, gated,
     not_written or may_have_gone), *install* sets it up, *words* are a refusal's own."""
@@ -376,6 +391,8 @@ ENDS = {
         lambda: _Port(2, write_exc=ValueError("I/O operation on closed file")))),
     "a ValueError whose receipt raises when it is read": End("may_have_gone", _raising(
         lambda _line: _ValueErrorReceiptRaises("the port went away"), took=1)),
+    "a gate raised after two bytes": End("may_have_gone", _through_the_serial_layer(
+        lambda: _Port(2, write_exc=PortGated("COM7")))),
 }
 
 
