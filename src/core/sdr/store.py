@@ -29,6 +29,14 @@ class JobStore:
         path = self.root / _job_id(job.id) / "job.json"
         files.atomic_write(path, json.dumps(job.to_json()).encode())
 
+    def delete(self, job_id: str) -> None:
+        folder = self.root / _job_id(job_id)
+        if (folder.is_symlink() or folder.is_junction()
+                or folder.resolve().parent != self.root.resolve()):
+            raise ValueError("Invalid decoder job folder.")
+        files.remove_tree(folder, reason="The user requested deletion of this finished decoder job.")
+        self._bookmarks.pop(job_id, None)
+
     def load(self) -> Iterator[DecoderJob]:
         for folder in self.root.glob("*"):
             try:

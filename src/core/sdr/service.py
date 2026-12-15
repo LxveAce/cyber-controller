@@ -10,9 +10,9 @@ from src.core import install, tool_process
 from src.core.field.codec import Page, identifier
 from src.core.field.sdr import DecoderJob
 
-from . import discovery, programs, runner
+from . import calibration, discovery, programs, runner
 from .decoders import DECODERS
-from .owner import Claim, ReceiverOwner
+from .owner import Busy, Claim, ReceiverOwner
 from .store import JobStore
 
 
@@ -42,6 +42,8 @@ class SdrService:
         receiver = next((r for r in discovery.list_receivers() if r.id == receiver_id), None)
         if receiver is None:
             raise ValueError("Receiver not found.")
+        if receiver.kind == "rtlsdr":
+            receiver = replace(receiver, ppm_applied=calibration.applied_ppm(receiver.id))
         argv = spec.build_argv(options, receiver)
         program = programs.find(decoder)
         if program is None:
@@ -124,6 +126,15 @@ class SdrService:
     def jobs(self) -> list[DecoderJob]:
         with self._lock:
             return sorted(self._jobs.values(), key=lambda job: job.started_at, reverse=True)
+
+    def delete(self, job_id: str) -> None:
+        with self._lock:
+            job = self._jobs[job_id]
+            if (job.state not in ("ended", "failed")
+                    or self._owner.owner_of(job.receiver_id) == job.id):
+                raise Busy("Stop the decoder and wait for it to finish first.")
+            self._store.delete(job.id)
+            self._jobs.pop(job.id)
 
     def records(self, job_id: str, cursor: int = 0, limit: int = 500) -> Page:
         return self._store.records(self.job(job_id), cursor, limit)

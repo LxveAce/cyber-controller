@@ -2,12 +2,13 @@ import csv
 import json
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
 from src.core import tool_process
 from src.core.field.sdr import Receiver
-from src.core.sdr import discovery, owner, programs, runner, service
+from src.core.sdr import calibration, discovery, owner, programs, runner, service
 from src.core.sdr.decoders import DECODERS
 from src.ui.web.server_lifecycle import WorkTracker
 
@@ -25,6 +26,7 @@ LACROSSE = ('{"time":"1685143304.542511","model":"LaCrosse-TX141THBv2","id":126,
 @pytest.fixture
 def context(monkeypatch, tmp_path):
     monkeypatch.setenv("CC_SDR_DIR", str(tmp_path))
+    monkeypatch.setattr(calibration, "load_settings", lambda: {})
     monkeypatch.setattr(discovery, "list_receivers", lambda: [STICK])
     program = programs.ProgramInfo("rtl_433", "/tools/rtl_433", "24.10")
     monkeypatch.setattr(programs, "find", lambda name: program)
@@ -71,7 +73,11 @@ def test_live_pages_and_stop_keep_receiver_until_exit(context, monkeypatch, tmp_
         assert first.rows[0]["fields"]["humidity"] == 83
         second = sdr.records(job.id, first.next_cursor, 500)
         assert second.next_cursor == 2 and second.rows[0]["job_id"] == job.id
+        with pytest.raises(owner.Busy):
+            sdr.delete(job.id)
         assert sdr.stop(job.id).state == "stopping"
+        with pytest.raises(owner.Busy):
+            sdr.delete(job.id)
         with pytest.raises(owner.Busy):
             sdr.start("rtl_433", STICK.id, {})
     finally:
@@ -105,6 +111,45 @@ def test_saved_exports_and_unknown_job(context, monkeypatch):
         sdr.records("../other")
 
 
+def test_starts_use_the_current_saved_correction(context, monkeypatch):
+    prefs = {"ppm_applied": -17, "ppm_pending": 31}
+    receivers = {STICK.id: prefs, "rtlsdr:index0": {"ppm_applied": 9}}
+    monkeypatch.setattr(calibration, "load_settings", lambda: {"sdr": {"receivers": receivers}})
+    corrections = []
+
+    def run(argv, *, on_line, should_cancel):
+        corrections.append(argv[argv.index("-p") + 1])
+        return runner.EndInfo(0, True, True, "Finished", 0)
+
+    monkeypatch.setattr(runner, "run_program", run)
+    sdr = service.build(context)
+    sdr.start("rtl_433", STICK.id, {})
+    prefs["ppm_applied"] = 0
+    sdr.start("rtl_433", STICK.id, {})
+    assert corrections == ["-17", "0"]
+
+
+def test_delete_finished_job_keeps_index_until_disk_removal(context, monkeypatch, tmp_path):
+    def run(argv, *, on_line, should_cancel):
+        on_line(NEXUS)
+        return runner.EndInfo(0, True, True, "Finished", 0)
+
+    monkeypatch.setattr(runner, "run_program", run)
+    sdr = service.build(context)
+    job = sdr.start("rtl_433", STICK.id, {})
+    other = sdr.start("rtl_433", STICK.id, {})
+    assert sdr.records(job.id).next_cursor == 1
+    with patch("src.core.field.files.remove_tree", side_effect=PermissionError):
+        with pytest.raises(PermissionError):
+            sdr.delete(job.id)
+    assert sdr.job(job.id) == job
+    sdr.delete(job.id)
+    assert not (tmp_path / "jobs" / job.id).exists()
+    assert sdr.jobs() == service.build(context).jobs() == [other]
+    with pytest.raises(KeyError):
+        sdr.delete(job.id)
+
+
 def test_dispatch_failure_releases_claim_and_close_refuses_work(context):
     def refuse(start, run, label):
         raise RuntimeError("closing")
@@ -115,6 +160,8 @@ def test_dispatch_failure_releases_claim_and_close_refuses_work(context):
         sdr.start("rtl_433", STICK.id, {})
     assert sdr.jobs()[0].state == "failed"
     assert context.service("receiver_owner").owner_of(STICK.id) is None
+    sdr.delete(sdr.jobs()[0].id)
+    assert sdr.jobs() == []
     sdr.close()
     with pytest.raises(RuntimeError, match="closed"):
         sdr.start("rtl_433", STICK.id, {})
