@@ -54,7 +54,7 @@
     }
     const problem = part(value.problem);
     const recording = part(value.recording);
-    return {
+    const state = {
       configured: value.configured,
       reachable: value.reachable,
       problem: problem && text(problem.kind) ? { kind: problem.kind, message: text(problem.message) || "" } : null,
@@ -66,6 +66,13 @@
       recording: recording && text(recording.id) ?
         { id: recording.id, startedHere: recording.started_here === true, watermark: text(recording.watermark) } : null,
     };
+    if ("pose" in value) state.pose = Array.isArray(value.pose?.persons) ? part(value.pose) : null;
+    if ("training" in value) {
+      const training = part(value.training);
+      state.training = text(training?.phase) || flag(training?.active) !== null ? training : null;
+    }
+    if ("adaptive" in value) state.adaptive = flag(value.adaptive?.loaded) !== null ? part(value.adaptive) : null;
+    return state;
   }
 
   function parseRecordings(value) {
@@ -174,6 +181,45 @@
       return "The server is not publishing vital signs" + (why ? ": " + why + "." : ".");
     }
     return "";
+  }
+
+  function poseRows(pose) {
+    const people = [], points = [];
+    for (const person of pose.persons.filter(isRecord)) {
+      const id = shown(person.id);
+      const keys = Array.isArray(person.keypoints) ? person.keypoints.filter(isRecord) : null;
+      people.push([id, text(person.pose), text(person.zone), percent(person.confidence), shown(keys?.length)]);
+      for (const point of keys || []) {
+        points.push([id, text(point.name), shown(point.x, "", 1), shown(point.y, "", 1), percent(point.confidence)]);
+      }
+    }
+    const note = [];
+    const responseTime = when(pose.timestamp);
+    if (text(pose.source)) note.push("Pose data from " + pose.source + ".");
+    if (number(pose.total_persons) !== null) note.push(pose.total_persons === 1 ? "1 person reported." : pose.total_persons + " people reported.");
+    if (responseTime) note.push("Server replied at " + responseTime + ".");
+    if (pose.partial === true) note.push("Only some of the pose data can be shown.");
+    else if (!people.length) note.push("The server returned no poses.");
+    return { people, points, note: note.join(" ") };
+  }
+
+  function trainingRows(training, adaptive) {
+    const rows = [];
+    if (training) {
+      rows.push(["Phase", text(training.phase)], ["Training active", yesNo(training.active)]);
+      if (training.phase !== "idle") {
+        rows.push(["Epoch", shown(training.epoch)], ["Planned epochs", shown(training.total_epochs)],
+          ["Training loss", shown(training.train_loss)], ["Best epoch", shown(training.best_epoch)],
+          ["Training data", text(training.data_source)], ["Degraded", yesNo(training.degraded)]);
+      }
+    } else rows.push(["Training progress", "Unavailable"]);
+    rows.push(["Adaptive model loaded", yesNo(adaptive?.loaded)]);
+    if (adaptive?.loaded === true) {
+      rows.push(["Adaptive model version", shown(adaptive.version)],
+        ["Frames used for training", shown(adaptive.trained_frames)],
+        ["Adaptive training accuracy", percent(adaptive.accuracy)]);
+    }
+    return rows;
   }
 
   function bytes(value) {
@@ -458,6 +504,23 @@
     vitals.box.appendChild(vitalsNoteEl);
     vitals.box.appendChild(vitalsTable.scroll);
 
+    const pose = card("Pose");
+    const poseNote = el("div", "footnote");
+    const poseTable = table("Pose", ["Person", "Pose", "Zone", "Confidence", "Keypoints"]);
+    const details = el("details");
+    const keypoints = table("Pose keypoints", ["Person", "Keypoint", "X", "Y", "Confidence"]);
+    details.appendChild(el("summary", "", "Keypoints in image coordinates"));
+    details.appendChild(keypoints.scroll);
+    pose.box.appendChild(poseNote);
+    pose.box.appendChild(poseTable.scroll);
+    pose.box.appendChild(details);
+
+    const training = card("Model training");
+    const trainingNote = el("div", "footnote");
+    const trainingTable = table("Model training");
+    training.box.appendChild(trainingNote);
+    training.box.appendChild(trainingTable.scroll);
+
     const calibration = card("Calibration");
     const calibrationNode = el("select", "field");
     calibrationNode.setAttribute("aria-label", "Calibration node");
@@ -542,7 +605,7 @@
 
     const live = [source, latest, nodes, vitals];
     const grid = el("div", "ruview-grid");
-    [server, capabilities, catalog, source, latest, nodes, calibration, vitals, recordings].forEach(c => grid.appendChild(c.box));
+    [server, capabilities, catalog, source, latest, nodes, calibration, vitals, pose, training, recordings].forEach(c => grid.appendChild(c.box));
     root.appendChild(grid);
 
     function showOperations(note, operations = []) {
@@ -556,6 +619,8 @@
     }
     function resetOperations() {
       profileRevision += 1;
+      Object.assign(view, { pose: null, training: null, adaptive: null });
+      details.open = false;
       capture = null;
       check.disabled = false;
       outcome.textContent = "";
@@ -574,13 +639,16 @@
       capabilities.box.hidden = !view.configured;
       catalog.box.hidden = !view.configured;
       const connected = view.configured && view.readAt !== null;
-      [source, latest, nodes, calibration, vitals, recordings].forEach(c => { c.box.hidden = !view.configured; });
+      [...live, calibration, pose, training, recordings].forEach(c => { c.box.hidden = !view.configured; });
       calibrationControls();
       const fresh = freshness(view.readAt, deps.now());
-      live.forEach(c => {
-        c.side.textContent = connected ? fresh.text : "";
-        c.box.classList.toggle("ruview-stale", connected && fresh.stale);
-      });
+      function showAge(c, available) {
+        c.side.textContent = available ? fresh.text : "";
+        c.box.classList.toggle("ruview-stale", available && fresh.stale);
+      }
+      live.forEach(c => showAge(c, connected));
+      showAge(pose, !!view.pose);
+      showAge(training, !!(view.training || view.adaptive));
       const label = sourceLabel(view.status && view.status.source_state);
       sourceLine.textContent = view.status ? label.label + (label.raw !== null ? " (" + label.raw + ")" : "") : "—";
       sourceLine.classList.toggle("ruview-live", !!view.status && label.live && !fresh.stale);
@@ -594,6 +662,14 @@
       fill(nodesTable, nodeList, false);
       vitalsNoteEl.textContent = connected ? vitalsNote(view.vitals) : "";
       fill(vitalsTable, vitalRows(view.vitals), true);
+      const poses = view.pose && poseRows(view.pose);
+      poseNote.textContent = poses ? poses.note : connected ? "The server did not report pose data." : "";
+      fill(poseTable, poses ? poses.people : [], false);
+      fill(keypoints, poses ? poses.points : [], false);
+      details.hidden = !poses || !poses.points.length;
+      const hasTraining = view.training || view.adaptive;
+      trainingNote.textContent = connected && !hasTraining ? "The server did not report training results." : "";
+      fill(trainingTable, hasTraining ? trainingRows(view.training, view.adaptive) : [], true);
       const wording = stopWording(view.recording);
       stop.textContent = wording.button;
       stopNote.textContent = wording.note;
@@ -683,7 +759,8 @@
         Object.assign(view, { info: null, status: null, latest: null, nodes: null, vitals: null, readAt: null, recordings: null, recordingsProblem: null });
       } else if (next.reachable) {
         // Missing fields must not retain values from a previous reading.
-        Object.assign(view, { info: next.info, status: next.status, latest: next.latest, nodes: next.nodes, vitals: next.vitals, readAt: deps.now() });
+        Object.assign(view, { info: next.info, status: next.status, latest: next.latest, nodes: next.nodes, vitals: next.vitals,
+          pose: next.pose, training: next.training, adaptive: next.adaptive, readAt: deps.now() });
       }
     }
     function poll() {

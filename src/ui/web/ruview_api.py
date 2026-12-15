@@ -23,6 +23,8 @@ log = logging.getLogger(__name__)
 MAX_TOKEN = 512
 MAX_PROFILES = 12
 MAX_CATALOG_ROWS = 256
+MAX_PERSONS = 16
+MAX_KEYPOINTS = 17
 MAX_DATE_SECONDS = 8_640_000_000_000
 #: Leave room in the 64-character ID for an underscore and six random characters.
 MAX_TYPED_RECORDING_ID = 57
@@ -68,7 +70,7 @@ def _problem(error: RuViewError) -> dict:
     return {"kind": error.kind, "message": str(error)}
 
 
-def _catalog_name(value: Any, target: Server) -> str | None:
+def _reported_name(value: Any, target: Server) -> str | None:
     if (isinstance(value, str) and 0 < len(value) <= 256 and value.strip()
             and value.isprintable() and not (target.token and target.token in value)):
         return value
@@ -84,7 +86,7 @@ def _catalog_rows(items: Any, field: str, target: Server) -> tuple[list[dict] | 
             break
         if not isinstance(item, dict):
             continue
-        name = _catalog_name(item.get(field), target)
+        name = _reported_name(item.get(field), target)
         if name is None:
             continue
         row: dict = {field: name}
@@ -114,12 +116,87 @@ def _read_catalog(target: Server) -> dict:
     if models is not None and total is not None and total != len(models):
         models_partial = True
     active = selection.get("active")
-    identifier = _catalog_name(active.get("id"), target) if isinstance(active, dict) else None
+    identifier = _reported_name(active.get("id"), target) if isinstance(active, dict) else None
     unselected = "active" in selection and active is None
     return {
         "models": models, "models_partial": models_partial,
         "profiles": profiles, "profiles_partial": profiles_partial,
         "active": identifier, "active_known": identifier is not None or unselected,
+    }
+
+
+def _measurement(value: Any, low=-client.MAX_SAFE_INTEGER, high=client.MAX_SAFE_INTEGER) -> float | None:
+    if isinstance(value, (int, float)) and low <= value <= high:
+        return client._number(value)
+    return None
+
+
+def _read_pose(target: Server) -> dict | None:
+    reply = client._object(target, "GET", "/api/v1/pose/current")
+    items = reply.get("persons")
+    if not isinstance(items, list):
+        return None
+    people = []
+    partial = False
+    for person in client._rows(items[:MAX_PERSONS]):
+        points = person.get("keypoints")
+        keypoints = None
+        if isinstance(points, list):
+            keypoints = [{
+                "name": _reported_name(point.get("name"), target),
+                "x": _measurement(point.get("x")),
+                "y": _measurement(point.get("y")),
+                "confidence": _measurement(point.get("confidence"), 0, 1),
+            } for point in client._rows(points[:MAX_KEYPOINTS])]
+            if len(keypoints) != len(points):
+                partial = True
+        people.append({
+            "id": client._whole(person.get("id")),
+            "pose": _reported_name(person.get("pose"), target),
+            "zone": _reported_name(person.get("zone"), target),
+            "confidence": _measurement(person.get("confidence"), 0, 1),
+            "keypoints": keypoints,
+        })
+    total = client._whole(reply.get("total_persons"))
+    return {
+        "source": _reported_name(reply.get("source"), target),
+        "timestamp": _measurement(reply.get("timestamp"), 0, MAX_DATE_SECONDS),
+        "total_persons": total,
+        "persons": people,
+        "partial": partial or len(people) != len(items) or total is not None and total != len(people),
+    }
+
+
+def _read_training(target: Server) -> dict | None:
+    reply = client._object(target, "GET", "/api/v1/train/status")
+    active = client._flag(reply.get("active"))
+    phase = _reported_name(reply.get("phase"), target)
+    if active is None and phase is None:
+        return None
+    return {
+        "active": active,
+        "phase": phase,
+        "epoch": client._whole(reply.get("epoch")),
+        "total_epochs": client._whole(reply.get("total_epochs")),
+        "train_loss": _measurement(reply.get("train_loss"), 0),
+        "best_epoch": client._whole(reply.get("best_epoch")),
+        "data_source": _reported_name(reply.get("data_source"), target),
+        "degraded": client._flag(reply.get("degraded")),
+    }
+
+
+def _read_adaptive(target: Server) -> dict | None:
+    reply = client._object(target, "GET", "/api/v1/adaptive/status")
+    loaded = client._flag(reply.get("loaded"))
+    if loaded is None:
+        return None
+    if not loaded:
+        return {"loaded": False}
+    return {
+        "loaded": True,
+        "trained_frames": client._whole(reply.get("trained_frames")),
+        "accuracy": _measurement(reply.get("accuracy"), 0, 1),
+        "version": client._whole(reply.get("version")),
     }
 
 
@@ -320,12 +397,16 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             state["read_at"] = time.time()
             return state
         state["reachable"] = True
+        optional = {"pose": _read_pose, "training": _read_training, "adaptive": _read_adaptive}
+        state.update(dict.fromkeys(optional))
         for part, read in (("info", client.read_info), ("latest", client.read_latest),
-                           ("nodes", client.read_nodes), ("vitals", client.read_vitals)):
+                           ("nodes", client.read_nodes), ("vitals", client.read_vitals),
+                           *optional.items()):
             try:
                 state[part] = read(target)
             except RuViewError as error:
-                state["problem"] = state["problem"] or _problem(error)
+                if part not in optional or error.kind != "bad_reply":
+                    state["problem"] = state["problem"] or _problem(error)
                 if error.kind in ("unreachable", "timeout", "no_answer"):
                     break  # Avoid waiting out another timeout for each remaining call.
         state["read_at"] = time.time()
