@@ -39,11 +39,7 @@ def _is_tshark(path):
 def register(app, ctx):
     unavailable = {"error": "unavailable", "message": "Service not available."}, 503
     closing = {"error": "closing", "message": "Cyber Controller is closing."}, 503
-    capability_check = (None, [])
-
-    def tshark_path():
-        prefs = ctx.load_settings().get("hostradio", {})
-        return prefs.get("tshark_path", "") if isinstance(prefs, dict) else ""
+    capability_check = {}
 
     @app.route("/api/hostradio/state")
     @ctx.requires_auth
@@ -54,12 +50,22 @@ def register(app, ctx):
         local = ctx.local_only and gate_api.made_here(ctx.behind_proxy)
         state = dict(local=local, wifi=_status(wifi), ble=_status(ble), deepscan=_status(deep),
                      available=any(s is not None for s in (wifi, ble, deep)))
+        scan = state["deepscan"]
+        uncertain = "Adapter restoration uncertain"
+        state["health"] = {
+            "restoration_uncertain": (
+                uncertain in (scan.get("error"), scan.get("reason"))
+                or any(row.get("error") == uncertain for row in scan.get("listeners", ()))
+            ),
+        }
         if request.args.get("brief") != "1":
-            path = tshark_path()
+            check = capability_check
             adapters = wifi.adapters() if wifi else []
-            checked, capabilities = capability_check
-            known = checked == (path, adapters)
-            state.update(adapters=adapters, tshark_configured=bool(path),
+            checked, capabilities = check.get("inventory", (None, []))
+            known = checked == adapters
+            if checked is not None and not known:
+                check.pop("inventory", None)
+            state.update(adapters=adapters, tshark_configured=check.get("configured"),
                          capabilities=capabilities if known else [],
                          capabilities_reason="" if known else "not looked yet")
         return state
@@ -79,11 +85,14 @@ def register(app, ctx):
         with ctx.starting() as ready:
             if not ready:
                 return closing
-            capability_check = (None, [])
+            # A later refresh or path change supersedes any check still in progress.
+            check = capability_check = {}
             adapters = wifi.adapters(refresh=True)
+            prefs = ctx.load_settings().get("hostradio", {})
+            check["configured"] = isinstance(prefs, dict) and bool(prefs.get("tshark_path"))
             deep = ctx.service("deepscan")
             if deep is not None:
-                capability_check = ((tshark_path(), adapters), deep.capabilities())
+                check["inventory"] = (adapters, deep.capabilities())
         return {"ok": True, "count": len(adapters)}
 
     @app.route("/api/hostradio/sweep", methods=["POST"])
@@ -165,6 +174,7 @@ def register(app, ctx):
     @ctx.requires_csrf
     @gate_api.refusals
     def hostradio_programs():
+        nonlocal capability_check
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "The TShark path is set")
         path = gate_api.sent("path").get("path")
         if path is None:
@@ -173,6 +183,7 @@ def register(app, ctx):
         if path and not _is_tshark(path):
             return _invalid("Choose a local tshark or tshark.exe file that answers as TShark.")
         ctx.patch_settings({"hostradio": {"tshark_path": path}})
+        capability_check = {"configured": bool(path)}
         ctx.audit("hostradio_tshark_path", configured=bool(path))
         answer = {"ok": True, "tshark_configured": bool(path)}
         if not settings.last_change_written():

@@ -55,6 +55,10 @@
   }
 
   const info = el("p", "", "field-state");
+  const services = el("p", "", "field-state");
+  const recovery = el("p", "", "field-state");
+  const capacity = el("p", "", "field-state");
+  const events = el("p", "", "field-note");
   const notice = el("p", "", "field-note");
   notice.setAttribute("role", "status");
   const table = el("table", "", "field-table");
@@ -88,7 +92,8 @@
   });
   const clear = button("Clear path", () => post("programs", { path: "" }));
   const card = el("section", "", "field-card");
-  card.append(el("h3", "Host radios"), info, row(refresh, wifi), table,
+  card.append(el("h3", "Host radios"), info, services, recovery,
+    row(refresh, wifi), capacity, table, events,
     el("p", "An active scan sends probe requests.", "field-note"),
     row(label("Wi-Fi adapter", adapter), sweep),
     el("h4", "Bluetooth LE"), row(bluetooth, ble),
@@ -109,20 +114,48 @@
     monitor.disabled = plan.disabled = blocked || !canStart || state.deepscan.running;
     scan.disabled = blocked || (!canStart && !state.deepscan.running);
     path.disabled = save.disabled = blocked;
-    clear.disabled = blocked || !state.tshark_configured;
+    clear.disabled = blocked || state.tshark_configured === false;
   }
 
   function activity(worker, listener) {
     if (listener) {
       const { frames, dropped, frames_per_s, cpu, channels, error } = listener;
-      const total = frames + dropped;
+      const total = frames != null && dropped != null ? frames + dropped : 0;
       const share = total > 0 ? (100 * dropped / total).toFixed(1) + "%" : "share unavailable";
-      return join(frames_per_s + " frames/s", frames != null && frames + " accepted", dropped + " dropped (" + share + ")",
-        cpu != null && cpu + "% CPU", channels ? channels + " channels" : "Current channel", error);
+      return join(frames_per_s != null && frames_per_s + " frames/s", frames != null && frames + " accepted",
+        dropped != null && dropped + " dropped (" + share + ")", cpu != null && cpu + "% CPU",
+        channels != null && (channels ? channels + " channels" : "Current channel"), error);
     }
     if (worker) return join(worker.method, worker.sweeps + " sweeps", worker.sweep_seconds + " s",
       worker.count + " observations", worker.freshness, worker.error, worker.fallback);
     return "";
+  }
+
+  function showHealth() {
+    const { wifi, ble, deepscan, adapters, capabilities, health } = state;
+    const status = service => service.available ? "available" : "unavailable";
+    services.textContent = join("Wi-Fi service " + status(wifi), "Bluetooth LE service " + status(ble),
+      "Deep scan service " + status(deepscan), "Trusted radio helper unavailable");
+    recovery.textContent = join(health?.restoration_uncertain
+      ? "Adapter restoration unresolved. Check the adapter on this computer."
+      : "Adapter restoration not verified", "USB recovery not reported", "Handheld Bluetooth recovery unavailable");
+
+    const selected = wifi.selected || [];
+    const candidates = capabilities.filter(item => item.available === true && !selected.includes(item.interface));
+    const checked = capabilities.length || state.capabilities_reason === "";
+    capacity.textContent = join(wifi.selected && "Wi-Fi adapters selected " + selected.length,
+      wifi.adapters_checked && adapters.length + " found at last check",
+      deepscan.requested && (deepscan.running ? "Deep scan request active" : "Deep scan requested but off"),
+      deepscan.listeners && deepscan.listeners.length + " readers listed",
+      deepscan.cap != null && "Reader limit " + deepscan.cap,
+      checked ? candidates.length + " outside the Wi-Fi selection passed the last deep scan check"
+        : "Deep scan capacity unchecked",
+      deepscan.level > 0 && "Load reduction level " + deepscan.level);
+    const counts = deepscan.counts;
+    const totals = join(counts?.networks != null && counts.networks + " network observations",
+      counts?.flock != null && counts.flock + " Flock events",
+      counts?.deauth != null && counts.deauth + " deauthentication events");
+    events.textContent = totals ? join("Deep scan totals", totals) : "Deep scan event counts unavailable";
   }
 
   function render(data) {
@@ -153,17 +186,21 @@
       rows.append(item);
     }
     table.hidden = !radios.size;
+    showHealth();
     const inventory = w.adapters_checked === false ? "Refresh to check Wi-Fi adapters and deep scan support."
       : !radios.size && w.available && "No Wi-Fi adapters found.";
     wifi.textContent = join(inventory, w.reason, w.fallback);
     bluetooth.textContent = b.running ? "Stop Bluetooth" : "Start Bluetooth";
-    ble.textContent = join(b.running ? "Listening" : "Off", b.reason,
-      b.observations != null && b.observations + " observations", b.restarts != null && b.restarts + " restarts");
+    const scanner = b.restarts > 0 ? "Running after restart" : "Listening";
+    ble.textContent = join(b.running ? scanner : "Off", b.reason,
+      b.observations != null && b.observations + " observations", b.malformed != null && b.malformed + " malformed",
+      b.restarts != null && b.restarts + " restarts");
     scan.textContent = d.running ? "Stop deep scan" : "Start deep scan";
     deep.textContent = join(d.requested && "Requested " + d.plan, d.running ? "Listening" : "Off",
       d.reason || d.error, d.fallback);
-    program.textContent = state.tshark_configured
-      ? "Deep scan uses the configured TShark path." : "Deep scan looks for tshark on PATH.";
+    program.textContent = state.tshark_configured == null ? "Refresh adapters to check the TShark configuration."
+      : join("Last check", state.tshark_configured
+        ? "Deep scan uses the configured TShark path." : "Deep scan looks for tshark on PATH.");
     controls();
   }
 

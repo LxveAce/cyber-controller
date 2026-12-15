@@ -208,6 +208,25 @@
     for (const [id, use] of receivers) reading("Receiver " + id + " · " + use);
   }
 
+  function showHostRadios(host) {
+    if (!host?.wifi || !host.ble || !host.deepscan) {
+      reading("Could not read host radio status.");
+      return;
+    }
+    const services = [["Wi-Fi", host.wifi], ["Bluetooth LE", host.ble], ["Deep scan", host.deepscan]];
+    const status = services.map(([name, service]) => name + (service.available ? " available" : " unavailable"));
+    reading("Host services · " + status.join(" · "));
+    if (host.health?.restoration_uncertain) {
+      reading("Adapter restoration unresolved. Check Host radios in Drive.");
+    }
+    if (host.ble.restarts > 0) {
+      reading("Bluetooth LE · " + host.ble.restarts + " restarts · " + (host.ble.running ? "Running" : "Stopped"));
+    }
+    if (host.deepscan.requested && !host.deepscan.running) {
+      reading("Deep scan requested but off. Check Host radios in Drive.");
+    }
+  }
+
   let accessoryRequest;
   async function refreshAccessories(radioStatus) {
     accessoryRequest?.abort();
@@ -215,9 +234,10 @@
     accessoryRequest = new AbortController();
     const { signal } = accessoryRequest;
     readings.textContent = "Checking accessories…";
-    const [inventory, health, scanners, radio] = await Promise.all([
+    const [inventory, health, scanners, radio, host] = await Promise.all([
       readStatus("/api/devices", signal), readStatus("/api/health", signal),
-      readStatus("/api/scanners/state", signal), radioStatus || readStatus("/api/sdr/state", signal)
+      readStatus("/api/scanners/state", signal), radioStatus || readStatus("/api/sdr/state", signal),
+      readStatus("/api/hostradio/state?brief=1", signal)
     ]);
     if (signal.aborted || !accessories.open || document.hidden || !onHome()) return;
     readings.textContent = "";
@@ -226,6 +246,7 @@
     else if (!devices.length) reading("No devices detected.");
     showPorts(devices, health, scanners);
     showReceivers(radio);
+    showHostRadios(host);
   }
 
   let request;
