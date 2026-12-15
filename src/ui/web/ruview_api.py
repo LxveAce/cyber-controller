@@ -36,6 +36,9 @@ _NOT_CHECKED = ("The app could not read the server's list of recordings, so the 
                 "checked against it.")
 _LEFT_OUT = ("The server's list of recordings held a row the app could not read, so the name "
              "could not be checked and nothing was started.")
+_RECORDING_NOTICE = ("RuView cannot tell recordings apart if they share a name. "
+                     "Pressing Start again may create another recording. "
+                     "Stop ends whichever recording is active.")
 
 
 class _Rounds:
@@ -391,6 +394,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
                        "vitals": None, "recording": recorder["active"], "read_at": None}
         if target is None:
             return state
+        state["recording_notice"] = _RECORDING_NOTICE
         try:
             state["status"] = client.read_status(target)
         except RuViewError as error:
@@ -471,15 +475,20 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             return jsonify({"error": _LEFT_OUT}), 502
         listed = {row["id"] for row in listing.rows} if listing is not None else set()
         if name in listed:
-            return jsonify({"error": f"A recording named \"{name}\" is already on the "
-                                     "server. Starting it again would overwrite it."}), 409
+            return jsonify({"error": f"RuView already has a recording named \"{name}\". "
+                                     "It cannot tell recordings with the same name apart. "
+                                     "Starting another with that name would overwrite it."}), 409
         if name is None:
             name = _unlisted_name(typed, listed)
             if name is None:
                 return jsonify({"error": f"Every ending the app drew for \"{typed}\" made a name "
                                          "already on the server's list, so nothing was started. "
                                          "Start again to draw new endings."}), 409
-        note = {} if checked else {"note": _NOT_CHECKED}
+        note = {}
+        if not checked:
+            note = {"note": _NOT_CHECKED}
+        elif "ending" in data:
+            note = {"note": _RECORDING_NOTICE}
         try:
             reply = client.start_recording(target, name)
         except RuViewError as error:
@@ -526,4 +535,4 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         if reply["success"] is True or reply["error"] == "no recording in progress":
             recorder["active"] = None
         audit("ruview_recording_stop", id=reply["recording_id"], success=reply["success"] is True)
-        return jsonify({**reply, "recording": recorder["active"]})
+        return jsonify({**reply, "recording": recorder["active"], "note": _RECORDING_NOTICE})
