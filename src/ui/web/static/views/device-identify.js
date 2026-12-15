@@ -25,21 +25,28 @@ window.CCViews["device-identify"] = function (ctx) {
     // A probe that failed part way leaves what it wrote unknown. Then nothing is claimed.
     var unknown = !!(probe && typeof probe.sent !== "number");
     var notKnown = " Whether connecting sent it a command is not known.";
+    var note = probe && probe.note ? " " + probe.note : "";
+    var contested = probe && probe.not_sure === "two" ? " The app cannot tell which firmware answered." : "";
+    var overtaken = probe && probe.overtaken ? " Another action overtook Identify. You may press Identify again." : "";
     if (reply && reply.gate) {
       if (unknown) return "connected " + port + ". It is waiting at its Dead Man's Switch prompt." + notKnown;
       return "connected " + port + (asked ?
         ". It answered from its Dead Man's Switch prompt when it was asked what it runs. That command may have counted as a failed attempt." :
         ". It is waiting at its Dead Man's Switch prompt, so nothing was sent to it.");
     }
-    if (reply && reply.identified) return "connected " + port + ". Identified as " + reply.firmware + ".";
-    if (unknown) return "connected " + port + ". It is not identified." + notKnown;
-    if (!asked) return "connected " + port + ". Not identified yet. Connecting sent it nothing.";
-    if (probe.stale) {
-      return "connected " + port + ". It was asked what it runs, and the answer was dropped because the connection or the firmware choice changed meanwhile. It is not identified.";
+    if (probe && probe.stale && (asked || probe.overtaken)) {
+      var current = reply.identified ? " The current connection is identified as " + reply.firmware + "." :
+        " It is not identified.";
+      return "connected " + port + (asked ?
+        ". It was asked what it runs, and the answer was dropped because the connection or the firmware choice changed meanwhile." :
+        ". Identify was overtaken before it sent a command.") + current + note + overtaken;
     }
+    if (reply && reply.identified) return "connected " + port + ". Identified as " + reply.firmware + "." + note;
+    if (unknown) return "connected " + port + ". It is not identified." + notKnown + note;
+    if (!asked) return "connected " + port + ". Not identified yet. Connecting sent it nothing." + note;
     return "connected " + port + (probe.alive ?
       ". It was asked what it runs and its answer did not say. It is not identified." :
-      ". It was asked what it runs and did not answer. It is not identified.");
+      ". It was asked what it runs and did not answer. It is not identified.") + note + contested;
   }
   var identifyPanel = document.getElementById("identify-panel");
   var identifyButton = /** @type {HTMLButtonElement} */ (document.getElementById("identify-run"));
@@ -66,12 +73,21 @@ window.CCViews["device-identify"] = function (ctx) {
         ctx.setDevMsg(answer.error || port + " is waiting at its Dead Man's Switch prompt.", true);
         return refreshSafetyState().then(ctx.refreshDevices);
       }
-      if (!res.ok) { status.textContent = answer.error || "The board could not be asked."; return; }
-      if (answer.identified) ctx.setDevMsg("identified " + port + " as " + answer.firmware);
+      if (!res.ok) {
+        status.textContent = answer.overtaken ?
+          (answer.note || "Another action overtook Identify.") + " You may press Identify again." :
+          answer.error || "The board could not be asked.";
+        return;
+      }
+      if (answer.identified) {
+        ctx.setDevMsg("identified " + port + " as " + answer.firmware + (answer.note ? ". " + answer.note : ""));
+        status.textContent = answer.note || "";
+      }
       else {
-        status.textContent = answer.note || (answer.alive ?
+        status.textContent = (answer.note || (answer.alive ?
           "The board answered, but not with anything that says what it runs. It is still not identified." :
-          "The board did not answer. One command was sent and nothing more.");
+          "The board did not answer. One command was sent and nothing more.")) +
+          (answer.not_sure === "two" ? " The app cannot tell which firmware answered." : "");
       }
       return ctx.refreshDevices();
     }).catch(function () {

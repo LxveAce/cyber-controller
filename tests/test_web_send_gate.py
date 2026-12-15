@@ -540,7 +540,8 @@ def test_connect_reports_a_probe_that_proved_nothing(rig, monkeypatch, settings)
     assert built[0].wire == ["help\n"]
     assert body["identified"] is False and body["state"] == "unknown"
     assert body["probe"] == {"sent": 1, "alive": False, "identified": False, "gated": False,
-                             "stale": False}
+                             "stale": False, "firmware": "", "note": "",
+                             "not_sure": "", "overtaken": False}
 
 
 def test_connect_reports_a_probe_whose_answer_was_dropped(rig, monkeypatch, settings):
@@ -600,7 +601,8 @@ def test_connect_reports_a_gate_its_own_probe_ran_into(rig, monkeypatch, setting
     assert built[0].wire == ["help\n"]
     assert body["state"] == "gated" and body["gate"]["attempts_left"] == 1
     assert body["probe"] == {"sent": 1, "alive": False, "identified": False, "gated": True,
-                             "stale": False}
+                             "stale": False, "firmware": "", "note": "",
+                             "not_sure": "", "overtaken": False}
 
 
 def test_connect_with_identify_on_still_writes_nothing_to_a_board_at_its_prompt(

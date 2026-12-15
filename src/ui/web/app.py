@@ -3043,6 +3043,7 @@ def create_app(
 
     from src.core.device_manager import (
         FLIPPER_LINE_LOW,
+        IDENTIFY_OVERTAKEN,
         Origin,
         PortGated,
         PortState,
@@ -3111,7 +3112,9 @@ def create_app(
                 if result is not None:
                     probe = {"sent": result.sent, "alive": result.alive,
                              "identified": result.identified, "gated": result.gated,
-                             "stale": result.stale}
+                             "stale": result.stale, "firmware": result.firmware,
+                             "note": result.note, "not_sure": result.not_sure,
+                             "overtaken": result.note == IDENTIFY_OVERTAKEN}
             state = device_manager.port_state(port)
         identified = state is PortState.IDENTIFIED
         _audit("device_connect", user=session.get("user"), port=port)
@@ -3158,9 +3161,12 @@ def create_app(
         if result.stale:
             went_out = (" A command had already been sent to the board."
                         if result.sent else " No command had been sent yet.")
-            return jsonify({"error": f"The connection on {port}, or the firmware chosen for it, "
-                                     "changed while the board was being identified, so the "
-                                     "answer was dropped." + went_out}), 409
+            reason = (result.note if result.note == IDENTIFY_OVERTAKEN else
+                      f"The connection on {port}, or the firmware chosen for it, "
+                      "changed while the board was being identified, so the answer was dropped.")
+            return jsonify({"note": result.note, "sent": result.sent,
+                            "overtaken": result.note == IDENTIFY_OVERTAKEN,
+                            "error": reason + went_out}), 409
         _audit("device_identify", user=session.get("user"), port=port,
                identified=result.identified, gated=result.gated)
         if result.gated:
@@ -3176,6 +3182,7 @@ def create_app(
                         "selected_firmware": selected.firmware if selected else "",
                         "firmware_forced": selected.firmware_forced if selected else False,
                         "note": result.note, "proof_ended": result.proof_ended,
+                        "not_sure": getattr(result, "not_sure", ""),
                         "state": state.value if state else None})
 
     @app.route("/api/remote-access")
@@ -4338,8 +4345,6 @@ def create_app(
     def on_subscribe_serial(data: dict) -> None:
         if not _socket_authed():
             return
-        # Coerce any non-object payload (a bare scalar/array) to {} — mirrors _json_body() on the HTTP
-        # twin so .get() below can't AttributeError on e.g. a list. `data or {}` only handles falsy.
         if not isinstance(data, dict):
             data = {}
         port = str(data.get("port", ""))
@@ -4410,8 +4415,6 @@ def create_app(
     def on_send_command(data: dict) -> None:
         if not _socket_authed():
             return
-        # Coerce any non-object payload (a bare scalar/array) to {} — mirrors _json_body() on the HTTP
-        # twin so .get() below can't AttributeError on e.g. a list. `data or {}` only handles falsy.
         if not isinstance(data, dict):
             data = {}
         port = str(data.get("port", ""))

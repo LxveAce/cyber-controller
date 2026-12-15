@@ -123,6 +123,61 @@ test('Identify shows the route note as plain text', async () => {
   assert.deepEqual(p.messages, []);
 });
 
+test('a named answer also shows its note', async () => {
+  const note = 'The name remains unproven. <img src=x>';
+  const p = page({ replies: [{ ok: true, status: 200,
+    data: { identified: true, alive: true, firmware: 'marauder', note } }] });
+  p.click();
+  await settle();
+  assert.deepEqual(p.messages, ['identified COM7 as marauder. ' + note]);
+  assert.equal(p.element('identify-status').textContent, note);
+});
+
+test('a contested answer shows both core names and refuses to choose', async () => {
+  const note = 'COM7 printed lines that name both Marauder and Bruce. The app took neither.';
+  const p = page({ replies: [{ ok: true, status: 200,
+    data: { identified: false, alive: true, firmware: '', note, not_sure: 'two' } }] });
+  p.click();
+  await settle();
+  assert.equal(p.element('identify-status').textContent,
+    note + ' The app cannot tell which firmware answered.');
+  assert.deepEqual(p.messages, []);
+});
+
+test('an overtaken answer names the other action and allows another press', async () => {
+  const note = 'Another identify of this port started after this one and took its place.';
+  const p = page({ replies: [{ ok: false, status: 409,
+    data: { note, overtaken: true, sent: 0 } }] });
+  p.click();
+  await settle();
+  assert.equal(p.element('identify-status').textContent, note + ' You may press Identify again.');
+  assert.equal(p.element('identify-run').disabled, false);
+  assert.deepEqual(p.messages, []);
+});
+
+test('a connect probe keeps its note beside the outcome', () => {
+  const p = page();
+  const note = 'The name remains unproven.';
+  const named = p.context.connectMessage('COM7', {
+    identified: true, firmware: 'marauder', probe: { sent: 1, note } });
+  assert.equal(named, 'connected COM7. Identified as marauder. ' + note);
+  const contested = p.context.connectMessage('COM7', {
+    identified: false, probe: { sent: 1, alive: true, note: 'Both Marauder and Bruce answered.', not_sure: 'two' } });
+  assert.match(contested, /Both Marauder and Bruce answered/);
+  assert.match(contested, /cannot tell which firmware/);
+  const overtaken = p.context.connectMessage('COM7', {
+    identified: false, probe: { sent: 0, stale: true, overtaken: true,
+      note: 'Another identify took its place.' } });
+  assert.match(overtaken, /overtook Identify/);
+  assert.match(overtaken, /press Identify again/);
+  assert.match(overtaken, /before it sent a command/);
+  const renamed = p.context.connectMessage('COM7', {
+    identified: true, firmware: 'marauder', probe: { sent: 0, stale: true, overtaken: true,
+      note: 'Another identify took its place.' } });
+  assert.match(renamed, /current connection is identified as marauder/);
+  assert.match(renamed, /overtook Identify/);
+});
+
 test('a 409 from a gated board shows the unlock panel with what the server said', async () => {
   const error = "COM7 answered from its Dead Man's Switch prompt. The command that was sent may " +
     'have counted as a failed attempt. Unlock the board before sending anything else.';
