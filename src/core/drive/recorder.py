@@ -1,0 +1,572 @@
+"""Record live survey data and recover interrupted checkpoints."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import shutil
+import time
+import weakref
+from dataclasses import dataclass, replace
+from hashlib import sha256
+from threading import Event, Lock, Thread
+
+from src.core.field import files
+from src.core.field.aircraft import Aircraft
+from src.core.field.alert import Alert
+from src.core.field.codec import Page, integer
+from src.core.field.drive import DrivePart, DriveSession, DriveWarning
+from src.core.field.geo import TrackPoint, freshness, placement_accuracy
+from src.core.field.mesh import MeshPacket, MeshPeer
+from src.core.field.observation import Observation
+from src.core.field.source import FileKind
+
+from .store import SessionStore
+
+
+class IgnoreList:
+    def __init__(self, entries):
+        self.names = set()
+        self.addresses = set()
+        if not isinstance(entries, (tuple, list)) or len(entries) > 64:
+            raise ValueError("expected up to 64 ignore entries")
+        for entry in entries:
+            if not isinstance(entry, str) or len(entry.strip()) > 64:
+                raise ValueError("invalid ignore entry")
+            value = entry.strip()
+            if re.fullmatch(r"[0-9a-fA-F]{2}([:-][0-9a-fA-F]{2}){5}", value):
+                self.addresses.add(value.upper().replace("-", ":"))
+            elif value:
+                self.names.add(value)
+
+    def matches(self, obs: Observation) -> bool:
+        return obs.address in self.addresses or obs.name in self.names
+
+
+def _accuracy(obs):
+    return math.inf if obs.accuracy_m is None else obs.accuracy_m
+
+
+def _distance(a, b):
+    lat, other = math.radians(a.lat), math.radians(b.lat)
+    delta = math.radians(a.lon - b.lon)
+    h = math.sin((lat - other) / 2) ** 2 + math.cos(lat) * math.cos(other) * math.sin(delta / 2) ** 2
+    return 12_742_000 * math.asin(min(1.0, math.sqrt(h)))
+
+
+@dataclass
+class _Representative:
+    last: Observation
+    strong: Observation
+    weak: Observation | None = None
+    unknown: Observation | None = None
+
+    def consider(self, obs):
+        def strongest(row):
+            return (-(row.rssi if row.rssi is not None else -128), _accuracy(row), row.heard_at)
+
+        def weakest(row):
+            return (row.rssi, _accuracy(row), row.heard_at)
+
+        self.strong = min(self.strong, obs, key=strongest)
+        if obs.rssi is not None and obs.rssi >= -92:
+            if obs.accuracy_m is None:
+                self.unknown = obs if self.unknown is None else min(self.unknown, obs, key=weakest)
+            elif obs.accuracy_m <= 25:
+                self.weak = obs if self.weak is None else min(self.weak, obs, key=weakest)
+        if obs.name or obs.auth:
+            self.last = replace(obs, name=obs.name or self.last.name, auth=obs.auth or self.last.auth)
+
+    def selected(self):
+        yield self.strong
+        weak = self.weak
+        if self.strong.accuracy_m is None and self.unknown is not None:
+            if weak is None or self.unknown.rssi < weak.rssi:
+                weak = self.unknown
+        if weak is not None and weak.rssi != self.strong.rssi:
+            yield weak
+
+
+@dataclass
+class _Track:
+    last: Observation
+    high: int | None
+    low: int | None
+    pending_high: Observation | None = None
+    pending_low: Observation | None = None
+    heard: float = 0.0
+
+    def accept(self, obs, step, seconds, meters):
+        self.heard = obs.heard_at
+        high = obs.rssi is not None and (self.high is None or obs.rssi > self.high)
+        low = obs.rssi is not None and (self.low is None or obs.rssi < self.low)
+        moved = (obs.heard_at - self.last.heard_at >= seconds
+                 and _distance(self.last, obs) >= meters)
+        if not (moved or (high and (self.high is None or obs.rssi - self.high >= step))
+                or (low and (self.low is None or self.low - obs.rssi >= step))):
+            if high and (self.pending_high is None or obs.rssi > self.pending_high.rssi):
+                self.pending_high = obs
+            if low and (self.pending_low is None or obs.rssi < self.pending_low.rssi):
+                self.pending_low = obs
+            return False
+        if high:
+            self.high = obs.rssi
+            self.pending_high = None
+        if low:
+            self.low = obs.rssi
+            self.pending_low = None
+        self.last = obs
+        return True
+
+    def selected(self):
+        return (obs for obs in (self.pending_high, self.pending_low) if obs is not None)
+
+    def settle(self, now):
+        if now - self.heard < 120:
+            return []
+        pending = list(self.selected())
+        if self.pending_high is not None:
+            self.high = self.pending_high.rssi
+            self.pending_high = None
+        if self.pending_low is not None:
+            self.low = self.pending_low.rssi
+            self.pending_low = None
+        return pending
+
+
+def _encode(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+
+class _Part:
+    def __init__(self, index, policy, prefs):
+        self.index = index
+        self.created = time.time()
+        self.full = policy == "full"
+        self.step = integer(prefs.get("rssi_step", 4), 1)
+        self.meters = integer(prefs.get("relog_meters", 25), 1)
+        self.seconds = integer(prefs.get("relog_seconds", 30), 1)
+        self.limit = integer(prefs.get("part_rows", 50_000), 1)
+        self.points = {}
+        self.rows = []
+        self.size = 0
+        self.samples = 0
+
+    def add(self, obs):
+        key = (obs.kind, obs.address)
+        if obs.lat is None:
+            self.rows.append(obs)
+        elif not self.full:
+            points = self.points.setdefault(key, _Representative(obs, obs))
+            points.consider(obs)
+        elif key not in self.points:
+            self.points[key] = _Track(obs, obs.rssi, obs.rssi)
+            self.rows.append(obs)
+        else:
+            if not self.points[key].accept(obs, self.step, self.seconds, self.meters):
+                return
+            self.rows.append(obs)
+        self.size += len(_encode(obs.to_json())) + 1
+        self.samples += 1
+
+    def ready(self):
+        return (self.samples >= self.limit or self.size >= 8 * 1024**2
+                or len(self.points) >= (35_000 if self.full else 25_000))
+
+    def render(self, offset):
+        rows = list(self.rows)
+        selected = (replace(obs, name=p.last.name, auth=p.last.auth)
+                    for p in self.points.values() for obs in p.selected())
+        rows.extend(sorted(selected, key=lambda obs: (obs.heard_at, obs.seq)))
+        return [dict(obs.to_json(), seq=i) for i, obs in enumerate(rows, offset + 1)]
+
+
+_STREAMS = {"observations": Observation, "alerts": Alert, "mesh_packets": MeshPacket, "track": TrackPoint}
+_WRITE_ERROR = "Cannot save the recording."
+_BATTERY = "Low battery. Recording saved."
+_BATTERY_ERROR = "Low battery. Save failed."
+
+
+def _journal(store, session_id):
+    path = store.session_dir(session_id) / "journal.json"
+    if path.is_symlink() or path.is_junction():
+        raise ValueError("unexpected journal link")
+    return path
+
+
+def _append_missing(store, session_id, stream, cursor, rows):
+    if not rows:
+        return cursor
+    page = store.read(session_id, stream, cursor, len(rows))
+    if page.rows != rows[:len(page.rows)]:
+        raise ValueError("checkpoint conflicts with stored rows")
+    missing = rows[len(page.rows):]
+    if missing:
+        store.append(session_id, stream, missing)
+    return page.next_cursor + len(missing)
+
+
+def recover(store: SessionStore, id: str) -> DriveSession:
+    session = store.load(id)
+    if session.origin == "import" or session.state not in ("waiting", "running", "stopping"):
+        return session
+    path = _journal(store, id)
+    if path.exists():
+        try:
+            record = json.loads(path.read_bytes())
+            saved = DriveSession.from_json(record["session"])
+            if saved.id != id or saved.origin == "import":
+                raise ValueError("wrong session")
+            streams = {name: [kind.from_json(row).to_json() for row in record[name]]
+                       for name, kind in _STREAMS.items()}
+            for stream, rows in streams.items():
+                _append_missing(store, id, stream, integer(record["cursors"][stream]), rows)
+            session = saved
+        except (KeyError, ValueError, TypeError, RecursionError):
+            pass
+    parts = tuple(replace(p, state="incomplete") if p.state == "active" else p
+                  for p in session.parts)
+    warning = DriveWarning("storage", "Recording interrupted. Some rows may be missing.",
+                           time.time(), False, True)
+    session = replace(session, origin="recovered", state="incomplete", parts=parts,
+                      stopped_at=time.time(), warnings=(*session.warnings, warning))
+    store.save(session)
+    return session
+
+
+def _upkeep(ref, stop):
+    last = time.monotonic()
+    while not stop.wait(1):
+        recorder = ref()
+        if recorder is None:
+            return
+        recorder._sample_position()
+        with recorder._writer:
+            if stop.is_set():
+                return
+            recorder._check_health()
+            if recorder._battery_due or time.monotonic() - last >= 4:
+                idle = recorder._part.full and time.time() >= recorder._settle_at
+                if recorder._dirty or recorder._batch or recorder._battery_due or idle:
+                    recorder._flush("running")
+                last = time.monotonic()
+        recorder = None
+
+
+def _snapshot(limit):
+    return files.BoundedTable(limit, lambda row: (row["last_seen"],))
+
+
+class DriveRecorder:
+    def __init__(self, store: SessionStore, session: DriveSession, position, prefs, health):
+        if session.origin == "import" or session.state == "discarded":
+            raise ValueError("session cannot be recorded")
+        self.store = store
+        self.position = position
+        self.health = health
+        self.prefs = dict(prefs)
+        self.ignore = IgnoreList(prefs.get("ignore", []))
+        policy = prefs.get("row_policy", session.row_policy)
+        if policy not in ("representative", "full"):
+            raise ValueError("invalid row policy")
+        self.session = replace(session, state="running", stopped_at=None, row_policy=policy)
+        self._lock = Lock()
+        self._writer = Lock()
+        self._stop = Event()
+        self._recent = files.LiveRing(2000)
+        self._counts = dict.fromkeys(("wifi", "ble", "bt", "aircraft", "mesh", "alerts",
+                                      "rows", "placed", "unplaced", "ignored", "dropped"), 0)
+        self._counts.update(session.counts)
+        self._warnings = {w.text: w for w in session.warnings if w.lasting}
+        self._lost = self._restored = None
+        self._had_fix = False
+        self._last_fix = None
+        self._dirty = False
+        self._settle_at = math.inf
+        self._aircraft = _snapshot(20_000)
+        self._nodes = _snapshot(20_000)
+        self._pending = {key: [] for key in _STREAMS}
+        self._parts = list(session.parts)
+        index = max((part.index for part in self._parts), default=0) + 1
+        self._part = _Part(index, policy, prefs)
+        self._cursors = dict.fromkeys(_STREAMS, 0)
+        self._stored = self._counts["rows"]
+        self._offset = self._stored
+        self._battery_due = False
+        self._batch = None
+        if session.state != "waiting" or session.parts:
+            for stream in _STREAMS:
+                cursor = 0
+                while True:
+                    page = store.read(session.id, stream, cursor, 10_000)
+                    cursor = page.next_cursor
+                    if len(page.rows) < 10_000:
+                        break
+                self._cursors[stream] = cursor
+            for row in store.read(session.id, "aircraft", 0, 20_000).rows:
+                self._aircraft.put(row["icao"], row)
+            for row in store.read(session.id, "mesh_nodes", 0, 20_000).rows:
+                self._nodes.put((row["network"], row["node_id"].lower()), row)
+        store.save(self.session)
+        Thread(target=_upkeep, args=(weakref.ref(self), self._stop), daemon=True).start()
+
+    def on_observation(self, obs: Observation):
+        if self._stop.is_set() or obs.session_id not in (None, "", self.session.id):
+            return
+        if self.ignore.matches(obs):
+            with self._lock:
+                if not self._stop.is_set():
+                    self._counts["ignored"] += 1
+                    self._dirty = True
+            return
+        fix = None
+        if obs.lat is None and self.position is not None:
+            fix = self.position.nearest(obs.heard_at)
+            if freshness(fix, obs.heard_at) == "fresh":
+                obs = replace(obs, lat=fix.lat, lon=fix.lon, alt_m=fix.alt_m,
+                              accuracy_m=placement_accuracy(fix, obs.heard_at, air=obs.source.air))
+            else:
+                fix = None
+        with self._lock:
+            if self._stop.is_set() or not self._room("observations"):
+                return
+            self._counts[obs.kind] += 1
+            self._counts["unplaced" if obs.lat is None else "placed"] += 1
+            seq = self._counts["placed"] + self._counts["unplaced"]
+            obs = replace(obs, session_id=self.session.id, seq=seq)
+            self._pending["observations"].append(obs)
+            self._recent.add(obs.to_json())
+            self._track(fix)
+            self._position_status(obs.lat is not None)
+
+    def _room(self, stream):
+        self._dirty = True
+        if len(self._pending[stream]) < 50_000:
+            return True
+        self._counts["dropped"] += 1
+        self._warn("storage", "Recording queue full. Some rows are missing.", lasting=True)
+        return False
+
+    def _sample_position(self):
+        current = getattr(self.position, "current", None)
+        if current is not None:
+            fix = current()
+            with self._lock:
+                if not self._stop.is_set():
+                    self._position_status(fix is not None)
+                    self._track(fix)
+
+    def _track(self, fix):
+        if fix is not None and self._last_fix != fix.time_utc and self._room("track"):
+            self._last_fix = fix.time_utc
+            self._pending["track"].append(TrackPoint(
+                fix.time_utc, fix.lat, fix.lon, fix.alt_m, fix.speed_mps, fix.accuracy_m
+            ).to_json())
+
+    def on_aircraft(self, a: Aircraft):
+        with self._lock:
+            if not self._stop.is_set():
+                self._aircraft.put(a.icao, a.to_json())
+                self._dirty = True
+
+    def on_mesh_node(self, n: MeshPeer):
+        with self._lock:
+            if not self._stop.is_set():
+                self._nodes.put((n.network, n.node_id.lower()), n.to_json())
+                self._dirty = True
+
+    def on_mesh_packet(self, p: MeshPacket):
+        with self._lock:
+            if not self._stop.is_set() and self._room("mesh_packets"):
+                self._pending["mesh_packets"].append(p.to_json())
+
+    def on_alert(self, alert: Alert):
+        with self._lock:
+            if (not self._stop.is_set() and alert.session_id in (None, "", self.session.id)
+                    and self._room("alerts")):
+                self._pending["alerts"].append(dict(alert.to_json(), session_id=self.session.id))
+                self._counts["alerts"] += 1
+
+    def _totals(self):
+        return dict(self._counts, aircraft=self._aircraft.stats()["count"],
+                    mesh=self._nodes.stats()["count"],
+                    dropped=self._counts["dropped"] + self._nodes.retired + self._aircraft.retired)
+
+    def counters(self) -> dict:
+        with self._lock:
+            return dict(self._totals(), stored=self._stored,
+                        pending=len(self._pending["observations"]) + self._counts["rows"] - self._stored)
+
+    def recent(self, cursor, limit) -> Page:
+        page = self._recent.since(integer(cursor))
+        rows = page.rows[:min(500, integer(limit, 1))]
+        return Page(rows, page.next_cursor - len(page.rows) + len(rows), page.dropped)
+
+    def warnings(self) -> list[DriveWarning]:
+        with self._lock:
+            return list(self._warnings.values())
+
+    def _warn(self, code, text, lasting=False):
+        if text not in self._warnings:
+            self._warnings[text] = DriveWarning(code, text, time.time(), False, lasting)
+            self._dirty = True
+
+    def _position_status(self, usable):
+        lost = "Position lost. New observations will be unplaced."
+        now = time.monotonic()
+        if usable:
+            self._had_fix = True
+            self._lost = None
+            self._restored = self._restored or now
+            if now - self._restored >= 3:
+                self._warnings.pop(lost, None)
+        elif self._had_fix:
+            self._restored = None
+            self._lost = self._lost or now
+            if now - self._lost >= 15:
+                self._warn("position", lost)
+
+    def _check_health(self):
+        try:
+            reading = self.health() if callable(self.health) else self.health
+            if hasattr(reading, "get_system_health"):
+                reading = reading.get_system_health()
+        except OSError:
+            reading = None
+        reading = reading or {}
+        free = reading.get("disk_free_bytes")
+        if free is None:
+            try:
+                free = shutil.disk_usage(self.store.session_dir(self.session.id)).free
+            except OSError:
+                pass
+        battery = reading.get("battery_percent")
+        with self._lock:
+            low = "Less than 128 MiB of storage remains."
+            if free is not None and free < 128 * 1024**2:
+                self._warn("storage", low)
+            elif free is not None and free >= 160 * 1024**2:
+                self._warnings.pop(low, None)
+            if battery is not None and battery <= 5 and not reading.get("charging"):
+                self._battery_due = _BATTERY not in self._warnings
+            elif battery is not None and (battery >= 10 or reading.get("charging")):
+                self._battery_due = False
+                self._warnings.pop(_BATTERY, None)
+                self._warnings.pop(_BATTERY_ERROR, None)
+
+    def _prepare(self, state):
+        with self._lock:
+            batch = self._pending
+            self._pending = {key: [] for key in _STREAMS}
+            self._dirty = False
+            counts = self._totals()
+            planes = self._aircraft.rows()
+            nodes = self._nodes.rows()
+        parts = []
+        for obs in batch["observations"]:
+            self._part.add(obs)
+            if self._part.ready():
+                parts.append(self._part)
+                self._part = _Part(self._part.index + 1, self.session.row_policy, self.prefs)
+        if self._part.samples:
+            parts.append(self._part)
+        if self._part.full:
+            now = time.time()
+            self._settle_at = math.inf
+            for track in self._part.points.values():
+                self._part.rows.extend(track.settle(now))
+                if track.pending_high or track.pending_low:
+                    self._settle_at = min(self._settle_at, track.heard + 120)
+        batch["observations"] = []
+        return batch, parts, counts, planes, nodes, state
+
+    def _save(self, retry=False):
+        batch, parts, counts, planes, nodes, state = self._batch
+        session_id = self.session.id
+        journal = _journal(self.store, session_id)
+        manifest = list(self._parts)
+        offset = self._offset
+        rows = []
+        active = 0
+        for part in parts:
+            selected = part.render(offset)
+            data = b"".join(_encode(row) + b"\n" for row in selected)
+            filename = f"part-{part.index:05d}.jsonl"
+            files.atomic_write(journal.parent / filename, data)
+            is_live = part is self._part and state == "running"
+            if is_live:
+                active = len(selected) - len(part.rows)
+            manifest.append(DrivePart(
+                part.index, filename, FileKind.CC_JSON, len(selected), len(data),
+                sha256(data).hexdigest(), "active" if is_live else "complete", part.created,
+            ))
+            rows.extend(selected)
+            if not is_live:
+                offset += len(selected)
+        counts["rows"] = self._offset + len(rows)
+        batch["observations"] = rows[self._stored - self._offset:]
+        self.store.write_snapshot(session_id, "aircraft", planes)
+        self.store.write_snapshot(session_id, "mesh_nodes", nodes)
+        warnings = [w for w in self.warnings() if w.text not in (_WRITE_ERROR, _BATTERY_ERROR)]
+        if self._battery_due:
+            saved = DriveWarning("source", _BATTERY, time.time(), False, False)
+            warnings.append(saved)
+        session = replace(self.session, parts=tuple(manifest), counts=counts, state=state,
+                          stopped_at=None if state == "running" else time.time(),
+                          warnings=tuple(warnings))
+        files.atomic_write(journal, _encode(dict(batch, session=session.to_json(), cursors=self._cursors)))
+        cursors = dict(self._cursors)
+        for stream in _STREAMS:
+            # Representative endpoints can still change until the part closes.
+            end = len(batch[stream]) - (active if stream == "observations" else 0)
+            pending = batch[stream][:end]
+            if retry:
+                cursors[stream] = _append_missing(self.store, session_id, stream, cursors[stream], pending)
+            elif pending:
+                cursors[stream] += self.store.append(session_id, stream, pending)
+        self.store.save(session)
+        self._parts = [p for p in manifest if p.state != "active"]
+        self._offset = offset
+        self._cursors = cursors
+        with self._lock:
+            self.session = session
+            self._counts["rows"] = counts["rows"]
+            self._stored = counts["rows"] - active
+            if self._battery_due:
+                self._battery_due = False
+                self._warnings[_BATTERY] = saved
+            self._warnings.pop(_BATTERY_ERROR, None)
+            self._warnings.pop(_WRITE_ERROR, None)
+
+    def _flush(self, state):
+        try:
+            if self._batch:
+                self._save(retry=True)
+                self._batch = None
+            self._batch = self._prepare(state)
+            self._save()
+            self._batch = None
+        except (OSError, ValueError):
+            with self._lock:
+                if self._battery_due:
+                    self._warn("source", _BATTERY_ERROR)
+                self._warn("storage", _WRITE_ERROR)
+                self._warn("storage", "Recording may be incomplete.", lasting=True)
+            if state != "running":
+                self.session = replace(self.session, state="incomplete", stopped_at=time.time(),
+                                       warnings=tuple(self.warnings()))
+
+    def checkpoint(self):
+        with self._writer:
+            if not self._stop.is_set():
+                self._check_health()
+                self._flush("running")
+
+    def finish(self, keep: bool) -> DriveSession:
+        with self._writer:
+            if not self._stop.is_set():
+                self._stop.set()
+                self._check_health()
+                self._flush("stopped" if keep else "discarded")
+            return self.session
