@@ -1,0 +1,140 @@
+import time
+from types import SimpleNamespace
+
+from src.core.node_provision import VaultLockedError
+from src.core.qmnode.hub import Hub
+from src.core.qmnode import wire
+
+
+HUB = "aabbccddeeff"
+CHILD = "112233445566"
+
+
+class Ticket:
+    def __init__(self, state="ok", detail=""):
+        self.state = state
+        self.detail = detail
+        self.passed_on = True
+
+    def wait(self, timeout):
+        return self.state
+
+
+class Links:
+    def __init__(self):
+        self.calls = []
+        self.listener = None
+        self.reply = Ticket()
+
+    def on_record(self, callback):
+        self.listener = callback
+        return lambda: None
+
+    def links(self):
+        return [{"port": "COM1", "node_id": HUB, "state": "ready"}]
+
+    def reach(self, node_id):
+        return {"port": "COM1", "via": "" if node_id == HUB else HUB, "state": "ready"}
+
+    def send(self, node_id, command, *args, origin):
+        self.calls.append((node_id, command, args, origin))
+        return self.reply
+
+
+class Vault:
+    def __init__(self):
+        self.data = {}
+
+    def get(self, key, default):
+        return self.data.get(key, default)
+
+    def set(self, key, value):
+        self.data[key] = value
+
+
+class Registry:
+    def __init__(self):
+        self.nodes = []
+
+    def saved(self):
+        return self.nodes
+
+    def save(self, node_id, *, name, ble, led):
+        self.nodes.append(SimpleNamespace(id=node_id, wireless=True, saved=True))
+
+
+def setup():
+    links, registry, vault = Links(), Registry(), Vault()
+    hub = Hub(links, registry, lambda: vault, None)
+    return hub, links, registry, vault
+
+
+def report(links, record):
+    source = record.origin if isinstance(record, wire.Relayed) else HUB
+    links.listener("COM1", SimpleNamespace(id=source), record, time.time())
+
+
+def test_hub_key_is_reused_and_never_in_result():
+    hub, links, _, vault = setup()
+    assert hub.make("COM1")["error"] == "confirm_required"
+    assert not links.calls
+    assert hub.make("COM1", confirmed=True)["ok"]
+    key = links.calls[-1][2][1]
+    assert len(key) == 32
+    assert vault.data["qm_hub_keys"][HUB] == key
+    assert hub.make("COM1", confirmed=True)["ok"]
+    assert links.calls[-1][2][1] == key
+
+
+def test_locked_gate_refuses_without_disturbing_running_hub():
+    hub, links, _, _ = setup()
+    assert hub.make("COM1", confirmed=True)["ok"]
+
+    def locked():
+        raise VaultLockedError("locked")
+
+    hub._vault = locked
+    before = len(links.calls)
+    assert hub.pair(confirmed=True)["reason"] == "unlock the access gate first"
+    assert hub.make("COM1", confirmed=True)["reason"] == "unlock the access gate first"
+    assert len(links.calls) == before
+
+
+def test_candidate_member_and_confirmed_forget():
+    hub, links, registry, _ = setup()
+    assert hub.make("COM1", confirmed=True)["ok"]
+    report(links, wire.Cluster(1, 6, 60, 0, "idle", 0, 0))
+    report(links, wire.Candidate(2, CHILD, -61, "jcmk", "c5"))
+    assert hub.members()[0].state == "pending"
+    assert hub.members()[0].foreign
+    assert hub.admit(CHILD, confirmed=True)["ok"]
+    report(links, wire.Member(3, CHILD, "up", 100, -60, 4, 0, HUB, 2))
+    report(links, wire.Relayed(CHILD, wire.Hello(1, CHILD, "1.3.0", "0.0", 0, 0,
+                                                "c5", ("wifi24",), "US", 0, "idle")))
+    member = hub.members()[0]
+    assert member.state == "admitted" and member.hops == 2
+    assert registry.nodes[0].id == CHILD
+    assert not hub.forget(CHILD, confirmed=False)["ok"]
+    assert hub.forget(CHILD, confirmed=True)["ok"]
+    assert links.calls[-1][1] == "FORGET"
+
+
+def test_discrepancy_is_shown_without_automatic_forget():
+    hub, links, _, _ = setup()
+    assert hub.make("COM1", confirmed=True)["ok"]
+    report(links, wire.Member(1, CHILD, "up", 200, -70, 1, 0, None, 1))
+    assert hub.discrepancies() == [{"id": CHILD, "kind": "not_saved_here"}]
+    assert [call[1] for call in links.calls] == ["HUB"]
+    report(links, wire.Cluster(2, 6, 0, 0, "idle", 0, 0))
+    assert hub.discrepancies() == []
+
+
+def test_child_error_is_not_hub_success():
+    hub, links, registry, _ = setup()
+    assert hub.make("COM1", confirmed=True)["ok"]
+    report(links, wire.Member(1, CHILD, "up", 200, -70, 1, 0, None, 1))
+    registry.save(CHILD, name="", ble=False, led=None)
+    links.reply = Ticket("err", "jcmk")
+    result = hub.to(CHILD, "PLAN", "1")
+    assert result["state"] == "err" and not result["ok"]
+    assert result["passed_on"] is True
