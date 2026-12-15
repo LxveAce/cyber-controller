@@ -1,4 +1,4 @@
-"""Bounded summaries of SigMF metadata and saved signal samples for Offline Data.
+"""Offline Data summaries for SigMF metadata, saved samples and simulated transcripts.
 
 The Flask route supplies the content type, validated raw CONTENT_LENGTH, bounded WSGI reader and
 summarize_sigmf_metadata. Return (status, body_bytes, headers) without Flask globals. Signal
@@ -24,6 +24,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 MAX_DESCRIPTOR_BYTES = 262144
 _CHUNK_BYTES = 64 * 1024
 _ACCEPTED_MEDIA_TYPE = "application/octet-stream"
+_REPLAY_MEDIA_TYPE = "application/vnd.cc.replay"
 _JSON_NO_STORE = {"Content-Type": "application/json", "Cache-Control": "no-store"}
 
 Result = Tuple[int, bytes, Dict[str, str]]
@@ -186,6 +187,60 @@ def _signal_summary(media: str, data: bytes) -> dict:
     return {"status": "summarized", "decoder": name, "summary": fields}
 
 
+def _replay_summary(data: bytes) -> dict:
+    from src.core.drivers import TextCliDriver
+    from src.core.transports import (
+        ReplayConnection, ReplayMismatchError, ReplayStateError, TransportTranscript,
+    )
+
+    name = "Simulated transcript replay"
+    try:
+        transcript = TransportTranscript.from_bytes(data)
+        replay = ReplayConnection(transcript)
+        driver = TextCliDriver()
+        for event in transcript.events:
+            replay.advance_to(event.at_ms)
+            if event.kind == "connect":
+                replay.connect()
+            elif event.kind == "expect_text_write":
+                driver.deliver_text(replay, None, event.text)
+    except (ValueError, ReplayMismatchError, ReplayStateError):
+        return {"status": "invalid", "decoder": name,
+                "message": "Check that the file is a CyberControllerTransportTranscript@1 in UTF-8 without a BOM."}
+
+    evidence = replay.snapshot()
+    if not evidence.complete:
+        return {"status": "invalid", "decoder": name,
+                "message": "The simulation stopped before the transcript finished."}
+    labels = {
+        "connect": "Connected",
+        "tx": "Scripted write",
+        "rx": "Received line",
+        "disconnect": "Disconnected",
+    }
+    timeline = []
+    for event in evidence.events:
+        label = labels[event.direction]
+        if event.direction == "disconnect":
+            label += " (" + event.outcome.replace("_", " ") + ")"
+        timeline.append(f"{event.seq}. {event.at_ms} ms  {label}")
+    return {
+        "status": "summarized",
+        "decoder": name,
+        "simulated": evidence.simulated,
+        "hardware_evidence": evidence.hardware_evidence,
+        "summary": {
+            "Evidence": "Parser simulation only. No board was contacted.",
+            "Events replayed": f"{evidence.cursor} of {evidence.total_events}",
+            "Virtual time (ms)": evidence.virtual_ms,
+            "Connections": evidence.incarnation,
+            "Received lines": sum(e.direction == "rx" for e in evidence.events),
+            "Scripted writes": len(evidence.writes),
+            "Simulated timeline": "\n" + "\n".join(timeline),
+        },
+    }
+
+
 def summarize_response(*, content_type: Optional[str], content_length: Optional[int],
                        read_body: Callable[[int], bytes],
                        summarize: Callable[[bytes], Dict[str, Any]]) -> Result:
@@ -194,7 +249,7 @@ def summarize_response(*, content_type: Optional[str], content_length: Optional[
     parser reports unsupported or invalid input. Reserve 4xx for transport and framing errors.
     """
     media = (content_type or "").split(";", 1)[0].strip().lower()
-    if media != _ACCEPTED_MEDIA_TYPE and media not in _DECODERS:
+    if media not in (_ACCEPTED_MEDIA_TYPE, _REPLAY_MEDIA_TYPE) and media not in _DECODERS:
         return _error(415, "unsupported-content-type")
 
     # Check the declared size before reading from the stream.
@@ -210,5 +265,10 @@ def summarize_response(*, content_type: Optional[str], content_length: Optional[
     except _InvalidBodyStream:
         return _error(400, "invalid-body")
 
-    result = summarize(data) if media == _ACCEPTED_MEDIA_TYPE else _signal_summary(media, data)
+    if media == _ACCEPTED_MEDIA_TYPE:
+        result = summarize(data)
+    elif media == _REPLAY_MEDIA_TYPE:
+        result = _replay_summary(data)
+    else:
+        result = _signal_summary(media, data)
     return 200, json.dumps(_display_safe(result)).encode("utf-8"), dict(_JSON_NO_STORE)

@@ -8,6 +8,7 @@
     "remote-id": "Use one detector JSON object or one mesh line beginning with “Drone:” or “Pilot:”.",
     subghz: "Use a JSON array of positive EV1527 pulse durations in microseconds, including the sync gap.",
     ble: "Use hex bytes for iBeacon manufacturer data (include the company ID) or Eddystone service data (omit FEAA).",
+    replay: "Use a CyberControllerTransportTranscript@1 JSON file without secrets. Replay sends it to this CC server. All writes and received lines are simulated. No board is contacted.",
   };
   var MAX_BYTES = 262144; // The server checks the same limit independently.
   var MAX_VALUE_CHARS = 2000; // applies to the JSON text of structured values too
@@ -174,8 +175,14 @@
 
     function render(result) {
       var status = result.status;
+      if (replayMode() && status === "summarized" &&
+          (result.simulated !== true || result.hardware_evidence !== false || !result.summary)) {
+        setState("request-failure", "Could not confirm a simulated result.");
+        detailEl.textContent = "";
+        return;
+      }
       if (result.decoder && status === "summarized" && result.summary) {
-        setState("summarized", result.decoder + " decoded.");
+        setState("summarized", replayMode() ? "Simulated replay complete." : result.decoder + " decoded.");
         detailEl.textContent = Object.keys(result.summary).map(function (label) {
           return label + ": " + toText(result.summary[label]);
         }).join("\n");
@@ -205,7 +212,12 @@
       return decoder && decoder.value !== "sigmf";
     }
 
+    function replayMode() {
+      return decoder && decoder.value === "replay";
+    }
+
     function promptText() {
+      if (replayMode()) return "Choose a transcript or paste JSON, then select Replay.";
       return signalMode() ? "Choose a file or paste text, then Analyze." : "Paste SigMF metadata, then Analyze.";
     }
 
@@ -226,7 +238,7 @@
         return;
       }
       controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
-      setState("busy", "Analyzing…");
+      setState("busy", replayMode() ? "Simulating transcript…" : "Analyzing…");
       detailEl.textContent = "";
       fetch(ENDPOINT, {
         method: "POST",
@@ -283,20 +295,28 @@
 
     function updateDecoder() {
       clear();
+      analyzeBtn.textContent = replayMode() ? "Replay" : "Analyze";
       root.querySelector("#od-format").textContent = FORMATS[decoder.value];
       root.querySelector("#od-file-row").hidden = !signalMode();
-      root.querySelector("#od-label").textContent = signalMode() ? "Or paste text" : "Paste metadata";
+      root.querySelector("#od-label").textContent = replayMode() ? "Or paste transcript JSON" :
+        signalMode() ? "Or paste text" : "Paste metadata";
     }
 
     function inputChanged() {
       invalidateInFlight();
-      setState("empty", "Input changed. Analyze to summarize.");
+      setState("empty", replayMode() ? "Select Replay to simulate the transcript." : "Input changed. Analyze to summarize.");
       detailEl.textContent = "";
     }
 
     analyzeBtn.addEventListener("click", analyze);
     clearBtn.addEventListener("click", clear);
-    if (decoder) decoder.addEventListener("change", updateDecoder);
+    if (decoder) {
+      var option = doc.createElement("option");
+      option.value = "replay";
+      option.textContent = "Transcript replay (simulated)";
+      decoder.appendChild(option);
+      decoder.addEventListener("change", updateDecoder);
+    }
     if (fileInput) fileInput.addEventListener("change", function () {
       if (fileInput.files.length) input.value = "";
       inputChanged();
@@ -313,7 +333,11 @@
       if (viewActive()) return;
       var wasBusy = root.getAttribute("data-state") === "busy";
       invalidateInFlight();
-      if (wasBusy) { setState("empty", "Analysis canceled (left the view). Analyze to retry."); detailEl.textContent = ""; }
+      if (wasBusy) {
+        setState("empty", replayMode() ? "Replay canceled. Select Replay to retry." :
+          "Analysis canceled (left the view). Analyze to retry.");
+        detailEl.textContent = "";
+      }
     }
 
     if (decoder) updateDecoder();
