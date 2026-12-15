@@ -208,21 +208,47 @@ class BaseProtocol(ABC):
         for entry in commands:
             if entry.name == command:
                 return entry
+        entry = self._template_entry(_normalized(command))
+        if entry is not None:
+            return entry
+        for entry in commands:
+            if command.startswith(entry.name):
+                return entry
+        return None
+
+    def folded_command_info(self, command: str) -> CommandInfo | None:
+        """The catalog entry *command* spells once case is folded and blanks are read as one, or
+        None. A firmware may take a command written another way for the same command, so the
+        reading of a line asks this beside :meth:`command_info`.
+
+        A name that is the text wins, then names with placeholders as :meth:`command_info` reads
+        them, then the longest name the text begins with as a word of its own: ``startwd`` is
+        not ``start``, and ``blescan -ds 7`` is ``blescan -ds``, not ``blescan``.
+        """
+        typed = _normalized(command)
+        folded = [(_normalized(entry.name), entry) for entry in self.cached_commands()]
+        for name, entry in folded:
+            if name == typed:
+                return entry
+        entry = self._template_entry(typed)
+        if entry is not None:
+            return entry
+        begun = [(len(name), entry) for name, entry in folded if typed.startswith(name + " ")]
+        return max(begun, key=lambda pair: pair[0], default=(0, None))[1]
+
+    def _template_entry(self, typed: str) -> CommandInfo | None:
+        """The most specific entry with placeholders that *typed* (normalized) fills in."""
         cls = type(self)
         templates = BaseProtocol._templates_cache.get(cls)
         if templates is None:
             templates = [
                 (_Template.parse(entry.name), entry)
-                for entry in commands if _PLACEHOLDER.search(entry.name)
+                for entry in self.cached_commands() if _PLACEHOLDER.search(entry.name)
             ]
             templates.sort(key=lambda pair: -pair[0].specificity)
             BaseProtocol._templates_cache[cls] = templates
-        typed = _normalized(command)
         for template, entry in templates:
             if template.stands_for(typed):
-                return entry
-        for entry in commands:
-            if command.startswith(entry.name):
                 return entry
         return None
 
