@@ -58,6 +58,28 @@
     return data;
   }
 
+  function planStatus(health) {
+    const { plan_version: version, plan_state: state } = health;
+    if (version == null || !state || state === "none") return "";
+    if (state.startsWith("rejected:")) {
+      return "Plan " + version + " rejected: the node refused " + state.slice("rejected:".length) + ".";
+    }
+    return "Plan " + version + " " + state + ".";
+  }
+
+  function hubRole(state, data) {
+    const issue = data.discrepancies.find(d => d.kind === "hub_not_linked" || d.kind === "hub_role_unconfirmed");
+    const id = issue ? issue.id : data.last_hub;
+    if (!id) return null;
+    const linked = state.links.some(link => link.node_id === id && link.state === "ready") &&
+      state.nodes.some(node => node.id === id && node.link_state === "ready" && !node.via);
+    if (!linked || issue?.kind === "hub_not_linked") {
+      return { id, active: false, text: "Was the hub. Not linked now." };
+    }
+    if (issue) return { id, active: false, text: "Hub role not confirmed yet." };
+    return { id, active: true, text: "Active hub." };
+  }
+
   function board(parent, node, send) {
     const box = card(parent, node.name + " · " + node.id);
     const status = add(box, "div", "", "field-state");
@@ -94,9 +116,10 @@
     lightChanged();
     button(row, "Stop", () => control("stop", {}));
     button(row, "Restart", () => control("restart", {}));
-    return function update(n) {
+    return function update(n, role) {
       const h = n.health;
-      status.textContent = [n.board, n.port, n.via && "via " + n.via, n.link_state, h.run_state].filter(Boolean).join(" · ");
+      status.textContent = [n.board, n.port, n.via && "via " + n.via, n.link_state, h.run_state,
+        role?.id === n.id && role.text, planStatus(h)].filter(Boolean).join(" · ");
       health.textContent = [h.sweeps + " sweeps", h.networks + " networks", h.devices + " devices",
         h.board_dropped + " dropped", h.seq_lost + " lost", h.bad_lines + " bad lines", h.last_note].filter(Boolean).join(" · ");
     };
@@ -111,7 +134,7 @@
     const log = add(events, "div", "Waiting for board activity.", "field-state");
     let identity, portsKey, updates;
     return {
-      render(state) {
+      render(state, data) {
         const key = JSON.stringify([state.candidates, state.links.map(l => [l.port, l.state])]);
         if (portsKey !== key) {
           portsKey = key;
@@ -141,7 +164,8 @@
             for (const n of nodes) updates.set(n.id, board(group, n, send));
           }
         }
-        for (const n of state.nodes) updates.get(n.id)(n);
+        const role = data && hubRole(state, data);
+        for (const n of state.nodes) updates.get(n.id)(n, role);
       },
       events(page) {
         if (!page.rows.length && !page.dropped) return;
@@ -203,8 +227,7 @@
         states.replaceChildren();
         for (const n of state.nodes) {
           const result = (run && run.nodes[n.id]) || n.health;
-          const version = result.version ?? result.plan_version;
-          add(states, "p", [n.name, n.id, version && "v" + version, result.plan_state, result.run_state].filter(Boolean).join(" · "));
+          add(states, "p", [n.name, n.id, planStatus(n.health), result.run_state].filter(Boolean).join(" · "));
         }
         if (!state.nodes.length) add(states, "p", "No boards connected.");
       }
@@ -216,29 +239,44 @@
     add(box, "p", "Scanner boards in a hub talk to each other by radio.", "field-warn");
     const wired = add(box, "div");
     const actions = add(box, "div", null, "field-actions");
-    button(actions, "Pair for 60 seconds", () => send("hub", { action: "pair", seconds: 60 }));
-    button(actions, "Close pairing", () => send("hub", { action: "pair", seconds: 0 }));
     const members = card(root, "Members and requests");
     const rows = add(members, "div");
-    return { render(state, data) {
+    function clear() {
       wired.replaceChildren();
+      actions.replaceChildren();
+      rows.replaceChildren();
+    }
+    return { clear, render(state, data) {
+      const role = hubRole(state, data);
+      clear();
+      if (role) add(wired, "p", role.id + " · " + role.text, role.active ? "field-state" : "field-warn");
+      if (role?.active) {
+        button(actions, "Pair for 60 seconds", () => send("hub", { action: "pair", seconds: 60 }));
+        button(actions, "Close pairing", () => send("hub", { action: "pair", seconds: 0 }));
+      }
       for (const link of state.links.filter(l => l.state === "ready")) {
+        if (role && link.node_id === role.id && !role.active) continue;
         const row = add(wired, "div", null, "field-row");
         add(row, "span", link.port + " · " + link.node_id);
-        button(row, "Make hub", () => send("hub", { action: "make", port: link.port }));
+        if (link.node_id !== role?.id) {
+          button(row, "Make hub", () => send("hub", { action: "make", port: link.port }));
+        }
         button(row, "Unpair board", () => send("hub", { action: "unpair", id: link.node_id }));
       }
       if (!wired.children.length) add(wired, "p", "Open a wired board on the Boards tab.");
-      rows.replaceChildren();
       for (const m of data.members) {
+        if (m.id === role?.id) continue;
         const row = add(rows, "div", null, "field-row");
         add(row, "span", [m.id, m.state, m.foreign && "foreign", m.rssi != null && m.rssi + " dBm"].filter(Boolean).join(" · "));
+        if (!role?.active) continue;
         if (m.state === "pending") button(row, "Admit", () => send("hub", { action: "admit", id: m.id }));
         if (m.state === "admitted") button(row, "Check board", () => send("hub", { action: "hello", id: m.id }));
         button(row, "Forget", () => send("hub", { action: "forget", id: m.id }));
       }
-      if (!data.members.length) add(rows, "p", "No members or requests.");
-      for (const d of data.discrepancies) add(rows, "p", d.id + " · " + d.kind.split("_").join(" "), "field-warn");
+      if (!rows.children.length) add(rows, "p", "No members or requests.");
+      for (const d of data.discrepancies) {
+        if (d.id !== role?.id) add(rows, "p", d.id + " · " + d.kind.split("_").join(" "), "field-warn");
+      }
     } };
   }
 
@@ -303,6 +341,7 @@
     const tab = !doc.hidden && active("view-scanners") &&
       Object.keys(tabs).find(key => active("subpanel-scanners-" + key));
     if (tab === current && refresh !== true) return;
+    if (current === "hub") views.hub.clear();
     current = tab;
     const token = ++generation;
     win.clearTimeout(timer);
@@ -327,14 +366,18 @@
           loaded = true;
         }
         if (generation !== token) return;
-        const details = tab === "hub" || (tab === "plan" && view.needsPlan());
-        const [state, data] = await Promise.all([request("state"), details && request(tab)]);
+        let details;
+        if (tab === "boards") details = request("hub").catch(() => null);
+        if (tab === "hub" || (tab === "plan" && view.needsPlan())) details = request(tab);
+        const [state, data] = await Promise.all([request("state"), details]);
         if (generation !== token) return;
         if (!state.available) throw new Error(state.message || "Scanner nodes are unavailable.");
         view.render(state, data);
-        view.error.textContent = "";
+        view.error.textContent = tab === "boards" && !data ? "Hub status unavailable." : "";
       } catch (e) {
-        if (generation === token) view.error.textContent = e.message;
+        if (generation !== token) return;
+        if (tab === "hub") view.clear();
+        view.error.textContent = e.message;
       }
       if (generation === token) timer = win.setTimeout(poll, 2000);
     }

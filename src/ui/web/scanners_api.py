@@ -143,6 +143,8 @@ def register(app, ctx):
                 return {"error": f"Port {port} is busy with a flash operation."}, 409
             if load_registry() is None:
                 return _unavailable()
+            # Subscribe before the board can report its hub role on the new link.
+            ctx.service("qm_hub")
             return _result(links.open_port(port, OWNER))
 
     @app.route("/api/scanners/nodes", methods=["POST"])
@@ -236,11 +238,12 @@ def register(app, ctx):
     @ctx.requires_auth
     def scanners_hub():
         if registry is None:
-            return {"members": [], "discrepancies": []}
+            return {"last_hub": None, "members": [], "discrepancies": []}
         hub = ctx.service("qm_hub")
         if hub is None:
             return _unavailable()
-        return {"members": [member.to_json() for member in hub.members()],
+        return {"last_hub": registry.last_hub(),
+                "members": [member.to_json() for member in hub.members()],
                 "discrepancies": hub.discrepancies()}
 
     @app.route("/api/scanners/hub", methods=["POST"])

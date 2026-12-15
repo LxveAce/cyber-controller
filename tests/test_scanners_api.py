@@ -6,7 +6,7 @@ import pytest
 from flask import Flask
 
 from src.core.cross_comm_hub import CrossCommHub
-from src.core.qmnode import wire
+from src.core.qmnode import hub, registry, wire
 from src.ui.web import scanners_api
 
 
@@ -86,6 +86,36 @@ def test_flash_holds_the_port_before_a_scanner_link_can_open(panel):
     assert "COM5" in response.json["error"] and "flash" in response.json["error"]
     panel.engine.is_port_busy.assert_called_once_with("COM5")
     panel.links.open_port.assert_not_called()
+
+
+def test_remembered_hub_and_plan_reports_reach_the_panel(panel):
+    ctx = panel.ctx
+    ctx.load_settings = lambda: {"scanners": {"nodes": [{"id": BOARD, "hub": True}]}}
+    ctx.patch_settings = ctx.audit = ctx.vault = Mock()
+    nodes = registry.build(ctx)
+    services = {"qm_links": panel.links, "scanners": panel.run, "node_registry": nodes}
+    ctx.service.side_effect = services.get
+    services["qm_hub"] = hub.build(ctx)
+    receive = panel.links.on_record.call_args.args[0]
+    panel.links.reach.return_value = None
+    assert panel.client.post(API + "nodes", json={"action": "load"}).json["ok"]
+    offline = panel.client.get(API + "hub").json
+    assert offline["last_hub"] == BOARD
+    assert offline["discrepancies"][0]["kind"] == "hub_not_linked"
+    assert offline["members"][0]["state"] == "lost"
+
+    panel.links.reach.return_value = {"port": "COM5", "state": "ready", "via": ""}
+    hello = wire.Hello(1, BOARD, "1.3.0", "c3", 4, 0, "c3", ("wifi24",), "US", 0, "idle")
+    source = nodes.apply("COM5", hello, 1.0)
+    nodes.apply("COM5", wire.Ack(1, "HELLO", "ok", ""), 2.0)
+    pending = panel.client.get(API + "hub").json
+    assert pending["discrepancies"][0]["kind"] == "hub_role_unconfirmed"
+    receive("COM5", source, wire.Cluster(2, 6, 0, 0, "hub", 0, 0), 3.0)
+    assert panel.client.get(API + "hub").json["discrepancies"] == []
+    for state in ("sent", "accepted", "rejected:country"):
+        nodes.set_plan_state(BOARD, 3, state)
+        health = panel.client.get(API + "state").json["nodes"][0]["health"]
+        assert (health["plan_version"], health["plan_state"]) == (3, state)
 
 
 def test_confirmation_comes_from_the_service_and_user_from_the_session(panel):
