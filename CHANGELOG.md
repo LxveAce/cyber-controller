@@ -239,6 +239,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The Windows installer check verifies the setup file's receipt and identity before installing. A missing or changed setup file, a wrong identity, or a window it could not verify fails the check and blocks release upload.
 - A firmware whose profile can find no file of its release says so first, in the firmware list and when it is flashed. The nRF Sniffer for 802.15.4 and BlueStress say "The firmware is not published as a fixed version yet, so there is nothing to download." The list said "Flashing with adafruit-nrfutil is not available in the workspace yet." for the nRF Sniffer. A flash of such a profile with a tool that is not esptool ends with "Nothing was written." and the reason, before any tool is looked for and before anything is fetched.
 - `scripts/audit_profile_assets.py` tells a profile that can find no file by the app's own check, which also knows a chip_map that is neither a fixed chip nor rules, and its note names the key of the profile.
+- The firmware list says the true reason for six firmwares whose files it finds: Sniffle, Z-Stack, CatSniffer, PortaPack Mayhem, WHAD ButteRFly and RNode on the nRF52840 say that no board has shown them flashed with their tool, so the workspace does not offer it, and that the app can get the file and the command ready. They said flashing with their tool "is not available in the workspace yet".
+- The custom and ESP-AT rows of the firmware list say they are flashed as a file of your own, not from the list. They said the workspace cannot take a local file.
+- RayHunter's description says it installs onto the Orbic over the network, with the project's own installer, as the Orbic card does. It said it installs over ADB and needs platform-tools.
 
 ### Fixed
 - Generator rejection messages remove terminal escapes and control characters before clipping the detail.
@@ -679,6 +682,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The warning that an unlock of a Dead Man's Switch may have counted no longer vanishes with the gate panel when the connection fails. It stays at the top of the Selected Device card, whichever board is selected, naming the port and its connection, while the port is closed, connected again or back at its prompt, and after the page is loaded again. It goes when the board answers an unlock of that port: unlocked, refused with the attempts it has left, or asking to confirm an erase. An app restart forgets it; the activity log keeps the attempt. The words now say to connect the port again and read what the board prints before typing the password, as the failed connection shows no gate until then.
 - An unlock the port took no byte of is no longer answered as an internal error. It says that no byte of the password was sent, and to check the connection and try again.
 - A file of your own that is the image an ESP8266's ROM loads, at a place of 0, is no longer asked about as written as it is, and the activity log no longer says so. esptool sets the size in its header there, so it is written as a file with no place is, and nothing is asked at a place of 0 for it.
+- Kali Linux ARM and RaspyJack say in the firmware list that the app has no single image of them to write. They said that writing SD card images is not available yet, which is not what stops them.
+- A Flipper row of the firmware list where only qFlipper-cli is missing names qFlipper-cli and says that the qFlipper app with a window is here and can install the package by hand. It said qFlipper is not installed.
+- One damaged firmware file no longer stops the firmware card. A file that is not valid JSON made the whole card fail to draw, so nothing could be flashed from it. Its row now says "The app's own file for this firmware cannot be read, so it cannot be flashed.", and every other firmware can still be flashed.
 
 ## [2.0.1] — 2026-09-04
 
