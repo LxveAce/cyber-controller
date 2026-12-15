@@ -7,7 +7,7 @@ import logging
 import re
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
@@ -41,7 +41,7 @@ class EventBus:
                 cbs.remove(callback)
 
     def publish(self, topic: str, payload: dict[str, Any] | None = None) -> None:
-        payload = payload or {}
+        payload = {} if payload is None else payload
         with self._lock:
             specific = list(self._subscribers.get(topic, []))
             wildcard = list(self._subscribers.get("*", []))
@@ -294,12 +294,12 @@ _MAC_RE = re.compile(r"^[0-9A-Fa-f:]{0,17}$")
 _MAX_VALUE_LEN = 64
 
 
-def _sanitize_value(value: Any) -> str:
+def _sanitize_value(value: Any, bound: int = _MAX_VALUE_LEN) -> str:
     """Strip control characters and cap length on an over-the-air value before it is
-    interpolated into a serial command."""
+    interpolated into a serial command or kept."""
     s = str(value)
     s = _CTRL_RE.sub("", s)
-    return s[:_MAX_VALUE_LEN]
+    return s[:bound]
 
 
 def _safe_render(template: str, mac: str, ssid: str, channel: Any) -> str:
@@ -501,3 +501,135 @@ class AutoRouter:
         if rssi < rule.min_rssi:
             return False
         return True
+
+
+#: The most characters kept of a sentence the app said: a refusal's reason, a fire's words.
+_MAX_WORDS_LEN = 2000
+_OF_A_TARGET = (("source", ("device_source",), _MAX_VALUE_LEN),
+                ("type", ("target_type",), _MAX_VALUE_LEN), ("key", ("mac",), _MAX_VALUE_LEN),
+                ("name", ("ssid",), _MAX_VALUE_LEN), ("rssi", ("rssi",), None))
+_OF_A_RULE = (("rule", ("rule",), _MAX_VALUE_LEN), ("port", ("port",), _MAX_VALUE_LEN))
+_OF_ITS_TARGET = (("source", ("source",), _MAX_VALUE_LEN),
+                  ("type", ("target", "type"), _MAX_VALUE_LEN),
+                  ("key", ("target", "key"), _MAX_VALUE_LEN))
+_REASON = ("reason", ("reason",), _MAX_WORDS_LEN)
+_WORDS = ("words", ("words",), _MAX_WORDS_LEN)
+#: What a record of each topic keeps: each field, the keys that reach it in what was published,
+#: and the most characters of its text, or None for a whole number. Nothing else is kept: the
+#: names and words in a payload come from the air, a board or a person.
+_KEPT_OF = {
+    "target.added": _OF_A_TARGET,
+    "target.updated": _OF_A_TARGET,
+    "target.removed": _OF_A_TARGET,
+    "target.cleared": (("count", ("count",), None),),
+    "route.refused": (*_OF_A_RULE, _REASON),
+    "route.fired": (*_OF_A_RULE, *_OF_ITS_TARGET, _WORDS),
+    "route.uncertain": (*_OF_A_RULE, *_OF_ITS_TARGET, _REASON, _WORDS),
+}
+
+
+#: Line breaks beyond the control characters, and surrogate code points that cannot be written
+#: as UTF-8. The history takes these out. A command for a board keeps the line breaks because
+#: they end no line there, and taking them out would change which network it names.
+_HISTORY_EXCLUDED = re.compile(r"[\x85\u2028\u2029\ud800-\udfff]")
+
+
+#: History runs on the board reader thread, where an untrusted name can fill a line. Scan at
+#: most four times the field limit (8,000 characters at most). If filtering removes more than
+#: three quarters, keep the shorter result.
+_READ_OF_BOUND = 4
+
+
+def _kept(payload: Any, path: tuple[str, ...], bound: int | None) -> str | int | None:
+    """The value at *path* in *payload*, as a record keeps it: text with no control character,
+    line break or surrogate code point, read no further than :data:`_READ_OF_BOUND` times *bound*
+    and kept to *bound* characters, or with no *bound* a whole number. Anything else, and a
+    value that is not there, is ``""`` or ``None``."""
+    value = payload
+    for key in path:
+        value = value.get(key) if isinstance(value, dict) else None
+    if bound is None:
+        return value if type(value) is int else None
+    if type(value) is not str:
+        return ""
+    return _sanitize_value(_HISTORY_EXCLUDED.sub("", value[:_READ_OF_BOUND * bound]), bound)
+
+
+#: How many records of the target list and of the rules are kept. They are kept apart because a
+#: scan floods the first, and a rule's record is the one record of what it did with nobody there.
+_TARGET_EVENTS, _RULE_EVENTS = 1000, 200
+EVENTS_WENT = ("The event history keeps the newest {targets_kept:,} events of the target list and "
+               "the newest {rules_kept:,} of the rules. Since the app started, {targets:,} older "
+               "event{s} of the target list and {rules:,} of the rules have gone from it.")
+
+
+def _events_went(targets: int, rules: int) -> str | None:
+    """What a person is told of the records that went to make room, or None while none went."""
+    if not targets and not rules:
+        return None
+    return EVENTS_WENT.format(targets_kept=_TARGET_EVENTS, rules_kept=_RULE_EVENTS,
+                              targets=targets, s="" if targets == 1 else "s", rules=rules)
+
+
+class _Newest:
+    """The newest records of one kind, how many went to make room, and the number of the newest
+    of those that went."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.records: deque[dict[str, Any]] = deque()
+        self.dropped = 0
+        self.gone = 0
+
+    def keep(self, record: dict[str, Any]) -> None:
+        if len(self.records) == self.limit:
+            self.gone = self.records.popleft()["sequence"]
+            self.dropped += 1
+        self.records.append(record)
+
+
+class EventHistory:
+    """What the target list and the routing rules did, kept in memory for a page to read.
+
+    :meth:`record` is the bus's subscriber for :attr:`TOPICS`, so it runs on the publisher's
+    thread, often a board's serial reader. It makes its record before it takes the lock, and the
+    lock is held only to number the record and keep it, and by :meth:`read` to copy what is
+    kept. Each record holds its ``sequence``, from 1, the ``at`` of *clock*, its ``topic`` and
+    the fields :data:`_KEPT_OF` names for that topic.
+
+    The newest records of the target list and those of the rules are kept apart, each up to its
+    limit. A new record at the limit takes the place of the oldest of its kind, which is counted.
+    """
+
+    TOPICS = tuple(_KEPT_OF)
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._sequence = 0
+        self._targets, self._rules = _Newest(_TARGET_EVENTS), _Newest(_RULE_EVENTS)
+
+    def record(self, topic: str, payload: dict[str, Any]) -> None:
+        record = {"sequence": 0, "at": self._clock(), "topic": topic}
+        record.update((field, _kept(payload, path, bound))
+                      for field, path, bound in _KEPT_OF[topic])
+        kind = self._targets if topic.startswith("target.") else self._rules
+        with self._lock:
+            self._sequence += 1
+            record["sequence"] = self._sequence
+            kind.keep(record)
+
+    def read(self, after: int) -> dict[str, Any]:
+        """The records numbered above *after*, oldest first, ``latest``, the highest number
+        given, and for each kind its limit, how many went (``dropped``) and whether one numbered
+        above *after* went (``gap``). ``message`` says how many went, or is None."""
+        with self._lock:
+            latest = self._sequence
+            held = [(list(kind.records), kind.limit, kind.dropped, kind.gone)
+                    for kind in (self._targets, self._rules)]
+        records = sorted((r for rows, *_ in held for r in rows if r["sequence"] > after),
+                         key=lambda r: r["sequence"])
+        targets, rules = ({"limit": limit, "dropped": dropped, "gap": after < gone}
+                          for _rows, limit, dropped, gone in held)
+        return {"records": records, "latest": latest, "targets": targets, "rules": rules,
+                "message": _events_went(targets["dropped"], rules["dropped"])}
