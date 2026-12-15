@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from src.core.drive.recorder import DriveRecorder, IgnoreList, recover
+from src.core.drive.recorder import DriveRecorder, IgnoreList, latest_alerts, recover
 from src.core.drive.store import SessionStore
 from src.core.field.aircraft import Aircraft
 from src.core.field.alert import Alert
@@ -153,3 +153,45 @@ def test_resume_keeps_peers_and_appends_packets_and_alerts(tmp_path):
     assert [r["heard"] for r in store.read(session.id, "mesh_nodes", 0, 10).rows] == [2]
     assert [r["seq"] for r in store.read(session.id, "mesh_packets", 0, 10).rows] == [1, 2]
     assert [r["session_id"] for r in store.read(session.id, "alerts", 0, 10).rows] == [session.id]
+
+
+def test_joined_alert_keeps_one_identity_across_checkpoints_and_resume(tmp_path):
+    store = SessionStore(tmp_path)
+    session = store.create("live", "survey")
+    t = session.started_at
+    source = SourceRef("host_wifi", "adapter", "", None, False)
+    first = Alert.from_json(dict(
+        id="event", time_utc=t, category="test", label="", confidence="high",
+        evidence=["initial"], transport="wifi", key="device", name="", vendor="",
+        rssi_peak=-70, count=1, first_seen=t, last_seen=t, sources=[source.to_json()],
+        priority=1, state="new", incident="", session_id=session.id,
+    ))
+    recorder = DriveRecorder(store, session, None, {}, None)
+    assert not recorder.update_alert(first)
+    recorder.on_alert(first)
+    joined = replace(first, count=2, last_seen=t + 1, rssi_peak=-60,
+                     sources=(source, replace(source, id="second")))
+    assert recorder.update_alert(joined)
+    recorder.checkpoint()
+    assert store.read(session.id, "alerts", 0, 10).rows == [joined.to_json()]
+
+    third = replace(joined, count=3, last_seen=t + 2)
+    assert not recorder.update_alert(replace(third, session_id="another"))
+    assert not recorder.update_alert(replace(third, last_seen=t))
+    assert recorder.update_alert(third)
+    recorder.checkpoint()
+    del recorder
+
+    reopened = SessionStore(tmp_path)
+    saved = recover(reopened, session.id)
+    assert saved.counts["alerts"] == 1
+    assert latest_alerts(reopened, session.id) == [third]
+    assert [row["count"] for row in reopened.read(session.id, "alerts", 0, 10).rows] == [2, 3]
+
+    resumed = DriveRecorder(reopened, saved, None, {}, None)
+    assert not resumed.update_alert(joined)
+    fourth = replace(third, count=4, last_seen=t + 3)
+    resumed.on_alert(fourth)
+    assert resumed.finish(keep=True).counts["alerts"] == 1
+    assert not resumed.update_alert(replace(fourth, count=5))
+    assert latest_alerts(reopened, session.id) == [fourth]

@@ -207,6 +207,23 @@ def _append_missing(store, session_id, stream, cursor, rows):
     return page.next_cursor + len(missing)
 
 
+def latest_alerts(store: SessionStore, session_id: str) -> list[Alert]:
+    """Read the last revision of each alert in first notification order."""
+    latest = {}
+    cursor = 0
+    while True:
+        page = store.read(session_id, "alerts", cursor, 10_000)
+        for row in page.rows:
+            try:
+                alert = Alert.from_json(row)
+            except ValueError:
+                continue
+            latest[alert.id] = alert
+        if len(page.rows) < 10_000:
+            return list(latest.values())
+        cursor = page.next_cursor
+
+
 def recover(store: SessionStore, id: str) -> DriveSession:
     session = store.load(id)
     if session.origin == "import" or session.state not in ("waiting", "running", "stopping"):
@@ -286,7 +303,8 @@ class DriveRecorder:
         self._settle_at = math.inf
         self._aircraft = _snapshot(20_000)
         self._nodes = _snapshot(20_000)
-        self._pending = {key: [] for key in _STREAMS}
+        self._pending = {key: {} if key == "alerts" else [] for key in _STREAMS}
+        self._alert_versions: dict[str, tuple[int, float]] = {}
         self._parts = list(session.parts)
         index = max((part.index for part in self._parts), default=0) + 1
         self._part = _Part(index, policy, prefs)
@@ -300,6 +318,13 @@ class DriveRecorder:
                 cursor = 0
                 while True:
                     page = store.read(session.id, stream, cursor, 10_000)
+                    if stream == "alerts":
+                        for row in page.rows:
+                            try:
+                                alert = Alert.from_json(row)
+                            except ValueError:
+                                continue
+                            self._alert_versions[alert.id] = (alert.count, alert.last_seen)
                     cursor = page.next_cursor
                     if len(page.rows) < 10_000:
                         break
@@ -382,11 +407,31 @@ class DriveRecorder:
                 self._pending["mesh_packets"].append(p.to_json())
 
     def on_alert(self, alert: Alert):
+        self._queue_alert(alert, update_only=False)
+
+    def update_alert(self, alert: Alert) -> bool:
+        """Queue the complete alert with a higher count and a nondecreasing last_seen."""
+        return self._queue_alert(alert, update_only=True)
+
+    def _queue_alert(self, alert: Alert, *, update_only: bool) -> bool:
         with self._lock:
-            if (not self._stop.is_set() and alert.session_id in (None, "", self.session.id)
-                    and self._room("alerts")):
-                self._pending["alerts"].append(dict(alert.to_json(), session_id=self.session.id))
+            if self._stop.is_set() or alert.session_id not in (None, "", self.session.id):
+                return False
+            previous = self._alert_versions.get(alert.id)
+            if update_only and previous is None:
+                return False
+            if previous and (alert.count <= previous[0] or alert.last_seen < previous[1]):
+                return False
+
+            # Only the pending batch can change. Later revisions append under the same id.
+            rows = self._pending["alerts"]
+            if alert.id not in rows and not self._room("alerts"):
+                return False
+            rows[alert.id] = dict(alert.to_json(), session_id=self.session.id)
+            self._alert_versions[alert.id] = (alert.count, alert.last_seen)
+            if previous is None:
                 self._counts["alerts"] += 1
+            return True
 
     def _totals(self):
         return dict(self._counts, aircraft=self._aircraft.stats()["count"],
@@ -458,11 +503,12 @@ class DriveRecorder:
     def _prepare(self, state):
         with self._lock:
             batch = self._pending
-            self._pending = {key: [] for key in _STREAMS}
+            self._pending = {key: {} if key == "alerts" else [] for key in _STREAMS}
             self._dirty = False
             counts = self._totals()
             planes = self._aircraft.rows()
             nodes = self._nodes.rows()
+        batch["alerts"] = list(batch["alerts"].values())
         parts = []
         for obs in batch["observations"]:
             self._part.add(obs)
