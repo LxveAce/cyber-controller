@@ -1,0 +1,12 @@
+<section class="card" id="fw-backups" aria-label="Board backups">
+  <h3><span class="t">Board backups</span><button class="btn sm" id="fw-backups-refresh" type="button">Refresh</button></h3>
+  <p class="footnote">Backups stay on this computer. Select a target port above to read its whole flash. If the chip capacity cannot be detected, the app uses an estimate and the copy may be incomplete.</p>
+  <div class="field-row">
+    <label for="fw-backup-label">Backup label</label>
+    <input class="field" id="fw-backup-label" type="text" maxlength="80" autocomplete="off">
+    <button class="btn sm" id="fw-backup-start" type="button">Make backup</button>
+  </div>
+  <div id="fw-backup-progress" class="field-note" role="status" aria-live="polite"></div>
+  <div id="fw-backups-status" class="field-note" role="status" aria-live="polite"></div>
+  <div id="fw-backups-list" aria-label="Completed backups"></div>
+</section>
