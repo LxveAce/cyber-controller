@@ -179,6 +179,31 @@ STARTS = {
     "src/core/flash_inventory.py": {
         "_version": Start(READS, {"tool_process.run": 1}, "A flash tool's version."),
     },
+    "src/core/hostradio/deepscan.py": {
+        "_tshark": Start(READS, {"tool_process.capture": 1}, "The configured TShark version."),
+        "DeepScan.capabilities": Start(READS, {"tool_process.capture": 1},
+                                       "The link types the adapter supports."),
+        "DeepScan.start": Start(READS, {"tool_process.capture": 1},
+                                "The selected adapter's link types before starting."),
+        "DeepScan._run": Start(ON_THIS_COMPUTER,
+                               {"tool_process.OwnedTree": 1, "tool_process.capture": 3},
+                               "Runs a listener and changes and restores local adapter settings."),
+        "DeepScan._hop": Start(ON_THIS_COMPUTER, {"tool_process.capture": 1},
+                               "Changes the local adapter's channel."),
+    },
+    "src/core/hostradio/wifi_inventory.py": {
+        "_phy_info": Start(READS, {"tool_process.capture": 1}, "The adapter's capabilities."),
+        "_windows": Start(READS, {"tool_process.capture": 2},
+                          "The wireless interfaces and their drivers."),
+    },
+    "src/core/hostradio/wifi_sweep.py": {
+        "_capture": Start(READS, {"tool_process.capture": 1},
+                          "The local wireless service's network list."),
+    },
+    "src/core/lora/sender.py": {
+        "Sender._clock": Start(READS, {"tool_process.capture": 1},
+                               "Whether this computer's clock is synchronized."),
+    },
     "src/core/os_catalog.py": {
         "verify_gpg_detached": Start(READS, {"tool_process.capture": 1},
                                      "GPG checks a signature on this computer."),
@@ -196,6 +221,18 @@ STARTS = {
         "run_scan": Start(READS, {"tool_process.OwnedTree": 1},
                           "Nmap scans the hosts a person names and writes its report."),
     },
+    "src/core/sdr/discovery.py": {
+        "_rtl_receivers": Start(READS, {"tool_process.capture": 1}, "The RTL receiver list."),
+        "list_receivers": Start(READS, {"tool_process.capture": 1}, "The receiver inventory."),
+        "check": Start(READS, {"tool_process.capture": 1}, "A receiver diagnostic."),
+    },
+    "src/core/sdr/programs.py": {
+        "verify": Start(READS, {"tool_process.capture": 1}, "A receiver program's banner."),
+    },
+    "src/core/sdr/runner.py": {
+        "run_program": Start(READS, {"tool_process.OwnedTree": 1},
+                             "Reads the output of a receiver program."),
+    },
     "src/core/suicide_setup.py": {
         "_nvs_generator_interface_error": Start(READS, {"tool_process.capture": 1},
                                                 "The NVS generator's help."),
@@ -210,6 +247,9 @@ STARTS = {
             "request's thread, and the request reserves each as work that must finish.",
             (Mark(WEB, "create_app.api_qflipper_control", "work.reserve",
                   "flash_core._run_stream"),)),
+    },
+    "src/ui/web/hostradio_api.py": {
+        "_is_tshark": Start(READS, {"tool_process.capture": 1}, "The proposed TShark version."),
     },
 }
 
@@ -560,8 +600,6 @@ def test_the_end_of_a_flash_that_was_asked_to_stop_makes_the_mark():
     assert "self._writing" in {_dotted(node.func) for node in ast.walk(place)
                                if isinstance(node, ast.Call)}
 
-
-# -- the reading ----------------------------------------------------------------------------------
 
 def test_the_reading_finds_each_start_by_its_place():
     source = (
