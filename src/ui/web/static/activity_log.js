@@ -220,6 +220,15 @@
       " from the Quartermaster handheld for review.",
     qm_import: d => "Imported " + (count(d.files) === null ? "files" : many(d.files, "file")) +
       " from Quartermaster into a Drive session" + (count(d.rows) === null ? "" : " (" + many(d.rows, "row") + ")") + ".",
+    qm_node_link_open: d => (d.opened === false ?
+      "Asked the board" + on(d) + " whether it is a scanner node. No link was opened." :
+      "Opened a link to the scanner node" + on(d) + "."),
+    qm_node_link_close: d => "Closed the link to the scanner node" + on(d) + ".",
+    qm_node_control: d => "Asked a scanner node" + named(d.node) + " to " +
+      ({ identify: "blink its light", light: "set its light", stop: "stop its sweep",
+         restart: "restart" }[d.control] || "do something") + "." +
+      ({ ok: " It acknowledged.", err: " It refused.", unsent: " Nothing was sent.",
+         unanswered: " It did not answer.", waiting: " It had not answered yet." }[d.result] || ""),
     lora_send: d => "Queued a LoRa message" +
       (d.network === "meshtastic" ? " for Meshtastic" : d.network === "meshcore" ? " for MeshCore" : "") +
       (count(d.frequency_hz) === null ? "" : " at " + d.frequency_hz / 1000000 + " MHz") +
