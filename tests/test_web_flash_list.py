@@ -85,7 +85,7 @@ def test_the_page_is_handed_only_the_groups_its_rows_are_in(tmp_path, monkeypatc
 def test_the_page_asks_the_tool_check_of_the_core_when_it_is_not_handed_one(monkeypatch):
     monkeypatch.setattr(flash_badges, "tool_installed", _all_tools)
 
-    assert len(_flash_rows()["flashable"]) == 31
+    assert len(_flash_rows()["flashable"]) == 32
 
 
 @pytest.mark.parametrize("tools", [_no_tools, _all_tools])
@@ -146,8 +146,8 @@ def test_the_nrf_sniffer_says_that_it_is_not_published_as_a_fixed_version():
             "download.")
 
 
-@pytest.mark.parametrize("tools, flashable, unavailable", [(_no_tools, 26, 26),
-                                                           (_all_tools, 31, 21)])
+@pytest.mark.parametrize("tools, flashable, unavailable", [(_no_tools, 27, 26),
+                                                           (_all_tools, 32, 21)])
 def test_how_many_rows_can_be_flashed(tools, flashable, unavailable):
     listing = rows(tools)
 

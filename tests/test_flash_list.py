@@ -178,7 +178,7 @@ def test_each_category_is_found_by_the_words_of_the_name():
 GROUPS = {
     "Wi-Fi / BLE multitools": {"bruce", "esp_at", "marauder", "esp32_div", "ghost_esp",
                                "halehound", "m5stick_nemo", "poseidon", "trex"},
-    "Wardriving": {"esp32_wardriver"},
+    "Wardriving": {"esp32_wardriver", "quartermaster_node"},
     "Mesh / LoRa": {"mclite", "meshcore", "meshtastic", "rnode", "rnode_nrf"},
     "Sub-GHz / RF & SDR": {"catsniffer", "bit_pirate", "nautilus", "mayhem", "sniffle",
                            "zstack_coordinator"},

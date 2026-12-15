@@ -165,7 +165,7 @@ def _not_found(backend: str, record: Backend) -> str:
 _CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Wi-Fi / BLE multitools", ("marauder", "ghost", "bruce", "esp32-div", "halehound", "nemo",
                                 "t-rex", "esp-at", "poseidon")),
-    ("Wardriving", ("wardriver", "wardrive")),
+    ("Wardriving", ("wardriver", "wardrive", "quartermaster")),
     ("Mesh / LoRa", ("meshtastic", "meshcore", "mclite", "rnode")),
     ("Sub-GHz / RF & SDR", ("nautilus", "portapack", "mayhem", "catsniffer", "sniffle", "z-stack",
                             "bit pirate")),

@@ -110,9 +110,10 @@ PROTOCOL_DISPLAY_NAMES: dict[str, str] = {
     "flock-you": "Flock-You (ALPR detector)",
     # drone-mesh has a parser and model only. csi-sensor compiles but still needs live capture
     # verification. Neither belongs in the public firmware count.
-    # NOTE: "quartermaster-node" and "dragon-detector" are registered in PROTOCOLS above and work
-    # via identify()/get_protocol, but have no display name until they ship, so the advertised
-    # parser count stays as it is. Same posture as csi-sensor.
+    "quartermaster-node": "Quartermaster Node",
+    # NOTE: "dragon-detector" is registered in PROTOCOLS above and works via identify()/
+    # get_protocol, but has no display name until it ships, so it stays out of the advertised
+    # parser count. Same posture as csi-sensor.
     "esp_at": "ESP-AT (Espressif)",
     "generic": "Generic / Raw",
     "raw": "Generic / Raw",

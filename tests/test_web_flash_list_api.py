@@ -228,8 +228,8 @@ def test_the_list_gives_only_the_groups_its_rows_are_in(monkeypatch, tmp_path):
     assert listed["cats"] == ["Mesh / LoRa"]
 
 
-@pytest.mark.parametrize("tools, flashable, unavailable", [(_no_tools, 26, 26),
-                                                           (_all_tools, 31, 21)],
+@pytest.mark.parametrize("tools, flashable, unavailable", [(_no_tools, 27, 26),
+                                                           (_all_tools, 32, 21)],
                          ids=["no tools", "every tool"])
 def test_the_list_counts_what_this_machine_can_flash(monkeypatch, tools, flashable, unavailable):
     made = _Rig(monkeypatch, tools)
@@ -756,7 +756,7 @@ def test_the_route_goes_past_the_row_exactly_where_the_list_says_it_can_be_flash
     assert [made_["profile"] for _action, made_ in made.records.made] == can
     assert len(made.engine.flashed) == len(made.dispatched) == len(can)
     assert made.devices.closed == made.engine.asked == [PORT] * len(can)
-    assert len(can) == (26 if tools is _no_tools else 31)
+    assert len(can) == (27 if tools is _no_tools else 32)
 
 
 def test_the_list_the_older_page_and_the_flash_route_know_the_firmwares_of_the_start(monkeypatch,
@@ -833,5 +833,5 @@ def test_the_older_page_offers_only_what_can_be_flashed(monkeypatch, tools):
     assert answer.status_code == 200
     offered = _offered_on_the_older_page(answer.get_data(as_text=True))
     assert offered == [row.name for row in flash_badges.rows(tools) if not row.reason]
-    assert len(offered) == (26 if tools is _no_tools else 31)
+    assert len(offered) == (27 if tools is _no_tools else 32)
     assert "RayHunter" not in offered and "Bruce" in offered

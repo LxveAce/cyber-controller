@@ -38,10 +38,11 @@ ALERT = "ALERT Flipper: Flipper Zero / -61 dBm / name"
 KEY = "00112233445566778899aabbccddeeff"
 
 
-def test_both_are_registered_without_a_public_name():
+def test_both_are_registered_and_only_the_node_has_a_public_name():
     assert isinstance(get_protocol("quartermaster-node"), QuartermasterNodeProtocol)
     assert isinstance(get_protocol("dragon-detector"), DragonDetectorProtocol)
-    assert not {"quartermaster-node", "dragon-detector"} & set(PROTOCOL_DISPLAY_NAMES)
+    assert PROTOCOL_DISPLAY_NAMES["quartermaster-node"] == "Quartermaster Node"
+    assert "dragon-detector" not in PROTOCOL_DISPLAY_NAMES
     assert driver_type_for("quartermaster-node") == "text-cli"
     assert holds_dtr_for("quartermaster-node") is False
 

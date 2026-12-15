@@ -13,7 +13,7 @@ from src.core.flash_engine import FirmwareProfile, FlashEngine
 
 def test_every_shipped_profile_and_selected_uf2_build_has_its_own_requirement():
     paths = flash_badges.profiles()
-    assert len(paths) == 52
+    assert len(paths) == 53
     for name, path in paths.items():
         raw = flash_badges._read(path)
         assert raw is not None, name

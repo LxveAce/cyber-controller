@@ -109,6 +109,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Signed-in reads of `/api/help/guide`, `/api/help/howto` and `/api/help/terms` give the bundled User Guide, How-To and full Terms as plain text without a network request. The workspace page does not show them yet.
 - Signed-in reads of `/api/version` now include the running version, the recorded version, the installation outcome and any warning.
 - `GET /api/firmware-list` gives the firmware list to a program: every firmware as a row, with why the workspace cannot flash it on this computer, the kind of that reason, its tool and whether the tool was found, and the groups the rows are in. It lists the firmwares the app read at its start, as the flash route knows them. It takes a signed-in session, only reads, and records nothing in the activity log.
+- Quartermaster Node firmware in the flash list, for ESP32-C5, C3, C6 and S3 boards. The image is downloaded from the upstream repository at a fixed commit when you flash, and its SHA-256 is checked before anything is written. A flash is a first install: it clears the node's own settings. The update that keeps them is not offered, because the app cannot read a board's partition layout.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
