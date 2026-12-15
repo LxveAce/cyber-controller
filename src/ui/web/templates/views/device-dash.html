@@ -26,6 +26,8 @@
               <tbody id="dash-health-rows">
                 {% for d in devices %}
                 <tr><td class="mono {{ 'con' if d.connected else 'off' }}">{{ d.port }}</td><td class="{{ '' if d.connected else 'off' }}">{{ d.firmware or '&#8212;'|safe }}</td><td class="r off">--</td><td class="r off">--</td></tr>
+                {% set report = readiness_by_port[d.port] %}
+                <tr><td colspan="4">{{ report.label }} · {{ report.summary }}</td></tr>
                 {% else %}
                 <tr><td class="off" colspan="4">no devices attached</td></tr>
                 {% endfor %}
@@ -55,6 +57,7 @@
               <div class="row sel-section">
                 <span class="chip wrap-value" id="sel-connection"></span>
               </div>
+              <div class="field-note" id="sel-readiness"></div>
 {% include 'views/device-gate.html' %}
 {% include 'views/device-identify.html' %}
               <div class="row sel-section">
@@ -63,6 +66,7 @@
               </div>
               <div class="footnote" id="sel-cap-label">Reported capabilities</div>
               <div class="row sel-section wrap-value" id="sel-capabilities"></div>
+              <div class="field-note" id="sel-detected-chip" hidden></div>
               <div class="footnote" id="sel-detail-label">Last reported details</div>
               <div class="kv mono muted wrap-value sel-section" id="sel-detail"></div>
               <div class="field-actions">

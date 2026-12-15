@@ -56,6 +56,7 @@ from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.deadman_auth import MOST_WRONG
 from src.core.device_manager import DeviceManager, UnlockMayHaveCounted, UnlockNotKnown
+from src.core.device_readiness import DeviceStatusFacts, explain_readiness
 from src.core.flash_engine import CRACK_SCRATCH_FOLDER, FlashEngine
 from src.core.lifecycle import CallbackScope, ScopeClosedError, dispatch_owned
 from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, MacroNotFound
@@ -63,6 +64,7 @@ from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
 from src.core.serial_handler import WithheldLine, WriteDisposition
 from src.core.target_freshness import summarize_freshness
+from src.models.device import Device
 from src.protocols import resolve_protocol_name
 from src.security import web_lockout
 from src.security.audit_trail import AuditTrail
@@ -922,6 +924,16 @@ def create_app(
             "gps": s.get("gps_fix", False),
         }
 
+    def _device_readiness(dev: Device) -> dict[str, str]:
+        facts = DeviceStatusFacts(
+            connected=dev.connected,
+            health=dev.health,
+            firmware=dev.firmware,
+            driver_type=dev.driver_type,
+        )
+        report = explain_readiness(facts)
+        return {"state": report.state.value, "label": report.label, "summary": report.summary}
+
     def _selected_caps(dev: Any) -> list[str]:
         """Uppercase device capabilities for the chips. Empty until device_info arrives."""
         if dev is None:
@@ -930,21 +942,11 @@ def create_app(
         return sorted(str(c).upper() for c in caps)
 
     def _selected_detail(dev: Any) -> str:
-        """One identity/telemetry line for the Selected Device card — board/chip · fw · ui · ops ·
-        heap, present keys only. Mirrors the Qt Operate tab's formatter so both read identically."""
+        """Show only identity and telemetry reported by the selected device."""
         if dev is None:
             return ""
         t = getattr(dev, "telemetry", {}) or {}
-        parts: list[str] = []
-        ident = "/".join(str(t[k]) for k in ("board", "chip") if t.get(k))
-        if not ident:
-            ident = getattr(dev, "detected_chip", "") or ""
-        if ident:
-            parts.append(ident)
-        if t.get("fw"):
-            parts.append(f"fw {t['fw']}")
-        if t.get("ui"):
-            parts.append(f"ui {t['ui']}")
+        parts = [f"{key} {t[key]}" for key in ("board", "chip", "fw", "ui") if t.get(key)]
         ops = t.get("ops")
         if isinstance(ops, dict):
             parts.append(
@@ -987,6 +989,7 @@ def create_app(
         return render_template(
             "reform.html",
             devices=devices,
+            readiness_by_port={d.port: _device_readiness(d) for d in devices},
             device_count=len(devices),
             selected=selected,
             sel_caps=_selected_caps(selected),
@@ -3526,7 +3529,11 @@ def create_app(
         for d in _devices_for_display():
             state = device_manager.port_state(d.port)
             # unknown, gated or identified for an open port. None when it is not connected.
-            rows.append({**d.to_dict(), "port_state": state.value if state else None})
+            rows.append({
+                **d.to_dict(),
+                "port_state": state.value if state else None,
+                "readiness": _device_readiness(d),
+            })
         return jsonify(rows)
 
     @app.route("/api/targets")

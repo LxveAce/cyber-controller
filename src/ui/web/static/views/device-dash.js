@@ -71,10 +71,8 @@ window.CCViews["device-dash"] = function (ctx) {
   function reportedDetails(device) {
     var t = device.telemetry;
     if (!t || typeof t !== "object" || Array.isArray(t)) t = {};
-    var ident = [reportedText(t.board), reportedText(t.chip)].filter(Boolean).join("/") ||
-      reportedText(device.detected_chip);
-    var parts = ident ? [ident] : [];
-    ["fw", "ui"].forEach(function (key) {
+    var parts = [];
+    ["board", "chip", "fw", "ui"].forEach(function (key) {
       var value = reportedText(t[key]);
       if (value) parts.push(key + " " + value);
     });
@@ -87,6 +85,38 @@ window.CCViews["device-dash"] = function (ctx) {
     }
     if (Number.isSafeInteger(t.heap) && t.heap >= 0) parts.push("heap " + Math.floor(t.heap / 1024) + " KB");
     return parts.join("  ·  ");
+  }
+  function readinessText(device) {
+    var report = device.readiness;
+    return report && report.label && report.summary ?
+      report.label + " · " + report.summary : "Readiness unavailable";
+  }
+  function renderDeviceHealth(devices) {
+    var rows = document.getElementById("dash-health-rows");
+    if (!rows) return;
+    rows.textContent = "";
+    function fullRow(text) {
+      var cell = rows.insertRow().insertCell();
+      cell.colSpan = 4;
+      cell.textContent = text;
+    }
+    if (!devices) return fullRow("Device health unavailable");
+    if (!devices.length) return fullRow("no devices attached");
+    devices.forEach(function (d) {
+      var row = rows.insertRow();
+      var port = row.insertCell();
+      port.className = d.connected ? "mono con" : "mono off";
+      port.textContent = d.port;
+      var firmware = row.insertCell();
+      if (!d.connected) firmware.className = "off";
+      firmware.textContent = d.firmware || "—";
+      for (var i = 0; i < 2; i++) {
+        var cell = row.insertCell();
+        cell.className = "r off";
+        cell.textContent = "--";
+      }
+      fullRow(readinessText(d));
+    });
   }
   function updateSelectedPanel(selDev) {
     var selTitle = document.getElementById("sel-title");
@@ -114,6 +144,11 @@ window.CCViews["device-dash"] = function (ctx) {
     connection.textContent = "";
     connection.classList.toggle("on", !!(show && selDev.connected && status === "ready"));
     if (show) connection.textContent = connectionText(selDev);
+    document.getElementById("sel-readiness").textContent = show && status === "ready" ? readinessText(selDev) : "";
+    var detected = document.getElementById("sel-detected-chip");
+    var detectedChip = show ? reportedText(selDev.detected_chip) : "";
+    detected.hidden = !detectedChip;
+    detected.textContent = detectedChip ? "Detected chip · " + detectedChip : "";
     document.getElementById("sel-cap-label").textContent = show && !selDev.connected ?
       "Previously reported capabilities" : "Reported capabilities";
     var caps = document.getElementById("sel-capabilities");
@@ -260,12 +295,7 @@ window.CCViews["device-dash"] = function (ctx) {
       var list = document.getElementById("dash-devices");
       if (list) replacePickerRows(list, listHtml);
 
-      var rowsHtml = devs.length ? devs.map(function (d) {
-        return '<tr><td class="mono ' + (d.connected ? "con" : "off") + '">' + esc(d.port) + "</td><td class=\"" +
-          (d.connected ? "" : "off") + '">' + esc(d.firmware || "—") + '</td><td class="r off">--</td><td class="r off">--</td></tr>';
-      }).join("") : '<tr><td class="off" colspan="4">no devices attached</td></tr>';
-      var rows = document.getElementById("dash-health-rows");
-      if (rows) rows.innerHTML = rowsHtml;
+      renderDeviceHealth(devs);
 
       var count = devs.length;
       var rc = document.getElementById("rail-device-count");
@@ -287,6 +317,7 @@ window.CCViews["device-dash"] = function (ctx) {
       else if (deviceInventory.status !== "unauthorized") {
         deviceInventory.status = deviceInventory.status === "ready" || deviceInventory.status === "stale" ? "stale" : "unavailable";
       }
+      renderDeviceHealth(null);
       updateSelectedPanel(lastDevices.filter(function (d) { return d.port === selectedPort; })[0] || null);
     });
   }
