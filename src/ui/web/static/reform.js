@@ -79,7 +79,11 @@
   })();   // firstRunNotice
 
   // ── mockup navigation ─────────────────────────────────────────────
-  var crumbNames = { device: "DEVICE", hunt: "HUNT", operate: "OPERATE", crack: "CRACK", recon: "RECON", ruview: "RUVIEW", map: "MAP", "offline-data": "OFFLINE DATA", terminal: "TERMINAL", settings: "SETTINGS" };
+  var crumbNames = {
+    device: "DEVICE", hunt: "HUNT", operate: "OPERATE", crack: "CRACK", recon: "RECON", ruview: "RUVIEW",
+    drive: "DRIVE", scanners: "SCANNER NODES", radio: "RADIO", lora: "LORA", alerts: "ALERTS",
+    map: "MAP", "offline-data": "OFFLINE DATA", terminal: "TERMINAL", settings: "SETTINGS"
+  };
   var crumb = document.getElementById("crumb");
 
   // Keep the navigation landmark around a roving-tabindex tablist.
@@ -110,6 +114,15 @@
     main.classList.toggle("fw-mode", !!(sub && sub.dataset.sub === "fw"));
   }
 
+  function syncFieldPanels() {
+    [window.CCDrive, window.CCScanners, window.CCSdr, window.CCListen, window.CCAircraft,
+     window.CCLora, window.CCAlerts, window.CCFinder, window.CCGeoMap, window.CCUploads,
+     window.CCHostRadio, window.CCQmImport, window.CCQmLink, window.CCDriveReport
+    ].forEach(function (panel) {
+      if (panel) panel.syncVisibility();
+    });
+  }
+
   function activateNav(it, focusIt) {
     if (!it) return;
     var v = it.dataset.view;
@@ -135,6 +148,7 @@
     if (window.CCOfflineData) window.CCOfflineData.syncVisibility();  // Offline Data: main-nav leave aborts an in-flight summarize
     if (window.CCRecon) window.CCRecon.syncVisibility();              // Recon: loads on enter, stops polling on leave
     if (window.CCRuView) window.CCRuView.syncVisibility();            // RuView: polls while it is seen, stops on leave
+    syncFieldPanels();
     if (v === "settings" && window.CCActivity) window.CCActivity.refresh();   // the log as it is now, not as the page found it
     if (focusIt) it.focus();
   }
@@ -232,6 +246,7 @@
       scope.querySelectorAll(":scope > .sub").forEach(function (s) { s.classList.toggle("on", s.dataset.sub === b.dataset.sub); });
       if (window.CCMeshStatus) window.CCMeshStatus.syncVisibility();   // Mesh workspace: refresh on enter, drop in-flight on leave
       if (window.CCIncidents) window.CCIncidents.syncVisibility();     // Incidents workspace: drop in-flight import on subtab leave
+      syncFieldPanels();
       updateFwMode();   // entering/leaving the FW sub-tab toggles the full-height workspace layout
       if (bar.dataset.tabs && crumbNames[scope.dataset.view]) {
         crumb.innerHTML = "<b>" + crumbNames[scope.dataset.view] + "</b> ▸ " + b.textContent;
@@ -2328,7 +2343,7 @@
     var resetBtn = document.getElementById("set-reset");
     if (resetBtn) resetBtn.addEventListener("click", function () {
       if (!settingsReady || settingsWriting || settingsLoading) return;
-      if (!window.confirm("Reset settings to defaults? This removes saved WiGLE token, WDG Wars token, RuView address and RuView token, Nmap path, custom vault location, BlueJammer control-map path, saved choices, and extra saved settings. Pointed-to files and remote recordings remain. A token or key without a separate copy may not be recoverable.")) return;
+      if (!window.confirm("Reset settings to defaults?\n\nThis clears your WiGLE token, WDG Wars token, Wardrift key, RuView address and RuView token. A token or key without a separate copy may not be recoverable.\n\nIt also resets the GPS service address, Nmap path, tshark program selection, SDR program paths, Aircraft decoder folder, Quartermaster folder, custom vault location, BlueJammer control-map path and all other saved settings. Files and remote recordings remain.")) return;
       settingsWriting = true;
       savedShown = false;
       updateSettingControls();
@@ -3791,19 +3806,8 @@
     wireBtn("rt-reset", reset);
   })();
 
-  // The shared desktop/browser view currently supports uploading existing CSVs to WiGLE.
-  // Survey capture, export and local track rendering are not connected to this view yet.
   function initWardrive() {
     var msg = document.getElementById("wd-msg");
-    var multiMsg = document.getElementById("wd-multi-msg");
-    var need = "Live survey capture is not available in this view yet. You can upload an existing CSV to WiGLE.";
-    wireBtn("wd-start", function () { if (msg) msg.textContent = need; });
-    wireBtn("wd-export", function () { if (msg) msg.textContent = "Survey export is not available in this view yet."; });
-    wireBtn("wd-multi-start", function () { if (multiMsg) multiMsg.textContent = "Live multi-device surveys are not available in this view yet."; });
-
-    // Upload a WiGLE CSV you already have. This sends it to WiGLE; it does not render a local track.
-    // The token comes from Settings (server-side); the
-    // server rejects with a plain message if it isn't set. Browse uses the native picker on the desktop shell.
     var upRow = document.getElementById("wd-upload-row");
     var upPath = document.getElementById("wd-upload-path");
     wireBtn("wd-upload", function () { if (upRow) upRow.hidden = !upRow.hidden; });

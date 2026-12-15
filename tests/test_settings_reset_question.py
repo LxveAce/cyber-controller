@@ -17,6 +17,12 @@ PRIVATE_NAME = re.compile(
 QUESTION_WORDS = {
     "uploads.wigle_token": "WiGLE token",
     "uploads.wdgwars_token": "WDG Wars token",
+    "uploads.wardrift_key": "Wardrift key",
+    "gps.gpsd_host": "GPS service address",
+    "hostradio.tshark_path": "tshark program",
+    "sdr.program_paths": "SDR program paths",
+    "aircraft.json_dir": "Aircraft decoder folder",
+    "quartermaster.folder": "Quartermaster folder",
     "ruview.url": "RuView address",
     "ruview.token": "RuView token",
     "recon.nmap_path": "Nmap path",

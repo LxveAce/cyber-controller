@@ -81,13 +81,80 @@ DEFAULTS: dict[str, Any] = {
         "last_seen_latest": "",
         "last_check_iso": "",
     },
-    # Wardrive uploads (WS-8). Opt-in, credential-gated per service; empty = that service isn't offered. The
-    # Wardrive tab uploads its WigleWifi CSV to the chosen service when the token is set and the box has
-    # internet (src/core/wardrive_upload.py). wigle_token = WiGLE "Encoded for use" (base64 apiName:apiToken
-    # from the WiGLE account page); wdgwars_token = the 64-hex API key from wdgwars.pl ▸ Profile.
+    "drive": {
+        "row_policy": "representative",
+        "ignore": [],
+        "part_rows": 50000,
+    },
+    "gps": {
+        "source": "auto",
+        "gpsd_host": "127.0.0.1",
+        "gpsd_port": 2947,
+    },
+    "hostradio": {
+        "wifi": True,
+        "ble": False,
+        "deep_scan": False,
+        "deep_scan_plan": "balanced",
+        "deep_scan_adapter": "auto",
+        "tshark_path": "",
+    },
+    "scanners": {
+        "nodes": [],
+        "country": "US",
+        "bands": ["2.4", "5"],
+        "ble": False,
+    },
+    "sdr": {
+        "program_paths": {},
+        "receivers": {},
+        "gain": "auto",
+    },
+    "listen": {
+        "freq_hz": 0,
+        "mode": "fm",
+        "squelch": 0,
+        "volume": 0.6,
+    },
+    "aircraft": {
+        "source": "auto",
+        "json_dir": "",
+        "max_range_km": 300,
+    },
+    "lora": {
+        "country": "",
+        "networks": [],
+        "sending": False,
+        "tx_dbm": 17,
+        "alias_mt": "",
+        "alias_mc": "",
+        "mt_node_id": 0,
+        "lorawan": False,
+    },
+    "alerts": {
+        "enabled": True,
+        "categories": [],
+        "mute": [],
+        "sounds": {},
+        "placement": "bottom",
+        "volume": "medium",
+        "watch": [],
+        "skip": [],
+        "recon_display_min": "low",
+        "recon_alert_min": "medium",
+    },
+    "quartermaster": {
+        "folder": "",
+    },
+    # WiGLE uses "Encoded for use" (base64 apiName:apiToken). WDG Wars uses the
+    # 64-hex API key from the wdgwars.pl profile.
     "uploads": {
         "wigle_token": "",
         "wdgwars_token": "",
+        "wardrift_key": "",
+        "wardrift_reporter": "",
+        "wardrift_sequence": 0,
+        "auto_upload": False,
     },
     # The user's own RuView sensing server (src/integrations/ruview). An empty url means none is
     # set up. The token is the one the server was started with, if it wants one.
@@ -120,7 +187,9 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
         if isinstance(base_val, dict):
             # Ignore malformed sections such as a null serial setting. Callers expect a
             # dictionary.
-            merged[key] = {**base_val, **over_val} if isinstance(over_val, dict) else dict(base_val)
+            merged[key] = copy.deepcopy(base_val)
+            if isinstance(over_val, dict):
+                merged[key].update(over_val)
         elif key in override:
             merged[key] = over_val
         else:
@@ -132,8 +201,8 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 
 def _defaults_copy() -> dict[str, Any]:
-    """Return a deep-ish copy of DEFAULTS (sections copied so callers can mutate)."""
-    return {k: dict(v) if isinstance(v, dict) else v for k, v in DEFAULTS.items()}
+    """Return independent settings, including the lists and maps inside sections."""
+    return copy.deepcopy(DEFAULTS)
 
 
 #: What ``_read_saved`` gives for a file that is not a JSON object.

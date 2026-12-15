@@ -12,6 +12,15 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='recon.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='ruview.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='macro_editor.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='field.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='drive.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='geo_map.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='scanners.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='sdr.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='aircraft.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='lora.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='alerts.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='uploads.css') }}">
   <!-- Keep Socket.IO on the same origin as in base.html so it works offline. -->
   <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='vendor/socket.io.min.js') }}"></script>
   <script nonce="{{ csp_nonce }}">window.CSRF_TOKEN = {{ csrf_token|tojson }};</script>
@@ -25,6 +34,7 @@
     <div class="brand"><span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M12 3l9 9-9 9-9-9z"/></svg></span> Cyber Controller</div>
     <span class="crumb" id="crumb"><b>DEVICE</b> &#9656; Dashboard</span>
     <span class="spacer"></span>
+    <span id="field-status-root"></span>
     <span class="lamp unsure" id="lamp-top" role="status" title="The app has not answered whether anything is armed."><span class="dot"></span> <span class="lt">NOT SURE</span></span>
     <span class="seg" id="depth" title="Pro or Simple view (Ctrl+M)">{% if simple_depth %}<button data-depth="pro">Pro</button><button class="on" data-depth="simple">Simple</button>{% else %}<button class="on" data-depth="pro">Pro</button><button data-depth="simple">Simple</button>{% endif %}</span>
     <button class="icon-btn" title="Pop out (detach)" aria-label="Pop out"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2h5v5M14 2 8.5 7.5M7 14H2V9M2 14l5.5-5.5"/></svg></button>
@@ -39,6 +49,11 @@
     <div class="navitem" data-view="crack" id="railtab-crack" aria-controls="view-crack"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="15" cy="9" r="4"/><path d="M12 12 4 20M7 17l2 2M5 19l1.5 1.5"/></svg></span><span class="lbl">CRACK</span></div>
     <div class="navitem" data-view="recon" id="railtab-recon" aria-controls="view-recon"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.4-4.4M11 8.2v5.6M8.2 11h5.6"/></svg></span><span class="lbl">RECON</span></div>
     <div class="navitem" data-view="ruview" id="railtab-ruview" aria-controls="view-ruview"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5a11 11 0 0 1 15 0M7.5 14a6.5 6.5 0 0 1 9 0"/><circle cx="12" cy="18" r="1.3"/></svg></span><span class="lbl">RUVIEW</span></div>
+    <div class="navitem" data-view="drive" id="railtab-drive" aria-controls="view-drive"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h9a5 5 0 0 1 0 10H8M7 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M8 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0"/></svg></span><span class="lbl">DRIVE</span></div>
+    <div class="navitem" data-view="scanners" id="railtab-scanners" aria-controls="view-scanners"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 15V9m7 9v-5m7 2V9M2 3h6v6H2zM9 7h6v6H9zM16 3h6v6h-6zM5 15v4h14v-4"/></svg></span><span class="lbl">SCANNER NODES</span></div>
+    <div class="navitem" data-view="radio" id="railtab-radio" aria-controls="view-radio"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2-6 4 13 4-16 2 9h3"/></svg></span><span class="lbl">RADIO</span></div>
+    <div class="navitem" data-view="lora" id="railtab-lora" aria-controls="view-lora"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 10v11M8 21h8M8 6a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 3a10 10 0 0 0 0 14M19 3a10 10 0 0 1 0 14"/></svg></span><span class="lbl">LORA</span></div>
+    <div class="navitem" data-view="alerts" id="railtab-alerts" aria-controls="view-alerts"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20a2 2 0 0 0 4 0"/></svg></span><span class="lbl">ALERTS</span></div>
     <div class="navitem" data-view="map" id="railtab-map" aria-controls="view-map"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg></span><span class="lbl">MAP</span></div>
     <div class="grow"></div>
     <div class="navitem" data-view="offline-data" id="railtab-offline-data" aria-controls="view-offline-data"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></svg></span><span class="lbl">OFFLINE DATA</span></div>
@@ -49,6 +64,7 @@
   <div class="rail-backdrop" id="rail-backdrop" hidden></div>
 
   <main class="main" id="main">
+    <div id="field-banner-root" aria-live="polite"></div>
 
   <!-- ============ DEVICE ============ -->
   <section class="view on" data-view="device" id="view-device" role="tabpanel" aria-labelledby="railtab-device">
@@ -625,64 +641,147 @@
     <div id="ruview-root"></div>
   </section>
 
+  <section class="view" data-view="drive" id="view-drive" role="tabpanel" aria-labelledby="railtab-drive">
+    <h2 class="view-title visually-hidden" id="heading-drive" tabindex="-1">Drive</h2>
+    <div class="subtabs" data-tabs="drive">
+      <button class="on" data-sub="session" id="subtab-drive-session" aria-controls="subpanel-drive-session">Session</button>
+      <button data-sub="sources" id="subtab-drive-sources" aria-controls="subpanel-drive-sources">Sources</button>
+      <button data-sub="files" id="subtab-drive-files" aria-controls="subpanel-drive-files">Files</button>
+      <button data-sub="report" id="subtab-drive-report" aria-controls="subpanel-drive-report">Report</button>
+      <button data-sub="share" id="subtab-drive-share" aria-controls="subpanel-drive-share">Share</button>
+    </div>
+    <div class="sub on" data-sub="session" id="subpanel-drive-session" role="tabpanel" aria-labelledby="subtab-drive-session">
+      <div id="drive-session-root"></div>
+    </div>
+    <div class="sub" data-sub="sources" id="subpanel-drive-sources" role="tabpanel" aria-labelledby="subtab-drive-sources">
+      <div id="drive-sources-root"></div>
+      <div id="hostradio-root"></div>
+    </div>
+    <div class="sub" data-sub="files" id="subpanel-drive-files" role="tabpanel" aria-labelledby="subtab-drive-files">
+      <div id="drive-files-root"></div>
+      <div id="qm-import-root"></div>
+      <div id="qm-link-root"></div>
+    </div>
+    <div class="sub" data-sub="report" id="subpanel-drive-report" role="tabpanel" aria-labelledby="subtab-drive-report">
+      <div id="drive-report-root"></div>
+    </div>
+    <div class="sub" data-sub="share" id="subpanel-drive-share" role="tabpanel" aria-labelledby="subtab-drive-share">
+      <div class="field-card">
+        <button class="btn sm" id="wd-upload">Upload CSV to WiGLE&#8230;</button>
+        <div class="row" id="wd-upload-row" hidden style="margin-bottom:10px"><input class="field mono" id="wd-upload-path" placeholder="path to a WiGLE .csv you exported" aria-label="WiGLE CSV path"><button class="btn sm" id="wd-upload-browse" data-native-only hidden>Browse&#8230;</button><button class="btn green sm" id="wd-upload-go">Upload to WiGLE</button><label class="dim" style="font-size:11px;white-space:nowrap"><input type="checkbox" id="wd-upload-donate"> donate to WiGLE</label></div>
+        <div class="footnote" id="wd-msg" style="margin:-4px 0 8px;min-height:14px"></div>
+      </div>
+      <div id="uploads-root"></div>
+    </div>
+  </section>
+
+  <section class="view" data-view="scanners" id="view-scanners" role="tabpanel" aria-labelledby="railtab-scanners">
+    <h2 class="view-title visually-hidden" id="heading-scanners" tabindex="-1">Scanner nodes</h2>
+    <div class="subtabs" data-tabs="scanners">
+      <button class="on" data-sub="boards" id="subtab-scanners-boards" aria-controls="subpanel-scanners-boards">Boards</button>
+      <button data-sub="plan" id="subtab-scanners-plan" aria-controls="subpanel-scanners-plan">Plan</button>
+      <button data-sub="hub" id="subtab-scanners-hub" aria-controls="subpanel-scanners-hub">Hub</button>
+      <button data-sub="firmware" id="subtab-scanners-firmware" aria-controls="subpanel-scanners-firmware">Firmware</button>
+    </div>
+    <div class="sub on" data-sub="boards" id="subpanel-scanners-boards" role="tabpanel" aria-labelledby="subtab-scanners-boards">
+      <div id="scanners-boards-root"></div>
+    </div>
+    <div class="sub" data-sub="plan" id="subpanel-scanners-plan" role="tabpanel" aria-labelledby="subtab-scanners-plan">
+      <div id="scanners-plan-root"></div>
+    </div>
+    <div class="sub" data-sub="hub" id="subpanel-scanners-hub" role="tabpanel" aria-labelledby="subtab-scanners-hub">
+      <div id="scanners-hub-root"></div>
+    </div>
+    <div class="sub" data-sub="firmware" id="subpanel-scanners-firmware" role="tabpanel" aria-labelledby="subtab-scanners-firmware">
+      <div id="scanners-firmware-root"></div>
+    </div>
+  </section>
+
+  <section class="view" data-view="radio" id="view-radio" role="tabpanel" aria-labelledby="railtab-radio">
+    <h2 class="view-title visually-hidden" id="heading-radio" tabindex="-1">Radio</h2>
+    <div class="subtabs" data-tabs="radio">
+      <button class="on" data-sub="receivers" id="subtab-radio-receivers" aria-controls="subpanel-radio-receivers">Receivers</button>
+      <button data-sub="decoders" id="subtab-radio-decoders" aria-controls="subpanel-radio-decoders">Decoders</button>
+      <button data-sub="spectrum" id="subtab-radio-spectrum" aria-controls="subpanel-radio-spectrum">Spectrum</button>
+      <button data-sub="listen" id="subtab-radio-listen" aria-controls="subpanel-radio-listen">Listen</button>
+      <button data-sub="aircraft" id="subtab-radio-aircraft" aria-controls="subpanel-radio-aircraft">Aircraft</button>
+    </div>
+    <div class="sub on" data-sub="receivers" id="subpanel-radio-receivers" role="tabpanel" aria-labelledby="subtab-radio-receivers">
+      <div id="sdr-receivers-root"></div>
+    </div>
+    <div class="sub" data-sub="decoders" id="subpanel-radio-decoders" role="tabpanel" aria-labelledby="subtab-radio-decoders">
+      <div id="sdr-decoders-root"></div>
+    </div>
+    <div class="sub" data-sub="spectrum" id="subpanel-radio-spectrum" role="tabpanel" aria-labelledby="subtab-radio-spectrum">
+      <div id="sdr-spectrum-root"></div>
+    </div>
+    <div class="sub" data-sub="listen" id="subpanel-radio-listen" role="tabpanel" aria-labelledby="subtab-radio-listen">
+      <div id="listen-root"></div>
+    </div>
+    <div class="sub" data-sub="aircraft" id="subpanel-radio-aircraft" role="tabpanel" aria-labelledby="subtab-radio-aircraft">
+      <div id="aircraft-root"></div>
+    </div>
+  </section>
+
+  <section class="view" data-view="lora" id="view-lora" role="tabpanel" aria-labelledby="railtab-lora">
+    <h2 class="view-title visually-hidden" id="heading-lora" tabindex="-1">LoRa</h2>
+    <div class="subtabs" data-tabs="lora">
+      <button class="on" data-sub="radio" id="subtab-lora-radio" aria-controls="subpanel-lora-radio">Radio</button>
+      <button data-sub="nodes" id="subtab-lora-nodes" aria-controls="subpanel-lora-nodes">Nodes</button>
+      <button data-sub="chat" id="subtab-lora-chat" aria-controls="subpanel-lora-chat">Chat</button>
+      <button data-sub="packets" id="subtab-lora-packets" aria-controls="subpanel-lora-packets">Packets</button>
+      <button data-sub="operators" id="subtab-lora-operators" aria-controls="subpanel-lora-operators">Operators</button>
+    </div>
+    <div class="sub on" data-sub="radio" id="subpanel-lora-radio" role="tabpanel" aria-labelledby="subtab-lora-radio">
+      <div id="lora-radio-root"></div>
+    </div>
+    <div class="sub" data-sub="nodes" id="subpanel-lora-nodes" role="tabpanel" aria-labelledby="subtab-lora-nodes">
+      <div id="lora-nodes-root"></div>
+    </div>
+    <div class="sub" data-sub="chat" id="subpanel-lora-chat" role="tabpanel" aria-labelledby="subtab-lora-chat">
+      <div id="lora-chat-root"></div>
+    </div>
+    <div class="sub" data-sub="packets" id="subpanel-lora-packets" role="tabpanel" aria-labelledby="subtab-lora-packets">
+      <div id="lora-packets-root"></div>
+    </div>
+    <div class="sub" data-sub="operators" id="subpanel-lora-operators" role="tabpanel" aria-labelledby="subtab-lora-operators">
+      <div id="lora-operators-root"></div>
+    </div>
+  </section>
+
+  <section class="view" data-view="alerts" id="view-alerts" role="tabpanel" aria-labelledby="railtab-alerts">
+    <h2 class="view-title visually-hidden" id="heading-alerts" tabindex="-1">Alerts</h2>
+    <div class="subtabs" data-tabs="alerts">
+      <button class="on" data-sub="feed" id="subtab-alerts-feed" aria-controls="subpanel-alerts-feed">Feed</button>
+      <button data-sub="recon" id="subtab-alerts-recon" aria-controls="subpanel-alerts-recon">Recon</button>
+      <button data-sub="prefs" id="subtab-alerts-prefs" aria-controls="subpanel-alerts-prefs">Preferences</button>
+      <button data-sub="finder" id="subtab-alerts-finder" aria-controls="subpanel-alerts-finder">Finder</button>
+    </div>
+    <div class="sub on" data-sub="feed" id="subpanel-alerts-feed" role="tabpanel" aria-labelledby="subtab-alerts-feed">
+      <div id="alerts-feed-root"></div>
+    </div>
+    <div class="sub" data-sub="recon" id="subpanel-alerts-recon" role="tabpanel" aria-labelledby="subtab-alerts-recon">
+      <div id="alerts-recon-root"></div>
+    </div>
+    <div class="sub" data-sub="prefs" id="subpanel-alerts-prefs" role="tabpanel" aria-labelledby="subtab-alerts-prefs">
+      <div id="alerts-prefs-root"></div>
+    </div>
+    <div class="sub" data-sub="finder" id="subpanel-alerts-finder" role="tabpanel" aria-labelledby="subtab-alerts-finder">
+      <div id="finder-root"></div>
+    </div>
+  </section>
+
   <!-- ============ MAP (live: Flock/ALPR OSINT import) ============ -->
   <section class="view" data-view="map" id="view-map" role="tabpanel" aria-labelledby="railtab-map">
     <h2 class="view-title visually-hidden" id="heading-map" tabindex="-1">Map</h2>
     <div class="subtabs" data-tabs="map">
-      <button class="on" data-sub="wardrive" id="subtab-map-wardrive" aria-controls="subpanel-map-wardrive">Wardrive</button>
-      <button data-sub="multi" id="subtab-map-multi" aria-controls="subpanel-map-multi">Multi-Wardrive</button>
+      <button class="on" data-sub="layers" id="subtab-map-layers" aria-controls="subpanel-map-layers">Layers</button>
       <button data-sub="flock" id="subtab-map-flock" aria-controls="subpanel-map-flock">Flock / ALPR</button>
       <button data-sub="offline" id="subtab-map-offline" aria-controls="subpanel-map-offline">Offline maps</button>
     </div>
-    <div class="sub on" data-sub="wardrive" id="subpanel-map-wardrive" role="tabpanel" aria-labelledby="subtab-map-wardrive"><div class="card"><h3><span class="t">Wardrive &#8212; GPS-tagged Wi-Fi survey</span><span class="r">&#8594; WiGLE CSV</span></h3>
-      <div class="row" style="margin-bottom:10px"><button class="btn green sm" id="wd-start">Start survey</button><button class="btn sm" id="wd-export">Export WiGLE CSV</button><button class="btn sm" id="wd-upload">Upload CSV to WiGLE&#8230;</button><span class="chip" id="wd-status">live survey unavailable</span></div>
-      <div class="row" id="wd-upload-row" hidden style="margin-bottom:10px"><input class="field mono" id="wd-upload-path" placeholder="path to a WiGLE .csv you exported" aria-label="WiGLE CSV path"><button class="btn sm" id="wd-upload-browse" data-native-only hidden>Browse&#8230;</button><button class="btn green sm" id="wd-upload-go">Upload to WiGLE</button><label class="dim" style="font-size:11px;white-space:nowrap"><input type="checkbox" id="wd-upload-donate"> donate to WiGLE</label></div>
-      <div class="footnote" id="wd-msg" style="margin:-4px 0 8px;min-height:14px"></div>
-      <div class="mapwrap">
-        <svg viewBox="0 0 1000 380" preserveAspectRatio="xMidYMid slice" role="img" aria-label="wardrive map">
-          <defs>
-            <pattern id="grid" width="72" height="72" patternUnits="userSpaceOnUse"><path d="M72 0H0V72" fill="none" stroke="#171d25" stroke-width="1"/></pattern>
-            <filter id="glow"><feGaussianBlur stdDeviation="3"/></filter>
-          </defs>
-          <rect width="1000" height="380" fill="#0b0f14"/>
-          <rect width="1000" height="380" fill="url(#grid)"/>
-          <path d="M0 250 H1000 M0 130 H1000 M300 0 V380 M660 0 V380" stroke="#222a34" stroke-width="6"/>
-          <polyline points="60,320 180,300 210,220 340,205 360,120 520,112 560,190 700,196 720,92 860,84 906,176" fill="none" stroke="#a371f7" stroke-width="6" opacity="0.28" filter="url(#glow)"/>
-          <polyline points="60,320 180,300 210,220 340,205 360,120 520,112 560,190 700,196 720,92 860,84 906,176" fill="none" stroke="#a371f7" stroke-width="2.5" stroke-linejoin="round"/>
-          <g>
-            <circle cx="128" cy="308" r="4.5" fill="#3fb950"/><circle cx="204" cy="262" r="4.5" fill="#58a6ff"/>
-            <circle cx="252" cy="214" r="4.5" fill="#f0883e"/><circle cx="332" cy="238" r="4.5" fill="#3fb950"/>
-            <circle cx="362" cy="150" r="4.5" fill="#58a6ff"/><circle cx="428" cy="128" r="4.5" fill="#3fb950"/>
-            <circle cx="500" cy="150" r="4.5" fill="#f0883e"/><circle cx="560" cy="150" r="4.5" fill="#58a6ff"/>
-            <circle cx="694" cy="150" r="4.5" fill="#f0883e"/><circle cx="806" cy="96" r="4.5" fill="#3fb950"/>
-          </g>
-          <circle cx="906" cy="176" r="12" fill="#a371f7" opacity="0.18"/><circle cx="906" cy="176" r="5.5" fill="#a371f7" stroke="#0b0f14" stroke-width="2"/>
-        </svg>
-        <div class="maplegend">
-          <div class="li"><span class="dot9" style="background:#3fb950"></span>WPA3</div>
-          <div class="li"><span class="dot9" style="background:#58a6ff"></span>WPA2</div>
-          <div class="li"><span class="dot9" style="background:#f0883e"></span>Open</div>
-          <div class="li"><span class="dot9" style="background:#a371f7"></span>GPS track &#183; you</div>
-        </div>
-        <div class="mapover"><span class="chip" style="background:#2a2109;color:var(--amber)">sample</span><span class="chip">1.8 km</span><span class="chip">42 APs &#183; 6 open</span></div>
-      </div>
-      <div class="footnote" style="margin-top:6px">Illustration &#8212; sample track and counts. Live surveys and recorded-track viewing are not available in this view yet. Upload CSV sends an existing survey to WiGLE.</div>
-    </div></div>
-    <div class="sub" data-sub="multi" id="subpanel-map-multi" role="tabpanel" aria-labelledby="subtab-map-multi"><div class="card"><h3><span class="t">Multi-Wardrive</span><span class="r">concurrent boards</span></h3>
-      <div class="row" style="margin-bottom:10px"><button class="btn green sm" id="wd-multi-start">Start all</button><span class="chip">merged &#8594; 1 CSV</span><span class="dim" id="wd-multi-msg" style="font-size:11px"></span></div>
-      <div class="mapwrap">
-        <svg viewBox="0 0 1000 380" preserveAspectRatio="xMidYMid slice" role="img" aria-label="multi-wardrive map">
-          <rect width="1000" height="380" fill="#0b0f14"/><rect width="1000" height="380" fill="url(#grid)"/>
-          <path d="M0 250 H1000 M0 130 H1000 M300 0 V380 M660 0 V380" stroke="#222a34" stroke-width="6"/>
-          <polyline points="60,320 180,300 210,220 340,205 360,120 520,112" fill="none" stroke="#a371f7" stroke-width="2.5"/>
-          <polyline points="520,112 560,200 700,210 760,120 880,150 940,240" fill="none" stroke="#58a6ff" stroke-width="2.5"/>
-          <g><circle cx="204" cy="262" r="4.5" fill="#3fb950"/><circle cx="362" cy="150" r="4.5" fill="#f0883e"/><circle cx="500" cy="150" r="4.5" fill="#58a6ff"/><circle cx="700" cy="200" r="4.5" fill="#3fb950"/><circle cx="820" cy="140" r="4.5" fill="#f0883e"/></g>
-        </svg>
-        <div class="maplegend"><div class="li"><span class="dot9" style="background:#a371f7"></span>COM4 track</div><div class="li"><span class="dot9" style="background:#58a6ff"></span>COM7 track</div></div>
-        <div class="mapover"><span class="chip" style="background:#2a2109;color:var(--amber)">sample</span></div>
-      </div>
-      <div class="footnote" style="margin-top:6px">Illustration &#8212; sample tracks. Live multi-device surveys are not available in this view yet.</div>
-    </div></div>
+    <div class="sub on" data-sub="layers" id="subpanel-map-layers" role="tabpanel" aria-labelledby="subtab-map-layers">
+      <div id="geo-map-root"></div>
+    </div>
     <div class="sub" data-sub="flock" id="subpanel-map-flock" role="tabpanel" aria-labelledby="subtab-map-flock"><div class="card"><h3><span class="t">Flock / ALPR camera map</span><span class="r" id="flock-count">awareness &#183; OSINT</span></h3>
       <div class="footnote" style="margin:-4px 0 10px">Awareness map of publicly-visible ALPR cameras, imported from OpenStreetMap (Overpass). Passive OSINT &#8212; CC transmits nothing and drives no device.</div>
       <div class="row" style="margin-bottom:10px;align-items:center">
@@ -874,6 +973,22 @@
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='macro_editor.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='gate_card.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='activity_log.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='geo_map.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='drive_panel.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='drive_report_panel.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='field_status.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='hostradio_panel.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='scanners_panel.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='qm_import_panel.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='qm_link_panel.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='sdr_panel.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='listen_panel.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='aircraft_panel.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='lora_panel.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='alerts_panel.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='alerts_banner.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='finder_panel.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='uploads_panel.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='reform.js') }}"></script>
 {% if ui == "desktop" %}<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='desktop_close_notice.js') }}"></script>{% endif %}
 </body>

@@ -131,15 +131,25 @@ async function uploadToWigle(reply) {
   const handlers = {};
   const { context, els } = page({
     wireBtn(id, handler) { handlers[id] = handler; },
-    postJSON() { return Promise.resolve(reply); },
+    postJSON(url, body) {
+      assert.equal(url, '/api/wardrive/upload');
+      assert.equal(body.path, 'C:/scans/survey.csv');
+      assert.equal(body.donate, false);
+      return Promise.resolve(reply);
+    },
     notifyDesktop() {},
     nativePick() {},
     revealNativeControls() {},
   });
-  vm.runInContext(fn('esc') + '\n' + fn('initWardrive') + '\ninitWardrive();', context);
+  vm.runInContext(fn('initWardrive') + '\ninitWardrive();', context);
+  assert.deepEqual(Object.keys(handlers).sort(), ['wd-upload', 'wd-upload-browse', 'wd-upload-go']);
+  els['wd-upload-row'].hidden = true;
+  handlers['wd-upload']();
+  assert.equal(els['wd-upload-row'].hidden, false);
   els['wd-upload-path'].value = 'C:/scans/survey.csv';
   handlers['wd-upload-go']();
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(els['wd-upload-row'].hidden, true);
   return els['wd-msg'].textContent;
 }
 

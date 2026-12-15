@@ -11,16 +11,20 @@ from html.parser import HTMLParser
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _TEMPLATE = os.path.join(_HERE, "..", "src", "ui", "web", "templates", "reform.html")
 
-# The six real tablists and their tabs, enumerated from the template. ``<bar>`` is the rail (view)
-# name or the subtab bar's ``data-tabs`` value; each pair yields the expected tab/panel id strings.
-RAIL_VIEWS = ["device", "hunt", "operate", "crack", "recon", "ruview", "map", "offline-data",
-              "terminal", "settings"]
+# Each bar is named by its rail view or its data-tabs value.
+RAIL_VIEWS = ["device", "hunt", "operate", "crack", "recon", "ruview", "drive", "scanners",
+              "radio", "lora", "alerts", "map", "offline-data", "terminal", "settings"]
 SUBTAB_BARS = {
     "device": ["dash", "fw", "sw", "mesh"],
     "xcomm": ["pool", "rules", "hist", "stream"],
     "hunt": ["wifi", "ble", "incidents", "targets", "tail", "sense", "graph"],
     "operate": ["console", "macros", "broadcast", "antenna"],
-    "map": ["wardrive", "multi", "flock", "offline"],
+    "drive": ["session", "sources", "files", "report", "share"],
+    "scanners": ["boards", "plan", "hub", "firmware"],
+    "radio": ["receivers", "decoders", "spectrum", "listen", "aircraft"],
+    "lora": ["radio", "nodes", "chat", "packets", "operators"],
+    "alerts": ["feed", "recon", "prefs", "finder"],
+    "map": ["layers", "flock", "offline"],
 }
 
 

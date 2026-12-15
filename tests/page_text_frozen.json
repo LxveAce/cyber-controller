@@ -53,6 +53,8 @@
    "reason": "One of the two words its only callers in load() write, \"bundled\" and \"installed\"."},
   {"file": "src/ui/web/static/reform.js", "function": "initCaptures.render", "piece": "i",
    "reason": "The row's place in the list, a number map() counts."},
+  {"file": "src/ui/web/static/geo_map.js", "function": "mount.onTile", "piece": "url",
+   "reason": "The data: address the tile loader made from a cached tile's bytes (map_raster_loader.js)."},
   {"file": "src/ui/web/static/reform.js", "function": "initCachedTiles.show.onTile", "piece": "url",
    "reason": "The data: address the tile loader made from a cached tile's bytes (map_raster_loader.js)."}
 ]

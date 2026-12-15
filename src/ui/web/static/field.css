@@ -1,0 +1,50 @@
+.rail-tabs {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.rail-tabs .navitem { flex-shrink: 0; }
+#railtab-scanners .lbl { white-space: normal; }
+
+.field-card {
+  margin-bottom: 12px;
+  padding: 14px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.field-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.field-table th, .field-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--bd);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.field-row, .field-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.field-actions { margin-top: 12px; }
+.field-meter { width: 100%; accent-color: var(--acc); }
+.field-state { color: var(--dim); font-size: 12px; }
+.field-note { margin: 8px 0; color: var(--dim); }
+.field-warn { color: var(--amber); }
+
+#field-status-root {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#wd-upload-row { margin-top: 10px; flex-wrap: wrap; }
+#wd-upload-path { flex: 1 1 16rem; min-width: 0; }
