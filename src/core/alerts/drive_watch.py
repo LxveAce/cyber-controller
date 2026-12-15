@@ -47,13 +47,14 @@ def _matches(entry, address, name, *, prefix=False):
     if prefix:
         pattern = fnmatch.translate(entry.replace("[", "[[]")) if any(c in entry for c in "*?") else None
         return bool(re.fullmatch(pattern, name, re.I)) if pattern else name.casefold().startswith(entry.casefold())
-    return entry == address or entry == name
+    return entry.casefold() in (address.casefold(), name.casefold())
 
 
 class DriveWatch:
-    def __init__(self, hub, load_settings, alerts_dir):
+    def __init__(self, hub, load_settings, alerts_dir, patch_settings=None):
         self.hub = hub
         self.load_settings = load_settings
+        self.patch_settings = patch_settings
         self.alerts_dir = Path(alerts_dir)
         self._urgent = queue.Queue(maxsize=256)
         self._other = queue.Queue(maxsize=256)
@@ -63,15 +64,18 @@ class DriveWatch:
         self._lock = threading.RLock()
         self._session = None
         self._settings = {}
+        self._drive_settings = {}
         self._history = LiveRing(100)
         self._devices = BoundedTable(4096, lambda row: (row["last"],))
-        self._incidents = {}
+        self._incidents = BoundedTable(64, lambda row: (row["when"],))
         self._dismissed = set()
-        self._flood = {}
+        self._updates = BoundedTable(100, lambda row: (row["at"],))
+        self._flood = BoundedTable(1408, lambda row: (row["when"],))
         self._muted = {}
+        self._adverts = BoundedTable(256, lambda row: (row["when"],))
         self._aps = BoundedTable(2048, lambda row: (row["last"],))
         self._quiet_until = 0.0
-        self._silenced = set()
+        self._silenced = BoundedTable(4096, lambda row: (row["at"],))
         self.dropped = 0
         self.errors = 0
 
@@ -81,17 +85,22 @@ class DriveWatch:
         with self._lock:
             if self._session is not None:
                 return self._session == session_id
+            if self._worker is not None and self._worker.is_alive():
+                return False
             self._session = session_id
             loaded = self.load_settings()
             self._settings = loaded.get("alerts", {}) if isinstance(loaded, dict) else {}
+            self._drive_settings = loaded.get("drive", {}) if isinstance(loaded, dict) else {}
             self._history = LiveRing(100)
             self._devices = BoundedTable(4096, lambda row: (row["last"],))
             self._aps = BoundedTable(2048, lambda row: (row["last"],))
-            self._incidents = {}
+            self._incidents = BoundedTable(64, lambda row: (row["when"],))
             self._dismissed = set()
-            self._flood = {}
+            self._updates = BoundedTable(100, lambda row: (row["at"],))
+            self._flood = BoundedTable(1408, lambda row: (row["when"],))
             self._muted = {}
-            self._silenced = set()
+            self._adverts = BoundedTable(256, lambda row: (row["when"],))
+            self._silenced = BoundedTable(4096, lambda row: (row["at"],))
             self._stop.clear()
             self._subscriptions = [
                 self.hub.subscribe(channel, lambda item, channel=channel: self._offer(channel, item))
@@ -154,12 +163,15 @@ class DriveWatch:
         return {
             "watch": _entries(settings.get("watch", []), 8, 32),
             "skip": _entries(settings.get("skip", []), 32, 64),
-            "ignore": _entries(settings.get("ignore", []), 64, 64),
+            "ignore": _entries(self._drive_settings.get("ignore", settings.get("ignore", [])), 64, 64),
         }
 
     def set_lists(self, watch, skip):
         with self._lock:
-            self._settings = {**self._settings, "watch": _entries(watch, 8, 32), "skip": _entries(skip, 32, 64)}
+            values = {"watch": _entries(watch, 8, 32), "skip": _entries(skip, 32, 64)}
+            if self.patch_settings is not None:
+                self.patch_settings({"alerts": values})
+            self._settings = {**self._settings, **values}
             return self.lists()
 
     def _process(self, channel, item):
@@ -167,12 +179,14 @@ class DriveWatch:
             verdicts = classify_wifi(item) if item.kind == "wifi" else classify_ble(item)
             if item.kind == "wifi":
                 self._twin(item)
+            elif item.kind == "ble":
+                self._burst(item, verdicts)
             self._consider(item.kind, item.address, item.name, item.rssi, item.heard_at, item.source, verdicts,
                            {"lat": item.lat, "lon": item.lon} if item.lat is not None else None,
                            item.address_type)
         elif channel == "frame":
             self._consider("wifi", item.address, "", item.rssi, item.heard_at, item.source,
-                           classify_frame(item), None, "")
+                           classify_frame(item), None, "", incident="deauth" if item.rule == "deauth" else "")
         elif channel == "mesh_packet":
             self._consider("lora", str(item.decoded.get("net_id", "")), "", item.rssi, item.time_utc,
                            None, classify_operator(item), None, "")
@@ -185,6 +199,8 @@ class DriveWatch:
     def _twin(self, item):
         if not item.name or item.auth == "":
             return
+        if int(item.address[:2], 16) & 3:
+            return
         now = item.heard_at
         ap = {"address": item.address, "auth": item.auth, "first": now, "last": now, "count": 1,
               "name": item.name, "source": item.source}
@@ -196,16 +212,53 @@ class DriveWatch:
         if ap["count"] < 3 or now - ap["first"] < 0.4:
             return
         for other in self._aps.rows():
-            if other["address"] == item.address or other["name"] != item.name or other["count"] < 3 or now - other["last"] > 15:
+            if (other["address"] == item.address or other["name"] != item.name or other["count"] < 3
+                    or now - other["last"] > 15 or now - other["first"] < 0.4):
                 continue
             if (other["auth"].lower() in ("open", "none")) == (item.auth.lower() in ("open", "none")):
                 continue
-            if other["address"][:8] == item.address[:8]:
+            if int(other["address"][:2], 16) & 3 or other["address"][:8] == item.address[:8]:
                 continue
-            self._consider("wifi", item.address, item.name, item.rssi, now, item.source,
+            open_ap = other if other["auth"].lower() in ("open", "none") else ap
+            self._consider("wifi", open_ap["address"], item.name, item.rssi, now, item.source,
                            [Verdict("eviltwin", "Evil twin AP", "high", "Same network name with open and protected access points; intent unverified")],
                            None, "", incident="eviltwin")
             break
+
+    def _burst(self, item, verdicts):
+        settings = self._settings
+        categories = settings.get("categories")
+        if settings.get("enabled", True) is False or (isinstance(categories, list) and categories and "hacker" not in categories):
+            return
+        tag = any(v.category in {"airtag", "samsung_tag", "google_tag", "tile"} and GRADES[v.confidence] >= 2
+                  for v in verdicts)
+        advert = item.advertisement_hex
+        pairing = bool(item.mfgr_id == 0x004C and advert and len(advert) >= 54)
+        if not tag and not pairing:
+            return
+        now = item.heard_at
+        self._adverts.put(item.address, {"when": now, "address": item.address, "tag": tag, "pairing": pairing})
+        tags = {row["address"] for row in self._adverts.rows() if now - row["when"] <= 5 and row["tag"]}
+        pairings = {row["address"] for row in self._adverts.rows() if now - row["when"] <= 5 and row["pairing"]}
+        if len(tags) < 12 and len(pairings) < 24:
+            return
+        count = len(tags) if len(tags) >= 12 else len(pairings)
+        self._consider("ble", "burst", "", item.rssi, now, item.source,
+                       [Verdict("hacker", "BLE advert burst", "medium",
+                                f"BLE advert burst: {count} addresses in 5 s; fake adverts possible")],
+                       None, "", incident="burst")
+
+    def _flood_notice(self, category, now, source, transport, count):
+        label = f"Flood: {count} new {category} devices" if count == 16 else f"{count} {category} devices in 1 min"
+        evidence = ("Over 15 new devices in 60 s; this kind is muted for 5 min" if count == 16
+                    else "Each one is still listed and logged")
+        alert = Alert(id=uuid4().hex, time_utc=now, category=category, label=label[:64],
+                      confidence="low", evidence=(evidence,), transport=transport, key=f"flood:{category}",
+                      name="", vendor="", rssi_peak=None, count=count, first_seen=now, last_seen=now,
+                      sources=(source,) if source else (), receiver=None, priority=0, state="silenced",
+                      incident="", session_id=self._session)
+        self._history.add(alert)
+        self.hub.publish("alert", alert)
 
     def _consider(self, transport, address, name, rssi, now, source, verdicts, receiver, address_type, incident=""):
         if not address or not verdicts and not self._watch_match(address, name):
@@ -224,10 +277,14 @@ class DriveWatch:
         old = self._devices.get(key)
         count = old["count"] + 1 if old and now - old["last"] <= 30 else 1
         first = old["first"] if old and now - old["last"] <= 30 else now
+        notified_at = old.get("notified_at") if old else None
+        best = max((value for value in (rssi, old.get("best") if old else None) if value is not None), default=None)
         self._devices.put(key, {"last": now, "first": first, "count": count,
-                                "notified": old["notified"] if old else False})
+                                "notified_at": notified_at, "best": best,
+                                "alert_id": old.get("alert_id") if old else None})
         lists = self.lists()
-        skipped = key in self._silenced or any(_matches(v, address, name) for v in lists["skip"])
+        skipped = (self._silenced.get(key) is not None or self._silenced.get(address) is not None
+                   or any(_matches(v, address, name) for v in lists["skip"]))
         ignored = any(_matches(v, address, name) for v in lists["ignore"])
         floor = settings.get("floor", -100)
         minimum = settings.get("min", "medium")
@@ -235,37 +292,70 @@ class DriveWatch:
                      and (rssi is None or rssi >= floor)
                      and (verdict.category in FIRST_HIT | INCIDENTS or count >= 2 and now - first >= 0.4))
         if incident or verdict.category in INCIDENTS:
-            tag = (verdict.category, address)
+            tag = (incident or verdict.category, address)
             again = settings.get("again", 0)
-            if tag in self._incidents and (not again or now - self._incidents[tag] < max(again, {"eviltwin": 1800, "deauth": 600, "burst": 600}.get(verdict.category, 600))):
+            prior_incident = self._incidents.get(tag)
+            if prior_incident and (not again or now - prior_incident["when"] < max(again, {"eviltwin": 1800, "deauth": 600, "burst": 600}.get(incident or verdict.category, 600))):
                 qualifies = False
             elif qualifies:
-                if len(self._incidents) >= 64 and tag not in self._incidents:
-                    oldest = min(self._incidents, key=self._incidents.get)
-                    self._incidents = {key: value for key, value in self._incidents.items() if key != oldest}
-                self._incidents[tag] = now
-        elif old and old["notified"]:
-            qualifies = False
-        if qualifies and verdict.category not in FLOOD_EXEMPT:
-            hits = [when for when in self._flood.get(verdict.category, []) if now - when <= 60]
-            hits.append(now)
-            self._flood[verdict.category] = hits[:16]
-            if len(hits) > 15:
+                self._incidents.put(tag, {"when": now})
+        elif notified_at is not None:
+            again = settings.get("again", 0)
+            qualifies = (qualifies and verdict.category not in FIXED and isinstance(again, (int, float))
+                         and again > 0 and now - old["last"] >= max(600, again))
+            if old.get("alert_id"):
+                self._updates.put(old["alert_id"], {**(self._updates.get(old["alert_id"]) or {}),
+                                                      "at": now, "count": count, "rssi_peak": best})
+        if qualifies:
+            flood_key = (verdict.category, key)
+            prior_hit = self._flood.get(flood_key)
+            if prior_hit is None or now - prior_hit["when"] > 60:
+                self._flood.put(flood_key, {"category": verdict.category, "when": now})
+            hits = [row for row in self._flood.rows() if row["category"] == verdict.category and now - row["when"] <= 60]
+            if verdict.category not in FLOOD_EXEMPT and len(hits) == 16:
                 self._muted[verdict.category] = now + 300
-            if self._muted.get(verdict.category, 0) > now:
+                self._flood_notice(verdict.category, now, source, transport, 16)
+            if verdict.category in FLOOD_EXEMPT and len(hits) == 30:
+                self._flood_notice(verdict.category, now, source, transport, 30)
+            if verdict.category not in FLOOD_EXEMPT and self._muted.get(verdict.category, 0) > now:
                 qualifies = False
         if not qualifies and not (skipped or ignored or count == 1):
             return
+        if qualifies and not incident and source is not None:
+            for prior in reversed(self._history.items()):
+                if prior.category != verdict.category or now - prior.last_seen > 30 or not prior.sources or source in prior.sources:
+                    continue
+                same_address = prior.key == address
+                random_name = (transport == "ble" and address_type == "random" and name
+                               and prior.name.casefold() == name.casefold())
+                nearby_mac = False
+                if MAC.fullmatch(prior.key) and MAC.fullmatch(address) and prior.transport != transport:
+                    a = prior.key.split(":")
+                    b = address.split(":")
+                    nearby_mac = a[:5] == b[:5] and abs(int(a[5], 16) - int(b[5], 16)) <= 4
+                if not (same_address or random_name or nearby_mac):
+                    continue
+                previous = self._updates.get(prior.id) or {}
+                sources = list(previous.get("sources", [entry.to_json() for entry in prior.sources]))
+                sources.append(source.to_json())
+                self._updates.put(prior.id, {"at": now, "count": previous.get("count", prior.count) + 1,
+                                             "rssi_peak": max((value for value in (best, prior.rssi_peak)
+                                                               if value is not None), default=None),
+                                             "sources": sources})
+                self._devices.put(key, {"last": now, "first": first, "count": count,
+                                        "notified_at": now, "best": best, "alert_id": prior.id})
+                return
         alert = Alert(id=uuid4().hex, time_utc=now, category=verdict.category, label=verdict.label[:64],
                       confidence=verdict.confidence, evidence=(verdict.evidence[:160],), transport=transport,
-                      key=address[:64], name=name[:64], vendor=verdict.vendor[:64], rssi_peak=rssi,
+                      key=address[:64], name=name[:64], vendor=verdict.vendor[:64], rssi_peak=best,
                       count=count, first_seen=first, last_seen=now, sources=(source,) if source else (),
                       receiver=receiver, priority=next((v["priority"] for v in load_categories() if v["key"] == verdict.category), 10),
                       state="silenced" if skipped or time.time() < self._quiet_until else "new",
-                      incident=(incident or verdict.category) if verdict.category in INCIDENTS else "",
+                      incident=incident or (verdict.category if verdict.category in INCIDENTS else ""),
                       session_id=self._session)
         if qualifies:
-            self._devices.put(key, {"last": now, "first": first, "count": count, "notified": True})
+            self._devices.put(key, {"last": now, "first": first, "count": count,
+                                    "notified_at": now, "best": best, "alert_id": alert.id})
             self._history.add(alert)
             self.hub.publish("alert", alert)
 
@@ -274,6 +364,9 @@ class DriveWatch:
         rows = []
         for alert in page.rows[:max(0, min(int(limit), 100))]:
             row = alert.to_json()
+            update = self._updates.get(alert.id)
+            if update:
+                row.update({key: value for key, value in update.items() if key != "at"})
             if alert.id in self._dismissed:
                 row["state"] = "dismissed"
             rows.append(row)
@@ -291,7 +384,9 @@ class DriveWatch:
         self._quiet_until = time.time() + max(0, min(float(minutes), 60)) * 60
 
     def silence(self, key):
-        self._silenced.add(key)
+        if not isinstance(key, (str, tuple)):
+            raise ValueError("invalid alert key")
+        self._silenced.put(key, {"at": time.monotonic()})
 
     def status(self):
         return {"alerts": self._history.stats()["count"], "dropped": self.dropped,
@@ -301,4 +396,4 @@ class DriveWatch:
 def build(ctx):
     from src.core import install
 
-    return DriveWatch(ctx.hub, ctx.load_settings, install.alerts_dir())
+    return DriveWatch(ctx.hub, ctx.load_settings, install.alerts_dir(), ctx.patch_settings)
