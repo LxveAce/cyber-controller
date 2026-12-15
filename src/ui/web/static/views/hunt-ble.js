@@ -1,25 +1,35 @@
 window.CCViews = window.CCViews || {};
 window.CCViews["hunt-ble"] = function (ctx) {
   "use strict";
-  const esc = ctx.esc;
   const { ageOf } = ctx;
 
+  const reportRows = document.getElementById("ble-observation-rows");
+  const reportRemovals = ctx.removalControls({
+    body: reportRows, status: document.getElementById("ble-observation-removal"),
+    path: "/api/ble-observations/", item: "BLE scan report", refresh: refreshBleObservations,
+    clear: document.getElementById("ble-observation-clear"),
+  });
   var bleReportCount = 0;
   var bleReports = window.CCBLEReports.create({
     onReports: function (data, event) {
+      const focusedId = reportRemovals.focusedId();
       var reports = data.observations.slice().reverse();
       var placeholder = event.kind === "auth-loss" ? "Sign in again to load scan reports." :
         !data.available ? "Scan report collection is unavailable in this session." :
         "No scan reports yet. Start a BLE scan from a connected device.";
-      var html = reports.length ? reports.map(function (r) {
+      reportRows.textContent = "";
+      if (!reports.length) reportCell(reportRows.insertRow(), placeholder, "off").colSpan = 6;
+      reports.forEach(function (r) {
         var provenance = r.format === "list" ? "List entry " + r.reported_index : "Live scan";
         var detail = "Connection " + r.connection_epoch + "; scan " + r.scan_epoch + "; " + r.observed_at;
-        return '<tr><td>' + esc(r.label) + (r.label_truncated ? " … (truncated)" : "") +
-          '</td><td class="r mono">' + esc(r.rssi) + ' dBm</td><td class="mono">' + esc(r.device_source) +
-          '</td><td title="' + esc(detail) + '">' + esc(provenance) + '</td><td class="r" title="' +
-          esc(r.observed_at) + '">' + esc(ageOf(r.observed_at)) + "</td></tr>";
-      }).join("") : '<tr><td class="off" colspan="5">' + esc(placeholder) + '</td></tr>';
-      document.getElementById("ble-observation-rows").innerHTML = html;
+        var row = reportRows.insertRow();
+        reportCell(row, r.label + (r.label_truncated ? " … (truncated)" : ""));
+        reportCell(row, r.rssi + " dBm", "r mono");
+        reportCell(row, r.device_source, "mono");
+        reportCell(row, provenance).title = detail;
+        reportCell(row, ageOf(r.observed_at), "r").title = r.observed_at;
+      });
+      reportRemovals.render(reports.map(r => r.observation_id), focusedId);
       bleReportCount = reports.length;
       document.getElementById("ble-observation-count").textContent = bleReportCount;
     },
@@ -54,7 +64,7 @@ window.CCViews["hunt-ble"] = function (ctx) {
     degraded_rejected: "reports while recording was degraded",
     closing_rejected: "reports arriving while the session was closing",
   };
-  function historyCell(row, value, classes) {
+  function reportCell(row, value, classes) {
     var cell = row.insertCell();
     cell.textContent = value;
     if (classes) cell.className = classes;
@@ -64,16 +74,16 @@ window.CCViews["hunt-ble"] = function (ctx) {
     var body = document.getElementById("ble-history-rows");
     body.replaceChildren();
     if (!rows.length) {
-      historyCell(body.insertRow(), "No reports loaded.", "off").colSpan = 5;
+      reportCell(body.insertRow(), "No reports loaded.", "off").colSpan = 5;
       return;
     }
     rows.forEach(function (r) {
       var row = body.insertRow();
-      historyCell(row, r.label || "Unnamed");
-      historyCell(row, r.rssi === null ? "—" : r.rssi + " dBm", "r mono");
-      historyCell(row, r.source_port + (r.source_firmware ? " (" + r.source_firmware + ")" : ""), "mono");
-      historyCell(row, BLE_HISTORY_KINDS[r.kind] || r.kind);
-      historyCell(row, ageOf(r.observed_at), "r").title = r.observed_at;
+      reportCell(row, r.label || "Unnamed");
+      reportCell(row, r.rssi === null ? "—" : r.rssi + " dBm", "r mono");
+      reportCell(row, r.source_port + (r.source_firmware ? " (" + r.source_firmware + ")" : ""), "mono");
+      reportCell(row, BLE_HISTORY_KINDS[r.kind] || r.kind);
+      reportCell(row, ageOf(r.observed_at), "r").title = r.observed_at;
     });
   }
   var bleHistory = window.CCBLEHistory.create({

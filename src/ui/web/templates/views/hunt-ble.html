@@ -1,11 +1,14 @@
     <div class="sub on" data-sub="ble" id="subpanel-hunt-ble" role="tabpanel" aria-labelledby="subtab-hunt-ble">
       <div class="card"><h3><span class="t">BLE scan reports</span><span class="r"><span id="ble-observation-count">0</span> reports</span></h3>
         <p class="footnote">Recent scan output from connected devices. Some firmware reports a name or address in the same field, so these labels cannot identify a device. The latest 200 reports stay here until CC closes.</p>
+        <p class="footnote">Removing or clearing scan reports leaves session history and shared targets unchanged.</p>
         <p class="footnote" id="ble-observation-status" role="status">Open this tab to load scan reports.</p>
         <button type="button" class="btn sm" id="ble-observation-refresh">Refresh reports</button>
+        <button type="button" class="btn sm" id="ble-observation-clear" disabled>Clear scan reports</button>
+        <p class="footnote" id="ble-observation-removal" role="status" hidden></p>
         <div class="ble-observation-scroll" tabindex="0" role="region" aria-label="Recent BLE scan reports">
-          <table><thead><tr><th>Reported label</th><th class="r">RSSI</th><th>Source</th><th>Report</th><th class="r">Age</th></tr></thead>
-            <tbody id="ble-observation-rows"><tr><td class="off" colspan="5">No reports loaded.</td></tr></tbody></table>
+          <table><thead><tr><th>Reported label</th><th class="r">RSSI</th><th>Source</th><th>Report</th><th class="r">Age</th><th>Action</th></tr></thead>
+            <tbody id="ble-observation-rows"><tr><td class="off" colspan="6">No reports loaded.</td></tr></tbody></table>
         </div>
       </div>
       <details class="card collapsible" id="ble-history-card">

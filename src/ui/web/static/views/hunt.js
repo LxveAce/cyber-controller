@@ -4,6 +4,93 @@ window.CCViews["hunt"] = function (ctx) {
   const esc = ctx.esc;
   const { activateNav, ageOf } = ctx;
 
+  function removalControls({ body, status, path, item, refresh, clear }) {
+    let pending = false;
+    const buttons = new Map();
+
+    function updateButtons() {
+      buttons.forEach((id, button) => { button.disabled = pending; });
+      if (clear) clear.disabled = pending || !buttons.size;
+    }
+
+    async function remove(id) {
+      const clearing = id === null;
+      const question = clearing ? "Clear all recent BLE scan reports, including any that just arrived? Session history will stay intact." :
+        "Remove this " + item + "?";
+      if (pending || !window.confirm(question)) return;
+      pending = true;
+      updateButtons();
+      status.hidden = false;
+      status.textContent = clearing ? "Clearing scan reports…" : "Removing " + item + "…";
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), 15000);
+      try {
+        const response = await fetch(path + (clearing ? "clear" : encodeURIComponent(id)), {
+          method: clearing ? "POST" : "DELETE", signal: abort.signal,
+          credentials: "same-origin", redirect: "error", cache: "no-store",
+          headers: { "X-CSRF-Token": window.CSRF_TOKEN || "" },
+        });
+        if (response.status === 401 || response.status === 403) {
+          status.textContent = "Removal denied. Sign in again or reload the page.";
+        } else if (!clearing && response.status === 404) {
+          status.textContent = "This " + item + " is no longer in the list.";
+        } else {
+          if (!response.ok) throw new Error();
+          const result = await response.json();
+          if (clearing) {
+            if (result.status !== "cleared" || !Number.isSafeInteger(result.count) || result.count < 0) throw new Error();
+            status.textContent = "Cleared " + result.count + (result.count === 1 ? " scan report." : " scan reports.");
+          } else {
+            if (result.removed !== id) throw new Error();
+            status.textContent = "Removed one " + item + ".";
+          }
+        }
+      } catch (_) {
+        status.textContent = "Could not confirm the change. Check the refreshed list before trying again.";
+      } finally {
+        clearTimeout(timer);
+        await refresh(true);
+        pending = false;
+        updateButtons();
+      }
+    }
+
+    if (clear) clear.addEventListener("click", function () {
+      if (!clear.disabled) remove(null);
+    });
+
+    body.addEventListener("click", function (event) {
+      const id = buttons.get(event.target);
+      if (!id) return;
+      // The shared pool also selects rows on click, even if the user cancels removal.
+      event.stopPropagation();
+      remove(id);
+    }, true);
+
+    function render(ids, focusedId) {
+      buttons.clear();
+      ids.forEach(function (id, index) {
+        const cell = body.rows[index].insertCell();
+        if (!id) return;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn sm";
+        button.textContent = "Remove";
+        button.setAttribute("aria-label", "Remove " + item + " in row " + (index + 1));
+        cell.appendChild(button);
+        buttons.set(button, id);
+        if (!pending && id === focusedId) button.focus();
+      });
+      updateButtons();
+    }
+    return { render, focusedId: () => buttons.get(document.activeElement) };
+  }
+
+  const targetRemovals = removalControls({
+    body: document.getElementById("hunt-targets-rows"),
+    status: document.getElementById("hunt-target-removal"),
+    path: "/api/targets/", item: "shared target", refresh: refreshTargets,
+  });
   var huntSelection = window.CCTargetSelection.mount({
     host: document.querySelector('.view[data-view="hunt"]'),
     onDraftChange: function (state) { if (window.__opSyncDraft) window.__opSyncDraft(state); },
@@ -27,6 +114,7 @@ window.CCViews["hunt"] = function (ctx) {
       huntSelection.checkGeometry();
     },
     onSnapshot: function (ts, event) {
+      const focusedId = targetRemovals.focusedId();
       huntSelection.beforeRender();
       if (event && event.kind === "auth-loss") huntSelection.authLoss();
       else huntSelection.control.snapshot(ts);
@@ -46,6 +134,7 @@ window.CCViews["hunt"] = function (ctx) {
         "Shared pool: " + ts.length + " targets at last refresh";
       renderHunt(ts);
       huntSelection.afterRender();
+      targetRemovals.render(ts.map(window.CCTargetSelection.key), focusedId);
       if (window.__ccRefreshTails) window.__ccRefreshTails();
     },
   });
@@ -122,8 +211,8 @@ window.CCViews["hunt"] = function (ctx) {
       return targetRowStart(t) + esc(TL[t.target_type] || t.target_type || "—") + "</td><td>" + esc(t.ssid || "—") +
         '</td><td class="mono dim">' + esc(t.mac || "—") + '</td><td class="dim">' + esc(t.vendor || "—") + '</td><td class="r">' + targetSignalText(t) +
         '</td><td class="r">' + (t.channel != null ? esc(t.channel) : "—") + "</td><td class=\"mono\">" + esc(t.device_source || "—") + "</td></tr>";
-    }).join("") : '<tr><td class="off" colspan="8">pool empty</td></tr>';
+    }).join("") : '<tr><td class="off" colspan="9">pool empty</td></tr>';
   }
 
-  Object.assign(ctx, { huntSelection, refreshTargets });
+  Object.assign(ctx, { huntSelection, refreshTargets, removalControls });
 };
