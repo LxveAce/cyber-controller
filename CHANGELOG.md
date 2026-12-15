@@ -612,6 +612,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
 - A whole image whose primary bootloader record crosses into the partition table, or whose table record lies outside its sector, is still listed as a whole image and is refused before any write, including a write at a place named by hand. A zero-length primary record is refused too.
 - An app alone is refused when any other partition overlaps the sectors its write would erase, or the slot data it would erase. A record contained inside the app, one extending into it from before its start, and two records claiming the same factory, slot-data or OTA-slot role stop before the write. Partition names in refusals are quoted as plain escaped text.
+- On Windows, a tool is put into the app's job before it runs. If the app cannot hold or resume it, the tool is ended and the app says it did not start.
+- ADB, Realtek and the CYD flash probe now ask the system to end the tool and its children on a whole-run timeout or cancellation. A child that keeps printing after its parent exits no longer bypasses the limit or a stop. A Realtek flash says when the app ended its tool and that the board's state is unknown; if the tree was not seen gone, it warns that the port may still be held. Closing does not cut a CYD probe write, and an unconfirmed cancel is refused while it writes.
 
 ## [2.0.1] — 2026-09-04
 

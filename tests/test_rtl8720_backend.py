@@ -736,10 +736,11 @@ def test_a_bundle_name_cannot_stand_in_for_imagetools_completion(monkeypatch):
 
     def tool(argv, on_line, _timeout):
         on_line("$ " + " ".join(argv))
-        return 0
+        return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle-done.", on_line=lambda _line: None) != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle-done.",
+                          on_line=lambda _line: None).code != 0
 
 
 def test_a_partial_imagetool_step_is_not_bundle_completion(monkeypatch):
@@ -748,10 +749,10 @@ def test_a_partial_imagetool_step_is_not_bundle_completion(monkeypatch):
 
     def tool(_argv, on_line, _timeout):
         on_line("km0 done.")
-        return 0
+        return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None) != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
 
 
 def test_imagetool_done_without_bundle_checksum_does_not_complete(monkeypatch):
@@ -760,10 +761,10 @@ def test_imagetool_done_without_bundle_checksum_does_not_complete(monkeypatch):
 
     def tool(_argv, on_line, _timeout):
         on_line("done.")
-        return 0
+        return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None) != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
 
 
 def test_imagetool_echo_cannot_supply_the_bundle_checksum(monkeypatch):
@@ -773,10 +774,10 @@ def test_imagetool_echo_cannot_supply_the_bundle_checksum(monkeypatch):
     def tool(_argv, on_line, _timeout):
         on_line(rtl.CommandEcho("verifying km0 km4 and app blocks....ok."))
         on_line(rtl.CommandEcho("done."))
-        return 0
+        return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None) != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
 
 
 def test_imagetool_checksum_with_only_a_partial_done_does_not_complete(monkeypatch):
@@ -786,10 +787,10 @@ def test_imagetool_checksum_with_only_a_partial_done_does_not_complete(monkeypat
     def tool(_argv, on_line, _timeout):
         on_line("verifying km0 km4 and app blocks....ok.")
         on_line("km0 done.")
-        return 0
+        return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None) != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
 
 
 def test_flash_ambd_bad_explicit_tool_path_is_precise_not_generic(tmp_path):
