@@ -2711,9 +2711,9 @@ def create_app(
             outcome = flash_engine.flash_outcome(port, profile, progress_callback=progress_cb,
                                                  work_id=flash_id)
             if outcome.busy:
-                # The port is held by a flash that is still running. It has its own ending to
-                # come, and every listener on the port would take a final event here for it.
-                # The line that says the port is busy has gone out as progress.
+                # A final flash_progress event would also end the running flash for
+                # listeners that follow only the port.
+                socketio.emit("flash_busy", {**heard, "message": last_message or "Another operation is running."})
                 return
             failure = outcome.message or (
                 last_message if last_message.startswith("Flash failed") else "Flash failed")

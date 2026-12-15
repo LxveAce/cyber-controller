@@ -142,10 +142,9 @@ window.CCViews["device-fw"] = function (ctx) {
     var statusEl = document.getElementById("fw-status");
     var pctEl = document.getElementById("fw-pct");
     var bootCallout = document.getElementById("fw-bootcallout");
-    var flashWatchdog = null;   // fires if the progress stream stays silent after a flash starts
-    var sawProgress = false;
-    var fwFlashing = null;      // the firmware of the flash that is running, or ran last
-    var lastLine = null;        // the line the flash sent last, where it stands in the log
+    var jobs = new Set();
+    var current = {};
+    var latest;
 
     // esptool markers that mean "the board never entered the ROM bootloader" — the hold-BOOT case.
     var DL_MARKERS = ["failed to connect", "wrong boot mode", "no serial data received",
@@ -172,72 +171,169 @@ window.CCViews["device-fw"] = function (ctx) {
       statusEl.style.color = cls === "ok" ? "var(--green)" : cls === "er" ? "var(--red)" : "var(--tx)";
     }
 
+    function renderProgress(job) {
+      if (bar) bar.style.width = job.percent || "0";
+      if (pctEl) pctEl.textContent = job.transfer || job.percent || "";
+      if (bootCallout) bootCallout.style.display = job.boot ? "" : "none";
+      setStatusLine(job.status, "");
+    }
+
+    function showJob(job) {
+      current = job;
+      renderProgress(job);
+      if (logEl) {
+        logEl.innerHTML = "";
+        appendLine(logEl, "p", "[Flashing " + job.profile + " → " + job.port + "]");
+        if (job.last) {
+          appendLine(logEl, "rx", job.last);
+          job.lastLine = logEl.lastChild;
+        }
+      }
+    }
+
+    function stopWatching(job) {
+      if (job.timer) clearTimeout(job.timer);
+      job.timer = null;
+    }
+
+    function flashRefused(job, reason) {
+      stopWatching(job);
+      jobs.delete(job);
+      if (job === latest) latest = Array.from(jobs).pop();
+      if (portMsg && fwPort === job.port) portMsg.textContent = job.profile + " on " + job.port + ": " + reason;
+      if (current !== job && jobs.has(current)) return;
+      if (latest && jobs.has(latest)) {
+        if (current !== latest) showJob(latest);
+        return;
+      }
+      if (current !== job) return;
+      setStatusLine(reason, "er");
+      if (job.last !== reason) appendLine(logEl, "er", reason);
+    }
+
     document.querySelectorAll(".fw-flash").forEach(function (btn) {
       btn.addEventListener("click", function () {
         if (!fwPort) { if (portMsg) { portMsg.textContent = "click a target port first"; portMsg.style.color = "var(--red)"; } return; }
         var profile = btn.dataset.profile;
-        var vsel = document.querySelector('.fw-variant[data-profile="' + profile + '"]');
-        var variant = vsel ? vsel.value : "";
+        var picker = Array.from(document.querySelectorAll(".fw-variant")).find(function (sel) {
+          return sel.dataset.profile === profile;
+        });
+        var variant = picker ? picker.value : "";
         if (!window.confirm("Flash " + profile + " to " + fwPort + "?\n\nThis overwrites the device firmware and cannot be undone mid-write.")) return;
-        if (bar) bar.style.width = "0";
-        if (pctEl) pctEl.textContent = "";
-        if (bootCallout) bootCallout.style.display = "none";
-        if (logEl) { logEl.innerHTML = ""; appendLine(logEl, "p", "[Flashing " + profile + " → " + fwPort + "]"); }
-        setStatusLine("Starting…", "");
-        sawProgress = false;
-        fwFlashing = profile;
+        var job = { profile: profile, port: fwPort, picker: picker, early: [], status: "Starting…" };
+        latest = job;
+        jobs.add(job);
+        if (portMsg) portMsg.textContent = "target: " + job.port;
+        if (!jobs.has(current)) showJob(job);
         ensureSocket();
-        postJSON("/api/flash", { port: fwPort, profile_id: profile, variant: variant })
-          .then(function () {
-            appendLine(logEl, "tx", "flash started…");
-            // Watchdog: if the live progress stream says nothing for a while, the socket may be down —
-            // tell the user instead of leaving them at a silent bar (Ace's "held BOOT, nothing popped up").
-            if (flashWatchdog) clearTimeout(flashWatchdog);
-            flashWatchdog = setTimeout(function () {
-              if (!sawProgress) {
-                setStatusLine("No response yet — the board may not be in download mode.", "er");
-                if (bootCallout) bootCallout.style.display = "";
-                appendLine(logEl, "er", "no progress from the flasher yet — hold BOOT and try again, or reconnect the cable.");
-              }
+        postJSON("/api/flash", { port: job.port, profile_id: profile, variant: variant })
+          .then(function (answer) {
+            var early = job.early;
+            job.early = null;
+            job.id = answer.flash;
+            job.portless = answer.port === "";
+            job.timer = setTimeout(function () {
+              if (!job.timer || current !== job) return;
+              setStatusLine("No response yet — the board may not be in download mode.", "er");
+              if (bootCallout) bootCallout.style.display = "";
+              appendLine(logEl, "er", "no progress from the flasher yet — hold BOOT and try again, or reconnect the cable.");
             }, 12000);
-          })
-          .catch(function (err) { setStatusLine("Couldn't start the flash", "er"); appendLine(logEl, "er", "error: " + err); });
+            if ((answer.profile && answer.profile !== profile) || (answer.port && answer.port !== job.port)) {
+              jobs.delete(job);
+              if (current === job) setStatusLine("The flash reply did not match the request.", "er");
+              return;
+            }
+            if (job === latest && current !== job) showJob(job);
+            early.forEach(function (event) { receiveFlash(job, event); });
+            if (jobs.has(job) && current === job) appendLine(logEl, "tx", "flash started…");
+          }, function (err) {
+            flashRefused(job, "Couldn't start the flash: " + err);
+          });
       });
     });
 
-    // flash progress stream
-    ensureSocket();
-    if (ctx.socket) ctx.socket.on("flash_progress", function (d) {
-      if (!d || (fwPort && d.port && d.port !== fwPort)) return;
-      sawProgress = true;
-      if (flashWatchdog) { clearTimeout(flashWatchdog); flashWatchdog = null; }
-      if (bar && typeof d.percent === "number") bar.style.width = d.percent + "%";
-      if (pctEl && typeof d.percent === "number" && !d.done) pctEl.textContent = d.percent + "%";
-      if (d.message && !d.done) {
-        appendLine(logEl, "rx", d.message);
-        lastLine = logEl ? logEl.lastChild : null;
-        var ph = phaseOf(d.message); if (ph) setStatusLine(ph, "");
-        if (isDownloadModeFail(d.message) && bootCallout) bootCallout.style.display = "";
+    function receiveFlash(job, d) {
+      if (!jobs.has(job)) return;
+      if ((d.flash || d.profile) && d.profile !== job.profile) return;
+      // The worker can finish before the POST returns its ID.
+      if (job.early) {
+        job.early.push(d);
+        return;
       }
+      if (d.flash !== job.id || (!job.portless && d.port !== job.port)) return;
+      if (d.busy) {
+        flashRefused(job, d.message || "Board busy");
+        return;
+      }
+      stopWatching(job);
       if (d.done) {
-        var ending = flashEnding(d);
-        // The engine says its last word as a line, and the final event says it again as the
-        // reason. The log holds it once, in the colour of how the flash ended.
+        jobs.delete(job);
+        finishFlash(job, d);
+        return;
+      }
+
+      var msg = d.message || "";
+      if (/^\[(arriving|download)\]/.test(msg)) {
+        job.status = "Downloading firmware…";
+        var amount = msg.match(/\d+ MB (?:of \d+ MB|so far)$/);
+        job.transfer = amount ? amount[0] : "";
+        job.percent = "";
+      } else {
+        var phase = phaseOf(msg);
+        if (phase) {
+          job.status = phase;
+          job.transfer = "";
+        }
+        if (isDownloadModeFail(msg)) job.boot = true;
+        if (typeof d.percent === "number" && d.percent > 0 && d.percent <= 100) {
+          if (job.transfer) job.status = "Writing firmware…";
+          job.transfer = "";
+          job.percent = d.percent + "%";
+        }
+      }
+      if (msg) job.last = msg;
+      if (job !== current) return;
+      renderProgress(job);
+      if (msg) {
+        appendLine(logEl, "rx", msg);
+        job.lastLine = logEl ? logEl.lastChild : null;
+      }
+    }
+
+    function finishFlash(job, d) {
+      var ending = flashEnding(d);
+      if (job === current) {
         if (d.message) {
           var kind = ending.cls || "rx";
+          var lastLine = job.lastLine;
           if (lastLine && lastLine.parentNode === logEl && lastLine.textContent === d.message) lastLine.className = kind;
           else appendLine(logEl, kind, d.message);
         }
+        if (bar) bar.style.width = ending.cls === "ok" ? "100%" : "0";
         if (pctEl) pctEl.textContent = ending.cls === "ok" ? "100%" : "";
         setStatusLine(ending.text, ending.cls);
-        if (ending.choose && fwFlashing) {
-          var picker = document.querySelector('.fw-variant[data-profile="' + fwFlashing + '"]');
-          if (picker) offerBuilds(picker, d.choose_from);
-        }
+        if (ending.choose && job.picker) offerBuilds(job.picker, d.choose_from);
         if (!d.success && bootCallout && isDownloadModeFail(d.message)) bootCallout.style.display = "";
-        notifyDesktop(ending.note, (d.port || "device") + (d.message ? " — " + d.message : ""));
       }
-    });
+      var target = d.port || "device";
+      if (job.id) target = job.profile + " on " + target;
+      notifyDesktop(ending.note, target + (d.message ? " — " + d.message : ""));
+    }
+
+    function flashProgress(d) {
+      if (!d) return;
+      if (!current.profile && !d.flash && !d.profile && d.port === fwPort && d.done) {
+        finishFlash(current, d);
+        return;
+      }
+      jobs.forEach(function (job) { receiveFlash(job, d); });
+    }
+
+    ensureSocket();
+    if (ctx.socket) {
+      ctx.socket.on("flash_progress", flashProgress);
+      ctx.socket.on("flash_busy", function (d) { flashProgress({ ...d, busy: true }); });
+    }
   }
   initFirmware();
 };
