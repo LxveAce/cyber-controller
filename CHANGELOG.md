@@ -614,6 +614,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - An app alone is refused when any other partition overlaps the sectors its write would erase, or the slot data it would erase. A record contained inside the app, one extending into it from before its start, and two records claiming the same factory, slot-data or OTA-slot role stop before the write. Partition names in refusals are quoted as plain escaped text.
 - On Windows, a tool is put into the app's job before it runs. If the app cannot hold or resume it, the tool is ended and the app says it did not start.
 - ADB, Realtek and the CYD flash probe now ask the system to end the tool and its children on a whole-run timeout or cancellation. A child that keeps printing after its parent exits no longer bypasses the limit or a stop. A Realtek flash says when the app ended its tool and that the board's state is unknown; if the tree was not seen gone, it warns that the port may still be held. Closing does not cut a CYD probe write, and an unconfirmed cancel is refused while it writes.
+- When replacing a kept download fails and the system also refuses to put the older file back, the older bytes and their record remain for recovery. The app refuses that name until it can restore the verified older file; cleanup does not remove the saved copy.
+- `GET /api/downloads` still lists other kept files when one older copy cannot be restored. Its `storage_warning` field names the waiting file, says why it cannot be used, and tells you to check storage access and refresh the list. The workspace page does not show this warning yet.
+- A flash using only files kept on this computer restores a verified older copy before deciding its name is missing. It does not fetch a replacement or use bytes that fail the kept record.
 
 ## [2.0.1] — 2026-09-04
 
