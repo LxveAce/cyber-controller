@@ -1,5 +1,5 @@
 from src.core.field.source import SourceRef
-from src.core.hostradio.frame_rules import FrameRules, flock_tier, ie_fingerprint
+from src.core.hostradio.frame_rules import FrameRules, flock_tier, ie_fingerprint, maker_for_client
 
 
 SOURCE = SourceRef("deepscan", "adapter", "", None, False)
@@ -45,13 +45,29 @@ def test_disconnect_flood_and_cooldown():
 
 
 def test_clash_is_evidence_and_client_is_rate_limited():
-    rules = FrameRules({"00:11:22"})
+    rules = FrameRules({"apple"})
     beacon = frame(subtype=0x80, addr2="00:11:22:33:44:55", addr3="00:11:22:33:44:55", ssid="net")
     assert not any(event.rule == "clash" for event in rules.feed(beacon, 100))
     assert any(event.rule == "clash" for event in rules.feed(frame(**(beacon | {"channel": 6, "freq_mhz": 2437})), 101))
-    client = frame(addr2="00:11:22:AA:BB:CC")
-    assert any(event.rule == "client" for event in rules.feed(client, 102))
+    client = frame(addr2="F0:EE:7A:AA:BB:CC")
+    matched = next(event for event in rules.feed(client, 102) if event.rule == "client")
+    assert matched.detail["maker"] == "Apple, Inc."
+    assert "IEEE registration" in matched.detail["reason"]
     assert not any(event.rule == "client" for event in rules.feed(client, 103))
+
+
+def test_client_maker_comes_from_ieee_and_random_addresses_have_no_maker():
+    assert maker_for_client("F0:EE:7A:AA:BB:CC")[0] == "Apple, Inc."
+    assert maker_for_client("02:EE:7A:AA:BB:CC") == (
+        "", "Locally administered or randomized address has no registered maker"
+    )
+    rules = FrameRules({"Apple"})
+    assert not any(event.rule == "client" for event in rules.feed(
+        frame(addr2="02:EE:7A:AA:BB:CC"), 100
+    ))
+    assert not any(event.rule == "client" for event in rules.feed(
+        frame(addr2="D4:8A:FC:00:11:22"), 101
+    ))
 
 
 def test_frame_evidence_uses_the_rule_limit():

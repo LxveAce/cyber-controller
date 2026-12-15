@@ -2,6 +2,7 @@
 
 from itertools import islice
 
+from ..oui import lookup_vendor
 from ..field.files import BoundedTable, LiveRing
 from ..field.observation import FrameEvent
 from ..field.source import SourceRef
@@ -33,6 +34,21 @@ def _mac(value):
 
 def _flock(value):
     return bool(value and value.replace(":", "")[:6] in FLOCK_PREFIXES)
+
+
+def maker_for_client(address):
+    mac = _mac(address)
+    if mac is None:
+        return "", "Invalid client address"
+    first = int(mac[:2], 16)
+    if first & 2:
+        return "", "Locally administered or randomized address has no registered maker"
+    if first & 1:
+        return "", "Group address has no client maker"
+    maker = lookup_vendor(mac)
+    if not maker:
+        return "", "No IEEE maker found for client address"
+    return maker, f"{maker} IEEE registration; client device identity unverified"
 
 
 def _subtype(value):
@@ -180,7 +196,8 @@ class ClashWatch:
 
 class FrameRules:
     def __init__(self, watch_makers):
-        self.watch_makers = {str(prefix).replace(":", "").upper()[:6] for prefix in watch_makers}
+        self.watch_makers = {name.casefold().strip() for name in watch_makers
+                             if isinstance(name, str) and name.strip()}
         self.hopping = HoppingWatch()
         self.deauth = DeauthCounter()
         self.clash = ClashWatch()
@@ -251,12 +268,12 @@ class FrameRules:
             for address in ((addr2,) if subtype == 0x40 else (addr1, addr2)):
                 if not address or _flock(address):
                     continue
-                first = int(address[:2], 16)
-                if first & 3 or address.replace(":", "")[:6] not in self.watch_makers:
+                maker, reason = maker_for_client(address)
+                if not maker or not any(name in maker.casefold() for name in self.watch_makers):
                     continue
                 old = self.clients.get(address)
                 if not old or now - old["at"] >= 2:
-                    emit("client", address, {"maker": address[:8]}, gap=2)
+                    emit("client", address, {"maker": maker[:64], "reason": reason[:160]}, gap=2)
                 self.clients.put(address, {"at": now})
 
         if subtype in (0xC0, 0xA0):
