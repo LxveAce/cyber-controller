@@ -429,6 +429,26 @@ def flash_file_at_a_place(asked):
     return refused_as_not_here(answer)
 
 
+class _ProbeEngine(FlashEngine):
+    def __init__(self, reached):
+        super().__init__()
+        self.reached = reached
+
+    def is_port_busy(self, _port):
+        self.reached.append("port asked for a probe")
+        return False
+
+
+@sweeps("api_detect_cyd")
+def cyd_probe(asked):
+    # No confirmation is sent, so the probe itself never starts.
+    devices = DeviceManager()
+    devices.add_device(Device(port=PORT, name="a board of the test"))
+    answer = asked.make(devices=devices, engine=_ProbeEngine(asked.reached)).ask(
+        "/api/board/cyd", "POST", json={"port": PORT})
+    return refused_as_not_here(answer)
+
+
 #: What a person at this computer who reached the app by another name, or by none, is told.
 USE_THE_ADDRESS = "On this computer, use 127.0.0.1 or localhost with the same port."
 
@@ -707,7 +727,7 @@ def flipper_folder(asked):
 
 
 HELD = [gate_drives, gate_password, os_choices, diagnostics_report, activity_log_clear,
-        firmware_file_upload, flash_file_at_a_place]
+        firmware_file_upload, flash_file_at_a_place, cyd_probe]
 ASKED_NOW = [
     host_shell_open, generated_password, nmap_program, web_password,
     socket_room, upload_format, radio_state, gps_host, map_file, local_capture, flipper_folder,

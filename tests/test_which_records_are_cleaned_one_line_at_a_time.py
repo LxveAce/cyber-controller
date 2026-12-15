@@ -42,9 +42,13 @@ ONE_LINE_AT_A_TIME = {
         "it logs one send as it goes",
     ("src/core/cross_comm.py", "AutoRouter._on_target", "without_secrets"):
         "a rule fires one command for one target",
+    ("src/core/diagnostics.py", "first_word", "without_secrets"):
+        "it gives the first word of one send for a log line",
     ("src/core/recon/radio.py", "_recorded", "without_secrets"):
         "a survey's output is a board's lines, which a name from the air can write, and a run "
         "there would let a forged line hide a word of another",
+    ("src/ui/terminal.py", "run", "without_secrets"):
+        "it shows the one typed line a person is asked to confirm before it is sent",
     ("src/ui/web/activity_api.py", "_shown_details", "without_secrets"):
         "it shows one stored record, which holds the one command an older writer left in it",
     ("src/ui/web/macro_api.py", "_import_draft", "without_secrets"):
@@ -56,9 +60,11 @@ IMPORTS = {
     ("src/core/action_resolver.py", "without_secrets"),
     ("src/core/broadcast.py", "lines_without_secrets"),
     ("src/core/cross_comm.py", "without_secrets"),
+    ("src/core/diagnostics.py", "without_secrets"),
     ("src/core/macro_recorder.py", "Run"),
     ("src/core/macro_recorder.py", "lines_without_secrets"),
     ("src/core/recon/radio.py", "without_secrets"),
+    ("src/ui/terminal.py", "without_secrets"),
     ("src/ui/web/activity_api.py", "without_secrets"),
     ("src/ui/web/app.py", "lines_without_secrets"),
     ("src/ui/web/macro_api.py", "Run"),
