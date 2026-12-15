@@ -1,6 +1,7 @@
 """SX1262 command and packet handling over a USB SPI bridge."""
 
 from dataclasses import dataclass
+from threading import Event
 import time
 
 from .ch341 import RadioTransportError
@@ -117,11 +118,14 @@ class Sx1262:
         signed_margin = margin if margin < 128 else margin - 256
         return RxFrame(payload, -strength / 2, signed_margin / 4)
 
-    def transmit(self, payload: bytes, power_dbm: int, timeout_s: float) -> dict:
+    def transmit(self, payload: bytes, power_dbm: int, timeout_s: float,
+                 *, cancel: Event | None = None) -> dict:
         if not self._configured:
             raise RuntimeError("radio is not configured")
         if not 1 <= len(payload) <= 255 or not -9 <= power_dbm <= self._max_dbm or timeout_s <= 0:
             raise ValueError("invalid transmit settings")
+        if cancel is not None and cancel.is_set():
+            return {"sent": False, "left": False, "reason": "stopped"}
         self._bridge.receive_enable(False)
         try:
             self._command(0x80, b"\x00")
@@ -130,6 +134,8 @@ class Sx1262:
             self._command(0x8C, self._packet_params[:3] + bytes((len(payload),)) + self._packet_params[4:])
             self._command(0x08, b"\x02\x01\x02\x01\x00\x00\x00\x00")
             self._command(0x02, b"\xff\xff")
+            if cancel is not None and cancel.is_set():
+                return {"sent": False, "left": False, "reason": "stopped"}
             self._command(0x83, min(0xFFFFFF, round(timeout_s * 64000)).to_bytes(3, "big"))
             end = time.monotonic() + timeout_s
             while time.monotonic() < end:
@@ -138,11 +144,18 @@ class Sx1262:
                     self._command(0x02, flags.to_bytes(2, "big"))
                     if flags & 0x01:
                         self._counts["transmitted"] += 1
-                        return {"sent": True}
+                        return {"sent": True, "left": True}
                     if flags & 0x0200:
                         break
-                time.sleep(0.01)
-            return {"sent": False, "reason": "timeout"}
+                if cancel is not None and cancel.is_set():
+                    return {"sent": False, "left": True, "reason": "stopped"}
+                wait = min(0.01, max(0, end - time.monotonic()))
+                if cancel is not None:
+                    if cancel.wait(wait):
+                        return {"sent": False, "left": True, "reason": "stopped"}
+                else:
+                    time.sleep(wait)
+            return {"sent": False, "left": True, "reason": "timeout"}
         finally:
             self._command(0x80, b"\x00")
             self._command(0x8C, self._packet_params)

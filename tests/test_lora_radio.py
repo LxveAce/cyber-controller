@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+from threading import Event
 from types import ModuleType
 
 import pytest
@@ -97,7 +98,7 @@ def test_radio_configures_receive_and_restores_it_after_transmit():
     frame = radio.receive(0)
     assert (frame.payload, frame.rssi_dbm, frame.snr_db) == (b"abc", -60, -1)
     assert radio.counters()["received"] == 1
-    assert radio.transmit(b"hello", 10, 0.1)["sent"]
+    assert radio.transmit(b"hello", 10, 0.1) == {"sent": True, "left": True}
     assert b"\x08\x02\x01\x02\x01\x00\x00\x00\x00" in bridge.requests
     assert bridge.rx[-1]
     assert bridge.requests[-1][:4] == b"\x82\xff\xff\xff"
@@ -110,6 +111,42 @@ def test_radio_rejects_power_above_stick_limit():
     radio.configure(906_875_000, 11, 250_000, 5, 0x2B, 16)
     with pytest.raises(ValueError, match="invalid transmit settings"):
         radio.transmit(b"hello", 11, 0.1)
+    radio.close()
+
+
+def test_radio_cancels_before_transmission():
+    bridge = Bridge()
+    radio = Sx1262(bridge)
+    radio.configure(906_875_000, 11, 250_000, 5, 0x2B, 16)
+    cancel = Event()
+    cancel.set()
+    assert radio.transmit(b"hello", 10, 0.1, cancel=cancel) == {
+        "sent": False, "left": False, "reason": "stopped"}
+    assert all(request[0] != 0x83 for request in bridge.requests)
+    assert bridge.rx[-1]
+    radio.close()
+
+
+def test_radio_cancels_running_transmission(monkeypatch):
+    bridge = Bridge()
+    radio = Sx1262(bridge)
+    radio.configure(906_875_000, 11, 250_000, 5, 0x2B, 16)
+    cancel = Event()
+    original_spi = bridge.spi
+
+    def spi(data):
+        answer = original_spi(data)
+        if data[0] == 0x83:
+            cancel.set()
+        return answer
+
+    monkeypatch.setattr(bridge, "spi", spi)
+    monkeypatch.setattr(bridge, "dio1", lambda: False)
+    assert radio.transmit(b"hello", 10, 1, cancel=cancel) == {
+        "sent": False, "left": True, "reason": "stopped"}
+    assert bridge.requests[-1][:4] == b"\x82\xff\xff\xff"
+    assert bridge.rx[-1]
+    assert radio.counters()["transmitted"] == 0
     radio.close()
 
 
