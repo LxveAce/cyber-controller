@@ -82,6 +82,7 @@ def make_fixture():
         return render_template("reform.html", csrf_token="fixture", csp_nonce="fixture",
                                devices=[], targets=[], device_count=0, target_count=0,
                                selected=None, sel_caps=[], sel_detail="", sys={},
+                               loadout_choices={"tools": [], "hardware": [], "firmwares": []},
                                flash={"flashable": [], "unavailable": [], "cats": []})
 
     return app, served
