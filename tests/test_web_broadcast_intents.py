@@ -133,7 +133,11 @@ def test_every_intent_is_listed_in_order_with_what_each_board_would_be_sent(ws):
         assert intent == {
             "verb": action.verb.value, "label": action.label, "category": action.category.value,
             "description": action.description, "ready": len(plan.concrete), "held": 0,
-            "plan": plan.to_dict(), "signature": plan.signature}
+            "held_ports": [], "plan": plan.to_dict(),
+            "skipped_boards": [
+                {"port": port, "firmware": firmware, "reason": reason, "kind": plan.kinds[port]}
+                for port, firmware, reason in plan.skipped],
+            "signature": plan.signature}
 
 
 def test_an_intent_is_listed_with_its_words_its_plan_and_the_signature_of_its_lines(ws):
@@ -155,7 +159,10 @@ def test_an_intent_is_listed_with_its_words_its_plan_and_the_signature_of_its_li
                              "danger": ""}],
                  "skipped": [{"port": "COM8", "firmware": "flipper",
                               "reason": "unsupported by this firmware"}]},
-        "held": 0, "signature": hashlib.sha256(lines.encode("utf-8")).hexdigest()}
+        "skipped_boards": [{"port": "COM8", "firmware": "flipper",
+                            "reason": "unsupported by this firmware", "kind": "unsupported"}],
+        "held": 0, "held_ports": [],
+        "signature": hashlib.sha256(lines.encode("utf-8")).hexdigest()}
 
 
 def test_a_board_at_its_prompt_is_listed_as_left_out_and_why(ws):

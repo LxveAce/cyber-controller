@@ -179,11 +179,15 @@ def _sent(plan: BroadcastPlan, results: list[BroadcastResult]) -> dict:
 
 def _intent(plan: BroadcastPlan) -> dict:
     """*plan* as the list of intents gives it. *ready* counts the boards it goes to as things
-    stand, and *held* the boards of STOP ALL that a gate in doubt holds back."""
-    held = sum(1 for board in plan.concrete if board.doubt)
+    stand, and *held* the boards of STOP ALL that a gate in doubt holds back, named in
+    *held_ports*. *skipped_boards* are the boards it leaves out, each with the kind of its
+    reason, as the answer to a send gives them: a page says before a send which board would
+    get nothing, and why."""
+    held = [board.port for board in plan.concrete if board.doubt]
     return {"verb": plan.action.verb.value, "label": plan.action.label,
             "category": plan.action.category.value, "description": plan.action.description,
-            "ready": len(plan.concrete) - held, "held": held, "plan": plan.to_dict(),
+            "ready": len(plan.concrete) - len(held), "held": len(held), "held_ports": held,
+            "plan": plan.to_dict(), "skipped_boards": left_out(plan),
             "signature": plan.signature}
 
 
