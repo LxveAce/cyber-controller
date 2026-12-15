@@ -1,16 +1,14 @@
 """Board identification, backups, restores, erases and firmware files.
 
-``POST /api/board`` asks the board what it is and answers. The others that work on a board
-take time and go the way a flash goes: the request is answered at once with an id, the work
-runs on a thread of its own, and every event it sends carries the port and that id, so that a
-page can tell whose they are. The last event carries the engine's record. Every piece of work
-that was started ends with one, also work that found its port taken by other work, which says
-``busy``, and work that was cancelled, which says ``stopped``. ``POST /api/cancel`` asks the
-work on a port to stop.
+POST /api/board answers directly. Longer board jobs return an id immediately and run on
+their own threads. Each event carries the port and job id so the page can match it to the
+request. Every started job ends with the engine's record, including 'busy' if another job
+took the port and 'stopped' on cancellation. POST /api/cancel asks to stop work on a port
+or a named flash without one.
 
 Each route is held to what ``/api/flash`` is held to: a signed-in session, the request token,
 the limit on requests, a port the app knows, a port that is not busy, and a line in the
-activity log. A cancel is for a port that is busy, and is held to the rest. A restore and an
+activity log. A cancel names running work, including flashes with no port. A restore and an
 erase destroy what is on the board. They ask for the word that this is meant, as Recon's scans
 do, and go through when the request carries it. So does a flash of a file at a place the
 request names, which writes the file there and not where its kind would put it. So does a
@@ -29,7 +27,7 @@ from typing import Any, Callable
 from flask import jsonify, session
 
 from src.core import backup as flash_backups
-from src.core import firmware_files, flash_engine, safety
+from src.core import firmware_files, flash_backends, flash_engine, safety
 from src.core.cyd_detect import VARIANT_LABELS
 from src.ui.web.gate_api import asked_here, refusals
 
@@ -318,19 +316,36 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
                                                              place=at, work_id=work),
             lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified})
 
+    def cancel_requested(port: str, work: str):
+        audit("work_cancel", user=session.get("user"), port=port, work=work)
+        return jsonify({"cancel_requested": True, "port": port, "work": work})
+
     @app.route("/api/cancel", methods=["POST"])
     @requires_auth
     @requires_csrf
     def api_cancel():
-        """Ask the work on a port to stop: the work the request names, a flash by its
-        ``flash``, or with no name whatever runs on the port. A write is stopped in its middle
-        only when the request itself says that is meant, whatever the warnings: that setting is
-        for the page, which then sends the word without asking the person. Work that nothing the
-        app has can stop is answered so, and goes on. The answer says that the work was asked,
-        and is no proof that it stopped: its last event says how it ended."""
+        """Cancel by port, optionally restricted to a work ID. Interrupting a write
+        on a port requires explicit confirmation. A portless flash requires its ID
+        as ``work`` and can only stop before the write begins.
+        Only the job's final event says whether it stopped."""
         if limited():
             return jsonify({"error": "rate limited"}), 429
         data = body()
+        work = data.get("work")
+        if data.get("port", "") == "" and isinstance(work, str) and work.strip():
+            for name, backend in flash_backends.BACKENDS.items():
+                if backend.port != "none":
+                    continue
+                answer = engine.cancel(flash_backends.held_as(name), work, meant=False)
+                if answer == flash_engine.ASKED:
+                    return cancel_requested("", work)
+                if answer != flash_engine.NOT_RUNNING:
+                    return jsonify({"error": "cannot_stop", "message": (
+                        "The app cannot stop this flash. Wait for it to finish.")}), 409
+            if "port" in data:
+                return jsonify({"error": "not_running",
+                                "message": "No portless flash with that ID is running."}), 409
+
         port, wrong = port_named(data)
         if wrong:
             return wrong
@@ -346,5 +361,4 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         if answer == flash_engine.NOT_RUNNING:
             return jsonify({"error": "not_running",
                             "message": f"Nothing that can be cancelled is running on {port}."}), 409
-        audit("work_cancel", user=session.get("user"), port=port, work=work)
-        return jsonify({"cancel_requested": True, "port": port, "work": work})
+        return cancel_requested(port, work)

@@ -273,6 +273,98 @@ window.CCViews["device-fw"] = function (ctx) {
     var current = {};
     var latest;
 
+    const jobList = document.getElementById("fw-jobs");
+    const controls = new Map();
+
+    function trackWork(key, label, port, work) {
+      if (!jobList || controls.has(key) || typeof port !== "string" ||
+          typeof work !== "string" || !work.trim()) return;
+      const name = label + (port ? " on " + port : " (no serial port)") + " · " + work;
+      const row = document.createElement("div");
+      row.className = "field-row";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn sm";
+      button.textContent = "Cancel " + name;
+      const status = document.createElement("span");
+      status.className = "field-note";
+      const dismiss = document.createElement("button");
+      dismiss.type = "button";
+      dismiss.className = "btn sm";
+      dismiss.textContent = "Dismiss";
+      dismiss.hidden = true;
+      row.append(button, status, dismiss);
+      jobList.appendChild(row);
+      const control = { row, button, status, dismiss, name, requested: false };
+      controls.set(key, control);
+      dismiss.addEventListener("click", function () {
+        if (controls.get(key) === control) controls.delete(key);
+        row.remove();
+      });
+      if (!ctx.socket || ctx.socket.connected === false) lostProgress(control);
+
+      button.addEventListener("click", async function () {
+        if (controls.get(key) !== control || button.disabled) return;
+        if (!window.confirm("Cancel " + name + "?\n\nA write already in progress will continue. " +
+            "Keep the board connected until the final result.")) return;
+        control.requested = true;
+        button.disabled = true;
+        status.textContent = "Requesting a safe stop…";
+        try {
+          const reply = await postJSON("/api/cancel", { port, work });
+          if (controls.get(key) !== control) return;
+          if (reply.cancel_requested === true && reply.work === work && reply.port === port) {
+            status.textContent = "Stop requested. Waiting for the final result…";
+            return;
+          }
+        } catch (error) {
+          if (controls.get(key) !== control) return;
+          if (error === "confirm_required") {
+            status.textContent = "The write continues. Interrupting it could leave the board unable to start until flashed again. Wait for the final result.";
+            return;
+          }
+          if (error === "cannot_stop") {
+            status.textContent = "This job cannot stop safely. Keep the board connected until it finishes.";
+            return;
+          }
+          if (error === "not_running") {
+            status.textContent = "No matching job is running. Wait for the result or retry when progress resumes.";
+            button.disabled = false;
+            return;
+          }
+        }
+        status.textContent = "Stop request unconfirmed. Check progress or try again.";
+        button.disabled = false;
+      });
+    }
+
+    function lostProgress(control) {
+      if (control.warning) return;
+      control.warning = document.createElement("span");
+      control.warning.className = "field-warn";
+      control.warning.textContent = "Lost progress. The outcome is unknown. Check the board before retrying.";
+      control.row.appendChild(control.warning);
+      control.dismiss.hidden = false;
+    }
+
+    function finishWork(key, d) {
+      const control = controls.get(key);
+      if (!control) return;
+      controls.delete(key);
+      const { row, button, status, dismiss, name } = control;
+      if (!control.requested) {
+        row.remove();
+        return;
+      }
+      const result = d.busy ? "Busy. Did not start." :
+        d.stopped === "cancelled" ? "Cancelled." :
+        d.success === true ? "Finished." : "Failed. Check the board before retrying.";
+      status.textContent = name + " · " + result;
+      button.remove();
+      control.warning?.remove();
+      dismiss.hidden = false;
+    }
+
     const modeReview = {
       "": "The profile chooses the mode and may erase the whole flash. Settings and user data are not guaranteed to remain.",
       app: "App only leaves the boot files in place and requests no full erase. It does not promise to preserve settings or user data. A profile requiring an erase is refused.",
@@ -427,6 +519,7 @@ window.CCViews["device-fw"] = function (ctx) {
               return;
             }
             if (job === latest && current !== job) showJob(job);
+            trackWork(job, "flash " + profile, answer.port, job.id);
             early.forEach(function (event) { receiveFlash(job, event); });
             if (jobs.has(job) && current === job) appendLine(logEl, "tx", "flash started…");
           }, function (err) {
@@ -453,7 +546,9 @@ window.CCViews["device-fw"] = function (ctx) {
         job.early.push(d);
         return;
       }
-      if (d.flash !== job.id || (!job.portless && d.port !== job.port)) return;
+      if (d.flash !== job.id) return;
+      if (job.portless ? d.port && !String(d.port).endsWith(" (no port)") : d.port !== job.port) return;
+      if (d.done || d.busy) finishWork(job, d);
       if (d.busy) {
         flashRefused(job, d.message || "Board busy");
         return;
@@ -560,6 +655,21 @@ window.CCViews["device-fw"] = function (ctx) {
     if (ctx.socket) {
       ctx.socket.on("flash_progress", flashProgress);
       ctx.socket.on("flash_busy", function (d) { flashProgress({ ...d, busy: true }); });
+      const operations = {
+        backup_progress: "backup", restore_progress: "restore",
+        erase_progress: "erase", flash_file_progress: "file flash"
+      };
+      Object.entries(operations).forEach(function ([event, label]) {
+        ctx.socket.on(event, function (d) {
+          if (!d?.work || !d.port) return;
+          const key = JSON.stringify([event, d.port, d.work]);
+          if (d.done) finishWork(key, d);
+          else trackWork(key, label, d.port, d.work);
+        });
+      });
+      ctx.socket.on("disconnect", function () {
+        controls.forEach(lostProgress);
+      });
     }
   }
   initFirmware();

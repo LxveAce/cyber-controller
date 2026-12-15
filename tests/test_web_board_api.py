@@ -1070,3 +1070,48 @@ def test_a_board_whose_reading_was_cancelled_is_answered_as_not_read(rig):
         "port": PORT, "chip": "", "flash_mb": None, "not_read": "cancelled", "said": said,
         "message": ("Cancelled. The board was not read. Press the board's reset button before "
                     "you use it again.")}
+
+
+@pytest.mark.parametrize("target", [{}, {"port": ""}], ids=["id alone", "empty port"])
+def test_only_the_named_portless_flash_is_asked_to_stop(rig, target):
+    from src.core.flash_backends import held_as
+
+    r = rig()
+    with (r.engine._port_guard(PORT, "backup", "11111111"),
+          r.engine._port_guard(held_as("adb"), "flash", "22222222"),
+          r.engine._port_guard(held_as("uf2"), "flash", HELD)):
+        answer = r.post("/api/cancel", work=HELD, **target)
+        stopped = [port for port, work in r.engine._busy_ports.items() if work.stop.is_set()]
+
+    assert (answer.status_code, answer.get_json()) == (
+        200, {"cancel_requested": True, "port": "", "work": HELD})
+    assert stopped == [held_as("uf2")]
+    assert r.records.made == [("work_cancel", {"user": "admin", "port": "", "work": HELD})]
+
+
+def test_a_portless_cancel_needs_a_matching_id(rig):
+    from src.core.flash_backends import held_as
+
+    r = rig()
+    with r.engine._port_guard(held_as("uf2"), "flash", HELD):
+        for work in ("", " ", None, False):
+            assert r.post("/api/cancel", port="", work=work).status_code == 400
+        other = r.post("/api/cancel", port="", work="ffffffff")
+        assert (other.status_code, other.get_json()["error"]) == (409, "not_running")
+        assert not tool_process.stop_asked()
+    assert r.records.made == []
+
+
+@pytest.mark.parametrize("stoppable", [True, False])
+def test_a_portless_write_waits_for_its_final_event_even_with_confirmation(rig, stoppable):
+    from src.core.flash_backends import held_as
+
+    r = rig()
+    with r.engine._port_guard(held_as("dfu"), "flash", HELD):
+        assert r.engine._writing(stoppable=stoppable)
+        answer = r.post("/api/cancel", port="", work=HELD, confirm=True)
+        assert not tool_process.stop_asked()
+
+    assert (answer.status_code, answer.get_json()["error"]) == (409, "cannot_stop")
+    assert "Wait for it to finish" in answer.get_json()["message"]
+    assert r.records.made == []
