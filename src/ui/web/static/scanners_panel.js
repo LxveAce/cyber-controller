@@ -240,6 +240,8 @@
     const wired = add(box, "div");
     const actions = add(box, "div", null, "field-actions");
     const members = card(root, "Members and requests");
+    add(members, "p", "Live records from third-party hubs and 6 GHz bridge status are unsupported. " +
+      'Neither the "foreign" label nor an imported log confirms partner compatibility or a live connection.');
     const rows = add(members, "div");
     function clear() {
       wired.replaceChildren();
