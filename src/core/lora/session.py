@@ -1,0 +1,415 @@
+"""Receive public mesh traffic and publish sightings to the field hub."""
+
+import re
+import time
+from dataclasses import replace
+from threading import Event, RLock, Thread, current_thread
+
+from ..field.codec import Page, number
+from ..field.files import LiveRing
+from ..field.geo import placement_accuracy
+from ..field.mesh import LoraOperator, MeshMessage, MeshPacket, MeshPeer, MeshPoint
+from . import companion_feed, lorawan, meshcore, meshtastic_air, plans, radios
+from .sx1262 import RxFrame, Sx1262
+
+
+def _prefer(old, new, *, weak=False):
+    def rank(point):
+        hops = 8 if point.hops is None else point.hops
+        return hops, point.rssi if weak else -point.rssi
+
+    if new is None or old is not None and rank(old) <= rank(new):
+        return old
+    return new
+
+
+def _combine(old: MeshPeer, new: MeshPeer) -> MeshPeer:
+    return replace(
+        new, first_seen=min(old.first_seen, new.first_seen),
+        last_seen=max(old.last_seen, new.last_seen), heard=old.heard + new.heard,
+        public_key=new.public_key or old.public_key, name=new.name or old.name,
+        short_name=new.short_name or old.short_name, role=new.role or old.role,
+        best=_prefer(old.best, new.best), closest=_prefer(old.closest, new.closest),
+        furthest=_prefer(old.furthest, new.furthest, weak=True),
+        reported=new.reported or old.reported,
+    )
+
+
+def _sighting(packet: MeshPacket, fix, received_at) -> MeshPeer:
+    data = packet.decoded
+    point = MeshPoint(packet.rssi, packet.snr, packet.hops,
+                      fix.lat if fix else None, fix.lon if fix else None,
+                      placement_accuracy(fix, received_at, air=False), packet.time_utc)
+    reported = None
+    if "position" in data:
+        lat, lon = data["position"]
+        reported = {"lat": lat, "lon": lon, "time": packet.time_utc}
+    placed = point if fix else None
+    return MeshPeer(
+        packet.network, packet.node_id, data.get("public_key", ""), data.get("name", "")[:40],
+        data.get("short_name", "")[:8], data.get("role", "")[:16],
+        packet.time_utc, packet.time_utc, 1, point, placed, placed, reported, "air", False,
+    )
+
+
+def _kind(network, data, payload):
+    if "text" in data:
+        return "Message"
+    if network == "meshcore":
+        if "kind" in data:
+            return data["kind"]
+        if payload and payload[0] < 64:
+            return meshcore._KINDS.get(payload[0] >> 2, "Packet")
+        return "Packet"
+    if not data:
+        return "Unreadable"
+    if data.get("via_mqtt"):
+        return "From the internet"
+    if "role" in data:
+        return "Node info"
+    if "position" in data:
+        return "Position"
+    return "Packet"
+
+
+def _page(ring, cursor, limit):
+    page = ring.since(cursor)
+    rows = list(reversed(page.rows))[:max(1, min(limit, 500))]
+    return Page(rows, page.next_cursor, page.dropped + len(page.rows) - len(rows))
+
+
+class _Feed:
+    def __init__(self, own_id=None):
+        self.own_id = own_id
+        self.peers = {}
+        self.changes = 0
+        self.dropped = 0
+        self.tracker = lorawan.OperatorTracker()
+        self.operators = {}
+        self.packets = LiveRing(200)
+        self.messages = LiveRing(100)
+        self.ids = LiveRing(200)
+        self.received = self.incoming = 0
+
+    def remember(self, peer: MeshPeer) -> MeshPeer | None:
+        if peer.via_mqtt or peer.node_id == self.own_id:
+            return None
+        key = peer.network, peer.node_id
+        if key in self.peers:
+            peer = _combine(self.peers[key][1], peer)
+        elif len(self.peers) >= 20_000:
+            self.dropped += 1
+            return None
+        self.changes += 1
+        self.peers[key] = self.changes, peer
+        return peer
+
+    def _message(self, packet, data, known):
+        wire_id = packet.network + "-" + data["id"]
+        if wire_id in self.ids.items():
+            return
+        self.ids.add(wire_id)
+        sender = (data.get("name") or data.get("short_name") or known or data.get("sender")
+                  or (f"!{packet.node_id}" if packet.node_id else "Unknown"))
+        message = MeshMessage(wire_id, packet.network, 0, sender, packet.node_id, data["text"],
+                              packet.time_utc, False, "heard", 0, "")
+        self.messages.add(dict(message.to_json(), to=data.get("to"), rssi=packet.rssi,
+                               snr=packet.snr, hops=packet.hops))
+        self.incoming += 1
+
+    def _operator(self, payload, rssi, now):
+        hit = self.tracker.observe(payload, rssi, time.monotonic())
+        if not hit:
+            return {}
+        key = hit["net_id"]
+        old = self.operators.get(key)
+        self.operators[key] = LoraOperator(
+            key, hit["operator"], hit["exact"], old.first_seen if old else now, now,
+            old.count + 1 if old else 1, max(old.rssi_best, rssi) if old else rssi, True,
+        )
+        return hit
+
+    def receive(self, frame: RxFrame, turn, received_at, fix, attached, offset=0):
+        payload = frame.payload
+        now = received_at + offset
+        try:
+            rssi, snr = number(frame.rssi_dbm), number(frame.snr_db)
+        except ValueError:
+            return None, None
+        network = turn["network"]
+        if network == "lorawan":
+            data = self._operator(payload, rssi, now)
+            if not data:
+                return None, None
+            kind = "Uplink" if payload[0] >> 5 in (2, 4) else "Downlink"
+        else:
+            if network == "meshtastic":
+                data = meshtastic_air.decode(payload, include_text=attached) or {}
+            elif not attached and payload and payload[0] >> 2 == 5:
+                data = {}
+            else:
+                data = meshcore.decode(payload) or {}
+            kind = _kind(network, data, payload)
+
+        node = data.get("node")
+        size = 8 if network == "meshtastic" else 16
+        if not isinstance(node, str) or len(node) != size or not re.fullmatch("[0-9a-f]+", node):
+            node = None
+        old = self.peers.get((network, node))
+        known = (old[1].name or old[1].short_name) if old else ""
+        # Packets may be journalled. Only the in-memory chat holds message bodies.
+        decoded = {k: data[k] for k in ("name", "short_name", "role", "public_key", "position",
+                                        "via_mqtt", "id", "net_id", "operator", "exact") if k in data}
+        self.received += 1
+        packet = MeshPacket(
+            self.received, now, network, turn["freq_hz"], turn["sf"], turn["bw_hz"],
+            rssi, snr, len(payload), node, kind, decoded, data.get("hops"),
+        )
+        name = data.get("name") or data.get("short_name") or known or data.get("sender", "")
+        self.packets.add(dict(packet.to_json(), name=name))
+        if attached and data.get("text"):
+            self._message(packet, data, known)
+        if not node or data.get("via_mqtt"):
+            return packet, None
+        return packet, self.remember(_sighting(packet, fix, received_at))
+
+
+def _open(radio_id, owner):
+    for info in radios.list_radios():
+        canonical = f'lora:{info["bus"]}-{info["address"]}'
+        if radio_id in ("auto", canonical, info["port"], "lora-usb:" + info["port"]):
+            return radios.open_radio(info, owner), canonical
+    raise radios.RadioOpenError("absent")
+
+
+def _configure(radio, turn):
+    radio.configure(turn["freq_hz"], turn["sf"], turn["bw_hz"], turn["cr"],
+                    turn["sync_word"], turn["preamble"])
+
+
+def _turns(request):
+    networks = request.get("networks", [])
+    if isinstance(networks, str):
+        networks = [networks]
+    country = request.get("country", "")
+    if not isinstance(country, str) or not isinstance(networks, (tuple, list)):
+        return []
+    if not all(isinstance(item, str) for item in networks):
+        return []
+    names = [item for item in networks if item.strip().lower() != "lorawan"]
+    if request.get("lorawan") is True:
+        names.append("lorawan")
+    return plans.plan_for(country, names)
+
+
+class LoraService:
+    def __init__(self, owner, position, ctx):
+        self._owner, self._position, self._ctx = owner, position, ctx
+        self._lock = RLock()
+        self._lifecycle = RLock()
+        self.radio_lock = RLock()
+        self._feed = _Feed()
+        self._thread = self._radio = self._turn = self._session_id = None
+        self._radio_id = self._reason = ""
+        self._turns = []
+        self._closed = self._located = False
+        self._attached_until = 0
+        self._stop = Event()
+        self._unsubscribe = companion_feed.subscribe(ctx.event_bus, self._companion)
+
+    def _companion(self, peer):
+        with self._lock:
+            if self._closed or self._waiting():
+                return
+            updated = self._feed.remember(peer)
+        if updated:
+            self._ctx.hub.publish("mesh_node", updated)
+
+    def _waiting(self):
+        return self._session_id is not None and not self._located
+
+    def start(self, session_id, request):
+        with self._lifecycle:
+            if self._closed:
+                return {"ok": False, "reason": "closed"}
+            if self._thread and self._thread.is_alive():
+                return self.status()
+            turns = _turns(request)
+            if not turns:
+                return {"ok": False, "reason": "no plan"}
+            if self._owner is None:
+                return {"ok": False, "reason": "receiver owner unavailable"}
+            radio_id = request.get("radio_id", "auto")
+            settings = self._ctx.load_settings().get("lora", {})
+            own = settings.get("mt_node_id")
+            own_id = f"{own:08x}" if type(own) is int and own else None
+            radio = None
+            try:
+                radio, radio_id = _open(radio_id, self._owner)
+                _configure(radio, turns[0])
+            except radios.RadioOpenError as exc:
+                if session_id is None or radio_id != "auto" or exc.reason != "absent":
+                    return {"ok": False, "reason": exc.reason}
+            except (OSError, RuntimeError, ValueError):
+                if radio:
+                    radio.close()
+                return {"ok": False, "reason": "radio setup failed"}
+
+            with self._lock:
+                self._feed = _Feed(own_id)
+                self._session_id, self._radio_id = session_id, radio_id
+                self._turns, self._turn = turns, turns[0]
+                self._located = False
+                self._attached_until = 0
+                self._radio = radio
+                self._reason = "" if radio else "waiting for radio"
+                self._stop.clear()
+                self._thread = Thread(target=self._listen, name="LoRa listener", daemon=True)
+                try:
+                    self._thread.start()
+                except RuntimeError:
+                    self._thread = None
+                    self._finish("listener unavailable")
+                return self.status()
+
+    def _listen(self):
+        reason = ""
+        try:
+            while self._radio is None:
+                if self._stop.wait(4):
+                    return
+                try:
+                    radio, radio_id = _open("auto", self._owner)
+                except radios.RadioOpenError as exc:
+                    if exc.reason == "absent":
+                        continue
+                    raise
+                with self._lock:
+                    self._radio, self._radio_id = radio, radio_id
+                    self._reason = ""
+                _configure(radio, self._turn)
+
+            plan = plans.ListeningPlan()
+            plan.replan(self._turns, time.monotonic())
+            offset = 0
+            while not self._stop.is_set():
+                with self.radio_lock:
+                    turn = plan.current(time.monotonic())
+                    if turn is not self._turn:
+                        _configure(self._radio, turn)
+                        with self._lock:
+                            self._turn = turn
+                    frame = self._radio.receive(0.2)
+                if self._stop.is_set():
+                    break
+                if frame is None and not self._waiting():
+                    continue
+                received_at = time.time()
+                fix = self._position.current() if self._position else None
+                if fix and not self._located:
+                    status = self._position.status()
+                    if status.get("utc") is not None:
+                        offset = status["utc"] - fix.time_utc
+                    with self._lock:
+                        self._located = True
+                if frame is None or self._waiting():
+                    continue
+                with self._lock:
+                    attached = self._session_id is None or time.monotonic() < self._attached_until
+                    packet, peer = self._feed.receive(frame, turn, received_at, fix, attached, offset)
+                if packet:
+                    self._ctx.hub.publish("mesh_packet", packet)
+                if peer:
+                    self._ctx.hub.publish("mesh_node", peer)
+        except radios.RadioOpenError as exc:
+            reason = exc.reason
+        except (OSError, RuntimeError, ValueError):
+            reason = "reception failed"
+        finally:
+            self._finish(reason)
+
+    def _finish(self, reason):
+        with self._lock:
+            radio, self._radio = self._radio, None
+            self._turn = self._session_id = None
+            self._reason = reason
+        if radio:
+            with self.radio_lock:
+                radio.close()
+
+    def stop(self):
+        with self._lifecycle:
+            if self._thread:
+                self._stop.set()
+                sender = self._ctx.service("lora_sender")
+                if sender:
+                    sender.cancel_all()
+                if self._thread is not current_thread():
+                    self._thread.join()
+                    self._thread = None
+            with self._lock:
+                self._feed = _Feed()
+                return {"ok": True, "reason": self._reason}
+
+    def cancel_all(self):
+        self.stop()
+
+    def close(self):
+        with self._lifecycle:
+            if not self._closed:
+                self._closed = True
+                self._unsubscribe()
+                self.stop()
+
+    def radio(self) -> Sx1262 | None:
+        with self._lock:
+            if self._session_id is not None or self._stop.is_set():
+                return None
+            return self._radio
+
+    def status(self):
+        with self._lock:
+            feed = self._feed
+            running = self._turn is not None and not self._stop.is_set()
+            labels = {"meshtastic": "Meshtastic", "meshcore": "MeshCore"}
+            listened = [f'{labels[t["network"]]} {t["label"]} {t["freq_hz"] / 1e6:g} MHz'
+                        for t in self._turns if t["network"] in labels]
+            return dict(
+                ok=running or not self._reason, reason=self._reason, running=running,
+                session_id=self._session_id, radio_id=self._radio_id, waiting_for_fix=self._waiting(),
+                turns=[dict(t) for t in self._turns], current=dict(self._turn) if self._turn else None,
+                listened=listened, nodes=len(feed.peers), dropped=feed.dropped,
+                packets=feed.received, incoming=feed.incoming, operators=len(feed.operators),
+            )
+
+    def _attach(self):
+        # The panel polls once a second only while visible. An unattended drive skips chat.
+        self._attached_until = time.monotonic() + 3
+
+    def nodes(self, cursor=0, limit=500) -> Page:
+        with self._lock:
+            self._attach()
+            feed = self._feed
+            peers = [peer for seq, peer in feed.peers.values() if seq > cursor]
+            end, dropped = feed.changes, feed.dropped
+        peers.sort(key=lambda peer: peer.last_seen, reverse=True)
+        rows = [peer.to_json() for peer in peers[:max(1, min(limit, 500))]]
+        return Page(rows, end, dropped)
+
+    def packets(self, cursor=0, limit=200) -> Page:
+        with self._lock:
+            self._attach()
+            return _page(self._feed.packets, cursor, limit)
+
+    def chat(self, cursor=0, limit=100) -> Page:
+        with self._lock:
+            self._attach()
+            return _page(self._feed.messages, cursor, limit)
+
+    def operators(self) -> list[LoraOperator]:
+        with self._lock:
+            return sorted(self._feed.operators.values(), key=lambda op: op.last_seen, reverse=True)
+
+
+def build(ctx):
+    return LoraService(ctx.service("receiver_owner"), ctx.service("position"), ctx)
