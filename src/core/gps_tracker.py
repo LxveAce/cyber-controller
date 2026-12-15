@@ -15,11 +15,13 @@ from __future__ import annotations
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from functools import reduce
 from operator import xor
 from typing import Callable, Optional
 
+from src.core.field.geo import Fix
 from src.core.wardrive import GpsFix, parse_nmea
 
 _SUM = re.compile(r"[0-9A-Fa-f]{2}")
@@ -65,6 +67,83 @@ class PortFix:
                 "devices send. A device nearby could have sent it as a name.")
 
 
+@dataclass(frozen=True)
+class _Sentence:
+    kind: str
+    at: float
+    second: int
+    utc: float | None
+    fix: Fix | None
+
+    def paired(self, other: _Sentence | None) -> _Sentence:
+        if (not other or self.kind == other.kind or self.at - other.at > 1.5
+                or not self.fix or not other.fix or self.fix.sure != other.fix.sure):
+            return self
+        delta = (self.second - other.second + 43200) % 86400 - 43200
+        if abs(delta) > 1:
+            return self
+        gga, rmc = (self, other) if self.kind == "GGA" else (other, self)
+        utc = self.utc
+        if self.kind == "GGA" and rmc.utc is not None:
+            utc = rmc.utc + delta
+        return replace(self, utc=utc, fix=replace(
+            self.fix, alt_m=gga.fix.alt_m, satellites=gga.fix.satellites,
+            hdop=gga.fix.hdop, quality=gga.fix.quality,
+            speed_mps=rmc.fix.speed_mps, track_deg=rmc.fix.track_deg))
+
+
+def _decimal(text: str) -> float | None:
+    if not text:
+        return None
+    if not re.fullmatch(r"-?\d+(?:\.\d*)?", text):
+        raise ValueError("invalid NMEA number")
+    return float(text)
+
+
+def _checked_sentence(line: str, port: str, parsed: GpsFix, at: float, sure: bool) -> _Sentence | None:
+    line = line.rstrip("\r\n")
+    body, _, checksum = line.partition("*")
+    if (len(line) > 128 or not line.isascii() or len(checksum) != 2
+            or not re.match(r"^\$(?:G[A-Z]|BD)(?:GGA|RMC),", line)):
+        return None
+    parts = body.split(",")
+    kind = parts[0][3:]
+    gga = kind == "GGA"
+    if len(parts) < 10:
+        return None
+    if (gga and parts[6] not in ("1", "2", "3", "4", "5")) or (not gga and parts[2] != "A"):
+        return _Sentence(kind, at, 0, None, None)
+    i = 2 if gga else 3
+    if (not re.fullmatch(r"(?:[01]\d|2[0-3])[0-5]\d[0-5]\d(?:\.\d+)?", parts[1])
+            or not re.fullmatch(r"\d{2}[0-5]\d(?:\.\d+)?", parts[i])
+            or not re.fullmatch(r"\d{3}[0-5]\d(?:\.\d+)?", parts[i + 2])
+            or parts[i + 1] not in ("N", "S") or parts[i + 3] not in ("E", "W")):
+        return None
+    if not parsed.has_fix:
+        return _Sentence(kind, at, 0, None, None)
+    clock = parts[1]
+    second = int(clock[:2]) * 3600 + int(clock[2:4]) * 60 + int(clock[4:6])
+    utc = None
+    fields = dict(time_utc=time.time(), lat=parsed.lat, lon=parsed.lon,
+                  source=f"nmea:{port}", sure=sure)
+    if gga:
+        if parts[7] and not parts[7].isdigit():
+            return None
+        fields.update(quality="dgps" if parts[6] in ("2", "4", "5") else "3d",
+                      satellites=int(parts[7]) if parts[7] else None,
+                      hdop=_decimal(parts[8]), alt_m=_decimal(parts[9]))
+    else:
+        if parts[9]:
+            if not re.fullmatch(r"\d{6}", parts[9]):
+                return None
+            day = datetime.strptime(parts[9], "%d%m%y").replace(tzinfo=timezone.utc)
+            utc = day.timestamp() + second
+        knots = _decimal(parts[7])
+        fields.update(quality="2d", speed_mps=knots * 0.514444 if knots is not None else None,
+                      track_deg=_decimal(parts[8]))
+    return _Sentence(kind, at, second, utc, Fix.from_json(fields))
+
+
 class GpsTracker:
     """Holds the latest GPS fix seen on each connected device's serial stream."""
 
@@ -75,9 +154,11 @@ class GpsTracker:
         self._lock = threading.Lock()
         # Oldest first: a port that gives a fix moves to the end, so the last entry is the newest.
         self._fixes: dict[str, PortFix] = {}
+        self._sentences: dict[str, _Sentence] = {}
+        self._listeners: set[Callable[[], None]] = set()
 
     def update(self, line: str, port: str) -> None:
-        """Feed one serial line of *port*. Stores it only if it parses to a valid GPS fix.
+        """Feed one serial line of *port*. Keep receiver health separate from map fixes.
 
         Fast-rejects anything that isn't a GGA/RMC sentence before the parser runs, so this stays
         cheap on a firmware pumping scan/attack chatter that has nothing to do with GPS.
@@ -88,11 +169,49 @@ class GpsTracker:
             fix = parse_nmea(line)
         except Exception:
             return
-        if fix is not None and fix.has_fix:
-            air = self._prints_from_air(port)
-            with self._lock:
+        if fix is None:
+            return
+        air = self._prints_from_air(port) if fix.has_fix else None
+        with self._lock:
+            at = self._clock()
+            if fix.has_fix:
                 self._fixes.pop(port, None)
-                self._fixes[port] = PortFix(fix, self._clock(), air)
+                self._fixes[port] = PortFix(fix, at, air)
+            try:
+                sentence = _checked_sentence(line, port, fix, at, air == ())
+            except (ValueError, OverflowError, OSError):
+                return
+            if sentence is None:
+                return
+            self._sentences[port] = sentence.paired(self._sentences.get(port))
+            listeners = tuple(self._listeners)
+        for listener in listeners:
+            listener()
+
+    def subscribe(self, listener: Callable[[], None]) -> Callable[[], None]:
+        with self._lock:
+            self._listeners.add(listener)
+
+        def unsubscribe():
+            with self._lock:
+                self._listeners.discard(listener)
+
+        return unsubscribe
+
+    def readings(self) -> dict[str, tuple[Fix | None, dict]]:
+        """Keep the receipt stamp stable even as the wall clock offset changes."""
+        with self._lock:
+            now, clock = time.time(), self._clock()
+            readings = {}
+            for port, s in self._sentences.items():
+                age = clock - s.at
+                fix = replace(s.fix, time_utc=now - age) if s.fix else None
+                readings[port] = fix, {"at": s.at, "age": age, "utc": s.utc}
+            return readings
+
+    def fix_of(self, port: str) -> Fix | None:
+        reading = self.readings().get(port)
+        return reading[0] if reading else None
 
     def snapshot(self, max_age_s: float = 30.0) -> dict:
         """The fix to follow as a plain dict for JSON, with the port it came from and whether the
@@ -132,3 +251,4 @@ class GpsTracker:
         """Drop the held fixes (used by tests)."""
         with self._lock:
             self._fixes.clear()
+            self._sentences.clear()
