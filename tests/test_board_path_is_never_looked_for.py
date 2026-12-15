@@ -341,7 +341,7 @@ ENGINES = ("native", "aircrack", "hashcat")
 #: Runs the page's own crackSelect on a fake document and prints what it put in the run card.
 SELECT_ON_THE_PAGE = """
 const fs = require('fs'), vm = require('vm');
-const source = fs.readFileSync(process.argv[1], 'utf8');
+const source = require(process.argv[1]).scripts().get("views/crack.js");
 const start = source.indexOf('  function crackSelect(c) {');
 if (start < 0) throw new Error('crackSelect is not in the page');
 let depth = 0, end = start;
@@ -369,7 +369,7 @@ def test_the_page_says_a_capture_has_nothing_to_crack_from_and_where_a_board_s_f
          if os.path.exists(p)), None)
     if not node:
         pytest.skip("node is not available to run the page's script")
-    page = Path(__file__).resolve().parents[1] / "src" / "ui" / "web" / "static" / "reform.js"
+    page = Path(__file__).with_name("reform_views.cjs").resolve()
     capture = {"key": "eapol:" + BSSID.lower(), "ssid": "LabNet", "bssid": BSSID,
                "type": "eapol", "crackable": False}
 

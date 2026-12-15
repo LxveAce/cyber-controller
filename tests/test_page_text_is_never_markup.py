@@ -30,6 +30,7 @@ FROZEN = Path(__file__).with_name("page_text_frozen.json")
 REFORM = "src/ui/web/static/reform.js"
 VIEWS = "src/ui/web/static/views/"
 HUNT = VIEWS + "hunt.js"
+CAPTURES = VIEWS + "crack.js"
 NUMBER_CALLS = {"parseInt", "Number"}
 URL_CHECKERS = {"releaseURL", "encodeURIComponent"}
 URL_ATTRS = {"href", "src", "action", "formaction", "srcdoc", "style"}
@@ -828,17 +829,17 @@ def test_every_frozen_entry_says_why_and_is_there_once():
 
 
 def test_a_capture_field_without_esc_fails():
-    sources = _changed(REFORM, 'esc(c.bssid || "—")', '(c.bssid || "—")')
-    line = sources[REFORM][:sources[REFORM].index("(c.bssid")].count("\n") + 1
-    expected = f"{REFORM}:{line} (initCaptures.render) markup from a value: c.bssid"
+    sources = _changed(CAPTURES, 'esc(c.bssid || "—")', '(c.bssid || "—")')
+    line = sources[CAPTURES][:sources[CAPTURES].index("(c.bssid")].count("\n") + 1
+    expected = f"{CAPTURES}:{line} (initCaptures.render) markup from a value: c.bssid"
     assert check_page(sources, frozen_list()) == ["not on the frozen list: " + expected]
 
 
 def test_a_password_cell_without_esc_fails_in_the_function_that_builds_it():
-    sources = _changed(REFORM, "'<td class=\"con mono\">' + esc(c.password) + \"</td>\"",
+    sources = _changed(CAPTURES, "'<td class=\"con mono\">' + esc(c.password) + \"</td>\"",
                        "'<td class=\"con mono\">' + c.password + \"</td>\"")
-    line = sources[REFORM][:sources[REFORM].index("+ c.password +")].count("\n") + 1
-    expected = f"{REFORM}:{line} (initCaptures.pwCell) markup from a value: c.password"
+    line = sources[CAPTURES][:sources[CAPTURES].index("+ c.password +")].count("\n") + 1
+    expected = f"{CAPTURES}:{line} (initCaptures.pwCell) markup from a value: c.password"
     assert check_page(sources, frozen_list()) == ["not on the frozen list: " + expected]
 
 
@@ -882,10 +883,10 @@ def test_textcontent_set_from_esc_fails():
 
 
 def test_an_entry_that_no_longer_matches_fails():
-    entries = frozen_list() + [{"file": REFORM, "function": "initCaptures.render",
+    entries = frozen_list() + [{"file": CAPTURES, "function": "initCaptures.render",
                                 "piece": "c.nothing", "reason": "a piece the page does not hold"}]
     assert check_page(page_sources(), entries) == [
-        f"on the frozen list but no longer in the page: {REFORM} (initCaptures.render) c.nothing"]
+        f"on the frozen list but no longer in the page: {CAPTURES} (initCaptures.render) c.nothing"]
 
 
 @pytest.mark.parametrize("body, piece", [

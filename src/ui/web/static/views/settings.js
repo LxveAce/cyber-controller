@@ -1,0 +1,345 @@
+window.CCViews = window.CCViews || {};
+window.CCViews["settings"] = function (ctx) {
+  "use strict";
+  const esc = ctx.esc;
+  const { getJSON, postJSON, recoverSocketAfterAuthChange } = ctx;
+
+  function settingsWriteFeedback(reply, savedText) {
+    var status = document.getElementById("set-status");
+    if (!status) return;
+    var problem = reply && typeof reply.problem === "string" ? reply.problem : "";
+    var runOnly = !!(reply && reply.run_only);
+    status.textContent = runOnly ?
+      "In use now, but not written to disk. This change will be lost when the app closes. " + problem :
+      savedText + (problem ? (/[.!?]$/.test(savedText) ? " " : ". ") + problem : "");
+    status.style.color = runOnly ? "var(--red)" : "var(--dim)";
+    status.setAttribute("data-run-only", String(runOnly));
+  }
+
+  // ── SETTINGS: live read + owner write-back to the real settings store ─────────
+  // Hydrates every control from /api/settings, then Save posts the whole form back (secret-free:
+  // the WiGLE token only leaves the box when the user types a NEW one). Gate status stays read-only.
+  function chipOn(el) { return !!(el && el.classList.contains("on")); }
+  function setChip(el, on) {
+    if (!el) return;
+    el.classList.toggle("on", !!on);
+    el.setAttribute("aria-checked", on ? "true" : "false");
+    var t = el.textContent.replace(/^[☐☑☒]︎?\s*/, "");
+    el.textContent = (on ? "☑︎ " : "☐︎ ") + t;
+  }
+  // A stored value the list does not offer (set by hand or by an older build) gets its own option,
+  // so the form shows what is stored and the user can change it. Only the current one is kept.
+  function setSelect(el, val) {
+    if (!el) return;
+    var v = String(val), i;
+    for (i = el.options.length - 1; i >= 0; i--) {
+      if (el.options[i].getAttribute("data-custom")) el.remove(i);
+    }
+    for (i = 0; i < el.options.length; i++) {
+      if ((el.options[i].value || el.options[i].text) === v) { el.selectedIndex = i; return; }
+    }
+    var custom = document.createElement("option");
+    custom.value = v;
+    custom.textContent = v + " (custom)";
+    custom.setAttribute("data-custom", "1");
+    el.add(custom);
+    el.selectedIndex = el.options.length - 1;
+  }
+
+  function initSettings() {
+    const { setDepth } = ctx;
+    if (!document.getElementById("view-settings")) return;   // not the reform SETTINGS view
+
+    // gate_card.js and activity_log.js manage their own forms.
+    // Neither belongs in the general settings request.
+
+    var loadRemote = ctx.remoteAccess();
+    loadRemote();
+    (function wirePassword() {
+      var saveBtn = document.getElementById("pw-save");
+      var resetBtn = document.getElementById("pw-reset");
+      var status = document.getElementById("pw-status");
+      function say(msg, isErr) { if (status) { status.textContent = msg; status.style.color = isErr ? "var(--red)" : "var(--dim)"; } }
+      if (saveBtn) saveBtn.addEventListener("click", function () {
+        var np = (document.getElementById("pw-new").value || "");
+        var un = (document.getElementById("pw-user").value || "").trim();
+        if (np.length < 8) { say("Password must be at least 8 characters.", true); return; }
+        saveBtn.disabled = true;
+        postJSON("/api/web-password", { new_password: np, username: un }).then(function (d) {
+          document.getElementById("pw-new").value = "";
+          say("Password saved. Use it next time you log in (this session stays open).");
+          loadRemote();
+          recoverSocketAfterAuthChange();   // our cookie is re-stamped; reconnect our revoked live socket
+        }).catch(function (err) {
+          say("Could not save: " + (typeof err === "string" ? err : "error"), true);
+        }).then(function () { saveBtn.disabled = false; });
+      });
+      if (resetBtn) resetBtn.addEventListener("click", function () {
+        if (!window.confirm("Forget the saved password? CC will fall back to CC_WEB_PASS or a one-time password on the next start.")) return;
+        postJSON("/api/web-password", { reset: true }).then(function (d) {
+          say(d.note || "Saved password cleared.");
+          loadRemote();
+          recoverSocketAfterAuthChange();   // our cookie is re-stamped; reconnect our revoked live socket
+        }).catch(function (err) {
+          say("Could not reset: " + (typeof err === "string" ? err : "error"), true);
+        });
+      });
+    })();
+
+    // Every chip is a keyboard-operable switch (WCAG 2.1.1/4.1.2); click OR Enter/Space toggles it,
+    // and Save reads its state.
+    ["set-updates-enabled", "set-confirm-dangerous", "set-suppress-warnings",
+     "set-identify-on-connect", "set-secure-container"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.setAttribute("role", "switch");
+      el.setAttribute("tabindex", "0");
+      el.setAttribute("aria-checked", chipOn(el) ? "true" : "false");
+      function toggleChip() {
+        if (el.getAttribute("aria-disabled") === "true") return;
+        setChip(el, !chipOn(el));
+        markEdited();   // editing invalidates the last save confirmation
+      }
+      el.addEventListener("click", toggleChip);
+      el.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleChip(); }
+      });
+    });
+
+    var statusEl = document.getElementById("set-status");
+    var settingsReady = false, settingsWriting = false, settingsLoading = false, savedShown = false;
+    var settingIds = ["set-serial-baud", "set-flash-baud", "set-theme", "set-wigle-token",
+      "set-vault-dir", "set-updates-enabled", "set-confirm-dangerous", "set-suppress-warnings",
+      "set-identify-on-connect", "set-secure-container", "set-save", "set-reset"];
+    function updateSettingControls() {
+      var locked = !settingsReady || settingsWriting || settingsLoading;
+      settingIds.forEach(function (id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        if (el.matches("input, select, button")) el.disabled = locked;
+        if (el.getAttribute("role") === "switch") {
+          el.setAttribute("aria-disabled", String(locked));
+          el.setAttribute("tabindex", locked ? "-1" : "0");
+        }
+      });
+    }
+    updateSettingControls();
+    function setStatus(t, err) {
+      if (!statusEl) return;
+      statusEl.textContent = t || "";
+      statusEl.style.color = err ? "var(--red)" : "var(--dim)";
+      statusEl.setAttribute("data-run-only", "false");
+    }
+    // A save or reset message describes the form only until the first
+    // edit. Leaving it visible would imply the draft is already saved.
+    function markEdited() {
+      if (savedShown && statusEl.getAttribute("data-run-only") !== "true") {
+        savedShown = false;
+        setStatus("");
+      }
+    }
+    ["set-serial-baud", "set-flash-baud", "set-theme", "set-vault-dir", "set-wigle-token"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) { el.addEventListener("change", markEdited); el.addEventListener("input", markEdited); }
+    });
+
+    // Reject incomplete replies before filling any control. Otherwise a
+    // partial load can overwrite a draft or leave template defaults looking
+    // like saved values. Accept any integer baud rate here. A stored rate
+    // can be missing from the menu, and rejecting it would lock the user
+    // out of the form they need to correct it.
+    function confirmedSettings(response) {
+      function record(value) { return value && typeof value === "object" && !Array.isArray(value); }
+      var s = response && response.settings;
+      if (!record(response) || response.ok !== true || !record(s)) return null;
+      var sections = ["serial", "flash", "interface", "updates", "safety", "security", "vault", "uploads"];
+      if (!sections.every(function (name) { return record(s[name]); })) return null;
+      if (!Number.isInteger(s.serial.default_baud) ||
+          (s.flash.flash_baud !== null && !Number.isInteger(s.flash.flash_baud)) ||
+          ["pro", "simple"].indexOf(s.interface.mode) < 0 ||
+          s.interface.theme !== "dark" ||
+          typeof s.updates.enabled !== "boolean" ||
+          typeof s.safety.confirm_dangerous !== "boolean" ||
+          typeof s.safety.suppress_all_warnings !== "boolean" ||
+          typeof s.safety.identify_on_connect !== "boolean" ||
+          typeof s.security.secure_container !== "boolean" ||
+          typeof s.uploads.wigle_token_set !== "boolean" ||
+          typeof s.vault.dir !== "string" || !s.vault.dir.trim()) return null;
+      return s;
+    }
+
+    // Only a complete server reply can replace the last confirmed settings.
+    function hydrate(s) {
+      if (!s) return;
+      setSelect(document.getElementById("set-serial-baud"), s.serial.default_baud);
+      // Missing or null means the firmware supplies its own baud rate.
+      setSelect(document.getElementById("set-flash-baud"), s.flash.flash_baud == null ? "auto" : s.flash.flash_baud);
+      document.getElementById("set-theme").value = s.interface.theme;
+      setDepth(s.interface.mode);   // a reset or a save from another window changes the stored depth
+      setChip(document.getElementById("set-updates-enabled"), s.updates.enabled);
+      setChip(document.getElementById("set-confirm-dangerous"), s.safety.confirm_dangerous);
+      setChip(document.getElementById("set-suppress-warnings"), s.safety.suppress_all_warnings);
+      setChip(document.getElementById("set-identify-on-connect"), s.safety.identify_on_connect);
+      setChip(document.getElementById("set-secure-container"), s.security.secure_container);
+      var vd = document.getElementById("set-vault-dir");
+      if (vd) vd.value = s.vault.dir;
+      var wt = document.getElementById("set-wigle-state");
+      if (wt) wt.textContent = s.uploads.wigle_token_set ? "· set" : "· not set";
+      var wi = document.getElementById("set-wigle-token");
+      if (wi) wi.value = "";   // never echo the token back; blank = "leave unchanged"
+    }
+    var retryBtn = document.getElementById("set-retry");
+    function loadGeneralSettings() {
+      if (settingsLoading || settingsWriting) return;
+      settingsLoading = true;
+      savedShown = false;
+      if (retryBtn) { retryBtn.hidden = true; retryBtn.textContent = "Retry loading"; }
+      updateSettingControls();
+      setStatus("loading settings…");
+      getJSON("/api/settings").then(function (r) {
+        var confirmed = confirmedSettings(r);
+        if (!confirmed) throw new Error("settings unavailable");
+        hydrate(confirmed);
+        settingsReady = true;
+        setStatus(r.problem ? "Settings problem. " + r.problem : "", !!r.problem);
+      }).catch(function () {
+        settingsReady = false;
+        setStatus("could not load settings — retry before saving", true);
+        if (retryBtn) retryBtn.hidden = false;
+      }).then(function () {
+        settingsLoading = false;
+        updateSettingControls();
+      });
+    }
+    if (retryBtn) retryBtn.addEventListener("click", loadGeneralSettings);
+    loadGeneralSettings();
+
+    // A blank token must stay out of the request so the stored one survives.
+    function gather() {
+      var tok = document.getElementById("set-wigle-token");
+      var body = {
+        serial: { default_baud: parseInt(valOf("set-serial-baud"), 10) },
+        flash: {
+          // "auto" -> null (use the firmware's own baud); a number -> explicit override.
+          flash_baud: valOf("set-flash-baud") === "auto" ? null : parseInt(valOf("set-flash-baud"), 10),
+        },
+        interface: { theme: valOf("set-theme") },
+        updates: { enabled: chipOn(document.getElementById("set-updates-enabled")) },
+        safety: {
+          confirm_dangerous: chipOn(document.getElementById("set-confirm-dangerous")),
+          suppress_all_warnings: chipOn(document.getElementById("set-suppress-warnings")),
+          identify_on_connect: chipOn(document.getElementById("set-identify-on-connect")),
+        },
+        security: { secure_container: chipOn(document.getElementById("set-secure-container")) },
+        vault: { dir: valOf("set-vault-dir") },
+      };
+      // Only send the token when the user typed a new one (blank field = leave the stored one alone).
+      if (tok && tok.value.trim()) body.uploads = { wigle_token: tok.value.trim() };
+      return body;
+    }
+    function valOf(id) { var el = document.getElementById(id); return el ? (el.value || "") : ""; }
+
+    var saveBtn = document.getElementById("set-save");
+    if (saveBtn) saveBtn.addEventListener("click", function () {
+      if (!settingsReady || settingsWriting || settingsLoading) return;
+      settingsWriting = true;
+      savedShown = false;
+      updateSettingControls();
+      setStatus("saving…");
+      postJSON("/api/settings", gather()).then(function (r) {
+        var confirmed = confirmedSettings(r);
+        if (!confirmed) {
+          setStatus("could not confirm saved settings — your edits are unchanged; reload to check", true);
+          if (retryBtn) { retryBtn.textContent = "Reload saved settings"; retryBtn.hidden = false; }
+          return;
+        }
+        hydrate(confirmed);
+        settingsWriteFeedback(r, "saved ✓");
+        savedShown = !r.run_only;
+      }).catch(function (err) {
+        // The server explains a rejected folder. Any other failure has no detail to show.
+        setStatus(typeof err === "string" ? err :
+          "Save failed. Your edits are still here. Check the values and try again.", true);
+      })
+        .then(function () { settingsWriting = false; updateSettingControls(); });
+    });
+
+    var resetBtn = document.getElementById("set-reset");
+    if (resetBtn) resetBtn.addEventListener("click", function () {
+      if (!settingsReady || settingsWriting || settingsLoading) return;
+      if (!window.confirm("Reset settings to defaults?\n\nThis clears your WiGLE token, WDG Wars token, Wardrift key, RuView address and RuView token. A token or key without a separate copy may not be recoverable.\n\nIt also resets the GPS service address, Nmap path, tshark program selection, SDR program paths, Aircraft decoder folder, Quartermaster folder, custom vault location, BlueJammer control-map path, saved choices and extra saved settings. Files and remote recordings remain.")) return;
+      settingsWriting = true;
+      savedShown = false;
+      updateSettingControls();
+      setStatus("resetting…");
+      postJSON("/api/settings", { reset: true }).then(function (r) {
+        var confirmed = confirmedSettings(r);
+        if (!confirmed || r.reset !== true || !Array.isArray(r.removed) || r.removed.length > 64 ||
+            !r.removed.every(function (name) { return typeof name === "string"; }) ||
+            !Number.isInteger(r.removed_more) || r.removed_more < 0) {
+          setStatus("could not confirm reset — your edits are unchanged; reload to check", true);
+          if (retryBtn) { retryBtn.textContent = "Reload saved settings"; retryBtn.hidden = false; }
+          return;
+        }
+        hydrate(confirmed);
+        var details = r.removed.length ? "Fields reset or removed: " + r.removed.join(", ") :
+          "No saved fields changed";
+        if (r.removed_more) details += ", and " + r.removed_more + " more fields";
+        details += ".";
+        if (r.run_only) {
+          setStatus("Settings reset for this run. " + details +
+            " The reset holds only until the app closes; the saved file was not changed. " +
+            (typeof r.problem === "string" ? r.problem : ""), true);
+          statusEl.setAttribute("data-run-only", "true");
+        } else {
+          settingsWriteFeedback(r, "Settings reset. " + details);
+        }
+        savedShown = !r.run_only;
+      }).catch(function () { setStatus("reset failed", true); })
+        .then(function () { settingsWriting = false; updateSettingControls(); });
+    });
+
+    // Updates card — one current client request; aborting it does not stop server work.
+    var updStatus = document.getElementById("set-update-status");
+    var checkBtn = document.getElementById("set-check-now");
+    function updateRequest(url, method, signal) {
+      var options = { method: method, signal: signal, credentials: "same-origin", cache: "no-store",
+        redirect: "error", headers: { "X-CSRF-Token": window.CSRF_TOKEN || "" } };
+      if (method === "POST") { options.headers["Content-Type"] = "application/json"; options.body = "{}"; }
+      return fetch(url, options).then(function (response) {
+        if (!response.ok) throw new Error("Update request failed");
+        return response.json();
+      });
+    }
+    if (updStatus && checkBtn) {
+      var updatesTransport = window.CCUpdatesTransport.create({
+        fetch: window.fetch.bind(window),
+        csrfToken: function () { return window.CSRF_TOKEN || ""; }
+      });
+      var updatesCard = window.CCUpdatesCard.create({
+        getVersion: function (signal) { return updateRequest("/api/version", "GET", signal); },
+        check: function (signal) { return updatesTransport.check(signal); },
+        onState: function (state) {
+          checkBtn.disabled = state.busy;
+          checkBtn.setAttribute("aria-busy", String(state.busy));
+          var line = window.CCUpdatesCard.describe(state);
+          updStatus.textContent = line.text;
+          if (line.link) {
+            var link = document.createElement("a");
+            link.href = line.link.url;
+            link.textContent = line.link.text;
+            link.target = "_blank";
+            link.rel = "noopener";
+            updStatus.appendChild(link);
+          }
+        }
+      });
+      checkBtn.addEventListener("click", function () { updatesCard.check(); });
+      window.addEventListener("pagehide", function () { updatesCard.suspend(); });
+      window.addEventListener("pageshow", function () { updatesCard.resume(); });
+      updatesCard.start();
+    }
+  }
+  ctx.settingsWriteFeedback = settingsWriteFeedback;
+  return initSettings;
+};

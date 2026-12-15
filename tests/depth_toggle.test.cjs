@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const source = require("./reform_views.cjs").source();
 const feedback = source.slice(source.indexOf("  function settingsWriteFeedback("),
-  source.indexOf("  (function firstRunNotice()"));
+  source.indexOf("  // ── SETTINGS:"));
 const start = source.indexOf('document.querySelectorAll("#depth button").forEach');
 const endMarker = "});   // Ctrl+M";
 const end = source.indexOf(endMarker, start);

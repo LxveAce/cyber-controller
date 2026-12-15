@@ -5,11 +5,11 @@ import re
 from pathlib import Path
 
 import pytest
+from reform_views import scripts
 
 from src.config import settings
 
 SRC = Path(__file__).resolve().parents[1] / "src"
-REFORM = SRC / "ui" / "web" / "static" / "reform.js"
 PRIVATE_NAME = re.compile(
     r"(?:^|_)(?:token|key|password|secret|path|folder|address|url|dir)"
     r"(?:_|$)"
@@ -103,10 +103,10 @@ def _extra_fields_saved_in_source():
 
 
 def _question():
-    source = REFORM.read_text(encoding="utf-8")
+    source = scripts()["views/settings.js"]
     reset = source[source.index('getElementById("set-reset")'):]
     match = re.search(r'window\.confirm\("([^"\n]+)"\)', reset)
-    assert match, "Find the reset question in reform.js"
+    assert match, "Find the reset question in views/settings.js"
     return match.group(1)
 
 
@@ -118,10 +118,10 @@ def _check_question(defaults, extra, question):
     for field in sorted(fields):
         if PRIVATE_NAME.search(field.rsplit(".", 1)[-1]):
             assert field in QUESTION_WORDS, (
-                f"Name {field} in the reset question in reform.js and add its row")
+                f"Name {field} in the reset question in views/settings.js and add its row")
     for field, words in QUESTION_WORDS.items():
         assert field in fields, f"The reset question table has no saved field {field}"
-        assert words in question, f"Name {field} as {words} in the reset question in reform.js"
+        assert words in question, f"Name {field} as {words} in the reset question in views/settings.js"
 
 
 def test_reset_question_covers_saved_secret_and_location_fields():

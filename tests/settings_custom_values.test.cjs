@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const source = require("./reform_views.cjs").source();
 const feedback = source.slice(source.indexOf("  function settingsWriteFeedback("),
-  source.indexOf("  (function firstRunNotice()"));
+  source.indexOf("  // ── SETTINGS:"));
 const page = require("./reform_views.cjs").template();
 const serialOptions = page.match(/id="set-serial-baud"[^>]*>(.*?)<\/select>/s)[1]
   .match(/<option>\d+<\/option>/g).map(function (option) { return option.slice(8, -9); });

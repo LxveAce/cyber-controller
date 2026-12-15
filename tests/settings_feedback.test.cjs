@@ -9,7 +9,7 @@ const vm = require("node:vm");
 const source = require("./reform_views.cjs").source();
 const markup = require("./reform_views.cjs").template();
 const feedback = source.slice(source.indexOf("  function settingsWriteFeedback("),
-  source.indexOf("  (function firstRunNotice()"));
+  source.indexOf("  // ── SETTINGS:"));
 // The Settings block runs from the switches through the Reset handler.
 const start = source.indexOf("// Every chip is a keyboard-operable switch");
 const endAnchor = source.indexOf('setStatus("reset failed"', start);
