@@ -23,10 +23,39 @@ _CATEGORIES = {
     "WATCH LIST HIT": "mine",
 }
 _INCIDENTS = {"Disconnect burst (deauth)": "deauth", "SSID conflict (eviltwin)": "eviltwin"}
-_HIGH = ("payload marker", "service identifier", "service signature", "maker bluetooth identifier",
-         "apple find my away frame", "decoded remote id broadcast", "frame signature")
-_LOW = ("advertised name", "hotspot name", "name pattern", "hint only", "generic serial",
-        "serial port service", "near-owner frame", "dragon fox test beacon")
+_EVIDENCE_GRADES = {
+    "Body camera payload marker": "high",
+    "Axon Bluetooth identifier": "high",
+    "Flock accessory service": "high",
+    "Camera maker Bluetooth identifier": "high",
+    "Samsung SmartTag service": "high",
+    "Google Find Hub frame": "high",
+    "Tile service identifier": "high",
+    "Apple Find My away frame": "high",
+    "Flipper service identifier": "high",
+    "Pwnagotchi beacon marker": "high",
+    "Pwnagotchi frame signature": "high",
+    "Decoded Remote ID broadcast": "high",
+    "Flock Camera network name": "medium",
+    "Remote ID service payload": "medium",
+    "Meta maker and service identifiers": "medium",
+    "Snap maker and service identifiers": "medium",
+    "Biscuit service and name": "medium",
+    "Apple unpaired tracker frame": "medium",
+    "Find My or tracker service": "medium",
+    "Remote ID vendor frame": "medium",
+    "Drone frame reported": "medium",
+    "Flock-style advertised name": "low",
+    "Bodyworn advertised name": "low",
+    "Axon hotspot name pattern": "low",
+    "Xuntong battery identifier": "low",
+    "Raven service identifiers": "low",
+    "Apple iBeacon format": "low",
+    "Apple Find My near-owner frame": "low",
+    "Generic serial module name": "low",
+    "Serial port service": "low",
+    "Dragon fox test beacon": "low",
+}
 
 
 def _grade(title: str, evidence: str) -> str:
@@ -37,10 +66,9 @@ def _grade(title: str, evidence: str) -> str:
     if title == "Dragon fox":
         return "low"
     words = evidence.casefold()
-    if any(part in words for part in _LOW):
-        return "low"
-    if any(part in words for part in _HIGH):
-        return "high"
+    for phrase, grade in _EVIDENCE_GRADES.items():
+        if words.startswith(phrase.casefold()):
+            return grade
     return "medium"
 
 

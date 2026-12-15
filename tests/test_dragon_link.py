@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from src.core.alerts.dragon import DragonLink, _CATEGORIES
+from src.core.alerts.dragon import DragonLink, _CATEGORIES, _grade
 from src.core.device_manager import Origin
 from src.protocols.dragon_detector import DragonDetectorProtocol
 
@@ -108,3 +108,13 @@ def test_version_query_once_per_connection():
     manager.opened("COM4", manager.connection)
     assert len(manager.sent) == 2
     link.close()
+
+
+def test_evidence_grade_uses_recon_clues_conservatively():
+    assert _grade("Flock", "Flock accessory service; camera identity unverified") == "high"
+    assert _grade("Body cameras (axon)", "Axon hotspot name pattern; spoofable") == "low"
+    assert _grade("iBeacon", "Apple iBeacon format; beacon purpose unverified") == "low"
+    assert _grade("WATCH LIST HIT", "unknown") == "high"
+    assert _grade("Disconnect burst (deauth)", "unknown") == "medium"
+    assert _grade("Dragon fox", "unknown") == "low"
+    assert _grade("Flock", "unknown") == "medium"
