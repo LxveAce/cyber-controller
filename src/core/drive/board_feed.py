@@ -15,6 +15,7 @@ _KINDS = {
 
 
 def _observation(kind, data, port, session_id):
+    label = None
     if kind == "ap_found":
         address = data.get("bssid")
         name = "" if data.get("name_incomplete") else data.get("ssid")
@@ -23,14 +24,15 @@ def _observation(kind, data, port, session_id):
         name = ""
     else:
         address = data.get("mac") or data.get("addr") or data.get("address")
-        name = data.get("name") or data.get("label")
+        label = (data.get("label") or "")[:64] or None
+        name = data.get("name") or label
 
     now = time.time()
     address_type = data.get("address_type") or data.get("type")
     return Observation.from_json(dict(
         kind=_KINDS[kind], address=address,
         address_type=address_type if address_type in ("public", "random") else "",
-        name=(name or "")[:64], name_hex=data.get("name_hex"),
+        name=(name or "")[:64], name_hex=data.get("name_hex"), label=label,
         auth=data.get("encryption") or data.get("enc") or data.get("auth") or "",
         channel=data.get("channel") or None, frequency_mhz=data.get("frequency_mhz"),
         band=data.get("band") or "", rssi=data.get("rssi"), rssi_estimated=False,
@@ -75,7 +77,6 @@ class BoardSource:
                 try:
                     item = _observation(kind, data, port, session_id)
                 except (ValueError, TypeError):
-                    # Label-only BLE reports have no address to put in an Observation.
                     self._dropped += 1
                     return
             self._hub.publish("observation", item)

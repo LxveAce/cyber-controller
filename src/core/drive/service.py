@@ -1,14 +1,24 @@
 """Coordinate the recorder and the sources acquired for one live drive."""
 
+import json
 import os
 import shutil
+import time
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from threading import RLock
 
+from src.core.aircraft.files import write_drive_files
 from src.core.field.codec import Page, boolean, integer, text
-from src.core.field.drive import DriveSession
+from src.core.field.drive import DriveSession, DriveWarning
+from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
+from src.core.lora.files import write_mesh_files
+from src.core.uploads.ledger import DONE, DUPLICATE, WAITING
+from src.core.wardrive import (
+    WIGLE_HEADER, WIGLE_NUMERIC, csv_line, to_wigle_row_full, wigle_preamble,
+)
 
 from .recorder import DriveRecorder, IgnoreList, recover
 
@@ -42,6 +52,116 @@ class _Drive:
             self.recorder.finish(True)
             raise
         return self.recorder.finish(keep)
+
+
+def _snapshot_stem(session_id, rows):
+    # A resumed drive must not replace a snapshot still queued under its old name.
+    digest = sha256(session_id.encode())
+    for row in rows:
+        digest.update(json.dumps(row, sort_keys=True).encode())
+    return f"{session_id[:15]}-{int.from_bytes(digest.digest()[:7])}"
+
+
+def _finished_files(store, session, first_part):
+    # Recorder parts are JSONL. Only placed, addressed rows can go in a WiGLE file.
+    cursor = sum(part.rows for part in session.parts[:first_part])
+    for part in session.parts[first_part:]:
+        if not part.rows or part.state != "complete":
+            cursor += part.rows
+            continue
+        page = store.read(session.id, "observations", cursor, part.rows)
+        if page.dropped or len(page.rows) != part.rows:
+            raise ValueError("Incomplete drive part.")
+        cursor = page.next_cursor
+        lines = [wigle_preamble(session.app_version), WIGLE_HEADER]
+        for row in page.rows:
+            obs = Observation.from_json(row)
+            if obs.address and obs.lat is not None and obs.rssi is not None:
+                lines.append(csv_line(to_wigle_row_full(obs), WIGLE_NUMERIC))
+        if len(lines) > 2:
+            yield f"{session.id}-{part.index}.wigle.csv", ("\n".join(lines) + "\n").encode()
+
+    if session.counts.get("aircraft"):
+        planes = store.read(session.id, "aircraft", 0, 20_000).rows
+        yield from write_drive_files(planes, _snapshot_stem(session.id, planes)).items()
+    if session.counts.get("mesh"):
+        nodes = store.read(session.id, "mesh_nodes", 0, 20_000).rows
+        networks = sorted({node["network"] for node in nodes})
+        yield from write_mesh_files(nodes, networks, _snapshot_stem(session.id, nodes)).items()
+
+
+def _upload_warning(session, message):
+    warning = DriveWarning("source", message, time.time(), False, False)
+    return replace(session, warnings=(*session.warnings, warning))
+
+
+class _DriveUploads:
+    def __init__(self, queue, store, session):
+        self.queue = queue
+        self.session_id = session.id
+        self.first_part = len(session.parts)
+        self.folder = store.session_dir(session.id) / "exports"
+        self.files = {}
+        self.result = {}
+        if queue is not None and session.state != "waiting" and self.folder.is_dir():
+            if self.folder.is_symlink() or self.folder.is_junction():
+                raise ValueError("Unexpected link in drive exports.")
+            for path in self.folder.iterdir():
+                if not path.is_symlink() and path.is_file():
+                    self._remember(path)
+
+    def _remember(self, path):
+        item = {"path": path, "key": f"{self.session_id}/{path.name}"}
+        self.files[path.name] = item
+        return item
+
+    def offer(self, store, session):
+        if self.queue is None or session.origin == "import":
+            return session
+
+        def exports():
+            for name, data in _finished_files(store, session, self.first_part):
+                if name in self.files:
+                    continue
+                store.write_export(session.id, name, data)
+                yield self._remember(self.folder / name)
+
+        try:
+            # Manual mode leaves the iterator untouched and makes no extra copies.
+            self.result = self.queue.offer(exports(), imported=False)
+        except (OSError, ValueError, RuntimeError):
+            self.result = {"error": "Upload preparation failed."}
+            return _upload_warning(session, "Drive saved. Upload preparation failed.")
+        return session
+
+    def status(self):
+        result = dict(self.result, session_id=self.session_id, files=[])
+        if self.queue is None or not self.files:
+            return result
+        try:
+            preview = self.queue.preview(list(self.files.values()), None)
+            current = self.queue.state().get("current") or {}
+        except (OSError, ValueError, RuntimeError):
+            return dict(result, error="Upload status unavailable.")
+        for row in preview["files"]:
+            result["files"].append(dict(
+                name=row["name"], key=row["key"],
+                sending=current.get("service") if current.get("file") == row["name"] else None,
+                services={name: info["state"] for name, info in row["services"].items()},
+            ))
+        return result
+
+    def discard_notice(self, session):
+        status = self.status()
+        if status.get("error"):
+            return _upload_warning(session, "Upload status unavailable. Remote copies may remain.")
+        rows = status["files"]
+        states = {state for row in rows for state in row["services"].values()}
+        if states.intersection((DONE, DUPLICATE)):
+            session = _upload_warning(session, "Discarding local files leaves accepted uploads online.")
+        if states.intersection(WAITING) or any(row["sending"] for row in rows):
+            session = _upload_warning(session, "An upload is pending or in progress. Remote copies may remain.")
+        return session
 
 
 def _selection(request):
@@ -98,6 +218,7 @@ class DriveService:
         self._ctx = ctx
         self._lock = RLock()
         self._active: _Drive | None = None
+        self._uploads: _DriveUploads | None = None
 
     def preferences(self) -> dict:
         settings = self._ctx.load_settings()
@@ -220,6 +341,7 @@ class DriveService:
             session = replace(session, sources=refs)
         else:
             session = recover(store, session.id)
+        uploads = _DriveUploads(service("uploads"), store, session)
         recorder = DriveRecorder(store, session, service("position"), check["preferences"]["drive"],
                                  self._ctx.health)
         drive = _Drive(recorder, ExitStack())
@@ -240,6 +362,7 @@ class DriveService:
                     if result.get("session_id", session.id) != session.id:
                         raise ValueError(f"{name} is already in use.")
                 drive.inputs.callback(_stop_input, name, source)
+            self._uploads = uploads
             self._active = drive
             rollback.pop_all()
         return recorder.session
@@ -256,35 +379,45 @@ class DriveService:
             finally:
                 self._active = None
             if not keep and session.state == "discarded":
+                session = self._uploads.discard_notice(session)
                 try:
                     drive.recorder.store.delete(id, confirm=True)
                 except OSError as error:
                     raise RuntimeError("Drive stopped. Some local files may remain.") from error
+            elif keep and session.state == "stopped":
+                session = self._uploads.offer(drive.recorder.store, session)
             return session
 
     def state(self) -> dict:
         drive = self._active
+        uploads = self._uploads.status() if self._uploads else None
         position = self._ctx.service("position")
         gps = position.status() if position is not None else {"usable": False, "state": "missing"}
         if drive is None:
-            return dict(active=False, state="stopped", session=None, position=gps)
+            return dict(active=False, state="stopped", session=None, position=gps, uploads=uploads)
         recorder = drive.recorder
         counts = recorder.counters()
         state = "running" if gps.get("usable") or counts["placed"] else "waiting"
         return dict(active=True, state="stopping" if drive.stopping else state,
-                    session=recorder.session.to_json(), position=gps, counts=counts,
+                    session=recorder.session.to_json(), position=gps, counts=counts, uploads=uploads,
                     warnings=[warning.to_json() for warning in recorder.warnings()])
 
     def live(self, cursor, limit) -> dict:
         drive = self._active
         if drive is None:
             return Page([], 0, 0).to_json()
-        return drive.recorder.recent(cursor, limit).to_json()
+        page = drive.recorder.recent(cursor, limit).to_json()
+        for row in page["rows"]:
+            row["key"] = Observation.from_json(row).key
+        return page
 
     def cancel_all(self) -> None:
         with self._lock:
             if self._active:
-                self.stop(self._active.recorder.session.id, keep=True)
+                try:
+                    self._active.finish(True)
+                finally:
+                    self._active = None
 
     def close(self) -> None:
         self.cancel_all()
