@@ -1,5 +1,5 @@
-"""The activity log from inside the app: its last records, whether its chain is whole, deleting
-its oldest file and clearing it.
+"""The activity log from inside the app: its last records, chain, redacted export, deletion
+of its oldest file and clearing it.
 
 Any signed-in session reads it. A file of it is deleted, and it is cleared, only at this
 computer, and a gate that is set is asked again first, as for a change of the gate itself: the
@@ -12,12 +12,14 @@ Deleting the oldest file leaves one that names it and says how many records it h
 from __future__ import annotations
 
 import os
-from pathlib import PurePath
+from datetime import datetime
+from pathlib import Path, PurePath
 from typing import Any
 
 from flask import jsonify
 
-from src.core.redaction import Known, from_home
+from src.core.command_secrets import REMOVED, without_secrets
+from src.core.redaction import Known, from_home, names_a_secret
 from src.security import audit_trail
 from src.security.audit_trail import AuditTrail
 from src.ui.web.gate_api import asked_here, proved, refusals, sent
@@ -42,6 +44,81 @@ UNCONFIRMED = ("The activity log wrote its last record, and the system did not c
 COPY_LEFT = ("The activity log was cleared, and a copy of it that the app made to mend it could "
              "not be removed: {}. It holds records from before the clear. Clearing again removes "
              "it once the system lets it go.")
+
+# Old files can hold arbitrary text even in the action field. New actions export as
+# "other" until their names have been reviewed.
+EXPORT_ACTIONS = frozenset("""
+access_gate_attempt_failed access_gate_duress_wipe_set access_gate_key_made access_gate_locked
+access_gate_password_set access_gate_policy_set access_gate_recovered
+access_gate_recovery_code_confirmed access_gate_recovery_code_dropped
+access_gate_recovery_code_made access_gate_recovery_code_removed access_gate_refused
+access_gate_removed access_gate_reset_after_wipe access_gate_unlocked access_gate_wiped
+activity_log_file_deleted app_start arm_step arm_warning_removed backup backup_delete
+ble_history_cleared ble_report_removed ble_reports_cleared board_read broadcast_intent
+capture_delete crack_defender_exclusion crack_enable_bundled crack_enable_bundled_async
+crack_file_run crack_install_tool crack_install_tool_async crack_job_cancel crack_run
+desktop_auth_fail desktop_auth_ok device_connect device_disconnect device_firmware_chosen
+device_firmware_cleared device_identify diagnostics_given erase firmware_file_add
+firmware_file_delete first_run_acknowledged flash flash_file gate_unlock host_shell_input
+host_shell_open hostradio_tshark_path kept_download_delete log_chain_restarted log_cleared
+log_cleared_in_part log_continued log_file_delete log_not_written lora_send macro_deleted
+macro_record_start macro_run macro_saved mesh_message_sent mesh_messages_cleared node_attach
+node_deprovision node_detach node_provision node_rotate qflipper_control qflipper_install
+qm_import qm_link_fetch qm_node_control qm_node_link_close qm_node_link_open rayhunter_export
+rayhunter_install recon_cancel recon_delete recon_import recon_nmap_path recon_start restore
+rule_add rule_remove rule_toggle ruview_config ruview_recording_start ruview_recording_stop
+sdr_correction sdr_delete sdr_program_path sdr_start sdr_sweep serial_broadcast serial_command
+serial_command_ws target_action target_removed targets_clear update_handed_over
+update_install_started wardrive_upload web_auth_fail web_auth_locked web_auth_ok
+web_auth_ratelimited web_csrf_fail web_password_reset web_password_set web_settings_reset
+web_settings_saved wordlist_byo wordlist_delete wordlist_download work_cancel ws_reject_csrf
+ws_reject_stale_gen ws_reject_unauth
+""".split())
+
+
+def _export_record(entry: audit_trail.AuditEntry) -> dict:
+    action = entry.action
+    if not isinstance(action, str) or action not in EXPORT_ACTIONS:
+        action = "other"
+    try:
+        at = datetime.fromisoformat(entry.timestamp).isoformat()
+    except (TypeError, ValueError):
+        at = None
+    record: dict[str, Any] = {"at": at, "action": action}
+    if isinstance(entry.details, dict):
+        for name in ("records", "records_removed", "repeats"):
+            value = entry.details.get(name)
+            if type(value) is int and 0 <= value <= 2**53 - 1:
+                record[name] = value
+    return record
+
+
+def _chain(trail: AuditTrail) -> dict:
+    whole, first_bad = trail.verify_integrity()
+    return {"whole": whole, "first_bad": first_bad, "records": trail.length,
+            "unread": trail.unread(), "unchecked": trail.unchecked()}
+
+
+def _files(trail: AuditTrail) -> list[Path]:
+    files = trail.files()
+    if trail.path is not None and trail.path not in files:
+        raise OSError("The current activity log file is unavailable.")
+    return files
+
+
+def _revision(trail: AuditTrail) -> tuple:
+    if trail.path is None:
+        return tuple(trail.entries)
+    files = []
+    for path in _files(trail):
+        info = path.stat()
+        files.append((path, info.st_ino, info.st_size, info.st_mtime_ns))
+    return tuple(files)
+
+
+def _unavailable():
+    return jsonify({"error": "unavailable", "message":
+                    "The activity log could not be read. Refresh to try again."}), 503
 
 
 def _change_words(action: str, recorded: str) -> str | None:
@@ -88,14 +165,22 @@ def where(path: PurePath | None, known: Known) -> str | None:
     return None if any(name.casefold() in folded for name in known.user_names) else shown
 
 
-def _from_home(value: Any, homes: tuple[str, ...]) -> Any:
-    """*value*, the details of a record, with each home folder in every text it holds as ``~``."""
+def _shown_details(value: Any, homes: tuple[str, ...], action: str = "") -> Any:
+    """Hide home folders and secrets that older writers may have left in a record."""
     if isinstance(value, str):
         return from_home(value, homes)
     if isinstance(value, list):
-        return [_from_home(item, homes) for item in value]
+        return [_shown_details(item, homes) for item in value]
     if isinstance(value, dict):
-        return {name: _from_home(item, homes) for name, item in value.items()}
+        shown = {}
+        for name, item in value.items():
+            identifier = name == "key" and action in ("capture_delete", "target_removed")
+            if name in ("command", "not_known") and isinstance(item, str):
+                item, _ = without_secrets(item)
+            elif not identifier and not isinstance(item, bool) and names_a_secret(str(name)):
+                item = REMOVED
+            shown[name] = _shown_details(item, homes)
+        return shown
     return value
 
 
@@ -125,20 +210,27 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
             "unread": trail.unread(),
             "message": " ".join(said) or None,
             "kept": True,
+            "storage": "memory" if trail.path is None else "disk",
             "path": where(trail.path, known),
             "bytes": trail.size(),
             "limit_bytes": trail.limit_bytes,
             "older_records": trail.holds_older_records(),
             "shown": SHOWN,
             "records": [{"at": entry.timestamp, "action": entry.action,
-                         "details": _from_home(entry.details, known.homes)}
+                         "details": _shown_details(entry.details, known.homes, entry.action)}
                         for entry in reversed(trail.tail(SHOWN))],
         }
 
     @app.route("/api/activity-log")
     @requires_auth
     def activity_log():
-        return jsonify(picture())
+        try:
+            answer = picture()
+            if trail is not None and len(answer["files"]) != len(_files(trail)):
+                return _unavailable()
+            return jsonify(answer)
+        except OSError:
+            return _unavailable()
 
     @app.route("/api/activity-log/check", methods=["POST"])
     @requires_auth
@@ -146,9 +238,37 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
     def activity_log_check():
         if trail is None:
             return jsonify({"error": "not_kept", "message": "The app keeps no activity log."}), 404
-        whole, first_bad = trail.verify_integrity()
-        return jsonify({"whole": whole, "first_bad": first_bad, "records": trail.length,
-                        "unread": trail.unread(), "unchecked": trail.unchecked()})
+        try:
+            _files(trail)
+            return jsonify(_chain(trail))
+        except OSError:
+            return _unavailable()
+
+    @app.route("/api/activity-log/export", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def activity_log_export():
+        if trail is None:
+            return jsonify({"error": "not_kept", "message": "The app keeps no activity log."}), 404
+
+        try:
+            # The trail locks each read separately. Don't pair records from one
+            # revision with a check of another.
+            before = _revision(trail)
+            records = [_export_record(entry) for entry in trail.entries]
+            chain = _chain(trail)
+            full, missed = trail.full, trail.not_written()
+            if before != _revision(trail):
+                return jsonify({"error": "changed", "message":
+                                "The activity log changed. Review the export again."}), 409
+        except OSError:
+            return _unavailable()
+        not_written = None if missed is None else {"records": missed["records"]}
+        response = jsonify({"records": records, "chain": chain, "full": full,
+                            "omitted": chain["records"] - len(records),
+                            "not_written": not_written})
+        response.cache_control.no_store = True
+        return response
 
     @app.route("/api/activity-log/clear", methods=["POST"])
     @requires_auth

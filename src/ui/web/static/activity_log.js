@@ -1,15 +1,15 @@
-/* The activity log card in Settings: where the log is kept, how large it is, its last records
- * in plain words, a check of its chain, and clearing it.
+/* /api/activity-log returns up to 200 records, newest first.
+ * The log can contain actions this page doesn't recognize. Show
+ * their names and details so they stay visible in the history.
  *
- * The records are /api/activity-log, newest first, and the server sends the last 200 at most. A
- * record this page has no words for is shown with its name and what it holds. None is left out.
+ * The export keeps times, action types and counts. Its chain
+ * check covers the original log. A whole chain alone cannot
+ * prove the file is genuine because a writer can rebuild it.
  *
- * Clearing goes to /api/activity-log/clear. The server takes it only at this computer and asks a
- * gate that is set for its password, its key or its recovery code again. What is typed here is
- * sent once and kept nowhere.
- *
- * The pure part (the wording) runs under Node for the tests. mount() does the DOM and the
- * requests and nothing else.
+ * Only a request from this computer can clear the log through
+ * /api/activity-log/clear. If a gate is set, the server asks
+ * again for the password, key or recovery code. Send the answer
+ * once and never store it on the page.
  */
 (function (root, factory) {
   "use strict";
@@ -363,17 +363,19 @@
   function summary(log) {
     if (log === null || typeof log !== "object") return [UNREADABLE];
     if (log.kept !== true) return [NOT_KEPT];
-    const records = Array.isArray(log.records) ? log.records.length : 0;
-    const lines = [said(log.path) ? "Kept in " + said(log.path) : "Kept in memory only, until the app closes."];
-    if (size(log.bytes)) {
+    if (!Array.isArray(log.records)) return [UNREADABLE];
+    const records = log.records.length;
+    const lines = [said(log.path) ? "Kept in " + said(log.path) :
+      log.storage === "disk" ? "Kept on disk. The path is withheld." : "Kept in memory only, until the app closes."];
+    if (log.storage !== "memory" && size(log.bytes)) {
       lines.push("Size: " + size(log.bytes) + (size(log.limit_bytes) ?
         " of at most " + size(log.limit_bytes) + ". When it is full, nothing more is written until its oldest file is deleted or it is cleared." : "."));
     }
-    lines.push(PLAIN);
+    if (log.storage !== "memory") lines.push(PLAIN);
     if (log.older_records === true) lines.push(OLDER);
-    lines.push(records === 0 ? "It holds no record." :
+    lines.push(records === 0 ? (count(log.unread) ? "No records could be read." : "It holds no record.") :
       count(log.shown) !== null && records >= log.shown ? "Shown: the last " + records + " records, newest first." :
-        "Shown: all " + many(records, "record") + ", newest first.");
+        "Shown: all " + many(records, count(log.unread) ? "readable record" : "record") + ", newest first.");
     return lines;
   }
 
@@ -413,6 +415,31 @@
       records + ". A record was damaged, changed or removed there, or the file was cut.";
   }
 
+  function validExport(data) {
+    const { records, chain, full, not_written, omitted } = data;
+    const only = (row, names) => row && typeof row === "object" && !Array.isArray(row) &&
+      Object.keys(row).every(name => names.includes(name));
+    if (!only(data, ["records", "chain", "full", "not_written", "omitted"]) ||
+        !Array.isArray(records) || count(omitted) === null || typeof full !== "boolean") return false;
+    if (not_written !== null && (!only(not_written, ["records"]) ||
+        (not_written.records !== null && count(not_written.records) === null))) return false;
+    if (!only(chain, ["whole", "first_bad", "records", "unread", "unchecked"]) ||
+        typeof chain.whole !== "boolean" || chain.records !== records.length + omitted ||
+        count(chain.unread) === null || count(chain.unchecked) === null ||
+        chain.unchecked > chain.unread || chain.unread > omitted || (chain.whole && chain.unread !== omitted) ||
+        (chain.whole ? chain.first_bad !== -1 : count(chain.first_bad) === null || chain.first_bad >= chain.records)) {
+      return false;
+    }
+    const counts = ["records", "records_removed", "repeats"];
+    const fields = ["at", "action", ...counts];
+    const time = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?)?$/;
+    return records.every(record => only(record, fields) && typeof record.action === "string" &&
+      (record.action === "other" || record.action === "log_chain_restarted" ||
+        Object.prototype.hasOwnProperty.call(WORDS, record.action)) &&
+      (record.at === null || (typeof record.at === "string" && time.test(record.at))) &&
+      counts.every(name => !(name in record) || count(record[name]) !== null));
+  }
+
   function mount(doc, root, deps) {
     const el = (tag, className, content) => {
       const node = doc.createElement(tag);
@@ -439,9 +466,24 @@
     words.setAttribute("role", "status");
     const refreshButton = button("Refresh");
     const checkButton = button("Check the chain");
+    const reviewButton = button("Review export");
     const clearButton = button("Clear the log…");
     const checked = el("div", "footnote activity-checked");
     checked.setAttribute("role", "status");
+
+    const review = el("div");
+    review.hidden = true;
+    const report = el("div", "kv");
+    report.setAttribute("tabindex", "-1");
+    const preview = el("pre", "activity-scroll mono");
+    preview.setAttribute("tabindex", "0");
+    preview.setAttribute("aria-label", "Redacted activity log export");
+    const download = el("a", "btn sm", "Download JSON");
+    download.download = "activity-log.json";
+    const cancel = button("Cancel export");
+    review.appendChild(report);
+    review.appendChild(preview);
+    review.appendChild(row(download, cancel));
 
     const warning = el("div", "gate-warning");
     warning.setAttribute("role", "group");
@@ -489,7 +531,7 @@
     scroller.appendChild(table);
 
     root.textContent = "";
-    [words, row(refreshButton, checkButton, clearButton), checked, warning, elsewhereNote, note, scroller]
+    [words, row(refreshButton, checkButton, reviewButton, clearButton), checked, review, warning, elsewhereNote, note, scroller]
       .forEach(part => root.appendChild(part));
 
     function say(message) {
@@ -510,14 +552,16 @@
         body.appendChild(line);
       });
       scroller.hidden = records.length === 0;
-      checkButton.hidden = !kept;
+      checkButton.hidden = !kept || !review.hidden;
+      reviewButton.hidden = !kept || clearing || !review.hidden;
       clearButton.hidden = !kept || clearing || elsewhere;
       warning.hidden = !clearing;
+      note.hidden = !review.hidden;
       note.textContent = [warningText, saidText].filter(Boolean).join(" ");
       currentBox.hidden = !asks;
       asked.textContent = asks;
       elsewhereNote.hidden = !elsewhere;
-      [refreshButton, checkButton, clearButton, reallyClear].forEach(control => { control.disabled = busy; });
+      [refreshButton, checkButton, reviewButton, clearButton, reallyClear].forEach(control => { control.disabled = busy; });
     }
 
     async function ask(path, bodySent) {
@@ -546,10 +590,37 @@
       return work().then(() => { busy = false; render(); });
     }
 
+    function closeReview() {
+      if (review.hidden) return;
+      URL.revokeObjectURL(download.href);
+      download.removeAttribute("href");
+      review.hidden = true;
+      preview.textContent = "";
+      report.textContent = "";
+    }
+
     function refresh() {
+      if (busy) return Promise.resolve();
+      closeReview();
+      checked.textContent = "";
+      clearing = false;
+      asks = "";
+      current.value = "";
+      if (log) {
+        const gaps = trailWarning({ unread: log.unread, not_written: log.not_written });
+        warningText = gaps ? "The last successful read reported gaps. " + gaps : "";
+      }
+      log = null;
+      read = false;
+      say("");
       return doing(() => ask("/api/activity-log").then(answer => {
-        log = answer.ok ? answer.data : null;
-        if (answer.ok) warningText = trailWarning(answer.data);
+        const data = answer.data;
+        if (answer.ok && (data.kept === false || (data.kept === true && Array.isArray(data.records)))) {
+          log = data;
+          warningText = trailWarning(log);
+        } else if (data && data.error === "unavailable") {
+          say("Activity log storage is unavailable. Refresh to try again.");
+        }
         read = true;
       }));
     }
@@ -559,8 +630,6 @@
       // Keep a refusal until refresh, then let the next clear ask again.
       elsewhere = false;
       elsewhereNote.textContent = ELSEWHERE;
-      checked.textContent = "";
-      say("");
       refresh();
     });
     checkButton.addEventListener("click", () => {
@@ -568,7 +637,35 @@
         checked.textContent = answer.ok ? verdict(answer.data) : refusal(answer);
       }));
     });
-    clearButton.addEventListener("click", () => { clearing = true; asks = ""; say(""); render(); });
+    reviewButton.addEventListener("click", () => {
+      checked.textContent = "";
+      say("Preparing the redacted activity log…");
+      doing(() => ask("/api/activity-log/export", {}).then(answer => {
+        if (!answer.ok) return say(refusal(answer));
+        const data = answer.data;
+        if (!validExport(data)) {
+          return say("The export could not be read. Refresh the log and try again.");
+        }
+        const text = JSON.stringify(data, null, 2);
+        try {
+          download.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+        } catch (_) {
+          return say("This browser could not prepare the download.");
+        }
+        preview.textContent = text;
+        preview.scrollTop = 0;
+        report.textContent = [
+          "Review " + many(data.records.length, "record") + ", oldest first. " + data.omitted + " omitted.",
+          "The export keeps times, action types and counts. It leaves out other details.",
+          "The chain check covers the original log.", verdict(data.chain), trailWarning(data)
+        ].filter(Boolean).join(" ");
+        say("");
+        review.hidden = false;
+        report.focus();
+      }));
+    });
+    cancel.addEventListener("click", () => { closeReview(); render(); reviewButton.focus(); });
+    clearButton.addEventListener("click", () => { closeReview(); clearing = true; asks = ""; say(""); render(); });
     keep.addEventListener("click", () => { clearing = false; asks = ""; current.value = ""; render(); });
     reallyClear.addEventListener("click", () => {
       const typed = current.value ? { current: current.value } : {};
