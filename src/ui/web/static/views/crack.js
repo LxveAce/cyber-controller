@@ -6,6 +6,16 @@ window.CCViews["crack"] = function (ctx) {
     postJSON, getJSON, whenFirstShown, nativePick, revealNativeControls, ensureSocket,
     notifyDesktop
   } = ctx;
+  function removeJSON(url) {
+    return fetch(url, {
+      method: "DELETE", credentials: "same-origin",
+      headers: { "X-CSRF-Token": window.CSRF_TOKEN || "" }
+    }).then(function (response) {
+      return response.json().then(function (data) {
+        return response.ok ? data : Promise.reject(data.error || response.status);
+      });
+    });
+  }
 
   // Detecting or installing a tool never grants consent to run it.
   var crackJobPanel = null;
@@ -126,7 +136,14 @@ window.CCViews["crack"] = function (ctx) {
     if (!sel) return;
     var panel = document.getElementById("wl-catalog-panel");
     var foot = document.getElementById("wl-foot");
+    var removeBtn = document.getElementById("wl-remove");
+    var removeStatus = document.getElementById("wl-remove-status");
+    var installed = [];
     var byoEntries = [];   // keep local choices across catalog refreshes
+    function selectedInstalled() {
+      return installed.filter(function (w) { return (w.path || w.name) === sel.value; })[0];
+    }
+    function updateRemove() { if (removeBtn) removeBtn.disabled = !selectedInstalled(); }
     function wlOption(w, group) {
       var size = w.size_human ? " (" + esc(w.size_human) + ")" : "";
       return '<option value="' + esc(w.path || w.name) + '">' + esc(w.name) + size + (group ? " · " + group : "") + "</option>";
@@ -145,6 +162,7 @@ window.CCViews["crack"] = function (ctx) {
         : Promise.resolve([]);
       Promise.all([getJSON("/api/wordlists"), byoCheck]).then(function (res) {
         var d = res[0];
+        installed = d.installed || [];
         var validPaths = res[1];   // array of {path} still valid, or null == check unavailable (keep all)
         var missingByo = [];
         if (validPaths) {
@@ -164,6 +182,7 @@ window.CCViews["crack"] = function (ctx) {
         sel.innerHTML = opts.length ? opts.join("") : '<option>no wordlists &#8212; Get more&#8230; or Bring your own&#8230;</option>';
         var stillThere = prev && Array.prototype.some.call(sel.options, function (o) { return o.value === prev; });
         if (stillThere) sel.value = prev;   // preserve the selection instead of silently jumping to the first
+        updateRemove();
         var prevWasMissingByo = prev && missingByo.some(function (e) { return e.path === prev; });
         if (foot) {
           if (prevWasMissingByo) {
@@ -178,7 +197,7 @@ window.CCViews["crack"] = function (ctx) {
           }
         }
         if (panel) { panel.__catalog = d.catalog || []; if (!panel.hidden) renderCatalog(); }
-      }).catch(function () { sel.innerHTML = '<option>wordlist listing unavailable</option>'; });
+      }).catch(function () { sel.innerHTML = '<option>wordlist listing unavailable</option>'; installed = []; updateRemove(); });
     }
     function renderCatalog() {
       var cat = panel.__catalog || [];
@@ -235,6 +254,7 @@ window.CCViews["crack"] = function (ctx) {
         opt.textContent = name + " · BYO";
         sel.appendChild(opt);
         sel.value = resolved;
+        updateRemove();
         if (foot) { foot.style.color = "var(--green)"; foot.textContent = "✓ added + selected " + name; }
         byoPath.value = ""; byoRow.hidden = true;
       }).catch(function (err) {
@@ -251,6 +271,19 @@ window.CCViews["crack"] = function (ctx) {
     revealNativeControls();   // in case the bridge was already ready before this init ran
     var refreshBtn = document.getElementById("wl-refresh");
     if (refreshBtn) refreshBtn.addEventListener("click", load);
+    sel.addEventListener("change", updateRemove);
+    if (removeBtn) removeBtn.addEventListener("click", function () {
+      var chosen = selectedInstalled();
+      if (!chosen || !window.confirm("Remove installed wordlist " + chosen.name + " from this computer?")) return;
+      removeBtn.disabled = true;
+      removeJSON("/api/wordlists/" + encodeURIComponent(chosen.name)).then(function () {
+        if (removeStatus) { removeStatus.style.color = "var(--green)"; removeStatus.textContent = "Removed " + chosen.name + "."; }
+        load();
+      }).catch(function (error) {
+        if (removeStatus) { removeStatus.style.color = "var(--amber)"; removeStatus.textContent = String(error); }
+        updateRemove();
+      });
+    });
     load();
   }
 
@@ -291,10 +324,11 @@ window.CCViews["crack"] = function (ctx) {
       return '<td class="dim">&#8212;</td>';
     }
     var lastList = [];
+    var removeStatus = document.getElementById("captures-remove-status");
     function render(list) {
       lastList = list;
       if (!list.length) {
-        body.innerHTML = '<tr><td class="off" colspan="6">no captures yet &#8212; they auto-log as your devices capture handshakes / PMKIDs</td></tr>';
+        body.innerHTML = '<tr><td class="off" colspan="7">no captures yet &#8212; they auto-log as your devices capture handshakes / PMKIDs</td></tr>';
         return;
       }
       body.innerHTML = list.map(function (c, i) {
@@ -304,13 +338,33 @@ window.CCViews["crack"] = function (ctx) {
         var style = st.length ? ' style="' + st.join(";") + '"' : "";
         return "<tr data-i=\"" + i + "\"" + style + "><td>" + esc(c.ssid || "—") + '</td><td class="mono dim">' + esc(c.bssid || "—") +
           "</td><td>" + esc(c.type || "—") + '</td><td class="mono">' + esc(c.source || "—") +
-          '</td><td class="dim">' + esc(c.captured || "—") + "</td>" + pwCell(c) + "</tr>";
+          '</td><td class="dim">' + esc(c.captured || "—") + "</td>" + pwCell(c) +
+          '<td><button class="btn sm" type="button" data-remove="">Remove</button></td></tr>';
       }).join("");
     }
     body.addEventListener("click", function (e) {
       var tr = e.target.closest("tr[data-i]");
       if (!tr) return;
       var c = lastList[parseInt(tr.getAttribute("data-i"), 10)];
+      var button = e.target.closest("button[data-remove]");
+      if (button) {
+        if (!c || !window.confirm("Remove this capture from the local list? Its source file will remain where it is.")) return;
+        button.disabled = true;
+        removeJSON("/api/captures/" + encodeURIComponent(c.key)).then(function (answer) {
+          if (crackSel && crackSel.key === c.key) crackSelect(null);
+          if (removeStatus) {
+            removeStatus.style.color = answer.saved === false ? "var(--amber)" : "var(--green)";
+            removeStatus.textContent = answer.saved === false
+              ? "Removed for now, but the change could not be saved. " + (answer.problem || "")
+              : "Capture removed from the local list.";
+          }
+          load();
+        }).catch(function (error) {
+          button.disabled = false;
+          if (removeStatus) { removeStatus.style.color = "var(--amber)"; removeStatus.textContent = String(error); }
+        });
+        return;
+      }
       if (c && c.crackable) { crackSelect(c); render(lastList); }
     });
     function load() {
@@ -321,7 +375,7 @@ window.CCViews["crack"] = function (ctx) {
           var still = (d.captures || []).filter(function (x) { return x.key === crackSel.key; })[0];
           if (!still) crackSelect(null);
         }
-      }).catch(function () { body.innerHTML = '<tr><td class="er" colspan="6">captures unavailable</td></tr>'; });
+      }).catch(function () { body.innerHTML = '<tr><td class="er" colspan="7">captures unavailable</td></tr>'; });
     }
     window.__ccRefreshCaptures = load;   // the rail handler re-pulls this when CRACK is opened
     // The CSV contains display fields only. Secrets must stay out of the export.

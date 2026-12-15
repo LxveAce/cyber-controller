@@ -14,9 +14,10 @@
         <div class="card">
           <h3><span class="t">Wordlists</span><span class="r">dictionary attack</span></h3>
           <select class="field" id="wl-select" aria-label="Wordlist"><option value="">loading wordlists&#8230;</option></select>
-          <div class="row" style="margin-top:8px"><button class="btn sm" id="wl-catalog">Get more&#8230;</button><button class="btn sm" id="wl-byo">Bring your own&#8230;</button><button class="btn sm" id="wl-refresh">Refresh</button></div>
+          <div class="row" style="margin-top:8px"><button class="btn sm" id="wl-catalog">Get more&#8230;</button><button class="btn sm" id="wl-byo">Bring your own&#8230;</button><button class="btn sm" id="wl-refresh">Refresh</button><button class="btn sm" id="wl-remove" disabled>Remove selected</button></div>
           <div class="row" id="wl-byo-row" hidden style="margin-top:8px"><input class="field mono" id="wl-byo-path" placeholder="path to your .txt wordlist" aria-label="Wordlist path"><button class="btn sm" id="wl-byo-browse" data-native-only hidden>Browse&#8230;</button><button class="btn sm" id="wl-byo-add">Add</button></div>
           <div class="footnote" id="wl-foot">A dictionary attack needs a wordlist. A tiny WPA core is bundled (works offline); download a bigger list or point at your own.</div>
+          <div class="footnote" id="wl-remove-status" role="status" aria-live="polite"></div>
           <div id="wl-catalog-panel" hidden style="margin-top:8px;border-top:1px solid var(--bd);padding-top:9px"></div>
         </div>
         <div class="card">
@@ -31,11 +32,12 @@
           <h3><span class="t">Captured Handshakes</span><span class="r"><button class="btn sm" id="captures-export">Export CSV</button></span></h3>
           <div class="footnote" style="margin:-4px 0 9px">Auto-logged as your devices capture &#8212; click a crackable row to load it into the run.</div>
           <div class="capture-scroll" tabindex="0" role="region" aria-label="Captured handshakes"><table>
-            <thead><tr><th>SSID</th><th>BSSID</th><th>Type</th><th>Source</th><th>Captured</th><th>Password</th></tr></thead>
+            <thead><tr><th>SSID</th><th>BSSID</th><th>Type</th><th>Source</th><th>Captured</th><th>Password</th><th>Action</th></tr></thead>
             <tbody id="crack-captures-body">
-              <tr><td class="off" colspan="6">reading captures&#8230;</td></tr>
+              <tr><td class="off" colspan="7">reading captures&#8230;</td></tr>
             </tbody>
           </table></div>
+          <div class="footnote" id="captures-remove-status" role="status" aria-live="polite"></div>
         </div>
         <div class="card">
           <h3><span class="t">Log</span><span class="r">tool output</span></h3>
