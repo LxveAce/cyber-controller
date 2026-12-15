@@ -26,7 +26,7 @@ from werkzeug.sansio.utils import get_host  # noqa: E402
 from werkzeug.test import EnvironBuilder  # noqa: E402
 
 from src.config import settings as app_settings  # noqa: E402
-from src.core import firmware_files, host_shell  # noqa: E402
+from src.core import backup, firmware_files, host_shell  # noqa: E402
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine, FlashOutcome  # noqa: E402
@@ -742,6 +742,10 @@ ASKED_NOW = [
 #: Every endpoint behind ``gate_api.asked_here`` and the OS writer's own check, by its name, with
 #: what it is sent and the first thing of the app it reaches once the request is taken.
 ENDPOINTS = [
+    ("api_backup", "POST", "/api/backup", {"json": {"port": PORT}},
+     (DeviceManager, "list_devices")),
+    ("api_backups", "GET", "/api/backups", {}, (backup, "known")),
+    ("api_backup_delete", "DELETE", "/api/backups/kept.bin", {}, (backup, "delete")),
     ("gate_drives", "GET", "/api/gate/drives", {}, (pk, "key_drives")),
     *[(route, "POST", f"/api/gate/{name}", {"json": {}}, (gate_api, "sent"))
       for route, name in (("gate_password", "password"), ("gate_key", "key"),

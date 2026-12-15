@@ -501,6 +501,32 @@ def test_a_backup_the_system_keeps_hold_of_is_not_deleted_and_the_answer_says_so
     assert Path(backup.folder(), "a.bin").exists() and Path(backup.folder(), "a.bin.meta").exists()
 
 
+@pytest.mark.parametrize("local_only", [True, False], ids=["desktop", "network listener"])
+def test_network_request_cannot_make_list_or_delete_backups(rig, monkeypatch, local_only):
+    kept("a.bin")
+    r = rig(how={"host_shell_loopback": local_only})
+
+    def no_store_access(*_args, **_kwargs):
+        pytest.fail("The backup store was reached by a network request.")
+
+    with monkeypatch.context() as held:
+        held.setattr(backup, "known", no_store_access)
+        held.setattr(backup, "delete", no_store_access)
+        answers = [
+            r.client.post("/api/backup", json={"port": PORT}, headers=TOKEN,
+                          environ_overrides=ELSEWHERE),
+            r.client.get("/api/backups", environ_overrides=ELSEWHERE),
+            r.client.delete("/api/backups/a.bin", headers=TOKEN,
+                            environ_overrides=ELSEWHERE),
+        ]
+
+    assert all(answer.status_code == 403 for answer in answers)
+    assert all(answer.get_json()["error"] == "not_here" and
+               "only at this computer" in answer.get_json()["message"] for answer in answers)
+    assert r.engine.asked == [] and r.released == [] and r.records.made == []
+    assert Path(backup.folder(), "a.bin").exists()
+
+
 def test_a_restore_asks_whether_it_is_meant(rig):
     kept()
     r = rig(restore=RestoreOutcome(True, wrote=True, verified=True, chip="esp32"))

@@ -191,8 +191,10 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
     @app.route("/api/backup", methods=["POST"])
     @requires_auth
     @requires_csrf
+    @refusals
     def api_backup():
         """Read the whole flash of the board on a port into the store of backups."""
+        asked_here(local_only, behind_proxy, "A board backup is made")
         if limited():
             return jsonify({"error": "rate limited"}), 429
         data = body()
@@ -212,16 +214,20 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
 
     @app.route("/api/backups")
     @requires_auth
+    @refusals
     def api_backups():
         """The backups in the store, the newest first."""
+        asked_here(local_only, behind_proxy, "Board backups are listed")
         return jsonify({"backups": flash_backups.known()})
 
     @app.route("/api/backups/<name>", methods=["DELETE"])
     @requires_auth
     @requires_csrf
+    @refusals
     def api_backup_delete(name: str):
         """Remove one backup from the store, with its record. One that the system does not let
         go of stays, and the answer says that it is in use."""
+        asked_here(local_only, behind_proxy, "A board backup is deleted")
         try:
             deleted = flash_backups.delete(name)
         except flash_backups.NotDeleted as why:
