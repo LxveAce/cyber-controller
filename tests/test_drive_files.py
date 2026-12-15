@@ -9,12 +9,21 @@ import pytest
 from src.core.drive import summary_csv
 from src.core.drive.exports import export
 from src.core.drive.store import SessionStore
+from src.core.field.codec import csv_field
 from src.core.field.drive import DrivePart
 from src.core.field.geo import TrackPoint
 from src.core.field.observation import Observation
 from src.core.field.source import FileKind, SourceRef
-from src.core.wardrive import WIGLE_HEADER, to_wigle_row_full, wigle_time
+from src.core.wardrive import WIGLE_HEADER, _csv_field, csv_line, to_wigle_row_full, wigle_time
 from src.core.wardrive_import import iter_wigle_rows, read_wigle_file, sniff_kind, wardrive_points
+
+
+def test_field_and_capture_csv_escaping_match():
+    cells = ("a,b", 'a"b', "a\nb", "=1", "+1", "-1", "@name", "\tvalue", "\rvalue", "")
+    for cell in cells:
+        assert csv_field(cell) == _csv_field(cell)
+    expected = b'''"a,b","a""b",a b,'=1,'+1,-1,'@name, value, value,'''
+    assert csv_line(cells, numeric=(5,)).encode() == expected
 
 
 def test_local_wigle_round_trip_and_legacy_points(monkeypatch):

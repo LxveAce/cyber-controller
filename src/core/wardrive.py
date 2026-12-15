@@ -21,6 +21,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Dict, Optional, TextIO
 
+from src.core.field.codec import csv_field
+
 if TYPE_CHECKING:
     from src.core.field.observation import Observation
 
@@ -318,7 +320,7 @@ def csv_line(cells: Iterable[object], numeric: tuple[int, ...] = ()) -> str:
     fields = []
     for index, cell in enumerate(cells):
         value = "" if cell is None else clean_csv_text(str(cell))
-        fields.append(value if index in numeric and _CSV_NUMBER.fullmatch(value) else _csv_field(value))
+        fields.append(value if index in numeric and _CSV_NUMBER.fullmatch(value) else csv_field(value))
     return ",".join(fields)
 
 
