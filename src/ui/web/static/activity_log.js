@@ -334,6 +334,8 @@
       (Array.isArray(d.what) && d.what.some(said) ? " The app had seen " + d.what.filter(said).join(" and ") +
         " run there and not stop." : "") +
       (d.armed === true ? " The board there had said it was armed." : ""),
+    app_work_put_aside: d => "You put aside the note for " + (said(d.port) || "a board") + ". " +
+      (said(d.words) || "The note's words are unavailable.") + " This sent nothing to the board.",
     update_install_started: d => "Asked to download and check the update" + named(d.tag) + ".",
     update_handed_over: d => "The update" + named(d.tag) + " was handed to the helper that " +
       "puts it in place after the app has closed.",

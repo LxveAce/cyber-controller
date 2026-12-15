@@ -860,6 +860,12 @@ test('a warning a person removed says for which port and what it held', () => {
     'The app had seen 7 run there and not stop.');
 });
 
+test('putting aside an app work note stays distinct from an answered stop', () => {
+  const words = 'Started by this app at noon, not seen to stop.';
+  assert.equal(says('app_work_put_aside', { port: 'COM7', words }),
+    'You put aside the note for COM7. ' + words + ' This sent nothing to the board.');
+});
+
 test('a disarm says what the board then said, and never that it is disarmed', () => {
   // A device near an LxveOS board can write the line that says it is not armed.
   const at = { ip: '127.0.0.1', user: 'admin', port: 'COM7' };

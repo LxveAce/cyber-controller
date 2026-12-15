@@ -4,8 +4,8 @@
 sends one step of the gate: ask for a code, send the code the person typed, ask the state, or
 disarm. Then it waits a moment for the board to say its state.
 
-``POST /api/arm/remove-warning`` lets a person remove the warning the app keeps of what ran on a
-board whose connection ended, while no board on the port is connected.
+``POST /api/arm/remove-warning`` lets a person put aside the app's standing send record for a
+connected board, or remove a warning kept after a board's connection ended.
 
 The board is the gate. No step asks for consent: none transmits, and a disarm must never wait.
 A disarm is never refused by the limit on requests, and one disarm at a time goes to a port. A
@@ -193,6 +193,12 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
         port = body().get("port")
         if not isinstance(port, str) or not port:
             return jsonify({"error": NO_PORT}), 400
+        device = dm.get_device(port)
+        if device is not None and device.connected and device.app_work is not None:
+            words = arm_gate.view(device, time.monotonic())["app_work"]["words"]
+            if dm.clear_app_work(port) is not None:
+                audit("app_work_put_aside", user=session.get("user"), port=port, words=words)
+                return jsonify({"status": "put_aside", "port": port})
         removed = dm.remove_warning(port)
         if removed is None:
             device = dm.get_device(port)

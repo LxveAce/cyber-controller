@@ -61,10 +61,26 @@ window.CCViews["device-gate"] = function (ctx) {
   function gateFor(port) {
     return safetyState.gates.filter(function (g) { return g.port === port; })[0] || null;
   }
+  function renderAppWork() {
+    var selected = ctx.selectedPort;
+    var device = (ctx.lastDevices || []).filter(function (d) { return d.port === selected; })[0];
+    var work = device && device.connected && Array.isArray(safetyState.app_work) ?
+      safetyState.app_work.filter(function (item) { return item.port === selected; })[0] : null;
+    [["sel-app-work", "sel-app-work-aside", true],
+      ["gate-app-work", "gate-app-work-aside", !!gateFor(selected)]].forEach(function (ids) {
+      var line = document.getElementById(ids[0]);
+      var button = document.getElementById(ids[1]);
+      if (!line || !button) return;
+      var visible = !!(work && typeof work.words === "string" && ids[2]);
+      line.hidden = button.hidden = !visible;
+      line.textContent = visible ? work.words : "";
+    });
+  }
   function renderGatePanel() {
     if (!gatePanel) return;
     var gate = ctx.selectedPort ? gateFor(ctx.selectedPort) : null;
     gatePanel.hidden = !gate;
+    renderAppWork();
     var asked = !!gate && gate.erase_asked === true;
     var possible = !!gate && !gate.relay && !asked && gate.sure === false;
     // An unlock result belongs to one board in one gate state.
@@ -169,12 +185,30 @@ window.CCViews["device-gate"] = function (ctx) {
       safetyState = state && Array.isArray(state.gates) ? state : { gates: safetyState.gates };
       safetyState.unlocks_not_known = state && isUnlocksNotKnown(state.unlocks_not_known) ?
         state.unlocks_not_known : kept;
+      safetyState.app_work = state ? (Array.isArray(state.app_work) ? state.app_work : []) : safetyState.app_work;
       renderGatePanel();
       renderUnlocksNotKnown();
       if (ctx.renderConnection) ctx.renderConnection();
       refreshArmed();
     });
   }
+  ["sel-app-work-aside", "gate-app-work-aside"].forEach(function (id) {
+    var button = document.getElementById(id);
+    if (!button) return;
+    button.addEventListener("click", function () {
+      var port = ctx.selectedPort;
+      if (!port || !window.confirm("This only removes the note. It sends nothing to the board and does not stop anything.")) return;
+      button.disabled = true;
+      ctx.postForAnswer("/api/arm/remove-warning", { port: port }).then(function (res) {
+        if (!res.ok) throw new Error("refused");
+        return refreshSafetyState().then(function () {
+          ctx.setDevMsg("The note for " + port + " was put aside by you. Nothing was sent to the board.");
+        });
+      }).catch(function () {
+        ctx.setDevMsg("The note for " + port + " could not be put aside. It is still shown.", true);
+      }).finally(function () { button.disabled = false; });
+    });
+  });
   if (gatePanel) gatePanel.addEventListener("submit", function (e) {
     e.preventDefault();
     var field = document.getElementById("gate-password");

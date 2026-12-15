@@ -1556,6 +1556,47 @@ def removals(ws):
     return [details for action, details in ws.audit.records if action == "arm_warning_removed"]
 
 
+def test_connected_board_work_can_be_put_aside_without_a_board_write(ws):
+    from src.models.device import AppWork
+
+    board = ws.lxveos()
+    ws.start()
+    device = ws.dm.get_device("COM7")
+    device.app_work = AppWork(10.0, 10.0, 1000.0, 1000.0, "badble GUI r", 1001.0)
+    words = safety(ws)["app_work"][0]["words"]
+    before = list(board.wire)
+
+    answer = remove_warning(ws)
+
+    assert (answer.status_code, answer.get_json()) == (200, {"status": "put_aside", "port": "COM7"})
+    assert board.wire == before
+    assert device.app_work is None
+    assert "app_work" not in safety(ws)
+    assert [(action, record["port"], record["words"]) for action, record in ws.audit.records
+            if action == "app_work_put_aside"] == [("app_work_put_aside", "COM7", words)]
+
+
+def test_connected_board_without_work_keeps_existing_removal_refusal(ws):
+    ws.lxveos()
+    ws.start()
+    assert remove_warning(ws).status_code == 409
+
+
+def test_putting_aside_work_requires_session_and_page_token(ws):
+    from src.models.device import AppWork
+
+    ws.lxveos()
+    ws.start()
+    device = ws.dm.get_device("COM7")
+    device.app_work = AppWork(10.0, 10.0, 1000.0, 1000.0, "badble GUI r")
+    assert ws.client.post("/api/arm/remove-warning", json={"port": "COM7"}).status_code == 403
+    assert device.app_work is not None
+    with ws.client.session_transaction() as sess:
+        sess.clear()
+    assert remove_warning(ws).status_code == 401
+    assert device.app_work is not None
+
+
 def test_a_person_removes_the_warning_kept_for_a_port_that_went_away(ws, waits):
     portal_up_on_a_board_known_by_its_usb(ws)
     unplugged(ws)
