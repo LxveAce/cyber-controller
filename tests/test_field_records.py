@@ -107,6 +107,21 @@ def test_advertisements_are_bluetooth_only_and_detail_stays_short():
         Page.from_json(Page([{"note": "a" * 161}], 1, 0).to_json())
 
 
+@pytest.mark.parametrize("network", ["meshtastic", "meshcore"])
+def test_mesh_message_text_survives_storage_and_paging(network):
+    message = MeshMessage("heard-1", network, 0, "", None, "a" * 160, 100, False, "heard", 0, "")
+    assert MeshMessage.from_json(message.to_json()) == message
+
+    full = replace(message, text="é" * 240)
+    page = Page([full.to_json()], 1, 0)
+    row = Page.from_json(json.loads(json.dumps(page.to_json()))).rows[0]
+    assert MeshMessage.from_json(row) == full
+    with pytest.raises(ValueError):
+        MeshMessage.from_json(dict(row, text=full.text + "!"))
+    with pytest.raises(ValueError):
+        MeshMessage.from_json(dict(row, detail="a" * 161))
+
+
 def test_invalid_and_missing_values_are_refused():
     for change in ({"rssi": -128}, {"count": True}, {"rule": "other"}, {"address": "xx"},
                    {"detail": {"tier": []}}, {"detail": {str(i): i for i in range(17)}},

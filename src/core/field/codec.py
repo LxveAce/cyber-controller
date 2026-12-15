@@ -21,6 +21,10 @@ def note(value) -> str:
     return text(value, 160)
 
 
+def mesh_message_text(value) -> str:
+    return text(value, 240)
+
+
 def identifier(value) -> str:
     if not text(value).strip():
         raise ValueError("empty identifier")
@@ -211,6 +215,7 @@ class Record:
 
 
 _ROW_READERS = {"frame_hex": frame_hex, "advertisement_hex": advertisement_hex}
+_MESH_ROW_READERS = {**_ROW_READERS, "text": mesh_message_text}
 
 
 def _rows(values):
@@ -220,7 +225,10 @@ def _rows(values):
     for row in values:
         if not isinstance(row, dict):
             raise ValueError("expected a row object")
-        rows.append({text(k): _ROW_READERS.get(k, json_value)(v) for k, v in row.items()})
+        readers = _ROW_READERS
+        if row.get("network") in ("meshtastic", "meshcore") and isinstance(row.get("text"), str):
+            readers = _MESH_ROW_READERS
+        rows.append({text(k): readers.get(k, json_value)(v) for k, v in row.items()})
     return rows
 
 

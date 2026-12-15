@@ -4,8 +4,8 @@ from dataclasses import dataclass
 
 from .codec import (
     Record, boolean, checked, choice, epoch, identifier, integer, json_value,
-    latitude, longitude, mapping, nonnegative, note, number, optional, pattern,
-    structure, text,
+    latitude, longitude, mapping, mesh_message_text, nonnegative, note, number,
+    optional, pattern, structure, text,
 )
 
 _network = choice("meshtastic", "meshcore")
@@ -71,7 +71,7 @@ class MeshMessage(Record):
     channel: int = checked(integer)
     sender: str = checked(text)
     sender_node: str | None = checked(optional(_node_id))
-    text: str = checked(note)
+    text: str = checked(mesh_message_text)
     time_utc: float = checked(epoch)
     mine: bool = checked(boolean)
     state: str = checked(choice("queued", "sending", "sent", "failed", "unknown", "heard"))
