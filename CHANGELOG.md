@@ -621,6 +621,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The firmware card says a write may have happened and asks you to check the board before retrying when the final flash result cannot prove what was written. It says "Flashed and verified" only when success, writing and verification are all confirmed. Its desktop notice gives the same warning.
 - A successful flash whose final event confirms writing but has no verification result now says "Flashed" on the card, not that the write may have happened. It does not claim verification.
 - A qFlipper flash and its CLI version check run in an owned tool tree and use only the command-line program. An esptool or qFlipper flash whose tool exits but whose tree is not seen gone is not reported as successful. The app says what is on the board is unknown and, where the tool held a port, warns that the port may still be held.
+- Crack tool version checks, capture conversion, hashcat, its result readback and aircrack now run in an owned process tree. Stop or app close asks the whole tree to end, including children. The app keeps their stdout and stderr apart and does not report a missing handshake, exhausted wordlist or recovered key from a tool it ended or a tree it did not see end.
+- Aircrack exit 1 reports a tested wordlist only when its own progress line proves that run tried keys; a network name cannot supply that proof. If a crack tool's tree was not seen gone, the temporary hash file is left for it to finish reading, named in the result, and cleared by the app's day-later scratch cleanup.
 
 ## [2.0.1] — 2026-09-04
 
