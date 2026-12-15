@@ -274,7 +274,12 @@ def launch_desktop_qt(
         # A browser file input hides the path and would have to upload the whole file.
         # Only the loopback desktop gets native pickers. Browser users enter paths by hand.
         from src.ui.qt.plain_text import escaped
-        from src.ui.web.native_bridge import open_picker_spec
+        from src.ui.web.native_bridge import (
+            folder_picker_start,
+            folder_picker_title,
+            open_picker_spec,
+            picked_folder,
+        )
 
         class _NativeBridge(QObject):
             """Registered on the web channel as ``ccbridge_native``; its slots open native dialogs."""
@@ -286,6 +291,15 @@ def launch_desktop_qt(
                 title, file_filter = open_picker_spec(kind)
                 path, _ = QFileDialog.getOpenFileName(window, title, "", file_filter)
                 return path or ""
+
+            @pyqtSlot(str, str, result=str)
+            def pickFolder(self, kind: str, current: str) -> str:  # noqa: N802 (JS-facing camelCase)
+                """Open an OS folder dialog for *kind* and return the chosen folder ('' if
+                cancelled). It starts in *current*, the folder the page's field holds, when that
+                is a folder of this computer."""
+                path = QFileDialog.getExistingDirectory(
+                    window, folder_picker_title(kind), folder_picker_start(current))
+                return picked_folder(path)
 
             @pyqtSlot(str, str, result=str)
             def pickSave(self, title: str, suggested: str) -> str:  # noqa: N802 (JS-facing camelCase)

@@ -149,7 +149,7 @@ window.CCViews["settings"] = function (ctx) {
     var portStatus = document.getElementById("set-port-status");
     var savedPort, portRequest = null;
     var settingIds = ["set-serial-baud", "set-flash-baud", "set-theme", "set-wigle-token",
-      "set-vault-dir", "set-updates-enabled", "set-confirm-dangerous", "set-suppress-warnings",
+      "set-vault-dir", "set-vault-browse", "set-updates-enabled", "set-confirm-dangerous", "set-suppress-warnings",
       "set-identify-on-connect", "set-secure-container", "set-save", "set-discard", "set-reset"];
     function settingsLocked() {
       return !lastConfirmed || settingsWriting || settingsLoading;
@@ -412,6 +412,31 @@ window.CCViews["settings"] = function (ctx) {
       }).catch(function () { setStatus("reset failed", true); })
         .then(function () { settingsWriting = false; updateSettingControls(); });
     });
+
+    // Only the desktop bridge can open a folder dialog. Keep Browse hidden
+    // until the bridge is ready and allow a typed path elsewhere. Choosing a
+    // folder edits the draft, so Save and Discard still apply.
+    var vaultField = document.getElementById("set-vault-dir");
+    var browseBtn = document.getElementById("set-vault-browse");
+    function folderBridge() {
+      var bridge = window.ccbridge;
+      return bridge && typeof bridge.pickFolder === "function" ? bridge : null;
+    }
+    function showBrowse() { browseBtn.hidden = !folderBridge(); }
+    if (vaultField && browseBtn) {
+      browseBtn.addEventListener("click", function () {
+        var bridge = folderBridge();
+        if (!bridge || settingsLocked()) return;
+        bridge.pickFolder("firmware_vault", vaultField.value, function (folder) {
+          // A cancelled dialog answers with no folder.
+          if (typeof folder !== "string" || !folder || settingsLocked()) return;
+          vaultField.value = folder;
+          markEdited();
+        });
+      });
+      window.addEventListener("ccbridge-ready", showBrowse);
+      showBrowse();
+    }
 
     // Updates card — one current client request; aborting it does not stop server work.
     var updStatus = document.getElementById("set-update-status");

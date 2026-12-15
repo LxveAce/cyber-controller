@@ -1,15 +1,12 @@
-"""Native file-picker specs for the QWebChannel desktop bridge.
-
-Pure, Qt-free data + helpers so the mapping from a picker ``kind`` (what the reform UI asks for) to
-its OS-dialog title + file filter is unit-testable headless. The Qt glue in
-:mod:`src.ui.web.desktop_qt` feeds these to ``QFileDialog``; the browser build never touches this
-module (there is no native dialog on the web path — the UI falls back to a manual text field there).
-
-Keeping this separate means the load-bearing part — which extensions each picker offers, and that an
-unknown kind degrades to a safe generic "All files" rather than raising — is covered by CI even
-though ``PyQtWebEngine`` is not installable on the headless test rig.
+"""File and folder picker settings for the desktop QWebChannel bridge. Keep the titles, filters and
+fallback rules independent of Qt so they can be tested headlessly without PyQtWebEngine.
+desktop_qt passes them to QFileDialog. Browsers use a text field instead.
 """
 from __future__ import annotations
+
+import os
+
+from src.core import local_paths
 
 # Qt selects the first filter by default. Keep All files for unusual extensions.
 NATIVE_OPEN_PICKERS: dict[str, tuple[str, str]] = {
@@ -34,3 +31,37 @@ def open_picker_spec(kind: str) -> tuple[str, str]:
 def is_known_kind(kind: str) -> bool:
     """True if *kind* has a dedicated spec (vs. falling back to the generic picker)."""
     return kind in NATIVE_OPEN_PICKERS
+
+
+NATIVE_FOLDER_PICKERS: dict[str, str] = {
+    "firmware_vault": "Select firmware vault folder",
+}
+
+_DEFAULT_FOLDER = "Select folder"
+
+
+def folder_picker_title(kind: str) -> str:
+    """Use a generic folder title for an empty or unknown kind."""
+    return NATIVE_FOLDER_PICKERS.get(kind, _DEFAULT_FOLDER)
+
+
+def folder_picker_start(current: str) -> str:
+    """Accept only a full path on a local drive. Otherwise return '' and let the dialog choose.
+    Check the page's text before passing it to the dialog. Its filesystem lookup on Windows
+    could connect to a remote share or open a device.
+    """
+    text = current.strip()
+    if not text:
+        return ""
+    path = os.path.expanduser(text)
+    # A dialog can truncate at a NUL and expose a device name that the full path hid.
+    if "\0" in path or local_paths.refusal(path, folder=True):
+        return ""
+    return path
+
+
+def picked_folder(path: str) -> str:
+    """Return '' on cancellation. Use native separators so picking the saved folder again compares
+    equal as text, even when Qt returns C:/x on Windows.
+    """
+    return os.path.normpath(path) if path else ""
