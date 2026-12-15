@@ -3779,6 +3779,9 @@ def create_app(
         name = str(data.get("name", ""))
         port = str(data.get("port", ""))
         variables = data.get("variables", {})
+        speed = data.get("speed", 1.0)
+        if type(speed) not in (int, float) or speed not in (0.25, 0.5, 1, 2, 4, 10):
+            return jsonify({"error": "Choose a supported playback speed."}), 400
         if not isinstance(variables, dict) or not all(
                 type(value) in (str, int, float) for value in variables.values()):
             return jsonify({"error": "variables must give each placeholder name its text"}), 400
@@ -3891,6 +3894,7 @@ def create_app(
                     macro,
                     send_command=_send_step,
                     variables=variables,
+                    speed_multiplier=speed,
                     armed=True,  # the gate above is the confirmation the engine asks for
                     progress_callback=_progress,
                     complete_callback=_complete,

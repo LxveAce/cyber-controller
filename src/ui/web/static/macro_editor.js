@@ -325,6 +325,12 @@
     const importButton = button("Import macro", "", () => fileInput.click());
     const recordButton = button("Record", "", startRecording);
     const reloadButton = button("Reload list", "", load);
+    const speedSelect = el("select", { id: "macro-playback-speed" },
+      ...["0.25", "0.5", "1", "2", "4", "10"].map(speed =>
+        el("option", { value: speed, text: speed + "x" })));
+    speedSelect.value = "1";
+    const speedChoice = el("div", { class: "row" },
+      el("label", { for: "macro-playback-speed", text: "Playback speed" }), speedSelect);
     const recordingText = el("span", { class: "macro-recording-text" });
     const keepButton = button("Stop and keep", "acc", () => leave(() => stopRecording(true)));
     const discardButton = button("Discard", "", () => stopRecording(false));
@@ -339,7 +345,7 @@
       "aria-labelledby": "macro-form-title" });
     parts.tools.append(el("div", { class: "row macro-toolbar" }, newButton, importButton, fileInput,
       recordButton, reloadButton),
-      recordingBar, storeLine, skippedBox);
+      speedChoice, recordingBar, storeLine, skippedBox);
     root.append(formHost);
 
     // Firmware compatibility follows the selected device.
@@ -509,20 +515,25 @@
         onNo: () => say("Not run: " + quoted(entry.name) + " needs a value for " +
           names.join(", ") + ".", true) });
     }
-    function run(entry, values) {
+    function run(entry, values, chosenSpeed) {
       const port = parts.device.value;
       if (!port) { say("Select a connected device first.", true); return; }
+      const speed = chosenSpeed || Number(speedSelect.value);
       const given = values || {};
       const needed = entry.variables.filter(name => !String(given[name] || "").trim());
-      if (needed.length) { askValues(entry, needed, given, filled => run(entry, filled)); return; }
+      if (needed.length) { askValues(entry, needed, given, filled => run(entry, filled, speed)); return; }
       say("Starting " + quoted(entry.name) + "…");
       call("POST", "/api/macros/run", { id: entry.id, port, variables: given,
-        consent: !!parts.consent.checked }).then(reply => {
-        if (reply.ok) { say("Started " + quoted(entry.name) + " on " + port + "."); return; }
+        consent: !!parts.consent.checked, ...(speed === 1 ? {} : { speed }) }).then(reply => {
+        if (reply.ok) {
+          say("Started " + quoted(entry.name) + " on " + port +
+            (speed === 1 ? "." : " at " + speed + "x playback speed."));
+          return;
+        }
         if (reply.status === 0) { say("Not run: the request did not complete.", true); return; }
         const refusal = parseRunRefusal(reply.data);
         if (refusal.missing) {
-          askValues(entry, refusal.missing, given, filled => run(entry, filled));
+          askValues(entry, refusal.missing, given, filled => run(entry, filled, speed));
           return;
         }
         say(refusal.message || "The macro did not start (" + reply.status + ").", true);
