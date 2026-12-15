@@ -31,6 +31,7 @@ def test_receipt_records_exact_compiler_identity_and_setup_hash(tmp_path, monkey
         (output / "cyber-controller-v2.1.0-beta.1-windows-x64-setup.exe").write_bytes(b"setup")
 
     monkeypatch.setattr(builder.subprocess, "run", compile_setup)
+    monkeypatch.setattr(builder, "check_radio_layout", lambda bundle: None)
     setup = builder.build(Path("ISCC.exe"), identity, script)
 
     assert "/DMyAppVersion=2.1.0-beta.1" in seen

@@ -38,6 +38,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_installer  # noqa: E402
 import check_built_resources  # noqa: E402
 import installer_receipt  # noqa: E402
 import smoke_web  # noqa: E402
@@ -154,9 +155,12 @@ class Check:
         return passed
 
     def _files_in_place(self) -> list[str]:
-        return [f"{name} is not in {self.directory}"
-                for name in (EXE, "_internal", "unins000.exe")
-                if not (self.directory / name).exists()]
+        problems = [f"{name} is not in {self.directory}"
+                    for name in (EXE, "_internal", "unins000.exe")
+                    if not (self.directory / name).exists()]
+        problems.extend(f"silent install missing _internal/{name}"
+                        for name in build_installer.missing_radio_files(self.directory))
+        return problems
 
     def install(self, name: str) -> bool:
         log = self.logs / (name.replace(" ", "-") + ".log")

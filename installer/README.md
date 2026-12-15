@@ -14,7 +14,24 @@ with a proper icon and an uninstaller — instead of a loose `.exe` the user has
 - It will not install over, or uninstall, a Cyber Controller that is running. It asks for it to be closed.
 - Uninstalling leaves your settings and data in `%USERPROFILE%\.cyber-controller` alone.
 
+## Choose radio libraries
+
+Setup selects **Full installation** on every run, including upgrades and silent installs.
+Keep both options for offline use. To skip a library, clear its checkbox on **Select Components**.
+To add it later, close Cyber Controller, rerun the installer and select the option.
+
+- **Bluetooth LE** installs Bleak and its Windows Runtime bindings.
+- **USB radio support** installs PyUSB. You still need a compatible USB backend and device driver.
+
+Setup replaces the libraries under `_internal` on each upgrade. Clear the same boxes again
+if you want to keep a smaller installation.
+
 ## Build it locally
+Use a clean Python 3.12 environment. Install the versions in `requirements-build-windows.txt`
+and run `python -m pip check`. The Windows folder build must include the PyInstaller arguments
+from `scripts.build_installer.radio_options()`. They keep the packages in separate directories
+and prevent an unconditional USB import at startup.
+
 ```bat
 :: 1) produce the folder build the installer packages
 python build.py --onedir
@@ -26,14 +43,15 @@ Output: `installer\Output\cyber-controller-v2.1.0-beta.1-windows-x64-setup.exe`.
 The adjacent `.exe.receipt.json` records the setup file's SHA-256, AppId, app name, folder name,
 and version. The build refuses an existing output file or receipt so it cannot bless a stale setup.
 
-CI does the same on every release (see `.github/workflows/build-release.yml`).
+If the wrapper reports missing or embedded radio modules, check the folder build options.
+Compiling the Inno script directly skips this check and the receipt.
 
 ## Check it
 ```bat
 python scripts\check_installer.py installer\Output\cyber-controller-v2.1.0-beta.1-windows-x64-setup.exe ^
     --expect-version 2.1.0-beta.1 --dir %TEMP%\cc-installer-check
 ```
-This installs silently into the folder you name, starts the installed app without a window and asks it
+This installs silently into the folder you name, checks both radio libraries, starts the installed app without a window and asks it
 for its pages, installs again over it, checks that nothing of the first install is left in `_internal`,
 checks that the installer refuses while the app runs, and uninstalls.
 The check first verifies the receipt and setup hash. It refuses a missing or mismatched receipt before
@@ -53,6 +71,10 @@ python scripts\check_installer.py <the installer> --expect-version 2.1.0-beta.1 
 `--app-id` only asserts the receipt's identity. It cannot select another identity for the check.
 Use a separate clean Windows computer for full first-launch, upgrade, and uninstall evidence.
 This machine has an existing production install, so a test-identity rehearsal here is not that proof.
+
+On that computer, also try a custom upgrade with both radio options cleared. Check that the
+app starts and that `_internal\bleak`, `_internal\winrt` and `_internal\usb` are absent.
+Repeat with each option alone, then run the full installer to restore both.
 
 ## Not done here (cert-gated)
 The installer is **not code-signed**. An unsigned installer still triggers SmartScreen until an **OV/EV

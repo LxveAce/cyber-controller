@@ -1,13 +1,6 @@
 ; Inno Setup registers the PyInstaller --onedir build in Installed apps.
-; Build it (after `python build.py --onedir` has produced dist\CyberController\):
-;   iscc /DMyAppVersion=2.1.0-beta.1 installer\cyber-controller.iss
-; Output: installer\Output\cyber-controller-vX.Y.Z-windows-x64-setup.exe
-;
-; A test build takes an identity of its own, so that installing it beside a real Cyber Controller
-; replaces nothing and its uninstaller removes nothing of the real one:
-;   iscc /DMyAppVersion=2.1.0-beta.1 "/DMyAppId={{<a new GUID>}" "/DMyAppName=Cyber Controller Test"
-;        /DMyAppDirName=CyberControllerTest installer\cyber-controller.iss
-; scripts/check_installer.py installs, upgrades and uninstalls a built installer and checks each.
+; Use scripts/build_installer.py to check the optional components before compilation and
+; write the receipt. See installer/README.md for production and test identities.
 ;
 ; This build is unsigned. SmartScreen may warn users. Signing installer\Output\*.exe
 ; with signtool and an OV/EV certificate is a separate step.
@@ -56,6 +49,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 DefaultDirName={autopf}\{#MyAppDirName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
+UsePreviousSetupType=no
 ; /NOICONS on the command line installs without Start-menu shortcuts. No page offers it.
 AllowNoIcons=yes
 ; The app holds this mutex while it runs (src/app.py). Setup and the uninstaller stop and ask for
@@ -75,6 +69,18 @@ ArchitecturesInstallIn64BitMode=x64compatible
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Messages]
+SelectComponentsLabel2=We recommend the full set because these versions are tested together. The libraries work offline with nothing to download later.
+
+[Types]
+Name: "full"; Description: "Full installation (recommended)"
+Name: "custom"; Description: "Custom installation"; Flags: iscustom
+
+[Components]
+Name: "core"; Description: "{#MyAppName}"; Types: full custom; Flags: fixed
+Name: "bluetooth"; Description: "Bluetooth LE (Bleak and Windows Runtime)"; Types: full
+Name: "usb"; Description: "USB radio support (PyUSB)"; Types: full
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
@@ -83,8 +89,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
-; The entire --onedir tree (CyberController.exe + _internal\). 'recursesubdirs' pulls in _internal\.
-Source: "..\dist\CyberController\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\CyberController\*"; DestDir: "{app}"; Excludes: "\_internal\bleak,\_internal\winrt,\_internal\usb"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\CyberController\_internal\bleak\*"; DestDir: "{app}\_internal\bleak"; Excludes: "__pycache__"; Components: bluetooth; Flags: ignoreversion recursesubdirs
+Source: "..\dist\CyberController\_internal\winrt\*"; DestDir: "{app}\_internal\winrt"; Excludes: "__pycache__"; Components: bluetooth; Flags: ignoreversion recursesubdirs
+Source: "..\dist\CyberController\_internal\usb\*"; DestDir: "{app}\_internal\usb"; Excludes: "__pycache__"; Components: usb; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

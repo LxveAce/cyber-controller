@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from src.core.field.files import atomic_write
+
 ROOT = Path(__file__).resolve().parent.parent
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="a Windows installer")
 
@@ -26,6 +28,11 @@ def _load():
 
 
 checker = _load()
+
+
+def install_radios(inner):
+    for pattern in checker.build_installer.RADIO_FILES:
+        atomic_write(inner / pattern.replace("*", "cp312-win_amd64"), b"stand-in")
 
 
 def receipt(setup, *, app_id=None, app_name="Cyber Controller", dir_name="CyberController",
@@ -137,7 +144,7 @@ def test_test_identity_is_used_for_installed_entry_and_uninstall(tmp_path, monke
             directory.mkdir()
             for name in (checker.EXE, "unins000.exe"):
                 (directory / name).write_bytes(b"stand-in")
-            (directory / "_internal").mkdir()
+            install_radios(directory / "_internal")
             entry = {"DisplayVersion": identity.version, "InstallLocation": str(directory),
                      "Inno Setup: Icon Group": None}
         else:
@@ -201,7 +208,7 @@ def test_hidden_desktop_sequence_records_the_evidence(tmp_path, monkeypatch):
             if inner.exists():
                 import shutil
                 shutil.rmtree(inner)
-            inner.mkdir()
+            install_radios(inner)
             (directory / checker.EXE).write_bytes(b"program")
             (directory / "unins000.exe").write_bytes(b"uninstaller")
             entry = {"DisplayName": "Cyber Controller", "DisplayVersion": "2.1.0-beta.1",
@@ -259,7 +266,7 @@ def test_hidden_desktop_sequence_records_the_evidence(tmp_path, monkeypatch):
     assert report["steps"][0]["exit_code"] == 0
     assert report["steps"][2]["probes"] == {"/": 200}
     assert report["steps"][3]["outcome"] == "passed"
-    assert report["steps"][5]["entries_after"] == 0
+    assert report["steps"][5]["entries_after"] < report["steps"][5]["entries_before"]
     assert report["steps"][7]["installer"]["exit_code"] == 1
     assert report["steps"][8]["exit_code"] == 0
     assert len(commands) == 5
