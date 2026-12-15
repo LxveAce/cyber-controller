@@ -3,6 +3,7 @@
 import asyncio
 from threading import Lock, Thread, current_thread
 from time import monotonic, time
+from uuid import UUID
 
 from src.core.field.files import BoundedTable
 from src.core.field.observation import Observation
@@ -11,6 +12,89 @@ _QUIET_SECONDS = 25
 _MAX_RESTARTS = 3
 _START_SECONDS = 10
 _STOP_SECONDS = 4
+_BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb"
+_SERVICE_DATA_TYPES = {2: 0x16, 4: 0x20, 16: 0x21}
+_SERVICE_LIST_TYPES = {2: 0x03, 4: 0x05, 16: 0x07}
+
+
+def _platform_sections(data):
+    platform = getattr(data, "platform_data", ()) or ()
+    raw = getattr(data, "raw_data", None), getattr(data, "raw_payload", None)
+    for item in (*raw, *platform):
+        if hasattr(item, "getScanRecord"):
+            record = item.getScanRecord()
+            if record is not None:
+                item = bytes(record.getBytes())
+        if isinstance(item, (bytes, bytearray, memoryview)):
+            offset = 0
+            while offset < len(item) and item[offset]:
+                end = offset + 1 + item[offset]
+                if end > len(item):
+                    break
+                yield item[offset + 1], item[offset + 2:end]
+                offset = end
+            if offset:
+                return
+        event = getattr(item, "adv", None)
+        if event is not None:
+            for section in getattr(event.advertisement, "data_sections", ()):
+                yield section.data_type, bytes(section.data)
+            return
+
+
+def _service_ids(values):
+    ids = []
+    for value in values:
+        text = str(value)
+        if len(text) in (4, 8):
+            text = text.zfill(8) + _BASE_UUID_SUFFIX
+        try:
+            uuid = UUID(text)
+        except ValueError:
+            continue
+        if str(uuid).endswith(_BASE_UUID_SUFFIX):
+            raw = uuid.bytes[2:4] if uuid.time_low <= 0xFFFF else uuid.bytes[:4]
+        else:
+            raw = uuid.bytes
+        ids.append((len(raw), raw, value))
+    return sorted(ids)
+
+
+def _rebuilt_sections(data):
+    """Order by manufacturer ID, then service data and UUID lists by width and ID, then local name.
+
+    A rebuilt payload is not byte-identical to what was on the air.
+    """
+    for company, value in sorted(getattr(data, "manufacturer_data", {}).items()):
+        if 0 <= company <= 0xFFFF:
+            yield 0xFF, company.to_bytes(2, "little") + value
+
+    services = getattr(data, "service_data", {})
+    for width, raw, key in _service_ids(services):
+        yield _SERVICE_DATA_TYPES[width], raw[::-1] + services[key]
+
+    ids = _service_ids(getattr(data, "service_uuids", ()))
+    for width, kind in _SERVICE_LIST_TYPES.items():
+        group = b"".join(raw[::-1] for size, raw, _ in ids if size == width)
+        if group:
+            yield kind, group
+
+    name = getattr(data, "local_name", None)
+    if name:
+        yield 0x09, name.encode("utf-8")
+
+
+def _advertisement_hex(data) -> str | None:
+    payload = bytearray()
+    for sections in (_platform_sections(data), _rebuilt_sections(data)):
+        for kind, value in sections:
+            if len(payload) + len(value) + 2 > 255:
+                return payload.hex() or None
+            payload.extend((len(value) + 1, kind))
+            payload.extend(value)
+        if payload:
+            return payload.hex()
+    return None
 
 
 def _observation(device, data) -> Observation:
@@ -27,6 +111,7 @@ def _observation(device, data) -> Observation:
         "rssi": data.rssi,
         "rssi_estimated": False,
         "mfgr_id": next(iter(getattr(data, "manufacturer_data", {})), None),
+        "advertisement_hex": _advertisement_hex(data),
         "rcois": "",
         "heard_at": now,
         "received_at": now,
@@ -127,7 +212,7 @@ class BleHostScanner:
                 except (AttributeError, TypeError, ValueError):
                     self._malformed += 1
                     return
-                reading = (row.rssi, row.name, row.mfgr_id, row.address_type)
+                reading = (row.rssi, row.name, row.mfgr_id, row.address_type, row.advertisement_hex)
                 previous = seen.get(row.address)
                 seen.put(row.address, {"last": last, "reading": reading})
                 if previous and previous["reading"] == reading:

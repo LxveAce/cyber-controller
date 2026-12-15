@@ -50,6 +50,8 @@ def test_advertisements_reach_the_hub_once_per_reading(host, monkeypatch):
         self.detect(SimpleNamespace(address="bad"), adv)
         self.detect(device, adv)
         self.detect(device, adv)
+        adv.manufacturer_data[0] = b"new"
+        self.detect(device, adv)
         adv.rssi = -62
         self.detect(device, adv)
         sent.set()
@@ -62,12 +64,67 @@ def test_advertisements_reach_the_hub_once_per_reading(host, monkeypatch):
     assert len(fake.callbacks) == 1 and fake.stopped == fake.callbacks
     adv.rssi = -60
     fake.callbacks[0](device, adv)
-    assert [row.rssi for row in rows] == [-63, -62]
+    assert [row.rssi for row in rows] == [-63, -63, -62]
+    assert rows[0].advertisement_hex == "07ff00006461746106094d65746572"
+    assert rows[1].advertisement_hex == "06ff00006e657706094d65746572"
     row = rows[0]
     assert isinstance(row, Observation) and row.kind == "ble"
     assert (row.address, row.address_type) == ("AB:CD:EF:01:23:45", "random")
     assert (row.name, row.mfgr_id, row.source.family) == ("Meter", 0, "host_ble")
     assert scanner.status()["malformed"] == 1
+
+
+def test_raw_payload_takes_priority_and_ends_at_a_complete_structure():
+    device = SimpleNamespace(address="11:22:33:44:55:66", name="Cached")
+    data = SimpleNamespace(rssi=-42)
+    assert ble_host._observation(device, data).advertisement_hex is None
+
+    prefix = bytes.fromhex("fdff3412") + bytes(250)
+    data.local_name = "A"
+    data.platform_data = (prefix + b"\x02\x09A",)
+    assert ble_host._observation(device, data).advertisement_hex == prefix.hex()
+
+    record = SimpleNamespace(getBytes=lambda: bytes.fromhex("0201060509"))
+    data.platform_data = (SimpleNamespace(getScanRecord=lambda: record),)
+    assert ble_host._observation(device, data).advertisement_hex == "020106"
+
+    data.platform_data = ()
+    data.manufacturer_data = {0x1234: bytes(251)}
+    assert ble_host._observation(device, data).advertisement_hex == "feff3412" + "00" * 251
+
+
+def test_windows_sections_keep_platform_order_and_unknown_types():
+    advertisement = SimpleNamespace(data_sections=[
+        SimpleNamespace(data_type=0xFE, data=b"\x01\x02"),
+        SimpleNamespace(data_type=0x01, data=b"\x06"),
+    ])
+    pair = SimpleNamespace(adv=SimpleNamespace(advertisement=advertisement), scan=None)
+    data = SimpleNamespace(platform_data=(object(), pair), local_name="Cached", rssi=-55)
+    device = SimpleNamespace(address="11:22:33:44:55:66")
+    assert ble_host._observation(device, data).advertisement_hex == "03fe0102020106"
+
+
+def test_rebuilt_payload_orders_complete_structures_and_uses_little_endian_ids():
+    device = SimpleNamespace(address="11:22:33:44:55:66")
+    custom = "00112233-4455-6677-8899-aabbccddeeff"
+    battery = "0000180f-0000-1000-8000-00805f9b34fb"
+    data = SimpleNamespace(
+        rssi=-42, local_name="é", manufacturer_data={0x1234: b"A", 1: b"B"},
+        service_data={custom: b"C", "12345678": b"D", battery: b"E", "180d": b"F"},
+        service_uuids=[custom, battery, "12345678", "180d"],
+    )
+    assert ble_host._observation(device, data).advertisement_hex == (
+        "04ff010042"
+        "04ff341241"
+        "04160d1846"
+        "04160f1845"
+        "06207856341244"
+        "1221ffeeddccbbaa9988776655443322110043"
+        "05030d180f18"
+        "050578563412"
+        "1107ffeeddccbbaa99887766554433221100"
+        "0309c3a9"
+    )
 
 
 @pytest.mark.parametrize("startup_stalls", [False, True])
