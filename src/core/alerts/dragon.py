@@ -136,7 +136,8 @@ class DragonLink:
                     self._queried.pop(port, None)
 
     def _on_event(self, event, port: str) -> None:
-        parser = self._ingestor.parser_for(port) if self._ingestor is not None else None
+        parser_for = getattr(self._ingestor, "parser_for", None)
+        parser = parser_for(port) if parser_for else None
         if not isinstance(parser, DragonDetectorProtocol):
             return
         self._query(port)

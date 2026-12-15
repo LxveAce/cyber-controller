@@ -33,7 +33,7 @@ def test_factory_attaches_to_its_hub_and_detaches_on_close(monkeypatch, tmp_path
         host="127.0.0.1", port=12345, audit=None, desktop_token=None)
     hub = app.config["cc_hub"]
     try:
-        assert len(hub.ingestor.observers) == 1
+        assert len(hub.ingestor.analyzers) == 1
         hub.ingestor.emit("ble_found", {"addr": "aa:bb:cc:dd:ee:ff", "rssi": -40})
         assert app.extensions["cc_analyzers"].ble.device_count == 1
     finally:

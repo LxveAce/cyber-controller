@@ -44,7 +44,7 @@ def test_route_is_authenticated_read_only_and_starts_empty(runtime):
     assert body["wifi"]["channels"] == [
         {"channel": channel, "count": 0, "strongest": None} for channel in range(1, 15)]
     assert client.post("/api/analyzers").status_code == 405
-    assert len(stream.observers) == 1
+    assert len(stream.analyzers) == 1
 
 
 def test_get_does_not_open_a_board_or_network(runtime, monkeypatch):
@@ -76,7 +76,7 @@ def test_app_recreation_detaches_old_observer(monkeypatch, tmp_path):
                            analyzer_ingestor=stream, clock=lambda: 101.0)
     try:
         stream.emit("ble_found", {"mac": "aa:bb:cc:dd:ee:ff", "rssi": -50})
-        assert len(stream.observers) == 1
+        assert len(stream.analyzers) == 1
         assert first.extensions["cc_analyzers"].ble.get("aa:bb:cc:dd:ee:ff").hits == 1
         assert second.extensions["cc_analyzers"].ble.get("aa:bb:cc:dd:ee:ff").hits == 1
     finally:

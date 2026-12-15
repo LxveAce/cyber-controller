@@ -14,6 +14,10 @@ class Stream:
     def remove_event_observer(self, observer):
         self.observers.remove(observer)
 
+    @property
+    def analyzers(self):
+        return [seen for seen in self.observers if "AnalyzerState" in seen.__qualname__]
+
     def emit(self, kind, data):
         for observer in tuple(self.observers):
             observer(SimpleNamespace(event_type=kind, data=data), "synthetic")
