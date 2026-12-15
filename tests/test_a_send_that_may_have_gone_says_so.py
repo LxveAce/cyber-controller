@@ -202,7 +202,7 @@ def test_a_command_the_port_took_none_of_is_still_an_error_with_no_record(rig, m
     response = rig.post("/api/command", {"port": "COM7", "command": "help"})
 
     assert response.status_code == 500
-    assert response.get_json() == {"error": "internal error sending command",
+    assert response.get_json() == {"error": NOTHING_SENT,
                                    "disposition": "definitely_not_written"}
     assert conn.wire == []
     assert _records(rig, "serial_command") == []
@@ -754,7 +754,8 @@ def test_a_take_back_that_fails_after_a_partial_write_leaves_the_command_may_hav
 
     assert conn.wire == ["he"]
     assert (response.status_code, response.get_json()) == (502, {
-        "status": "unknown", "port": "COM3", "error": MAY_HAVE_REACHED.replace("COM7", "COM3")})
+        "status": "unknown", "port": "COM3", "error": MAY_HAVE_REACHED.replace("COM7", "COM3"),
+        "disposition": "delivery_uncertain"})
     assert [d["not_known"] for d in _records(rig, "serial_command")] == ["help"]
 
 
@@ -1002,7 +1003,8 @@ def _broadcast(rig, _handlers, _monkeypatch):
 
 #: Each surface that sends a typed command, and what it says of one the port took no byte of.
 SURFACES = {
-    "the Console": (_console, (500, {"error": NOTHING_SENT_ON_COM3})),
+    "the Console": (_console, (500, {
+        "error": NOTHING_SENT_ON_COM3, "disposition": "definitely_not_written"})),
     "the terminal": (_terminal, [("serial_output", {
         "port": "COM3", "line": f"[{NOTHING_SENT_ON_COM3}]"})]),
     "Broadcast": (_broadcast, (0, 0, 1, [{"port": "COM3", "error": NOTHING_SENT_ON_COM3}])),

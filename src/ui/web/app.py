@@ -56,13 +56,12 @@ from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.deadman_auth import MOST_WRONG
 from src.core.device_manager import DeviceManager, UnlockMayHaveCounted, UnlockNotKnown
-from src.core.serial_handler import WriteDisposition
 from src.core.flash_engine import CRACK_SCRATCH_FOLDER, FlashEngine
 from src.core.lifecycle import CallbackScope, ScopeClosedError, dispatch_owned
 from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, MacroNotFound
 from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
-from src.core.serial_handler import WithheldLine
+from src.core.serial_handler import WithheldLine, WriteDisposition
 from src.core.target_freshness import summarize_freshness
 from src.protocols import resolve_protocol_name
 from src.security import web_lockout
@@ -125,7 +124,11 @@ def _world_outline_response(maps_dir: "Path | None" = None):
 _MAX_CONTENT_LENGTH = 256 * 1024
 _MAX_COMMAND_LEN = 256
 SENT_NOT_KNOWN = ("The command may have reached {port}. The write began and then failed, so the "
-                  "app cannot tell. Check the board before you send it again.")
+                  "app cannot tell. Check what the board printed in the Terminal. Do not send "
+                  "the command again until you know the board's state.")
+#: Only a serial receipt showing zero bytes makes it safe to suggest a retry.
+NOTHING_SENT = ("The app failed while sending to {port}, before any of the command reached the "
+                "port. The command was not sent. You can send it again.")
 #: A failed write may still count toward erasing the board. The failure also
 #: puts the connection in an error state, so the gate disappears until reconnect.
 GATE_NOT_KNOWN = (
@@ -3163,7 +3166,7 @@ def create_app(
                              "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
             log.exception("serial command failed on %s", port)
             if end is FailedWrite.NOT_WRITTEN:
-                return 500, {"error": "internal error sending command",
+                return 500, {"error": NOTHING_SENT.format(port=port),
                              "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
             return 502, {"status": "unknown", "port": port,
                          "error": SENT_NOT_KNOWN.format(port=port),

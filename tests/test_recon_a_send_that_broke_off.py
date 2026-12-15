@@ -16,6 +16,7 @@ from tests.test_a_send_that_may_have_gone_says_so import (
     GATED,
     MAY_HAVE_REACHED,
     NO_CHANNEL,
+    NOTHING_SENT,
     _gate_shows_as_the_line_goes,
     _Port,
     _raising,
@@ -23,8 +24,6 @@ from tests.test_a_send_that_may_have_gone_says_so import (
 )
 from tests.test_recon_radio import Survey
 from tests.test_web_send_gate import PROMPT_LINE, _creds, rig, settings  # noqa: F401
-
-NOT_WRITTEN = "internal error sending command"
 
 
 class _Recon:
@@ -114,7 +113,7 @@ ENDS = {
 }
 #: What the send's answer says for each end that sent nothing for sure, and for one that may
 #: have gone.
-SAID = {"refused": NO_CHANNEL, "gated": GATED, "not_written": NOT_WRITTEN,
+SAID = {"refused": NO_CHANNEL, "gated": GATED, "not_written": NOTHING_SENT,
         "may_have_gone": MAY_HAVE_REACHED}
 
 
@@ -235,8 +234,8 @@ ANSWERS = {
                                 "disposition": ALL}, None),
     "may have gone": (502, {"status": "unknown", "port": "COM3", "error": "It may have gone.",
                             "disposition": SOME}, (SendNotKnown, "It may have gone.")),
-    "no byte went": (500, {"error": NOT_WRITTEN, "disposition": NONE},
-                     (RadioRefused, NOT_WRITTEN)),
+    "no byte went": (500, {"error": NOTHING_SENT, "disposition": NONE},
+                     (RadioRefused, NOTHING_SENT)),
     "refused before the port": (400, {"error": "No active connection on COM3",
                                       "disposition": NONE},
                                 (RadioRefused, "No active connection on COM3")),
