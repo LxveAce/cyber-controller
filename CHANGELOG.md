@@ -670,6 +670,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - An update check with an invalid version or a full first release page without a newer eligible release reports an error instead of claiming the build is up to date.
 - A forced `PYWEBVIEW_GUI=mshtml` choice is named when the desktop falls back to a browser, without claiming that WebView2 is missing.
 - The Settings tab opens when an update has been checked and shows whether a beta, release candidate or final release is newer than the running version.
+- Settings and RuView now warn when a change is in use but was not written to disk, and show the file problem. Settings also shows the problem on load, before the first edit.
 
 ## [2.0.1] — 2026-09-04
 
