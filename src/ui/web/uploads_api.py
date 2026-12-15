@@ -79,6 +79,7 @@ def register(app, ctx):
     @app.route("/api/uploads/keys", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
+    @gate_api.refusals
     def uploads_key_save():
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload key")
         data = body()
@@ -92,6 +93,7 @@ def register(app, ctx):
     @app.route("/api/uploads/keys/<service>", methods=["DELETE"])
     @ctx.requires_auth
     @ctx.requires_csrf
+    @gate_api.refusals
     def uploads_key_delete(service):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload key")
         if service_name(service) is None:
@@ -113,6 +115,7 @@ def register(app, ctx):
 
     @app.route("/api/uploads/preview")
     @ctx.requires_auth
+    @gate_api.refusals
     def uploads_preview():
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload file")
         work = queue()
@@ -127,6 +130,7 @@ def register(app, ctx):
     @app.route("/api/uploads/queue", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
+    @gate_api.refusals
     def uploads_enqueue():
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload file")
         work = queue()

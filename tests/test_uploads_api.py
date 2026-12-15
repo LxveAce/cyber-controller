@@ -2,7 +2,6 @@ from types import SimpleNamespace
 
 from flask import Flask
 
-from src.ui.web import gate_api
 from src.ui.web.uploads_api import register
 
 
@@ -35,7 +34,6 @@ class Queue:
 def app_client(local=True):
     app = Flask(__name__)
     app.secret_key = "test"
-    app.register_error_handler(gate_api._Refused, lambda error: ({"error": "not_here"}, 403))
     queue = Queue()
     settings = {"uploads": {"wigle_token": "secret-value", "auto_upload": False}}
 

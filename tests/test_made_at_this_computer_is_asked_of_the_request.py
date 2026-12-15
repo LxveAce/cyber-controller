@@ -666,6 +666,10 @@ def field_row(route, method, path, body=None):
 
 
 FIELD = [
+    field_row("uploads_preview", "GET", "/api/uploads/preview?file=sample.csv&service=wigle"),
+    field_row("uploads_key_save", "POST", "/api/uploads/keys"),
+    field_row("uploads_key_delete", "DELETE", "/api/uploads/keys/wigle"),
+    field_row("uploads_enqueue", "POST", "/api/uploads/queue"),
     field_row("aircraft_viewer", "POST", "/api/aircraft/viewer"),
     field_row("aircraft_download", "GET", "/api/aircraft/captures/sample/csv"),
     field_row("aircraft_delete", "DELETE", "/api/aircraft/captures/sample"),
