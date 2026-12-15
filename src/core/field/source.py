@@ -1,0 +1,71 @@
+"""Origins of field data and the lifecycle shared by drive sources."""
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Protocol, runtime_checkable
+
+from .codec import (
+    Record, boolean, checked, choice, epoch, filename, identifier, integer,
+    mapping, note, optional, pattern, sequence, text,
+)
+
+
+class FileKind(StrEnum):
+    WIGLE = "wigle"
+    SUMMARY = "summary"
+    AIRCRAFT_CSV = "aircraft_csv"
+    AIRCRAFT_GZ = "aircraft_gz"
+    MESH_CSV = "mesh_csv"
+    MESH_GZ = "mesh_gz"
+    TRACK = "track"
+    AVR = "avr"
+    WAV = "wav"
+    RECON = "recon"
+    CC_JSON = "cc_json"
+    UNKNOWN = "unknown"
+
+
+sha256_digest = pattern(r"[0-9A-Fa-f]{64}")
+
+
+def _host_label(value):
+    if "/" in text(value) or "\\" in value or value.startswith((".", "~")):
+        raise ValueError("expected a host")
+    return value
+
+
+@dataclass(frozen=True)
+class SourceRef(Record):
+    family: str = checked(choice(
+        "host_wifi", "host_ble", "deepscan", "board", "qm_node", "qm_file",
+        "import", "sdr", "aircraft", "lora", "dragon",
+    ))
+    id: str = checked(identifier)
+    via: str = checked(text)
+    hops: int | None = checked(optional(integer))
+    air: bool = checked(boolean)
+
+
+@dataclass(frozen=True)
+class SourceFile(Record):
+    name: str = checked(filename)
+    kind: FileKind = checked(FileKind)
+    sha256: str = checked(sha256_digest)
+    bytes: int = checked(integer)
+    schema: str = checked(text)
+    preamble: dict[str, str] = checked(mapping(note))
+    imported_at: float = checked(epoch)
+    origin: str = checked(choice("upload", "folder", "handheld"))
+    host_label: str = checked(_host_label)
+    rows_ok: int = checked(integer)
+    rows_bad: int = checked(integer)
+    notes: tuple[str, ...] = checked(sequence(note))
+
+
+@runtime_checkable
+class DriveSource(Protocol):
+    def start(self, session_id: str | None, request: dict) -> dict: ...
+    def stop(self) -> dict: ...
+    def status(self) -> dict: ...
+    def cancel_all(self) -> None: ...
+    def close(self) -> None: ...
