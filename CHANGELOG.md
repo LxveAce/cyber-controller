@@ -646,6 +646,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Marauder action that uses a network number asks for a separate yes if a scan row was incomplete or a bare, different address line appeared beside a matching board answer. It says to stop the scan before checking again when a running scan may have printed the line. The yes repeats `info -a <number>` and sends if the address still matches and the doubt has not changed. Turning questions off in Safety skips the yes. A sent result and its audit record say that the number was sent under doubt. A whole contradictory answer still refuses the action.
 - If the first action write under that doubt has an unknown outcome, the route and audit say that the number may have been sent while the app could not be sure what it stands for.
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
+- A diagnostics report now hides an unquoted secret across a lone carriage return, through the next LF, CRLF or end of text. A board's separate CR-only line after a secret can be hidden too, because the report cannot tell it from the secret's continuation. A CRLF keeps the next line visible.
 
 ## [2.0.1] — 2026-09-04
 
