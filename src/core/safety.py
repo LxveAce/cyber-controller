@@ -274,7 +274,7 @@ def command_danger(command: str, firmware: str = "", relayed: str = "") -> str:
     own = _line_reading(command, get_protocol(firmware))
     if not relayed:
         return own
-    return worst_of(own, _line_reading(command, get_protocol(relayed)))
+    return worst_of(own, command_danger(command, relayed))
 
 
 def device_danger(command: str, device: Any) -> str:
