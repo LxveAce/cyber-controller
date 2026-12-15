@@ -676,6 +676,8 @@ FIELD = [
     field_row("alerts_recon", "POST", "/api/alerts/recon",
               {"action": "start", "sources": ["boards"]}),
     field_row("drive_start", "POST", "/api/drive/sessions", {"boards": {"device": "test"}}),
+    field_row("drive_file", "GET", "/api/drive/sessions/sample/files/export/sample.csv"),
+    field_row("drive_file_delete", "DELETE", "/api/drive/sessions/sample/files/export/sample.csv"),
     field_row("lora_listen", "POST", "/api/lora/listen"),
     field_row("qm_import_folder", "POST", "/api/qm/import/folder"),
     field_row("scanners_link", "POST", "/api/scanners/link"),

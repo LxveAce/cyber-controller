@@ -272,6 +272,7 @@ def register(app, ctx):
 
     @app.route("/api/drive/sessions/<id>/files/<group>/<name>")
     @ctx.requires_auth
+    @gate_api.refusals
     @_respond
     def drive_file(id, group, name):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "A saved drive file is selected")
@@ -287,6 +288,7 @@ def register(app, ctx):
     @app.route("/api/drive/sessions/<id>/files/<group>/<name>", methods=["DELETE"])
     @ctx.requires_auth
     @ctx.requires_csrf
+    @gate_api.refusals
     @_respond
     def drive_file_delete(id, group, name):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "A saved drive file is selected")
