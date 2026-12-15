@@ -24,6 +24,7 @@ from src.core.recon.model import Scan, scan_to_json
 from src.core.recon.nmap_xml import NmapXmlError
 from src.core.recon.radio_model import Sighting
 from src.core.recon.service import ReconBusy, ReconService
+from src.ui.web import gate_api
 
 IMPORT_MAX_BYTES = 64 * 1024 * 1024
 _READ_CHUNK = 256 * 1024
@@ -346,13 +347,15 @@ def _local_program_path(path: str) -> bool:
 def register(app, *, service: ReconService, requires_auth, requires_csrf, requires_csrf_header,
              audit: Callable[..., None], load_settings: Callable[[], dict],
              patch_settings: Callable[[dict], dict],
-             starting: Callable[[], ContextManager[bool]], local_only: bool) -> None:
+             starting: Callable[[], ContextManager[bool]], local_only: bool,
+             behind_proxy: bool) -> None:
     """Add the ``/api/recon`` routes to *app*.
 
     *starting* is entered around the start of a scan. It yields false once the app has begun
-    to close, and no scan is started then. *local_only* says the app is open to this computer
-    only. Choosing the program that is run as Nmap is allowed in that case alone: over a
-    network it would let a signed-in device pick any program on this computer and run it.
+    to close, and no scan is started then. Choosing the program that is run as Nmap is allowed
+    only when *local_only* says the app is open to this computer alone and the request was made
+    here, as ``gate_api.asked_here`` takes the two flags: from a device on the network, or
+    through a proxy, it would let that device pick any program on this computer and run it.
     """
 
     def refusals(view):
@@ -417,10 +420,9 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
         if not isinstance(data, dict) or set(data) - {"path", "_csrf"}:
             raise _invalid(
                 "path", "Send the path of the Nmap program, or an empty path to clear it.")
-        if not local_only:
-            return jsonify({"error": "local_only", "message":
-                            "The Nmap path can be set only while the app is open to this "
-                            "computer alone."}), 403
+        if not (local_only and gate_api.made_here(behind_proxy)):
+            return jsonify({"error": "local_only", "message": gate_api.only_here(
+                "The Nmap program is chosen", behind_proxy, local_only)}), 403
         path = _text(data, "path", limit=_MAX_TEXT, required=False).strip()
         if path:
             if not _local_program_path(path):

@@ -533,7 +533,8 @@ def create_app(
         requires_csrf_header=requires_csrf_header, audit=_audit,
         load_settings=lambda: app_settings.load_settings(),
         patch_settings=lambda changes: app_settings.patch_settings(changes),
-        starting=_starting_stoppable_work, local_only=bool(host_shell_loopback))
+        starting=_starting_stoppable_work, local_only=bool(host_shell_loopback),
+        behind_proxy=bool(trusted_proxy_ips))
 
     ruview_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
@@ -2899,17 +2900,19 @@ def create_app(
                 s.close()
         except OSError:
             lan_ip = ""
-        # Only reveal the generated password when the server is bound to LOOPBACK (the desktop deployment) —
-        # which is exactly the use case: the operator on THIS machine reads it here to type on their phone.
-        # If the server is LAN-exposed, never echo it: over the network it's a reusable credential handed to
-        # anyone who got one session, and without TLS it's cleartext on the wire. host_shell_loopback carries
-        # the bind's loopback-ness (set by the launcher).
-        reveal = bool(host_shell_loopback)
+        # Require both a loopback bind and a request made here. A proxy, tunnel or LAN
+        # session mustn't turn a session cookie into a reusable password, especially
+        # over cleartext HTTP.
+        reveal = bool(host_shell_loopback) and gate_api.made_here(bool(trusted_proxy_ips))
+        withheld = creds.generated_password is not None and not reveal
         return jsonify({
             "username": creds.username,
             "password": (creds.generated_password if reveal else None),
             "generated": creds.generated_password is not None,
             "revealed": reveal and creds.generated_password is not None,
+            "message": (gate_api.only_here("The generated web password is shown",
+                                           bool(trusted_proxy_ips), bool(host_shell_loopback))
+                        if withheld else None),
             "source": getattr(creds, "source", "env"),
             "lan_ip": lan_ip,
             "port": port,
@@ -2923,10 +2926,15 @@ def create_app(
     @requires_csrf
     def api_web_password():
         """Set/change the web login password from the UI (no env vars). The caller is already
-        authenticated, which authorizes the change; the new password is hashed (scrypt) and saved
-        owner-only, and takes effect immediately + on every future start. Optionally also renames the
-        login user. Sending ``{"reset": true}`` deletes the saved password so CC reverts to CC_WEB_PASS
-        or a one-time password on next start."""
+        authenticated and the request must be made at this computer, which together authorize the
+        change; the new password is hashed (scrypt) and saved owner-only, and takes effect
+        immediately + on every future start. Optionally also renames the login user. Sending
+        ``{"reset": true}`` deletes the saved password so CC reverts to CC_WEB_PASS or a one-time
+        password on next start."""
+        if not gate_api.made_here(bool(trusted_proxy_ips)):
+            return jsonify({"error": gate_api.only_here("The web login password is changed",
+                                                        bool(trusted_proxy_ips))
+                            + " Nothing was changed."}), 403
         from src.security import web_auth
         data = _json_body()
         if bool(data.get("reset")):
@@ -4122,6 +4130,11 @@ def create_app(
         @socketio.on("host_shell_open")
         def on_host_shell_open(_data=None) -> None:
             if not _socket_authed():
+                return
+            if not gate_api.made_here(bool(trusted_proxy_ips)):
+                refused = gate_api.only_here("The host shell opens", bool(trusted_proxy_ips))
+                emit("host_shell_output", {"text": f"[{refused} No shell was started.]\r\n"})
+                emit("host_shell_status", {"open": False})
                 return
             sid = request.sid
             with _sids_lock:

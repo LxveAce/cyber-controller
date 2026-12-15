@@ -581,7 +581,8 @@ def test_nothing_starts_once_the_app_has_begun_closing(tmp_path):
     recon_api.register(
         app, service=service, requires_auth=lambda f: f, requires_csrf=lambda f: f,
         requires_csrf_header=lambda f: f, audit=audit.record, load_settings=dict,
-        patch_settings=lambda changes: changes, starting=closing, local_only=True)
+        patch_settings=lambda changes: changes, starting=closing, local_only=True,
+        behind_proxy=False)
     app.secret_key = "test"
 
     response = app.test_client().post("/api/recon/scans", json=BUILTIN)

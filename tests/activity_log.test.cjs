@@ -505,9 +505,114 @@ test('from another computer the card says where the log is cleared, and stops of
   await p.press('Clear the log…');
   await p.press('Clear the log');
 
-  assert.ok(all(p.root, node => node.shown && node.own === log.ELSEWHERE).length === 1);
+  assert.ok(all(p.root, node => node.shown && node.own === 'x').length === 1);
   assert.ok(!p.shown('Clear the log…') && !p.shown('Clear the log'));
   assert.ok(p.shown('Check the chain'), 'reading and checking stay');
+});
+
+// A local browser reached the app through another hostname.
+const HERE_BY_ANOTHER_NAME = "The activity log is cleared only at this computer: in the app's own window, or in a " +
+  'browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost ' +
+  'with the same port.';
+
+async function clearedWith(answer) {
+  const p = await page({ answers: { '/api/activity-log/clear': answer } });
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  return p;
+}
+const footnotes = p => all(p.root, node => node.shown && node.className === 'footnote').map(node => node.own);
+
+test('a refusal here shows the words the app sent, with the address that works', async () => {
+  const p = await clearedWith({ status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } });
+  assert.deepEqual(footnotes(p), [HERE_BY_ANOTHER_NAME]);
+  assert.equal(p.said(), '');
+});
+
+test('a refusal here with no words of its own says where the log is cleared, as before', async () => {
+  for (const body of [{ error: 'not_here' }, { error: 'not_here', message: '' }, { error: 'not_here', message: null },
+    { error: 'not_here', message: ['a list'] }, { error: 'not_here', message: 7 },
+    { error: 'not_here', message: { said: 'an object' } }]) {
+    assert.deepEqual(footnotes(await clearedWith({ status: 403, body })), [log.ELSEWHERE], JSON.stringify(body));
+  }
+});
+
+test('the words a refusal sent are shown as text, never as markup', async () => {
+  const message = '<img src=x onerror="alert(1)"> & <b>bold</b>';
+  const p = await clearedWith({ status: 403, body: { error: 'not_here', message } });
+  assert.deepEqual(footnotes(p), [message]);
+  assert.deepEqual(all(p.root, node => 'innerHTML' in node), []);
+});
+
+test('an answer that is no refusal here leaves the card as it was', async () => {
+  for (const [answer, said] of [
+    [{ status: 403, body: { error: 'not_proved', message: HERE_BY_ANOTHER_NAME } }, ''],
+    [{ status: 500, body: { error: 'cleared_in_part', message: HERE_BY_ANOTHER_NAME } }, HERE_BY_ANOTHER_NAME],
+    ['no answer', 'The app did not answer. Nothing is known to have changed.']]) {
+    const p = await clearedWith(answer);
+    const note = all(p.root, node => node.className === 'footnote' && node.own === log.ELSEWHERE);
+    assert.equal(note.length, 1, JSON.stringify(answer));
+    assert.ok(!note[0].shown, JSON.stringify(answer));
+    assert.equal(p.said(), said, JSON.stringify(answer));
+  }
+});
+
+test('only words are taken for what the app said', async () => {
+  for (const message of [7, 0, { said: 'an object' }, ['a list'], true, '']) {
+    const what = JSON.stringify(message);
+    const refused = await clearedWith({ status: 409, body: { error: 'log_busy', message } });
+    assert.equal(refused.said(), 'The app refused and gave no reason.', what);
+
+    const cleared = await clearedWith({ status: 200, body: { ...CLEARED(3).body, message } });
+    assert.equal(cleared.said(), 'The log is cleared. 3 records went. The clear was recorded in the activity log.', what);
+
+    const read = await page({ shown: { ...KEPT, full: true, message } });
+    assert.equal(read.said(), 'The activity log is full. New activity may not be written.', what);
+  }
+});
+
+const fixedSentence = p => all(p.root, node => node.className === 'footnote' && node.own === log.ELSEWHERE);
+
+test('Refresh after a refusal here lets Clear ask again, and the next refusal says its own words', async () => {
+  let clear = { status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } };
+  const p = await page({ answers: { '/api/activity-log/clear': () => clear } });
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.deepEqual(footnotes(p), [HERE_BY_ANOTHER_NAME]);
+
+  await p.press('Refresh');
+  assert.deepEqual(footnotes(p), []);
+  assert.ok(p.shown('Clear the log…'));
+  assert.equal(fixedSentence(p).length, 1, 'the note does not hold its own sentence again');
+
+  clear = { status: 403, body: { error: 'not_here' } };
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.deepEqual(footnotes(p), [log.ELSEWHERE]);
+
+  await p.press('Refresh');
+  clear = { status: 403, body: { error: 'not_here', message: 'Another refusal.' } };
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.deepEqual(footnotes(p), ['Another refusal.']);
+  assert.ok(!p.shown('Clear the log…'));
+
+  await p.press('Refresh');
+  clear = CLEARED(3);
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.equal(p.said(), 'The log is cleared. 3 records went. The clear was recorded in the activity log.');
+  assert.deepEqual(footnotes(p), []);
+});
+
+test('a read of the log the page makes on its own leaves a refusal here as it was', async () => {
+  // The log is read from anywhere, and its answer does not say where it was asked.
+  const p = await clearedWith({ status: 403, body: { error: 'not_here', message: HERE_BY_ANOTHER_NAME } });
+  p.world.log = { ...KEPT, records: [] };
+  await p.card.refresh();
+  assert.deepEqual(p.rows(), []);
+  assert.deepEqual(footnotes(p), [HERE_BY_ANOTHER_NAME]);
+  assert.ok(!p.shown('Clear the log…'));
 });
 
 test('a log cleared only in part says what the app said', async () => {

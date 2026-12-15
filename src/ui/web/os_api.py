@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from flask import abort, jsonify, request, session
+from flask import jsonify, request, session
 
 from src.core.os_work import OSWorkService
 from src.ui.web import gate_api
@@ -12,11 +12,11 @@ def register(app, socketio, *, requires_auth, requires_csrf, body, local_only, b
     work = OSWorkService(lambda event: socketio.emit("os_work", event))
 
     def local_request():
-        if not local_only or not gate_api.made_here(behind_proxy):
-            abort(403)
+        gate_api.asked_here(local_only, behind_proxy, "The OS writer is used")
 
     @app.route("/api/os/choices")
     @requires_auth
+    @gate_api.refusals
     def os_choices():
         local_request()
         return jsonify(work.choices(session["csrf"]))
@@ -24,6 +24,7 @@ def register(app, socketio, *, requires_auth, requires_csrf, body, local_only, b
     @app.route("/api/os/work", methods=["POST"])
     @requires_auth
     @requires_csrf
+    @gate_api.refusals
     def os_start():
         local_request()
         data = body()
@@ -40,6 +41,7 @@ def register(app, socketio, *, requires_auth, requires_csrf, body, local_only, b
 
     @app.route("/api/os/work/status")
     @requires_auth
+    @gate_api.refusals
     def os_status():
         local_request()
         try:
@@ -50,6 +52,7 @@ def register(app, socketio, *, requires_auth, requires_csrf, body, local_only, b
     @app.route("/api/os/work/confirm", methods=["POST"])
     @requires_auth
     @requires_csrf
+    @gate_api.refusals
     def os_confirm():
         local_request()
         data = body()
@@ -66,6 +69,7 @@ def register(app, socketio, *, requires_auth, requires_csrf, body, local_only, b
     @app.route("/api/os/work/cancel", methods=["POST"])
     @requires_auth
     @requires_csrf
+    @gate_api.refusals
     def os_cancel():
         local_request()
         data = body()

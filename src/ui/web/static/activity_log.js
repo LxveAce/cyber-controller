@@ -47,6 +47,8 @@
   const TRIED = " The write began and then failed, so the app cannot tell whether it reached the board.";
 
   const said = value => (typeof value === "string" ? value : typeof value === "number" ? String(value) : "");
+  // Record values can be numbers. Only strings can supply a message.
+  const message = value => (typeof value === "string" ? value : "");
   const count = value => (Number.isInteger(value) && value >= 0 ? value : null);
   const many = (number, one) => number + " " + one + (number === 1 ? "" : "s");
   const on = d => (said(d.port) ? " on " + said(d.port) : "");
@@ -342,7 +344,7 @@
 
   function trailWarning(log) {
     if (!log || typeof log !== "object") return "";
-    if (said(log.message)) return said(log.message);
+    if (message(log.message)) return log.message;
     const gaps = [];
     if (log.full === true) gaps.push("The activity log is full. New activity may not be written.");
     if (log.not_written !== null && log.not_written !== undefined) {
@@ -499,8 +501,7 @@
     }
 
     const refusal = answer => (answer.status === 0 ? NO_ANSWER :
-      answer.data && typeof answer.data.message === "string" && answer.data.message ? answer.data.message :
-        "The app refused and gave no reason.");
+      (answer.data && message(answer.data.message)) || "The app refused and gave no reason.");
 
     /* Overlapping requests could replace the result of a clear. */
     function doing(work) {
@@ -518,7 +519,15 @@
       }));
     }
 
-    refreshButton.addEventListener("click", () => { checked.textContent = ""; say(""); refresh(); });
+    refreshButton.addEventListener("click", () => {
+      // A read works remotely too, so it cannot establish permission to clear.
+      // Keep a refusal until refresh, then let the next clear ask again.
+      elsewhere = false;
+      elsewhereNote.textContent = ELSEWHERE;
+      checked.textContent = "";
+      say("");
+      refresh();
+    });
     checkButton.addEventListener("click", () => {
       doing(() => ask("/api/activity-log/check", {}).then(answer => {
         checked.textContent = answer.ok ? verdict(answer.data) : refusal(answer);
@@ -539,7 +548,7 @@
           const statusWarning = recorded === "not_written" ?
             "The clear was not recorded in the activity log." : recorded === "unconfirmed" ?
               "The system did not confirm that the clear record is on disk." : "";
-          const nextWarning = said(answer.data.message) || statusWarning || trailWarning(answer.data);
+          const nextWarning = message(answer.data.message) || statusWarning || trailWarning(answer.data);
           if (nextWarning) warningText = nextWarning;
           say("The log is cleared." + (count(answer.data.removed) === null ? "" :
             " " + many(answer.data.removed, "record") + " went.") +
@@ -549,6 +558,7 @@
           say("The app may have cleared the log, but its answer could not be read. Refresh to see what remains.");
         } else if (answer.data && answer.data.error === "not_here") {
           elsewhere = true;
+          elsewhereNote.textContent = message(answer.data.message) || ELSEWHERE;
           clearing = false;
           say("");
         } else if (answer.data && answer.data.error === "not_proved") {
