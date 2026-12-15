@@ -78,7 +78,7 @@ function page(answer = {}, listed = { variants: EVERY_BUILD }) {
     socket: { on: (name, handler) => { handlers[name] = handler; } },
     notifyDesktop: (title, body) => notes.push([title, body]),
     replacePickerRows: () => {}, devicePickerRow: () => '',
-    setTimeout: fn => timers.push(fn), clearTimeout: () => {},
+    setTimeout: (fn, delay) => timers.push({ fn, delay }), clearTimeout: () => {},
   });
   context.ctx = context;
   vm.runInContext(source.slice(start, end), context);
@@ -347,6 +347,84 @@ const COMPLETE = { port: 'COM9', percent: 100, done: true, success: true, wrote:
 const FAILED = { port: 'COM9', percent: 0, done: true, success: false, wrote: true, verified: false,
   chip: 'esp32', choose_from: [], message: 'Flash failed' };
 
+function assertBootHelp(p) {
+  const callout = p.byId['fw-bootcallout'];
+  assert.equal(callout.style.display, '');
+  assert.match(callout.textContent, /hold BOOT/i);
+}
+
+test('download mode instructions are visible before confirming a flash', () => {
+  assert.match(template, /<details class="fw-help notebar" open>.*Hold BOOT/);
+  const p = page();
+  let prompt = '';
+  p.context.window.confirm = text => { prompt = text; return false; };
+  p.button.fire('click');
+  assert.match(prompt, /hold BOOT/i);
+  assert.deepEqual(p.posts, []);
+});
+
+for (const marker of ['Failed to connect', 'Wrong boot mode', 'No serial data received',
+  'Invalid head of packet', 'A fatal error occurred', 'Could not open', 'The board did not answer']) {
+  test(marker + ' in the output keeps BOOT help visible through the final failure', async () => {
+    const p = page();
+    p.button.fire('click');
+    await settle();
+    p.says('esptool: ' + marker + '.');
+    assertBootHelp(p);
+    p.says('[exit 2]');
+    assertBootHelp(p);
+    p.ends(FAILED);
+    assertBootHelp(p);
+  });
+
+  test(marker + ' in the outcome alone shows BOOT help', async () => {
+    const p = page();
+    p.button.fire('click');
+    await settle();
+    p.ends({ ...FAILED, message: 'Flash failed. ' + marker + '.' });
+    assertBootHelp(p);
+  });
+}
+
+test('a matching flash with no progress offers BOOT help after twelve seconds', async () => {
+  const request = { port: 'COM9', profile: 'Marauder', flash: 'abc12345' };
+  const p = page(request);
+  p.button.fire('click');
+  await settle();
+  assert.equal(p.byId['fw-bootcallout'].style.display, 'none');
+  assert.equal(p.timers[0].delay, 12000);
+  p.timers[0].fn();
+  assert.match(p.status()[0], /may not be in download mode/i);
+  assert.match(p.log().at(-1)[1], /hold BOOT and try again/i);
+  assertBootHelp(p);
+  p.ends({ ...COMPLETE, ...request });
+  assert.equal(p.byId['fw-bootcallout'].style.display, 'none');
+});
+
+test('progress cancels the timeout and a port error keeps its own advice alongside BOOT help', async () => {
+  const p = page();
+  p.button.fire('click');
+  await settle();
+  p.says('Connecting...');
+  p.timers[0].fn();
+  assert.equal(p.byId['fw-bootcallout'].style.display, 'none');
+  p.ends({ ...NO_ANSWER, not_read: 'no port', message: 'Could not open COM9' });
+  assert.match(p.byId['fw-bootcallout'].textContent, /serial monitor/);
+  assertBootHelp(p);
+});
+
+test('a download mode marker stays with its flash and clears on success', async () => {
+  const p = page();
+  p.button.fire('click');
+  await settle();
+  p.ends({ port: 'COM3', message: 'Wrong boot mode' });
+  assert.equal(p.byId['fw-bootcallout'].style.display, 'none');
+  p.says('Wrong boot mode');
+  assertBootHelp(p);
+  p.ends(COMPLETE);
+  assert.equal(p.byId['fw-bootcallout'].style.display, 'none');
+});
+
 test('the last word of a flash is in the log once, in the colour of how it ended', async () => {
   for (const [final, kind] of [[COMPLETE, 'ok'], [NO_ANSWER, 'er'], [ASKS, 'rx']]) {
     const p = page();
@@ -426,12 +504,9 @@ test('a flash with no port does not end the flash this card follows on its port'
   assert.deepEqual(p.notes, [['Flash complete', 'COM9 — Flash complete']]);
 });
 
-// The card follows a flash by the port it sent, not by the id the route answers with. So a
-// flash with no port, which sends its events under the name it is held under, is not heard by
-// the card that started it, and 12 seconds on the card tells the person to hold BOOT. That is why
-// no tool that takes no port is offered (tests/test_flash_backends.py). When the card follows
-// a flash by its id, this test and that one change together.
-test('a card that started a flash with no port hears none of it and then tells the person to hold BOOT', async () => {
+// The reply names Meshtastic while the request named Marauder. The returned flash ID
+// belongs to another profile, even if its events arrive before the timer fires.
+test('a mismatched flash reply stays visible without copy results or BOOT advice', async () => {
   const p = page({ status: 'flashing', port: '', profile: 'Meshtastic', flash: '5ca1ab1e' });
   p.button.fire('click');
   await settle();
@@ -440,7 +515,7 @@ test('a card that started a flash with no port hears none of it and then tells t
   assert.equal(p.timers.length, 1, 'the card waits for the first word of its flash');
 
   for (const event of WITH_NO_PORT) p.ends(event);
-  p.timers[0]();
+  p.timers[0].fn();
 
   assert.deepEqual(p.status(), ['The flash reply did not match the request.', 'var(--red)']);
   assert.equal(p.byId['fw-bootcallout'].style.display, 'none');

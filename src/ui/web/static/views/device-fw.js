@@ -270,8 +270,17 @@ window.CCViews["device-fw"] = function (ctx) {
     var current = {};
     var latest;
 
+    const bootHelp = "For manual download mode, hold BOOT, tap EN/RST once, then release BOOT when the board connects.";
+    const DL_MARKERS = ["failed to connect", "wrong boot mode", "no serial data received",
+                        "invalid head of packet", "a fatal error occurred", "could not open",
+                        "the board did not answer"];
+    function isDownloadModeFail(message) {
+      const line = (message || "").toLowerCase();
+      return DL_MARKERS.some(marker => line.includes(marker));
+    }
+
     const readHelp = new Map([
-      ["no answer", "The board did not answer. Check the port and USB data cable. Hold BOOT, tap EN/RST, then release BOOT when the board connects."],
+      ["no answer", "The board did not answer. Check the port and USB data cable. " + bootHelp],
       ["no port", "The port could not open. Close any serial monitor, reconnect the board and select its port."],
       ["no tool", "esptool could not start. Check its installation in Tools."],
       ["unknown chip", "The board answered. Check whether your esptool version supports this chip."],
@@ -294,12 +303,12 @@ window.CCViews["device-fw"] = function (ctx) {
         if (job.reset && d.wrote === true && d.verified === true) return resetNote.slice(7);
         return "";
       }
-      if (d.stopped && d.message && d.message.endsWith(resetAfterStop)) return resetAfterStop;
-      if (d.not_read === undefined && d.message === "Nothing was written. The board did not answer, " +
-          "so its chip is not known. Hold BOOT while you press Flash, and check the cable and the port.") {
-        return readHelp.get("no answer");
+      const advice = d.stopped && d.message && d.message.endsWith(resetAfterStop)
+        ? resetAfterStop : readHelp.get(d.not_read);
+      if (d.not_read !== "no answer" && (job.boot || isDownloadModeFail(d.message))) {
+        return advice ? advice + " " + bootHelp : bootHelp;
       }
-      return readHelp.get(d.not_read);
+      return advice;
     }
     // Keep the raw esptool output in the log. Only phase changes belong in the status line.
     function phaseOf(msg) {
@@ -321,7 +330,7 @@ window.CCViews["device-fw"] = function (ctx) {
     function renderProgress(job) {
       if (bar) bar.style.width = job.percent || "0";
       if (pctEl) pctEl.textContent = job.transfer || job.percent || "";
-      showHelp("");
+      showHelp(job.boot ? bootHelp : "");
       setStatusLine(job.status, "");
     }
 
@@ -366,7 +375,7 @@ window.CCViews["device-fw"] = function (ctx) {
           return sel.dataset.profile === profile;
         });
         var variant = picker ? picker.value : "";
-        if (!window.confirm("Flash " + profile + " to " + fwPort + "?\n\nThis overwrites the device firmware and cannot be undone mid-write.")) return;
+        if (!window.confirm("Flash " + profile + " to " + fwPort + "?\n\nThis overwrites the device firmware and cannot be undone mid-write.\n\n" + bootHelp)) return;
         var job = { profile: profile, port: fwPort, picker: picker, early: [], status: "Starting…" };
         latest = job;
         jobs.add(job);
@@ -381,7 +390,9 @@ window.CCViews["device-fw"] = function (ctx) {
             job.portless = answer.port === "";
             job.timer = setTimeout(function () {
               if (!job.timer || current !== job) return;
-              setStatusLine("Waiting for the first progress update…", "");
+              setStatusLine("No response yet — the board may not be in download mode.", "er");
+              showHelp(bootHelp);
+              appendLine(logEl, "er", "No progress yet. If the flash fails to connect, hold BOOT and try again, or reconnect the cable.");
             }, 12000);
             if ((answer.profile && answer.profile !== profile) || (answer.port && answer.port !== job.port)) {
               stopWatching(job);
@@ -419,6 +430,7 @@ window.CCViews["device-fw"] = function (ctx) {
       }
 
       var msg = d.message || "";
+      if (isDownloadModeFail(msg)) job.boot = true;
       if (/^\[(arriving|download)\]/.test(msg)) {
         job.status = "Downloading firmware…";
         var amount = msg.match(/\d+ MB (?:of \d+ MB|so far)$/);

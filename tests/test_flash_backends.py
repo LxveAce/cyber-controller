@@ -75,12 +75,8 @@ def test_each_backend_says_what_it_does_with_a_port():
         "sd-image": "none"}
 
 
-def test_no_tool_that_takes_no_port_is_offered_until_the_card_follows_a_flash_by_its_id():
-    # The workspace card follows a flash by the port it sent, and a flash with no port sends its
-    # events under the name it is held under, so the card that started one would hear none of
-    # them and would tell the person to hold BOOT while the copy may be done. The card has to
-    # follow a flash by the id in the route's answer first; when it does, this test and the
-    # one in firmware_card.test.cjs change with it.
+def test_no_tool_that_takes_no_port_is_offered_in_the_workspace():
+    # The card follows a matching reply by flash ID, but the picker still requires a port.
     assert [name for name, backend in BACKENDS.items()
             if backend.port == "none" and backend.offered] == []
 
