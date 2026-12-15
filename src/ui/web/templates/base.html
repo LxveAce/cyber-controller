@@ -85,7 +85,6 @@
         });
 
         socket.on('flash_progress', function(data) {
-            console.log('Flash progress:', data);
             if (typeof onFlashProgress === 'function') onFlashProgress(data);
         });
 

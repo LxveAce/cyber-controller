@@ -32,9 +32,10 @@
         <select id="variant-select" class="form-control">
             <option value="">No build chosen</option>
         </select>
-        <div id="variant-hint" class="form-hint">Pick a profile to list its board builds. With no
-            build chosen, the app uses the only build for the board's chip, and asks you to choose
-            when there are several.</div>
+        <template id="no-build"><option value="">No build chosen</option></template>
+        <div id="variant-hint" class="form-hint" role="status">Pick a profile to list its board builds.</div>
+        <div class="form-hint">With no build chosen, the app uses a sole build only if its checks
+            allow it. If several builds match, it asks you to choose.</div>
     </div>
 
     <button id="btn-flash" class="btn btn-accent btn-block">Flash</button>
@@ -42,7 +43,7 @@
     <div class="progress-container">
         <div class="progress-bar" id="flash-progress" style="width: 0%"></div>
     </div>
-    <div id="flash-status" class="flash-status"></div>
+    <div id="flash-status" class="flash-status" role="status"></div>
 
     <div class="log-container">
         <h3 class="log-title">Flash Log</h3>
@@ -53,99 +54,129 @@
 
 {% block scripts %}
 <script nonce="{{ csp_nonce }}">
-    // Populate the Board/Variant picker for the chosen profile. Variants come from the firmware's
-    // latest GitHub release (resolved server-side via the same engine the flash uses), so the page
-    // loads fast and only pays the network fetch when a profile is actually picked. On any failure
-    // (offline, profile has no download release) the picker stays at "No build chosen". The flash
-    // then takes the only build for the board's chip, or asks when there are several.
-    let variantReqSeq = 0;  // guards against a slow response for an older profile clobbering a newer one
-    function loadVariants() {
-        const profile = document.getElementById('profile-select').value;
-        const sel = document.getElementById('variant-select');
-        const hint = document.getElementById('variant-hint');
-        const NO_BUILD = '<option value="">No build chosen</option>';
-        sel.innerHTML = NO_BUILD;
-        if (!profile) return;
-        const seq = ++variantReqSeq;
-        sel.disabled = true;
-        hint.textContent = 'Loading board builds…';
-        fetch('/api/variants?profile=' + encodeURIComponent(profile))
-            .then(r => r.json())
-            .then(data => {
-                if (seq !== variantReqSeq) return;  // a newer profile pick already superseded this
-                sel.disabled = false;
-                const variants = (data && data.variants) || [];
-                if (!variants.length) {
-                    hint.textContent = 'This firmware lists no builds to choose from.';
-                    return;
-                }
-                for (const v of variants) {
-                    const opt = document.createElement('option');
-                    opt.value = v.name;
-                    opt.textContent = v.label ? (v.name + ' — ' + v.label) : v.name;
-                    sel.appendChild(opt);
-                }
-                hint.textContent = 'Choose the build for your board. With none chosen, the app asks '
-                    + 'when there are several for the board\'s chip.';
-            })
-            .catch(() => {
-                if (seq !== variantReqSeq) return;
-                sel.disabled = false;
-                hint.textContent = 'Could not list the builds (offline?).';
-            });
+    const portSelect = document.getElementById('port-select');
+    const profileSelect = document.getElementById('profile-select');
+    const variantSelect = document.getElementById('variant-select');
+    const hint = document.getElementById('variant-hint');
+    const initialHint = hint.textContent;
+    const btn = document.getElementById('btn-flash');
+    const logEl = document.getElementById('flash-log');
+    const statusEl = document.getElementById('flash-status');
+    const progressBar = document.getElementById('flash-progress');
+    const unknown = 'Flash result unknown. A write may have started. Check the board before retrying.';
+    let variantReqSeq = 0;
+    let job = null;
+
+    function showBuilds(builds) {
+        variantSelect.replaceChildren(document.getElementById('no-build').content.cloneNode(true));
+        for (const build of builds) {
+            if (!build || typeof build.name !== 'string' || !build.name) continue;
+            const opt = document.createElement('option');
+            opt.value = build.name;
+            opt.textContent = [build.name, build.label, build.chip, build.kept && 'Saved release ' + build.kept]
+                .filter(Boolean).join(' — ');
+            variantSelect.appendChild(opt);
+        }
     }
 
-    function startFlash() {
-        const port = document.getElementById('port-select').value;
-        const profile = document.getElementById('profile-select').value;
-        const variant = document.getElementById('variant-select').value;
-        const btn = document.getElementById('btn-flash');
-        const logEl = document.getElementById('flash-log');
-        const statusEl = document.getElementById('flash-status');
+    function releaseDetails(data) {
+        return [
+            data.not_asked && 'GitHub lookup skipped (' + data.not_asked + ').',
+            data.wait_until && 'Try again after ' + data.wait_until + '.',
+        ].filter(Boolean).join(' ');
+    }
 
-        if (!port || !profile) {
-            statusEl.textContent = 'Select both port and profile.';
-            statusEl.className = 'flash-status error';
-            return;
-        }
-
-        btn.disabled = true;
-        btn.textContent = 'Flashing...';
-        logEl.innerHTML = '';
-        statusEl.textContent = 'Starting flash...';
-        statusEl.className = 'flash-status';
-        document.getElementById('flash-progress').style.width = '0%';
-
-        fetch('/api/flash', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json', 'X-CSRF-Token': window.CSRF_TOKEN},
-            body: JSON.stringify({port: port, profile_id: profile, variant: variant}),
-        })
-        .then(r => r.json())
-        .then(data => {
-            if (data.error) {
-                statusEl.textContent = data.error;
-                statusEl.className = 'flash-status error';
-                btn.disabled = false;
-                btn.textContent = 'Flash';
+    async function loadVariants() {
+        const profile = profileSelect.value;
+        const seq = ++variantReqSeq;
+        showBuilds([]);
+        variantSelect.disabled = !!profile;
+        hint.textContent = profile ? 'Loading board builds…' : initialHint;
+        if (!profile) return;
+        try {
+            const response = await fetch('/api/variants?profile=' + encodeURIComponent(profile));
+            const data = await response.json();
+            if (seq !== variantReqSeq) return;
+            if (!response.ok || data.error || data.fetched !== true || !Array.isArray(data.variants)) {
+                hint.textContent = ['Could not list the builds.', data.error || data.problem, releaseDetails(data)]
+                    .filter(Boolean).join(' ');
+                return;
             }
-        })
-        .catch(err => {
-            statusEl.textContent = 'Request failed: ' + err;
-            statusEl.className = 'flash-status error';
-            btn.disabled = false;
-            btn.textContent = 'Flash';
-        });
+            showBuilds(data.variants);
+            const choice = data.variants.length ? 'Choose the build for your board.'
+                : data.problem ? '' : 'This firmware lists no builds to choose from.';
+            hint.textContent = [choice, data.problem,
+                data.asked && 'List from ' + data.asked + '.', releaseDetails(data)].filter(Boolean).join(' ');
+        } catch {
+            if (seq === variantReqSeq) hint.textContent = 'Could not list the builds.';
+        } finally {
+            if (seq === variantReqSeq) variantSelect.disabled = !!job;
+        }
+    }
+
+    function finishFlash(text, success = false) {
+        job = null;
+        btn.disabled = portSelect.disabled = profileSelect.disabled = variantSelect.disabled = false;
+        btn.textContent = 'Flash';
+        statusEl.textContent = text;
+        statusEl.className = success ? 'flash-status success' : 'flash-status error';
+        progressBar.style.width = success ? '100%' : '0%';
+    }
+
+    async function startFlash() {
+        if (job) return;
+        const port = portSelect.value;
+        const profile = profileSelect.value;
+        const variant = variantSelect.value;
+        if (!port || !profile) return finishFlash('Select both port and profile.');
+        if (!socket.connected) return finishFlash('Waiting for the progress connection. Try again when connected.');
+
+        const request = {profile, early: []};
+        job = request;
+        btn.disabled = portSelect.disabled = profileSelect.disabled = variantSelect.disabled = true;
+        btn.textContent = 'Flashing…';
+        logEl.textContent = '';
+        statusEl.textContent = 'Starting flash…';
+        statusEl.className = 'flash-status';
+        progressBar.style.width = '0%';
+
+        try {
+            const response = await fetch('/api/flash', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json', 'X-CSRF-Token': window.CSRF_TOKEN},
+                body: JSON.stringify({port, profile_id: profile, variant}),
+            });
+            const data = await response.json();
+            if (job !== request) return;
+            if (data.error) return finishFlash(data.error);
+            if (!response.ok || !hasFlashId(data) || data.profile !== profile ||
+                (data.port !== port && data.port !== '')) return finishFlash(unknown);
+
+            job = {flash: data.flash, profile, port: data.port};
+            statusEl.textContent = 'Waiting for flash progress…';
+            for (const event of request.early) onFlashProgress(event);
+            if (job && request.missedEnd) finishFlash(unknown);
+        } catch {
+            if (job === request) finishFlash(unknown);
+        }
+    }
+
+    function hasFlashId(data) {
+        return data && typeof data.flash === 'string' && data.flash.trim() !== '';
     }
 
     function onFlashProgress(data) {
-        const progressBar = document.getElementById('flash-progress');
-        const logEl = document.getElementById('flash-log');
-        const statusEl = document.getElementById('flash-status');
-        const btn = document.getElementById('btn-flash');
-
-        progressBar.style.width = data.percent + '%';
-
+        if (!job || !hasFlashId(data) || data.profile !== job.profile) return;
+        if (job.early) {
+            // The POST can return after the last event. Reserve room for endings on a noisy socket.
+            if (job.early.length < 128) job.early.push(data);
+            else if (data.done === true) {
+                if (job.early.length < 256) job.early.push(data);
+                else job.missedEnd = true;
+            }
+            return;
+        }
+        if (data.flash !== job.flash || (job.port && data.port !== job.port)) return;
         if (data.message) {
             const line = document.createElement('div');
             line.className = 'log-line';
@@ -153,24 +184,38 @@
             logEl.appendChild(line);
             logEl.scrollTop = logEl.scrollHeight;
         }
+        if (data.done !== true) {
+            const percent = Number.isFinite(data.percent) ? Math.max(0, Math.min(100, data.percent)) : 0;
+            progressBar.style.width = percent + '%';
+            statusEl.textContent = data.message || ('Flashing… ' + percent + '%');
+            return;
+        }
 
-        if (data.done) {
-            btn.disabled = false;
-            btn.textContent = 'Flash';
-            if (data.success) {
-                statusEl.textContent = 'Flash completed successfully.';
-                statusEl.className = 'flash-status success';
-            } else {
-                statusEl.textContent = data.message || 'Flash failed';
-                statusEl.className = 'flash-status error';
-            }
-        } else {
-            statusEl.textContent = data.message || ('Flashing... ' + data.percent + '%');
+        const written = data.success === true && data.wrote === true && !data.stopped;
+        const refused = data.success === false && data.wrote === false && data.verified === false;
+        let verdict = unknown;
+        if (written) verdict = data.verified === true ? 'Flashed and verified.' : 'Flashed. The write was not verified.';
+        if (refused) verdict = 'Nothing was written.';
+        finishFlash([verdict, (written || refused) && data.message, data.stopped && 'Stopped (' + data.stopped + ').',
+            data.chip && 'Chip ' + data.chip + '.',
+            data.not_read && 'Board read failed (' + data.not_read + ').',
+            data.mode && 'Mode ' + data.mode + '.', data.try_mode && 'Alternative mode ' + data.try_mode + '.',
+            data.release && 'Release ' + data.release + '.', data.kept_copy && 'Copy saved ' + data.kept_copy + '.',
+            releaseDetails(data)].filter(Boolean).join(' '), written);
+        if (refused && Array.isArray(data.choose_from) && data.choose_from.length) {
+            ++variantReqSeq;
+            showBuilds(data.choose_from);
+            hint.textContent = 'Choose the build for your board, then press Flash.';
+            variantSelect.focus();
         }
     }
 
-    // Moved off an inline onclick= for the strict nonce CSP.
-    document.getElementById('btn-flash').addEventListener('click', startFlash);
-    document.getElementById('profile-select').addEventListener('change', loadVariants);
+    socket.on('flash_busy', data => onFlashProgress({...data, done: true, success: false,
+        wrote: false, verified: false}));
+    socket.on('disconnect', () => {
+        if (job) finishFlash('Progress connection lost. ' + unknown);
+    });
+    btn.addEventListener('click', startFlash);
+    profileSelect.addEventListener('change', loadVariants);
 </script>
 {% endblock %}
