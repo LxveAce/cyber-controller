@@ -50,6 +50,7 @@ class Sender:
         self._lock = RLock()
         self._cancel = Event()
         self._busy = False
+        self._pending = None
         self._closed = False
         self._radio_key = None
         self._confirmed = False
@@ -59,12 +60,16 @@ class Sender:
         self._serial = 0
         self._messages = BoundedTable(100, lambda row: (row["time_utc"], row["id"]))
         self._wire = BoundedTable(100, lambda row: (row["time_utc"], row["id"]))
+        self._relays = BoundedTable(100, lambda row: (row["time_utc"], row["id"]))
         self._packet_ids = LiveRing(64)
         self._unsubscribe = ctx.hub.subscribe("mesh_packet", self._heard)
+        if service is not None:
+            service.set_transmit_hook(self._idle)
 
     def _heard(self, packet):
         wire = packet.decoded.get("id")
-        if not wire or packet.hops is None or packet.hops < 1:
+        relay = packet.decoded.get("relay")
+        if not wire or not relay:
             return
         with self._lock:
             row = self._wire.get((packet.network, wire))
@@ -72,7 +77,14 @@ class Sender:
                 return
             message = self._messages.get(row["id"])
             if message and message["state"] in ("sent", "heard"):
-                updated = replace(MeshMessage.from_json(message), state="heard", repeats=1,
+                seen = self._relays.get(row["id"])
+                peers = seen["peers"] if seen else frozenset()
+                if relay in peers:
+                    return
+                peers = peers | {relay}
+                self._relays.put(row["id"], {"id": row["id"],
+                                                   "time_utc": row["time_utc"], "peers": peers})
+                updated = replace(MeshMessage.from_json(message), state="heard", repeats=len(peers),
                                   detail="A relay copy was heard; delivery is unconfirmed")
                 self._messages.put(updated.id, updated.to_json())
 
@@ -109,8 +121,6 @@ class Sender:
             reason = "band"
         elif not _regional_turn(country, turn):
             reason = "band"
-        elif status.get("current", {}).get("freq_hz") != turn["freq_hz"]:
-            reason = "no turn"
         return {"ok": not reason, "reason": reason, "danger": safety.LAB_ONLY,
                 "frequency_hz": turn["freq_hz"] if turn else None,
                 "allowed_s": _BUDGET.get(country, 0), "used_s": used,
@@ -171,7 +181,7 @@ class Sender:
             return {"ok": False, "error": "permission"}
         try:
             body = identity.clean_message(text)
-            if not body or len(body) > 160:
+            if not body or len(body) > 240:
                 raise ValueError("message length")
             opts = self._ctx.load_settings().get("lora", {})
             profile, renamed = self._identity(opts)
@@ -187,14 +197,13 @@ class Sender:
             self._confirmed = True
             self._busy = True
             self._cancel.clear()
-        try:
-            result = self._send(network, body, profile, renamed)
-            if profile.get("_regenerated"):
-                result["identity_notice"] = "A new public identity replaced invalid saved data"
-            return result
-        finally:
+        result = self._send(network, body, profile, renamed)
+        if not result.get("id"):
             with self._lock:
                 self._busy = False
+        if profile.get("_regenerated"):
+            result["identity_notice"] = "A new public identity replaced invalid saved data"
+        return result
 
     def _send(self, network, body, profile, renamed):
         status = self._service.status()
@@ -245,57 +254,83 @@ class Sender:
             self._wire.put((turn["network"], wire_id), {"id": token, "time_utc": message.time_utc})
             reservation = (time.monotonic(), total)
             self._ledger.append(reservation)
+            self._pending = (turn, frames, durations, message, reservation, wire_id)
         self._ctx.audit("lora_send", network=turn["network"],
                         frequency_hz=turn["freq_hz"], bytes=len(body.encode("utf-8")))
+        self._service.remember_sent(turn["network"], wire_id)
+        return {"ok": True, "id": token, "state": "queued", "message": message.to_json()}
+
+    def _idle(self, radio, turn, remaining):
+        with self._lock:
+            pending = self._pending
+            if pending is None:
+                return
+            selected, frames, durations, message, reservation, _ = pending
+            expiry = 60 if len(self._service.status()["turns"]) == 1 else 90
+            if time.monotonic() - reservation[0] > expiry:
+                self._settle(pending, 0, "expired")
+                return
+            if (selected["network"], selected["label"], selected["freq_hz"]) != (
+                turn["network"], turn["label"], turn["freq_hz"]
+            ):
+                return
+            if time.monotonic() - self._last_group < 3:
+                return
+            if remaining < 1.5 * sum(durations) + 0.2 * len(frames):
+                return
+        permission = self.permission(selected["label"] if selected["network"] == "meshtastic" else "meshcore")
+        if not permission["ok"] or self._service.radio() is not radio or self._cancel.is_set():
+            self._settle(pending, 0, "stopped" if self._cancel.is_set() else "permission")
+            return
+        with self._lock:
+            if self._pending is not pending:
+                return
+            self._messages.put(message.id, replace(message, state="sending").to_json())
         sent = 0
         reason = ""
-        radio = self._service.radio()
-        with self._lock:
-            pause = max(0, 3 - (time.monotonic() - self._last_group))
-        if pause:
-            self._cancel.wait(pause)
+        attempted = 0
         try:
-            with self._service.radio_lock:
-                if self._cancel.is_set() or radio is None or self._service.radio() is not radio:
+            power = self._ctx.load_settings().get("lora", {}).get("tx_dbm", 17)
+            if type(power) is not int or power not in (10, 17, 22):
+                power = 10
+            power = min(power, getattr(radio, "_max_dbm", 10))
+            for frame, duration in zip(frames, durations):
+                if self._cancel.is_set():
                     reason = "stopped"
-                elif not self.permission(network)["ok"]:
-                    reason = "permission"
-                elif self._service.status().get("current", {}).get("freq_hz") != turn["freq_hz"]:
-                    reason = "no turn"
-                else:
-                    self._messages.put(token, replace(message, state="sending").to_json())
-                    power = self._ctx.load_settings().get("lora", {}).get("tx_dbm", 17)
-                    if type(power) is not int or power not in (10, 17, 22):
-                        power = 10
-                    power = min(power, getattr(radio, "_max_dbm", 10))
-                    for frame, duration in zip(frames, durations):
-                        if self._cancel.is_set():
-                            reason = "stopped"
-                            break
-                        result = radio.transmit(frame, power, max(0.1, 1.5 * duration + 0.1))
-                        if not result.get("sent"):
-                            reason = result.get("reason", "unknown")
-                            break
-                        sent += 1
+                    break
+                started = time.monotonic()
+                result = radio.transmit(frame, power, max(0.1, 1.5 * duration + 0.1),
+                                        cancel=self._cancel)
+                if not result.get("sent"):
+                    reason = result.get("reason", "unknown")
+                    if reason == "timeout":
+                        attempted = 1.5 * duration
+                    elif result.get("left"):
+                        attempted = min(1.5 * duration, time.monotonic() - started)
+                    break
+                sent += 1
         except (OSError, RuntimeError, ValueError):
             reason = "unknown"
+            attempted = durations[sent] if sent < len(durations) else 0
+        self._settle(pending, sent, reason, attempted)
+
+    def _settle(self, pending, sent, reason, attempted=0):
+        turn, frames, durations, message, reservation, _ = pending
         with self._lock:
-            attempted = 0
-            if sent < len(durations) and reason not in ("stopped", "no turn", "permission"):
-                attempted = durations[sent] * (1.5 if reason == "timeout" else 1)
             charged = sum(durations[:sent]) + attempted
             self._ledger = [entry for entry in self._ledger if entry is not reservation]
             if charged:
                 self._ledger.append((time.monotonic(), charged))
                 self._last_group = time.monotonic()
-            if is_mt and sent > 0 and len(frames) > 1:
+            if turn["network"] == "meshtastic" and sent > 0 and len(frames) > 1:
                 self._announced[turn["label"]] = time.monotonic()
             state = "sent" if not reason else "unknown" if reason == "unknown" else "failed"
-            current = self._messages.get(token)
+            current = self._messages.get(message.id)
             final = replace(MeshMessage.from_json(current), state=state, detail=reason)
-            self._messages.put(token, final.to_json())
-        return {"ok": state == "sent", "id": token, "state": state, "reason": reason,
-                "message": final.to_json()}
+            self._messages.put(message.id, final.to_json())
+            if self._pending is pending:
+                self._pending = None
+                self._busy = False
 
     def messages(self):
         with self._lock:
@@ -304,11 +339,17 @@ class Sender:
 
     def cancel_all(self):
         self._cancel.set()
+        with self._lock:
+            pending = self._pending
+        if pending is not None and self._messages.get(pending[3].id)["state"] == "queued":
+            self._settle(pending, 0, "stopped")
 
     def close(self):
         with self._lock:
             self._closed = True
         self.cancel_all()
+        if self._service is not None:
+            self._service.set_transmit_hook(None)
         self._unsubscribe()
 
 
