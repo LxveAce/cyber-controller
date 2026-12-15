@@ -2,6 +2,7 @@
 
 import re
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from threading import Event, RLock, Thread, current_thread
 
@@ -78,9 +79,23 @@ def _page(ring, cursor, limit):
     return Page(rows, page.next_cursor, page.dropped + len(page.rows) - len(rows))
 
 
+def _relay_id(network: str, payload: bytes, hops: int | None) -> str | None:
+    """Read relay evidence only from a decoded copy of a local message."""
+    if network == "meshtastic":
+        if hops or payload[15] != payload[4]:
+            return payload[15:16].hex()
+    elif network == "meshcore" and hops:
+        offset = 5 if payload[0] & 3 == 0 else 1
+        width = 1 + (payload[offset] >> 6)
+        end = offset + 1 + width * hops
+        return payload[end - width:end].hex()
+    return None
+
+
 class _Feed:
-    def __init__(self, own_id=None):
+    def __init__(self, own_id=None, *, sent=None):
         self.own_id = own_id
+        self.sent = sent
         self.peers = {}
         self.changes = 0
         self.dropped = 0
@@ -160,6 +175,10 @@ class _Feed:
         # Packets may be journalled. Only the in-memory chat holds message bodies.
         decoded = {k: data[k] for k in ("name", "short_name", "role", "public_key", "position",
                                         "via_mqtt", "id", "net_id", "operator", "exact") if k in data}
+        echo = ("id" in data and self.sent is not None
+                and (network, data["id"]) in self.sent.items())
+        if echo:
+            decoded["relay"] = _relay_id(network, payload, data.get("hops"))
         self.received += 1
         packet = MeshPacket(
             self.received, now, network, turn["freq_hz"], turn["sf"], turn["bw_hz"],
@@ -167,6 +186,8 @@ class _Feed:
         )
         name = data.get("name") or data.get("short_name") or known or data.get("sender", "")
         self.packets.add(dict(packet.to_json(), name=name))
+        if echo:
+            return packet, None
         if attached and data.get("text"):
             self._message(packet, data, known)
         if not node or data.get("via_mqtt"):
@@ -208,7 +229,10 @@ class LoraService:
         self._lock = RLock()
         self._lifecycle = RLock()
         self.radio_lock = RLock()
-        self._feed = _Feed()
+        self._transmit_hook = None
+        # Late relays can arrive after the panel has closed and reopened.
+        self._sent = LiveRing(100)
+        self._feed = _Feed(sent=self._sent)
         self._thread = self._radio = self._turn = self._session_id = None
         self._radio_id = self._reason = ""
         self._turns = []
@@ -256,7 +280,7 @@ class LoraService:
                 return {"ok": False, "reason": "radio setup failed"}
 
             with self._lock:
-                self._feed = _Feed(own_id)
+                self._feed = _Feed(own_id, sent=self._sent)
                 self._session_id, self._radio_id = session_id, radio_id
                 self._turns, self._turn = turns, turns[0]
                 self._located = False
@@ -271,6 +295,15 @@ class LoraService:
                     self._thread = None
                     self._finish("listener unavailable")
                 return self.status()
+
+    def set_transmit_hook(self, hook: Callable[[Sx1262, dict, float], None] | None) -> None:
+        """Offer the sender an idle radio, the active profile and seconds left in this turn."""
+        with self._lock:
+            self._transmit_hook = hook
+
+    def remember_sent(self, network: str, wire_id: str) -> None:
+        """Keep an outgoing text's wire ID out of incoming chat, including late echoes."""
+        self._sent.add((network, wire_id))
 
     def _listen(self):
         reason = ""
@@ -290,16 +323,21 @@ class LoraService:
                 _configure(radio, self._turn)
 
             plan = plans.ListeningPlan()
-            plan.replan(self._turns, time.monotonic())
+            started = time.monotonic()
+            plan.replan(self._turns, started)
             offset = 0
             while not self._stop.is_set():
                 with self.radio_lock:
-                    turn = plan.current(time.monotonic())
+                    now = time.monotonic()
+                    turn = plan.current(now)
                     if turn is not self._turn:
+                        started = now
                         _configure(self._radio, turn)
                         with self._lock:
                             self._turn = turn
                     frame = self._radio.receive(0.2)
+                    if frame is None:
+                        self._idle(turn, started)
                 if self._stop.is_set():
                     break
                 if frame is None and not self._waiting():
@@ -328,6 +366,17 @@ class LoraService:
         finally:
             self._finish(reason)
 
+    def _idle(self, turn: dict, started: float) -> None:
+        with self._lock:
+            hook = self._transmit_hook
+            radio = self.radio()
+        if hook is None or radio is None or turn.get("receive_only"):
+            return
+        dwell = turn["dwell_s"]
+        remaining = started + dwell - time.monotonic() if dwell else float("inf")
+        if remaining > 0:
+            hook(radio, dict(turn), remaining)
+
     def _finish(self, reason):
         with self._lock:
             radio, self._radio = self._radio, None
@@ -348,7 +397,7 @@ class LoraService:
                     self._thread.join()
                     self._thread = None
             with self._lock:
-                self._feed = _Feed()
+                self._feed = _Feed(sent=self._sent)
                 return {"ok": True, "reason": self._reason}
 
     def cancel_all(self):
@@ -358,6 +407,7 @@ class LoraService:
         with self._lifecycle:
             if not self._closed:
                 self._closed = True
+                self.set_transmit_hook(None)
                 self._unsubscribe()
                 self.stop()
 

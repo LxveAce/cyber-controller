@@ -70,11 +70,76 @@ def test_public_feed_and_stop(listener, monkeypatch):
     assert not service.chat().rows and service.radio() is None
 
 
+def test_transmit_hook_waits_for_an_idle_active_turn(listener, monkeypatch):
+    service, _, radio, frames, _ = listener
+    clock = Mock(return_value=100)
+    monkeypatch.setattr(session, "time", SimpleNamespace(monotonic=clock, time=session.time.time))
+    offered = Queue()
+    receive = radio.receive
+
+    def advance(timeout):
+        if radio.receive.call_count == 1:
+            return RxFrame(b"busy", -80, 1)
+        if radio.receive.call_count == 2:
+            clock.return_value = 130
+            return None
+        clock.return_value = 131
+        return receive(timeout)
+
+    def ready(device, turn, remaining):
+        service.set_transmit_hook(None)
+        offered.put((device, turn, remaining))
+
+    radio.receive = Mock(side_effect=advance)
+    service.set_transmit_hook(ready)
+    frames.put(None)
+    status = service.start(None, {"country": "US"})
+    device, turn, remaining = offered.get(timeout=2)
+    assert device is radio and turn == status["turns"][1] and remaining == 29
+    assert radio.configure.call_count == 2
+    assert service.status()["packets"] == 1
+
+
+def test_echo_reaches_packet_subscribers_but_not_chat(listener, monkeypatch):
+    service, ctx, _, frames, _ = listener
+    packets = Queue()
+    ctx.hub.subscribe("mesh_packet", packets.put)
+    channel = next(iter(session.meshtastic_air._PUBLIC_HASHES))
+    monkeypatch.setattr(session.meshtastic_air, "_decrypt", lambda *_: b"\x08\x01\x12\x05hello")
+    service.start(None, {"country": "US", "networks": ["meshtastic"]})
+    service.remember_sent("meshtastic", "0000004d00000001")
+    for packet_id in (1, 2):
+        raw = struct.pack("<IIIBBxB", 42, 77, packet_id, 0x20, channel, 0xab)
+        frames.put(RxFrame(raw + b"body", -90, 3))
+        packet = packets.get(timeout=2)
+        if packet_id == 1:
+            assert packet.decoded["relay"] == "ab" and not service.chat().rows
+    assert service.status()["incoming"] == 1
+    assert service.chat().rows[0]["text"] == "hello"
+
+    service.stop()
+    service.start(None, {"country": "US", "networks": ["meshcore"]})
+    text = {"id": "0000004d00000001", "text": "hello"}
+    monkeypatch.setattr(session.meshcore, "_public_text", lambda _: text)
+    frame = RxFrame(b"\x15\x42\x11\x22\x33\x44body", -90, 3)
+    frames.put(frame)
+    packets.get(timeout=2)
+    assert service.status()["incoming"] == 1
+    text["id"] = "0123456789abcdef"
+    service.remember_sent("meshcore", text["id"])
+    frames.put(frame)
+    assert packets.get(timeout=2).decoded["relay"] == "3344"
+    assert service.status()["incoming"] == 1
+
+
 def test_drive_waits_then_keeps_unplaced_sightings(listener):
     service, ctx, _, frames, position = listener
     nodes = Queue()
     ctx.hub.subscribe("mesh_node", nodes.put)
     request = {"country": "US", "networks": ["meshtastic"]}
+    hook = Mock()
+    service.set_transmit_hook(hook)
+    frames.put(None)
     assert service.start("trip", request)["waiting_for_fix"]
     assert service.radio() is None
     position.current.return_value = Fix(1, 12, 13, None, None, None, None, 5,
@@ -89,6 +154,7 @@ def test_drive_waits_then_keeps_unplaced_sightings(listener):
     assert node.best.lat is None and node.best.rssi == -55
     assert node.closest.rssi == -80 and node.furthest.rssi == -95
     assert node.closest.lat == 12
+    hook.assert_not_called()
 
 
 def test_companion_cap_and_unsubscribe(listener):
