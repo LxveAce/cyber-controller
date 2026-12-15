@@ -1,1 +1,50 @@
-[]
+[
+  {
+    "countries": ["US", "CA", "MX"],
+    "region_code": 1,
+    "slots_hz": [902000000, 928000000],
+    "meshcore": {"freq_hz": 910525000, "bw_hz": 62500, "sf": 7, "cr": 5},
+    "lorawan_hz": 903900000
+  },
+  {
+    "countries": [
+      "GB", "DE", "FR", "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI",
+      "GR", "HU", "IS", "IE", "IT", "LV", "LI", "LT", "LU", "MT", "NL", "NO",
+      "PL", "PT", "RO", "SK", "SI", "ES", "SE", "CH"
+    ],
+    "region_code": 3,
+    "slots_hz": [869400000, 869650000],
+    "meshcore": {"freq_hz": 869618000, "bw_hz": 62500, "sf": 8, "cr": 8},
+    "lorawan_hz": 868100000
+  },
+  {
+    "countries": ["AU"],
+    "region_code": 6,
+    "slots_hz": [915000000, 928000000],
+    "meshcore": {"freq_hz": 915800000, "bw_hz": 250000, "sf": 10, "cr": 5},
+    "lorawan_hz": 916800000
+  },
+  {
+    "countries": ["NZ"],
+    "region": "NZ",
+    "slots_hz": [915000000, 928000000],
+    "meshcore": {"freq_hz": 917375000, "bw_hz": 62500, "sf": 7, "cr": 5},
+    "lorawan_hz": 916800000
+  },
+  {
+    "countries": ["KR"],
+    "region_code": 7,
+    "slots_hz": [920000000, 923000000],
+    "lorawan_hz": 922100000
+  },
+  {
+    "countries": ["BR"],
+    "region_code": 26,
+    "slots_hz": [902000000, 907500000],
+    "meshcore": {"freq_hz": 923125000, "bw_hz": 62500, "sf": 8, "cr": 8, "receive_only": true},
+    "lorawan_hz": 916800000
+  },
+  {"countries": ["JP"], "region_code": 5, "slots_hz": [920500000, 923500000]},
+  {"countries": ["TW"], "region_code": 8, "slots_hz": [920000000, 925000000]},
+  {"countries": ["IN"], "region_code": 10, "slots_hz": [865000000, 867000000]}
+]
