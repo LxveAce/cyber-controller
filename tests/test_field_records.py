@@ -22,6 +22,9 @@ SOURCE = SourceRef("host_wifi", "adapter", "", None, False)
 ADDRESS = "02:00:11:22:33:44"
 FIX = Fix(100.0, 1.0, -2.0, None, 3.0, None, 0.4, None, "3d", 6, "gpsd", True)
 FRAME = FrameEvent("probe", ADDRESS, None, 1, 2412, -50, 1, {"tier": 2}, 100.0, SOURCE)
+BLE = Observation("ble", ADDRESS, "public", "", None, "", None, None, None, "", -65,
+                  False, None, None, "", 100, 101, None, None, None, None,
+                  SourceRef("host_ble", "adapter", "", None, False), None, 1)
 
 
 def test_field_records_round_trip_through_json():
@@ -69,6 +72,39 @@ def test_field_records_round_trip_through_json():
     for record in records:
         data = json.loads(json.dumps(record.to_json(), allow_nan=False))
         assert type(record).from_json(dict(data, extra=True)) == record
+
+
+@pytest.mark.parametrize("record, field, limit", [
+    (FRAME, "frame_hex", 1024),
+    (BLE, "advertisement_hex", 255),
+])
+def test_optional_evidence_survives_old_rows_and_full_size_pages(record, field, limit):
+    legacy = record.to_json()
+    assert legacy.pop(field) is None
+    assert type(record).from_json(legacy) == record
+
+    evidence = "aF" * limit
+    enriched = replace(record, **{field: evidence})
+    page = Page([enriched.to_json()], 1, 0)
+    row = Page.from_json(json.loads(json.dumps(page.to_json()))).rows[0]
+    assert row[field] == evidence
+    assert type(record).from_json(row) == enriched
+
+    for bad in ("a", "zz", "00 11", 12, evidence + "00"):
+        with pytest.raises(ValueError):
+            replace(record, **{field: bad})
+        with pytest.raises(ValueError):
+            type(record).from_json(legacy | {field: bad})
+
+
+def test_advertisements_are_bluetooth_only_and_detail_stays_short():
+    assert replace(BLE, kind="bt", advertisement_hex="00").advertisement_hex == "00"
+    with pytest.raises(ValueError):
+        replace(BLE, kind="wifi", advertisement_hex="00")
+    with pytest.raises(ValueError):
+        FrameEvent.from_json(dict(FRAME.to_json(), detail={"raw": "aa" * 81}))
+    with pytest.raises(ValueError):
+        Page.from_json(Page([{"note": "a" * 161}], 1, 0).to_json())
 
 
 def test_invalid_and_missing_values_are_refused():

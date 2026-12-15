@@ -2,7 +2,7 @@
 
 import math
 import re
-from dataclasses import dataclass, field, fields
+from dataclasses import MISSING, dataclass, field, fields
 from enum import StrEnum
 from typing import Self
 
@@ -64,6 +64,14 @@ def hexbytes(value, limit: int = 64) -> str:
     if not re.fullmatch(r"(?:[0-9A-Fa-f]{2})*", text(value, limit * 2)):
         raise ValueError("invalid hex bytes")
     return value
+
+
+def frame_hex(value) -> str | None:
+    return None if value is None else hexbytes(value, 1024)
+
+
+def advertisement_hex(value) -> str | None:
+    return None if value is None else hexbytes(value, 255)
 
 
 def boolean(value) -> bool:
@@ -168,9 +176,9 @@ def json_value(value, depth=0):
     return scalar(value)
 
 
-def checked(parse):
-    """Attach a JSON reader to a required dataclass field."""
-    return field(metadata={"parse": parse})
+def checked(parse, *, default=MISSING):
+    """Attach a JSON reader to a dataclass field."""
+    return field(default=default, metadata={"parse": parse})
 
 
 def _encode(value):
@@ -202,11 +210,18 @@ class Record:
         return cls(**values)
 
 
+_ROW_READERS = {"frame_hex": frame_hex, "advertisement_hex": advertisement_hex}
+
+
 def _rows(values):
     if not isinstance(values, list):
         raise ValueError("expected a list of rows")
-    read_row = mapping(json_value)
-    return [read_row(row) for row in values]
+    rows = []
+    for row in values:
+        if not isinstance(row, dict):
+            raise ValueError("expected a row object")
+        rows.append({text(k): _ROW_READERS.get(k, json_value)(v) for k, v in row.items()})
+    return rows
 
 
 @dataclass(frozen=True)

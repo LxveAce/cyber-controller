@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from . import codec
 from .codec import (
     Record, boolean, checked, choice, epoch, hexbytes, identifier, integer,
     latitude, longitude, mac, mapping, nonnegative, note, number, optional,
@@ -40,8 +41,13 @@ class Observation(Record):
     source: SourceRef = checked(SourceRef.from_json)
     session_id: str | None = checked(optional(identifier))
     seq: int | None = checked(optional(integer))
+    advertisement_hex: str | None = checked(codec.advertisement_hex, default=None)
 
     def __post_init__(self):
+        if self.advertisement_hex is not None:
+            if self.kind not in ("ble", "bt"):
+                raise ValueError("advertisements require a Bluetooth sighting")
+            codec.advertisement_hex(self.advertisement_hex)
         if (self.lat is None) != (self.lon is None):
             raise ValueError("incomplete position")
         if self.lat is None and (self.alt_m is not None or self.accuracy_m is not None):
@@ -63,3 +69,7 @@ class FrameEvent(Record):
     detail: dict = checked(mapping(scalar, 16))
     heard_at: float = checked(epoch)
     source: SourceRef = checked(SourceRef.from_json)
+    frame_hex: str | None = checked(codec.frame_hex, default=None)
+
+    def __post_init__(self):
+        codec.frame_hex(self.frame_hex)
