@@ -6,6 +6,7 @@ import copy
 import logging
 import threading
 import time
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -197,14 +198,16 @@ class SendRefused(Exception):
 
 #: Why nothing was sent to a board whose Dead Man's Switch gate is in doubt (``GateWatch.doubt``).
 GATE_IN_DOUBT = IN_DOUBT + " " + TAKEN_AWAY
-GATE_MASK_UNCERTAIN = (
+#: A gate that is up with no prompt the app read on the link as it is: what the app knows of it,
+#: and what a person can do. The board may be waiting there, or not.
+_MASK_UNCERTAIN = (
     "A line from {port} could not be read safely. The app cannot tell whether this board is "
-    "at its Dead Man's Switch prompt. Nothing was sent. Disconnect and connect again to "
-    "start fresh.")
-GATE_LINK_CHANGED = (
-    "{port} has not shown a new Dead Man's Switch prompt since the link changed. Nothing "
-    "was sent. Wait for the board's next output. Disconnect and connect again if it stays "
-    "silent.")
+    "at its Dead Man's Switch prompt.", "Disconnect and connect again to start fresh.")
+_LINK_CHANGED = (
+    "{port} has not shown a new Dead Man's Switch prompt since the link changed.",
+    "Wait for the board's next output. Disconnect and connect again if it stays silent.")
+GATE_MASK_UNCERTAIN = " Nothing was sent. ".join(_MASK_UNCERTAIN)
+GATE_LINK_CHANGED = " Nothing was sent. ".join(_LINK_CHANGED)
 
 
 class PortGated(SendRefused):
@@ -231,6 +234,77 @@ class PortGated(SendRefused):
             words = (f"{port} is waiting at its Dead Man's Switch prompt. Nothing was sent. "
                      "Unlock the board first.")
         super().__init__(words)
+
+
+def gate_is_sure(watch: GateWatch) -> bool:
+    """Whether the app is sure that the board of the gate *watch* holds is at it: it read a
+    line of the gate on the link as it is, and knows of nothing but the board that could have
+    printed it. A gate that is up without that is a possible one: the board may be waiting
+    there, or not. Every write is refused at both alike."""
+    return watch.sure and not watch.mask_uncertain and not watch.awaiting_link_prompt
+
+
+def gate_refusal(watch: GateWatch) -> PortGated:
+    """The refusal of a line at the gate *watch* holds, in the words of what the app knows of
+    that gate. Named by the port whose gate it is: a node link's is its gateway's."""
+    return PortGated(watch.port, erase_asked=watch.erase_asked, doubt=watch.doubt,
+                     relay=watch.relay, uncertain=watch.mask_uncertain,
+                     awaiting_prompt=watch.awaiting_link_prompt)
+
+
+def gate_why(watch: GateWatch) -> str:
+    """Why the app is not sure of the gate *watch* holds, and what a person can do, for the
+    gate's card. For a board that asks to confirm an erase the words say that. Empty for a
+    prompt the app is sure of."""
+    if watch.relay:
+        return (RELAY_ERASE if watch.erase_asked else RELAY_GATE).format(port=watch.port)
+    for possible, words in ((watch.mask_uncertain, _MASK_UNCERTAIN),
+                            (watch.awaiting_link_prompt, _LINK_CHANGED)):
+        if possible:
+            return " ".join(words).format(port=watch.port)
+    if watch.doubt:
+        return str(PortGated(watch.port, erase_asked=watch.erase_asked, doubt=watch.doubt))
+    return ""
+
+
+#: What a line for several boards is told of those at a gate, by what the app knows of each
+#: gate: what it knows, then what a person can do, said for gates all of one kind and for gates
+#: of several.
+_GATES_KNOWN = {
+    "prompt": ("{ports} is waiting at its Dead Man's Switch prompt.",
+               "Unlock it or leave it out.", "Unlock {ports} or leave it out."),
+    "erase": ("{ports} is asking for its password to confirm an erase.",
+              "Restart the board to get its unlock prompt back, or leave it out.",
+              "Restart {ports} to get its unlock prompt back, or leave it out."),
+    "relay": ("{ports} printed a Dead Man's Switch gate line. A nearby device could have "
+              "written it on a node's port, so the app cannot be sure whether the far board is "
+              "waiting there.",
+              "Check the board itself or leave that port out.",
+              "Check the board behind {ports} itself or leave that port out."),
+    "possible": ("{ports} may be at its Dead Man's Switch gate. The app has not seen a prompt "
+                 "there that it can be sure of, so it cannot tell.",
+                 "Leave it out, or check the board itself.",
+                 "Leave {ports} out, or check the board itself."),
+}
+
+
+def gates_refusal(gates: Sequence[tuple[str, Mapping[str, Any] | None]], rest: str) -> str:
+    """Why a line for several boards went to none of them: some are at a gate. *gates* pairs
+    each such port with what the app says of its gate (``sure``, ``relay`` and ``erase_asked``
+    are read), or with ``None`` for a gate that went while it was read. *rest* names what
+    nothing was sent to. A possible gate is never said to be a prompt, and stops the line as a
+    prompt does."""
+    kinds: dict[str, list[str]] = {}
+    for port, gate in gates:
+        kind = ("possible" if gate is None else "relay" if gate.get("relay")
+                else "possible" if not gate.get("sure") else
+                "erase" if gate.get("erase_asked") else "prompt")
+        kinds.setdefault(kind, []).append(port)
+    found = [(kind, ", ".join(kinds[kind])) for kind in _GATES_KNOWN if kind in kinds]
+    known = [_GATES_KNOWN[kind][0].format(ports=ports) for kind, ports in found]
+    to_do = [_GATES_KNOWN[kind][1 if len(found) == 1 else 2].format(ports=ports)
+             for kind, ports in found]
+    return " ".join([*known, f"Nothing was sent to {rest}.", *to_do])
 
 
 class PortRunning(SendRefused):
@@ -262,6 +336,9 @@ class UnlockNotKnown(Enum):
     WRITE_BROKE = "write-broke"
     #: The whole line was written, and the app failed before it read the gate's answer.
     ANSWER_NOT_READ = "answer-not-read"
+    #: The whole line was written, and the connection ended before the board answered it. The
+    #: board may have taken the password, or not.
+    NO_ANSWER = "no-answer"
 
 
 class UnlockMayHaveCounted(Exception):
@@ -305,6 +382,13 @@ def identify_on_connect_enabled() -> bool:
     return isinstance(safety, dict) and safety.get("identify_on_connect") is True
 
 
+def _gate_said(watch: GateWatch) -> tuple:
+    """What moves when the board of *watch*'s gate answers an unlock: it refuses with a line,
+    asks before an erase, or prints on. The same prompt printed again moves nothing."""
+    return (watch.gatings, watch.lifted_at, watch.notice, watch.attempts_left,
+            watch.erase_asked)
+
+
 @dataclass
 class _Wire:
     """One serial connection this manager opened: its gate watch, the lock every write to it is
@@ -332,6 +416,9 @@ class _Wire:
     #: The probe whose question to a Flipper holds the DTR line, from the write that raised it to
     #: its end.
     asker: _Probe | None = None
+    #: The unlock line last written whole to this board, until the board answers it: the port
+    #: it was asked for, its place among the unlock lines, and what the gate had said then.
+    unanswered: tuple[str, int, tuple] | None = None
 
     @property
     def state(self) -> PortState:
@@ -477,9 +564,10 @@ class DeviceManager:
         self._held: set[str] = set()
         self._released = threading.Condition(self._lock)
         # port -> the place of its last unlock whose end decided what is kept, and how that one
-        # broke after its line may have reached the gate, or None once the board answered it.
-        # Kept while the app runs, connected or not. The place is the count of unlock lines
-        # written to any port, taken where each line is written.
+        # broke after its line may have reached the gate, or None once the board answered it,
+        # showed where it stands or a person put it aside (see unlocks_not_known). Kept while
+        # the app runs, connected or not. The place is the count of unlock lines written to
+        # any port, taken where each line is written.
         self._unlock_ends: dict[str, tuple[int, UnlockNotKnown | None]] = {}
         self._unlock_lines = 0
 
@@ -971,7 +1059,7 @@ class DeviceManager:
                         wire.proven_at = None
                         wire.epoch += 1
                         wire.changed_at = time.monotonic()
-                        wire.watch.link_changed()
+                        self._ended_unanswered(wire, link_changed=True)
                 with self._lock:
                     d = self._devices.get(_port)
                     if d is not None and self._connections.get(_port) is _conn:
@@ -1138,7 +1226,51 @@ class DeviceManager:
         without the registry lock: a write in flight may be waiting for it."""
         with (wire.lock if wire is not None else self._unwired_lock):
             if wire is not None:
+                self._ended_unanswered(wire)
                 wire.watch.forget()
+
+    def _ended_unanswered(self, wire: _Wire, *, link_changed: bool = False) -> None:
+        """The connection of *wire* ended, or its link changed (*link_changed*, which the watch
+        is told here). Keep, for its port, an unlock whose whole line went and that its board
+        had not answered: the gate's card goes with the connection, and what the unlock came
+        to is still not known. A prompt the app is sure of, read on this link, first ends what
+        was kept of an earlier one. Call with the wire's lock held and without the registry
+        lock."""
+        watch, sent = wire.watch, wire.unanswered
+        wire.unanswered = None
+        silent = sent is not None and watch.gated and sent[2] == _gate_said(watch)
+        shown = bool(watch.prompt) and gate_is_sure(watch)
+        if link_changed:
+            watch.link_changed()
+        with self._lock:
+            if shown:
+                self._stands_known(watch.port)
+            if silent:
+                port, place, _said = sent
+                last = self._unlock_ends.get(port)
+                # What is kept of an earlier unlock that may have counted says more, and
+                # only the gate's own count ends it.
+                if last is None or (last[0] < place and last[1] in (
+                        None, UnlockNotKnown.NO_ANSWER)):
+                    self._unlock_ends[port] = (place, UnlockNotKnown.NO_ANSWER)
+
+    def _stands_known(self, port: str) -> None:
+        """The board on *port* showed where it stands, at its prompt or past its gate, so an
+        unlock the connection ended on is no longer in question. An unlock that may have
+        counted stays: only the gate's own count answers it. Call with the registry lock
+        held."""
+        last = self._unlock_ends.get(port)
+        if last is not None and last[1] is UnlockNotKnown.NO_ANSWER:
+            self._unlock_ends[port] = (last[0], None)
+
+    def dismiss_unlock(self, port: str) -> bool:
+        """A person puts aside what is kept of an unlock of *port* that its connection ended
+        on, having checked the board themselves. True when there was one. An unlock that may
+        have counted is not put aside: it stays until the board says its count."""
+        with self._lock:
+            last = self._unlock_ends.get(port)
+            self._stands_known(port)
+            return last is not None and last[1] is UnlockNotKnown.NO_ANSWER
 
     def bind(self, port: str) -> ConnectionBinding | None:
         """Tie a run of several sends, such as a macro, to the connection it starts on. A send
@@ -1266,6 +1398,11 @@ class DeviceManager:
         erase question, or a refusal that says the attempts left. Each unlock counts in the order
         its line was written to the port, across connections of the port.
 
+        An unlock whose whole line went and that the board has not answered is kept the same
+        way from the moment its connection ends or its link changes, until the board shows
+        where it stands: such an answer, its prompt again, or an answer only its firmware
+        gives. A person can put that one aside (:meth:`dismiss_unlock`).
+
         Raises:
             SendRefused: The port is not waiting at a prompt, or its board is asking to confirm
                 an erase and the password would erase it. Nothing was written.
@@ -1311,8 +1448,10 @@ class DeviceManager:
                 with self._lock:
                     self._unlock_lines += 1
                     place = self._unlock_lines
+                said = _gate_said(wire.watch)
                 wire.conn.write(text)
                 whole = True
+                wire.unanswered = (port, place, said)
 
         def ended(how: UnlockNotKnown | None) -> None:
             # What a later unlock of the port came to is never replaced by an earlier one's,
@@ -1343,8 +1482,11 @@ class DeviceManager:
                     isinstance(failure, ValueError) and not hasattr(failure, "receipt")))):
                 raise
             how = UnlockNotKnown.ANSWER_NOT_READ if whole else UnlockNotKnown.WRITE_BROKE
+            wire.unanswered = None
             ended(how)
             raise UnlockMayHaveCounted(how) from failure
+        if told is not None:
+            wire.unanswered = None
         # Only the board's own answer says where the gate stands. A refusal says it with the
         # attempts left; the prompt again alone does not.
         if told in (UNLOCKED, ERASE_ASKED) or (
@@ -1354,9 +1496,15 @@ class DeviceManager:
         return told
 
     def unlocks_not_known(self) -> dict[str, UnlockNotKnown]:
-        """Each port whose last unlock may have reached its gate and counted, and how it broke,
-        whether or not the port is connected or gated now."""
+        """Each port whose last unlock may have reached its gate and counted, or went whole and
+        was not answered before its connection ended, and how it broke, whether or not the
+        port is connected or gated now. A board that shows a prompt the app is sure of, on a
+        link since, ends the second: it stands at its gate."""
         with self._lock:
+            for port, (_place, how) in list(self._unlock_ends.items()):
+                wire = self._wire_for(port) if how is UnlockNotKnown.NO_ANSWER else None
+                if wire is not None and wire.watch.prompt and gate_is_sure(wire.watch):
+                    self._stands_known(port)
             return {port: how for port, (_place, how) in self._unlock_ends.items()
                     if how is not None}
 
@@ -1380,9 +1528,7 @@ class DeviceManager:
             if stop is not None:
                 stop.held = doubt
             # Named by the port whose gate it is: a node link's is its gateway's.
-            raise PortGated(wire.watch.port, erase_asked=wire.watch.erase_asked, doubt=doubt,
-                            relay=wire.watch.relay, uncertain=wire.watch.mask_uncertain,
-                            awaiting_prompt=wire.watch.awaiting_link_prompt)
+            raise gate_refusal(wire.watch)
         if (wire is not None and wire.watch.lifted_untyped
                 and origin not in (Origin.PERSON, Origin.BROADCAST) and stop is None):
             if origin is not Origin.STEP:
@@ -1737,6 +1883,7 @@ class DeviceManager:
                         if wire is not None and wire.conn is conn and wire.watch.gatings == gatings:
                             wire.proven_at = gatings
                             proven = True
+                            self._stands_known(port)
                             if ask_flipper:
                                 wire.answered_on = wire.epoch
                     elif result.proof_ended:

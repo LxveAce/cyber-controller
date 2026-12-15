@@ -525,8 +525,16 @@ def test_a_gate_in_doubt_whose_link_dropped_and_came_back_is_a_gate_with_nothing
     typed_in = typed(ws, "evilportal stop").get_json()
     plan = ws.hub.broadcast.plan(BroadcastVerb.STOP_ALL)
 
-    assert (gate["port"], gate["sure"], gate["why"]) == ("COM7", True, "")
-    assert typed_in["error"] == REFUSED_AT_GATE
+    # No prompt has been read on the link as it is, so the gate is a possible one and is not
+    # said to be a prompt.
+    assert (gate["port"], gate["sure"], gate["why"]) == (
+        "COM7", False,
+        "COM7 has not shown a new Dead Man's Switch prompt since the link changed. Wait for the "
+        "board's next output. Disconnect and connect again if it stays silent.")
+    assert typed_in["error"] == (
+        "COM7 has not shown a new Dead Man's Switch prompt since the link changed. Nothing was "
+        "sent. Wait for the board's next output. Disconnect and connect again if it stays "
+        "silent.")
     assert plan.skipped == [("COM7", "lxveos", AT_GATE + ". STOP ALL sent this board "
                              "nothing. The board may still be transmitting.")] and not plan.concrete
     assert board.wire == []

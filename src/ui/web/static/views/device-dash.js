@@ -200,7 +200,7 @@ window.CCViews["device-dash"] = function (ctx) {
     var connection = document.getElementById("sel-connection");
     connection.textContent = "";
     connection.classList.toggle("on", !!(show && selDev.connected && status === "ready"));
-    if (show) connection.textContent = connectionText(selDev);
+    if (show) connection.textContent = (ctx.connectionLine || connectionText)(selDev);
     document.getElementById("sel-readiness").textContent = show && status === "ready" ? readinessText(selDev) : "";
     var detected = document.getElementById("sel-detected-chip");
     var detectedChip = show ? reportedText(selDev.detected_chip) : "";
@@ -228,6 +228,14 @@ window.CCViews["device-dash"] = function (ctx) {
     renderGatePanel();
     renderIdentifyPanel(show ? selDev : null);
     refreshSafetyState();   // rides the device poll, so a board that reboots into its prompt shows up
+  }
+  // The device list can flag a gate before the safety state explains it.
+  function renderConnection() {
+    var selDev = lastDevices.filter(function (d) { return d.port === selectedPort; })[0];
+    var connection = document.getElementById("sel-connection");
+    if (connection && selDev && connection.textContent) {
+      connection.textContent = (ctx.connectionLine || connectionText)(selDev);
+    }
   }
   if (devTable) {
     devTable.addEventListener("click", function (e) {
@@ -392,7 +400,7 @@ window.CCViews["device-dash"] = function (ctx) {
     bindTerminal(port, dashTerm, "[Connected to " + port + "]");
   }
 
-  Object.assign(ctx, { setDevMsg, refreshHealth, refreshDevices, replacePickerRows, devicePickerRow });
+  Object.assign(ctx, { setDevMsg, refreshHealth, refreshDevices, replacePickerRows, devicePickerRow, renderConnection });
   Object.defineProperties(ctx, {
     selectedPort: { get: function () { return selectedPort; } },
     lastDevices: { get: function () { return lastDevices; } }

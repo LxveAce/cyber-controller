@@ -35,7 +35,7 @@ from src.core.broadcast import (
     BroadcastVerb,
     ConcreteCommand,
 )
-from src.core.device_manager import Origin, as_shown
+from src.core.device_manager import Origin, as_shown, gates_refusal
 
 log = logging.getLogger(__name__)
 
@@ -262,10 +262,10 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         plan = found.broadcast.plan(INTENTS[data["verb"]], data.get("ports"))
         gated = [port for port, _firmware, why in plan.skipped if why == AT_GATE]
         if gated and not stop:
+            gates = list(map(gate_body, gated))
             return jsonify({
-                "error": f"{', '.join(gated)} is waiting at its Dead Man's Switch prompt. "
-                         "Nothing was sent to any board. Unlock it or leave it out.",
-                "gated": True, "ports": gated, "gates": list(map(gate_body, gated))}), 409
+                "error": gates_refusal(list(zip(gated, gates)), "any board"),
+                "gated": True, "ports": gated, "gates": gates}), 409
         if not stop and plan.signature != data["signature"]:
             return jsonify({"error": CHANGED}), 409
         if not plan.concrete:

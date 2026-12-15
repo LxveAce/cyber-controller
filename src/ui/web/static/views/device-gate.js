@@ -47,11 +47,14 @@ window.CCViews["device-gate"] = function (ctx) {
     if (el) el.addEventListener("change", refreshArmed);
   });
 
-  // `safetyState.gates` lists the boards waiting at a Dead Man's Switch prompt. A line typed at
-  // that prompt can count as a wrong password and the firmware wipes the board after too many,
-  // so the server refuses every write to such a port except the unlock below. A board that asks
-  // for its password to confirm an erase (`erase_asked`) gets nothing at all: the password would
-  // erase it. The panel then shows no password field, only how to get the prompt back.
+  // At a Dead Man's Switch prompt, any line can count as a wrong password.
+  // Too many attempts wipe the board. The server blocks every write except
+  // the user's unlock. At erase_asked even that password would erase the
+  // board. Send nothing and show how to return to the prompt without
+  // offering a password field. If sure is false, the app cannot confirm
+  // that it saw the prompt. The server still blocks writes. Show the
+  // reason from safetyState.gates without claiming that the board is
+  // waiting for a password.
   var safetyRequest = 0;
   var gatePanel = document.getElementById("gate-panel");
   var gateShown = "";   // the board and the state the panel last showed
@@ -63,18 +66,22 @@ window.CCViews["device-gate"] = function (ctx) {
     var gate = ctx.selectedPort ? gateFor(ctx.selectedPort) : null;
     gatePanel.hidden = !gate;
     var asked = !!gate && gate.erase_asked === true;
+    var possible = !!gate && !gate.relay && !asked && gate.sure === false;
     // An unlock result belongs to one board in one gate state.
-    var showing = gate ? ctx.selectedPort + (asked ? " asking" : " waiting") : "";
+    var showing = gate ? ctx.selectedPort + (asked ? " asking" : possible ? " possible" : " waiting") : "";
     if (showing !== gateShown) document.getElementById("gate-status").textContent = "";
     gateShown = showing;
     if (!gate) return;
     document.getElementById("gate-title-text").textContent = gate.relay ?
       "This node's port printed a Dead Man's Switch gate line." : asked ?
-      "This board is asking for its password to confirm an erase." :
+      "This board is asking for its password to confirm an erase." : possible ?
+      "This board may be at its Dead Man's Switch gate. The app has not seen a prompt it can be sure of." :
       "This board is waiting at its Dead Man's Switch prompt.";
     document.getElementById("gate-lead").textContent = gate.relay ?
       gate.why + " The port printed:" : asked ?
-      "The password would erase it now, so nothing is sent to it. The board printed:" :
+      "The password would erase it now, so nothing is sent to it. The board printed:" : possible ?
+      (typeof gate.why === "string" && gate.why ? gate.why + " " : "") +
+        "Nothing is sent to it while the app cannot tell. The board printed:" :
       "Nothing is sent to it until it is unlocked. The board printed:";
     document.getElementById("gate-entry").hidden = asked;
     document.getElementById("gate-erase").hidden = !asked;
@@ -85,11 +92,29 @@ window.CCViews["device-gate"] = function (ctx) {
       (gate.relay ? "The port printed " : "The firmware reports ") + gate.attempts_left +
       (gate.attempts_left === 1 ? " attempt" : " attempts") + " left." : "";
   }
-  // An unlock whose write broke may have reached the gate and counted. The server says so for the
-  // port until the board answers an unlock of it, and the gate panel goes with the connection, so
-  // the words are shown here, whichever board is selected, with the port's connection as the
-  // device list last read it.
+  // The device list only flags the port. Use the safety state for
+  // the connection text because a possible gate or one still missing
+  // from the safety state is insufficient evidence of a prompt.
+  var AT_PROMPT = "Connected. Waiting at its Dead Man's Switch prompt.";
+  function connectionLine(dev) {
+    var text = ctx.connectionText(dev);
+    if (!dev.connected || dev.port_state !== "gated" || text.indexOf(AT_PROMPT) !== 0) return text;
+    var gate = gateFor(dev.port);
+    var known = !gate ? "Connected. A Dead Man's Switch gate is up. The app has not read what it knows of it yet." :
+      gate.erase_asked === true && !gate.relay ? "Connected. Asking for its password to confirm an erase." :
+      gate.sure === false ? "Connected. It may be at its Dead Man's Switch gate. The app has not seen a prompt it can be sure of." :
+      AT_PROMPT;
+    return known + text.slice(AT_PROMPT.length);
+  }
+  // A broken write may still count as an unlock attempt. A disconnect
+  // before the board replies also leaves the outcome unknown. The gate
+  // panel disappears on disconnect, so keep the server's warning visible
+  // by port across selections, alongside the last known connection state.
+  // Only the unanswered attempt can be dismissed, and only after the user
+  // checks the board and the server allows dismissal through can_dismiss.
   var unlockNotKnown = document.getElementById("unlock-not-known");
+  var unlockDismiss = document.getElementById("unlock-dismiss");
+  var dismissShown = "";   // the ports whose buttons are drawn, so a poll does not take the focus
   function unlocksNotKnown() {
     return safetyState.unlocks_not_known || [];
   }
@@ -105,9 +130,33 @@ window.CCViews["device-gate"] = function (ctx) {
     unlockNotKnown.hidden = !said.length;
     unlockNotKnown.textContent = said.map(function (n) {
       var dev = ctx.lastDevices.filter(function (d) { return d.port === n.port; })[0];
-      return n.port + " · " + (dev ? ctx.connectionText(dev) : "Not in the device list at last read") +
+      return n.port + " · " + (dev ? connectionLine(dev) : "Not in the device list at last read") +
         "\n" + n.words;
     }).join("\n\n");
+    var ports = said.filter(function (n) { return n.can_dismiss === true; }).map(function (n) { return n.port; });
+    if (!unlockDismiss || JSON.stringify(ports) === dismissShown) return;
+    dismissShown = JSON.stringify(ports);
+    unlockDismiss.hidden = !ports.length;
+    unlockDismiss.textContent = "";
+    ports.forEach(function (port) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn sm";
+      button.textContent = "I checked " + port + " at the board. Dismiss its note.";
+      button.addEventListener("click", function () { dismissUnlock(port, button); });
+      unlockDismiss.appendChild(button);
+    });
+  }
+  // Dismissing writes to no board and lifts no gate. It only takes the note away.
+  function dismissUnlock(port, button) {
+    button.disabled = true;
+    ctx.postForAnswer("/api/device/gate-unlock/dismiss", { port: port }).then(function (res) {
+      if (!res.ok) throw new Error("refused");
+      return refreshSafetyState();
+    }).catch(function () {
+      button.disabled = false;
+      ctx.setDevMsg("The note for " + port + " could not be dismissed. It is still shown.", true);
+    });
   }
   function refreshSafetyState() {
     var request = ++safetyRequest;
@@ -122,6 +171,7 @@ window.CCViews["device-gate"] = function (ctx) {
         state.unlocks_not_known : kept;
       renderGatePanel();
       renderUnlocksNotKnown();
+      if (ctx.renderConnection) ctx.renderConnection();
       refreshArmed();
     });
   }
@@ -152,16 +202,19 @@ window.CCViews["device-gate"] = function (ctx) {
       // supplies the connection text after an unlock.
       status.textContent = outcome;
       return refreshSafetyState().then(function () {
-        // Words that the unlock may have counted are shown outside the panel once the server's
-        // state holds them. They stay here only while it could not be read.
+        // Once the safety state carries a warning, it stays visible outside
+        // the panel. Keep a local warning if that read failed, including an
+        // unanswered unlock whose gate disappeared on disconnect. A lost
+        // connection cannot tell us whether the attempt counted.
         var shown = unlocksNotKnown().some(function (n) { return n.port === port; });
-        status.textContent = answer.status === "unknown" && shown ? "" : outcome;
+        var kept = answer.status === "unknown" || (answer.status === "no-answer" && !gateFor(port));
+        status.textContent = kept && shown ? "" : outcome;
         if (unlocked) ctx.refreshDevices();
       });
     }).catch(function () { status.textContent = "The unlock request failed. Nothing is known about what the board received."; });
   });
 
-  Object.assign(ctx, { gateFor, renderGatePanel, refreshArmed, refreshSafetyState });
+  Object.assign(ctx, { gateFor, renderGatePanel, refreshArmed, refreshSafetyState, connectionLine });
 
   // A rule armed, disarmed or removed in any tab moves the SAFE lamp here at once.
   return function () {

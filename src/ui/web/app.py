@@ -151,8 +151,18 @@ GATE_NOT_READ = (
     "password again yet. Read what the board on {port} printed after it first: its prompt "
     "again, or the attempts it has left. If it printed nothing, check the board itself before "
     "you try again.")
+#: Losing the link before the reply leaves both acceptance and refusal possible.
+GATE_NO_ANSWER = (
+    "The password went to the Dead Man's Switch gate on {port}, and the connection ended before "
+    "the board answered. The board may have taken it and started, or counted it as a wrong "
+    "attempt: the app cannot tell. The gate erases the board after {most} wrong ones. Do not "
+    "type the password again yet. Connect {port} again and read what the board prints first. "
+    "Its prompt again means it is still locked. If it prints nothing, check the board itself. "
+    "This stays until {port} shows its prompt again, until Identify finds what the board runs, "
+    "or until you dismiss it.")
 UNLOCK_WORDS = {UnlockNotKnown.WRITE_BROKE: GATE_NOT_KNOWN,
-                UnlockNotKnown.ANSWER_NOT_READ: GATE_NOT_READ}
+                UnlockNotKnown.ANSWER_NOT_READ: GATE_NOT_READ,
+                UnlockNotKnown.NO_ANSWER: GATE_NO_ANSWER}
 _MAX_LABEL_LEN = 64
 #: qFlipper-cli finds the device itself, without a port.
 _FLIPPER_OVER_USB = "the Flipper over USB"
@@ -2970,12 +2980,14 @@ def create_app(
 
     from src.core.device_manager import (
         FLIPPER_LINE_LOW,
-        RELAY_ERASE,
-        RELAY_GATE,
         Origin,
         PortGated,
         PortState,
         SendRefused,
+        gate_is_sure,
+        gate_refusal,
+        gate_why,
+        gates_refusal,
     )
 
     @app.route("/api/connect", methods=["POST"])
@@ -3276,29 +3288,25 @@ def create_app(
     def _gate_body(port: str) -> dict | None:
         """What a board waiting at its Dead Man's Switch prompt has said, for the unlock panel.
         ``erase_asked`` is true while it asks for its password to confirm an erase. The app
-        sends it nothing then, the unlock included. ``sure`` is false when the gate showed
-        while the board ran something that prints what other devices send, and ``why`` then
-        says so in words, or that it asks to confirm an erase. Else ``why`` is empty. The words
-        name the port whose gate it is: for a node link, its gateway's."""
+        sends it nothing then, the unlock included. ``sure`` is false for a possible gate: one
+        that showed while the board ran something that prints what other devices send, or one
+        the app has read no prompt of on the link as it is. ``why`` then says in words what
+        the app knows and what a person can do, or that the board asks to confirm an erase.
+        Else ``why`` is empty. The words name the port whose gate it is: for a node link, its
+        gateway's."""
         gate = device_manager.gate(port)
         if gate is None:
             return None
         body = {"port": port, "prompt": gate.prompt, "notice": gate.notice,
                 "attempts_left": gate.attempts_left, "erase_asked": gate.erase_asked,
-                "sure": gate.sure,
-                "why": ((RELAY_ERASE if gate.erase_asked else RELAY_GATE).format(port=gate.port)
-                        if gate.relay else
-                        str(PortGated(gate.port, erase_asked=gate.erase_asked, doubt=gate.doubt))
-                        if gate.doubt else "")}
+                "sure": gate_is_sure(gate), "why": gate_why(gate)}
         if gate.relay:
             body["relay"] = True
         return body
 
     def _gated(port: str) -> tuple[int, dict]:
         watch = device_manager.gate(port)
-        refusal = PortGated(watch.port if watch else port,
-                            erase_asked=bool(watch and watch.erase_asked),
-                            doubt=watch.doubt if watch else (), relay=bool(watch and watch.relay))
+        refusal = gate_refusal(watch) if watch else PortGated(port)
         return 409, {"error": str(refusal), "gated": True, "gate": _gate_body(port)}
 
     def _none_of_it_went(answer: tuple[int, dict]) -> tuple[int, dict]:
@@ -3404,7 +3412,9 @@ def create_app(
         and now asks for the password to confirm it. A board already asking gets nothing: 409.
         A write that began and then failed, or a whole line whose answer the app failed to read,
         is ``unknown``, 502: the gate may have counted it, and the safety state says so for the
-        port, as the device manager keeps it, until the board answers an unlock of it."""
+        port, as the device manager keeps it, until the board answers an unlock of it.
+        An unlock the board does not answer is ``no-answer``, and the safety state says it too
+        once its connection ends before the board has answered."""
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
@@ -3444,6 +3454,22 @@ def create_app(
         return jsonify({"status": answer or "no-answer", "unlocked": unlocked,
                         "gate": _gate_body(port)})
 
+    @app.route("/api/device/gate-unlock/dismiss", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_gate_unlock_dismiss():
+        """A person puts aside what the safety state says of an unlock that its connection ended
+        on before the board answered, having checked the board themselves. Nothing is written
+        to a board, no gate is lifted, and what is said of an unlock that may have counted
+        stays. The port need not be listed any more: its board may be unplugged."""
+        port = _named_port(_json_body().get("port"))
+        if not port:
+            return jsonify({"error": "port is required"}), 400
+        dismissed = device_manager.dismiss_unlock(port)
+        if dismissed:
+            socketio.emit("safety_changed")
+        return jsonify({"port": port, "dismissed": dismissed})
+
     @app.route("/api/safety-state")
     @requires_auth
     def api_safety_state():
@@ -3455,7 +3481,9 @@ def create_app(
         ``not_known`` each board the app cannot be sure of, with why in words. ``gates`` lists
         the boards waiting at a Dead Man's Switch prompt, with what each printed, and
         ``unlocks_not_known`` each port whose last unlock may have reached its gate and counted,
-        with what a person is told, whether or not the port is connected or gated now."""
+        or was not answered before its connection ended, with what a person is told, whether
+        or not the port is connected or gated now. ``can_dismiss`` marks the one a person can
+        put aside."""
         armed_rules = _armed_rules()
         gates = [gate for gate in (_gate_body(d.port) for d in device_manager.list_devices())
                  if gate is not None]
@@ -3465,7 +3493,9 @@ def create_app(
                  or bool(boards["still_running"]) or not sure)
         return jsonify({"armed": armed, "sure": sure, "armed_rules": armed_rules, "gates": gates,
                         "unlocks_not_known": [
-                            {"port": port, "words": _unlock_words(port, how)}
+                            {"port": port, "words": _unlock_words(port, how),
+                             **({"can_dismiss": True}
+                                if how is UnlockNotKnown.NO_ANSWER else {})}
                             for port, how in device_manager.unlocks_not_known().items()],
                         **boards})
 
@@ -3494,19 +3524,12 @@ def create_app(
         if len(ports) > 64:
             return jsonify({"error": "too many ports"}), 400
 
-        observed_gates = [(p, device_manager.gate(p)) for p in ports]
-        gated = [p for p, gate in observed_gates if gate is not None]
+        gated = [p for p in ports if device_manager.gate(p) is not None]
         if gated:
-            relay_gated = any(gate is not None and gate.relay for _, gate in observed_gates)
-            words = (f"{', '.join(gated)} printed a Dead Man's Switch gate line. A nearby device "
-                     "could have written it on a node's port, so the app cannot be sure whether "
-                     "the far board is waiting there. Nothing was sent to any device. Check the "
-                     "board itself or leave that port out." if relay_gated else
-                     f"{', '.join(gated)} is waiting at its Dead Man's Switch prompt. Nothing "
-                     "was sent to any device. Unlock it or leave it out.")
+            gates = [_gate_body(port) for port in gated]
             return jsonify({
-                "error": words,
-                "gated": True, "ports": gated, "gates": [_gate_body(port) for port in gated],
+                "error": gates_refusal(list(zip(gated, gates)), "any device"),
+                "gated": True, "ports": gated, "gates": gates,
             }), 409
         danger = safety.worst_of(*(_danger_of(command, p) for p in ports))
         offensive = bool(danger)
