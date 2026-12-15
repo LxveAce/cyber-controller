@@ -86,6 +86,21 @@ transmit/operate control for them.
 
 ---
 
+## Field survey, radio nodes & alerts
+
+The drive survey, the survey files, the SDR and LoRa receivers and the alert categories cover
+ground that other projects covered first. The code for them here was written for this app and
+none of these projects is bundled or copied. Where a file layout, a wire format or a list of
+names has to match theirs so that their files and hardware work with Cyber Controller, it does.
+
+| Project | Author / Org | Upstream | License | What Cyber Controller owes it |
+|---------|-------------|----------|---------|-------------------------------|
+| Quartermaster | Valleytech Custom Solutions | https://github.com/valleytechsolutions/Quartermaster | GPL-3.0 | The shape of the drive survey and its session files, the idea of a fleet of scanner nodes with a hub, upload queueing, and much of the SDR, LoRa and aircraft feature set. Its wardrive, mesh and aircraft files import here. |
+| SquachWatch (through SquachWatch-CYD) | Talking Sasquach; CYD port by skizzophrenic | https://github.com/skizzophrenic/SquachWatch-CYD | GPL-3.0 | The detection types that the alert categories follow, by name. |
+| Dragon Detector | Valleytech Custom Solutions | https://github.com/valleytechsolutions/dragon-detector | MIT | The adult-device and car-alarm alert kinds. |
+
+---
+
 ## Flashing & tooling
 
 The actual byte-level flashing is done by these tools. Cyber Controller orchestrates
