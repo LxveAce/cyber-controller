@@ -7,6 +7,7 @@ every file to build the list.
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 import threading
 import time
@@ -437,14 +438,9 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
     @requires_auth
     @requires_csrf
     def api_ruview_recording_start():
-        """Start a recording. The server writes over a recording of the same name without a
-        word. So the name sent is the typed one with ``_`` and six characters the app drew
-        until no recording on the server's list had them. A recording another program starts
-        under that name between the list and the start can still be written over: only the
-        server could rule that out. When the list cannot be read, or holds a row the app cannot
-        read, the start goes all the same and the answer says the name was not checked. The
-        typed name itself is sent only when ``exact`` is true, after a list read whole that
-        refuses a name already there."""
+        """An exact or previewed name needs a complete list check. Only a request without
+        either can draw a new ending here. The server can still overwrite a recording another
+        program starts under the same name between the list check and the start."""
         target = server()
         if target is None:
             return jsonify({"error": "No RuView server is set up."}), 409
@@ -454,6 +450,12 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         except ValueError as refused:
             return jsonify({"error": str(refused)}), 400
         exact = data.get("exact") is True
+        name = typed if exact else None
+        if "ending" in data:
+            ending = data["ending"]
+            if exact or not isinstance(ending, str) or not re.fullmatch(r"[0-9a-f]{6}", ending):
+                return jsonify({"error": "Choose a new ending or use the exact name."}), 400
+            name = f"{typed}_{ending}"
         if not exact and len(typed) > MAX_TYPED_RECORDING_ID:
             return jsonify({"error": "With the seven characters the app adds, a name can have up "
                                      f"to {MAX_TYPED_RECORDING_ID} characters. Shorten it, or "
@@ -461,19 +463,17 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         try:
             listing = client.list_recordings(target)
         except RuViewError as error:
-            if exact:
+            if name is not None:
                 return jsonify({"error": str(error), "problem": _problem(error)}), 502
             listing = None
         checked = listing is not None and not listing.left_out
-        if exact and not checked:
+        if name is not None and not checked:
             return jsonify({"error": _LEFT_OUT}), 502
         listed = {row["id"] for row in listing.rows} if listing is not None else set()
-        if exact:
-            if typed in listed:
-                return jsonify({"error": f"A recording named \"{typed}\" is already on the "
-                                         "server. Starting it again would overwrite it."}), 409
-            name = typed
-        else:
+        if name in listed:
+            return jsonify({"error": f"A recording named \"{name}\" is already on the "
+                                     "server. Starting it again would overwrite it."}), 409
+        if name is None:
             name = _unlisted_name(typed, listed)
             if name is None:
                 return jsonify({"error": f"Every ending the app drew for \"{typed}\" made a name "

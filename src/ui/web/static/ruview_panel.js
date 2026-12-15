@@ -35,6 +35,20 @@
   // Recording IDs have room for 64 characters. Unless the user wants
   // the exact name, reserve seven for the underscore and suffix.
   const nameLimit = exact => (exact ? 64 : 57);
+  const proposedName = body => body.ending ? body.id + "_" + body.ending : body.id;
+
+  function suggestName(id, recordings, previous) {
+    const taken = new Set((recordings || []).map(row => row.id));
+    if (previous) taken.add(proposedName(previous));
+    for (let draw = 0; draw < 8; draw++) {
+      const bytes = crypto.getRandomValues(new Uint8Array(3));
+      const ending = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+      const proposal = { id, ending };
+      if (!taken.has(proposedName(proposal))) return proposal;
+    }
+    return null;
+  }
+
   const MASK = "••••••••";
   const UNREADABLE = "The app sent an answer this page could not read.";
   const LOST = "The page got no answer it could read from the app. Nothing is known about what the server did.";
@@ -564,8 +578,6 @@
     const name = field("Name for a new recording", "ruview-recording-id", "text");
     const exact = field("Use this exact name", "ruview-recording-exact", "checkbox");
     const fitLimit = () => { name.input.maxLength = nameLimit(exact.input.checked); };
-    fitLimit();
-    exact.input.addEventListener("change", fitLimit);
     const nameNote = el("div", "footnote", "Up to " + nameLimit(false) + " characters, or " + nameLimit(true) +
       " with Use this exact name. Blanks at the ends are removed.");
     const exactNote = el("div", "footnote", "Without it, the app adds _ and six characters that no recording on the " +
@@ -575,25 +587,48 @@
       "that name at the same moment, the server writes over that recording and still answers that it started.");
     const start = el("button", "btn sm", "Start");
     start.type = "submit";
+    const redraw = el("button", "btn sm", "New ending");
+    redraw.type = "button";
+    const preview = el("div", "kv mono");
+    preview.id = "ruview-recording-preview";
+    preview.setAttribute("role", "status");
+    let proposal = null;
+    function previewName() {
+      fitLimit();
+      const id = (name.input.value || "").trim();
+      const fits = id.length > 0 && id.length <= name.input.maxLength;
+      redraw.hidden = !fits || exact.input.checked;
+      if (!fits) proposal = null;
+      else if (exact.input.checked) proposal = { id, exact: true };
+      else proposal = suggestName(id, view.recordings, proposal);
+      start.disabled = fits && !proposal;
+      preview.textContent = proposal ? "Proposed name: " + proposedName(proposal) : "";
+      if (start.disabled) preview.textContent = "No unused ending found. Choose New ending to try again.";
+    }
+    name.input.addEventListener("input", previewName);
+    exact.input.addEventListener("change", previewName);
+    redraw.addEventListener("click", previewName);
     const stop = el("button", "btn sm", "Stop recording");
     stop.type = "button";
     const refresh = el("button", "btn sm", "Refresh list");
     refresh.type = "button";
     recorder.appendChild(name.wrap);
     recorder.appendChild(exact.wrap);
+    recorder.appendChild(redraw);
     recorder.appendChild(start);
     recorder.appendChild(stop);
     recorder.appendChild(refresh);
     const stopNote = el("div", "footnote");
     const recorderAvailability = el("div", "footnote");
     recorderAvailability.id = "ruview-recorder-availability";
-    start.setAttribute("aria-describedby", recorderAvailability.id);
+    start.setAttribute("aria-describedby", preview.id + " " + recorderAvailability.id);
     stop.setAttribute("aria-describedby", recorderAvailability.id);
     const recorderStatus = el("div", "kv ruview-recorder-status");
     recorderStatus.setAttribute("role", "status");
     const recordingsNote = el("div", "footnote");
     const recordingsTable = table("Recordings", ["Name", "Frames", "Size", "Last written"]);
     recordings.box.appendChild(recorder);
+    recordings.box.appendChild(preview);
     recordings.box.appendChild(recorderAvailability);
     recordings.box.appendChild(nameNote);
     recordings.box.appendChild(exactNote);
@@ -619,6 +654,7 @@
     }
     function resetOperations() {
       profileRevision += 1;
+      previewName();
       Object.assign(view, { pose: null, training: null, adaptive: null });
       details.open = false;
       capture = null;
@@ -872,7 +908,12 @@
     }
     function recorderCall(path, body, started) {
       recorderStatus.textContent = started ? "Starting…" : "Stopping…";
-      if (started) { exact.input.checked = false; fitLimit(); }      // one tick is one request
+      if (started && body.exact) {
+        exact.input.checked = false;
+        if (proposal) previewName();
+        else fitLimit();
+      }
+      const draft = proposal;
       postJSON(path, body).then(result => {
         const data = result.data;
         // A failure that may have started or stopped a recording carries what the app now knows of it.
@@ -880,7 +921,10 @@
         if (!result.ok && !unknown) { recorderStatus.textContent = text(data && data.error) || "The server could not be asked."; return; }
         recorderStatus.textContent = (unknown ? text(data.error) || UNREADABLE : recorderOutcome(data, started)) +
           (text(data.note) ? " " + data.note : "");
-        if (started && data.success === true) name.input.value = "";
+        if (started && data.success === true && draft === proposal && name.input.value.trim() === body.id) {
+          name.input.value = "";
+          previewName();
+        }
         if (unknown) return doubt();
         unsure = false;
         const known = part(data.recording);
@@ -893,13 +937,14 @@
           recorderStatus.textContent = LOST + " The recording may have stopped. Press Stop again to stop whatever the server is recording then.";
           return doubt();
         }
-        const sent = body.exact === true ? "\"" + body.id + "\"" : "under a name that starts with \"" + body.id + "_\"";
+        const sent = body.exact || body.ending ? "\"" + proposedName(body) + "\"" : "under a name that starts with \"" + body.id + "_\"";
         recorderStatus.textContent = LOST + " The server may have begun recording " + sent + ". Refresh the list of recordings before you start again.";
         return doubt();
       });
     }
     recorder.addEventListener("submit", event => {
       event.preventDefault();
+      if (start.disabled) return;
       const typed = name.input.value.trim();
       if (typed.length > nameLimit(exact.input.checked)) {
         recorderStatus.textContent = exact.input.checked ? "A recording name can have up to " + nameLimit(true) + " characters." :
@@ -907,7 +952,12 @@
           "Shorten it, or tick Use this exact name.";
         return;
       }
-      recorderCall("/api/ruview/recording/start", exact.input.checked ? { id: typed, exact: true } : { id: typed }, true);
+      if (proposal && (proposal.id !== typed || !!proposal.exact !== !!exact.input.checked)) {
+        previewName();
+        return;
+      }
+      const request = proposal || (exact.input.checked ? { id: typed, exact: true } : { id: typed });
+      recorderCall("/api/ruview/recording/start", request, true);
     });
     stop.addEventListener("click", () => recorderCall("/api/ruview/recording/stop", {}, false));
     refresh.addEventListener("click", () => { loadRecordings(); });

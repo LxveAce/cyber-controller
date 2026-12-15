@@ -431,7 +431,8 @@ def list_recordings(server: Server) -> Listing:
     server's own business, and the status says "completed" for a file still being written."""
     reply = _object(server, "GET", "/api/v1/recording/list")
     listed = reply.get("recordings")
-    listed = listed if isinstance(listed, list) else []
+    if not isinstance(listed, list):
+        raise RuViewError("bad_reply", "RuView did not return a list of recordings.")
     rows = [{
         "id": item["id"][:200],
         "size_bytes": _whole(item.get("size_bytes")),
