@@ -135,3 +135,25 @@ def test_drive_ignore_blocks_watch_entry(tmp_path):
     time.sleep(0.05)
     assert watch.feed().rows == []
     watch.stop()
+
+
+def test_repeat_and_second_source_keep_alert_identity(tmp_path):
+    hub = FieldHub()
+    revisions = []
+    hub.subscribe("alert", revisions.append)
+    watch = DriveWatch(hub, lambda: {"alerts": {"watch": ["Beacon"]}}, tmp_path)
+    watch.start("session")
+    hub.publish("observation", sighting("Beacon", when=100))
+    hub.publish("observation", sighting("Beacon", when=101))
+    second = sighting("Beacon", when=102).to_json()
+    second["source"] = SourceRef("host_ble", "other-radio", "", None, False).to_json()
+    hub.publish("observation", Observation.from_json(second))
+    until = time.monotonic() + 2
+    while time.monotonic() < until and len(revisions) < 3:
+        time.sleep(0.01)
+    assert len(revisions) == 3
+    assert len({alert.id for alert in revisions}) == 1
+    assert [alert.count for alert in revisions] == [1, 2, 3]
+    assert len(revisions[-1].sources) == 2
+    assert watch.feed().rows[0]["count"] == 3
+    watch.stop()

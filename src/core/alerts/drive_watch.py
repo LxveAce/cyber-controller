@@ -5,6 +5,7 @@ import queue
 import re
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -260,6 +261,14 @@ class DriveWatch:
         self._history.add(alert)
         self.hub.publish("alert", alert)
 
+    def _revise(self, alert, now, best, sources=None):
+        revision = replace(alert, count=alert.count + 1, last_seen=max(now, alert.last_seen),
+                           rssi_peak=max((value for value in (best, alert.rssi_peak) if value is not None), default=None),
+                           sources=sources if sources is not None else alert.sources)
+        self._updates.put(alert.id, {"at": now, "alert": revision})
+        self.hub.publish("alert", revision)
+        return revision
+
     def _consider(self, transport, address, name, rssi, now, source, verdicts, receiver, address_type, incident=""):
         if not address or not verdicts and not self._watch_match(address, name):
             return
@@ -278,10 +287,11 @@ class DriveWatch:
         count = old["count"] + 1 if old and now - old["last"] <= 30 else 1
         first = old["first"] if old and now - old["last"] <= 30 else now
         notified_at = old.get("notified_at") if old else None
+        prior_alert = old.get("alert") if old else None
         best = max((value for value in (rssi, old.get("best") if old else None) if value is not None), default=None)
         self._devices.put(key, {"last": now, "first": first, "count": count,
                                 "notified_at": notified_at, "best": best,
-                                "alert_id": old.get("alert_id") if old else None})
+                                "alert": prior_alert})
         lists = self.lists()
         skipped = (self._silenced.get(key) is not None or self._silenced.get(address) is not None
                    or any(_matches(v, address, name) for v in lists["skip"]))
@@ -303,9 +313,11 @@ class DriveWatch:
             again = settings.get("again", 0)
             qualifies = (qualifies and verdict.category not in FIXED and isinstance(again, (int, float))
                          and again > 0 and now - old["last"] >= max(600, again))
-            if old.get("alert_id"):
-                self._updates.put(old["alert_id"], {**(self._updates.get(old["alert_id"]) or {}),
-                                                      "at": now, "count": count, "rssi_peak": best})
+            if not qualifies and prior_alert is not None:
+                sources = (*prior_alert.sources, source) if source is not None and source not in prior_alert.sources else None
+                prior_alert = self._revise(prior_alert, now, best, sources)
+                self._devices.put(key, {"last": now, "first": first, "count": count,
+                                        "notified_at": notified_at, "best": best, "alert": prior_alert})
         if qualifies:
             flood_key = (verdict.category, key)
             prior_hit = self._flood.get(flood_key)
@@ -335,15 +347,12 @@ class DriveWatch:
                     nearby_mac = a[:5] == b[:5] and abs(int(a[5], 16) - int(b[5], 16)) <= 4
                 if not (same_address or random_name or nearby_mac):
                     continue
-                previous = self._updates.get(prior.id) or {}
-                sources = list(previous.get("sources", [entry.to_json() for entry in prior.sources]))
-                sources.append(source.to_json())
-                self._updates.put(prior.id, {"at": now, "count": previous.get("count", prior.count) + 1,
-                                             "rssi_peak": max((value for value in (best, prior.rssi_peak)
-                                                               if value is not None), default=None),
-                                             "sources": sources})
+                previous = self._updates.get(prior.id)
+                current = previous["alert"] if previous else prior
+                sources = current.sources if source in current.sources else (*current.sources, source)
+                revision = self._revise(current, now, best, sources)
                 self._devices.put(key, {"last": now, "first": first, "count": count,
-                                        "notified_at": now, "best": best, "alert_id": prior.id})
+                                        "notified_at": now, "best": best, "alert": revision})
                 return
         alert = Alert(id=uuid4().hex, time_utc=now, category=verdict.category, label=verdict.label[:64],
                       confidence=verdict.confidence, evidence=(verdict.evidence[:160],), transport=transport,
@@ -355,7 +364,7 @@ class DriveWatch:
                       session_id=self._session)
         if qualifies:
             self._devices.put(key, {"last": now, "first": first, "count": count,
-                                    "notified_at": now, "best": best, "alert_id": alert.id})
+                                    "notified_at": now, "best": best, "alert": alert})
             self._history.add(alert)
             self.hub.publish("alert", alert)
 
@@ -363,10 +372,8 @@ class DriveWatch:
         page = self._history.since(cursor)
         rows = []
         for alert in page.rows[:max(0, min(int(limit), 100))]:
-            row = alert.to_json()
             update = self._updates.get(alert.id)
-            if update:
-                row.update({key: value for key, value in update.items() if key != "at"})
+            row = (update["alert"] if update else alert).to_json()
             if alert.id in self._dismissed:
                 row["state"] = "dismissed"
             rows.append(row)

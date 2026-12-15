@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 
 from src.core.field.alert import Alert
-from src.core.field.files import append_lines
+from src.core.field.files import append_private_lines
 
 
 class EvidenceLog:
@@ -24,7 +24,7 @@ class EvidenceLog:
                 self.dropped += 1
                 return False
             line = json.dumps(alert.to_json(), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
-            append_lines(self.path, [line])
+            append_private_lines(self.path, [line])
             return True
         except (OSError, TypeError, ValueError):
             self.errors += 1
