@@ -195,7 +195,9 @@
     ruview_config: d => (said(d.url) ? "Set the RuView server to " + said(d.url) +
       (d.token_set === true ? ", with a token." : ".") : "Removed the RuView server."),
     ruview_recording_start: d => "Asked RuView to start the recording" + named(d.id) + "." +
-      (d.success === false ? " It did not." : ""),
+      (d.success === false ? " It did not." : "") +
+      (d.checked === true ? " Its name was checked against the server's list first." :
+        d.checked === false ? " Its name could not be checked against the server's list." : ""),
     ruview_recording_stop: d => "Asked RuView to stop the recording" + named(d.id) + "." +
       (d.success === false ? " It did not." : ""),
 

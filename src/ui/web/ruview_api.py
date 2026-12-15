@@ -28,6 +28,8 @@ ENDING_DRAWS = 8
 _MASK = frozenset("•*·")
 _NOT_CHECKED = ("The app could not read the server's list of recordings, so the name was not "
                 "checked against it.")
+_LEFT_OUT = ("The server's list of recordings held a row the app could not read, so the name "
+             "could not be checked and nothing was started.")
 
 
 class _Rounds:
@@ -177,7 +179,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         if target is None:
             return jsonify({"recordings": None, "problem": None})
         try:
-            return jsonify({"recordings": client.list_recordings(target), "problem": None})
+            return jsonify({"recordings": client.list_recordings(target).rows, "problem": None})
         except RuViewError as error:
             return jsonify({"recordings": None, "problem": _problem(error)})
 
@@ -189,9 +191,10 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         word. So the name sent is the typed one with ``_`` and six characters the app drew
         until no recording on the server's list had them. A recording another program starts
         under that name between the list and the start can still be written over: only the
-        server could rule that out. When the list cannot be read the start goes all the same and
-        the answer says the name was not checked. The typed name itself is sent only when
-        ``exact`` is true, after a list read that refuses a name already there."""
+        server could rule that out. When the list cannot be read, or holds a row the app cannot
+        read, the start goes all the same and the answer says the name was not checked. The
+        typed name itself is sent only when ``exact`` is true, after a list read whole that
+        refuses a name already there."""
         target = server()
         if target is None:
             return jsonify({"error": "No RuView server is set up."}), 409
@@ -206,30 +209,34 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
                                      f"to {MAX_TYPED_RECORDING_ID} characters. Shorten it, or "
                                      "tick Use this exact name."}), 400
         try:
-            listed = {row["id"] for row in client.list_recordings(target)}
+            listing = client.list_recordings(target)
         except RuViewError as error:
             if exact:
                 return jsonify({"error": str(error), "problem": _problem(error)}), 502
-            listed = None
+            listing = None
+        checked = listing is not None and not listing.left_out
+        if exact and not checked:
+            return jsonify({"error": _LEFT_OUT}), 502
+        listed = {row["id"] for row in listing.rows} if listing is not None else set()
         if exact:
             if typed in listed:
                 return jsonify({"error": f"A recording named \"{typed}\" is already on the "
                                          "server. Starting it again would overwrite it."}), 409
             name = typed
         else:
-            name = _unlisted_name(typed, listed or set())
+            name = _unlisted_name(typed, listed)
             if name is None:
                 return jsonify({"error": f"Every ending the app drew for \"{typed}\" made a name "
                                          "already on the server's list, so nothing was started. "
                                          "Start again to draw new endings."}), 409
-        note = {} if listed is not None else {"note": _NOT_CHECKED}
+        note = {} if checked else {"note": _NOT_CHECKED}
         try:
             reply = client.start_recording(target, name)
         except RuViewError as error:
             if not error.maybe_done:
                 return jsonify({"error": str(error), "problem": _problem(error)}), 502
             recorder["active"] = None
-            audit("ruview_recording_start", id=name, exact=exact, success=None)
+            audit("ruview_recording_start", id=name, exact=exact, success=None, checked=checked)
             return jsonify({"error": f"{error} The app cannot tell whether the server began "
                                      f"recording \"{name}\". Refresh the list of recordings "
                                      "before you start again.",
@@ -241,7 +248,8 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             # Someone else's recording. This is the one way the server tells which is active.
             recorder["active"] = {"id": reply["recording_id"], "started_here": False,
                                   "watermark": None}
-        audit("ruview_recording_start", id=name, exact=exact, success=reply["success"] is True)
+        audit("ruview_recording_start", id=name, exact=exact, success=reply["success"] is True,
+              checked=checked)
         return jsonify({**reply, "recording": recorder["active"], **note})
 
     @app.route("/api/ruview/recording/stop", methods=["POST"])

@@ -13,7 +13,7 @@ import json
 import re
 import socket
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 TIMEOUT_SECONDS = 2.0
@@ -291,21 +291,29 @@ def read_vitals(server: Server) -> dict:
     }
 
 
-def list_recordings(server: Server) -> list[dict]:
+class Listing(NamedTuple):
+    """The server's list of recordings as this app keeps it. ``left_out`` counts the rows the
+    server listed that the app could not read: a recording among them is not in ``rows``."""
+
+    rows: list[dict]
+    left_out: int
+
+
+def list_recordings(server: Server) -> Listing:
     """``/api/v1/recording/list``, newest first. The server counts frames by reading every
     file, so this is not for polling. Its ``path`` and ``status`` are left out: the path is the
     server's own business, and the status says "completed" for a file still being written."""
     reply = _object(server, "GET", "/api/v1/recording/list")
-    rows = []
-    for item in _rows(reply.get("recordings")):
-        if isinstance(item.get("id"), str):
-            rows.append({
-                "id": item["id"][:200],
-                "size_bytes": _whole(item.get("size_bytes")),
-                "frames": _whole(item.get("frames")),
-                "modified_epoch": _whole(item.get("modified_epoch")),
-            })
-    return sorted(rows, key=lambda row: (-(row["modified_epoch"] or 0), row["id"]))
+    listed = reply.get("recordings")
+    listed = listed if isinstance(listed, list) else []
+    rows = [{
+        "id": item["id"][:200],
+        "size_bytes": _whole(item.get("size_bytes")),
+        "frames": _whole(item.get("frames")),
+        "modified_epoch": _whole(item.get("modified_epoch")),
+    } for item in listed if isinstance(item, dict) and isinstance(item.get("id"), str)]
+    return Listing(sorted(rows, key=lambda row: (-(row["modified_epoch"] or 0), row["id"])),
+                   len(listed) - len(rows))
 
 
 def check_recording_id(raw: str) -> str:

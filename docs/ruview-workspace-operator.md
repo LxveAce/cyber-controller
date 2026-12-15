@@ -21,9 +21,9 @@ A value the server did not report is shown as unknown, not as zero. When the ser
 1. Type a name in **Name for a new recording**. It starts with a letter or a digit and has letters, digits, dots, underscores or hyphens. Blanks at the ends are removed before it is sent.
 2. Select **Start**.
 
-The app adds `_` and six characters that no recording on the server's list has, so `walk` is started as a name like `walk_3f9a2c`. The answer names the recording as it was started. With these seven characters a name can have up to 57 characters. The app reads the server's list just before the start. A recording another program starts under the same name between that look and the start can still be written over, and only the server could rule that out. If the list cannot be read, the start still goes and the answer says the name was not checked.
+The app adds `_` and six characters that no recording on the server's list has, so `walk` is started as a name like `walk_3f9a2c`. The answer names the recording as it was started. With these seven characters a name can have up to 57 characters. The app reads the server's list just before the start. A recording another program starts under the same name between that look and the start can still be written over, and only the server could rule that out. If the list cannot be read, or holds a row the app cannot read, the start still goes and the answer says the name was not checked.
 
-To send the name as typed, tick **Use this exact name**. The name can then have up to 64 characters, and a name already on the server's list is refused. If another program records under that name at the same moment, the server writes over that recording and still answers that it started. The box is unticked with every start, so each tick is for one start.
+To send the name as typed, tick **Use this exact name**. The name can then have up to 64 characters, and a name already on the server's list is refused. So is the start when the list cannot be read whole. If another program records under that name at the same moment, the server writes over that recording and still answers that it started. The box is unticked with every start, so each tick is for one start.
 
 The server records one recording at a time. If it is already recording, the answer names that recording and nothing new is started.
 
@@ -33,12 +33,14 @@ Select the Stop button. It reads **Stop recording**, or Stop with the name of th
 
 ## When the app cannot tell what happened
 
-A start or a stop can end with no answer the app can read: the connection broke, the server did not answer in time, or the reply was not one a RuView server sends. The server may have done what was asked. The app does not send the request again by itself.
+A start or a stop can end with no answer the app can read: the connection broke, the server did not answer in time, or the reply was not one a RuView server sends. The server may have done what was asked. The app does not send the request again by itself. The page says the same when it gets no answer it can read from the app itself: nothing is known about what the server did. It then names the exact name it sent, or the typed name the app adds `_` and six characters to.
 
 - After a start, the answer says that the app cannot tell whether the server began recording, and names the recording as it was sent. Select **Refresh list** and look for that name before you start again. A recording that is still being written is on the list too.
 - After a stop, the answer says that the app cannot tell whether the recording stopped. The list cannot tell you either, since a recording still being written is listed as well. If nothing should be recording, select **Stop recording** again. The server then stops whatever it is recording, which can be a recording another program started in the meantime. If it is recording nothing, it says so, and that is not an error.
 
-In both cases the Stop button goes back to **Stop recording** until the app learns more.
+In both cases the Stop button goes back to **Stop recording**, and stays so until a start or a stop is answered.
+
+The app reads the answers of the RuView server as the server gives them. When the server turns a request away, the app says it was refused. If a proxy or another program between the app and the server changes an answer, the app cannot know that.
 
 ## Recordings on the server
 

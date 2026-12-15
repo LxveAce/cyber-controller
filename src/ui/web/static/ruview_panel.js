@@ -37,6 +37,7 @@
   const nameLimit = exact => (exact ? 64 : 57);
   const MASK = "••••••••";
   const UNREADABLE = "The app sent an answer this page could not read.";
+  const LOST = "The page got no answer it could read from the app. Nothing is known about what the server did.";
   const SIMULATED = "docker run --rm -p 127.0.0.1:3000:3000 -e CSI_SOURCE=simulated " +
     "-e RUVIEW_ALLOW_UNAUTHENTICATED=1 ghcr.io/ruvnet/wifi-densepose:sha-ce8d296";
 
@@ -224,7 +225,9 @@
     };
     const view = { loading: true, configured: false, reachable: false, problem: null, info: null, status: null,
       latest: null, nodes: null, vitals: null, recording: null, readAt: null, recordings: null, recordingsProblem: null };
-    let timer = null, busy = false, running = false, announced = "";
+    // After an uncertain start or stop, the prior recorder state may
+    // be wrong. Wait for a definite reply before showing it again.
+    let timer = null, busy = false, running = false, announced = "", unsure = false;
 
     function card(title, id) {
       const box = el("div", "card ruview-card");
@@ -426,7 +429,7 @@
       view.configured = next.configured;
       view.reachable = next.reachable;
       view.problem = next.problem;
-      view.recording = next.recording;
+      view.recording = unsure ? null : next.recording;
       if (!next.configured) {
         Object.assign(view, { info: null, status: null, latest: null, nodes: null, vitals: null, readAt: null, recordings: null, recordingsProblem: null });
       } else if (next.reachable) {
@@ -483,6 +486,14 @@
         if (address.input.value) loadRecordings();
       }).catch(() => { formNote.textContent = "The address could not be saved."; });
     });
+    function doubt() {
+      unsure = true;
+      view.recording = null;
+      render();
+      if (timer !== null) deps.clearTimeout(timer);
+      poll();
+      return loadRecordings();
+    }
     function recorderCall(path, body, started) {
       recorderStatus.textContent = started ? "Starting…" : "Stopping…";
       if (started) { exact.input.checked = false; fitLimit(); }      // one tick is one request
@@ -493,16 +504,23 @@
         if (!result.ok && !unknown) { recorderStatus.textContent = text(data && data.error) || "The server could not be asked."; return; }
         recorderStatus.textContent = (unknown ? text(data.error) || UNREADABLE : recorderOutcome(data, started)) +
           (text(data.note) ? " " + data.note : "");
+        if (started && data.success === true) name.input.value = "";
+        if (unknown) return doubt();
+        unsure = false;
         const known = part(data.recording);
         view.recording = known && text(known.id) ? { id: known.id, startedHere: known.started_here === true, watermark: text(known.watermark) } : null;
-        if (started && data.success === true) name.input.value = "";
         render();
-        if (unknown) {
-          if (timer !== null) deps.clearTimeout(timer);
-          poll();
-        }
         return loadRecordings();
-      }).catch(() => { recorderStatus.textContent = "The request failed. Nothing is known about what the server did."; });
+      }, () => {
+        // The server may have acted even if its reply was lost or unreadable.
+        if (!started) {
+          recorderStatus.textContent = LOST + " The recording may have stopped. Press Stop again to stop whatever the server is recording then.";
+          return doubt();
+        }
+        const sent = body.exact === true ? "\"" + body.id + "\"" : "under a name that starts with \"" + body.id + "_\"";
+        recorderStatus.textContent = LOST + " The server may have begun recording " + sent + ". Refresh the list of recordings before you start again.";
+        return doubt();
+      });
     }
     recorder.addEventListener("submit", event => {
       event.preventDefault();

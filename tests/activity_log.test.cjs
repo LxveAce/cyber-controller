@@ -195,6 +195,19 @@ test('a target that is removed by hand has its words', () => {
   assert.equal(says('target_removed', {}), 'Removed the target from the list.');
 });
 
+test('a RuView start says whether its name was checked against the server\'s list', () => {
+  assert.equal(says('ruview_recording_start', { id: 'walk_3f9a2c', exact: false, success: true, checked: true }),
+    'Asked RuView to start the recording walk_3f9a2c. Its name was checked against the server\'s list first.');
+  assert.equal(says('ruview_recording_start', { id: 'walk_3f9a2c', exact: false, success: true, checked: false }),
+    'Asked RuView to start the recording walk_3f9a2c. Its name could not be checked against the server\'s list.');
+  assert.equal(says('ruview_recording_start', { id: 'walk_3f9a2c', exact: false, success: null, checked: false }),
+    'Asked RuView to start the recording walk_3f9a2c. Its name could not be checked against the server\'s list.');
+  assert.equal(says('ruview_recording_start', { id: 'walk', exact: true, success: false, checked: true }),
+    'Asked RuView to start the recording walk. It did not. Its name was checked against the server\'s list first.');
+  assert.equal(says('ruview_recording_start', { id: 'walk', success: true }),
+    'Asked RuView to start the recording walk.', 'a record written before the check was recorded says nothing of it');
+});
+
 test('a BLE report removed by hand, and the BLE report list cleared, have their words', () => {
   assert.equal(says('ble_report_removed', { observation_id: '7' }), 'Removed a BLE report from the list.');
   assert.equal(says('ble_reports_cleared', { count: 200 }), 'The BLE report list was cleared (200 reports).');

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import http.client
+import json
 import random
 import re
 import socket
@@ -359,6 +360,7 @@ def test_two_starts_of_one_typed_name_are_sent_under_two_names(rig, fake):
     rig.post("/api/ruview/recording/stop")
     second = rig.post("/api/ruview/recording/start", {"id": "walk-01"}).get_json()
 
+    assert "success" in first and "success" in second, f"a start was not sent: {first} {second}"
     assert first["success"] is True and second["success"] is True
     assert first["recording_id"] != second["recording_id"]
     assert sorted(fake.recordings) == sorted([first["recording_id"], second["recording_id"]])
@@ -422,15 +424,16 @@ def test_an_ending_drawn_twice_does_not_write_over_the_first_start(rig, fake, mo
 def test_when_every_ending_drawn_is_taken_nothing_is_started(rig, fake, monkeypatch):
     rig.point_at(fake)
     fake.recordings["walk_abcdef"] = {"size_bytes": 52011, "frames": 120, "modified_epoch": 1}
-    left = endings(monkeypatch, *["abcdef"] * 8)
+    left = endings(monkeypatch, "abcdef", "abcdef", "abcdef", "abcdef", "abcdef", "abcdef",
+                   "abcdef", "abcdef", "123456")
 
     reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
 
-    assert reply.status_code == 409
+    assert reply.status_code == 409, "a ninth draw, whose ending is free, is never made"
     assert reply.get_json()["error"] == (
         "Every ending the app drew for \"walk\" made a name already on the server's list, so "
         "nothing was started. Start again to draw new endings.")
-    assert left == [] and fake.requests == [LIST]
+    assert left == ["123456"] and fake.requests == [LIST]
     assert fake.recordings["walk_abcdef"]["frames"] == 120 and starts(rig) == []
 
 
@@ -456,8 +459,117 @@ def test_a_default_start_whose_list_could_not_be_read_still_goes_and_says_so(
 
     assert reply.status_code == 200 and reply.get_json()["success"] is True
     assert reply.get_json()["recording_id"] == "walk_3f9a2c" == fake.recording_current_id
+    assert "note" in reply.get_json(), "the answer does not say the name was not checked"
     assert reply.get_json()["note"] == NOT_CHECKED
     assert fake.requests == [LIST, START]
+    assert start_records(rig) == [
+        {"id": "walk_3f9a2c", "exact": False, "success": True, "checked": False}]
+
+
+def start_records(rig):
+    """Every record of a start, without the address it came from."""
+    return [{key: value for key, value in details.items() if key != "ip"}
+            for action, details in rig.audit.records if action == "ruview_recording_start"]
+
+
+def listing(*rows):
+    """A list reply of the server's, with *rows* as it sent them."""
+    return 200, json.dumps({"recordings": list(rows)}).encode("utf-8")
+
+
+#: A list of a server with many recordings, every row as the server writes it.
+READABLE = tuple({"id": f"run_{n:03d}", "name": f"run_{n:03d}", "path": f"data/run_{n:03d}.jsonl",
+                  "status": "completed", "size_bytes": 4330, "frames": 10, "modified_epoch": n}
+                 for n in range(120))
+
+
+def test_a_row_without_a_text_id_hides_a_name_so_the_start_says_it_was_not_checked(
+        rig, fake, monkeypatch):
+    rig.point_at(fake)
+    fake.recordings["walk_abcdef"] = {"size_bytes": 52011, "frames": 120, "modified_epoch": 1}
+    fake.instead["/api/v1/recording/list"] = listing(
+        {"id": None, "name": "walk_abcdef", "frames": 120})
+    endings(monkeypatch, "abcdef")
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 200 and reply.get_json()["recording_id"] == "walk_abcdef"
+    assert reply.get_json().get("note") == NOT_CHECKED, "the hidden name was not checked"
+    assert [record.get("checked") for record in start_records(rig)] == [False]
+
+
+@pytest.mark.parametrize("unread", [
+    {"id": None, "name": "walk_3f9a2c"}, {"id": 7}, {"name": "walk_3f9a2c"}, "walk_3f9a2c", None,
+    ["walk_3f9a2c"]])
+def test_a_list_with_one_row_the_app_cannot_read_is_not_checked(rig, fake, monkeypatch, unread):
+    rig.point_at(fake)
+    fake.instead["/api/v1/recording/list"] = listing(*READABLE, unread)
+    endings(monkeypatch, "3f9a2c")
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 200 and reply.get_json()["recording_id"] == "walk_3f9a2c"
+    assert reply.get_json().get("note") == NOT_CHECKED
+    assert fake.requests == [LIST, START]
+    assert start_records(rig) == [
+        {"id": "walk_3f9a2c", "exact": False, "success": True, "checked": False}]
+
+
+def test_the_same_list_with_every_row_read_is_checked(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    fake.instead["/api/v1/recording/list"] = listing(*READABLE)
+    endings(monkeypatch, "3f9a2c")
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk"})
+
+    assert reply.status_code == 200 and reply.get_json()["recording_id"] == "walk_3f9a2c"
+    assert "note" not in reply.get_json()
+    assert fake.requests == [LIST, START]
+    assert start_records(rig) == [
+        {"id": "walk_3f9a2c", "exact": False, "success": True, "checked": True}]
+
+
+def test_ordinary_starts_and_stops_answer_and_are_recorded_as_checked(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    endings(monkeypatch, "a19c2e")
+
+    first = rig.post("/api/ruview/recording/start", {"id": "walk"})
+    first_stop = rig.post("/api/ruview/recording/stop")
+    second = rig.post("/api/ruview/recording/start", {"id": "run", "exact": True})
+    second_stop = rig.post("/api/ruview/recording/stop")
+
+    assert [reply.status_code for reply in (first, first_stop, second, second_stop)] == [200] * 4
+    assert first.get_json() == {"success": True, "recording_id": "walk_a19c2e", "error": None,
+                                "watermark": "SYNTHETIC", "duration_secs": None,
+                                "recording": {"id": "walk_a19c2e", "started_here": True,
+                                              "watermark": "SYNTHETIC"}}
+    assert second.get_json()["recording_id"] == "run" and "note" not in second.get_json()
+    assert [stop.get_json()["recording_id"] for stop in (first_stop, second_stop)] == [
+        "walk_a19c2e", "run"]
+    assert fake.requests == [LIST, START, ("POST", "/api/v1/recording/stop"), LIST, START,
+                             ("POST", "/api/v1/recording/stop")]
+    assert start_records(rig) == [
+        {"id": "walk_a19c2e", "exact": False, "success": True, "checked": True},
+        {"id": "run", "exact": True, "success": True, "checked": True}]
+    assert [{key: value for key, value in details.items() if key != "ip"}
+            for action, details in rig.audit.records if action == "ruview_recording_stop"] == [
+        {"id": "walk_a19c2e", "success": True}, {"id": "run", "success": True}]
+
+
+LEFT_OUT = ("The server's list of recordings held a row the app could not read, so the name "
+            "could not be checked and nothing was started.")
+
+
+def test_an_exact_start_whose_list_has_a_row_the_app_cannot_read_is_not_sent(rig, fake):
+    rig.point_at(fake)
+    remember_theirs(rig, fake)
+    fake.instead["/api/v1/recording/list"] = listing(*READABLE, {"id": None, "name": "walk"})
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk", "exact": True})
+
+    assert reply.status_code == 502 and reply.get_json() == {"error": LEFT_OUT}
+    assert fake.requests == [LIST] and starts(rig) == []
+    assert rig.state()["recording"]["id"] == "theirs"
 
 
 def test_a_typed_name_too_long_for_the_made_ending_is_refused_before_the_server_is_asked(rig, fake):
@@ -472,6 +584,7 @@ def test_a_typed_name_too_long_for_the_made_ending_is_refused_before_the_server_
     assert fake.requests == []
 
     longest = rig.post("/api/ruview/recording/start", {"id": "x" * 57}).get_json()
+    assert "success" in longest, f"a typed name of 57 characters was not sent: {longest}"
     assert longest["success"] is True and re.fullmatch(made_from("x" * 57), longest["recording_id"])
     assert len(longest["recording_id"]) == 64
 
@@ -507,6 +620,8 @@ def test_the_exact_name_on_a_yes_is_sent_as_typed_and_its_risk_is_kept(rig, fake
     rig.post("/api/ruview/recording/stop")
     fake.between = None
     rig.post("/api/ruview/recording/start", {"id": "walk-02", "exact": "yes"})
+    assert all("exact" in details for action, details in rig.audit.records
+               if action == "ruview_recording_start"), "a start is recorded without its exact word"
     assert [(details["id"], details["exact"]) for action, details in rig.audit.records
             if action == "ruview_recording_start"] == [
         ("walk-01", True), (fake.recording_current_id, False)]
@@ -529,6 +644,7 @@ def test_the_exact_name_takes_its_full_length(rig, fake):
 
     started = rig.post("/api/ruview/recording/start", {"id": "x" * 64, "exact": True}).get_json()
 
+    assert "success" in started, f"an exact name of 64 characters was not sent: {started}"
     assert started["success"] is True and started["recording_id"] == "x" * 64
 
 
@@ -618,7 +734,9 @@ def test_a_start_the_server_did_not_answer_may_have_begun(rig, fake):
 
     reply = rig.post("/api/ruview/recording/start", {"id": "walk-01"})
 
-    assert reply.status_code == 502 and reply.get_json()["problem"]["kind"] == "no_answer"
+    assert reply.status_code == 502
+    assert "problem" in reply.get_json(), "the answer does not say what the app saw"
+    assert reply.get_json()["problem"]["kind"] == "no_answer"
     sent = fake.recording_current_id
     assert re.fullmatch(made_from("walk-01"), sent), "it did begin"
     assert reply.get_json()["error"] == maybe_began(sent)
@@ -737,6 +855,7 @@ def test_a_start_whose_answer_was_lost_or_unclear_may_have_begun(
                                 "problem": {"kind": kind, "message": cause}, "recording": None}
     assert rig.state()["recording"] is None
     assert starts(rig) == [{"id": "walk_3f9a2c", "exact": False, "success": None}]
+    assert [record.get("checked") for record in start_records(rig)] == [True]
     assert fake.count("/api/v1/recording/start") == 1
     assert fake.recording_current_id == (None if hook == "instead" else "walk_3f9a2c")
 
@@ -750,8 +869,11 @@ def test_a_start_whose_list_and_answer_were_both_lost_says_both(rig, fake, monke
 
     assert reply.status_code == 502
     assert reply.get_json()["error"] == maybe_began("walk_3f9a2c")
+    assert "note" in reply.get_json(), "the answer does not say the name was not checked"
     assert reply.get_json()["note"] == NOT_CHECKED
     assert fake.recording_current_id == "walk_3f9a2c"
+    assert start_records(rig) == [
+        {"id": "walk_3f9a2c", "exact": False, "success": None, "checked": False}]
 
 
 @pytest.mark.parametrize("hook, value, kind, words", TURNED_AWAY)
