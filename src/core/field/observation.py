@@ -1,6 +1,7 @@
 """Sightings and individual frame events from field sources."""
 
 from dataclasses import dataclass
+from hashlib import blake2s
 
 from . import codec
 from .codec import (
@@ -18,7 +19,7 @@ def _channel(value):
 @dataclass(frozen=True)
 class Observation(Record):
     kind: str = checked(choice("wifi", "ble", "bt"))
-    address: str = checked(mac)
+    address: str | None = checked(optional(lambda v: "" if v == "" else mac(v)))
     address_type: str = checked(choice("public", "random", ""))
     name: str = checked(text)
     name_hex: str | None = checked(optional(hexbytes))
@@ -42,8 +43,16 @@ class Observation(Record):
     session_id: str | None = checked(optional(identifier))
     seq: int | None = checked(optional(integer))
     advertisement_hex: str | None = checked(codec.advertisement_hex, default=None)
+    label: str | None = checked(optional(identifier), default=None)
 
     def __post_init__(self):
+        if self.label is not None:
+            identifier(self.label)
+        if not self.address:
+            if self.kind not in ("ble", "bt"):
+                raise ValueError("Wi-Fi sightings require an address")
+            if self.label is None:
+                identifier(self.name)
         if self.advertisement_hex is not None:
             if self.kind not in ("ble", "bt"):
                 raise ValueError("advertisements require a Bluetooth sighting")
@@ -52,6 +61,15 @@ class Observation(Record):
             raise ValueError("incomplete position")
         if self.lat is None and (self.alt_m is not None or self.accuracy_m is not None):
             raise ValueError("unplaced observation has altitude or accuracy")
+
+    @property
+    def key(self) -> str:
+        """Group reports by address or by Bluetooth label, never treating a label as a MAC."""
+        if self.address:
+            return self.address.upper()
+        label = self.label or self.name
+        digest = blake2s(label.encode("utf-8"), digest_size=16).hexdigest()
+        return f"{self.kind}:label:{digest}"
 
 
 @dataclass(frozen=True)

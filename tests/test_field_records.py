@@ -74,6 +74,33 @@ def test_field_records_round_trip_through_json():
         assert type(record).from_json(dict(data, extra=True)) == record
 
 
+@pytest.mark.parametrize("kind", ["ble", "bt"])
+def test_label_only_bluetooth_reports_keep_a_stable_key_without_a_mac(kind):
+    report = replace(BLE, kind=kind, address=None, address_type="", label="Sensor α")
+    row = json.loads(json.dumps(report.to_json()))
+    assert row["address"] is None
+    assert Observation.from_json(row) == report
+    assert report.key.startswith(f"{kind}:label:")
+    assert Observation.from_json(dict(row, address="", rssi=-90, seq=12, name="new")).key == report.key
+    assert replace(report, label="Sensor β").key != report.key
+    assert replace(report, label=None, name=report.label).key == report.key
+    assert replace(report, address=ADDRESS).key == ADDRESS
+
+
+def test_observation_identity_requires_a_mac_or_a_bluetooth_label():
+    legacy = BLE.to_json()
+    legacy.pop("label")
+    assert Observation.from_json(legacy) == BLE
+    assert BLE.key == ADDRESS
+    for change in ({"address": None}, {"address": "", "name": " "},
+                   {"address": None, "label": "x" * 65}, {"address": "bad", "label": "sensor"},
+                   {"kind": "wifi", "address": None, "label": "sensor"}):
+        with pytest.raises(ValueError):
+            Observation.from_json(legacy | change)
+    with pytest.raises(ValueError):
+        FrameEvent.from_json(dict(FRAME.to_json(), address=None))
+
+
 @pytest.mark.parametrize("record, field, limit", [
     (FRAME, "frame_hex", 1024),
     (BLE, "advertisement_hex", 255),
