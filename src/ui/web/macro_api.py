@@ -1,4 +1,4 @@
-"""HTTP routes of the saved macros: list, read, create, replace and delete.
+"""HTTP routes to preview an import and list, read, create, replace and delete saved macros.
 
 Running, stopping and recording a macro write to a device, so those routes live with the send
 gate in :mod:`src.ui.web.app`. A refusal from a route here carries an ``error`` word the page
@@ -7,20 +7,26 @@ branches on and a ``message`` it can show.
 from __future__ import annotations
 
 import functools
+import json
 import logging
+import re
 from typing import Any, Callable
 
-from flask import jsonify, session
+from flask import jsonify, request, session
 from werkzeug.exceptions import HTTPException
 
+from src.core.command_secrets import REMOVED, Run, without_secrets
 from src.core.macro_catalog import (
+    MAX_FILE_BYTES,
     MacroCatalog,
     MacroChanged,
     MacroInvalid,
     MacroLocked,
     MacroNameTaken,
     MacroNotFound,
+    validate,
 )
+from src.core.macro_recorder import Macro, is_offensive_macro
 from src.security.macro_storage_owner import StorageUnavailable
 
 log = logging.getLogger(__name__)
@@ -52,6 +58,35 @@ def refusal(error: Exception) -> tuple[dict[str, Any], int] | None:
                 "message": "The macro file could not be written or removed. Another program "
                            "may have it open."}, 500
     return None
+
+
+def _import_draft(blob: bytes) -> dict[str, Any]:
+    try:
+        data = json.loads(blob.decode("utf-8-sig"))
+        draft = validate(data, stored=True)
+    except MacroInvalid as error:
+        # An unknown field name can itself contain private text.
+        raise MacroInvalid("file", error.message) from None
+    except (ValueError, OverflowError, RecursionError):
+        raise MacroInvalid("file", "Choose a saved macro in UTF-8 JSON format.") from None
+
+    labels = [draft["name"], draft["device_protocol"], *draft["description"].splitlines()]
+    labels.extend(step["expected_response"] for step in draft["steps"])
+    if any(without_secrets(line)[1] for line in labels):
+        raise MacroInvalid("file", "Remove credentials from the macro details before importing it.")
+
+    run = Run()
+    for step in draft["steps"]:
+        command = step["command"]
+        shown, removed = run.without_secrets(command)
+        if not removed:
+            continue
+        prefix = shown.removesuffix(REMOVED)
+        if not command.startswith(prefix) or not re.fullmatch(
+                r"""["']?\{\{\w+\}\}["']?\s*""", command[len(prefix):]):
+            raise MacroInvalid("file", "Replace credentials with {{NAME}} placeholders "
+                               "in the file before importing it.")
+    return draft
 
 
 def _firmwares() -> list[dict[str, str]]:
@@ -116,6 +151,17 @@ def register(app, *, catalog: MacroCatalog, recorder: Any, requires_auth: Callab
                             "The file no longer holds a valid macro. " + invalid.message}), 422
         created_at = macro.pop("created_at")
         return jsonify({"entry": entry.to_json(), "macro": macro, "created_at": created_at})
+
+    @app.route("/api/macros/import", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @answered
+    def api_macro_import():
+        blob = request.stream.read(MAX_FILE_BYTES + 1)
+        if len(blob) > MAX_FILE_BYTES:
+            return jsonify({"error": "too_large", "message": "The macro file is too large."}), 413
+        draft = _import_draft(blob)
+        return jsonify({"macro": draft, "dangerous": is_offensive_macro(Macro.from_dict(draft))})
 
     @app.route("/api/macros", methods=["POST"])
     @requires_auth

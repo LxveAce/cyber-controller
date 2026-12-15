@@ -109,7 +109,9 @@
    * recording counts as changed because it has never been saved. */
   const openForm = (entry, macro, recorded) => ({ entry: entry || null, base: clone(macro),
     draft: clone(macro), recorded: !!recorded });
-  const isDirty = form => form.recorded || !sameMacro(form.draft, form.base);
+  const importedForm = (macro, dangerous) => ({ ...openForm(null, macro),
+    imported: { dangerous, target: undefined } });
+  const isDirty = form => form.recorded || !!form.imported || !sameMacro(form.draft, form.base);
 
   const squash = name => String(name).toLowerCase().replace(/[\s_-]/g, "");
   /* The app writes one firmware several ways ("ghost-esp", "ghostesp", "ghost_esp"). */
@@ -217,6 +219,7 @@
   const plural = (number, word) => number + " " + word + (number === 1 ? "" : "s");
   function formTitle(form) {
     if (form.entry) return "Editing " + quoted(form.entry.name);
+    if (form.imported) return "Imported macro";
     return form.recorded ? "New macro from a recording" : "New macro";
   }
   function storeNote(store, form) {
@@ -251,7 +254,7 @@
     const parts = deps.parts;
     const state = { loaded: false, loading: true, failed: "", macros: [], skipped: [],
       store: { encrypting: false, unlocked: false }, firmwares: [], recording: null,
-      devices: [], commands: {} };
+      devices: [], commands: Object.create(null) };
     let form = null;
     let busy = false;
     // Only the latest list request can replace the list. Opening another
@@ -279,12 +282,12 @@
       type: "button", text: label, onclick, ...(more || {}) });
     const chip = (label, cls) => el("span", { class: "chip macro-chip " + (cls || ""), text: label });
 
-    function call(method, path, body) {
+    function call(method, path, body, raw = false) {
       const headers = { "X-CSRF-Token": deps.csrf() || "" };
       const options = { method, headers, credentials: "same-origin" };
       if (body !== undefined) {
         headers["Content-Type"] = "application/json";
-        options.body = JSON.stringify(body);
+        options.body = raw ? body : JSON.stringify(body);
       }
       return deps.fetch(path, options).then(
         response => response.status === 204 ? { ok: true, status: 204, data: null }
@@ -308,10 +311,13 @@
       showSaid(parts.status);
       if (form) showSaid(formStatus);
     }
-    function setBusy(on) { busy = on; refreshForm(); }
+    function setBusy(on) { busy = on; importButton.disabled = on; refreshForm(); }
 
     // These controls share the lifetime of the card, across drafts.
     const newButton = button("New macro", "", () => leave(() => edit(openForm(null, blank(deviceFirmware())))));
+    const fileInput = el("input", { type: "file", id: "macro-file", accept: ".json,application/json",
+      hidden: true, onchange: importFile });
+    const importButton = button("Import macro", "", () => fileInput.click());
     const recordButton = button("Record", "", startRecording);
     const reloadButton = button("Reload list", "", load);
     const recordingText = el("span", { class: "macro-recording-text" });
@@ -326,7 +332,8 @@
       skippedSummary, skippedList);
     const formHost = el("div", { class: "macro-form", hidden: true, role: "group",
       "aria-labelledby": "macro-form-title" });
-    parts.tools.append(el("div", { class: "row macro-toolbar" }, newButton, recordButton, reloadButton),
+    parts.tools.append(el("div", { class: "row macro-toolbar" }, newButton, importButton, fileInput,
+      recordButton, reloadButton),
       recordingBar, storeLine, skippedBox);
     root.append(formHost);
 
@@ -396,7 +403,7 @@
     function renderAround() {
       renderList();
       renderNotes();
-      if (form) { firmwareOptions(); refreshForm(); }
+      if (form) { firmwareOptions(); destinationOptions(); refreshForm(); }
     }
 
     function load() {
@@ -564,6 +571,27 @@
     }
 
     // An import opens a draft for review without saving or running it.
+    function importFile() {
+      const file = fileInput.files[0];
+      fileInput.value = "";
+      if (!file || busy) return;
+      const asked = ++serial.form;
+      if (file.size > 256 * 1024) {
+        say("Choose a macro JSON file no larger than 256 KiB.", true);
+        return;
+      }
+      call("POST", "/api/macros/import", file, true).then(reply => {
+        if (asked !== serial.form || busy) return;
+        const opened = reply.ok ? attempt(() =>
+          importedForm(parseMacro(reply.data.macro), flag(reply.data.dangerous, "dangerous"))) : null;
+        if (!opened) { say(reply.ok ? UNREADABLE : reason(reply), true); return; }
+        leave(() => {
+          if (asked !== serial.form) return;
+          edit(opened);
+          say("Review the steps and choose a destination. Nothing has been saved or run.");
+        });
+      });
+    }
     function edit(next) {
       serial.form++;
       form = next;
@@ -625,28 +653,43 @@
 
     function save(asNew) {
       if (!form || busy) return;
-      const found = problems(form.draft);
+      const target = form.imported ? form.imported.target : (asNew ? null : form.entry);
+      if (target === undefined) { destination.focus(); return; }
+      const macro = payload(form.draft);
+      if (form.imported && target) macro.name = target.name;
+      const found = problems(macro);
       if (found.length) {
         showProblems(found);
         say("Nothing was saved. " + plural(found.length, "field") + " need" +
           (found.length === 1 ? "s" : "") + " fixing.", true);
         return;
       }
-      const saving = form, creating = asNew || !saving.entry, macro = payload(saving.draft);
+      const saving = form;
+      if (saving.imported && target) {
+        ask({ title: "Replace this macro?", lines: [quoted(target.name) +
+          " will keep its name and " + (target.store === "secure" ? "encrypted" : "plain") +
+          " storage. Its steps and other details will be replaced."],
+          action: "Replace macro", danger: true, onYes: () => {
+            if (form === saving && saving.imported.target === target && !busy) saveTo(target, macro);
+          } });
+      } else saveTo(target, macro);
+    }
+    function saveTo(target, macro) {
+      const saving = form, creating = !target;
+      serial.form++;
       setBusy(true);
       say("Saving…");
       (creating ? call("POST", "/api/macros", { macro })
-        : call("PUT", path(saving.entry), { macro, revision: saving.entry.revision })
+        : call("PUT", path(target), { macro, revision: target.revision })
       ).then(reply => {
-        busy = false;
+        setBusy(false);
         const entry = reply.ok ? attempt(() => parseEntry(reply.data.entry)) : null;
-        if (entry) state.macros = withEntry(state.macros, entry, creating ? null : saving.entry.id);
+        if (entry) state.macros = withEntry(state.macros, entry, creating ? null : target.id);
         if (form !== saving) { renderAround(); return; }   // the form moved on: the list still has it
         if (!entry) {
-          refreshForm();
           const refusal = parseRefusal(reply.data);
           if (refusal.field) showProblems([{ field: refusal.field, message: refusal.message }]);
-          say(reply.ok ? UNREADABLE : refusal.error === "changed_elsewhere"
+          say(reply.ok ? UNREADABLE : refusal.error === "changed_elsewhere" && !saving.imported
             ? "This macro was changed somewhere else after you opened it, so nothing was " +
               "saved. “Revert” loads that version. “Save as new” keeps yours as another macro."
             : reason(reply), true);
@@ -669,7 +712,8 @@
         action: "Discard changes", cancel: "Keep editing", danger: true,
         onYes: () => {
           if (entry) { openEntry(entry); return; }
-          edit(openForm(null, form.base, form.recorded));
+          edit(form.imported ? importedForm(form.base, form.imported.dangerous)
+            : openForm(null, form.base, form.recorded));
         } });
     }
     function remove() {
@@ -681,7 +725,7 @@
         onYes: () => {
           setBusy(true);
           call("DELETE", path(entry), { revision: entry.revision }).then(reply => {
-            busy = false;
+            setBusy(false);
             if (reply.ok || reply.status === 404) {
               state.macros = state.macros.filter(item => item.id !== entry.id);
               if (form && form.entry && form.entry.id === entry.id) form = null;
@@ -691,7 +735,6 @@
                 : quoted(entry.name) + " was already gone.");
               return;
             }
-            refreshForm();
             say(reason(reply), true);
           });
         } });
@@ -700,7 +743,7 @@
     // These references expire whenever renderForm replaces the inputs.
     let title, dirtyMark, firmwareSelect, stepList, stepCount, variablesLine, formNote,
       saveButton, saveAsButton, revertButton, deleteButton, addButton, picker, pickButton,
-      formStatus;
+      formStatus, destination;
 
     function field(key, label, control, hint) {
       const error = el("div", { class: "macro-error", id: "macro-" + key + "-error" });
@@ -725,6 +768,22 @@
       firmwareSelect.replaceChildren(...options);
       firmwareSelect.value = selected;
     }
+    function destinationOptions() {
+      if (!form.imported) return;
+      const { target } = form.imported;
+      const entries = state.loaded ? state.macros : [];
+      destination.replaceChildren(el("option", { value: "", text: "Choose a destination" }),
+        el("option", { value: "new", text: "New catalog entry" }),
+        ...entries.map((entry, index) => el("option", { value: String(index),
+          text: "Replace " + quoted(entry.name) + (entry.store === "secure" ? " (encrypted)" : " (plain)") })));
+      if (!target) {
+        destination.value = target === null ? "new" : "";
+        return;
+      }
+      const index = entries.findIndex(item => item.id === target.id && item.revision === target.revision);
+      if (index === -1) form.imported.target = undefined;
+      destination.value = index === -1 ? "" : String(index);
+    }
     function fillPicker() {
       const firmware = form ? form.draft.device_protocol : "";
       const groups = state.commands[squash(firmware)] || [];
@@ -739,8 +798,10 @@
       pickButton.disabled = true;
     }
     function loadCommands() {
-      const firmware = form.draft.device_protocol, key = squash(firmware);
+      const current = form.draft.device_protocol, key = squash(current);
       fillPicker();
+      const known = state.firmwares.find(item => sameFirmware(item.name, current));
+      const firmware = known && (form.imported ? known.name : current);
       if (!firmware || state.commands[key]) return;
       call("GET", "/api/quick-commands?firmware=" + encodeURIComponent(firmware)).then(reply => {
         state.commands[key] = reply.ok ? parseCommands(reply.data) : [];
@@ -857,10 +918,17 @@
       const nameField = field("name", "Name", name);
       const firmwareField = field("firmware", "Firmware", firmwareSelect);
       const descriptionField = field("description", "Description", description);
+      destination = form.imported && el("select", { class: "field", id: "macro-destination",
+        onchange: () => {
+          const value = destination.value;
+          form.imported.target = value === "new" ? null : value === "" ? undefined : state.macros[Number(value)];
+          refreshForm();
+        } });
       // The steps as a whole have no input of their own: the error goes under the list.
       controls.steps = { inputs: [addButton], error: stepsError, byField: {}, whole: true };
       formHost.replaceChildren(
-        el("div", { class: "row macro-form-head" }, title, dirtyMark),
+        el("div", { class: "row macro-form-head" }, title, dirtyMark,
+          form.imported && form.imported.dangerous ? chip("Imported steps may transmit", "macro-chip-danger") : null),
         el("div", { class: "macro-fields" }, nameField, firmwareField, descriptionField),
         el("div", { class: "row macro-steps-head" },
           el("h4", { id: "macro-steps-title", text: "Steps" }), stepCount),
@@ -876,12 +944,14 @@
         el("div", { class: "footnote", text: "“Wait” is the pause before a step is sent. " +
           "“Expect in reply” is optional: a pattern the board's answer must contain within " +
           "two seconds, or the macro stops at that step." }),
+        ...(destination ? [field("destination", "Save to", destination)] : []),
         formNote,
         el("div", { class: "row macro-buttons" }, saveButton, saveAsButton, revertButton,
           deleteButton, button("Close", "", () => leave(closeForm))),
         formStatus);
       showSaid(formStatus);
       firmwareOptions();
+      destinationOptions();
       renderSteps();
       loadCommands();
       refreshForm();
@@ -898,8 +968,16 @@
         ? "Asked for each time it runs: " + names.join(", ") + "."
         : "Write {{NAME}} in a command to be asked for a value each time the macro runs.";
       formNote.textContent = storeNote(state.store, form);
+      if (form.imported) {
+        const target = form.imported.target;
+        const name = controls.name.inputs[0];
+        name.disabled = !!target;
+        if (target || name.value !== form.draft.name) name.value = target ? target.name : form.draft.name;
+        destination.disabled = busy;
+        if (target) formNote.textContent = "Replacement keeps the existing name and storage.";
+      }
       formNote.hidden = !formNote.textContent;
-      saveButton.disabled = busy || (!!form.entry && !dirty);
+      saveButton.disabled = busy || (!!form.entry && !dirty) || (!!form.imported && form.imported.target === undefined);
       saveAsButton.hidden = !form.entry;
       saveAsButton.disabled = busy;
       revertButton.disabled = busy || !dirty;
