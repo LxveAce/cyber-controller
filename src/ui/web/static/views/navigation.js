@@ -266,6 +266,175 @@ window.CCViews["navigation"] = function (ctx) {
 
   updateFwMode();   // reflect whatever sub-tab the page loaded with (e.g. a #view deep-link)
 
+  function compactControls(scope) {
+    return Array.from(scope.querySelectorAll("button,input,select,textarea,summary,a[href],[tabindex]"))
+      .filter(function (el) {
+        return el.tabIndex >= 0 && !el.matches(':disabled,[aria-disabled="true"]') &&
+          el.getClientRects().length && getComputedStyle(el).visibility === "visible";
+      });
+  }
+
+  function stepControl(scope, step) {
+    var stops = compactControls(scope);
+    var index = stops.indexOf(document.activeElement);
+    stops[(index + step + stops.length) % stops.length].focus();
+  }
+
+  var padHint = document.querySelector("#pad-hint");
+  if (padHint) {
+    var main = document.getElementById("main");
+    var fieldSelector = "input:not([type=checkbox]),select,textarea,[contenteditable=true]";
+    function hidePadHint() { padHint.hidden = true; }
+    main.addEventListener("focusout", hidePadHint);
+    main.addEventListener("pointerdown", hidePadHint);
+    narrowRail.addEventListener("change", hidePadHint);
+
+    // Catch Enter before an editable command field can send anything.
+    document.getElementById("app").addEventListener("keydown", function (e) {
+      if (!narrowRail.matches || e.isComposing || e.target.closest("dialog")) return;
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.closest(".subtabs")) {
+        moveCompact(e);
+        if (e.defaultPrevented) e.stopPropagation();
+        return;
+      }
+      if (e.key === "Enter" && e.repeat) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (padHint.hidden || !e.target.matches(fieldSelector)) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        hidePadHint();
+      } else if (!["ArrowUp", "ArrowDown", "Escape"].includes(e.key)) {
+        hidePadHint();
+      }
+    }, true);
+
+    function moveCompact(e) {
+      if (!narrowRail.matches || drawerOpen || e.defaultPrevented || e.isComposing ||
+          e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
+          !["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Escape", "Enter"].includes(e.key)) return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]):not(dialog)')) return;
+      var active = document.activeElement;
+      var topbar = active.closest(".topbar");
+      if (active !== document.body && !topbar && !main.contains(active)) return;
+      if (active.closest('[role="menu"],[role="listbox"],[role="tree"],[role="grid"],[role="combobox"]')) return;
+      if (e.key === "Enter") {
+        if (active.matches('input[type="checkbox"]')) {
+          e.preventDefault();
+          active.click();
+        }
+        return;
+      }
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        if (!topbar) return;
+        e.preventDefault();
+        stepControl(topbar, e.key === "ArrowRight" ? 1 : -1);
+        return;
+      }
+      if (active.matches(fieldSelector) && padHint.hidden) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          padHint.hidden = false;
+        }
+        return;
+      }
+      e.preventDefault();
+      if (e.key === "Escape" || active === document.body) {
+        railMenu.focus();
+        return;
+      }
+      var controls = compactControls(main.querySelector(".view.on"));
+      var index = controls.indexOf(active);
+      var next = e.key === "ArrowDown" ? controls[index + 1] : controls[index < 0 ? controls.length - 1 : index - 1];
+      (next || railMenu).focus();
+      padHint.hidden = !next || !next.matches(fieldSelector);
+    }
+    document.addEventListener("keydown", moveCompact);
+  }
+
+  var options = document.querySelector("#display-options");
+  var displayStatus = document.getElementById("display-status");
+  if (options && displayStatus) {
+    displayStatus.after(options);
+    options.hidden = false;
+    var palette = document.getElementById("display-palette");
+    var paletteStatus = document.getElementById("palette-status");
+    function applyPalette(value) {
+      palette.value = value === "ocean" || value === "contrast" ? value : "purple";
+      document.documentElement.classList.toggle("ocean", palette.value === "ocean");
+      document.documentElement.classList.toggle("contrast", palette.value === "contrast");
+    }
+    try {
+      applyPalette(window.localStorage.getItem("cc.palette"));
+    } catch {
+      paletteStatus.textContent = "Browser storage is unavailable. Using Ace Purple.";
+    }
+    palette.addEventListener("change", function () {
+      applyPalette(palette.value);
+      try {
+        window.localStorage.setItem("cc.palette", palette.value);
+        paletteStatus.textContent = "Palette saved in this browser.";
+      } catch {
+        paletteStatus.textContent = "Palette applied for this page only.";
+      }
+    });
+  }
+
+  var folderPicker = document.querySelector("#folder-picker");
+  var browse = document.getElementById("folder-browse");
+  var vault = document.getElementById("set-vault-dir");
+  var vaultEdit = document.getElementById("vault-edit");
+  function pickFolder(op, onChoose) {
+    if (!folderPicker || folderPicker.open) return;
+    var titles = { backup: "Back up to folder", restore: "Restore from folder", vault: "Edit firmware vault folder" };
+    document.getElementById("folder-title").textContent = titles[op];
+    var field = document.getElementById("folder-path");
+    field.value = op === "vault" ? vault.value : "";
+    var bridge = window.ccbridge;
+    browse.hidden = !bridge || typeof bridge.pickFolder !== "function";
+    browse.onclick = function chooseNative() {
+      bridge.pickFolder(op === "vault" ? "firmware_vault" : op, field.value, function (path) {
+        if (folderPicker.open && browse.onclick === chooseNative && typeof path === "string" && path) {
+          field.value = path;
+        }
+      });
+    };
+    var previous = document.activeElement;
+    folderPicker.returnValue = "";
+    folderPicker.addEventListener("close", function () {
+      var path = field.value;
+      field.value = "";
+      browse.onclick = null;
+      previous.focus();
+      if (folderPicker.returnValue === "choose" && path.trim()) onChoose(path);
+    }, { once: true });
+    folderPicker.showModal();
+  }
+  ctx.pickFolder = pickFolder;
+  if (folderPicker && vault && vaultEdit) {
+    folderPicker.addEventListener("keydown", function (e) {
+      if (!narrowRail.matches || e.isComposing || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+      e.preventDefault();
+      stepControl(folderPicker, e.key === "ArrowDown" ? 1 : -1);
+    });
+    vault.after(vaultEdit);
+    vaultEdit.hidden = false;
+    function syncVaultEdit() { vaultEdit.disabled = vault.disabled; }
+    syncVaultEdit();
+    new MutationObserver(syncVaultEdit).observe(vault, { attributes: true, attributeFilter: ["disabled"] });
+    vaultEdit.addEventListener("click", function () {
+      if (vault.disabled) return;
+      pickFolder("vault", function (path) {
+        if (vault.disabled) return;
+        vault.value = path;
+        vault.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    });
+  }
+
   document.querySelectorAll("#depth button").forEach(function (x) {
     x.setAttribute("aria-pressed", x.classList.contains("on") ? "true" : "false");
   });

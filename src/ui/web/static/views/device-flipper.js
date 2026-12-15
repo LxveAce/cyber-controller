@@ -19,15 +19,12 @@ window.CCViews["device-flipper"] = function (ctx) {
     pre.style.color = isErr ? "var(--red)" : "";
   }
 
-  function runFlipperOp(entry) {
+  function runFlipperOp(entry, path) {
     var op = entry.op;
     var reqBody = { op: op };
     if (op === "backup" || op === "restore") {
-      var p = window.prompt(op === "backup" ?
-        "Backup the Flipper's internal storage to which folder on this PC?" :
-        "Restore from which folder on this PC?", "");
-      if (!p) return;
-      reqBody.path = p;
+      if (!path) return ctx.pickFolder(op, function (folder) { runFlipperOp(entry, folder); });
+      reqBody.path = path;
     }
     if (entry.destructive || op === "update") {
       if (!window.confirm((entry.help || "This affects the Flipper.") + "\n\nProceed?")) return;

@@ -11,6 +11,16 @@
   --mono:ui-monospace,"Cascadia Code","Cascadia Mono",Consolas,"Courier New",monospace;
   --ui:-apple-system,"Segoe UI",system-ui,Roboto,Helvetica,Arial,sans-serif;
 }
+:root.ocean{
+  --bg:#09131d; --rail:#060f18; --card:#122535; --card2:#0e1c2a;
+  --bd:#38576c; --bd2:#264255; --tx:#e2eff7; --tx2:#fff; --mut:#b0cede; --dim:#99b4ca;
+  --acc:#166aa5; --acc-dim:#184b73; --acc-lt:#88d8ff;
+}
+:root.contrast{
+  --bg:#000; --rail:#000; --card:#111; --card2:#080808;
+  --bd:#aaa; --bd2:#888; --tx:#fff; --tx2:#fff; --mut:#eee; --dim:#ddd;
+  --acc:#6245cf; --acc-dim:#493494; --acc-lt:#e2daff;
+}
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--tx);font-family:var(--ui);font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased}
@@ -372,7 +382,7 @@ a:focus-visible,.linkbtn:focus-visible,input[type="checkbox"]:focus-visible,inpu
  .app{grid-template-columns:minmax(0,1fr)}
  .topbar{grid-column:1;gap:8px;padding:8px}
  .rail-menu{display:grid;flex:none}
- .brand{min-width:0;flex:1 1 calc(100% - 44px);white-space:normal;border:0;padding:0}
+ .brand{min-width:0;flex:1 1 calc(100% - 52px);white-space:normal;border:0;padding:0}
  .brand .mark{flex:none}
  .topbar .crumb{order:1;flex-basis:100%;white-space:normal;overflow:visible}
  .topbar .spacer{display:none}
@@ -442,7 +452,16 @@ a:focus-visible,.linkbtn:focus-visible,input[type="checkbox"]:focus-visible,inpu
 
 .display-touch{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
 .display-touch input{margin:0;accent-color:var(--acc)}
-#display-size{appearance:auto;margin-top:4px}
+#display-size,#display-palette{appearance:auto;margin-top:4px}
+#display-options{margin-top:12px}
+#display-options summary{cursor:pointer;color:var(--acc-lt)}
+#vault-edit{display:none}
+#folder-picker{margin:auto;width:min(26rem,94vw);max-height:90vh;overflow:auto;color:var(--tx)}
+#folder-picker::backdrop{background:#000a}
+#folder-title{font-size:16px;margin:0 0 12px}
+#folder-path{margin:6px 0 14px}
+#folder-picker .row{justify-content:flex-end}
+#pad-hint{color:var(--acc-lt);font-weight:600}
 
 /* Scale fixed-pixel text with its controls. A zoomed 100vh would extend below the window. */
 .app.text-large{zoom:1.15;height:100%}
@@ -452,5 +471,18 @@ a:focus-visible,.linkbtn:focus-visible,input[type="checkbox"]:focus-visible,inpu
 .touch-controls .rail-tabs{min-height:min-content}
 @media(max-width:719px){
  .app:is(.text-large,.text-largest) .rail{max-width:calc(100% - 36px)}
- .touch-controls .brand{flex-basis:calc(100% - 52px)}
+ #vault-edit{display:inline-block}
+ .navitem,.subtabs button,.icon-btn,.seg button,.btn,#display-options summary{min-height:44px;min-width:44px}
+ select.field{appearance:auto}
+ select,select.field,input[type=password],#folder-path{min-height:44px;min-width:0;max-width:100%;font-size:16px}
+ .gate-row input[type=password]{flex-basis:100%}
+ .row > input[type=password]{flex:1 1 100%}
+ .subtabs{flex-wrap:nowrap;overflow:auto}
+ .subtabs button{flex:none}
+}
+@media(max-width:719px) and (max-height:480px){
+ .topbar{padding:3px 6px;gap:4px;max-height:36vh}
+ .topbar .brand,.topbar .crumb{display:none}
+ .main{padding:6px}
+ .subtabs{margin-bottom:6px}
 }

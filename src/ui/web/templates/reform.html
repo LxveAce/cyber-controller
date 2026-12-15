@@ -40,6 +40,7 @@
     <span data-quit-status role="status" hidden></span>
     {% endif %}
     <span class="crumb" id="crumb"><b>DEVICE</b> &#9656; Dashboard</span>
+    <span id="pad-hint" role="status" hidden>Enter to edit. Esc returns to navigation.</span>
     <span class="spacer"></span>
     <span id="field-status-root"></span>
     <span class="lamp unsure" id="lamp-top" role="status" title="The app has not answered whether anything is armed."><span class="dot"></span> <span class="lt">NOT SURE</span></span>
@@ -107,9 +108,37 @@
 
 {% include 'views/settings.html' %}
 
+    <div id="display-options" hidden>
+      <label for="display-palette">Color palette</label>
+      <select class="field" id="display-palette">
+        <option value="purple">Ace Purple</option>
+        <option value="ocean">Ocean blue</option>
+        <option value="contrast">High contrast</option>
+      </select>
+      <p class="footnote" id="palette-status" role="status">The palette applies to the dark theme in this browser.</p>
+      <details>
+        <summary>Platform tips and credits</summary>
+        <p>On a small screen, use Up and Down to move between controls. Left and Right move along the toolbar or switch tabs. Press Enter to choose or edit and Esc to leave a field or return to the menu.</p>
+        <p>On a desktop, press Ctrl+K to find a page. In a browser, use folder paths on the computer running Cyber Controller.</p>
+        <p>Thanks to the Socket.IO contributors for the client that delivers live updates.</p>
+      </details>
+    </div>
+    <button type="button" class="btn sm" id="vault-edit" aria-haspopup="dialog" hidden disabled>Edit folder</button>
   </main>
 </div>
 
+<dialog id="folder-picker" class="card" aria-labelledby="folder-title">
+  <form method="dialog">
+    <h2 id="folder-title">Choose a folder</h2>
+    <label for="folder-path">Folder path on the computer running Cyber Controller</label>
+    <input class="field mono" id="folder-path" autocomplete="off" autocapitalize="off" spellcheck="false" required pattern=".*\S.*" autofocus>
+    <div class="row">
+      <button class="btn" id="folder-browse" type="button" hidden>Browse&#8230;</button>
+      <button class="btn acc" value="choose">Use folder</button>
+      <button class="btn" value="cancel" formnovalidate>Cancel</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="command-palette" class="field-card" aria-labelledby="command-title" style="margin:auto;width:min(32rem,94vw);max-height:90vh;background:var(--card);color:var(--tx)">
   <h2 id="command-title" style="margin:0 0 10px;font-size:16px">Command palette</h2>
   <input id="command-search" class="field" type="search" autocomplete="off" spellcheck="false" aria-label="Find a page or command" placeholder="Find a page or command" aria-controls="command-results" aria-describedby="command-hint">
