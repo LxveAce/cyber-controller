@@ -92,6 +92,7 @@ class _TerminalSource:
     port: str
     lines: tuple[str, ...]
     truncated: bool
+    key_before_start: bool
 
 
 #: The most terminal lines the ring keeps for a report, the newest, and the most bytes they may
@@ -111,6 +112,7 @@ class RingLogHandler(logging.Handler):
         self._terminal_bytes = terminal_bytes
         self._terminal_size = 0
         self._terminal_truncated = False
+        self._terminal_excluded = 0
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
@@ -131,23 +133,43 @@ class RingLogHandler(logging.Handler):
                 self._terminal.clear()
                 self._terminal_size = 0
                 self._terminal_truncated = True
+                self._terminal_excluded = 0
                 return
             while self._terminal and (self._terminal_size + size > self._terminal_bytes
                                       or len(self._terminal) >= TERMINAL_LINES):
                 self._terminal_size -= self._terminal.popleft().byte_size
                 self._terminal_truncated = True
+                if self._terminal_excluded:
+                    self._terminal_excluded -= 1
             self._terminal.append(_TerminalLine(owner, incarnation, port, line, size))
             self._terminal_size += size
 
+    def exclude_terminal_history(self) -> None:
+        """Start future reports after the current serial lines, leaving the ring intact."""
+        with self.lock:
+            self._terminal_excluded = len(self._terminal)
+
     def terminal_sources(self) -> tuple[_TerminalSource, ...]:
         with self.lock:
-            groups: dict[tuple[object, int], tuple[str, list[str]]] = {}
-            for line in self._terminal:
-                port, lines = groups.setdefault((line.owner, line.incarnation), (line.port, []))
+            snapshot = tuple(self._terminal)
+            excluded = self._terminal_excluded
+            truncated = self._terminal_truncated
+
+        # A key can continue past the cutoff, even after an apparent end marker.
+        guarded = set()
+        groups: dict[tuple[object, int], tuple[str, list[str]]] = {}
+        for index, line in enumerate(snapshot):
+            source = (line.owner, line.incarnation)
+            if index < excluded:
+                text = _TERMINAL_COLOUR.sub("", line.text)
+                if next(redaction._key_lines(text), None) is not None:
+                    guarded.add(source)
+                continue
+            _, lines = groups.setdefault(source, (line.port, []))
+            if source not in guarded:
                 lines.append(line.text)
-            return tuple(_TerminalSource(incarnation, port, tuple(lines),
-                                         self._terminal_truncated)
-                         for (_, incarnation), (port, lines) in groups.items())
+        return tuple(_TerminalSource(source[1], port, tuple(lines), truncated, source in guarded)
+                     for source, (port, lines) in groups.items())
 
     def clear(self) -> None:
         with self.lock:
@@ -155,6 +177,7 @@ class RingLogHandler(logging.Handler):
             self._terminal.clear()
             self._terminal_size = 0
             self._terminal_truncated = False
+            self._terminal_excluded = 0
 
 
 def install_ring_handler(capacity: int = 500, level: int = logging.INFO) -> RingLogHandler:
@@ -377,8 +400,12 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
             source = f"terminal source {number}"
             body += ["", f"## Terminal source {number}",
                      f"Port: {json.dumps(handed(_Source(source, terminal.port)))}",
-                     f"Link session: {terminal.incarnation}",
-                     handed(_Source(source, "\n".join(terminal.lines), terminal.truncated))]
+                     f"Link session: {terminal.incarnation}"]
+            if terminal.key_before_start:
+                body.append("Output withheld because a private key may have begun in the "
+                            "serial lines excluded from this report.")
+            else:
+                body.append(handed(_Source(source, "\n".join(terminal.lines), terminal.truncated)))
     head = ["Cyber Controller diagnostics report",
             f"Made {made_at:%Y-%m-%d %H:%M:%S} UTC by Cyber Controller {__version__}.",
             "The app has not sent this report anywhere. It leaves this computer only if you send "

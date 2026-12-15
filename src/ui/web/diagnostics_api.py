@@ -346,6 +346,22 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
                         "logs": report.logs, "removed": report.removed, "send_to": SEND_TO,
                         "message": MESSAGE})
 
+    @app.route("/api/diagnostics/terminal-history", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def diagnostics_terminal_history():
+        asked_here(local_only, behind_proxy, "Serial history for reports is changed")
+        if limited():
+            return jsonify({"error": "rate limited"}), 429
+        if sent("scope").get("scope") != "all_ports":
+            return jsonify({"error": "invalid", "message": "Choose all serial ports."}), 400
+        handler = diagnostics.get_ring_handler()
+        if handler is None:
+            return jsonify({"error": "unavailable"}), 409
+        handler.exclude_terminal_history()
+        return jsonify({"ok": True})
+
     @app.route("/api/diagnostics/<report_id>")
     @requires_auth
     @refusals

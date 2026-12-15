@@ -2,13 +2,58 @@ window.CCViews = window.CCViews || {};
 window.CCViews["terminal"] = function (ctx) {
   "use strict";
   const esc = ctx.esc;
-  const { ensureSocket, replacePickerRows, sendCommand, bindTerminal, getJSON } = ctx;
+  const { ensureSocket, replacePickerRows, sendCommand, bindTerminal, getJSON, postJSON } = ctx;
+
+  function clearButton(term) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn sm";
+    button.textContent = "Clear";
+    button.title = "Clear only this display";
+    button.addEventListener("click", function () { term.textContent = ""; });
+    return button;
+  }
+
+  function reportHistory() {
+    var section = document.createElement("div");
+    var note = document.createElement("p");
+    note.className = "dim";
+    note.textContent = "Clear empties only this pane. The app keeps up to 500 recent serial lines " +
+      "(128 KiB total across all ports) in memory for diagnostic reports from this run.";
+    var exclude = document.createElement("button");
+    exclude.type = "button";
+    exclude.className = "btn sm";
+    exclude.textContent = "Exclude earlier serial lines";
+    var status = document.createElement("span");
+    status.setAttribute("role", "status");
+    exclude.addEventListener("click", function () {
+      if (!window.confirm("Exclude all serial lines received so far on every port from future reports? " +
+        "You can’t undo this. Displays, logs and existing reports stay unchanged.")) return;
+      exclude.disabled = true;
+      status.textContent = "Updating report history…";
+      postJSON("/api/diagnostics/terminal-history", { scope: "all_ports" }).then(function (data) {
+        if (!data || data.ok !== true) throw new Error();
+        status.textContent = "Future reports will use only new serial lines from all ports.";
+      }).catch(function (error) {
+        status.textContent = error === "not_here" ? "Use the app on this computer in local-only mode." :
+          "Could not confirm the change. Check the report before sharing it.";
+      }).finally(function () { exclude.disabled = false; });
+    });
+    var row = document.createElement("div");
+    row.className = "row";
+    row.appendChild(exclude);
+    row.appendChild(status);
+    section.appendChild(note);
+    section.appendChild(row);
+    return section;
+  }
 
   // Each port keeps its own terminal across changes of selection.
   function initTerminal() {
     var listEl = document.getElementById("reform-termlist");
     var panesEl = document.getElementById("reform-termpanes");
     if (!listEl || !panesEl) return;
+    panesEl.appendChild(reportHistory());
     var built = {};   // port -> true (pane already built)
     var activePort = null;
     var lastConnected = null;   // last device list seen (null = not synced yet)
@@ -42,10 +87,8 @@ window.CCViews["terminal"] = function (ctx) {
       pane.className = "rterm-pane"; pane.dataset.term = HOST; pane.style.display = "none";
       var head = document.createElement("div"); head.className = "between";
       head.innerHTML = '<h3 style="margin:0 0 8px"><span class="t">Local — host shell</span> <span class="dim">· this machine</span></h3>';
-      var clearBtn = document.createElement("button"); clearBtn.className = "btn sm"; clearBtn.textContent = "Clear";
-      var headRow = document.createElement("div"); headRow.className = "row"; headRow.appendChild(clearBtn);
-      head.appendChild(headRow);
       var term = document.createElement("div"); term.className = "term termbig"; term.style.whiteSpace = "pre-wrap"; term.tabIndex = 0; term.setAttribute("aria-label", "Host shell output");
+      head.appendChild(clearButton(term));
       hostOutEl = term;
       var inp = document.createElement("div"); inp.className = "terminput"; inp.style.marginTop = "8px";
       inp.innerHTML = '<span class="pr">$</span>';
@@ -61,7 +104,6 @@ window.CCViews["terminal"] = function (ctx) {
       }
       btn.addEventListener("click", doRun);
       field.addEventListener("keydown", function (e) { if (e.key === "Enter") doRun(); });
-      clearBtn.addEventListener("click", function () { if (hostOutEl) hostOutEl.textContent = ""; });
       inp.appendChild(field); inp.appendChild(btn);
       pane.appendChild(head); pane.appendChild(term); pane.appendChild(inp);
       panesEl.appendChild(pane);
@@ -99,6 +141,7 @@ window.CCViews["terminal"] = function (ctx) {
       term.className = "term termbig";
       term.tabIndex = 0;
       term.setAttribute("aria-label", port + " serial output");
+      head.appendChild(clearButton(term));
       var inp = document.createElement("div");
       inp.className = "terminput";
       inp.style.marginTop = "8px";
