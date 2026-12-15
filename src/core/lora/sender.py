@@ -188,7 +188,10 @@ class Sender:
             self._busy = True
             self._cancel.clear()
         try:
-            return self._send(network, body, profile, renamed)
+            result = self._send(network, body, profile, renamed)
+            if profile.get("_regenerated"):
+                result["identity_notice"] = "A new public identity replaced invalid saved data"
+            return result
         finally:
             with self._lock:
                 self._busy = False

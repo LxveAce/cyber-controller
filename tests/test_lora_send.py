@@ -121,3 +121,15 @@ def test_identity_validation_and_airtime_formula(tmp_path):
     assert identity.load(path)["meshcore"]["name"].startswith("CC-")
     assert sender.plans.airtime_s(30, 11, 250000, 5, 16) == pytest.approx(
         (16 + 4.25 + 8 + 6 * 5) * (2**11 / 250000))
+
+
+def test_invalid_identity_preserved_and_reported(tmp_path, monkeypatch):
+    outgoing, _, _, _ = setup(tmp_path, monkeypatch)
+    path = tmp_path / "lora-identity.json"
+    from src.core.field import files
+
+    files.atomic_write(path, b"{invalid")
+    result = outgoing.submit("meshtastic", "hello", user="person", confirmed=True)
+    assert result["state"] == "sent"
+    assert "identity_notice" in result
+    assert (tmp_path / "lora-identity.json.bad").read_bytes() == b"{invalid"

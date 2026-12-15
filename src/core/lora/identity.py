@@ -56,7 +56,23 @@ def validate(data):
 def load(path=None):
     path = Path(path) if path is not None else config_dir() / "lora-identity.json"
     if path.exists():
-        return validate(json.loads(path.read_text(encoding="utf-8")))
+        try:
+            return validate(json.loads(path.read_text(encoding="utf-8")))
+        except (ValueError, UnicodeError):
+            original = path.read_bytes()
+            for number in range(100):
+                suffix = ".bad" if number == 0 else f".bad.{number}"
+                bad = path.with_name(path.name + suffix)
+                if not bad.exists():
+                    part = bad.with_name(bad.name + ".part")
+                    files.atomic_write(part, original)
+                    files.promote(part, bad)
+                    break
+            else:
+                raise ValueError("identity recovery copies full")
+            identity = _new()
+            files.atomic_write(path, json.dumps(identity, separators=(",", ":")).encode("utf-8"))
+            return {**identity, "_regenerated": True}
     identity = _new()
     files.atomic_write(path, json.dumps(identity, separators=(",", ":")).encode("utf-8"))
     return identity
