@@ -1,0 +1,102 @@
+from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from flask import Flask
+
+from src.core.qmnode import wire
+from src.ui.web import scanners_api
+
+
+BOARD = "012345abcdef"
+API = "/api/scanners/"
+
+
+@pytest.fixture
+def panel():
+    app = Flask(__name__)
+    app.config.update(TESTING=True, SECRET_KEY="test")
+    links = Mock()
+    links.links.return_value = []
+    links.candidates.return_value = []
+    run = Mock()
+    run.status.return_value = {"running": False, "session_id": None, "nodes": {}}
+    registry = Mock()
+    registry.snapshot.return_value = []
+    hub = Mock()
+    services = {"qm_links": links, "node_registry": registry, "scanners": run, "qm_hub": hub}
+    ctx = SimpleNamespace(requires_auth=lambda f: f, requires_csrf=lambda f: f,
+                          local_only=True, behind_proxy=False, starting=lambda: nullcontext(True),
+                          service=Mock(side_effect=services.get))
+    scanners_api.register(app, ctx)
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["user"] = "operator"
+    return SimpleNamespace(client=client, ctx=ctx, links=links, registry=registry, run=run, hub=hub)
+
+
+def test_state_is_cold_until_boards_are_requested(panel):
+    for route in ("state", "hub", "plan"):
+        assert panel.client.get(API + route).status_code == 200
+    panel.ctx.service.assert_called_once_with("qm_links")
+    node = Mock(id=BOARD)
+    node.to_json.return_value = {"id": BOARD, "saved": True, "link_state": "ready",
+                                 "capabilities": ["wifi24"], "protocol": "1"}
+    panel.registry.snapshot.return_value = [node]
+    panel.registry.firmware_status.return_value = "current"
+    assert panel.client.post(API + "nodes", json={"action": "load"}).json["ok"]
+    assert panel.client.get(API + "state").json["nodes"][0]["firmware_status"] == "current"
+    options = {"country": "US", "bands": ["2.4"], "ble": False}
+    plan = panel.client.post(API + "plan", json=options).json["plans"][BOARD]
+    assert plan["version"] == 1 and plan["channels"]
+    panel.run.start.assert_not_called()
+    panel.run.start.return_value = panel.run.stop.return_value = {"ok": True}
+    assert panel.client.post(API + "run", json={"action": "start", **options}).json["ok"]
+    panel.run.start.assert_called_once_with(None, options)
+    assert panel.client.post(API + "run", json={"action": "stop"}).json["ok"]
+    panel.run.stop.assert_called_once_with()
+
+
+def test_remote_requests_never_reach_ports_or_folders(panel, monkeypatch):
+    manifest = Mock()
+    monkeypatch.setattr(scanners_api.firmware, "read_manifest", manifest)
+    for route, data in (("link", {"action": "open", "port": "COM5"}),
+                        ("firmware/folder", {"folder": "builds"})):
+        response = panel.client.post(API + route, json=data,
+                                     environ_overrides={"REMOTE_ADDR": "192.0.2.1"})
+        assert response.status_code == 403 and response.json["error"] == "not_here"
+    manifest.assert_not_called()
+    panel.links.open_port.assert_not_called()
+    panel.links.open_port.return_value = {"ok": True}
+    assert panel.client.post(API + "link", json={"action": "open", "port": "COM5"}).json["ok"]
+    panel.links.open_port.assert_called_once_with("COM5", "scanners")
+
+
+def test_confirmation_comes_from_the_service_and_user_from_the_session(panel):
+    panel.links.reach.return_value = {"running": True}
+    path = API + f"nodes/{BOARD}/control"
+    data = {"action": "restart", "user": "other"}
+    response = panel.client.post(path, json=data)
+    assert response.status_code == 409 and response.json["error"] == "confirm_required"
+    assert panel.client.post(path, json=dict(data, confirm="false")).status_code == 400
+    panel.links.send.assert_not_called()
+    ticket = panel.links.send.return_value
+    ticket.wait.return_value = "ok"
+    ticket.detail = ticket.via = ""
+    assert panel.client.post(path, json=dict(data, confirm=True)).json["ok"]
+    assert panel.links.record.call_args.kwargs["user"] == "operator"
+    panel.hub.pair.return_value = {"ok": True}
+    assert panel.client.post(API + "hub", json={"action": "pair", "seconds": 0,
+                                                "confirm": True}).json["ok"]
+    panel.hub.pair.assert_called_once_with(0, confirmed=True)
+
+
+def test_events_advance_only_over_the_returned_rows(panel):
+    receive = panel.links.on_record.call_args.args[0]
+    for seq in range(501):
+        receive("COM5", SimpleNamespace(id=BOARD), wire.Note(seq, str(seq)), 1.0)
+    first = panel.client.get(API + "events?cursor=0&limit=1").json
+    assert first["next_cursor"] == 2 and first["dropped"] == 1
+    second = panel.client.get(API + "events?cursor=2&limit=1").json
+    assert [page["rows"][0]["detail"] for page in (first, second)] == ["1", "2"]

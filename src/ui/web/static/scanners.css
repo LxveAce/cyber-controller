@@ -1,0 +1,17 @@
+#view-scanners .scanner-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 27rem), 1fr));
+  gap: 8px 12px;
+  margin-block: 16px;
+}
+
+#view-scanners .scanner-grid > h3 { grid-column: 1 / -1; }
+#view-scanners h3 { margin: 0 0 8px; }
+#view-scanners .field-card { overflow-wrap: anywhere; }
+#view-scanners .field-row { margin-top: 10px; }
+#view-scanners label { display: inline-flex; align-items: center; gap: 6px; }
+#view-scanners input[type="number"] { width: 5em; }
+#scanners-plan-root input[type="text"] { width: 4em; }
+#scanners-firmware-root label { flex: 1 1 16rem; }
+#scanners-firmware-root input { flex: 1; min-width: 0; }
+#view-scanners .field-warn:empty, #view-scanners .field-note:empty { display: none; }
