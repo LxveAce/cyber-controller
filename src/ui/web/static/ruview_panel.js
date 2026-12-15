@@ -252,16 +252,20 @@
   }
   const recordingRows = list => (list || []).map(row => [row.id, shown(row.frames), bytes(row.size_bytes), when(row.modified_epoch)]);
 
-  function stopWording(recording) {
+  function stopWording(recording, notice) {
+    if (notice) {
+      const last = recording ? "Last reported name: " + recording.id + ". RuView cannot confirm it is still active. " : "";
+      return { button: "Stop active recording", note: last + notice };
+    }
     if (!recording) {
       return { button: "Stop recording", note: "The server cannot say whether it is recording. Stop ends whichever recording is active on it." };
     }
     return recording.startedHere ?
       { button: "Stop " + recording.id, note: "Recording " + recording.id + ", started here. The server stops whichever recording is active." } :
-      { button: "Stop " + recording.id, note: "The server is recording " + recording.id + ", which was not started here. Stop ends it." };
+      { button: "Stop " + recording.id, note: "The server reported " + recording.id + ", which was not started here. Stop ends whichever recording is active." };
   }
 
-  function recorderOutcome(reply, started) {
+  function recorderOutcome(reply, started, notice) {
     if (!isRecord(reply) || flag(reply.success) === null) return UNREADABLE;
     if (reply.success === true) {
       const name = text(reply.recording_id) || "";
@@ -270,6 +274,7 @@
     }
     const said = text(reply.error);
     if (said === "recording already in progress" && text(reply.recording_id)) {
+      if (notice) return "The server reported that it was already recording " + reply.recording_id + ".";
       return "The server is already recording " + reply.recording_id + ". Stop that one first.";
     }
     return said ? "The server said: " + said : "The server refused and gave no reason.";
@@ -318,7 +323,7 @@
       return node;
     };
     const view = { loading: true, configured: false, reachable: false, problem: null, info: null, status: null,
-      latest: null, nodes: null, vitals: null, recording: null, readAt: null, recordings: null, recordingsProblem: null };
+      latest: null, nodes: null, vitals: null, recording: null, recordingNotice: null, readAt: null, recordings: null, recordingsProblem: null };
     // After an uncertain start or stop, the prior recorder state may
     // be wrong. Wait for a definite reply before showing it again.
     let timer = null, busy = false, running = false, announced = "", unsure = false, capabilityRequest = 0;
@@ -619,20 +624,21 @@
     recorder.appendChild(stop);
     recorder.appendChild(refresh);
     const stopNote = el("div", "footnote");
+    stopNote.id = "ruview-stop-note";
     const recorderAvailability = el("div", "footnote");
     recorderAvailability.id = "ruview-recorder-availability";
     start.setAttribute("aria-describedby", preview.id + " " + recorderAvailability.id);
-    stop.setAttribute("aria-describedby", recorderAvailability.id);
+    stop.setAttribute("aria-describedby", stopNote.id + " " + recorderAvailability.id);
     const recorderStatus = el("div", "kv ruview-recorder-status");
     recorderStatus.setAttribute("role", "status");
     const recordingsNote = el("div", "footnote");
     const recordingsTable = table("Recordings", ["Name", "Frames", "Size", "Last written"]);
     recordings.box.appendChild(recorder);
+    recordings.box.appendChild(stopNote);
     recordings.box.appendChild(preview);
     recordings.box.appendChild(recorderAvailability);
     recordings.box.appendChild(nameNote);
     recordings.box.appendChild(exactNote);
-    recordings.box.appendChild(stopNote);
     recordings.box.appendChild(recorderStatus);
     recordings.box.appendChild(recordingsNote);
     recordings.box.appendChild(recordingsTable.scroll);
@@ -706,7 +712,7 @@
       const hasTraining = view.training || view.adaptive;
       trainingNote.textContent = connected && !hasTraining ? "The server did not report training results." : "";
       fill(trainingTable, hasTraining ? trainingRows(view.training, view.adaptive) : [], true);
-      const wording = stopWording(view.recording);
+      const wording = stopWording(view.recording, view.recordingNotice);
       stop.textContent = wording.button;
       stopNote.textContent = wording.note;
       const list = recordingRows(view.recordings);
@@ -791,6 +797,7 @@
       view.reachable = next.reachable;
       view.problem = next.problem;
       view.recording = unsure ? null : next.recording;
+      view.recordingNotice = text(reply.recording_notice);
       if (!next.configured) {
         Object.assign(view, { info: null, status: null, latest: null, nodes: null, vitals: null, readAt: null, recordings: null, recordingsProblem: null });
       } else if (next.reachable) {
@@ -919,8 +926,8 @@
         // A failure that may have started or stopped a recording carries what the app now knows of it.
         const unknown = !result.ok && isRecord(data) && "recording" in data;
         if (!result.ok && !unknown) { recorderStatus.textContent = text(data && data.error) || "The server could not be asked."; return; }
-        recorderStatus.textContent = (unknown ? text(data.error) || UNREADABLE : recorderOutcome(data, started)) +
-          (text(data.note) ? " " + data.note : "");
+        recorderStatus.textContent = (unknown ? text(data.error) || UNREADABLE : recorderOutcome(data, started, view.recordingNotice)) +
+          (text(data.note) && data.note !== view.recordingNotice ? " " + data.note : "");
         if (started && data.success === true && draft === proposal && name.input.value.trim() === body.id) {
           name.input.value = "";
           previewName();
