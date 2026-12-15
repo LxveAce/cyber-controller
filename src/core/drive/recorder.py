@@ -154,7 +154,7 @@ class _Part:
         self.samples = 0
 
     def add(self, obs):
-        key = (obs.kind, obs.address)
+        key = (obs.kind, obs.key)
         if obs.lat is None:
             self.rows.append(obs)
         elif not self.full:
@@ -176,7 +176,9 @@ class _Part:
 
     def render(self, offset):
         rows = list(self.rows)
-        selected = (replace(obs, name=p.last.name, auth=p.last.auth)
+        # The original name identifies a Bluetooth sighting without an address or label.
+        selected = (replace(obs, name=p.last.name if obs.address or obs.label else obs.name,
+                            auth=p.last.auth)
                     for p in self.points.values() for obs in p.selected())
         rows.extend(sorted(selected, key=lambda obs: (obs.heard_at, obs.seq)))
         return [dict(obs.to_json(), seq=i) for i, obs in enumerate(rows, offset + 1)]

@@ -1,5 +1,7 @@
 from dataclasses import replace
 
+import pytest
+
 from src.core.drive.recorder import DriveRecorder, IgnoreList, latest_alerts, recover
 from src.core.drive.store import SessionStore
 from src.core.field.aircraft import Aircraft
@@ -97,6 +99,36 @@ def test_exclusions_and_representative_points_span_checkpoints(tmp_path):
     assert recorder.finish(keep=True).counts["ignored"] == 2
     rows = store.read(session.id, "observations", 0, 10).rows
     assert sorted(r["rssi"] for r in rows) == [-80, -40]
+
+
+@pytest.mark.parametrize("policy", ["representative", "full"])
+def test_placed_bluetooth_groups_by_label_without_inventing_addresses(tmp_path, policy):
+    store = SessionStore(tmp_path)
+    session = store.create("live", "survey")
+    t = session.started_at + 100
+    recorder = DriveRecorder(store, session, Position(session.started_at), {"row_policy": policy}, None)
+    first = replace(sighting(t, name=""), kind="ble", address=None, label="North",
+                    source=SourceRef("board", "adapter", "", None, False))
+    second = replace(first, label="South")
+    classic = replace(first, kind="bt")
+    fallback = replace(first, label=None, name="West")
+    for obs in (first, second, classic, fallback):
+        recorder.on_observation(obs)
+    recorder.checkpoint()
+    recorder.on_observation(replace(first, heard_at=t + 1, name="Beacon"))
+    recorder.on_observation(replace(fallback, heard_at=t + 1, label="West", name="Beacon"))
+    saved = recorder.finish(keep=True)
+
+    assert saved.counts["placed"] == 6
+    rows = store.read(session.id, "observations", 0, 10).rows
+    assert len(rows) == 4
+    assert all(row["address"] is None for row in rows)
+    assert {Observation.from_json(row).key for row in rows} == {
+        first.key, second.key, classic.key, fallback.key,
+    }
+    assert {(row["kind"], row["label"]) for row in rows if row["label"]} == {
+        ("ble", "North"), ("ble", "South"), ("bt", "North"),
+    }
 
 
 def test_full_track_retries_a_partial_batch_once(tmp_path, monkeypatch):
