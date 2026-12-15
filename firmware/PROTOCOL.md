@@ -1,9 +1,8 @@
-# Wireless node protocol — W1.0
+# Wireless node protocol W1.0
 
-This is the on-the-wire contract between the Cyber Controller host and its wireless nodes. The host side is
-implemented and tested (`src/core/node_crypto.py`, `src/core/node_link.py`). The **firmware** in this
-directory implements the frame below, which matches the host byte for byte. It does not yet use the keys the
-host uses; see [Keys, as the host uses them today](#keys-as-the-host-uses-them-today).
+The host implements the protocol in `src/core/node_crypto.py` and `src/core/node_link.py`.
+The firmware matches the host's frame format byte for byte. The host and node reject each
+other's frames because they [use different keys](#keys-as-the-host-uses-them-today).
 
 ## Roles
 
@@ -14,20 +13,19 @@ host uses; see [Keys, as the host uses them today](#keys-as-the-host-uses-them-t
   └────────┘                 └────────┘                       └────────┘
 ```
 
-- **host** — the Cyber Controller app. Holds a distinct 32-byte key per node. Seals every command and
-  unseals every reply (`NodeLink`).
-- **relay** — an ESP32 tethered to the host over USB. A **dumb bridge**: it moves frames between the serial
-  link and ESP-NOW and does **no crypto**. It never holds a key and cannot read node traffic.
-- **node** — a remote ESP32. Holds its own 32-byte key + `node_id`. Unseals commands, seals its firmware's
-  output.
+- The host keeps a separate 32-byte key for each node. The app uses `NodeLink` to seal
+  commands and open replies.
+- The relay is an ESP32 connected to the host over USB. It forwards sealed frames between
+  serial and ESP-NOW. It holds no keys and cannot read the payload.
+- Each remote ESP32 has a 32-byte key and a `node_id`. It checks incoming commands and
+  seals its replies.
 
-Because encryption is **end-to-end between host and node**, the relay can broadcast every downlink frame to
-all nodes: only the node holding the matching key can unseal it; every other node's tag check fails and it
-drops the frame. That is why the relay needs no routing table and no secrets.
+The relay broadcasts each command to all nodes. Only a node with the matching key can
+authenticate it. The others drop the frame, so the relay needs no routing table.
 
-## Sealed frame (host ↔ node, end-to-end)
+## Sealed frame
 
-Big-endian, matching `node_crypto.py` exactly:
+The header fields use big-endian byte order, as in `node_crypto.py`.
 
 ```
 +--------+------------+-----------+-------------+----------------------------+
@@ -39,51 +37,56 @@ Big-endian, matching `node_crypto.py` exactly:
 | Field | Bytes | Notes |
 |-------|-------|-------|
 | version | 1 | `1` for W1.0 |
-| node_id | 2 | identifies the node; authenticated, **not** part of the nonce |
-| epoch | 4 | high half of the GCM nonce |
-| counter | 8 | low half of the GCM nonce; monotonic per key |
-| ciphertext+tag | n+16 | AES-256-GCM; 16-byte tag appended |
+| node_id | 2 | authenticated node identifier, excluded from the nonce |
+| epoch | 4 | first part of the GCM nonce |
+| counter | 8 | last part of the GCM nonce, increasing within each epoch |
+| ciphertext+tag | n+16 | AES-256-GCM ciphertext followed by a 16-byte tag |
 
-- **Cipher:** AES-256-GCM. 32-byte per-node key, 16-byte tag.
-- **Nonce (96-bit):** `epoch(4) ‖ counter(8)`. Never reuse a (key, nonce) pair — the sender increments the
-  counter every frame and rotates the epoch on overflow.
-- **AAD:** the whole 15-byte header is bound into the tag, so no header field can be altered without failing
-  authentication.
-- **Overhead:** header 15 + tag 16 = **31 bytes**. With the ESP-NOW 250-byte payload budget a single frame
-  carries up to **219 bytes** of plaintext. A payload over 219 bytes is refused by the host, which does not
-  fragment it.
-- **Anti-replay:** the receiver keeps a sliding-window guard (`ReplayWindow`) checked only after the tag
-  verifies. **Each node must hold its own key** — sharing a key across nodes would reuse nonces and break
-  GCM.
+AES-256-GCM uses a 32-byte key per node and a 16-byte tag. The 96-bit nonce is
+`epoch(4) ‖ counter(8)`. Never reuse a (key, nonce) pair. The sender increments the
+counter for each frame and rotates the epoch on overflow.
 
-The plaintext is just the node firmware's own serial line(s); the host splits on `\r`/`\n` and surfaces each
-non-empty line, exactly like a wired serial device.
+The entire 15-byte header is additional authenticated data (AAD). Changing any field
+invalidates the tag. The header and tag add 15 + 16 = 31 bytes. With the ESP-NOW
+limit of 250 bytes, a frame carries up to **219 bytes** of plaintext.
+A payload over 219 bytes is refused by the host, which does not fragment it.
+
+Both receivers check for replays only after verifying the tag. The host uses a sliding
+window (`ReplayWindow`). Within an epoch the node accepts only a higher counter.
+The node keeps its receive history in memory and loses it on reboot.
+Each node must hold its own key. Sharing a key across nodes risks nonce reuse and breaks
+GCM's security guarantee.
+
+The host splits the decrypted serial data at `\r` and `\n`. It passes on each non-empty
+line just as it would for a wired device.
 
 ## Keys, as the host uses them today
 
-The host does not seal with a node's key as it is. It derives two keys from it, one for each direction, so
-that the two ends never seal under the same key and the same nonce (`src/core/node_link.py`).
+The host derives a key for each direction so the two senders cannot use the same key
+and nonce when their counters coincide (`src/core/node_link.py`).
 
 - The two labels are `cc-node-link v1 host->node` and `cc-node-link v1 node->host`.
 - `info = label | "|node=" | node_id as two bytes big-endian`.
 - The key is HKDF-SHA256 (RFC 5869) over the node's key, with no salt and length 32.
-- The host seals with the host-to-node key and opens with the node-to-host key. The node does the reverse.
+- The host seals with the host-to-node key and opens with the node-to-host key.
+  A compatible node must do the reverse.
 
-The sketches in this folder do not do this yet. `node/node.ino` seals and opens with the raw key, so a frame
-from one end fails the tag at the other and is dropped without a word.
+The sketches in this folder do not do this yet. `node/node.ino` uses the raw key for both
+directions. Each end silently drops the other end's frames when the tag check fails.
 
 ## Transport framing
 
-**Serial (host ↔ relay):** one frame per line — `base64(frame)` followed by `\n`. Base64 keeps the link
-control-character free (the host's serial guard rejects embedded control chars), and lets the host frame on
-newlines. The relay base64-**decodes** host→node lines and base64-**encodes** node→host frames.
+On the serial link, each line contains `base64(frame)` followed by `\n`. Base64 avoids
+embedded control characters, which the host rejects. The relay decodes base64 lines from
+the host and converts replies from nodes to base64.
 
-**ESP-NOW (relay ↔ node):** the **raw** frame bytes (≤ 250), no base64 — ESP-NOW carries binary and has its
-own length. The relay adds/strips only the base64 layer; the sealed frame itself is untouched end to end.
+ESP-NOW carries up to 250 bytes of binary data and supplies the length. No base64
+encoding is needed on the radio link. Adding or removing the base64 wrapper leaves the
+sealed frame unchanged.
 
 ## Provisioning
 
-Keys are generated and stored on the host (`src/core/node_provision.py`). They never travel over the air. A
-node is meant to hold its `node_id` and a 32-byte key, and the host records the same pair. The app has no
-way yet to write a key into a node: nothing takes a key out of the host's store, and `node/node.ino` holds a
-placeholder that is the same in every copy.
+The host creates and stores keys locally (`src/core/node_provision.py`). They never travel
+over the air. Each node needs the same `node_id` and 32-byte key that the host has on file.
+The app cannot export that key or write it to a node. Every copy of `node/node.ino`
+contains the same placeholder.
