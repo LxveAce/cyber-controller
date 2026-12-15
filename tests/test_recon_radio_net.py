@@ -68,7 +68,7 @@ def test_a_ping_sweep_sends_pingscan_and_each_address_that_answers_is_a_host():
     ran = Job(boards, PING, during=[host_up("192.168.1.7"), host_up("192.168.1.20")],
               stop_after=2)
 
-    assert boards.sent == [("SIM7", "pingscan"), ("SIM7", "stopscan")]
+    assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "pingscan"), ("SIM7", "stopscan")]
     assert ran.hosts == [("192.168.1.7", "up", "marauder-ping-success", []),
                          ("192.168.1.20", "up", "marauder-ping-success", [])]
     assert [(address.addr, address.type) for address in ran.result.hosts[0].addresses] == [
@@ -79,7 +79,8 @@ def test_a_ping_sweep_sends_pingscan_and_each_address_that_answers_is_a_host():
     assert ran.result.targets == ["192.168.1.0/24"], "the subnet the board printed for itself"
     assert (ran.result.hosts_up, ran.result.hosts_down, ran.result.hosts_total) == (
         None, None, None), "the firmware reports no totals"
-    assert ran.output[:2] == ["#pingscan", "StartingPing Scan. Stop with stopscan"]
+    assert ran.output[:4] == ["#stopscan", STOP_LINE, "#pingscan",
+                              "StartingPing Scan. Stop with stopscan"]
     assert "192.168.1.7" in ran.output and ran.output[-2:] == ["#stopscan", STOP_LINE]
     assert boards.watched() == 0, "the scan went on watching the port after it ended"
 
@@ -99,7 +100,8 @@ def test_an_arp_sweep_gives_its_hosts_the_reason_that_they_were_in_the_arp_cache
 
     ran = Job(boards, ARP, during=[host_up("192.168.1.7", "arp")], stop_after=1)
 
-    assert boards.sent[0] == ("SIM7", "arpscan") and ran.result.label == "ARP sweep"
+    assert boards.sent[:2] == [("SIM7", "stopscan"), ("SIM7", "arpscan")]
+    assert ran.result.label == "ARP sweep"
     assert ran.hosts == [("192.168.1.7", "up", "marauder-arp-cache-hit", [])]
 
 
@@ -152,14 +154,15 @@ def test_a_line_that_does_not_hold_what_its_kind_needs_is_no_host(event):
     assert event[2] in ran.output, "the line is still in the output"
 
 
-def test_a_board_that_has_joined_no_network_fails_the_scan_and_is_not_told_to_stop():
+def test_a_board_that_has_joined_no_network_fails_the_scan_and_gets_no_stop_after_the_command():
     boards = FakeBoards()
     boards.answers["pingscan"] = [echo("pingscan")]
 
     ran = Job(boards, PING, stop_after=0)
 
-    assert (ran.result.state, ran.result.message) == ("failed", radio_net.NOT_JOINED)
-    assert boards.sent == [("SIM7", "pingscan")] and ran.result.hosts == []
+    assert (ran.result.state, ran.result.message) == (
+        "failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}")
+    assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "pingscan")] and ran.result.hosts == []
     assert boards.watched() == 0
 
 
@@ -174,7 +177,8 @@ def test_the_start_of_another_scan_is_not_the_start_of_this_one(plan, answer):
 
     ran = Job(boards, plan, stop_after=0)
 
-    assert (ran.result.state, ran.result.message) == ("failed", radio_net.NOT_JOINED)
+    assert (ran.result.state, ran.result.message) == (
+        "failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}")
 
 
 def test_a_start_that_the_app_s_send_refuses_fails_the_scan_with_the_reason():
@@ -184,8 +188,8 @@ def test_a_start_that_the_app_s_send_refuses_fails_the_scan_with_the_reason():
     ran = Job(boards, PING, stop_after=0)
 
     assert (ran.result.state, ran.result.message) == (
-        "failed", "This board is at its Dead Man's Switch prompt.")
-    assert boards.sent == []
+        "failed", f"This board is at its Dead Man's Switch prompt. {radio_net.STOP_WAS_SENT}")
+    assert boards.sent == [("SIM7", "stopscan")]
 
 
 def test_a_port_that_cannot_be_watched_fails_the_scan_and_the_board_is_sent_nothing():
@@ -215,7 +219,8 @@ def test_a_board_that_is_disconnected_ends_the_scan_as_interrupted_with_what_it_
     assert ran.result.message == ("The board on SIM7 was disconnected. What it had found is "
                                   "kept.")
     assert [key for key, *_rest in ran.hosts] in ([], ["192.168.1.7"])
-    assert boards.sent == [("SIM7", "pingscan")], "a board that is gone is sent nothing"
+    assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "pingscan")], (
+        "a board that is gone is sent nothing")
 
 
 def test_what_a_board_had_found_before_it_was_disconnected_is_in_the_result():
@@ -241,7 +246,7 @@ def test_a_stop_from_outside_ends_a_sweep_as_done_and_no_second_stop_is_sent():
 
     assert (ran.result.state, ran.result.message) == (
         "done", "A stopscan was sent to this board from outside this scan.")
-    assert boards.sent == [("SIM7", "pingscan")]
+    assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "pingscan")]
     assert [key for key, *_rest in ran.hosts] == ["192.168.1.7"]
     assert len(ran.result.warnings) == 1
 
@@ -252,27 +257,33 @@ def test_another_scan_started_on_the_board_ends_this_one_and_is_not_stopped():
     ran = Job(boards, PING, during=[host_up("192.168.1.7"), *net_started("arpscan", "arp")])
 
     assert (ran.result.state, ran.result.message) == ("interrupted", radio_net.REPLACED)
-    assert boards.sent == [("SIM7", "pingscan")], "the other scan is somebody else's"
+    assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "pingscan")], (
+        "the other scan is somebody else's")
     assert [key for key, *_rest in ran.hosts] == ["192.168.1.7"]
 
 
 def test_a_board_that_did_not_say_it_stopped_is_said_so():
     boards = joined()
-    boards.answers["stopscan"] = [echo("stopscan")]
 
-    ran = Job(boards, PING, stop_after=0)
+    def no_stop_line() -> None:
+        boards.answers["stopscan"] = [echo("stopscan")]
+
+    ran = Job(boards, PING, stop_after=0, during=[no_stop_line])
 
     assert ran.result.state == "done" and ran.result.warnings[0] == radio.NOT_CONFIRMED
 
 
 def test_a_stop_that_could_not_be_sent_is_said_so():
     boards = joined()
-    boards.refuse["stopscan"] = "The port is closed."
 
-    ran = Job(boards, PING, stop_after=0)
+    def refused() -> None:
+        boards.refuse["stopscan"] = "The port is closed."
 
-    assert ran.result.state == "done"
-    assert ran.result.warnings[0] == "The board could not be told to stop: The port is closed."
+    ran = Job(boards, PING, stop_after=0, during=[refused])
+
+    assert (ran.result.state, ran.result.message) == (
+        "interrupted", radio_net.SWEEP_LEFT.format(seconds="0 s"))
+    assert ran.result.warnings == ["The board could not be told to stop: The port is closed."]
 
 
 def test_a_password_in_the_echo_of_a_command_is_left_out_of_the_output():
@@ -289,7 +300,7 @@ def test_a_sweep_with_a_length_is_stopped_when_its_time_is_up():
 
     ran = Job(boards, PING, seconds=30, clock=Clock(step=0.25))
 
-    assert boards.sent == [("SIM7", "pingscan"), ("SIM7", "stopscan")]
+    assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "pingscan"), ("SIM7", "stopscan")]
     assert ran.result.state == "done"
     assert ran.result.warnings == [radio_net.SWEEP_END.format(seconds="30 s")]
 
@@ -315,7 +326,7 @@ def test_an_arp_sweep_with_no_length_is_given_twice_what_the_firmware_s_waits_ta
 
     # 253 addresses: 25.3 s of requests, 25 waits after a tenth and 3 at the end, 250 ms each.
     assert radio_net.arp_sweep_seconds(253) == pytest.approx(32.3)
-    assert boards.sent == [("SIM7", "arpscan"), ("SIM7", "stopscan")]
+    assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "arpscan"), ("SIM7", "stopscan")]
     assert ran.result.state == "done"
     assert ran.result.warnings == [
         "The board does not say when a sweep is finished. This one was stopped after 1 min 10 s: "
@@ -402,7 +413,7 @@ def test_a_service_sweep_names_the_service_and_lists_the_port_where_it_is_open()
     ran = Job(boards, SSH, during=[host_up("192.168.1.7", "arp"), port_open("192.168.1.7", 22),
                                    host_up("192.168.1.9", "arp")], stop_after=3)
 
-    assert boards.sent[0] == ("SIM7", "portscan -s ssh")
+    assert boards.sent[:2] == [("SIM7", "stopscan"), ("SIM7", "portscan -s ssh")]
     assert (ran.result.label, ran.result.command) == ("Service sweep (ssh)", "portscan -s ssh")
     assert ran.hosts == [("192.168.1.7", "up", "marauder-arp-cache-hit", [22]),
                          ("192.168.1.9", "up", "marauder-arp-cache-hit", [])]
@@ -488,7 +499,8 @@ def test_every_port_of_an_address_reads_the_board_s_list_and_sends_the_number_at
     ran = Job(boards, PORTS, during=[port_open("192.168.1.20", 22), port_open("192.168.1.20", 80)],
               stop_after=2)
 
-    assert boards.sent[:2] == [("SIM7", "list -i"), ("SIM7", "portscan -a -t 1")]
+    assert boards.sent[:3] == [("SIM7", "stopscan"), ("SIM7", "list -i"),
+                               ("SIM7", "portscan -a -t 1")]
     assert (ran.result.label, ran.result.command) == ("All ports of 192.168.1.20",
                                                       "portscan -a -t 1")
     assert ran.hosts == [("192.168.1.20", "up", "connect-success", [22, 80])]
@@ -502,8 +514,9 @@ def test_an_address_the_board_does_not_list_is_refused_and_nothing_is_scanned():
     ran = Job(boards, PORTS, stop_after=0, clock=Clock(step=0.1))
 
     assert (ran.result.state, ran.result.message) == (
-        "failed", radio_net.NOT_LISTED.format(address="192.168.1.20"))
-    assert boards.sent == [("SIM7", "list -i")]
+        "failed",
+        f"{radio_net.NOT_LISTED.format(address='192.168.1.20')} {radio_net.STOP_WAS_SENT}")
+    assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "list -i")]
 
 
 def test_a_list_row_with_no_number_is_not_used():
@@ -513,7 +526,8 @@ def test_a_list_row_with_no_number_is_not_used():
 
     ran = Job(boards, PORTS, stop_after=0, clock=Clock(step=0.1))
 
-    assert ran.result.state == "failed" and boards.sent == [("SIM7", "list -i")]
+    assert ran.result.state == "failed"
+    assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "list -i")]
 
 
 def test_a_board_that_started_on_another_address_is_stopped_and_the_scan_fails():
@@ -523,9 +537,22 @@ def test_a_board_that_started_on_another_address_is_stopped_and_the_scan_fails()
     ran = Job(boards, PORTS, stop_after=0)
 
     assert (ran.result.state, ran.result.message) == ("failed", radio_net.OTHER_ADDRESS.format(
-        found="192.168.1.99", address="192.168.1.20"))
-    assert boards.sent == [("SIM7", "list -i"), ("SIM7", "portscan -a -t 1"),
-                           ("SIM7", "stopscan")]
+        found="192.168.1.99", address="192.168.1.20") + f" {radio_net.STOP_WAS_SENT}")
+    assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "list -i"),
+                           ("SIM7", "portscan -a -t 1"), ("SIM7", "stopscan")]
+    assert ran.result.hosts == []
+
+
+def test_a_port_another_address_printed_before_the_board_stopped_is_no_host_of_the_scan():
+    boards = FakeBoards()
+    scanning_ports(boards, address="192.168.1.99")
+    boards.answers["stopscan"] = [port_open("192.168.1.99", 22), echo("stopscan"),
+                                  ("scan_stopped", {}, STOP_LINE)]
+
+    ran = Job(boards, PORTS, stop_after=0)
+
+    assert ran.result.state == "failed"
+    assert boards.sent[-1] == ("SIM7", "stopscan")
     assert ran.result.hosts == []
 
 
@@ -535,7 +562,8 @@ def test_a_list_that_cannot_be_asked_for_fails_the_scan():
 
     ran = Job(boards, PORTS, stop_after=0)
 
-    assert (ran.result.state, ran.result.message) == ("failed", "The port is closed.")
+    assert (ran.result.state, ran.result.message) == (
+        "failed", f"The port is closed. {radio_net.STOP_WAS_SENT}")
 
 
 def test_the_board_s_progress_through_the_ports_is_handed_on_with_what_is_left():
@@ -557,8 +585,18 @@ def test_the_board_s_progress_through_the_ports_is_handed_on_with_what_is_left()
 def test_progress_with_no_time_spent_yet_gives_nothing_for_what_is_left():
     boards = FakeBoards()
     scanning_ports(boards)
+    # Time passes while the board goes quiet, and stands still from the list on.
+    clock = Clock(step=0.25)
+    send = boards.send
 
-    ran = Job(boards, PORTS, clock=lambda: 100.0, stop_after=1,
+    def still_from_the_list(port: str, command: str) -> None:
+        if command == "list -i":
+            clock.step = 0
+        send(port, command)
+
+    boards.send = still_from_the_list
+
+    ran = Job(boards, PORTS, clock=clock, stop_after=1,
               during=[port_progress("192.168.1.20", 1000), port_open("192.168.1.20", 22)])
 
     assert [(told.task, told.remaining_s) for told in ran.progress] == [
@@ -574,18 +612,20 @@ def test_every_port_is_done_a_minute_after_the_line_for_port_65000():
               during=[port_open("192.168.1.20", 22), port_progress("192.168.1.20", 64000),
                       port_progress("192.168.1.20", 65000)])
 
-    assert (ran.result.state, ran.result.message, ran.result.warnings) == ("done", "", [])
+    assert (ran.result.state, ran.result.message, ran.result.warnings) == (
+        "done", "", [radio_net.PORTS_TAIL.format(seconds="1 min 0 s")])
     assert boards.sent[-1] == ("SIM7", "stopscan")
     assert ran.hosts == [("192.168.1.20", "up", "connect-success", [22])]
 
 
 def told_to_stop_at(boards: FakeBoards, clock: Clock) -> list[float]:
-    """The times, by *clock*, at which the board was told to stop."""
+    """The times, by *clock*, at which the board was told to stop once the scan's command was
+    sent."""
     at: list[float] = []
     send = boards.send
 
     def stamped(port: str, command: str) -> None:
-        if command == "stopscan":
+        if command == "stopscan" and any(sent != "stopscan" for _port, sent in boards.sent):
             at.append(clock.now)
         send(port, command)
 
@@ -626,6 +666,21 @@ def test_a_slow_board_gets_twice_what_its_last_ports_take_at_the_pace_it_has_had
     assert 214 <= stops[0] - line[0] < 217
 
 
+def test_a_slow_board_is_said_to_have_had_the_time_it_was_given_for_the_last_ports():
+    boards = FakeBoards()
+    scanning_ports(boards)
+    clock = Clock(step=0.25)
+
+    def the_board_takes_its_time() -> None:
+        clock.now += 13_000             # 0.2 s for each of the 65,000 ports so far
+
+    ran = Job(boards, PORTS, clock=clock, during=[
+        the_board_takes_its_time, port_progress("192.168.1.20", 65000)])
+
+    # Twice what 535 ports take at 0.2 s each.
+    assert ran.result.warnings == [radio_net.PORTS_TAIL.format(seconds="3 min 34 s")]
+
+
 def test_every_port_of_one_address_stays_pointed_at_it_when_the_board_prints_its_subnet():
     boards = FakeBoards()
     scanning_ports(boards)
@@ -662,15 +717,39 @@ def test_a_minute_is_counted_from_the_line_for_port_65000_and_not_from_an_earlie
     assert ran.result.state == "cancelled", "the line for port 64,000 ended the scan"
 
 
-def test_every_port_with_none_open_says_so():
+def test_every_port_with_none_reported_open_leaves_the_last_ports_unknown():
+    # The board prints nothing when it has tried the last port, so a quiet board after its line
+    # for port 65,000 may not have tried the 535 ports after it.
     boards = FakeBoards()
     scanning_ports(boards)
 
     ran = Job(boards, PORTS, clock=Clock(step=0.25),
               during=[port_progress("192.168.1.20", 65000)])
 
-    assert (ran.result.state, ran.result.message, ran.result.hosts) == (
-        "done", "No port of 192.168.1.20 took a connection.", [])
+    assert (ran.result.state, ran.result.message, ran.result.warnings, ran.result.hosts) == (
+        "done", "The board reported no open port of 192.168.1.20.", [
+            "The board prints nothing when it has tried the last port. The last progress line "
+            "said port 65,000, and the board was given 1 min 0 s after it for the 535 ports "
+            "left, so this app cannot tell whether every one of them was tried. A port that is "
+            "not listed is not known to be closed."], [])
+
+
+def test_the_last_ports_are_said_to_have_had_the_time_the_board_was_given():
+    # The app looks again only a while after the minute was over. The board was given a minute.
+    boards = FakeBoards()
+    scanning_ports(boards)
+    clock, late = Clock(step=0.25), []
+
+    class LookedLate(Job):
+        def _stop(self) -> bool:
+            if self.progress and not late:
+                late.append(clock.now)
+                clock.now += 63
+            return super()._stop()
+
+    ran = LookedLate(boards, PORTS, clock=clock, during=[port_progress("192.168.1.20", 65000)])
+
+    assert late and ran.result.warnings == [radio_net.PORTS_TAIL.format(seconds="1 min 0 s")]
 
 
 def test_every_port_that_was_stopped_early_is_cancelled_and_says_how_far_the_board_was():

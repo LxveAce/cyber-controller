@@ -592,6 +592,8 @@
     "address. That is an inference: an address can be random, shared or copied.";
   const SECONDS_HELP = "Leave it empty to go on until you stop it.";
   const ADDRESS_HELP = "An address the board found in a ping sweep or an ARP sweep.";
+  const STOP_FIRST = "A scan of the joined network first sends stopscan, which ends a survey the " +
+    "board is running.";
   const LISTENS = ["wifi", "bluetooth"];       // the jobs of a board that are surveys
   const BOARD_NOTE = "A board says what answered and nothing else. An address or a port that " +
     "is not listed was not found, which is not the same as down or closed.";
@@ -711,8 +713,9 @@
       id: "recon-address-help", text: ADDRESS_HELP }));
     const radioSecondsField = field("Stop after (seconds)", radioSeconds, el("div", {
       class: "footnote", id: "recon-seconds-help", text: SECONDS_HELP }));
+    const stopFirst = el("div", { class: "footnote", text: STOP_FIRST });
     const radioFields = el("div", { class: "recon-fields recon-top", hidden: true },
-      field("Job", radioMode), radioServiceField, radioAddressField, radioSecondsField);
+      field("Job", radioMode, stopFirst), radioServiceField, radioAddressField, radioSecondsField);
     const targetsField = field("Targets", targets);
     const scanList = el("div", { class: "recon-scan-list" });
     const inventoryButton = el("button", { class: "btn sm", type: "button", id: "recon-inventory",
@@ -804,6 +807,7 @@
       radioFields.hidden = !onBoard();
       radioMode.value = ui.mode;
       radioService.value = ui.service;
+      stopFirst.hidden = LISTENS.includes(ui.mode);
       radioServiceField.hidden = ui.mode !== "service";
       radioAddressField.hidden = ui.mode !== "ports";
       radioSecondsField.hidden = ui.mode === "ports";    // the board's own progress ends that one

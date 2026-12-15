@@ -72,8 +72,8 @@ def ended(service, scan_id):
 def running(service, boards, plan, seconds=None):
     """A started scan whose board is being watched and has printed its start."""
     started = service.start_radio_net("SIM7", plan, seconds)
-    wait_until(lambda: boards.watched() == 1 and len(boards.sent) >= (2 if plan.kind == "ports"
-                                                                      else 1))
+    wait_until(lambda: boards.watched() == 1 and len(boards.sent) >= (3 if plan.kind == "ports"
+                                                                      else 2))
     return started
 
 
@@ -83,7 +83,7 @@ def test_a_started_sweep_is_a_running_scan_of_the_radio_engine(service, boards):
     assert (started.state, started.engine, started.label, started.command) == (
         "running", "radio", "Ping sweep", "pingscan")
     assert started.scanner == "ESP32 Marauder v1.20.0 on SIM7" and started.targets == []
-    wait_until(lambda: boards.sent == [("SIM7", "pingscan")])
+    wait_until(lambda: boards.sent == [("SIM7", "stopscan"), ("SIM7", "pingscan")])
     assert service.sightings(started.id) == ([], 0), "a scan of hosts has no sightings"
 
 
@@ -121,14 +121,15 @@ def test_a_stopped_sweep_is_done_with_its_hosts_and_the_board_s_subnet_on_disk(
     assert len(scan.warnings) == 1 and scan.warnings[0].startswith(
         "The board does not say when a sweep is finished")
     assert scan.finished_at == NOW.isoformat() and scan.elapsed_s is not None
-    assert boards.sent == [("SIM7", "pingscan"), ("SIM7", "stopscan")]
+    assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "pingscan"), ("SIM7", "stopscan")]
     folder = tmp_path / "scans" / started.id
     saved = json.loads((folder / "hosts.json").read_text(encoding="utf-8"))
     assert [host["addresses"][0]["addr"] for host in saved] == ["192.168.1.7"]
     assert not (folder / "sightings.json").exists() or json.loads(
         (folder / "sightings.json").read_text(encoding="utf-8"))["sightings"] == []
     output = (folder / "output.txt").read_text(encoding="utf-8")
-    assert output.splitlines()[:2] == ["#pingscan", "StartingPing Scan. Stop with stopscan"]
+    assert output.splitlines()[:4] == ["#stopscan", STOP_LINE, "#pingscan",
+                                       "StartingPing Scan. Stop with stopscan"]
     assert "IP address: 192.168.1.50" in output and STOP_LINE in output
 
 
@@ -136,7 +137,7 @@ def test_every_port_of_an_address_gets_its_command_from_the_board_s_list(service
     started = service.start_radio_net("SIM7", PORTS, None)
     assert (started.label, started.command) == ("All ports of 192.168.1.20", "")
     assert started.targets == ["192.168.1.20"], "it is pointed at one address from the start"
-    wait_until(lambda: len(boards.sent) == 2)
+    wait_until(lambda: len(boards.sent) == 3)
 
     boards.hear("SIM7", *port_progress("192.168.1.20", 2000))
     boards.hear("SIM7", *port_open("192.168.1.20", 2222))
@@ -145,14 +146,26 @@ def test_every_port_of_an_address_gets_its_command_from_the_board_s_list(service
     service.cancel(started.id)
     scan = ended(service, started.id)
 
-    assert boards.sent == [("SIM7", "list -i"), ("SIM7", "portscan -a -t 1"),
-                           ("SIM7", "stopscan")]
+    assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "list -i"),
+                           ("SIM7", "portscan -a -t 1"), ("SIM7", "stopscan")]
     assert scan.command == "portscan -a -t 1", "the number came from the board's own list"
     assert scan.targets == ["192.168.1.20"], "and not the subnet the board printed"
     assert (scan.state, scan.message) == ("cancelled", "Stopped at port 2,000 of 65,535.")
     assert progress["task"] == "Port 2,000 of 65,535"
     assert progress["percent"] == pytest.approx(2000 * 100 / 65535)
     assert "remaining_s" in progress
+
+
+def test_a_running_scan_whose_start_came_after_other_lines_says_so_before_it_ends(
+        service, boards):
+    boards.answers["pingscan"] = net_started("pingscan", "ping", after_other_lines=True)
+    started = running(service, boards, PING)
+
+    wait_until(lambda: service.get(started.id)[1] is not None)
+    scan, progress = service.get(started.id)
+
+    assert scan.state == "running"
+    assert progress["task"] == service_module.radio_net.UNSURE_LIVE
 
 
 def test_a_sweep_with_a_length_ends_by_itself(service, boards):
@@ -172,7 +185,7 @@ def test_a_board_that_has_joined_no_network_is_a_failed_scan_with_the_reason(
 
     assert scan.state == "failed" and scan.message.startswith(
         "The board did not start the scan. It scans only a network it has joined.")
-    assert boards.sent == [("SIM7", "pingscan")]
+    assert boards.sent == [("SIM7", "stopscan"), ("SIM7", "pingscan")]
 
 
 def test_a_board_has_one_job_at_a_time_whatever_the_job_is(service, boards):

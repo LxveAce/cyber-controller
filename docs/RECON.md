@@ -118,7 +118,11 @@ does.
   day. It keeps up to 5,000 sightings and says so when it has had to leave some out.
 
 **Scan the network the board has joined** uses the board as the scanner. Join the network first, in
-the Console of the Operate view: `join -a <number> -p <password>`.
+the Console of the Operate view: `join -a <number> -p <password>`. Each of these scans begins with
+`stopscan`, and its own command goes only once the board has said that it stopped and then printed
+nothing for a second. That ends a survey the board is running, such as one started from the
+Console, also when the board has joined no network and the scan then does not start. What else
+`stopscan` ends on a board has not been checked on hardware.
 
 - **Ping sweep** and **ARP sweep**: every address of the board's subnet. ARP finds hosts that
   ignore a ping.
@@ -135,9 +139,13 @@ Read a board's result differently from the other engines:
   for the seconds you set, and the scan says that it cannot tell whether every address was reached.
   For a ping sweep and a service sweep, a board with a screen shows Done there. An ARP sweep with
   no length is the exception: its timing is fixed in the firmware, so Cyber Controller stops it by
-  itself.
+  itself, unless the board printed other lines before its start line.
 - **The board is on the network and it transmits.** A sweep pings, sends ARP requests or opens TCP
   connections to every address of the subnet the board has joined.
+- **The rows of a scan of the joined network are what the board's port printed.** This firmware
+  prints the names it hears from the air as they are, so a device in range can print a line that
+  reads as a row. Cyber Controller reads a scan's rows only once the board has said that it stopped
+  and then printed nothing, and that is all it can do from outside the board.
 
 The board jobs were written against the ESP32 Marauder source at v1.20.0 and tested with a
 simulated board. They have not been confirmed on hardware yet. **Output** always has what the board
@@ -160,8 +168,10 @@ folder. Two scans can run at a time.
 - **Sightings**, for a survey: one table for each kind of thing the board heard.
 
 A scan ends as **Done**, **Cancelled**, **Failed** with the reason, or **Interrupted** when Cyber
-Controller was closed or the board was unplugged while it ran. An interrupted scan keeps what it
-had found.
+Controller was closed or the board was unplugged while it ran, when Nmap's output ended early, when
+another scan was started on the board from outside this one, or when this app did not send the
+`stopscan` that ends a scan of the joined network: it held it back because the start line came
+after other lines, or the app could not send it. An interrupted scan keeps what it had found.
 
 - **Export**: JSON or CSV. A scan run by Nmap, and an imported file, also as Nmap XML. The XML
   export is Nmap's own file, or the file you imported, and holds the command as it was typed,
@@ -195,7 +205,7 @@ and reads the result. It does not mean Cyber Controller does it by itself.
 | Targets | Everything Nmap accepts | Addresses, blocks, ranges, names | The subnet the board has joined |
 | Hardware address and vendor | Yes, when Nmap reports them | For hosts in this computer's neighbour table | No |
 | Names by reverse DNS | Yes | Yes | No |
-| Knowing when a scan is finished | Yes | Yes | Only for every port of one address, and for an ARP sweep by its timing |
+| Knowing when a scan is finished | Yes | Yes | No. An ARP sweep is stopped by its timing, and every port of one address a while after the board's line for port 65,000 |
 | Wi-Fi and Bluetooth surveys | No | No | Yes |
 
 Around the engines, Recon adds what Nmap leaves to other tools: a history of scans, a comparison of
@@ -214,6 +224,13 @@ two scans, an inventory across scans, and import of XML from other machines.
   first.
 - **"The board does not have 192.168.1.20 in its list of addresses."** Run a ping sweep or an ARP
   sweep first. Every port of one address works only on an address the board itself found.
+- **Interrupted, and this app did not send stopscan by itself.** The board printed other lines
+  between the scan's command and its start line, though it had said that it stopped, and a nearby
+  device's name can write such lines. The scan's progress says so while it runs. Stop it there, or
+  send `stopscan` from the Console when you are done.
+- **"The board did not go quiet after stopscan."** It did not say that it stopped, or it went on
+  printing. The board may be busy. Send `stopscan` from the Console and try again. The Console also
+  sends the scan's own command.
 - **A built-in scan finds no host you know is there.** The host does not answer on ports 80, 443 or
   22. Turn off **Find live hosts first**.
 - **"2 scans are already running."** Wait for one or cancel it.
