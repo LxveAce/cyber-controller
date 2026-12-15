@@ -1,1 +1,107 @@
-[]
+{
+  "regions": {
+    "NorthAmerica": ["US", "CA"],
+    "Pacific": ["AU", "NZ"],
+    "Europe": ["GB", "DE", "FR", "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "GR", "HU", "IS", "IE", "IT", "LV", "LI", "LT", "LU", "MT", "NL", "NO", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "CH"]
+  },
+  "presets": [
+    {"key": "fm", "title": "FM broadcast", "mode": "WFM", "variants": [
+      {"scope": "NorthAmerica", "low_hz": 87900000, "high_hz": 107900000, "step_hz": 200000, "start_hz": 98100000},
+      {"scope": "JP", "low_hz": 76000000, "high_hz": 95000000, "step_hz": 100000, "start_hz": 82500000},
+      {"scope": "*", "low_hz": 87500000, "high_hz": 108000000, "step_hz": 100000, "start_hz": 98000000}
+    ]},
+    {"key": "air", "title": "Air voice", "mode": "AM", "variants": [
+      {"scope": "Europe", "low_hz": 118000000, "high_hz": 136975000, "step_hz": 8333.333333333334, "start_hz": 118000000},
+      {"scope": "*", "low_hz": 118000000, "high_hz": 136975000, "step_hz": 25000, "start_hz": 118000000}
+    ]},
+    {"key": "guard", "title": "Air emergency", "mode": "AM", "variants": [
+      {"scope": "*", "low_hz": 121500000, "high_hz": 121500000, "step_hz": 0, "start_hz": 121500000}
+    ]},
+    {"key": "wx", "title": "Weather radio", "mode": "NFM", "variants": [
+      {"scope": "NorthAmerica", "start_hz": 162550000, "channels_hz": [
+        162400000, 162425000, 162450000, 162475000, 162500000, 162525000, 162550000
+      ]}
+    ]},
+    {"key": "marine", "title": "Marine VHF", "mode": "NFM", "variants": [
+      {"scope": "*", "low_hz": 156000000, "high_hz": 157425000, "step_hz": 25000, "start_hz": 156800000}
+    ]},
+    {"key": "frs", "title": "FRS", "mode": "NFM", "variants": [
+      {"scope": "NorthAmerica", "start_hz": 462562500, "channels_hz": [
+        462562500, 462587500, 462612500, 462637500, 462662500, 462687500, 462712500,
+        467562500, 467587500, 467612500, 467637500, 467662500, 467687500, 467712500,
+        462550000, 462575000, 462600000, 462625000, 462650000, 462675000, 462700000, 462725000
+      ]}
+    ]},
+    {"key": "pmr", "title": "PMR446", "mode": "NFM", "variants": [
+      {"scope": "Europe", "start_hz": 446006250, "channels_hz": [
+        446006250, 446018750, 446031250, 446043750, 446056250, 446068750, 446081250, 446093750,
+        446106250, 446118750, 446131250, 446143750, 446156250, 446168750, 446181250, 446193750
+      ]}
+    ]},
+    {"key": "ham2", "title": "Amateur 2 m", "mode": "NFM", "variants": [
+      {"scope": "NorthAmerica MX BR", "low_hz": 144000000, "high_hz": 148000000, "step_hz": 5000, "start_hz": 146520000},
+      {"scope": "Pacific", "low_hz": 144000000, "high_hz": 148000000, "step_hz": 5000, "start_hz": 146500000},
+      {"scope": "CN", "low_hz": 144000000, "high_hz": 148000000, "step_hz": 12500, "start_hz": 145000000},
+      {"scope": "JP", "low_hz": 144000000, "high_hz": 146000000, "step_hz": 12500, "start_hz": 145000000},
+      {"scope": "*", "low_hz": 144000000, "high_hz": 146000000, "step_hz": 12500, "start_hz": 145500000}
+    ]}
+  ],
+  "labels_hz": [
+    ["*", 26965000, 27405000, "CB"],
+    ["*", 28000000, 29700000, "Amateur 10 m"],
+    ["*", 108000000, 117975000, "Air navigation"],
+    ["*", 117975000, 137000000, "Air voice"],
+    ["*", 121450000, 121550000, "Air emergency"],
+    ["*", 137000000, 138000000, "Weather satellites"],
+    ["*", 144000000, 146000000, "Amateur 2 m"],
+    ["*", 156000000, 157450000, "Marine VHF"],
+    ["*", 160600000, 162050000, "Marine VHF"],
+    ["*", 156775000, 156825000, "Marine distress channel 16"],
+    ["*", 161950000, 162050000, "AIS"],
+    ["*", 400150000, 406000000, "Weather balloons"],
+    ["*", 406000000, 406100000, "Emergency beacons"],
+    ["*", 430000000, 440000000, "Amateur 70 cm"],
+    ["*", 1029000000, 1031000000, "Air radar"],
+    ["*", 1089000000, 1091000000, "ADS-B"],
+    ["*", 1226000000, 1229200000, "GPS L2"],
+    ["*", 1240000000, 1300000000, "Amateur 23 cm"],
+    ["*", 1525000000, 1559000000, "Inmarsat"],
+    ["*", 1574000000, 1576800000, "GPS L1"],
+    ["*", 1616000000, 1626500000, "Iridium"],
+    ["JP", 76000000, 95000000, "FM broadcast"],
+    ["outside-JP", 87500000, 108000000, "FM broadcast"],
+    ["outside-JP", 433050000, 434790000, "Sensors or remotes"],
+    ["NorthAmerica", 54000000, 72000000, "TV"],
+    ["NorthAmerica", 76000000, 88000000, "TV"],
+    ["NorthAmerica", 174000000, 216000000, "TV"],
+    ["NorthAmerica", 470000000, 608000000, "TV"],
+    ["NorthAmerica", 162375000, 162575000, "Weather radio"],
+    ["NorthAmerica", 222000000, 225000000, "Amateur 1.25 m"],
+    ["NorthAmerica", 462537500, 462737500, "FRS/GMRS"],
+    ["NorthAmerica", 467537500, 467737500, "FRS/GMRS"],
+    ["NorthAmerica", 698000000, 756000000, "Cellular"],
+    ["NorthAmerica", 776000000, 787000000, "Cellular"],
+    ["NorthAmerica", 824000000, 849000000, "Cellular"],
+    ["NorthAmerica", 869000000, 894000000, "Cellular"],
+    ["NorthAmerica", 902000000, 928000000, "Sensors"],
+    ["NorthAmerica", 929000000, 932000000, "Paging"],
+    ["US", 977000000, 979000000, "UAT"],
+    ["Europe", 50000000, 52000000, "Amateur 6 m"],
+    ["Europe", 174000000, 230000000, "DAB"],
+    ["Europe", 380000000, 385000000, "TETRA"],
+    ["Europe", 390000000, 395000000, "TETRA"],
+    ["Europe", 446000000, 446200000, "PMR446"],
+    ["Europe", 470000000, 694000000, "TV"],
+    ["Europe", 791000000, 862000000, "Cellular"],
+    ["Europe", 880000000, 915000000, "Cellular"],
+    ["Europe", 925000000, 960000000, "Cellular"],
+    ["Europe", 863000000, 870000000, "Sensors"],
+    ["NorthAmerica Pacific", 50000000, 54000000, "Amateur 6 m"],
+    ["NorthAmerica Pacific MX BR CN", 146000000, 148000000, "Amateur 2 m"],
+    ["NorthAmerica Europe Pacific", 225000000, 400000000, "Military air"],
+    ["NorthAmerica MX JP TW", 314000000, 316000000, "Sensors"],
+    ["US", 420000000, 450000000, "Amateur 70 cm"],
+    ["CA AU", 430000000, 450000000, "Amateur 70 cm"],
+    ["Pacific BR", 915000000, 928000000, "Sensors"]
+  ]
+}
