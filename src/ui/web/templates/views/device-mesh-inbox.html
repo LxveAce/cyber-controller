@@ -1,0 +1,18 @@
+      <section class="field-card" aria-labelledby="mesh-inbox-title">
+        <h3 id="mesh-inbox-title">Meshtastic messages</h3>
+        <p class="field-note" id="mesh-inbox-help">Enter a known port or leave it blank to find connected nodes. Read again to see new messages. The app keeps this local list until it closes.</p>
+        <form class="field-row" id="mesh-inbox-form">
+          <label for="mesh-inbox-port">Inbox port</label>
+          <input id="mesh-inbox-port" type="text" autocomplete="off" aria-describedby="mesh-inbox-help">
+          <button id="mesh-inbox-read" type="submit">Read messages</button>
+        </form>
+        <p class="field-note" id="mesh-inbox-state" role="status"></p>
+        <p class="field-warn" id="mesh-inbox-gap" role="status"></p>
+        <div class="field-actions" id="mesh-inbox-actions"></div>
+        <table class="field-table" id="mesh-inbox-table" aria-labelledby="mesh-inbox-title" hidden>
+          <thead>
+            <tr><th scope="col">Time and route</th><th scope="col">Message</th><th scope="col">Local actions</th></tr>
+          </thead>
+          <tbody id="mesh-inbox-rows" style="white-space:pre-wrap"></tbody>
+        </table>
+      </section>
