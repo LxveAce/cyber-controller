@@ -189,6 +189,35 @@ class SessionStore:
             path = _attachment(_child(self.session_dir(id), "exports"), name)
             files.atomic_write(path, data)
 
+    def _saved_file(self, session: DriveSession, group: str, name: str) -> Path:
+        if group == "parts" and any(part.filename == name and part.state != "active" for part in session.parts):
+            return _attachment(self.session_dir(session.id), name)
+        if group == "originals" and any(source.name == name for source in session.files):
+            return _attachment(_child(self.session_dir(session.id), "originals"), name)
+        raise FileNotFoundError("unknown session file")
+
+    def read_file(self, id: str, group: str, name: str) -> bytes:
+        with self._io:
+            session = self.load(id)
+            if session.state not in ("stopped", "incomplete"):
+                raise ValueError("finish recording before opening a file")
+            return self._saved_file(session, group, name).read_bytes()
+
+    def delete_file(self, id: str, group: str, name: str, *, confirm: bool = False) -> None:
+        if confirm is not True:
+            raise ValueError("file removal needs confirmation")
+        with self._io:
+            session = self.load(id)
+            if session.state not in ("stopped", "incomplete"):
+                raise ValueError("finish recording before removing a file")
+            path = self._saved_file(session, group, name)
+            if group == "parts":
+                updated = replace(session, parts=tuple(part for part in session.parts if part.filename != name))
+            else:
+                updated = replace(session, files=tuple(source for source in session.files if source.name != name))
+            files.remove_file(path, reason="confirmed removal of saved drive file")
+            self.save(updated)
+
     def delete(self, id: str, *, confirm: bool = False) -> None:
         if confirm is not True:
             raise ValueError("session removal needs confirmation")

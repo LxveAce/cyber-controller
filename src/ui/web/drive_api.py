@@ -110,6 +110,14 @@ def _details(session, uploads):
         digests = {p.filename: p.sha256 for p in session.parts if p.sha256}
         digests.update({f.name: f.sha256 for f in session.files})
         data["outcomes"] = {name: lookup(digest) for name, digest in digests.items()}
+    shareable = {"wigle", "aircraft_gz", "mesh_gz"}
+    for part in data["parts"]:
+        part["privacy"] = "local_only"
+        part["transfer"] = "not_eligible"
+    for source in data["files"]:
+        eligible = source["kind"] in shareable
+        source["privacy"] = "shareable" if eligible else "local_only"
+        source["transfer"] = "eligible" if eligible else "not_eligible"
     return data
 
 
@@ -261,6 +269,35 @@ def register(app, ctx):
         response.headers.set("Content-Disposition", "attachment", filename=name)
         response.cache_control.no_store = True
         return response
+
+    @app.route("/api/drive/sessions/<id>/files/<group>/<name>")
+    @ctx.requires_auth
+    @_respond
+    def drive_file(id, group, name):
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "A saved drive file is selected")
+        store = service("drive_store")
+        if store.load(id).state not in ("stopped", "incomplete"):
+            return {"error": "Finish recording before downloading a file."}, 409
+        payload = store.read_file(id, group, name)
+        response = Response(payload, mimetype="application/octet-stream")
+        response.headers.set("Content-Disposition", "attachment", filename=name)
+        response.cache_control.no_store = True
+        return response
+
+    @app.route("/api/drive/sessions/<id>/files/<group>/<name>", methods=["DELETE"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_respond
+    def drive_file_delete(id, group, name):
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "A saved drive file is selected")
+        if _body({"confirm"}).get("confirm") is not True:
+            return {"error": "Confirm deletion of this local file."}, 400
+        with session_lifecycle_lock:
+            store = service("drive_store")
+            if store.load(id).state not in ("stopped", "incomplete"):
+                return {"error": "Finish recording before deleting a file."}, 409
+            store.delete_file(id, group, name, confirm=True)
+        return {"ok": True}
 
     @app.route("/api/drive/sessions/<id>", methods=["DELETE"])
     @ctx.requires_auth

@@ -400,6 +400,7 @@
     }
 
     const library = card(files, "Session library");
+    library.appendChild(el("p", "Saved parts and imported files stay on this computer until you choose a transfer. Deleting a local file does not remove a copy already sent to a service.", "field-note"));
     const libraryError = notice(library);
     const list = library.appendChild(el("div"));
     let offset = 0;
@@ -408,12 +409,16 @@
     const next = button("Next", () => loadFiles(offset + 20));
     paging.append(previous, next);
 
-    function fileRow(parent, file, outcomes) {
+    function fileRow(parent, session, group, file) {
       const name = file.filename || file.name;
       const line = el("div", null, "drive-file");
       const details = [name, file.kind, file.state, (file.rows ?? file.rows_ok) + " rows", file.bytes + " bytes"];
       line.appendChild(el("div", details.filter(Boolean).join(" · ")));
+      line.appendChild(el("div", file.privacy === "shareable" ?
+        "Shareable format · transfer requires a separate choice" :
+        "Local only · not eligible for upload", "field-state"));
       if (file.sha256) line.appendChild(el("code", file.sha256));
+      const outcomes = session.outcomes;
       if (outcomes && typeof outcomes === "object" && Object.hasOwn(outcomes, name)) {
         const results = Object.entries(outcomes[name]);
         if (!results.length) line.appendChild(el("div", "No upload recorded", "field-state"));
@@ -424,6 +429,24 @@
           line.appendChild(el("div", fields.filter(Boolean).join(" · ")));
         }
       }
+      if (["stopped", "incomplete"].includes(session.state) && file.state !== "active") {
+        const path = group === "parts" ?
+          "sessions/" + encodeURIComponent(session.id) + "/files/parts/" + encodeURIComponent(name) :
+          "sessions/" + encodeURIComponent(session.id) + "/files/originals/" + encodeURIComponent(name);
+        const tools = line.appendChild(el("div", null, "field-actions"));
+        const message = notice(line);
+        tools.appendChild(button("Download file", () => {
+          win.location.assign("/api/drive/" + path);
+        }));
+        const remove = button("Delete file…", () => {
+          if (!win.confirm("Permanently delete local file " + name + "? Copies already sent to a service will remain there.")) return;
+          action(remove, message, async () => {
+            await change(path, { confirm: true }, "DELETE");
+            loadFiles(offset);
+          });
+        });
+        tools.appendChild(remove);
+      }
       parent.appendChild(line);
     }
 
@@ -431,7 +454,8 @@
       const row = el("details");
       const title = [item.name, item.id, item.state, item.origin, (item.counts.rows ?? 0) + " rows"];
       row.appendChild(el("summary", title.filter(Boolean).join(" · ")));
-      for (const file of [...item.parts, ...item.files]) fileRow(row, file, item.outcomes);
+      for (const file of item.parts) fileRow(row, item, "parts", file);
+      for (const file of item.files) fileRow(row, item, "originals", file);
       if (typeof item.outcomes === "string") row.appendChild(el("p", item.outcomes, "field-note"));
       for (const warning of item.warnings) row.appendChild(el("p", warning.text, "field-warn"));
       const finished = ["stopped", "incomplete"].includes(item.state);
