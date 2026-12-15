@@ -10,13 +10,13 @@ import csv
 import dataclasses
 import io
 import ipaddress
-from pathlib import PurePath, PurePosixPath, PureWindowsPath
+from pathlib import PurePath
 from typing import Any, Callable, ContextManager
 
 from flask import Response, jsonify, request, send_file, session
 
 from src.config import settings as app_settings
-from src.core import flash_inventory, safety
+from src.core import flash_inventory, local_paths, safety
 from src.core.recon import builtin_scan, inventory, nmap_command, radio, radio_net
 from src.core.recon import targets as target_parser
 from src.core.recon.compare import compare_scans
@@ -336,14 +336,6 @@ def _summary(scan: Scan) -> dict:
     return data
 
 
-def _local_program_path(path: str) -> bool:
-    """An absolute path on a drive of this computer: no network share, no device path."""
-    windows = PureWindowsPath(path)
-    if len(windows.drive) == 2 and windows.drive[1] == ":" and windows.root:
-        return True
-    return path.startswith("/") and not path.startswith("//") and PurePosixPath(path).is_absolute()
-
-
 def register(app, *, service: ReconService, requires_auth, requires_csrf, requires_csrf_header,
              audit: Callable[..., None], load_settings: Callable[[], dict],
              patch_settings: Callable[[dict], dict],
@@ -425,8 +417,9 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
                 "The Nmap program is chosen", behind_proxy, local_only)}), 403
         path = _text(data, "path", limit=_MAX_TEXT, required=False).strip()
         if path:
-            if not _local_program_path(path):
-                raise _invalid("path", "Give the full path of a file on this computer.")
+            refused = local_paths.refusal(path)
+            if refused:
+                raise _invalid("path", refused)
             if PurePath(path).name.lower() not in ("nmap", "nmap.exe"):
                 raise _invalid("path", "The file must be named nmap or nmap.exe.")
             found = service.nmap(path)

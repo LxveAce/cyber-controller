@@ -1302,7 +1302,7 @@ def create_app(
         names a folder of this computer, so it is taken only from a request made at it.
         qFlipper-cli finds the Flipper over USB itself, so no COM port is passed. Never reports
         success on a no-op."""
-        from src.core import flash_core, qflipper_tool
+        from src.core import flash_core, local_paths, qflipper_tool
         data = _json_body()
         op = str(data.get("op", "")).strip()
         meta = qflipper_tool.CONTROL_OPS.get(op)
@@ -1327,6 +1327,9 @@ def create_app(
             path = str(data.get("path") or "").strip()
             if not path:
                 return jsonify({"error": f"{op} needs a folder path"}), 400
+            refused = local_paths.refusal(path, folder=True)
+            if refused:
+                return jsonify({"error": refused}), 400
             argv = (qflipper_tool.build_backup_argv(cli, path) if op == "backup"
                     else qflipper_tool.build_restore_argv(cli, path))
         elif op == "erase":
