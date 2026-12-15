@@ -14,6 +14,34 @@
           <p class="field-state">Close Kismet before opening its database. The reader checks up to 100,000 Wi-Fi rows and skips device records over 64 KiB.</p>
           <p id="survey-result" role="status"></p>
         </fieldset>
+        <fieldset class="field-card" id="drive-trails">
+          <legend>Drive trails</legend>
+          <p class="field-note">Save a snapshot of a session’s GPS track or reopen a past trail. Trails stay in the app’s folder on this computer.</p>
+          <button id="trail-refresh" type="button">List sessions and saved trails</button>
+          <div class="field-actions">
+            <label for="trail-session">Drive session</label>
+            <select id="trail-session" disabled></select>
+            <button id="trail-load" type="button" disabled>Load map snapshot</button>
+          </div>
+          <div class="field-actions">
+            <label for="trail-saved">Saved trail</label>
+            <select id="trail-saved" disabled></select>
+            <button id="trail-open" type="button" disabled>Open trail</button>
+          </div>
+          <p id="trail-summary" aria-live="polite">No trail loaded.</p>
+          <details id="trail-preview" hidden>
+            <summary>View coordinates</summary>
+            <label for="trail-points">Latitude, longitude</label>
+            <textarea id="trail-points" readonly rows="6" cols="44"></textarea>
+          </details>
+          <div class="field-actions">
+            <label for="trail-name">Trail name</label>
+            <input id="trail-name" type="text" autocomplete="off" spellcheck="false" aria-describedby="trail-limits" disabled>
+            <button id="trail-save" type="button" disabled>Save trail</button>
+          </div>
+          <p class="field-note" id="trail-limits">Use up to 80 characters for the name. A trail holds up to 5,000 points. Files over 1 MiB cannot be opened.</p>
+          <p id="trail-result" role="status"></p>
+        </fieldset>
       </div>
       <div id="qm-import-root"></div>
       <div id="qm-link-root"></div>
