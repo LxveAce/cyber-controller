@@ -378,6 +378,7 @@ def test_the_machine_has_no_removable_drive_to_write_to(monkeypatch):
     """The SD backend must find no cards without querying the host for drives."""
     from src.core.backends import sd_backend
 
+    monkeypatch.setattr(sd_backend.platform, "system", lambda: "Windows")
     monkeypatch.setattr(sd_backend.subprocess, "run",
                         lambda *args, **kwargs: pytest.fail(f"the system was asked: {args}"))
     lines: list[str] = []

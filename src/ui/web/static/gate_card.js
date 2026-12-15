@@ -114,8 +114,7 @@
     if (state.vault_both !== "waiting") return [];
     return ["The encrypted vault still opens with " + opensAlone(state) + ", until it is changed over to need both.",
       COPY_NOTE, state.both_needs_answer === true ?
-        "Apply the password and the key together to change it over: after a recovery code is confirmed, or with " +
-          "your yes to going on without one." :
+        "Apply the password and the key together to change it over, after a recovery code is confirmed." :
         "It is changed over at the next unlock with the password and the key."];
   }
 
@@ -293,8 +292,11 @@
     policyBox.appendChild(row(policyLabel, policy, applyPolicy));
     policyBox.appendChild(el("div", "footnote", BOTH_MEANS));
 
-    // A change that would leave the vault with no way in but the password and the key together
-    // is told first, in the app's words, and goes on only on yes. What was typed is not kept for it.
+    // What a change would take away is told first, in the app's words, and the change goes on
+    // only on yes: password or key with no proven recovery code, while the other factor still has
+    // a kept slot, and removing the recovery code of a vault that needs both. A removal the shut
+    // vault cannot settle asks instead whether to take the code from the gate alone. Both with no
+    // proven code is refused and opens no question. What was typed is not kept for the answer.
     const answerText = el("div", "kv");
     const goOn = button("Yes, go on without a recovery code", "btn sm warn");
     const codeFirst = button("Make a recovery code first", "btn sm acc");

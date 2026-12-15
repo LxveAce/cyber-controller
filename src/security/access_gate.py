@@ -352,9 +352,12 @@ def enforce(ui: str | None) -> bool:
 
 #: What the console asks once the owner is in, while the vault still opens with a factor the
 #: policy does not ask for alone and no recovery code is proven. With one proven, the question
-#: is only whether to take the way in away now (PROVEN_QUESTION).
+#: is only whether to take the way in away now (PROVEN_QUESTION). Under ``both`` no yes is
+#: offered: only a code proven to open the vault makes it need the two together.
 STILL_OPENS_QUESTION = ("  Type YES to go on without a recovery code, CODE to make one now, the "
                         "recovery code you have to prove it, or press Enter to leave it for now: ")
+BOTH_QUESTION = ("  Type CODE to make a recovery code now, the recovery code you have to prove "
+                 "it, or press Enter to leave it for now: ")
 PROVEN_QUESTION = "  Type YES to take that way in away now, or press Enter to leave it for now: "
 #: Said, with what still opens the vault, when a recovery code is proven to open it.
 _PROVEN = "The recovery code that was seen to open this vault stays the other way in."
@@ -365,7 +368,8 @@ def _ask_about_what_still_opens(gui: bool, typed: Optional[str]) -> None:
     ask for alone, tell what taking it away costs, and offer the choices. Asked at every
     unlock until it is done. This is the one place an unlock takes such a way in away, and only
     on the answer given here. A recovery code proven to open the vault makes the price needless,
-    and the owner is still asked."""
+    and the owner is still asked. Under ``both`` there is no yes: only a code changes it over,
+    so a window asks nothing and the console asks for the code."""
     still = gate_admin.what_still_opens()
     if not still or _CURRENT_VAULT is None:
         return
@@ -374,7 +378,11 @@ def _ask_about_what_still_opens(gui: bool, typed: Optional[str]) -> None:
         _ask_with_a_proven_code(gui, f"{still} {_PROVEN}", policy, typed)
         return
     price = gate_admin.price(policy)
+    yes_answers = policy != "both"
     if gui:
+        if not yes_answers:
+            # The window has a yes and nothing else to offer; the unlock prompt said what to do.
+            return
         try:
             from src.ui.dialogs import ask_after_unlock
             yes = ask_after_unlock(
@@ -390,12 +398,14 @@ def _ask_about_what_still_opens(gui: bool, typed: Optional[str]) -> None:
     print(still, file=sys.stderr)
     if not _has_console():
         print(f"Choose '{policy}' again (cyber-controller --gate-policy {policy}, or Settings) "
-              "to finish it.", file=sys.stderr)
+              "to finish it." if yes_answers else
+              f"A recovery code has to be confirmed first. {gate_admin.WAY_TO_BOTH}",
+              file=sys.stderr)
         return
     print(price, file=sys.stderr)
-    answer = _answer(STILL_OPENS_QUESTION)
+    answer = _answer(STILL_OPENS_QUESTION if yes_answers else BOTH_QUESTION)
     code = pk.recovery_match(answer)
-    if answer == "YES":
+    if answer == "YES" and yes_answers:
         _finish_the_policy(policy, typed, without_code=True)
     elif answer == "CODE":
         if _new_recovery_code(_CURRENT_VAULT):
@@ -499,8 +509,8 @@ def gate_state() -> dict:
     ``corrupt``. ``vault`` is ``absent``, ``ok`` or ``corrupt``, and vault data without a
     header that can be read is ``corrupt``. ``vault_both`` is ``gate_admin.vault_both()``: for a
     gate that asks for its password and key together, whether the vault needs the two together
-    yet. ``both_needs_answer`` says that its change-over waits for a confirmed recovery code or
-    the user's yes.
+    yet. ``both_needs_answer`` says that its change-over waits for a recovery code to be
+    confirmed and seen to open the vault.
     """
     both = gate_admin.vault_both()
     state, cfg = pk.config_state(), pk.load_config()
@@ -580,8 +590,8 @@ def _both_lines(state: dict) -> list[str]:
     else:
         said = [f"  both       : NOT YET. The encrypted vault still opens with "
                 f"{_alone_words(factors)}, until it is changed over to need both",
-                "               choose 'both' again (--gate-policy both) to change it over: after "
-                "a recovery code is confirmed, or with your yes to going on without one"
+                "               choose 'both' again (--gate-policy both) to change it over, after "
+                "a recovery code is confirmed"
                 if state["both_needs_answer"] else
                 "               it is changed over at the next unlock with the password and the "
                 "key"]
@@ -955,12 +965,15 @@ def set_policy_cli(policy: str) -> int:
     asked = _asked_once(_ask_current_password)
     authority = open_vault_for_change(asked)
     without_code = False
-    # The price is asked before any secret, as the workspace does.
+    # The price is asked before any secret, as the workspace does. Under both only a code
+    # proven to open the vault answers it.
+    yes_answers = policy != "both"
     while not without_code and (question := gate_admin.asks(policy, authority)):
         print(question)
         answer = _answer("  Type YES to go on without a recovery code, CODE to make one "
-                         "first, or anything else to stop: ")
-        if answer == "YES":
+                         "first, or anything else to stop: " if yes_answers else
+                         "  Type CODE to make one first, or anything else to stop: ")
+        if answer == "YES" and yes_answers:
             without_code = True
         elif answer != "CODE" or not _new_recovery_code(authority):
             print("The policy is NOT changed. Nothing was changed.", file=sys.stderr)

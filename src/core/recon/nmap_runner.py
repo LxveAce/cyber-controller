@@ -159,22 +159,29 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
                 seen_gone = True
         finally:
             tree.close()
+    if code is None and seen_gone:
+        code = process.poll()
     try:
         scan = feed.close()
     except NmapXmlError:
         scan = Scan(state="failed", message="Nmap did not produce readable XML output.")
     outcome = tool_process.CANCELLED if cancelled else stop_code if stop_code is not None else code
-    ending = flash_core.tool_ended(outcome, nmap.path, seen_gone=seen_gone,
-                                   on_port=False, writes_board=False)
-    if not ending.ok and (not seen_gone or stop_code is tool_process.OUTPUT_HELD):
+    if outcome is None:
         scan.state = "failed"
-        scan.message = ending.message
-    elif cancelled:
-        scan.state = "cancelled"
-        scan.message = ending.message
-    elif code != 0:
-        scan.state = "failed"
-        scan.message = last_line or f"Nmap exited with status {code}."
+        scan.message = ("Nmap ended, but the app could not read its exit status." if seen_gone
+                        else "The app could not see Nmap end or read its exit status.")
+    else:
+        ending = flash_core.tool_ended(outcome, nmap.path, seen_gone=seen_gone,
+                                       on_port=False, writes_board=False)
+        if not ending.ok and (not seen_gone or stop_code is tool_process.OUTPUT_HELD):
+            scan.state = "failed"
+            scan.message = ending.message
+        elif cancelled:
+            scan.state = "cancelled"
+            scan.message = ending.message
+        elif code != 0:
+            scan.state = "failed"
+            scan.message = last_line or f"Nmap exited with status {code}."
     scan.id = Path(scan_dir).name
     scan.engine = "nmap"
     scan.command = shlex.join(argv)

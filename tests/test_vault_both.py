@@ -760,33 +760,40 @@ def test_both_without_a_code_is_asked_about_first_and_nothing_changes(home):
     _code, opened = an_either_gate(home, code=False)
     before = home.everything()
 
-    with pytest.raises(gate_admin.NeedsAnswer) as asked:
+    with pytest.raises(gate_admin.Refused) as asked:
         gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
 
+    assert type(asked.value) is gate_admin.Refused
     assert str(asked.value) == gate_admin.BOTH_WITHOUT_CODE
     assert home.everything() == before and pk.get_policy() == "either"
 
 
-def test_both_without_a_code_is_made_when_the_answer_is_yes(home):
+def test_both_without_a_code_is_refused_also_on_yes(home):
     _code, opened = an_either_gate(home, code=False)
+    before = home.everything()
 
-    gate_admin.set_policy("both", opened, password="p0", drives=home.drives, without_code=True)
+    with pytest.raises(gate_admin.Refused):
+        gate_admin.set_policy("both", opened, password="p0", drives=home.drives,
+                              without_code=True)
 
-    assert pk.get_policy() == "both"
-    opens_as("both", home, None)
-    assert slots() == {"both"}
+    assert home.everything() == before and pk.get_policy() == "either"
 
 
 def test_a_vault_that_waits_is_changed_over_by_choosing_both_again(home):
     a_gate_with_both(home, code=False)
     opened = home.unlock("p0")[1]
     assert gate_admin.vault_both() == "waiting"
-    with pytest.raises(gate_admin.NeedsAnswer):
-        gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+    for answer in (False, True):
+        with pytest.raises(gate_admin.Refused) as refused:
+            gate_admin.set_policy("both", opened, password="p0", drives=home.drives,
+                                  without_code=answer)
+        assert type(refused.value) is gate_admin.Refused
+    code = gate_admin.make_recovery_code(opened)
+    gate_admin.confirm_recovery_code(code, opened)
 
-    gate_admin.set_policy("both", opened, password="p0", drives=home.drives, without_code=True)
+    gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
 
-    assert gate_admin.vault_both() == "done" and slots() == {"both"}
+    assert gate_admin.vault_both() == "done" and slots() == {"both", "recovery"}
 
 
 @pytest.mark.parametrize("missing", ["the password", "a wrong password", "the key"])
@@ -1153,8 +1160,8 @@ def test_the_status_of_a_vault_that_waits_says_one_factor_still_opens_it(home, c
     out = capsys.readouterr().out
     for line in WAITING_LINES:
         assert line + "\n" in out
-    assert ("               choose 'both' again (--gate-policy both) to change it over: after "
-            "a recovery code is confirmed, or with your yes to going on without one\n") in out
+    assert ("               choose 'both' again (--gate-policy both) to change it over, after "
+            "a recovery code is confirmed\n") in out
     assert "together open" not in out
     assert "vault needs both: not yet" in access_gate.state_line()
 
@@ -1200,12 +1207,34 @@ def test_the_policy_hint_says_what_both_means(capsys):
 def test_an_unlock_with_nobody_at_the_console_says_the_vault_waits(home, monkeypatch, capsys):
     a_gate_with_both(home, code=False)
     monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": "p0")
+    monkeypatch.setattr(access_gate, "_has_console", lambda: False)
+    before = home.header.read_bytes()
 
     assert access_gate.enforce("console") is True
 
+    said = capsys.readouterr().err
     assert ("The encrypted vault still opens with the password alone or the key alone, until "
-            "it is changed over to need both.\nChoose 'both' again (cyber-controller "
-            "--gate-policy both, or Settings) to finish it.\n") in capsys.readouterr().err
+            "it is changed over to need both.\nA recovery code has to be confirmed first. In "
+            "Settings, Access Gate, make a recovery code, type its last four characters back to "
+            "confirm it and choose 'both' again, or run cyber-controller --gate-policy both and "
+            "type CODE.\n") in said
+    assert "to finish it" not in said and home.header.read_bytes() == before
+
+
+@pytest.mark.parametrize("policy, kept", [("password", "key"), ("key", "password")])
+def test_an_unlock_with_nobody_at_the_console_says_a_kept_slot_is_taken_by_choosing_again(
+        home, monkeypatch, capsys, policy, kept):
+    a_gate_with_both(home, code=False)
+    pk.set_policy(policy)
+    monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": "p0")
+    monkeypatch.setattr(access_gate, "_has_console", lambda: False)
+
+    assert access_gate.enforce("console") is True
+
+    assert (f"The encrypted vault still opens with the {kept} alone too, though a start asks only "
+            f"for the {policy}.\nChoose '{policy}' again (cyber-controller --gate-policy {policy}, "
+            "or Settings) to finish it.\n") in capsys.readouterr().err
+    assert reads_what_was_stored({kept: {"password": b"p0", "key": home.key()}[kept]})
 
 
 def answering(monkeypatch, *answers) -> list:
@@ -1219,7 +1248,7 @@ def answering(monkeypatch, *answers) -> list:
     return asked
 
 
-def test_the_command_tells_the_price_and_goes_on_only_on_yes(home, monkeypatch, capsys):
+def test_the_command_tells_the_price_and_offers_no_yes_for_both(home, monkeypatch, capsys):
     a_gate_with_both(home, code=False)
     monkeypatch.setattr(access_gate, "_CURRENT_VAULT", home.unlock("p0")[1])
     monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": "p0")
@@ -1232,10 +1261,25 @@ def test_the_command_tells_the_price_and_goes_on_only_on_yes(home, monkeypatch, 
     assert "Nothing was changed" in said.err and gate_admin.vault_both() == "waiting"
 
     asked = answering(monkeypatch, "YES")
-    assert access_gate.set_policy_cli("both") == 0
+    assert access_gate.set_policy_cli("both") == 2
+    assert asked == ["  Type CODE to make one first, or anything else to stop: "]
+    assert gate_admin.vault_both() == "waiting"
+    assert ("The policy is NOT changed. Nothing was changed.\n"
+            == capsys.readouterr().err)
+
+
+def test_the_command_still_goes_on_with_yes_for_a_kept_slot(home, monkeypatch, capsys):
+    an_old_password_policy_gate(home)
+    monkeypatch.setattr(access_gate, "_CURRENT_VAULT", home.unlock("p0")[1])
+    monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": "p0")
+    asked = answering(monkeypatch, "YES")
+
+    assert access_gate.set_policy_cli("password") == 0
+
     assert asked == ["  Type YES to go on without a recovery code, CODE to make one first, or "
                      "anything else to stop: "]
-    assert gate_admin.vault_both() == "done" and slots() == {"both"}
+    assert gate_admin.price("password") in capsys.readouterr().out
+    assert vault.factors() == ["password"] and not reads_what_was_stored({"key": home.key()})
 
 
 def test_the_command_makes_a_code_first_when_asked(home, monkeypatch, capsys):
@@ -1550,6 +1594,7 @@ ONE_FACTOR_WORDS = ("The encrypted vault still opens with the key alone too, tho
                     "only for the password.")
 CHOICES_WORDS = ("Once you are in you are asked about it: make or prove a recovery code, "
                  "answer yes to go on without one, or leave it for now.")
+BOTH_CHOICES_WORDS = "Once you are in, make or prove a recovery code, or leave it for now."
 
 
 def test_a_waiting_vault_is_named_at_the_unlock_prompt(home):
@@ -1559,7 +1604,7 @@ def test_a_waiting_vault_is_named_at_the_unlock_prompt(home):
     said = gate_prompt.Unlock().asks.policy
 
     assert said == ("Enter the admin password AND insert the physical key. " + WAITING_WORDS
-                    + " " + CHOICES_WORDS)
+                    + " " + BOTH_CHOICES_WORDS)
 
 
 def test_a_slot_kept_beside_a_one_factor_policy_is_named_at_the_unlock_prompt(home):
@@ -1592,8 +1637,8 @@ def at_the_console(monkeypatch, typed_password, *answers):
     return asked
 
 
-QUESTION = ("  Type YES to go on without a recovery code, CODE to make one now, the recovery "
-            "code you have to prove it, or press Enter to leave it for now: ")
+QUESTION = ("  Type CODE to make a recovery code now, the recovery code you have to prove it, or "
+            "press Enter to leave it for now: ")
 
 
 def test_the_console_unlock_asks_and_leaves_it_on_enter_and_asks_again(home, monkeypatch,
@@ -1612,15 +1657,17 @@ def test_the_console_unlock_asks_and_leaves_it_on_enter_and_asks_again(home, mon
     assert home.header.read_bytes() == before
 
 
-def test_the_console_unlock_goes_on_with_yes(home, monkeypatch, capsys):
+def test_the_console_unlock_takes_yes_as_enter_under_both(home, monkeypatch, capsys):
     a_gate_with_both(home, code=False)
-    at_the_console(monkeypatch, "p0", "YES")
+    before = home.header.read_bytes()
+    asked = at_the_console(monkeypatch, "p0", "YES")
 
     assert access_gate.enforce("console") is True
 
-    assert gate_admin.vault_both() == "done" and slots() == {"both"}
-    assert access_gate.get_current_vault().get("node_keys") == STORED["node_keys"]
-    capsys.readouterr()
+    assert asked == [QUESTION] and gate_admin.vault_both() == "waiting"
+    said = capsys.readouterr().err
+    assert "Left as it is. You are asked again at the next unlock." in said
+    assert "Not finished." not in said and home.header.read_bytes() == before
 
 
 def test_the_console_unlock_takes_the_code_typed_as_proof(home, monkeypatch, capsys):
@@ -1682,18 +1729,28 @@ def at_the_window(monkeypatch, answer):
     return asked
 
 
-@pytest.mark.parametrize("answer, done", [(True, True), (False, False)])
-def test_a_windowed_unlock_asks_in_a_window(home, monkeypatch, answer, done):
+@pytest.mark.parametrize("answer", [True, False])
+def test_a_windowed_unlock_offers_no_yes_under_both(home, monkeypatch, answer):
     a_gate_with_both(home, code=False)
     asked = at_the_window(monkeypatch, answer)
 
     assert access_gate.enforce("desktop") is True
 
-    assert asked == [WAITING_WORDS + "\n\n" + gate_admin.price("both")
+    assert asked == [] and gate_admin.vault_both() == "waiting"
+
+
+@pytest.mark.parametrize("answer, gone", [(True, True), (False, False)])
+def test_a_windowed_unlock_still_asks_about_a_kept_slot(home, monkeypatch, answer, gone):
+    an_old_password_policy_gate(home)
+    asked = at_the_window(monkeypatch, answer)
+
+    assert access_gate.enforce("desktop") is True
+
+    assert asked == [ONE_FACTOR_WORDS + "\n\n" + gate_admin.price("password")
                      + "\n\nTo make a recovery code first, choose Not now and make one in "
                      "Settings, Access Gate: once it is confirmed, the next unlock finishes "
                      "this."]
-    assert (gate_admin.vault_both() == "done") is done
+    assert reads_what_was_stored({"key": home.key()}) is not gone
 
 
 def test_an_unlock_with_a_proven_code_keeps_a_kept_slot_until_it_is_answered(home):
@@ -1941,8 +1998,129 @@ def test_the_command_asks_the_price_before_it_asks_for_a_secret(home, monkeypatc
 
     access_gate.set_policy_cli("both")
 
-    assert asked[0][0] == "answer", asked
-    assert [kind for kind, _prompt in asked] == (["answer"] if answer == "" else
-                                                 ["answer", "secret"])
-    assert (gate_admin.vault_both() == "done") is (answer == "YES")
+    assert [kind for kind, _prompt in asked] == ["answer"], asked
+    assert gate_admin.vault_both() == "waiting"
     capsys.readouterr()
+
+
+def test_a_vault_made_to_need_both_by_an_earlier_yes_is_kept(home, monkeypatch, capsys):
+    _code, opened = a_joint_gate(home)
+    gate_admin.remove_recovery_code(opened, without_code=True)
+    assert slots() == {"both"}
+    access_gate.revoke_current_vault()
+    granted, opened = home.unlock("p0")
+    assert granted and reads_what_was_stored({"password": b"p0", "key": home.key()})
+    no_header_is_written(monkeypatch)
+
+    gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+
+    assert pk.get_policy() == "both" and slots() == {"both"}
+    access_gate.status_cli()
+    assert ("and nothing else does: if either one is lost, everything in it is lost for good"
+            in capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("how", ["at the next unlock with the pair", "by choosing both again"])
+def test_a_joint_change_left_by_an_earlier_yes_is_finished(home, how):
+    _code, opened = an_either_gate(home, code=False)
+    opened.ensure(vault.JOINT, vault.joint_secret(b"p0", home.key()))
+    pk.set_policy("both")
+
+    if how == "by choosing both again":
+        gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+    else:
+        access_gate.revoke_current_vault()
+        home.unlock("p0")
+
+    assert gate_admin.vault_both() == "done" and slots() == {"both"}
+    assert reads_what_was_stored({"password": b"p0", "key": home.key()})
+    assert not reads_what_was_stored({"password": b"p0"})
+    assert not reads_what_was_stored({"key": home.key()})
+
+
+CODES = ["no code", "a code that waits to be confirmed", "a code confirmed with the vault shut"]
+
+
+@pytest.mark.parametrize("answer", [True, False], ids=["on yes", "with no answer"])
+@pytest.mark.parametrize("code", CODES)
+def test_both_is_not_made_without_a_proven_code_whatever_the_answer(home, code, answer):
+    _none, opened = an_either_gate(home, code=False)
+    if code != "no code":
+        made = gate_admin.make_recovery_code(opened)
+        if code == "a code confirmed with the vault shut":
+            gate_admin.confirm_recovery_code(made, None)
+    before = home.everything()
+
+    with pytest.raises(gate_admin.Refused) as refused:
+        gate_admin.set_policy("both", opened, password="p0", drives=home.drives,
+                              without_code=answer)
+
+    assert type(refused.value) is gate_admin.Refused
+    assert str(refused.value) == gate_admin.price("both")
+    assert home.everything() == before and pk.get_policy() == "either"
+    assert vault.JOINT not in slots()
+
+
+def test_a_vault_that_waits_under_both_is_not_changed_over_on_yes(home):
+    a_gate_with_both(home, code=False)
+    opened = home.unlock("p0")[1]
+    assert gate_admin.vault_both() == "waiting"
+    before = home.everything()
+
+    with pytest.raises(gate_admin.Refused) as refused:
+        gate_admin.set_policy("both", opened, password="p0", drives=home.drives,
+                              without_code=True)
+
+    assert type(refused.value) is gate_admin.Refused
+    assert str(refused.value) == gate_admin.price("both")
+    assert home.everything() == before and gate_admin.vault_both() == "waiting"
+    assert reads_what_was_stored({"password": b"p0"})
+    assert reads_what_was_stored({"key": home.key()})
+
+
+def test_the_words_for_both_offer_no_yes():
+    assert gate_admin.price("both") == (
+        "With 'both' the encrypted vault opens only with the admin password and the key "
+        "together. No recovery code has been seen to open this vault, so if either the password "
+        "or the key were lost, everything in it would be lost for good. The vault is made to "
+        "need both only once a recovery code has been made, typed back and seen to open it. "
+        "Make one first. In Settings, Access Gate, make a recovery code, type its last four "
+        "characters back to confirm it and choose 'both' again, or run cyber-controller "
+        "--gate-policy both and type CODE. Nothing was changed.")
+    assert gate_admin.BOTH_WITHOUT_CODE == gate_admin.price("both")
+
+
+def test_the_command_the_refusal_of_both_names_is_one_the_app_takes(home, monkeypatch, capsys):
+    from src.app import _parse_args
+    assert "run cyber-controller --gate-policy both and type CODE." in gate_admin.price("both")
+    assert _parse_args(["--gate-policy", "both"]).gate_policy == "both"
+    a_gate_with_both(home, code=False)
+    monkeypatch.setattr(access_gate, "_CURRENT_VAULT", home.unlock("p0")[1])
+    monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": "p0")
+    asked = []
+
+    def typed(prompt=""):
+        asked.append(prompt)
+        if len(asked) == 1:
+            return "CODE"
+        made = re.search(r"\b(?:[0-9A-Z]{4}-){6}[0-9A-Z]{4}\b", capsys.readouterr().out)
+        return made.group(0)[-4:]
+    monkeypatch.setattr("builtins.input", typed)
+
+    assert access_gate.set_policy_cli("both") == 0
+
+    assert asked == ["  Type CODE to make one first, or anything else to stop: ",
+                     "  Type its last four characters to confirm that you have it: "]
+    assert gate_admin.vault_both() == "done"
+
+
+def test_the_console_unlock_still_offers_the_yes_for_a_kept_slot(home, monkeypatch, capsys):
+    an_old_password_policy_gate(home)
+    asked = at_the_console(monkeypatch, "p0", "")
+
+    assert access_gate.enforce("console") is True
+
+    assert asked == ["  Type YES to go on without a recovery code, CODE to make one now, the "
+                     "recovery code you have to prove it, or press Enter to leave it for now: "]
+    assert gate_admin.price("password") in capsys.readouterr().err
+    assert reads_what_was_stored({"key": home.key()})

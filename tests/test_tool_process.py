@@ -456,6 +456,20 @@ def test_a_tool_an_interrupt_kept_from_being_held_is_ended_and_the_interrupt_rai
         bounded, monkeypatch):
     """An interrupt before job assignment can leave a tool outside the app's control."""
     held = "a tool an interrupt kept from being held"
+    other = subprocess.Popen(tool(f"# {held}\n" + SLEEPS), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    launched = []
+    popen = subprocess.Popen
+
+    def start(argv, **options):
+        process = popen(argv, **options)
+        owned = psutil.Process(process.pid)
+        launched.append((process, owned, owned.create_time()))
+        return process
+
+    monkeypatch.setattr(tool_process, "subprocess", SimpleNamespace(
+        Popen=start, DEVNULL=subprocess.DEVNULL, PIPE=subprocess.PIPE,
+        STDOUT=subprocess.STDOUT))
 
     def interrupted(output, blocking):
         raise KeyboardInterrupt
@@ -465,11 +479,23 @@ def test_a_tool_an_interrupt_kept_from_being_held_is_ended_and_the_interrupt_rai
         with pytest.raises(KeyboardInterrupt):
             bounded(lambda: flash_core._run_stream(tool(f"# {held}\n" + SLEEPS),
                                                    bounded.lines.append))
-        assert left_running(held) == [], "it is not left running"
+        assert other.poll() is None
+        assert len(launched) == 1
+        process, owned, created = launched[0]
+        assert owned.create_time() == created
+        assert process.returncode is not None
+        try:
+            owned.wait(timeout=HANG)
+        except psutil.NoSuchProcess:
+            pass
     finally:
-        for process in psutil.Process().children(recursive=True):
-            if held in " ".join(process.cmdline()):
+        if other.poll() is None:
+            other.kill()
+        other.wait(timeout=HANG)
+        for process, _, _ in launched:
+            if process.poll() is None:
                 process.kill()
+            process.wait(timeout=HANG)
 
 
 @windows_only

@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from src.core.command_secrets import without_secrets
+from src.core.command_secrets import lines_without_secrets, without_secrets
 
 log = logging.getLogger(__name__)
 
@@ -122,6 +122,12 @@ CHECK_MET_NOT_SURE = (
     "Playback complete. A step's check was met by a line read from the board's port. A board "
     "that prints what other devices send can print a name from a device nearby that reads like "
     "that line, so the app cannot be sure the board itself answered.")
+
+#: How a run ends when the write of a step failed after it may have begun. The step is shown as
+#: its progress message shows it, and the steps not sent by number only, so no password shows.
+STEP_NOT_KNOWN = (
+    "Step {step} of {total} may have reached the board: {shown}. Sending it failed, so the app "
+    "cannot tell whether the board got it. {rest}Check the board before you play the macro again.")
 
 
 def file_stem(name: str) -> str:
@@ -567,6 +573,9 @@ class MacroRecorder:
         met = 0  # steps whose check a line read from the board's port met
 
         try:
+            # A progress message reaches every signed-in tab, so a step is shown as the activity
+            # log records the lines of a run, without a password. The board gets it whole.
+            shown, _removed = lines_without_secrets([step.command for step in macro.steps])
             for i, step in enumerate(macro.steps):
                 if self._stop_playback.is_set():
                     log.info("Macro playback stopped at step %d/%d", i + 1, total)
@@ -588,13 +597,23 @@ class MacroRecorder:
                 cmd = step.command
 
                 if progress:
-                    progress(i, total, f"Sending: {cmd}")
+                    progress(i, total, f"Sending: {shown[i]}")
                 try:
                     send_command(cmd)
                 except Exception as exc:
                     log.error("Macro playback send error at step %d: %s", i + 1, exc)
                     if complete:
-                        complete(False, f"Send error at step {i + 1}: {exc}")
+                        from src.core.action_resolver import _not_written
+                        from src.core.device_manager import SendRefused
+
+                        if isinstance(exc, SendRefused) or _not_written(exc):
+                            complete(False, f"Send error at step {i + 1}: {exc}")
+                        else:
+                            after = total - (i + 1)
+                            rest = (f"Steps {i + 2} to {total} were not sent. " if after > 1
+                                    else f"Step {total} was not sent. " if after else "")
+                            complete(False, STEP_NOT_KNOWN.format(
+                                step=i + 1, total=total, shown=shown[i], rest=rest))
                     return
 
                 # A mismatch fails playback. Without a reader we can only report the check as
