@@ -14,6 +14,8 @@ from src.core.field.geo import Fix
 from src.core.field.hub import FieldHub
 from src.core.field.mesh import MeshPeer
 from src.core.field.observation import Observation
+from src.core.uploads.ledger import Ledger
+from src.core.uploads.queue import UploadQueue
 from src.ui.web import drive_api
 
 
@@ -65,7 +67,14 @@ def _record(client, hub):
     return "/api/drive/sessions/" + response.json["id"]
 
 
-def test_record_live_resume_and_browse(drive):
+@pytest.fixture
+def uploads(tmp_path):
+    queue = UploadQueue(Ledger(tmp_path / "ledger.json"), {}, None, {})
+    yield queue
+    queue.close()
+
+
+def test_record_live_resume_and_browse(uploads, drive):
     client, ctx, services = drive
     assert client.get("/api/drive/preflight?sources=boards").json["ok"]
     url = _record(client, ctx.hub)
@@ -84,13 +93,19 @@ def test_record_live_resume_and_browse(drive):
     assert client.get("/api/drive/sessions?limit=1").json["rows"][0]["id"] == saved["id"]
     assert client.get(url).json["outcomes"] == "uploads not available"
     part = saved["parts"][0]
-    services["uploads"] = SimpleNamespace(outcomes=lambda digest: {"wigle": digest})
-    assert client.get(url).json["outcomes"][part["filename"]]["wigle"] == part["sha256"]
+    known = {}
+    uploads.outcomes = lambda sha256: known.get(sha256, {})
+    services["uploads"] = uploads
+    assert client.get(url).json["outcomes"][part["filename"]] == {}
+    known[part["sha256"]] = {"wigle": {"state": "done"}}
+    row = client.get("/api/drive/sessions").json["rows"][0]
+    assert row["outcomes"][part["filename"]] == known[part["sha256"]]
     assert client.get(url + "/report").json["state"] == "ok"
     comparison = client.get("/api/drive/compare", query_string={"a": saved["id"], "b": saved["id"]})
     assert comparison.json["bands"][0]["shared"] == 1
     assert client.post(url + "/resume", json={}).json["id"] == saved["id"]
     assert client.post(url + "/stop", json={"keep": True}).json["state"] == "stopped"
+    assert client.get("/api/drive/state").json["uploads"]["mode"] == uploads.state()["mode"] == "manual"
     assert client.delete(url, json={"confirm": True}).status_code == 200
     services["drive_store"].delete.assert_called_once_with(saved["id"], confirm=True)
 
