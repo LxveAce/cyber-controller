@@ -65,6 +65,11 @@
               <div class="row sel-section wrap-value" id="sel-capabilities"></div>
               <div class="footnote" id="sel-detail-label">Last reported details</div>
               <div class="kv mono muted wrap-value sel-section" id="sel-detail"></div>
+              <div class="field-actions">
+                <button type="button" id="board-read" aria-describedby="board-note" disabled>Read board</button>
+                <span class="field-state" id="board-note">Checks the chip and flash capacity once. This disconnects the app from the port and writes nothing to flash.</span>
+              </div>
+              <div class="field-note" id="board-result" role="status" aria-atomic="true"></div>
             </div>
             <div class="kv mono wrap-value" id="sel-pool-count">Shared pool: waiting for targets</div>
             <div class="footnote" id="sel-pool-status" data-target-status role="status" hidden></div>
