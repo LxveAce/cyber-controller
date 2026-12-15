@@ -201,7 +201,10 @@ class FrameRules:
         raw = frame.get("raw_hex", "")
         if not isinstance(raw, str):
             raw = ""
-        raw = "".join(islice(raw, 160))
+        try:
+            raw_bytes = bytes.fromhex("".join(islice(raw, 2048)))
+        except ValueError:
+            raw_bytes = b""
         events = []
 
         def emit(rule, address, detail=None, *, gap=0, count=1):
@@ -211,8 +214,9 @@ class FrameRules:
             previous = self._emitted.get(key)
             if previous and now - previous["at"] < gap:
                 return
+            frame_hex = raw_bytes[0:1024 if rule in ("drone", "pwnagotchi") else 512].hex() or None
             event = FrameEvent(rule, address, addr3, channel, frequency, rssi, count,
-                               detail or {}, now, source)
+                               detail or {}, now, source, frame_hex)
             events.append(event)
             if gap:
                 self._emitted.put(key, {"at": now})
@@ -234,18 +238,14 @@ class FrameRules:
             emit("hopping", addr2, {"tier": tier or "none"}, gap=1)
 
         ies = _ies(frame.get("ies"))
-        try:
-            raw_bytes = bytes.fromhex(raw)
-        except ValueError:
-            raw_bytes = b""
         beacon_rid = subtype == 0x80 and any(
             any(marker in payload for marker in REMOTE_ID_MARKERS) for _, payload in ies
         )
         action_rid = subtype == 0xD0 and bytes.fromhex("0409506f9a13") in raw_bytes
         if beacon_rid or action_rid:
-            emit("drone", addr2, {"raw_hex": raw}, gap=1)
+            emit("drone", addr2, gap=1)
         if subtype == 0x80 and "pwnagotchi" in str(frame.get("ssid", "")).lower():
-            emit("pwnagotchi", addr2, {"raw_hex": raw}, gap=1)
+            emit("pwnagotchi", addr2, gap=1)
 
         if subtype in (0x40, 0x08, 0x88):
             for address in ((addr2,) if subtype == 0x40 else (addr1, addr2)):

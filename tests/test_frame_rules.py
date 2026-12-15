@@ -52,3 +52,21 @@ def test_clash_is_evidence_and_client_is_rate_limited():
     client = frame(addr2="00:11:22:AA:BB:CC")
     assert any(event.rule == "client" for event in rules.feed(client, 102))
     assert not any(event.rule == "client" for event in rules.feed(client, 103))
+
+
+def test_frame_evidence_uses_the_rule_limit():
+    raw = "ab" * 1100
+    rules = FrameRules(set())
+    probe = next(event for event in rules.feed(frame(raw_hex=raw), 100) if event.rule == "probe")
+    assert probe.frame_hex == "ab" * 512
+    drone = next(event for event in rules.feed(
+        frame(subtype=0xD0, raw_hex="0409506f9a13" + raw), 101
+    ) if event.rule == "drone")
+    assert drone.frame_hex == ("0409506f9a13" + raw)[:2048]
+    assert drone.to_json()["frame_hex"] == drone.frame_hex
+
+
+def test_malformed_evidence_does_not_hide_a_detection():
+    events = FrameRules(set()).feed(frame(raw_hex="not hex"), 100)
+    probe = next(event for event in events if event.rule == "probe")
+    assert probe.frame_hex is None
