@@ -687,6 +687,9 @@ def field_row(route, method, path, body=None):
 
 FIELD = [
     field_row("uploads_test", "POST", "/api/uploads/test", {"service": "wigle"}),
+    field_row("uploads_stats_refresh", "POST", "/api/uploads/stats/refresh", {"service": "wigle"}),
+    field_row("uploads_stats_sign_in", "POST", "/api/uploads/stats/sign-in", {}),
+    field_row("uploads_stats_sign_out", "POST", "/api/uploads/stats/sign-out", {}),
     field_row("uploads_preview", "GET", "/api/uploads/preview?file=sample.csv&service=wigle"),
     field_row("uploads_key_save", "POST", "/api/uploads/keys"),
     field_row("uploads_key_delete", "DELETE", "/api/uploads/keys/wigle"),

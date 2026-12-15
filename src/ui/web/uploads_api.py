@@ -182,7 +182,9 @@ def register(app, ctx):
     @app.route("/api/uploads/stats/refresh", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
+    @gate_api.refusals
     def uploads_stats_refresh():
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "statistics refresh")
         reader = ctx.service("upload_stats")
         if reader is None:
             return unavailable()
@@ -190,3 +192,27 @@ def register(app, ctx):
         if service is not None and service_name(service) is None:
             return {"error": "invalid_service"}, 400
         return safe(reader.refresh(service))
+
+    @app.route("/api/uploads/stats/sign-in", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @gate_api.refusals
+    def uploads_stats_sign_in():
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Wardrift sign-in")
+        reader = ctx.service("upload_stats")
+        if reader is None:
+            return unavailable()
+        data = body()
+        try:
+            return reader.sign_in(data.get("username"), data.get("password"))
+        except ValueError:
+            return {"error": "invalid_sign_in"}, 400
+
+    @app.route("/api/uploads/stats/sign-out", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @gate_api.refusals
+    def uploads_stats_sign_out():
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Wardrift sign-out")
+        reader = ctx.service("upload_stats")
+        return reader.sign_out() if reader is not None else unavailable()

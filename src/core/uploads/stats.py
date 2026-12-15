@@ -148,9 +148,15 @@ class StatsReader:
             state = "saved"
         history = self._history.get(service)
         history = history if isinstance(history, list) and numbers else []
+        dated = [{"time": int(item[0]), "total": _number(item[1])}
+                 for item in history if isinstance(item, list) and len(item) == 2
+                 and isinstance(item[0], (int, float)) and math.isfinite(item[0])
+                 and _number(item[1]) is not None]
         growth = self._growth(history, now)
         return {"state": state, "detail": str(row.get("detail", ""))[:160],
                 "numbers": numbers, "age_seconds": age, "growth": growth,
+                "account": str(row.get("owner", ""))[:80] if numbers else "",
+                "history": dated,
                 "wait_until": _number(row.get("wait_until")) or 0,
                 "initials": {"wigle": "WI", "wdgwars": "WD", "wardrift": "WR"}[service],
                 "configured": bool(credential)}
@@ -214,8 +220,10 @@ class StatsReader:
                 if not isinstance(answer, dict) or answer.get("success") is False:
                     raise ValueError("unreadable reply")
                 numbers = _numbers(service, answer)
-                owner = str(answer.get("user") or self._session.get("username") or stamp)[:80]
-                if row.get("owner") and row["owner"] != owner:
+                reported = answer.get("user")
+                owner = (reported if isinstance(reported, str) and reported.strip()
+                         else self._session.get("username") or "Saved account")[:80]
+                if row.get("owner") and row["owner"] not in (owner, stamp):
                     self._history[service] = []
                 result.update(state="live", detail="", numbers=numbers, time=now,
                               owner=owner)

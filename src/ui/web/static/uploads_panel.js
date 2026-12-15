@@ -36,7 +36,7 @@
     var preview = element("pre", "field-note");
     var waiting = element("pre", "field-note");
     var ledger = element("pre", "field-note");
-    var stats = element("pre", "field-note");
+    var stats = element("div", "uploads-services");
     var checks = {};
     var results = {};
 
@@ -44,6 +44,32 @@
     function chosen() { return SERVICES.filter(function (name) { return checks[name].checked; }); }
     function files() { return path.value.split(/\r?\n/).map(function (value) { return value.trim(); }).filter(Boolean); }
     function show(node, value) { node.textContent = JSON.stringify(value, null, 2); }
+    function showStats(value) {
+      stats.textContent = "";
+      SERVICES.forEach(function (name) {
+        var row = value.services && value.services[name] || {};
+        var card = element("section", "field-card");
+        card.appendChild(element("h4", "", names[name] + (row.account ? " · " + row.account : "")));
+        card.appendChild(element("p", "field-note", "State: " + (row.state || "unavailable") +
+          (row.age_seconds == null ? "" : " · Cached " + Math.floor(row.age_seconds / 60) + " minutes ago")));
+        if (row.detail) card.appendChild(element("p", "field-note", row.detail));
+        var numbers = row.numbers || {};
+        Object.keys(numbers).forEach(function (key) {
+          card.appendChild(element("p", "", key.replace(/_/g, " ") + ": " + numbers[key]));
+        });
+        if (row.growth) card.appendChild(element("p", "field-note",
+          "Growth: " + row.growth.change + " over " + row.growth.days + " days"));
+        var history = row.history || [];
+        if (history.length) {
+          card.appendChild(element("h5", "", "Saved totals"));
+          history.forEach(function (point) {
+            card.appendChild(element("p", "field-note",
+              new Date(point.time * 1000).toLocaleString() + ": " + point.total));
+          });
+        }
+        stats.appendChild(card);
+      });
+    }
     function refresh() {
       return Promise.all([
         request("/api/uploads/state"),
@@ -74,7 +100,7 @@
           return { name: file.name, ready: file.ready, services: file.services };
         }));
         show(ledger, values[1].entries || values[1]);
-        show(stats, values[2]);
+        showStats(values[2]);
       }).catch(say);
     }
     function button(label, action) {
@@ -167,6 +193,38 @@
     root.appendChild(waiting);
     root.appendChild(ledger);
     root.appendChild(element("h3", "", "Statistics"));
+    var signIn = element("div", "field-card");
+    signIn.appendChild(element("h4", "", "Wardrift account"));
+    var username = element("input");
+    username.type = "text";
+    username.autocomplete = "username";
+    username.placeholder = "Username";
+    var password = element("input");
+    password.type = "password";
+    password.autocomplete = "current-password";
+    password.placeholder = "Password";
+    var signInResult = element("p", "field-note");
+    signIn.appendChild(username);
+    signIn.appendChild(password);
+    signIn.appendChild(button("Sign in", function () {
+      return request("/api/uploads/stats/sign-in", "POST",
+        { username: username.value, password: password.value }).then(function (answer) {
+          password.value = "";
+          signInResult.textContent = answer.state === "signed_in" ? "Signed in" : "Sign-in not accepted";
+          return refresh();
+        }, function (error) {
+          password.value = "";
+          throw error;
+        });
+    }));
+    signIn.appendChild(button("Sign out", function () {
+      return request("/api/uploads/stats/sign-out", "POST", {}).then(function () {
+        signInResult.textContent = "Signed out";
+        return refresh();
+      });
+    }));
+    signIn.appendChild(signInResult);
+    root.appendChild(signIn);
     root.appendChild(button("Refresh statistics", function () {
       return request("/api/uploads/stats/refresh", "POST", {}).then(refresh);
     }));
