@@ -14,6 +14,7 @@ import pytest
 
 from src.config import settings
 from src.core import flash_core, relaunch_args, update_select, updater
+from src.core import install as installed
 from src.core import self_update as su
 from src.core import update_checker as uc
 from src.core.cross_comm import EventBus, TargetPool
@@ -24,6 +25,7 @@ from src.ui.web import app as webapp
 from src.ui.web import update_install_api
 from src.ui.web.server_lifecycle import CloseWork, DesktopCloseHold
 from src.ui.web.update_runtime import UpdateAvailability
+from tests import exe_images as img
 
 TAG = "v9.9.9"
 PAGE = updater.RELEASES_PAGE + "/tag/" + TAG
@@ -183,9 +185,11 @@ def test_an_eligible_build_is_offered_an_install_with_its_label(rig):
     assert answer["progress"] is None and answer["said"] is None
     assert answer["last_update_not_applied"] is None
     assert answer["replaces"] == (
-        "Installing an update replaces the program on this computer. The app keeps no copy of "
-        "the program it replaces: if the new version does not start, download a build from the "
-        "release page.")
+        "Installing an update replaces the program on this computer. The program it replaces "
+        "is kept beside the new one as CyberController.previous.exe, in the place of the copy "
+        "kept by the update before. If the new version does not start, "
+        "CyberController.previous.exe is the version from before, and the release page has "
+        "every build.")
 
 
 def test_the_notice_is_shown_and_reading_it_twice_leaves_it(home, rig):
@@ -713,8 +717,8 @@ START_REFUSED = {"sign-in": (401, None), "csrf": (403, None), "here": (403, "not
 @pytest.mark.parametrize("level", START_ORDER)
 def test_each_refusal_of_a_start_answers_before_anything_after_it_is_asked(make, monkeypatch,
                                                                          level):
-    """The request fails *level* and every refusal after it. What a later refusal would ask
-    is a stand-in that fails the test."""
+    """Several checks fail at once. A later check raises if the route reaches it before
+    refusing the request."""
     def upto(name):
         return START_ORDER.index(level) <= START_ORDER.index(name)
 
@@ -1295,9 +1299,9 @@ def test_each_refusal_of_a_restart_answers_before_anything_after_it_is_asked(mak
         assert answer.get_json()["error"] == error
 
 
-def test_no_answer_promises_a_way_back_to_the_program_it_replaces():
+def test_no_answer_promises_a_way_back_where_no_copy_is_kept():
     said = [value for name, value in vars(update_install_api).items()
-            if not name.startswith("__")]
+            if not name.startswith("__") and name != "KEPT_COPY"]
     words = [value for value in said if isinstance(value, str)]
     words += [text for value in said if isinstance(value, dict) for text in value.values()]
     assert any("keeps no copy" in text for text in words), "the words were not read"
@@ -1393,3 +1397,452 @@ def test_each_refusal_of_a_dismiss_answers_before_anything_after_it_is_asked(hom
     if error is not None:
         assert answer.get_json()["error"] == error
     assert home.notice.exists()
+
+
+BACK_PATH = PATH + "/go-back"
+RUNNING = "2.1.0"
+KEPT_NAME = "CyberController.previous.exe"
+BEFORE = b"the program from before, a stand-in that is never run"
+BACK = {"confirm": "go-back", "from": RUNNING, "to": "2.0.1"}
+KEEPS = ("Installing an update replaces the program on this computer. The program it replaces is "
+         "kept beside the new one as CyberController.previous.exe, in the place of the copy kept "
+         "by the update before. If the new version does not start, CyberController.previous.exe "
+         "is the version from before, and the release page has every build.")
+KEPT_AS = "Version 2.0.1 of the program is kept beside it as CyberController.previous.exe."
+UNNAMED = ("A copy of the program is kept beside it as CyberController.previous.exe: the copy "
+           "kept from before the last update. The app has no record of which version it is, so "
+           "it does not put it back itself.")
+GOING_BACK = ("Version 2.0.1, the kept copy, is put in place when Cyber Controller closes, and "
+              "the app starts again. Whether it was put in place is known only at the next start.")
+NOT_PUT = ("The last update was not put in place: the program could not be replaced. The program "
+           "in place is the one from before the update.")
+NOT_GONE_BACK = ("Going back to the kept version was not done: the program could not be replaced. "
+                 "The program in place is the one from before.")
+NO_COPY = {
+    "source": "This copy runs from source. The app replaces no program here, and keeps no copy "
+              "of one.",
+    "onedir": "The app keeps no copy of the program a new installer replaces.",
+    "unknown": "This copy does not replace itself, and it keeps no copy of a program.",
+    "system": "On this system the app keeps no copy of a program an update replaces.",
+}
+#: A word that says a copy is kept, or that the program from before can be had again.
+PROMISE = re.compile(r"\b(back|restor\w*|undo\w*|roll\w*|revert\w*|previous|old version|kept)\b",
+                     re.IGNORECASE)
+
+
+@pytest.fixture
+def records(home, monkeypatch):
+    """The app's own folder inside the test's folder, and this build as version 2.1.0."""
+    monkeypatch.setattr(installed, "_CONFIG_DIR", home.root / "app-home")
+    monkeypatch.setattr(update_install_api, "__version__", RUNNING)
+    return home.root / "app-home"
+
+
+def keep(home, data=BEFORE, version="2.0.1"):
+    """A kept copy beside the stand-in program, recorded as *version* when one is given."""
+    path = home.program / KEPT_NAME
+    path.write_bytes(data)
+    if version is not None:
+        installed.record_kept_copy(hashlib.sha256(data).hexdigest(), version)
+    return path
+
+
+@pytest.fixture
+def gone_back(monkeypatch):
+    calls = []
+    monkeypatch.setattr(su, "go_back", lambda *args, **kwargs: calls.append((args, kwargs)))
+    return calls
+
+
+def test_with_no_kept_copy_the_read_names_none_and_offers_no_way_to_one(records, rig):
+    answer = rig.read()
+    assert answer["replaces"] == KEEPS
+    assert answer["kept"] is None and answer["go_back"] is None
+    assert answer["not_applied"] is None
+
+
+def test_a_kept_copy_is_named_with_the_version_the_app_recorded_for_its_bytes(home, records, rig):
+    keep(home)
+    answer = rig.read()
+    assert answer["kept"] == {"name": KEPT_NAME, "version": "2.0.1", "said": KEPT_AS}
+    assert answer["go_back"] == {"from": "2.1.0", "to": "2.0.1"}
+
+
+@pytest.mark.parametrize("recorded", [False, True], ids=["no record", "a record of other bytes"])
+def test_a_kept_copy_with_no_record_is_the_copy_from_before_the_last_update_and_no_number(
+        home, records, rig, recorded):
+    keep(home, version=None)
+    if recorded:
+        installed.record_kept_copy(hashlib.sha256(b"other bytes").hexdigest(), "2.0.1")
+    answer = rig.read()
+    assert answer["kept"] == {"name": KEPT_NAME, "version": None, "said": UNNAMED}
+    assert not re.search(r"\d", answer["kept"]["said"])
+    assert answer["go_back"] is None
+
+
+def test_a_folder_with_the_kept_copys_name_is_no_kept_copy(home, records, rig):
+    (home.program / KEPT_NAME).mkdir()
+    answer = rig.read()
+    assert answer["kept"] is None and answer["go_back"] is None
+
+
+def test_the_kept_copy_is_read_whole_once_and_again_when_it_has_changed(home, records, rig,
+                                                                       monkeypatch):
+    path, reads, read_whole = keep(home), [], su.sha256_file
+
+    def counted(name, *args):
+        reads.append(name)
+        return read_whole(name, *args)
+
+    monkeypatch.setattr(su, "sha256_file", counted)
+    assert [rig.read()["kept"]["version"] for _ in range(3)] == ["2.0.1"] * 3
+    assert reads == [str(path)]
+    path.write_bytes(BEFORE + b", and changed since")
+    assert rig.read()["kept"] == {"name": KEPT_NAME, "version": None, "said": UNNAMED}
+    assert reads == [str(path)] * 2
+
+
+def no_build(*args, **kwargs):
+    raise su.SelfUpdateError("no published build for this machine (Windows/ARM64); download "
+                             "the right build from the release page")
+
+
+@pytest.mark.parametrize("kind, platform, words", [
+    ("source", "windows-x64", NO_COPY["source"]),
+    ("onedir", "windows-x64", NO_COPY["onedir"]),
+    ("unknown", "windows-x64", NO_COPY["unknown"]),
+    ("onefile", "linux-x64", NO_COPY["system"]),
+    ("onefile", "macos-arm64", NO_COPY["system"]),
+    ("onefile", None, NO_COPY["system"]),
+], ids=["source", "installed", "unknown", "linux", "macos", "no published build"])
+def test_a_copy_that_keeps_none_says_only_that_and_offers_no_way_to_one(
+        home, records, make, monkeypatch, gone_back, kind, platform, words):
+    """Even with a file of the kept copy's name beside it, and a record of that file."""
+    keep(home)
+    home.notice.write_bytes(b"update did not apply - a stand-in")
+    monkeypatch.setattr(su, "is_frozen", lambda: kind != "source")
+    monkeypatch.setattr(su, "installed_kind", lambda: kind)
+    monkeypatch.setattr(su, "platform_key", (lambda *a, **k: platform) if platform else no_build)
+    rig = make()
+    answer = rig.read()
+    assert answer["replaces"] == words
+    assert answer["in_place"] is False and answer["kept"] is None and answer["go_back"] is None
+    asked = refusal(rig.post(BACK_PATH, BACK))
+    assert asked == (409, {"error": "no_copy_kept", "message": words + " Nothing was changed."})
+    said = [text for text in [*answer.values(), asked[1]["message"]] if isinstance(text, str)]
+    assert len(said) >= 5 and not [text for text in said if PROMISE.search(text)]
+    assert gone_back == []
+
+
+def test_a_browser_is_shown_the_kept_copy_and_is_offered_no_way_to_it(home, records, make,
+                                                                     gone_back):
+    keep(home)
+    rig = make(desktop=False)
+    answer = rig.read()
+    assert answer["replaces"] == KEEPS and answer["kept"]["said"] == KEPT_AS
+    assert answer["go_back"] is None
+    assert refusal(rig.post(BACK_PATH, BACK)) == (403, {
+        "error": "not_in_window",
+        "message": "The program is changed only from the app's own window. Nothing was changed."})
+    assert gone_back == []
+
+
+@pytest.mark.parametrize("left, words", [
+    (b'update did not apply - could not replace the running binary. staged update left at '
+     b'"C:\\x\\a.new"\r\n', NOT_PUT),
+    (b'going back did not apply - could not replace the running binary. kept copy left at '
+     b'"C:\\x\\a.previous.exe"\r\n', NOT_GONE_BACK),
+    (b"update relaunch could not restore your launch settings (io). Start the app again with "
+     b"your usual options.",
+     "After the program was last changed, the app could not start again with the options it "
+     "was started with. The version shown above is the program in place."),
+    (b"words the app did not write",
+     "The last change of the program left a notice the app cannot read. The version shown "
+     "above is the program in place."),
+], ids=["an update", "a going back", "a relaunch", "another"])
+def test_a_notice_is_said_in_plain_words_and_stays(home, records, rig, left, words):
+    home.notice.write_bytes(left)
+    assert rig.read()["not_applied"] == rig.read()["not_applied"] == words
+    assert home.notice.read_bytes() == left
+
+
+@pytest.mark.parametrize("going_back, words", [(False, NOT_PUT), (True, NOT_GONE_BACK)],
+                         ids=["an update", "a going back"])
+def test_the_notice_the_helper_writes_is_one_the_read_knows(home, records, rig, going_back,
+                                                           words):
+    script = su.win_swap_script(1, str(home.exe) + ".new", str(home.exe), going_back=going_back)
+    (note,) = [line.partition('" echo ')[2] for line in script.split("\r\n")
+               if line.startswith('>"')]
+    home.notice.write_text(note + "\n", encoding="ascii")
+    assert rig.read()["not_applied"] == words
+
+
+def test_a_restart_sets_the_running_program_aside_before_it_hands_the_update_over(
+        home, records, rig, kept, download, monkeypatch, hold):
+    stage(rig, kept)
+    before, aside, seen = keep(home).read_bytes(), home.program / (KEPT_NAME + ".new"), []
+    monkeypatch.setattr(su, "apply", lambda *args, **kwargs: seen.append(aside.read_bytes()))
+    assert rig.post(RESTART_PATH, RESTART).status_code == 200
+    assert seen == [home.exe.read_bytes()], "set aside whole before the hand-over"
+    assert installed.kept_copies() == {
+        hashlib.sha256(home.exe.read_bytes()).hexdigest(): su.__version__,
+        hashlib.sha256(before).hexdigest(): "2.0.1"}
+    assert (home.program / KEPT_NAME).read_bytes() == before, "the helper replaces it, not this"
+    hold.free.set()
+
+
+def test_a_hand_over_that_fails_drops_what_it_set_aside_and_leaves_the_kept_copy(
+        home, records, rig, kept, download, monkeypatch, hold):
+    stage(rig, kept)
+    before = keep(home).read_bytes()
+
+    def fails(*args, **kwargs):
+        raise su.SelfUpdateError("could not launch the self-update swap helper: a stand-in")
+
+    monkeypatch.setattr(su, "apply", fails)
+    assert rig.post(RESTART_PATH, RESTART).status_code == 409
+    assert beside(home) == sorted(["CyberController.exe", KEPT_NAME, NAME + ".new"])
+    assert (home.program / KEPT_NAME).read_bytes() == before
+    assert rig.read()["kept"]["version"] == "2.0.1"
+
+
+def test_an_update_is_not_handed_over_when_the_running_program_cannot_be_kept(
+        home, records, rig, kept, download, applied, monkeypatch, hold):
+    stage(rig, kept)
+
+    def full(*args, **kwargs):
+        raise su.SelfUpdateError("could not keep a copy of the running program: a stand-in")
+
+    monkeypatch.setattr(su, "keep_running_program", full)
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (409, {
+        "error": "not_handed_over",
+        "message": "The update could not be handed over: could not keep a copy of the running "
+                   "program: a stand-in. v9.9.9 stays downloaded and checked, and the program "
+                   "you are running was not changed. You can try again."})
+    assert applied == [] and rig.read()["phase"] == "staged"
+    assert (hold.begun, hold.asked) == (0, 0)
+
+
+def test_going_back_hands_the_kept_copy_over_once_and_the_close_hold_decides(
+        home, records, rig, gone_back, hold):
+    keep(home)
+    rig.check(TAG)
+    answer = rig.post(BACK_PATH, BACK)
+    assert answer.status_code == 200
+    assert gone_back == [((str(home.exe), "windows-x64"), {})]
+    body = answer.get_json()
+    assert (body["phase"], body["tag"], body["said"]) == ("going_back", "2.0.1", GOING_BACK)
+    assert body["go_back"] is None and body["kept"]["version"] == "2.0.1"
+    assert body["close"]["requested"] is True and body["close"]["waiting"] is True
+    assert (hold.begun, hold.asked, hold.safe_calls) == (1, 1, 0)
+    assert started(rig) == [("update_go_back_handed_over",
+                             {"ip": "127.0.0.1", "running": "2.1.0", "kept": "2.0.1"})]
+
+    again = rig.post(BACK_PATH, BACK)
+    assert again.status_code == 200 and again.get_json()["phase"] == "going_back"
+    assert len(gone_back) == 1 and hold.asked == 2 and len(started(rig)) == 1
+    assert refusal(rig.start()) == (409, {"error": "busy", "message": GOING_BACK})
+    assert refusal(rig.post(RESTART_PATH, RESTART))[1]["error"] == "nothing_staged"
+    hold.free.set()
+    assert hold.safe.wait(60)
+    assert hold.safe_calls == 1
+
+
+def test_going_back_while_an_update_is_staged_leaves_the_update_staged(home, records, rig, kept,
+                                                                      download, applied,
+                                                                      gone_back, hold):
+    stage(rig, kept)
+    keep(home)
+    assert rig.read()["go_back"] == {"from": "2.1.0", "to": "2.0.1"}
+    assert rig.post(BACK_PATH, BACK).status_code == 200
+    assert len(gone_back) == 1 and applied == []
+    assert (home.program / (NAME + ".new")).read_bytes() == CHECKED
+    hold.free.set()
+
+
+@pytest.mark.parametrize("options, ask, error", [
+    ({}, {"addr": "192.0.2.7"}, "not_here"),
+    ({}, {"headers": {"X-Forwarded-For": "203.0.113.9"}}, "not_here"),
+    ({"local": False}, {}, "not_here"),
+    ({"desktop": False}, {}, "not_in_window"),
+    ({"window": False}, {}, "not_in_window"),
+])
+def test_a_going_back_not_asked_in_the_window_at_this_computer_is_refused(
+        home, records, make, gone_back, options, ask, error):
+    keep(home)
+    rig = make(**options)
+    if options != {"window": False}:
+        Hold(rig.app).hold.close_when_safe = refuse("the close")
+    answer = rig.post(BACK_PATH, BACK, **ask)
+    assert (answer.status_code, answer.get_json()["error"]) == (403, error)
+    if error == "not_here":
+        assert answer.get_json()["message"] == (
+            "The program is changed only at this computer, in the app's own window. Nothing "
+            "was changed.")
+    assert gone_back == []
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"confirm": "go-back"}, {**BACK, "path": "C:/x.exe"}, {**BACK, "confirm": "yes"},
+    {**BACK, "to": 7}, {**BACK, "from": None}, {"confirm": "go-back", "to": "2.0.1"},
+    ["go-back"], None])
+def test_a_going_back_names_only_its_yes_and_the_two_versions(home, records, rig, gone_back,
+                                                             body):
+    keep(home)
+    assert refusal(rig.post(BACK_PATH, body)) == (400, {
+        "error": "invalid",
+        "message": 'Send {"confirm": "go-back", "from": the version running, "to": the version '
+                   'kept}, and nothing else.'})
+    assert gone_back == []
+
+
+@pytest.mark.parametrize("body, words", [
+    ({**BACK, "to": "2.0.0"}, "2.1.0 and the kept copy is 2.0.1"),
+    ({**BACK, "from": "2.0.9"}, "2.1.0 and the kept copy is 2.0.1"),
+], ids=["another kept version", "another running version"])
+def test_a_going_back_confirmed_for_other_versions_is_refused(home, records, rig, gone_back,
+                                                             hold, body, words):
+    keep(home)
+    status, answer = refusal(rig.post(BACK_PATH, body))
+    assert (status, answer["error"]) == (409, "moved_on")
+    assert answer["message"] == (
+        f"The program running is version {words}, not what was confirmed. Nothing was "
+        "changed. Read the card again.")
+    assert gone_back == [] and (hold.begun, hold.asked) == (0, 0)
+
+
+@pytest.mark.parametrize("now, error", [
+    (None, "nothing_kept"), (BEFORE[:-1] + b"!", "not_recorded"), (b"", "not_recorded")],
+    ids=["gone", "one byte changed", "emptied"])
+def test_a_kept_copy_that_is_not_the_bytes_the_app_recorded_is_not_handed_over(
+        home, records, rig, gone_back, hold, now, error):
+    path = keep(home)
+    assert rig.read()["go_back"] == {"from": "2.1.0", "to": "2.0.1"}
+    if now is None:
+        path.unlink()
+    else:
+        path.write_bytes(now)
+    status, answer = refusal(rig.post(BACK_PATH, BACK))
+    assert (status, answer["error"]) == (409, error)
+    assert answer["message"].endswith(" Nothing was changed.")
+    assert gone_back == [] and (hold.begun, hold.asked) == (0, 0)
+    assert rig.read()["phase"] == "idle"
+
+
+def test_a_kept_copy_that_cannot_be_read_again_is_not_handed_over(home, records, rig, gone_back,
+                                                                 hold, monkeypatch):
+    keep(home)
+    assert rig.read()["go_back"] == {"from": "2.1.0", "to": "2.0.1"}
+
+    def unread(path, *args):
+        raise PermissionError(13, "a stand-in: held by another program")
+
+    monkeypatch.setattr(su, "sha256_file", unread)
+    assert refusal(rig.post(BACK_PATH, BACK)) == (409, {
+        "error": "not_read",
+        "message": "The kept copy could not be read ([Errno 13] a stand-in: held by another "
+                   "program). Nothing was changed."})
+    assert gone_back == [] and (hold.begun, hold.asked) == (0, 0)
+
+
+def test_a_going_back_the_helper_refuses_changes_nothing_and_can_be_asked_again(
+        home, records, rig, monkeypatch, hold):
+    keep(home)
+
+    def fails(*args, **kwargs):
+        raise su.SelfUpdateError("could not launch the self-update swap helper: a stand-in; "
+                                 "the kept copy was not put in place")
+
+    monkeypatch.setattr(su, "go_back", fails)
+    assert refusal(rig.post(BACK_PATH, BACK)) == (409, {
+        "error": "not_handed_over",
+        "message": "The kept version could not be handed over: could not launch the "
+                   "self-update swap helper: a stand-in; the kept copy was not put in place. "
+                   "The program you are running was not changed. You can try again."})
+    assert rig.read()["phase"] == "idle" and (hold.begun, hold.asked) == (0, 0)
+    assert rig.read()["go_back"] == {"from": "2.1.0", "to": "2.0.1"}
+    assert started(rig) == []
+    calls = []
+    monkeypatch.setattr(su, "go_back", lambda *args: calls.append(args))
+    assert rig.post(BACK_PATH, BACK).status_code == 200 and len(calls) == 1
+    hold.free.set()
+
+
+BACK_ORDER = ("sign-in", "csrf", "here", "window", "kind", "body", "busy", "kept", "record",
+              "versions", "helper")
+BACK_REFUSED = {"sign-in": (401, None), "csrf": (403, None), "here": (403, "not_here"),
+                "window": (403, "not_in_window"), "kind": (409, "no_copy_kept"),
+                "body": (400, "invalid"), "busy": (409, "busy"), "kept": (409, "nothing_kept"),
+                "record": (409, "not_recorded"), "versions": (409, "moved_on"),
+                "helper": (409, "not_handed_over")}
+
+
+@pytest.mark.parametrize("level", BACK_ORDER)
+def test_each_refusal_of_a_going_back_answers_before_anything_after_it_is_asked(
+        home, records, make, monkeypatch, level):
+    """Several checks fail at once. A later check raises if the route reaches it before
+    refusing the request."""
+    def upto(name):
+        return BACK_ORDER.index(level) <= BACK_ORDER.index(name)
+
+    def helper(*args, **kwargs):
+        raise su.SelfUpdateError("a stand-in")
+
+    rig = make(desktop=not upto("window"))
+    Hold(rig.app).hold.close_when_safe = refuse("the close")
+    monkeypatch.setattr(su, "go_back", helper if level == "helper" else refuse("the helper"))
+    monkeypatch.setattr(su, "keep_running_program", refuse("setting the program aside"))
+    if not upto("kept"):
+        keep(home, version=None if level == "record" else "2.0.1")
+    if level == "busy":
+        monkeypatch.setattr(su, "stage", refuse("the download"))
+        monkeypatch.setattr(update_install_api, "_start", lambda work: None)
+        rig.check(TAG)
+        assert rig.start().status_code == 202
+    if upto("csrf"):
+        monkeypatch.setattr(update_install_api.gate_api, "made_here", refuse("made_here"))
+    if level == "kind":
+        monkeypatch.setattr(su, "installed_kind", lambda: "onedir")
+    elif upto("window"):
+        for name in ("installed_kind", "platform_key"):
+            monkeypatch.setattr(su, name, refuse(name))
+    if upto("busy"):
+        for name in ("current_exe", "kept_copy_path", "sha256_file"):
+            monkeypatch.setattr(su, name, refuse(name))
+    if upto("kept"):
+        monkeypatch.setattr(installed, "kept_copy_version", refuse("the record"))
+    body = {**BACK, "to": "2.0.0"} if level == "versions" else BACK
+    body = {**body, "path": "C:/x.exe"} if upto("body") else body
+    answer = rig.post(BACK_PATH, body, csrf=not upto("csrf"), signed_in=level != "sign-in",
+                      addr="192.0.2.7" if upto("here") else "127.0.0.1")
+    status, error = BACK_REFUSED[level]
+    assert answer.status_code == status
+    if error is not None:
+        assert answer.get_json()["error"] == error
+    assert not [entry for entry in started(rig) if entry[0] == "update_go_back_handed_over"]
+
+
+def test_going_back_through_the_real_hand_over_gives_the_helper_the_kept_copy(
+        home, records, rig, monkeypatch, hold):
+    """The route down to the start of the helper, which is a recorder: the script it is given
+    moves the kept copy over the program and the set-aside program into the kept copy's place."""
+    before = img.image_for("windows-x64")
+    path, scripts = keep(home, before), []
+
+    def helper(argv, **kwargs):
+        with open(argv[-1], "rb") as fh:
+            scripts.append(fh.read().decode(su._oem_encoding()))
+        os.remove(argv[-1])
+        return object()
+
+    monkeypatch.setattr(su, "subprocess", SimpleNamespace(Popen=helper))
+    running = home.exe.read_bytes()
+    assert rig.post(BACK_PATH, BACK).status_code == 200
+    assert scripts == [su.win_swap_script(os.getpid(), str(path), str(home.exe), going_back=True)]
+    assert f'move /Y "{path}" "{home.exe}" >nul' in scripts[0]
+    assert f'move /Y "{path}.new" "{path}" >nul' in scripts[0]
+    assert (home.program / (KEPT_NAME + ".new")).read_bytes() == running
+    assert home.exe.read_bytes() == running and path.read_bytes() == before
+    assert installed.kept_copies() == {hashlib.sha256(running).hexdigest(): su.__version__,
+                                       hashlib.sha256(before).hexdigest(): "2.0.1"}
+    hold.free.set()

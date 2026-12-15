@@ -739,6 +739,7 @@ ASKED_NOW = [
     update_row("update_install_start", ""),
     update_row("update_install_restart", "/restart"),
     update_row("update_install_notice", "/notice"),
+    update_row("update_install_go_back", "/go-back"),
 ]
 
 #: Every endpoint behind ``gate_api.asked_here`` and the OS writer's own check, by its name, with

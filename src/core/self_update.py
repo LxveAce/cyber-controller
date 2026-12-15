@@ -8,26 +8,10 @@ github.com to objects.githubusercontent.com. Refuse missing or mismatched SHA-25
 is no code signing. A checksum from the same release cannot protect against a compromised
 release.
 
-Selection
----------
-The apply path pins exactly one PUBLISHED release with the exact target tag, the one asset whose
-name equals the canonical published filename for this platform, that asset's plain published
-size, and the one ``SHA256SUMS.txt`` manifest, all through the strict helpers in
-:mod:`src.core.update_select`. A near-match, archive, installer-only, duplicate or ambiguous
-catalog is refused, and every metadata refusal happens before any file is created.
-
-Trust model
------------
-HTTPS to the allowlisted GitHub host set (reusing :mod:`src.core.flash_core`'s SSRF-hardened opener
-+ redirect allowlist — release downloads legitimately 302 from ``github.com`` to
-``objects.githubusercontent.com``), **plus a mandatory SHA-256 match** against the release's
-published ``SHA256SUMS.txt``. We fail CLOSED on any mismatch or missing sum. There is no
-code-signing yet — a signed manifest is the next hardening step (it would defend against a
-compromised release); until then the checksum + HTTPS is the integrity floor.
-
-The apply strategy is platform-shaped: a running executable can't be overwritten on Windows, so we
-hand a tiny helper script the swap-and-relaunch once our process exits; on Unix the path can be
-replaced live while running (the kernel holds the old inode), so we swap in place and re-exec.
+Windows locks running binaries, so a helper replaces and relaunches after exit. It can save a
+checked copy beside the program for rollback once the swap succeeds. The live name is always
+a move target and always holds a complete program. Unix keeps the running inode open,
+allowing replacement and re-exec in place.
 """
 
 from __future__ import annotations
@@ -43,7 +27,9 @@ import tempfile
 import urllib.request
 from typing import Any, Callable, Mapping, Sequence
 
-from src.core import flash_core, relaunch_args, update_exe_format, update_select, updater
+from src.core import (flash_core, install, relaunch_args, update_exe_format, update_select,
+                      updater)
+from src.version import __version__
 
 log = logging.getLogger(__name__)
 
@@ -323,7 +309,67 @@ def clear_failed_update(cur_exe: str | None = None) -> None:
     _quiet_remove(failed_update_marker(exe))
 
 
-def win_swap_script(pid: int, new_exe: str, cur_exe: str) -> str:
+def kept_copy_path(cur_exe: str | None = None) -> str:
+    """The one name the program a swap replaces is kept under, beside the program. It ends as
+    the program's own name does, so a person can start the kept copy by hand when the program
+    in place does not start."""
+    exe = cur_exe if cur_exe is not None else current_exe()
+    stem, ext = (exe[:-4], exe[-4:]) if exe.lower().endswith(".exe") else (exe, "")
+    return stem + ".previous" + ext
+
+
+def set_aside_path(cur_exe: str | None = None) -> str:
+    """Where a copy of the running program waits for the swap helper, which moves it to
+    :func:`kept_copy_path` once the program has been replaced."""
+    return kept_copy_path(cur_exe) + ".new"
+
+
+def _copy_hashed(src: str, dst: str, _chunk: int = 1 << 20) -> str:
+    """Copy *src* to *dst*, on disk before this returns, and give the SHA-256 of what was
+    read."""
+    digest = hashlib.sha256()
+    with open(src, "rb") as fh, open(dst, "wb") as out:
+        for block in iter(lambda: fh.read(_chunk), b""):
+            digest.update(block)
+            out.write(block)
+        out.flush()
+        os.fsync(out.fileno())
+    return digest.hexdigest()
+
+
+def keep_running_program(cur_exe: str | None = None, version: str = __version__) -> str:
+    """Set aside a verified sibling copy, record its version and return its SHA-256. Read back
+    the partial file before renaming so the helper sees only complete copies. Only a
+    successful swap replaces the previous backup. On failure remove this call's files and
+    raise. Never modify the running program.
+    """
+    exe = cur_exe if cur_exe is not None else current_exe()
+    aside = set_aside_path(exe)
+    part = aside + ".part"
+    try:
+        copied = _copy_hashed(exe, part)
+        if sha256_file(part) != copied:
+            raise OSError("the copy does not read back as it was written")
+        os.replace(part, aside)
+    except OSError as exc:
+        _quiet_remove(part)
+        raise SelfUpdateError(f"could not keep a copy of the running program: {exc}") from exc
+    try:
+        install.record_kept_copy(copied, version)
+    except OSError as exc:
+        _quiet_remove(aside)
+        raise SelfUpdateError(
+            f"could not record which version the kept copy is: {exc}") from exc
+    return copied
+
+
+def drop_set_aside(cur_exe: str | None = None) -> None:
+    """Remove the copy :func:`keep_running_program` set aside, when the hand-over it was made
+    for did not happen. The kept copy itself is not touched."""
+    _quiet_remove(set_aside_path(cur_exe))
+
+
+def win_swap_script(pid: int, new_exe: str, cur_exe: str, *, going_back: bool = False) -> str:
     """Return batch text that waits for our PID to disappear from tasklist, swaps the program,
     relaunches and deletes itself. Poll about once a second with ping because a detached
     child lacks the console timeout.exe needs.
@@ -333,14 +379,11 @@ def win_swap_script(pid: int, new_exe: str, cur_exe: str) -> str:
     executable. On success clear failed_update_marker and use the same retries to move any
     set-aside copy over kept_copy_path. Without a set-aside copy leave the backup alone.
 
-    The swap RETRIES before giving up. The just-released binary is very often still briefly locked —
-    antivirus scans an executable the instant its last handle closes, and a lingering child handle can
-    outlive the parent by a moment — so a single ``move`` spuriously fails and the old build sticks.
-    We retry the rename ~10× at ~1s each, which clears the common transient lock. Only if every attempt
-    fails (e.g. the exe dir is genuinely not writable by a non-elevated user — an app installed under
-    ``Program Files``) do we drop a breadcrumb (:func:`failed_update_marker`) the next launch reads and
-    leave the verified ``*.new`` in place; we still relaunch the old exe so the app comes back. A
-    successful move clears any stale breadcrumb."""
+    If all attempts fail, for example in an unwritable directory, leave the verified .new and
+    previous backup intact, discard the set-aside copy, write the marker for next launch and
+    restart the old program. With going_back the kept copy is the source and the marker
+    reports rollback failure.
+    """
     marker = failed_update_marker(cur_exe)
     # cmd.exe expands variables even in quoted paths. Double literal percent signs in paths or
     # the swap and its failure record can land in the wrong directory. Leave the script's own
@@ -348,6 +391,16 @@ def win_swap_script(pid: int, new_exe: str, cur_exe: str) -> str:
     cur_q = cur_exe.replace("%", "%%")
     new_q = new_exe.replace("%", "%%")
     marker_q = marker.replace("%", "%%")
+    kept_q = kept_copy_path(cur_exe).replace("%", "%%")
+    aside_q = set_aside_path(cur_exe).replace("%", "%%")
+    if going_back:
+        not_applied = (
+            f'>"{marker_q}" echo going back did not apply - could not replace the running '
+            f'binary. kept copy left at "{new_q}"\r\n')
+    else:
+        not_applied = (
+            f'>"{marker_q}" echo update did not apply - could not replace the running binary. '
+            f'staged update left at "{new_q}"\r\n')
     return (
         "@echo off\r\n"
         ":wait\r\n"
@@ -365,11 +418,21 @@ def win_swap_script(pid: int, new_exe: str, cur_exe: str) -> str:
         "  ping -n 2 127.0.0.1 >nul\r\n"
         "  goto try\r\n"
         ")\r\n"
-        f'>"{marker_q}" echo update did not apply - could not replace the running binary. '
-        f'staged update left at "{new_q}"\r\n'
+        + not_applied +
+        f'del "{aside_q}" >nul 2>nul\r\n'
         "goto relaunch\r\n"
         ":swapped\r\n"
         f'del "{marker_q}" >nul 2>nul\r\n'
+        f'if not exist "{aside_q}" goto relaunch\r\n'
+        "set /a tries=0\r\n"
+        ":keep\r\n"
+        f'move /Y "{aside_q}" "{kept_q}" >nul\r\n'
+        "if not errorlevel 1 goto relaunch\r\n"
+        "set /a tries+=1\r\n"
+        "if %tries% lss 10 (\r\n"
+        "  ping -n 2 127.0.0.1 >nul\r\n"
+        "  goto keep\r\n"
+        ")\r\n"
         ":relaunch\r\n"
         f'start "" "{cur_q}"\r\n'
         'del "%~f0"\r\n'
@@ -393,9 +456,10 @@ def _oem_encoding() -> str:
         return "utf-8"
 
 
-def _apply_windows(cur_exe: str, new_exe: str, pid: int, argv: Sequence[str]) -> None:
-    """Spawn the detached swap helper and return; the CALLER then exits so the helper can swap the
-    (now unlocked) binary and relaunch it.
+def _apply_windows(cur_exe: str, new_exe: str, pid: int, argv: Sequence[str], *,
+                   going_back: bool = False) -> None:
+    """Launch the detached helper. The caller must then exit to unlock the executable for
+    replacement and relaunch. With going_back, new_exe is the kept copy.
 
     Encode full paths in cmd.exe's OEM code page and raise SelfUpdateError if they cannot be
     represented. Batch files cannot safely carry arbitrary arguments. After writing the
@@ -403,7 +467,8 @@ def _apply_windows(cur_exe: str, new_exe: str, pid: int, argv: Sequence[str]) ->
     the child's copied environment. The new process restores the arguments. Sidecar failure
     raises SelfUpdateError before launch and preserves both binaries.
     """
-    script_text = win_swap_script(pid, new_exe, cur_exe)
+    script_text = win_swap_script(pid, new_exe, cur_exe, going_back=going_back)
+    left = "the kept copy was not put in place" if going_back else "update staged but not applied"
     try:
         # errors='strict' so an un-encodable path surfaces as UnicodeEncodeError (caught below),
         # never silently mangled into a wrong path the swap would target.
@@ -411,7 +476,7 @@ def _apply_windows(cur_exe: str, new_exe: str, pid: int, argv: Sequence[str]) ->
     except UnicodeEncodeError as exc:
         raise SelfUpdateError(
             f"cannot encode the self-update swap script for path {cur_exe!r} in the console code "
-            f"page ({exc}); update staged but not applied") from exc
+            f"page ({exc}); {left}") from exc
     # Binary mode preserves CRLF. Until the helper starts, this attempt owns the script and
     # sidecar. Remove only those on failure and leave the verified .new staged. The running
     # helper removes its own script.
@@ -419,8 +484,7 @@ def _apply_windows(cur_exe: str, new_exe: str, pid: int, argv: Sequence[str]) ->
         fd, script = tempfile.mkstemp(prefix="cc-update-", suffix=".cmd")
     except OSError as exc:
         raise SelfUpdateError(
-            f"could not create the self-update swap script: {exc}; update staged but not "
-            "applied") from exc
+            f"could not create the self-update swap script: {exc}; {left}") from exc
     try:
         fh = os.fdopen(fd, "wb")
     except Exception as exc:  # noqa: BLE001
@@ -430,16 +494,14 @@ def _apply_windows(cur_exe: str, new_exe: str, pid: int, argv: Sequence[str]) ->
             pass
         _quiet_remove(script)
         raise SelfUpdateError(
-            f"could not open the self-update swap script {script}: {exc}; update staged but "
-            "not applied") from exc
+            f"could not open the self-update swap script {script}: {exc}; {left}") from exc
     try:
         with fh:
             fh.write(data)
     except OSError as exc:
         _quiet_remove(script)
         raise SelfUpdateError(
-            f"could not write the self-update swap script {script}: {exc}; update staged but "
-            "not applied") from exc
+            f"could not write the self-update swap script {script}: {exc}; {left}") from exc
     # Save arguments before launch so failure leaves both binaries intact. Pass the token only
     # in the child's environment copy.
     token = relaunch_args.new_token()
@@ -449,7 +511,7 @@ def _apply_windows(cur_exe: str, new_exe: str, pid: int, argv: Sequence[str]) ->
         _quiet_remove(script)
         raise SelfUpdateError(
             f"could not save launch arguments for the self-update relaunch ({exc.reason}); "
-            "update staged but not applied") from exc
+            f"{left}") from exc
     try:
         subprocess.Popen(["cmd", "/c", script], close_fds=True, creationflags=_DETACHED,
                          env={**os.environ, relaunch_args.TOKEN_ENV: token})  # noqa: S603,S607
@@ -457,8 +519,7 @@ def _apply_windows(cur_exe: str, new_exe: str, pid: int, argv: Sequence[str]) ->
         _quiet_remove(script)
         _quiet_remove(sidecar)
         raise SelfUpdateError(
-            f"could not launch the self-update swap helper: {exc}; update staged but not "
-            "applied") from exc
+            f"could not launch the self-update swap helper: {exc}; {left}") from exc
     log.info("self-update: swap helper spawned (%s); app should exit now", script)
 
 
@@ -500,6 +561,30 @@ def apply(cur_exe: str, staged: str, key: str, pid: int | None = None,
                        argv if argv is not None else sys.argv)
     else:
         _apply_unix(cur_exe, staged, argv if argv is not None else sys.argv)
+
+
+def go_back(cur_exe: str, key: str, pid: int | None = None,
+            argv: Sequence[str] | None = None) -> None:
+    """Swap the kept copy back into *cur_exe* and relaunch, keeping the program it replaces as
+    the kept copy. Only where a copy is kept: a frozen single-file build on Windows.
+
+    The running program is set aside first (:func:`keep_running_program`), so the swap can
+    never be the end of it. The kept copy passes the same read-only header check as a staged
+    update. A refusal raises with the program, and the kept copy, as they were."""
+    if not is_frozen():
+        raise SelfUpdateError("a source build keeps no copy of the program to go back to")
+    kind = installed_kind()
+    if kind != "onefile" or not key.startswith("windows"):
+        raise SelfUpdateError("this build keeps no copy of the program to go back to")
+    kept = kept_copy_path(cur_exe)
+    validate_staged_executable(kept, key)
+    keep_running_program(cur_exe)
+    try:
+        _apply_windows(cur_exe, kept, pid if pid is not None else os.getpid(),
+                       argv if argv is not None else sys.argv, going_back=True)
+    except SelfUpdateError:
+        drop_set_aside(cur_exe)
+        raise
 
 
 def stage(result: "updater.CheckResult", releases: list[dict] | None = None,

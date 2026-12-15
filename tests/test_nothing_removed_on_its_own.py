@@ -396,10 +396,18 @@ REMOVALS = {
         "stage": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
                                "A checked update, moved over the staged copy an earlier attempt "
                                "left."),
+        "keep_running_program": Removal(WRITES_ITS_NEW_COPY, {"replace": 1},
+                                        "A checked copy of the running program, moved over the "
+                                        "one an earlier attempt set aside. The swap helper "
+                                        "moves it over the copy kept before only once the "
+                                        "program has been replaced, so a kept copy is replaced "
+                                        "only as part of an update, or a going back, that a "
+                                        "person started."),
         "_quiet_remove": Removal(NEVER_FINISHED, {"os.remove": 1},
-                                 "An update's own part file, swap script or relaunch file "
-                                 "when the update stopped, and the notice of a failed update "
-                                 "a person dismisses."),
+                                 "An update's own part file, swap script or relaunch file, "
+                                 "or the copy of the running program it set aside, when the "
+                                 "update stopped, and the notice of a failed update a person "
+                                 "dismisses."),
     },
     "src/core/sensing_model.py": {
         "SensingModel.observe": Removal(WORKING_STATE, {"del a slice": 1},

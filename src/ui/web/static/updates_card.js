@@ -62,30 +62,70 @@
     }
   }
 
+  const UNAVAILABLE = "Update installation status unavailable.";
+  const sentence = value => (typeof value === "string" && value.trim() ? value : "");
+
+  /* Prefer the server's explanation of a failed swap when available. */
+  function notApplied(value) {
+    return sentence(value.not_applied) ||
+      (sentence(value.last_update_not_applied) ? "The previous update failed to apply." : "");
+  }
+
   function updateNotice(value) {
-    if (!record(value)) return "Update installation status unavailable.";
-    const notices = [];
-    if (typeof value.last_update_not_applied === "string" && value.last_update_not_applied.trim()) {
-      notices.push("The previous update failed to apply.");
-    }
+    if (!record(value)) return UNAVAILABLE;
+    const notices = [notApplied(value)];
     switch (value.phase) {
       case "downloading": notices.push("Downloading and checking the update."); break;
       case "staged": notices.push("The update was downloaded and checked. It is not installed yet."); break;
       case "handed_over": notices.push("Check the running version after restart to confirm installation."); break;
+      case "going_back": notices.push("Check the running version after restart to confirm the change."); break;
       case "failed": notices.push("Installation failed. The running program was unchanged."); break;
     }
-    return notices.join(" ");
+    return notices.filter(Boolean).join(" ");
+  }
+
+  /* The server can explain why this installation cannot update in place. */
+  function review(value) {
+    if (!record(value)) return UNAVAILABLE;
+    return [sentence(value.not_in_place), sentence(value.replaces)].filter(Boolean).join(" ") || UNAVAILABLE;
+  }
+
+  /* Keep the last failed swap visible during the next attempt. */
+  function outcome(value) {
+    if (!record(value)) return UNAVAILABLE;
+    return sentence(value.said) ? [notApplied(value), value.said].filter(Boolean).join(" ") : updateNotice(value);
+  }
+
+  function keptNotice(value) {
+    return record(value) && record(value.kept) ? sentence(value.kept.said) : "";
+  }
+
+  /* Confirmation must name both versions before we offer a rollback. */
+  function goBack(value) {
+    const offer = record(value) && record(value.go_back) ? value.go_back : null;
+    if (!offer || !version(offer.from) || !version(offer.to)) return null;
+    return { from: offer.from, to: offer.to,
+      question: "Go back to version " + offer.to + "? It takes the place of version " + offer.from +
+        ", the one running now, and version " + offer.from + " is kept beside it in its turn. " +
+        "Settings stay as they are. The app closes when no work would be cut, and starts again." };
   }
 
   function mountInstall() {
     if (typeof document === "undefined") return;
-    const review = document.getElementById("set-update-install-review");
+    const reviewed = document.getElementById("set-update-install-review");
     const result = document.getElementById("set-update-install-result");
     const install = document.getElementById("set-update-install");
     const restart = document.getElementById("set-update-restart");
     const status = document.getElementById("set-update-status");
-    if (!review || !result || !install || !restart || !status) return;
-    let busy = false, timer = null;
+    const kept = document.getElementById("set-update-kept");
+    const back = document.getElementById("set-update-go-back");
+    const ask = document.getElementById("set-update-go-back-ask");
+    const question = document.getElementById("set-update-go-back-question");
+    const yes = document.getElementById("set-update-go-back-yes");
+    const no = document.getElementById("set-update-go-back-no");
+    if (!reviewed || !result || !install || !restart || !status || !kept || !back || !ask || !question ||
+        !yes || !no) return;
+    let busy = false, timer = null, last = null, asking = null, refusal = "";
 
     async function request(path, body) {
       const options = { credentials: "same-origin", cache: "no-store", redirect: "error" };
@@ -100,15 +140,27 @@
       return value;
     }
 
+    /* Rollback requires both a server offer and a fresh confirmation. */
+    function showKept(value) {
+      const offer = goBack(value);
+      if (!offer || busy || (asking && (asking.from !== offer.from || asking.to !== offer.to))) asking = null;
+      kept.textContent = keptNotice(value);
+      back.hidden = !offer || busy || asking !== null;
+      ask.hidden = asking === null;
+      question.textContent = asking ? asking.question : "";
+    }
+
     function show(value) {
       const offered = status.querySelector("a");
       const offeredTag = offered && tag(offered.textContent) ? offered.textContent : null;
       const allowed = value && value.in_place === true;
-      review.textContent = value && typeof value.not_in_place === "string" ? value.not_in_place :
-        value && typeof value.replaces === "string" ? value.replaces : "Update installation status unavailable.";
-      result.textContent = value && typeof value.said === "string" ? value.said : updateNotice(value);
-      install.hidden = !allowed || !offeredTag || busy || value.phase === "downloading" || value.phase === "handed_over";
+      last = value;
+      reviewed.textContent = review(value);
+      result.textContent = refusal || outcome(value);
+      install.hidden = !allowed || !offeredTag || busy || value.phase === "downloading" ||
+        value.phase === "handed_over" || value.phase === "going_back";
       restart.hidden = !allowed || busy || value.phase !== "staged";
+      showKept(value);
       if (value && value.phase === "downloading") {
         timer = setTimeout(read, 1000);
       }
@@ -117,18 +169,24 @@
     async function read() {
       clearTimeout(timer);
       try { show(await request("/api/updates/install")); }
-      catch (error) { review.textContent = error.message; install.hidden = true; restart.hidden = true; }
+      catch (error) {
+        last = asking = null;
+        reviewed.textContent = error.message;
+        install.hidden = restart.hidden = true;
+        showKept(null);
+      }
     }
 
     async function act(path, body) {
       if (busy) return;
       busy = true;
-      install.disabled = restart.disabled = true;
+      refusal = "";
+      install.disabled = restart.disabled = back.disabled = yes.disabled = true;
       try { show(await request(path, body)); }
-      catch (error) { result.textContent = error.message; }
+      catch (error) { refusal = error.message; result.textContent = refusal; }
       finally {
         busy = false;
-        install.disabled = restart.disabled = false;
+        install.disabled = restart.disabled = back.disabled = yes.disabled = false;
         await read();
       }
     }
@@ -140,6 +198,20 @@
     });
     restart.addEventListener("click", function () {
       act("/api/updates/install/restart", { confirm: "restart-to-install" });
+    });
+    back.addEventListener("click", function () {
+      asking = goBack(last);
+      showKept(last);
+    });
+    no.addEventListener("click", function () {
+      asking = null;
+      showKept(last);
+    });
+    yes.addEventListener("click", function () {
+      const sure = asking;
+      asking = null;
+      if (sure) act("/api/updates/install/go-back", { confirm: "go-back", from: sure.from, to: sure.to });
+      else showKept(last);
     });
     new MutationObserver(read).observe(status, { childList: true, characterData: true, subtree: true });
     window.addEventListener("pagehide", function () { clearTimeout(timer); });
@@ -283,5 +355,5 @@
     };
   }
   mountInstall();
-  return { create, describe, parseReply, releaseURL, updateNotice, RELEASES };
+  return { create, describe, parseReply, releaseURL, updateNotice, review, outcome, keptNotice, goBack, RELEASES };
 });

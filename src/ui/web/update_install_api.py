@@ -1,36 +1,77 @@
 """Install a checked update and show any notice of an unapplied update. Reading status fetches
 nothing and changes no files.
 
-The read fetches nothing and changes no file. An install is offered only on a Windows single-file
-build in the app's own window, because only there does the program replace itself after the app
-has closed. Everywhere else the answer names the release page. The app keeps no copy of the
-program an update replaces, so no word here says the old one can be put back.
+Only a Windows single-file build in its own window can replace itself after exit. Other builds
+offer the release page and keep no rollback copy. The Windows build keeps one previous
+executable beside the new one. Only the user can request a swap back.
 
-A download is asked for at this computer, in the app's own window, and only for the release the
-app's own last completed check offered: a request names no release, asset or address. A second
-yes hands the checked update to the swap helper, which waits for this process to end, and asks
-the desktop close hold to close the app when no work would be cut. It is handed over only while
-the last check that read the list of releases still offers it, as a release a download would
-take.
+Accept a download only from this computer in the app's window for the last completed check's
+offer. The request supplies no release, asset or address. On a second confirmation, the last
+check that read the release list must still offer that version and it must still qualify for
+download. The swap helper waits for this process to exit. The desktop close hold waits until
+work can finish safely.
 """
 from __future__ import annotations
 
 import logging
 import os
+import stat
 import threading
 from dataclasses import asdict, dataclass
 
 from flask import jsonify, request
 
+from src.core import install as installed
 from src.core import self_update, updater
 from src.core.update_checker import AVAILABLE
 from src.ui.web import gate_api
+from src.version import __version__
 
 log = logging.getLogger(__name__)
 
-REPLACES = ("Installing an update replaces the program on this computer. The app keeps no copy "
-            "of the program it replaces: if the new version does not start, download a build "
-            "from the release page.")
+#: Only a Windows single-file swap keeps the executable it replaces.
+KEPT_COPY = {
+    "replaces": "Installing an update replaces the program on this computer. The program it "
+                "replaces is kept beside the new one as {name}, in the place of the copy kept "
+                "by the update before. If the new version does not start, {name} is the "
+                "version from before, and the release page has every build.",
+    "kept": "Version {version} of the program is kept beside it as {name}.",
+    "unnamed": "A copy of the program is kept beside it as {name}: the copy kept from before "
+               "the last update. The app has no record of which version it is, so it does not "
+               "put it back itself.",
+    "going_back": "Version {tag}, the kept copy, is put in place when Cyber Controller closes, "
+                  "and the app starts again. Whether it was put in place is known only at the "
+                  "next start.",
+    "not_gone_back": "Going back to the kept version was not done: the program could not be "
+                     "replaced. The program in place is the one from before.",
+    "send": 'Send {"confirm": "go-back", "from": the version running, "to": the version kept}, '
+            'and nothing else.',
+    "none": "No copy of the program is kept beside it. Nothing was changed.",
+    "not_read": "The kept copy could not be read ({error}). Nothing was changed.",
+    "moved_on": "The program running is version {running} and the kept copy is {kept}, not "
+                "what was confirmed. Nothing was changed. Read the card again.",
+    "not_handed_over": "The kept version could not be handed over: {error}. The program you "
+                       "are running was not changed. You can try again.",
+}
+NO_COPY = {
+    "source": "This copy runs from source. The app replaces no program here, and keeps no copy "
+              "of one.",
+    "onedir": "The app keeps no copy of the program a new installer replaces.",
+    "unknown": "This copy does not replace itself, and it keeps no copy of a program.",
+    "system": "On this system the app keeps no copy of a program an update replaces.",
+}
+NOT_APPLIED = {
+    "update": "The last update was not put in place: the program could not be replaced. The "
+              "program in place is the one from before the update.",
+    "relaunch": "After the program was last changed, the app could not start again with the "
+                "options it was started with. The version shown above is the program in place.",
+    "other": "The last change of the program left a notice the app cannot read. The version "
+             "shown above is the program in place.",
+}
+CHANGED_HERE = ("The program is changed only at this computer, in the app's own window. Nothing "
+                "was changed.")
+CHANGED_IN_WINDOW = "The program is changed only from the app's own window. Nothing was changed."
+NOTHING_CHANGED = " Nothing was changed."
 NOT_IN_WINDOW = ("An update is installed from the app's own window. In a browser, download it "
                  "from the release page.")
 NOT_ON_THIS_SYSTEM = ("On this system the app does not replace itself yet. Download the new "
@@ -72,6 +113,8 @@ OFFERS_ANOTHER = ("The last check offers {now}, not the downloaded {tag}.{done} 
 OFFERS_NONE = ("The last check offers no update, not the downloaded {tag}.{done} Check for updates "
                "again, and download what it offers.")
 NOTHING_DONE = " Nothing was put in place, and the program you are running was not changed."
+#: The phases in which a download runs or a helper waits for the app to close.
+MOVING = ("downloading", "handed_over", "going_back")
 GONE = "the downloaded update is no longer beside the program, so download it again"
 CHANGED = "the downloaded update changed after it was checked, so download it again"
 SAID = {
@@ -95,7 +138,7 @@ class Install:
     error: str = ""
 
     def said(self) -> str | None:
-        words = SAID.get(self.phase)
+        words = KEPT_COPY["going_back"] if self.phase == "going_back" else SAID.get(self.phase)
         return words.format(tag=self.tag, error=self.error) if words else None
 
 
@@ -123,6 +166,33 @@ def not_in_place(desktop: bool) -> str | None:
     return None
 
 
+def no_copy() -> str | None:
+    """Why the build keeps no previous version, or None for a Windows single-file build."""
+    kind = self_update.installed_kind()
+    if kind != "onefile":
+        return NO_COPY[kind]
+    try:
+        windows = self_update.platform_key().startswith("windows")
+    except self_update.SelfUpdateError:
+        windows = False
+    return None if windows else NO_COPY["system"]
+
+
+def not_applied(notice: str | None) -> str | None:
+    """Return the swap notice in plain words or None. Only the helper's two notices prove the
+    program wasn't replaced. A relaunch failure can overwrite an earlier notice.
+    """
+    if not notice:
+        return None
+    if notice.startswith("update did not apply"):
+        return NOT_APPLIED["update"]
+    if notice.startswith("going back did not apply"):
+        return KEPT_COPY["not_gone_back"]
+    if notice.startswith("update relaunch could not restore"):
+        return NOT_APPLIED["relaunch"]
+    return NOT_APPLIED["other"]
+
+
 def not_taken(check, done: str = "") -> str | None:
     """Why the release *check* offers is not put in place, when a download would refuse it, or
     None. The check asked the download's own rules of it."""
@@ -142,9 +212,30 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
     never has one.
     """
     install, lock = Install(), threading.Lock()
+    read_before: dict = {}
 
     def in_window() -> bool:
         return desktop and app.extensions["cc_close_hold"].has_window
+
+    def kept_copy(path: str) -> tuple[bool, str | None]:
+        """Return whether a kept copy exists and its recorded version, or None for an unknown
+        version. Hash the file once and again only if its size or modification time changes.
+        """
+        try:
+            found = os.stat(path)
+        except OSError:
+            return False, None
+        if not stat.S_ISREG(found.st_mode):
+            return False, None
+        mark = (path, found.st_size, found.st_mtime_ns)
+        was, digest = read_before.get("copy", (None, None))
+        if was != mark:
+            try:
+                digest = self_update.sha256_file(path)
+            except OSError:
+                digest = None
+            read_before["copy"] = (mark, digest)
+        return True, installed.kept_copy_version(digest) if digest else None
 
     def offered():
         """The last completed check of this run when it offered a release, else None."""
@@ -177,15 +268,31 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
                                           install.said())
         if phase == "staged" and (why := not_handed(tag)) is not None:
             said = why[1]
+        notice = self_update.read_failed_update() if self_update.is_frozen() else None
+        replaces = no_copy()
+        kept = go_back = None
+        if replaces is None:
+            path = self_update.kept_copy_path()
+            name = os.path.basename(path)
+            replaces = KEPT_COPY["replaces"].format(name=name)
+            there, version = kept_copy(path)
+            if there:
+                words = KEPT_COPY["kept" if version else "unnamed"]
+                kept = {"name": name, "version": version,
+                        "said": words.format(name=name, version=version)}
+                if version and in_window() and phase not in MOVING:
+                    go_back = {"from": __version__, "to": version}
         return {
             "build": self_update.installed_kind(),
             "in_place": reason is None,
             "not_in_place": reason,
-            "replaces": REPLACES,
+            "replaces": replaces,
             "release_page": release_page(),
             "phase": phase, "tag": tag, "progress": progress, "said": said,
-            "last_update_not_applied":
-                self_update.read_failed_update() if self_update.is_frozen() else None,
+            "last_update_not_applied": notice,
+            "not_applied": not_applied(notice),
+            "kept": kept,
+            "go_back": go_back,
         }
 
     def here() -> bool:
@@ -238,7 +345,7 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         if (reason := not_taken(check)) is not None:
             return refused(409, "not_in_place", reason, release_page=release_page())
         with lock:
-            if install.phase in ("downloading", "handed_over"):
+            if install.phase in MOVING:
                 return refused(409, "busy", install.said())
             install.phase, install.tag, install.staged = "downloading", tag, ""
             install.progress, install.error = None, ""
@@ -282,9 +389,11 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
                 if now != install.checked:
                     return lost(CHANGED, "staged_changed")
                 try:
+                    self_update.keep_running_program(self_update.current_exe())
                     self_update.apply(self_update.current_exe(), install.staged,
                                       self_update.platform_key())
                 except self_update.SelfUpdateError as failed:
+                    self_update.drop_set_aside(self_update.current_exe())
                     if not os.path.isfile(install.staged):
                         return lost(f"{failed}, and {GONE}")
                     return refused(409, "not_handed_over",
@@ -295,6 +404,56 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         if handed:
             audit("update_handed_over", tag=tag)
             log.info("Update %s is handed over", tag)
+        close = app.extensions["cc_close_hold"].close_when_safe()
+        return jsonify({**state(), "close": asdict(close)})
+
+    @app.route("/api/updates/install/go-back", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def update_install_go_back():
+        """Restore the kept copy after exit and keep the running program in its place. Require both
+        versions to match what the user confirmed. Reread the saved file and hand it to the
+        helper only if its bytes match the record. Ask the close hold to close when safe.
+        """
+        if not here():
+            return refused(403, "not_here", CHANGED_HERE)
+        if not in_window():
+            return refused(403, "not_in_window", CHANGED_IN_WINDOW)
+        if (none_kept := no_copy()) is not None:
+            return refused(409, "no_copy_kept", none_kept + NOTHING_CHANGED)
+        body = request.get_json(silent=True)
+        if (type(body) is not dict or set(body) != {"confirm", "from", "to"}
+                or body["confirm"] != "go-back" or type(body["from"]) is not str
+                or type(body["to"]) is not str):
+            return refused(400, "invalid", KEPT_COPY["send"])
+        with lock:
+            handed = install.phase != "going_back"
+            if handed:
+                if install.phase in MOVING:
+                    return refused(409, "busy", install.said())
+                exe = self_update.current_exe()
+                path = self_update.kept_copy_path(exe)
+                if not os.path.isfile(path):
+                    return refused(409, "nothing_kept", KEPT_COPY["none"])
+                try:
+                    version = installed.kept_copy_version(self_update.sha256_file(path))
+                except OSError as unread:
+                    return refused(409, "not_read", KEPT_COPY["not_read"].format(error=unread))
+                if version is None:
+                    return refused(409, "not_recorded", KEPT_COPY["unnamed"].format(
+                        name=os.path.basename(path)) + NOTHING_CHANGED)
+                if (body["from"], body["to"]) != (__version__, version):
+                    return refused(409, "moved_on", KEPT_COPY["moved_on"].format(
+                        running=__version__, kept=version))
+                try:
+                    self_update.go_back(exe, self_update.platform_key())
+                except self_update.SelfUpdateError as failed:
+                    return refused(409, "not_handed_over",
+                                   KEPT_COPY["not_handed_over"].format(error=failed))
+                install.phase, install.tag = "going_back", version
+        if handed:
+            audit("update_go_back_handed_over", running=__version__, kept=version)
+            log.info("The kept copy, version %s, is handed over", version)
         close = app.extensions["cc_close_hold"].close_when_safe()
         return jsonify({**state(), "close": asdict(close)})
 

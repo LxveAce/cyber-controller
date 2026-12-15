@@ -323,6 +323,8 @@
     update_install_started: d => "Asked to download and check the update" + named(d.tag) + ".",
     update_handed_over: d => "The update" + named(d.tag) + " was handed to the helper that " +
       "puts it in place after the app has closed.",
+    update_go_back_handed_over: d => "Asked to go back to the kept version" + named(d.kept) + ". It was " +
+      "handed to the helper that puts it in place after the app has closed.",
   };
 
   /* A write under not_known raised after it began and may have reached the device. */

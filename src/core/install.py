@@ -6,23 +6,16 @@ deep-merge onto DEFAULTS and the AES-GCM vault versions its format independently
 downgrade, continue with existing state and keep its marker. Keep invalid markers without
 migration.
 
-  * **fresh**    — no prior state → record the version, proceed.
-  * **same**     — state from this version → proceed.
-  * **upgrade**  — state from an older version → run any migrations, record the new version (silent;
-                   settings deep-merge onto DEFAULTS and the AES-GCM vault carries its own format
-                   version, so existing config stays usable).
-  * **legacy**   — state exists but predates version tracking (pre-1.4) → treated as an upgrade.
-  * **downgrade**— state from a newer version → retain its marker and continue against
-                   existing state.
-  * **unknown**  — an invalid version marker → retain it without migration.
-
-Pure logic + filesystem only (no Qt) so it is unit-testable.
+Track the versions of copies set aside when replacing a Windows single-file build. Only the
+filesystem is needed, with no Qt dependency.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import re
 import shutil
 from dataclasses import dataclass
 from datetime import datetime
@@ -40,6 +33,8 @@ _STATE_MARKERS = (
     "settings.json", "access_gate.json", "vault.hdr.json", "vault.enc",
     "audit-trail.jsonl", "web_secret.key",
 )
+
+_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 # Run a migration only when the upgrade crosses its boundary (from < boundary <= to).
 _MIGRATIONS: list[tuple[str, object]] = []
@@ -171,6 +166,49 @@ def record_version(v: str = __version__) -> None:
         _version_file().write_text(v, encoding="utf-8")
     except Exception:
         log.debug("could not record installed version", exc_info=True)
+
+
+def _kept_copies_file() -> Path:
+    return _CONFIG_DIR / ".kept_copies"
+
+
+def kept_copies() -> dict[str, str]:
+    """The copies of the program that were set aside before a swap, as SHA-256 to version: the
+    newest first, and the one before it. Empty when none is recorded or the record cannot be
+    read. An entry that is not a digest and a version is passed over."""
+    try:
+        held = json.loads(_kept_copies_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    copies: dict[str, str] = {}
+    for digest, version in (held.items() if isinstance(held, dict) else ()):
+        if not (isinstance(version, str) and _DIGEST.fullmatch(digest)):
+            continue
+        try:
+            parse_recorded_version(version)
+        except ValueError:
+            continue
+        copies[digest] = version
+    return copies
+
+
+def kept_copy_version(sha256: str) -> str | None:
+    """The version of the kept program whose SHA-256 is *sha256*, or None when the app has no
+    record of it. The record names a copy by its bytes, never by where it lies."""
+    return kept_copies().get(sha256)
+
+
+def record_kept_copy(sha256: str, version: str = __version__) -> None:
+    """Record that the copy of the program whose SHA-256 is *sha256* is *version*.
+
+    The copy recorded before stays recorded with it: when the swap this copy was set aside for
+    does not happen, the older copy is still the kept one, and is still named. Raises
+    ``OSError`` when the record cannot be written, so a caller never keeps a copy it cannot
+    name."""
+    older = next((entry for entry in kept_copies().items() if entry[0] != sha256), None)
+    record = {sha256: version, **({older[0]: older[1]} if older else {})}
+    _CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    _kept_copies_file().write_text(json.dumps(record), encoding="utf-8")
 
 
 def classify(current: str = __version__, stored: str | object = "__auto__") -> str:
