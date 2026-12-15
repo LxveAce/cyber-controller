@@ -101,7 +101,7 @@ def esp32div_stock_menu() -> "list[MenuNode]":
     return [
         M("Touch-operated device", children=[
             M("Stock ESP32-DIV has no serial CLI — operate it from the on-device touchscreen."),
-            M("Flash the ESP32-DIV serial fork to enable command control from here."),
+            M("Command control needs a serial fork of this firmware, which is not released yet."),
         ]),
     ]
 
