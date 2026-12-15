@@ -95,9 +95,9 @@ names has to match theirs so that their files and hardware work with Cyber Contr
 
 | Project | Author / Org | Upstream | License | What Cyber Controller owes it |
 |---------|-------------|----------|---------|-------------------------------|
-| Quartermaster | Valleytech Custom Solutions | https://github.com/valleytechsolutions/Quartermaster | GPL-3.0 | The shape of the drive survey and its session files, the idea of a fleet of scanner nodes with a hub, upload queueing, and much of the SDR, LoRa and aircraft feature set. Its wardrive, mesh and aircraft files import here. |
+| Quartermaster | Valleytech Custom Solutions | https://github.com/valleytechsolutions/Quartermaster | GPL-3.0 | The shape of the drive survey and its session files, the idea of a fleet of scanner nodes with a hub, upload queueing, and much of the SDR, LoRa and aircraft feature set. Its wardrive, mesh and aircraft files import here. The scanner node firmware in the flash list is theirs, unchanged: Cyber Controller downloads the published image from their repository when you flash a node, checks its SHA-256, and then talks to the node in the firmware's own line protocol. |
 | SquachWatch (through SquachWatch-CYD) | Talking Sasquach; CYD port by skizzophrenic | https://github.com/skizzophrenic/SquachWatch-CYD | GPL-3.0 | The detection types that the alert categories follow, by name. |
-| Dragon Detector | Valleytech Custom Solutions | https://github.com/valleytechsolutions/dragon-detector | MIT | The adult-device and car-alarm alert kinds. |
+| Dragon Detector | Valleytech Custom Solutions | https://github.com/valleytechsolutions/dragon-detector | MIT | The adult-device and car-alarm alert kinds, and the alert lines a detector prints over USB, which Cyber Controller reads. |
 
 ---
 
