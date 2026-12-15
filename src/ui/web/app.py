@@ -1329,7 +1329,13 @@ def create_app(
                 "in the app's own window, or in a browser on it.")}), 403
         tools = qflipper_tool.find_qflipper()
         if not tools.cli:
-            return jsonify({"error": "qFlipper-cli not installed — use Get qFlipper first"}), 409
+            if tools.gui:
+                return jsonify({"error": (
+                    "The qFlipper desktop app is installed, but qFlipper-cli was not found. "
+                    "Install the CLI to use these controls, or use the desktop app directly.")}), 409
+            guidance = ("use Get qFlipper first" if qflipper_tool.can_provision() else
+                        "install it and make it available on PATH")
+            return jsonify({"error": f"qFlipper-cli not installed — {guidance}"}), 409
         needs_confirm = meta["destructive"] or op == "update"
         if needs_confirm and data.get("confirm") is not True:
             return jsonify({"error": "confirm required", "needs_confirm": True,

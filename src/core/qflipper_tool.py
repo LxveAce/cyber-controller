@@ -160,29 +160,39 @@ def find_qflipper(directory: Optional[str] = None) -> QFlipperTools:
     ``CC_QFLIPPER`` (an explicit exe) → CC's provisioned tools dir → PATH → standard install dirs.
     Always prefers ``qFlipper-cli`` (headless) but also records the GUI path when found."""
     env = os.environ.get("CC_QFLIPPER")
+    gui_only: Optional[QFlipperTools] = None
     if env and os.path.isfile(env):
         base = os.path.basename(env).lower()
         if "cli" in base:
             return QFlipperTools(cli=env, gui=None, source="env")
-        return QFlipperTools(cli=None, gui=env, source="env")
+        gui_only = QFlipperTools(cli=None, gui=env, source="env")
 
     directory = directory or default_qflipper_dir()
     cli = _first_existing(directory, _CLI_NAMES)
     gui = _first_existing(directory, _GUI_NAMES)
-    if cli or gui:
-        return QFlipperTools(cli=cli, gui=gui, source="provisioned")
+    if cli:
+        return QFlipperTools(cli=cli, gui=gui or (gui_only.gui if gui_only else None),
+                             source="provisioned")
+    if gui and gui_only is None:
+        gui_only = QFlipperTools(cli=None, gui=gui, source="provisioned")
 
     path_cli = next((shutil.which(n) for n in _CLI_NAMES if shutil.which(n)), None)
     path_gui = next((shutil.which(n) for n in _GUI_NAMES if shutil.which(n)), None)
-    if path_cli or path_gui:
-        return QFlipperTools(cli=path_cli, gui=path_gui, source="PATH")
+    if path_cli:
+        return QFlipperTools(cli=path_cli, gui=path_gui or (gui_only.gui if gui_only else None),
+                             source="PATH")
+    if path_gui and gui_only is None:
+        gui_only = QFlipperTools(cli=None, gui=path_gui, source="PATH")
 
     for d in _STD_INSTALL_DIRS:
         c = _first_existing(d, _CLI_NAMES)
         g = _first_existing(d, _GUI_NAMES)
-        if c or g:
-            return QFlipperTools(cli=c, gui=g, source="installed")
-    return QFlipperTools(cli=None, gui=None, source="")
+        if c:
+            return QFlipperTools(cli=c, gui=g or (gui_only.gui if gui_only else None),
+                                 source="installed")
+        if g and gui_only is None:
+            gui_only = QFlipperTools(cli=None, gui=g, source="installed")
+    return gui_only or QFlipperTools(cli=None, gui=None, source="")
 
 
 def build_firmware_argv(cli: str, dfu_path: str, debug: int = 1) -> list[str]:
