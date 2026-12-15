@@ -24,6 +24,11 @@
       fetch: (path, options) => root.fetch(path, options),
       csrf: root.CSRF_TOKEN || "",
     });
+    root.CCActivityLog.mountFiles(doc, mountPoint, {
+      fetch: (path, options) => root.fetch(path, options),
+      csrf: root.CSRF_TOKEN || "",
+      onDelete: () => root.CCActivity.refresh(),
+    });
   }
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", init);
   else init();
@@ -705,5 +710,138 @@
     return { refresh };
   }
 
-  return { UNREADABLE, NOT_KEPT, PLAIN, OLDER, ELSEWHERE, CLEAR_WARNING, WORDS, sentence, when, size, summary, verdict, mount };
+  function mountFiles(doc, root, deps) {
+    const make = (tag, value) => {
+      const node = doc.createElement(tag);
+      node.textContent = value;
+      return node;
+    };
+    const title = make("h4", "Retained activity log files");
+    const refreshButton = make("button", "Refresh files");
+    refreshButton.type = "button";
+    refreshButton.className = "btn sm";
+    const status = make("div", "");
+    status.setAttribute("role", "status");
+    const list = make("div", "");
+    const confirmBox = make("div", "");
+    confirmBox.className = "gate-warning";
+    confirmBox.hidden = true;
+    const warning = make("div", "");
+    const password = make("input", "");
+    password.type = "password";
+    password.autocomplete = "current-password";
+    password.setAttribute("aria-label", "Current admin password or recovery code, if requested");
+    password.hidden = true;
+    const removeButton = make("button", "Delete this older file");
+    removeButton.type = "button";
+    removeButton.className = "btn sm warn";
+    const keepButton = make("button", "Keep file");
+    keepButton.type = "button";
+    keepButton.className = "btn sm";
+    [warning, password, removeButton, keepButton].forEach(node => confirmBox.appendChild(node));
+    [title, refreshButton, status, list, confirmBox].forEach(node => root.appendChild(node));
+    let busy = false, selected = null;
+
+    function close() {
+      selected = null;
+      password.value = "";
+      password.hidden = true;
+      confirmBox.hidden = true;
+    }
+
+    async function request(path, options) {
+      const response = await deps.fetch(path, options);
+      const data = await response.json();
+      return { status: response.status, data };
+    }
+
+    function show(data) {
+      list.textContent = "";
+      const files = Array.isArray(data.files) ? data.files : [];
+      files.forEach((file, index) => {
+        if (!file || typeof file.name !== "string") return;
+        const row = make("div", file.name + " · " + size(file.bytes) +
+          (index === files.length - 1 ? " · current" : ""));
+        row.className = "row";
+        if (index === 0 && index < files.length - 1 && data.storage === "disk") {
+          const button = make("button", "Delete older file…");
+          button.type = "button";
+          button.className = "btn sm";
+          button.addEventListener("click", () => {
+            password.value = "";
+            selected = { name: file.name, first: file.first };
+            warning.textContent = "Delete “" + file.name + "”? This removes its records and cannot be undone. The current file stays.";
+            confirmBox.hidden = false;
+            password.hidden = true;
+          });
+          row.appendChild(button);
+        }
+        list.appendChild(row);
+      });
+      status.textContent = files.length ? files.length + " retained activity file(s). Only the oldest eligible file can be deleted." :
+        "No retained activity files.";
+    }
+
+    async function load(message) {
+      if (busy) return;
+      busy = true;
+      refreshButton.disabled = true;
+      close();
+      status.textContent = "Reading retained activity files…";
+      try {
+        const answer = await request("/api/activity-log");
+        if (answer.status !== 200 || !answer.data || answer.data.kept !== true) {
+          throw new Error(answer.data && answer.data.message || "The files could not be read.");
+        }
+        show(answer.data);
+        if (message) status.textContent = message + " " + status.textContent;
+      } catch (error) {
+        list.textContent = "";
+        status.textContent = error.message;
+      } finally {
+        busy = false;
+        refreshButton.disabled = false;
+      }
+    }
+
+    refreshButton.addEventListener("click", () => load());
+    keepButton.addEventListener("click", close);
+    removeButton.addEventListener("click", async () => {
+      if (busy || !selected) return;
+      busy = true;
+      removeButton.disabled = true;
+      const file = selected;
+      const current = password.value;
+      password.value = "";
+      try {
+        const answer = await request("/api/activity-log/files/" + encodeURIComponent(file.name), {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": deps.csrf },
+          body: JSON.stringify({ first: file.first, ...(current ? { current } : {}) })
+        });
+        if (answer.status === 200 && answer.data && answer.data.ok === true) {
+          close();
+          show(answer.data);
+          status.textContent = "Deleted “" + file.name + "”. " + (answer.data.message || status.textContent);
+          deps.onDelete();
+        } else if (answer.data && answer.data.error === "not_proved") {
+          password.hidden = false;
+          warning.textContent = message(answer.data.message) || "Enter the current admin password or recovery code.";
+        } else {
+          close();
+          status.textContent = message(answer.data && answer.data.message) || "The file stayed. Refresh and try again.";
+        }
+      } catch (_) {
+        close();
+        status.textContent = "The app did not answer. Refresh to see what remains.";
+      } finally {
+        busy = false;
+        removeButton.disabled = false;
+      }
+    });
+    load();
+    return { refresh: load };
+  }
+
+  return { UNREADABLE, NOT_KEPT, PLAIN, OLDER, ELSEWHERE, CLEAR_WARNING, WORDS, sentence, when, size, summary, verdict, mount, mountFiles };
 });
