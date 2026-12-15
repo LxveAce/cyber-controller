@@ -1,11 +1,4 @@
-"""Cyber Controller — main entry point.
-
-Usage:
-    cyber-controller [--ui desktop|web] [--log-level DEBUG|INFO|WARNING|ERROR]
-    cyber-controller --ui web [--host 0.0.0.0] [--port 5000]
-
-Parses CLI arguments, initialises logging, and launches the selected UI.
-"""
+"""Cyber Controller entry point for the desktop, web and terminal interfaces."""
 
 from __future__ import annotations
 
@@ -28,11 +21,10 @@ from src.core.display import can_show_windows, has_display
 
 log = logging.getLogger("cyber-controller")
 
-_UI_CHOICES = ("desktop", "web")
-# Older --ui values still work so existing shortcuts and docs don't break; they normalize to the two
-# current modes with a one-line deprecation notice. The old widget GUIs (qt/tk/tui) map to "desktop".
+_UI_CHOICES = ("desktop", "web", "terminal")
+# Older --ui values still work so existing shortcuts and docs don't break.
 _UI_LEGACY = {"qt": "desktop", "qtweb": "desktop", "webview": "desktop", "gui": "desktop",
-              "tk": "web", "tui": "web"}
+              "tk": "web", "tui": "terminal"}
 _LOG_FORMAT = "%(asctime)s  %(levelname)-8s  %(name)s  %(message)s"
 _LOG_DATE = "%H:%M:%S"
 
@@ -46,9 +38,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--ui",
         choices=(*_UI_CHOICES, *_UI_LEGACY),
-        metavar="{desktop,web}",
+        metavar="{desktop,web,terminal}",
         default=None,
-        help="Interface to launch: 'desktop' (a native window) or 'web' (served for a browser). "
+        help="Interface to launch: 'desktop' (a native window), 'web' (served for a browser), "
+             "or 'terminal' (an interactive console). "
              "If omitted, a launcher dialog asks which one.",
     )
     parser.add_argument(
@@ -248,9 +241,7 @@ def _bootstrap():
     return dm, fe, bus, pool, health, macro, audit
 
 
-# ── UI launchers ─────────────────────────────────────────────────────
-# Two modes only: "desktop" (a native window over the reform web UI) and "web" (served for a browser).
-# The old widget interfaces (PyQt Classic, Tkinter, Textual) were retired from the launcher.
+# Desktop and web share a workspace. The terminal uses the managed serial path directly.
 
 @contextlib.contextmanager
 def _termination_as_interrupt():
@@ -470,9 +461,16 @@ def _open_browser_when_ready(ready: LaunchReady, host: str, port: int, path: str
     return helper
 
 
+def _launch_terminal(dm, fe, bus, pool, health=None, macro=None, audit=None) -> int:
+    from src.ui.terminal import run
+
+    return run(dm, fe)
+
+
 _LAUNCHERS = {
     "desktop": _launch_desktop,
     "web": _launch_web,
+    "terminal": _launch_terminal,
 }
 
 
@@ -657,6 +655,15 @@ def _relaunch_failure(reason: str, detail: str = "") -> int:
     return 1
 
 
+def _launch_notice(ui: str | None, text: str, log_file: str | None = None) -> None:
+    if ui in ("terminal", "tui"):
+        if log_file:
+            text = f"{text}\n\nLog file: {log_file}"
+        print(text, file=sys.stderr)
+    else:
+        _tell_user(text, log_file)
+
+
 def _relaunch_handoff(argv: list[str] | None) -> int | None:
     """Always remove the Windows update token from the environment first so children
     cannot inherit it. Restore saved arguments only for a frozen Windows launch with no
@@ -766,7 +773,7 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
         from src.core import install
         outcome = install.reconcile()
         if outcome in ("downgrade", "unknown"):
-            _tell_user(install.snapshot().warning, log_file)
+            _launch_notice(getattr(args, "ui", None), install.snapshot().warning, log_file)
     except Exception:
         log.debug("install reconcile skipped", exc_info=True)
 
@@ -907,11 +914,15 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
                 log.info("The interface chooser was closed; nothing was started.")
                 return 0
 
-    # Accept older --ui names (qt/qtweb/webview/tk/tui) but run them as one of the two current modes.
+    # Accept older --ui names while keeping the original terminal path browser-free.
     if args.ui in _UI_LEGACY:
         mapped = _UI_LEGACY[args.ui]
         log.warning("--ui %s is retired; launching '%s' instead", args.ui, mapped)
         args.ui = mapped
+    if args.ui == "terminal" and not (sys.stdin and sys.stdin.isatty()
+                                       and sys.stdout and sys.stdout.isatty()):
+        print("The terminal interface needs an interactive console.", file=sys.stderr)
+        return 1
     if args.ui == "desktop":
         caveat = _window_caveat()
         if caveat:
@@ -923,26 +934,27 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
         # Access gate (physical key / admin password). Fail-closed: a denied/cancelled gate exits
         # before any device bootstrap. A no-op when no gate is configured.
         from src.security import access_gate as _gate
-        if not _gate.enforce(args.ui):
-            fresh = _offer_fresh_start(_gate, args.ui)
+        if not _gate.enforce("console" if args.ui == "terminal" else args.ui):
+            fresh = None if args.ui == "terminal" else _offer_fresh_start(_gate, args.ui)
             if fresh is not True:
                 log.warning("Access denied — exiting.")
                 if fresh is None:   # after a no, the box that asked has said it all
-                    _tell_user(_gate.why_refused()
-                               or "Access denied. Cyber Controller did not start.", log_file)
+                    _launch_notice(args.ui, _gate.why_refused()
+                                   or "Access denied. Cyber Controller did not start.", log_file)
                 return 1  # nonzero: a fail-closed exit must never report success
 
         # One-shot commands can run alongside the app. Lock only after unlock so a pending
         # prompt cannot block another launch.
         if not _acquire_instance_lock():
             log.warning("Cyber Controller is already running; this launch is exiting.")
-            _tell_user("Cyber Controller is already running.")
+            _launch_notice(args.ui, "Cyber Controller is already running.")
             return 1
 
         dm, fe, bus, pool, health, macro, audit = _bootstrap()
     except Exception as exc:
         log.exception("Cyber Controller could not start")
-        _tell_user(f"Cyber Controller could not start: {str(exc) or type(exc).__name__}", log_file)
+        _launch_notice(args.ui, f"Cyber Controller could not start: {str(exc) or type(exc).__name__}",
+                       log_file)
         return 1
 
     launcher = _LAUNCHERS.get(args.ui)
@@ -963,8 +975,8 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
         code = 0
     except Exception as exc:
         log.exception("Fatal error in UI")
-        _tell_user("Cyber Controller stopped because of an error: "
-                   f"{str(exc) or type(exc).__name__}", log_file)
+        _launch_notice(args.ui, "Cyber Controller stopped because of an error: "
+                       f"{str(exc) or type(exc).__name__}", log_file)
         code = 1
     finally:
         try:
