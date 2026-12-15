@@ -26,6 +26,9 @@ def _picture() -> dict:
                "elsewhere": handler is not None and not log_files.writes_here(handler)}
     if full:
         picture["message"] = log_files.full_words(files, file_bytes)
+    faults = log_files.launcher_faults()
+    if faults:
+        picture["launcher_faults"] = faults
     return picture
 
 

@@ -14,10 +14,11 @@ import logging
 import os
 import re
 import stat
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-from src.core import kept_files
+from src.core import diagnostics, kept_files
 
 #: How large a file of the log grows before it is set aside.
 FILE_BYTES = 1024 * 1024
@@ -203,6 +204,71 @@ def _writes_to(handler: Optional[KeptLogHandler], path: str) -> bool:
 def writes_here(handler: Optional[KeptLogHandler]) -> bool:
     """True when *handler* writes to the app's own file in the app's own folder."""
     return _writes_to(handler, os.path.join(folder(), NAME))
+
+
+_FAULT_BYTES = 64 * 1024
+_FAULT_LIMIT = 20
+_FAULT_LINE = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3})  "
+    r"(ERROR   |WARNING )  ([\w.-]+)  (.*)"
+)
+_FAULT_MESSAGES = {
+    ("cyber-controller", "ERROR"): {
+        "startup": ("Cyber Controller could not start", "Unknown UI backend: ", "Fatal error in UI"),
+        "desktop": ("The selected pywebview shell could not start;", "Qt desktop UI startup import failed ("),
+        "browser": ("Browser UI startup import failed (",),
+    },
+    ("cyber-controller", "WARNING"): {
+        "startup": ("Launcher dialog unavailable;",),
+        "desktop": ("The system-webview shell did not start (", "The system-webview shell failed (",
+                    "The Qt desktop window failed (", "No native desktop window shell available;"),
+        "browser": ("Web remote did not report serving within ", "Browser did not open (",
+                    "Browser helper could not start ("),
+        "shutdown": ("Shutdown interrupted; cleanup may be incomplete.",),
+    },
+    ("src.ui.web.desktop", "ERROR"): {
+        "desktop": ("pywebview is not installed ", "Web server did not come up on 127.0.0.1:"),
+    },
+    ("src.ui.web.desktop_qt", "ERROR"): {
+        "desktop": ("PyQtWebEngine is not installed ", "Web server did not come up on 127.0.0.1:"),
+    },
+    ("src.ui.web.server_lifecycle", "ERROR"): {
+        "desktop": ("Desktop web server stopped unexpectedly",),
+    },
+}
+
+
+def launcher_faults() -> list[dict]:
+    """Times and stages only, from complete lines at the end of the app's own log."""
+    path = os.path.join(folder(), NAME)
+    try:
+        if diagnostics._by_name(path) or diagnostics._not_plain(os.lstat(path)):
+            return []
+        with open(path, "rb", buffering=0, opener=diagnostics._opened) as file:
+            if diagnostics._not_plain(os.fstat(file.fileno())):
+                return []
+            end = file.seek(0, os.SEEK_END)
+            start = max(0, end - _FAULT_BYTES)
+            file.seek(start)
+            data = file.read(end - start)
+        if start:
+            data = data.partition(b"\n")[2]
+        lines = data.rpartition(b"\n")[0].decode("utf-8").split("\n")
+        faults = []
+        for line in lines:
+            match = _FAULT_LINE.fullmatch(line)
+            if not match:
+                continue
+            stamp, level, logger, message = match.groups()
+            for stage, prefixes in _FAULT_MESSAGES.get((logger, level.rstrip()), {}).items():
+                if message.startswith(prefixes):
+                    at = datetime.fromisoformat(stamp).timestamp()
+                    if at > 0:
+                        faults.append({"at": at, "stage": stage})
+                    break
+    except (OSError, ValueError, OverflowError):
+        return []
+    return sorted(faults, key=lambda row: row["at"], reverse=True)[:_FAULT_LIMIT]
 
 
 def known() -> List[dict]:
