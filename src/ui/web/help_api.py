@@ -9,9 +9,9 @@ from src.core.resources import resource_path
 from src.version import __version__
 
 _DOCUMENTS = {
-    "guide": "WORKSPACE_GUIDE.md",
-    "howto": "HOWTO.md",
-    "recon": "RECON.md",
+    "guide": lambda: resource_path("docs", "WORKSPACE_GUIDE.md"),
+    "howto": lambda: resource_path("docs", "HOWTO.md"),
+    "recon": lambda: resource_path("docs", "RECON.md"),
 }
 
 
@@ -23,11 +23,11 @@ def register(app, *, requires_auth) -> None:
     def api_help(kind):
         if kind == "terms":
             return Response(legal.terms_markdown(), mimetype="text/plain")
-        filename = _DOCUMENTS.get(kind)
-        if filename is None:
+        document = _DOCUMENTS.get(kind)
+        if document is None:
             abort(404)
         try:
-            content = resource_path("docs", filename).read_text(encoding="utf-8")
+            content = document().read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             return Response("This document is unavailable.\n", status=503,
                             mimetype="text/plain")
