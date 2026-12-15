@@ -61,10 +61,20 @@ class FakeRuView:
         self.stall = 0.0
         #: Paths answered with HTTP 500.
         self.broken: set[str] = set()
+        #: Paths whose work is done and whose connection is then closed with no answer.
+        self.lost: set[str] = set()
         #: Path to a (status, body bytes) answered instead of the route's own reply.
         self.instead: dict[str, tuple[int, bytes]] = {}
+        #: Path to a (status, body bytes) answered once the route's work is done, in place of
+        #: its reply.
+        self.after: dict[str, tuple[int, bytes]] = {}
+        #: Paths whose work is done and whose answer then waits until the fake stops.
+        self.late: set[str] = set()
         #: Every request that passed the Host check and the token, as (method, path).
         self.requests: list[tuple[str, str]] = []
+        #: Called with the id a start asks for, before the start does anything: another program
+        #: that recorded under a name after the app read the list.
+        self.between = None
         self._started_at = 0.0
         self._server: ThreadingHTTPServer | None = None
         self._release = threading.Event()
@@ -128,6 +138,13 @@ class FakeRuView:
             self._release.wait(self.stall)
         path = handler.path.split("?", 1)[0]
         status, content_type, body = self._answer(handler, method, path, raw)
+        if path in self.late:
+            self._release.wait()
+        if path in self.lost or path in self.late:
+            handler.close_connection = True
+            return
+        if path in self.after:
+            status, body = self.after[path]
         handler.send_response(status)
         handler.send_header("Content-Type", content_type)
         handler.send_header("Content-Length", str(len(body)))
@@ -246,14 +263,17 @@ class FakeRuView:
         return {"error": "internal_error", "correlation_id": "0123456789abcdef", "success": False}
 
     def _start(self, sent) -> dict:
+        wanted = sent.get("id") if isinstance(sent, dict) else None
+        if self.between is not None:
+            self.between(wanted)
         if self.internal_error:
             return self._failure()
         if self.recording_current_id is not None:
             return {"error": "recording already in progress", "success": False,
                     "recording_id": self.recording_current_id}
-        wanted = sent.get("id") if isinstance(sent, dict) else None
         name = wanted if isinstance(wanted, str) else f"rec_{int(time.time())}"
-        # The server creates the file without looking: a recording of that name is overwritten.
+        # The server creates the file without looking (`File::create` at main.rs:8493 of
+        # ce8d296): a recording of that name is overwritten.
         self.recordings[name] = {"size_bytes": 0, "frames": 0, "modified_epoch": int(time.time())}
         self.recording_current_id, self._started_at = name, time.monotonic()
         return {"success": True, "recording_id": name,

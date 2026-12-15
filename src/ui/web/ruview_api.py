@@ -7,6 +7,7 @@ every file to build the list.
 from __future__ import annotations
 
 import logging
+import secrets
 import threading
 import time
 from typing import Any, Callable
@@ -20,7 +21,13 @@ from src.integrations.ruview.client import RuViewError, Server
 log = logging.getLogger(__name__)
 
 MAX_TOKEN = 512
+#: Leave room in the 64-character ID for an underscore and six random characters.
+MAX_TYPED_RECORDING_ID = 57
+#: Limit retries if the server already has a recording with the chosen ID.
+ENDING_DRAWS = 8
 _MASK = frozenset("•*·")
+_NOT_CHECKED = ("The app could not read the server's list of recordings, so the name was not "
+                "checked against it.")
 
 
 class _Rounds:
@@ -54,6 +61,16 @@ class _Rounds:
 
 def _problem(error: RuViewError) -> dict:
     return {"kind": error.kind, "message": str(error)}
+
+
+def _unlisted_name(typed: str, listed: set[str]) -> str | None:
+    """*typed* with ``_`` and six characters, drawn until no name in *listed* has them, or
+    ``None`` when every draw is taken."""
+    for _ in range(ENDING_DRAWS):
+        name = f"{typed}_{secrets.token_hex(3)}"
+        if name not in listed:
+            return name
+    return None
 
 
 def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
@@ -138,7 +155,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
                 state[part] = read(target)
             except RuViewError as error:
                 state["problem"] = state["problem"] or _problem(error)
-                if error.kind in ("unreachable", "timeout"):
+                if error.kind in ("unreachable", "timeout", "no_answer"):
                     break  # Avoid waiting out another timeout for each remaining call.
         state["read_at"] = time.time()
         return state
@@ -168,22 +185,55 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
     @requires_auth
     @requires_csrf
     def api_ruview_recording_start():
-        """Start a recording under the name the user typed. The server would overwrite a
-        recording of that name without a word, so the list is read first."""
+        """Start a recording. The server writes over a recording of the same name without a
+        word. So the name sent is the typed one with ``_`` and six characters the app drew
+        until no recording on the server's list had them. A recording another program starts
+        under that name between the list and the start can still be written over: only the
+        server could rule that out. When the list cannot be read the start goes all the same and
+        the answer says the name was not checked. The typed name itself is sent only when
+        ``exact`` is true, after a list read that refuses a name already there."""
         target = server()
         if target is None:
             return jsonify({"error": "No RuView server is set up."}), 409
+        data = body()
         try:
-            name = client.check_recording_id(body().get("id", ""))
+            typed = client.check_recording_id(data.get("id", ""))
         except ValueError as refused:
             return jsonify({"error": str(refused)}), 400
+        exact = data.get("exact") is True
+        if not exact and len(typed) > MAX_TYPED_RECORDING_ID:
+            return jsonify({"error": "With the seven characters the app adds, a name can have up "
+                                     f"to {MAX_TYPED_RECORDING_ID} characters. Shorten it, or "
+                                     "tick Use this exact name."}), 400
         try:
-            if any(row["id"] == name for row in client.list_recordings(target)):
-                return jsonify({"error": f"A recording named \"{name}\" is already on the "
+            listed = {row["id"] for row in client.list_recordings(target)}
+        except RuViewError as error:
+            if exact:
+                return jsonify({"error": str(error), "problem": _problem(error)}), 502
+            listed = None
+        if exact:
+            if typed in listed:
+                return jsonify({"error": f"A recording named \"{typed}\" is already on the "
                                          "server. Starting it again would overwrite it."}), 409
+            name = typed
+        else:
+            name = _unlisted_name(typed, listed or set())
+            if name is None:
+                return jsonify({"error": f"Every ending the app drew for \"{typed}\" made a name "
+                                         "already on the server's list, so nothing was started. "
+                                         "Start again to draw new endings."}), 409
+        note = {} if listed is not None else {"note": _NOT_CHECKED}
+        try:
             reply = client.start_recording(target, name)
         except RuViewError as error:
-            return jsonify({"error": str(error), "problem": _problem(error)}), 502
+            if not error.maybe_done:
+                return jsonify({"error": str(error), "problem": _problem(error)}), 502
+            recorder["active"] = None
+            audit("ruview_recording_start", id=name, exact=exact, success=None)
+            return jsonify({"error": f"{error} The app cannot tell whether the server began "
+                                     f"recording \"{name}\". Refresh the list of recordings "
+                                     "before you start again.",
+                            "problem": _problem(error), "recording": None, **note}), 502
         if reply["success"] is True:
             recorder["active"] = {"id": reply["recording_id"] or name, "started_here": True,
                                   "watermark": reply["watermark"]}
@@ -191,21 +241,30 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             # Someone else's recording. This is the one way the server tells which is active.
             recorder["active"] = {"id": reply["recording_id"], "started_here": False,
                                   "watermark": None}
-        audit("ruview_recording_start", id=name, success=reply["success"] is True)
-        return jsonify({**reply, "recording": recorder["active"]})
+        audit("ruview_recording_start", id=name, exact=exact, success=reply["success"] is True)
+        return jsonify({**reply, "recording": recorder["active"], **note})
 
     @app.route("/api/ruview/recording/stop", methods=["POST"])
     @requires_auth
     @requires_csrf
     def api_ruview_recording_stop():
-        """Stop whichever recording is active on the server. It cannot be told which one."""
+        """Stop whichever recording is active on the server. It cannot be told which one, and
+        it has no way to ask which one is active. So a stop whose answer was lost forgets the
+        recording the view named and is not sent again: a second stop could end another."""
         target = server()
         if target is None:
             return jsonify({"error": "No RuView server is set up."}), 409
         try:
             reply = client.stop_recording(target)
         except RuViewError as error:
-            return jsonify({"error": str(error), "problem": _problem(error)}), 502
+            if not error.maybe_done:
+                return jsonify({"error": str(error), "problem": _problem(error)}), 502
+            recorder["active"] = None
+            audit("ruview_recording_stop", id=None, success=None)
+            return jsonify({"error": f"{error} The app cannot tell whether the recording "
+                                     "stopped. Press Stop again to stop whatever the server is "
+                                     "recording then.",
+                            "problem": _problem(error), "recording": None}), 502
         if reply["success"] is True or reply["error"] == "no recording in progress":
             recorder["active"] = None
         audit("ruview_recording_stop", id=reply["recording_id"], success=reply["success"] is True)
