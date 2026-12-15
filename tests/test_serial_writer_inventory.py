@@ -40,6 +40,8 @@ ALLOWED = {
         "the text driver's admitted interrupt reaches the connection here",
     ("core/drivers/__init__.py", "StreamDriver.deliver_raw", "conn", "write_bytes"):
         "the stream driver's admitted raw bytes reach the connection here",
+    ("core/lora/ch341.py", "Ch341Bridge.transfer", "self._dev", "write"):
+        "the CH341 USB-SPI bridge's bulk write to a LoRa radio; no serial port",
     ("core/serial_handler.py", "SerialConnection._run_write_payload_attempt",
      "serial_handle", "write"):
         "the connection writes the payload already admitted by its caller",

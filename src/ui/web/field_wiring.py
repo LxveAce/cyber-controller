@@ -38,11 +38,6 @@ SERVICE_MODULES = {
     "upload_stats": "src.core.uploads.stats",
 }
 
-_FAMILIES = (
-    "drive", "geo", "hostradio", "scanners", "qm/import", "qm/link",
-    "sdr", "sdr/listen", "aircraft", "lora", "alerts", "uploads",
-)
-
 
 def _new_hub():
     try:
@@ -126,21 +121,26 @@ class FieldContext:
 
 
 def register_field_routes(app, ctx: FieldContext) -> None:
-    for family in _FAMILIES:
-        name = family.replace("/", "_")
-        module = f"src.ui.web.{name}_api"
-        try:
-            api = import_module(module)
-        except ModuleNotFoundError as error:
-            if error.name != module:
-                raise
+    from src.ui.web import (
+        aircraft_api,
+        alerts_api,
+        drive_api,
+        geo_api,
+        hostradio_api,
+        lora_api,
+        qm_import_api,
+        qm_link_api,
+        scanners_api,
+        sdr_api,
+        sdr_listen_api,
+        uploads_api,
+    )
 
-            @app.route(f"/api/{family}/state", endpoint=f"{name}_state")
-            @ctx.requires_auth
-            def state():
-                return {"available": False, "message": "not ready yet"}
-        else:
-            api.register(app, ctx)
+    for api in (
+        drive_api, geo_api, hostradio_api, scanners_api, qm_import_api, qm_link_api,
+        sdr_api, sdr_listen_api, aircraft_api, lora_api, alerts_api, uploads_api,
+    ):
+        api.register(app, ctx)
 
     for service in ("position", "qm_links", "dragon"):
         ctx.service(service)
