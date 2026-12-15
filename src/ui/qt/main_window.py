@@ -2400,9 +2400,18 @@ class CyberControllerWindow(QMainWindow):
         On Unix apply() re-execs and never returns.
         """
         from src.core import self_update
+        exe = self_update.current_exe()
+        set_aside = False
         try:
-            self_update.apply(self_update.current_exe(), staged, self_update.platform_key())
+            key = self_update.platform_key()
+            # Only the Windows single-file build has the helper that moves the copy on.
+            if self_update.installed_kind() == "onefile" and key.startswith("windows"):
+                self_update.keep_running_program(exe)
+                set_aside = True
+            self_update.apply(exe, staged, key)
         except Exception as exc:  # noqa: BLE001
+            if set_aside:
+                self_update.drop_set_aside(exe)
             QMessageBox.warning(self, "Update failed", f"Could not apply the update:\n{exc}")
             return
         # On Windows the helper must wait for this process to release the executable. The
