@@ -41,7 +41,6 @@ def register(app, ctx):
     @ctx.requires_auth
     @gate_api.refusals
     def qm_link_state():
-        local()
         with lock:
             try:
                 active = link()
