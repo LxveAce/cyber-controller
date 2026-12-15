@@ -240,7 +240,9 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
     @app.route("/api/restore", methods=["POST"])
     @requires_auth
     @requires_csrf
+    @refusals
     def api_restore():
+        asked_here(local_only, behind_proxy, "A board backup is restored")
         if limited():
             return jsonify({"error": "rate limited"}), 429
         data = body()

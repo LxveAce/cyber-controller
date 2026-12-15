@@ -748,6 +748,9 @@ ENDPOINTS = [
      (DeviceManager, "list_devices")),
     ("api_backups", "GET", "/api/backups", {}, (backup, "known")),
     ("api_backup_delete", "DELETE", "/api/backups/kept.bin", {}, (backup, "delete")),
+    ("api_restore", "POST", "/api/restore",
+     {"json": {"port": PORT, "name": "kept.bin", "confirm": True}},
+     (DeviceManager, "list_devices")),
     ("gate_drives", "GET", "/api/gate/drives", {}, (pk, "key_drives")),
     *[(route, "POST", f"/api/gate/{name}", {"json": {}}, (gate_api, "sent"))
       for route, name in (("gate_password", "password"), ("gate_key", "key"),

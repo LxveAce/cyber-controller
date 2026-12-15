@@ -527,6 +527,27 @@ def test_network_request_cannot_make_list_or_delete_backups(rig, monkeypatch, lo
     assert Path(backup.folder(), "a.bin").exists()
 
 
+@pytest.mark.parametrize("local_only", [True, False], ids=["desktop", "network listener"])
+def test_network_request_cannot_restore_a_backup(rig, monkeypatch, local_only):
+    kept()
+    r = rig(restore=RestoreOutcome(True, wrote=True, verified=True),
+            how={"host_shell_loopback": local_only})
+
+    def no_store_access(*_args, **_kwargs):
+        pytest.fail("The backup store was reached by a network restore request.")
+
+    with monkeypatch.context() as held:
+        held.setattr(backup, "path_of", no_store_access)
+        answer = r.client.post("/api/restore", json={"port": PORT, "name": "kept.bin",
+                                                     "confirm": True}, headers=TOKEN,
+                               environ_overrides=ELSEWHERE)
+
+    assert answer.status_code == 403
+    assert answer.get_json()["error"] == "not_here"
+    assert "only at this computer" in answer.get_json()["message"]
+    assert r.engine.asked == [] and r.released == [] and r.records.made == []
+
+
 def test_a_restore_asks_whether_it_is_meant(rig):
     kept()
     r = rig(restore=RestoreOutcome(True, wrote=True, verified=True, chip="esp32"))
