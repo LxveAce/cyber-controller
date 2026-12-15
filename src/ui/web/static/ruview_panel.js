@@ -598,6 +598,7 @@
     preview.id = "ruview-recording-preview";
     preview.setAttribute("role", "status");
     let proposal = null;
+    let noEnding = false, historyBlocked = false;
     function previewName() {
       fitLimit();
       const id = (name.input.value || "").trim();
@@ -606,9 +607,10 @@
       if (!fits) proposal = null;
       else if (exact.input.checked) proposal = { id, exact: true };
       else proposal = suggestName(id, view.recordings, proposal);
-      start.disabled = fits && !proposal;
+      noEnding = fits && !proposal;
+      start.disabled = noEnding || historyBlocked;
       preview.textContent = proposal ? "Proposed name: " + proposedName(proposal) : "";
-      if (start.disabled) preview.textContent = "No unused ending found. Choose New ending to try again.";
+      if (noEnding) preview.textContent = "No unused ending found. Choose New ending to try again.";
     }
     name.input.addEventListener("input", previewName);
     exact.input.addEventListener("change", previewName);
@@ -627,7 +629,10 @@
     stopNote.id = "ruview-stop-note";
     const recorderAvailability = el("div", "footnote");
     recorderAvailability.id = "ruview-recorder-availability";
-    start.setAttribute("aria-describedby", preview.id + " " + recorderAvailability.id);
+    const capacity = el("div", "kv");
+    capacity.id = "ruview-recording-capacity";
+    capacity.setAttribute("role", "status");
+    start.setAttribute("aria-describedby", preview.id + " " + recorderAvailability.id + " " + capacity.id);
     stop.setAttribute("aria-describedby", stopNote.id + " " + recorderAvailability.id);
     const recorderStatus = el("div", "kv ruview-recorder-status");
     recorderStatus.setAttribute("role", "status");
@@ -640,13 +645,26 @@
     recordings.box.appendChild(nameNote);
     recordings.box.appendChild(exactNote);
     recordings.box.appendChild(recorderStatus);
+    recordings.box.appendChild(el("h4", "", "Recordings reported by RuView"));
     recordings.box.appendChild(recordingsNote);
     recordings.box.appendChild(recordingsTable.scroll);
     recordings.box.appendChild(el("div", "footnote", "Recordings are removed on the server. This server version cannot delete one on request."));
 
+    const history = card("Local recording requests");
+    history.box.hidden = true;
+    const historyTable = table("Local Start requests", ["Requested name", "Requested at"]);
+    const refreshHistory = el("button", "btn sm", "Refresh local history");
+    refreshHistory.type = "button";
+    refreshHistory.addEventListener("click", loadHistory);
+    history.box.appendChild(capacity);
+    history.box.appendChild(el("div", "footnote", "This app keeps Start requests across all servers, including failed " +
+      "and unanswered requests. It saves no recording files here. Only RuView can report which files it holds."));
+    history.box.appendChild(refreshHistory);
+    history.box.appendChild(historyTable.scroll);
+
     const live = [source, latest, nodes, vitals];
     const grid = el("div", "ruview-grid");
-    [server, capabilities, catalog, source, latest, nodes, calibration, vitals, pose, training, recordings].forEach(c => grid.appendChild(c.box));
+    [server, capabilities, catalog, source, latest, nodes, calibration, vitals, pose, training, recordings, history].forEach(c => grid.appendChild(c.box));
     root.appendChild(grid);
 
     function showOperations(note, operations = []) {
@@ -722,7 +740,10 @@
     }
 
     const headers = { "Content-Type": "application/json", "X-CSRF-Token": deps.csrf };
-    const getJSON = path => deps.fetch(path, { credentials: "same-origin" }).then(r => r.json());
+    const getJSON = (path, onResponse) => deps.fetch(path, { credentials: "same-origin" }).then(r => {
+      if (onResponse) onResponse(r);
+      return r.json();
+    });
     const postJSON = (path, body) => deps.fetch(path, { method: "POST", credentials: "same-origin", headers, body: JSON.stringify(body || {}) })
       .then(r => r.json().then(data => ({ ok: r.ok, data })));
 
@@ -824,6 +845,31 @@
         if (running) timer = deps.setTimeout(poll, POLL_MS);
       });
     }
+    let historyRequest = 0;
+    async function loadHistory() {
+      const revision = ++historyRequest;
+      history.box.hidden = false;
+      try {
+        const reply = await getJSON("/api/ruview/recordings?local=1");
+        if (revision !== historyRequest) return;
+        const { requests, limit, remaining } = reply;
+        if (!Array.isArray(requests) || !Number.isSafeInteger(limit) || limit < 1 ||
+            remaining !== limit - requests.length || remaining < 0 ||
+            !requests.every(row => isRecord(row) && text(row.name) && Number.isSafeInteger(row.requested_at))) {
+          throw new Error(UNREADABLE);
+        }
+        historyBlocked = remaining === 0;
+        capacity.textContent = requests.length + " of " + limit + " Start requests kept. " +
+          (historyBlocked ? "No space left. Start is unavailable." : remaining + " remaining.");
+        fill(historyTable, requests.map(row => [row.name, when(row.requested_at)]).reverse(), false);
+      } catch {
+        if (revision !== historyRequest) return;
+        historyBlocked = true;
+        capacity.textContent = "Local history is unavailable. Refresh it before starting a recording.";
+        fill(historyTable, [], false);
+      }
+      start.disabled = noEnding || historyBlocked;
+    }
     function loadRecordings() {
       return getJSON("/api/ruview/recordings").then(parseRecordings).then(reply => {
         view.recordings = reply.recordings;
@@ -831,7 +877,9 @@
       }).catch(() => { view.recordingsProblem = { kind: "app", message: UNREADABLE }; }).then(render);
     }
     function loadConfig() {
-      return getJSON("/api/ruview/config").then(reply => {
+      return getJSON("/api/ruview/config", response => {
+        if (response.headers?.get("X-RuView-Local-History") === "1") loadHistory();
+      }).then(reply => {
         if (!isRecord(reply)) return;
         address.input.value = text(reply.url) || "";
         token.input.value = reply.token_set === true ? MASK : "";
@@ -922,6 +970,7 @@
       }
       const draft = proposal;
       postJSON(path, body).then(result => {
+        if (started && !history.box.hidden) loadHistory();
         const data = result.data;
         // A failure that may have started or stopped a recording carries what the app now knows of it.
         const unknown = !result.ok && isRecord(data) && "recording" in data;
@@ -940,6 +989,7 @@
         return loadRecordings();
       }, () => {
         // The server may have acted even if its reply was lost or unreadable.
+        if (started && !history.box.hidden) loadHistory();
         if (!started) {
           recorderStatus.textContent = LOST + " The recording may have stopped. Press Stop again to stop whatever the server is recording then.";
           return doubt();
@@ -967,7 +1017,10 @@
       recorderCall("/api/ruview/recording/start", request, true);
     });
     stop.addEventListener("click", () => recorderCall("/api/ruview/recording/stop", {}, false));
-    refresh.addEventListener("click", () => { loadRecordings(); });
+    refresh.addEventListener("click", () => {
+      loadRecordings();
+      if (!history.box.hidden) loadHistory();
+    });
 
     function syncVisibility() {
       const visible = deps.visible();
