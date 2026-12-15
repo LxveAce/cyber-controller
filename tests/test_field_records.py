@@ -74,6 +74,24 @@ def test_field_records_round_trip_through_json():
         assert type(record).from_json(dict(data, extra=True)) == record
 
 
+def test_aircraft_airspeed_and_total_placements_survive_storage():
+    legacy = {
+        "icao": "ABC123", "callsign": "", "category": "A1", "source": "import",
+        "first_seen": 100, "last_seen": 120, "messages": 12, "gs_kt": 80, "position_valid": False,
+    }
+    restored = Aircraft.from_json(legacy)
+    assert restored.airspeed_kt is None and restored.placements is None
+
+    for speed, count in ((0.0, 0), (94.5, 10)):
+        aircraft = replace(restored, airspeed_kt=speed, placements=count)
+        assert Aircraft.from_json(json.loads(json.dumps(aircraft.to_json()))) == aircraft
+
+    for change in ({"airspeed_kt": -1}, {"airspeed_kt": float("nan")},
+                   {"placements": -1}, {"placements": 1.5}, {"placements": True}):
+        with pytest.raises(ValueError):
+            Aircraft.from_json(legacy | change)
+
+
 @pytest.mark.parametrize("kind", ["ble", "bt"])
 def test_label_only_bluetooth_reports_keep_a_stable_key_without_a_mac(kind):
     report = replace(BLE, kind=kind, address=None, address_type="", label="Sensor α")

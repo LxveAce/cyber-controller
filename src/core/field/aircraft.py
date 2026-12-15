@@ -49,3 +49,5 @@ class Aircraft(Record):
     source: str = checked(choice("readsb", "dump1090", "external", "rtl_adsb", "import"))
     closest: AircraftPoint | None = checked(optional(AircraftPoint.from_json))
     furthest: AircraftPoint | None = checked(optional(AircraftPoint.from_json))
+    airspeed_kt: float | None = checked(optional(nonnegative), default=None)
+    placements: int | None = checked(optional(integer), default=None)
