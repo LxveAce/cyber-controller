@@ -36,12 +36,15 @@ class Manager:
         self.disconnected = callback
 
     def remove_connection_opened_callback(self, callback):
+        assert callback is self.opened
         self.opened = None
 
     def remove_device_changed_callback(self, callback):
+        assert callback is self.changed
         self.changed = None
 
     def remove_device_disconnected_callback(self, callback):
+        assert callback is self.disconnected
         self.disconnected = None
 
     def get_device(self, port):
@@ -82,6 +85,7 @@ def test_every_known_title_reaches_detector_gate():
     assert manager.sent == [("COM4", "badge info", Origin.AUTOMATIC, manager.connection)]
     assert hub.notices == [("status", {"source": "dragon", "port": "COM4", "state": "connected"})]
     link.close()
+    assert manager.opened is manager.changed is manager.disconnected is None
 
 
 def test_long_and_unknown_lines_are_discarded():

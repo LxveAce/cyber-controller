@@ -84,12 +84,15 @@ class DragonLink:
         self._unknown = 0
         self._sequence = 0
         self._closed = False
+        self._connection_opened = self._on_connection_opened
+        self._device_changed = self._on_device_changed
+        self._device_disconnected = self._on_device_disconnected
         if ingestor is not None:
             ingestor.add_event_observer(self._on_event)
         if device_manager is not None:
-            device_manager.on_connection_opened(self._on_connection_opened)
-            device_manager.on_device_changed(self._on_device_changed)
-            device_manager.on_device_disconnected(self._on_device_disconnected)
+            device_manager.on_connection_opened(self._connection_opened)
+            device_manager.on_device_changed(self._device_changed)
+            device_manager.on_device_disconnected(self._device_disconnected)
 
     def _on_connection_opened(self, port, conn) -> None:
         with self._lock:
@@ -183,9 +186,9 @@ class DragonLink:
         if self._ingestor is not None:
             self._ingestor.remove_event_observer(self._on_event)
         if self._manager is not None:
-            self._manager.remove_connection_opened_callback(self._on_connection_opened)
-            self._manager.remove_device_changed_callback(self._on_device_changed)
-            self._manager.remove_device_disconnected_callback(self._on_device_disconnected)
+            self._manager.remove_connection_opened_callback(self._connection_opened)
+            self._manager.remove_device_changed_callback(self._device_changed)
+            self._manager.remove_device_disconnected_callback(self._device_disconnected)
 
 
 def build(ctx) -> DragonLink:
