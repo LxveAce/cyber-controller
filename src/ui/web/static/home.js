@@ -1,0 +1,180 @@
+(function () {
+  "use strict";
+  const byId = id => document.getElementById(id);
+  if (!byId("home-card") || location.username || location.password) return;
+
+  const banner = byId("home-fallback");
+  const faults = byId("home-faults");
+  const tabStages = new Map([["launch", "Workspace startup"], ["panel", "Panel failure"]]);
+  const launcherStages = new Map([
+    ["startup", "Application startup"], ["desktop", "Desktop window"],
+    ["browser", "Browser launch"], ["shutdown", "Shutdown"]
+  ]);
+  const validFault = (row, stages) => stages.has(row?.stage) &&
+    Number.isFinite(row.at) && row.at > 0 && Number.isFinite(new Date(row.at * 1000).getTime());
+  const faultLimit = 20;
+  let tabFaults = [];
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("cc.home.faults"));
+    if (Array.isArray(saved)) tabFaults = saved.slice(0, faultLimit).filter(row => validFault(row, tabStages))
+      .map(({ at, stage }) => ({ at, stage }));
+  } catch {}
+
+  function showFaults(node, rows, stages) {
+    if (!Array.isArray(rows) || !rows.every(row => validFault(row, stages))) {
+      node.textContent = "History unavailable.";
+      return;
+    }
+    node.textContent = rows.length ? "" : "No faults recorded.";
+    for (const row of rows.slice(0, faultLimit)) {
+      const entry = document.createElement("div");
+      entry.textContent = new Date(row.at * 1000).toLocaleString() + " · " + stages.get(row.stage);
+      node.appendChild(entry);
+    }
+    if (rows.length >= faultLimit) {
+      const note = document.createElement("p");
+      note.textContent = stages === tabStages ? "This tab recorded its first 20 faults." : "Showing the latest 20 faults.";
+      node.appendChild(note);
+    }
+  }
+
+  function panelFailed() {
+    if (!banner.hidden) return;
+    const stage = document.readyState === "loading" ? "launch" : "panel";
+    if (tabFaults.length < faultLimit) {
+      tabFaults.unshift({ at: Date.now() / 1000, stage });
+      try { sessionStorage.setItem("cc.home.faults", JSON.stringify(tabFaults)); } catch {}
+      showFaults(byId("home-tab-faults"), tabFaults, tabStages);
+    }
+    byId("home-problem").textContent = "A workspace panel failed.";
+    byId("main").prepend(banner);
+    banner.hidden = false;
+    banner.scrollIntoView({ block: "nearest" });
+  }
+  window.addEventListener("error", panelFailed);
+  window.addEventListener("unhandledrejection", panelFailed);
+
+  function openPage(view, sub) {
+    try {
+      const opened = window.CCPalette.showPage(view, sub ? { [view]: sub } : {});
+      if (opened && view === "settings") {
+        byId("set-check-now").focus();
+        byId("set-update-status").scrollIntoView({ block: "center" });
+      }
+    } catch {
+      panelFailed();
+    }
+  }
+
+  const device = byId("view-device"), dash = byId("subpanel-device-dash");
+  const onHome = () => device.classList.contains("on") && dash.classList.contains("on");
+  byId("home-return").addEventListener("click", () => {
+    if (!onHome()) openPage("device", "dash");
+    if (!onHome()) {
+      byId("home-problem").textContent = "Home could not open. Try Device, then Dashboard.";
+      return;
+    }
+    banner.hidden = true;
+    byId("home-heading").focus();
+  });
+  byId("home-files").addEventListener("click", () => openPage("drive", "files"));
+
+  function jobTile(view, sub) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.hidden = true;
+    button.addEventListener("click", () => openPage(view, sub));
+    byId("home-work").appendChild(button);
+    return label => {
+      button.hidden = !label;
+      button.textContent = label || "";
+    };
+  }
+  const driveTile = jobTile("drive", "session"), osTile = jobTile("device", "sw");
+  const updateTile = jobTile("settings"), decoderTile = jobTile("radio", "decoders");
+  const spectrumTile = jobTile("radio", "spectrum"), receiverTile = jobTile("radio", "receivers");
+
+  function driveSummary(rows) {
+    const states = ["waiting", "running", "stopping", "stopped", "incomplete", "discarded"];
+    const valid = Array.isArray(rows) && rows.every(row => states.includes(row?.state));
+    if (!valid || !rows.length) {
+      driveTile("");
+      return valid ? "No saved drives." : "Saved drive history unavailable.";
+    }
+    const recent = rows.slice(0, 20);
+    const recovered = recent.filter(row => row.origin === "recovered").length;
+    const incomplete = recent.filter(row => row.state === "incomplete").length;
+    const open = recent.filter(row => ["waiting", "running", "stopping"].includes(row.state)).length;
+    driveTile(open && "Check drive status");
+    const scope = rows.length > 20 ? "Latest 20 drives" : "Saved drives";
+    return scope + " · " + recovered + " recovered · " + incomplete + " incomplete" +
+      (open ? " · " + open + " still open. Check Drive for live status." : ".");
+  }
+
+  async function readStatus(url, signal) {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const timer = setTimeout(cancel, 10000);
+    signal.addEventListener("abort", cancel);
+    try {
+      const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+      if (response.ok) return await response.json();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+
+  let request;
+  async function refreshHome() {
+    request?.abort();
+    if (document.hidden || !onHome()) return;
+    request = new AbortController();
+    const { signal } = request;
+    const status = byId("home-status");
+    status.textContent = "Checking jobs…";
+    const [page, radio, update] = await Promise.all([
+      readStatus("/api/drive/sessions?cursor=0&limit=21", signal),
+      readStatus("/api/sdr/state", signal), readStatus("/api/updates/install", signal)
+    ]);
+    if (signal.aborted) return;
+    const unavailable = [];
+    byId("home-recovery").textContent = driveSummary(page?.rows);
+    const operations = Array.isArray(radio?.operations) ? radio.operations : [];
+    const decoders = radio?.available === true && Number.isSafeInteger(radio.active) && radio.active >= 0;
+    if (!decoders || !Array.isArray(radio?.operations)) unavailable.push("radio");
+    decoderTile(decoders && radio.active && "Active decoders · " + radio.active);
+    spectrumTile(operations.some(op => op?.kind === "spectrum") && "Spectrum sweep");
+    receiverTile(operations.some(op => ["check", "calibrate"].includes(op?.kind)) && "Receiver check");
+    const knownUpdate = ["idle", "downloading", "staged", "handed_over", "failed"].includes(update?.phase);
+    if (!knownUpdate || !window.CCUpdatesCard) unavailable.push("updates");
+    updateTile(knownUpdate && window.CCUpdatesCard?.updateNotice(update));
+    osTile(byId("os-rescan")?.disabled && (!byId("os-retry").hidden ? "Check OS status" :
+      !byId("os-preview").hidden ? "Review OS image" : "OS work in progress"));
+    status.textContent = unavailable.length ? "Status unavailable for " + unavailable.join(", ") + "." :
+      byId("home-work").querySelector("button:not([hidden])") ? "" : "No active jobs reported.";
+  }
+
+  let launcherRequest;
+  faults.addEventListener("toggle", async () => {
+    launcherRequest?.abort();
+    if (!faults.open) return;
+    launcherRequest = new AbortController();
+    const { signal } = launcherRequest;
+    const launcher = byId("home-launcher-faults");
+    launcher.textContent = "Checking launcher history…";
+    const data = await readStatus("/api/logs", signal);
+    if (!signal.aborted) showFaults(launcher, data?.launcher_faults, launcherStages);
+  });
+
+  document.addEventListener("DOMContentLoaded", () => {
+    showFaults(byId("home-tab-faults"), tabFaults, tabStages);
+    const observer = new MutationObserver(refreshHome);
+    for (const node of [device, dash]) observer.observe(node, { attributeFilter: ["class"] });
+    document.addEventListener("visibilitychange", refreshHome);
+    byId("home-refresh").addEventListener("click", refreshHome);
+    queueMicrotask(refreshHome);
+  });
+})();

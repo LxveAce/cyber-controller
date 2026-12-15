@@ -1,0 +1,23 @@
+        <section class="field-card" id="home-card" aria-labelledby="home-heading">
+          <div class="field-row">
+            <h3 id="home-heading" tabindex="-1">Home</h3>
+            <button type="button" id="home-refresh">Refresh</button>
+          </div>
+          <strong>Startup recovery</strong>
+          <p class="field-note" role="status" id="home-recovery">Checking saved drives…</p>
+          <button type="button" id="home-files">Review drive files</button>
+          <h4>Active work</h4>
+          <div class="field-row" id="home-work"></div>
+          <p class="field-state" role="status" id="home-status">Checking jobs…</p>
+          <details id="home-faults">
+            <summary>Fault history</summary>
+            <h4>This tab</h4>
+            <div id="home-tab-faults"></div>
+            <h4>Launcher</h4>
+            <div id="home-launcher-faults" role="status"></div>
+          </details>
+          <div class="field-card" id="home-fallback" role="alert" hidden>
+            <span class="field-warn" id="home-problem">A workspace panel failed.</span>
+            <button type="button" id="home-return">Return to Home</button>
+          </div>
+        </section>
