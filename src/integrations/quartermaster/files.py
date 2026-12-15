@@ -33,7 +33,8 @@ _SUFFIXES = {
     ".frames.avr": FileKind.AVR,
 }
 _WAV = re.compile(r"_[0-9]{1,4}(?:\.[0-9]{1,5})?MHz_(?:AM|NFM|WFM)\.wav")
-_ORIGINALS = {FileKind.TRACK, FileKind.AVR, FileKind.WAV}
+FORMATS = (*_SUFFIXES.values(), FileKind.RECON, FileKind.WAV)
+ORIGINAL_ONLY = (FileKind.TRACK, FileKind.AVR, FileKind.WAV)
 
 
 def filename_kind(name: str) -> FileKind:
@@ -173,7 +174,7 @@ def read(file: SourceFile, data: bytes, emit=None) -> SourceFile:
     file = replace(file, kind=kind, schema=kind.value)
     if kind == FileKind.UNKNOWN:
         return replace(file, notes=("Expected a complete Quartermaster filename.",))
-    if kind in _ORIGINALS:
+    if kind in ORIGINAL_ONLY:
         if not _check_original(kind, data):
             raise ValueError("invalid capture header")
         return replace(file, notes=("Original only. No stream is created.",))

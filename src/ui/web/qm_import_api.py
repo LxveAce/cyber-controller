@@ -30,6 +30,12 @@ def register(app, ctx):
                 return {"error": "Could not read or save the import. Check local storage."}, 500
         return wrapped
 
+    @app.route("/api/qm/import/state")
+    @ctx.requires_auth
+    @with_importer
+    def qm_import_state(importer):
+        return importer.state()
+
     @app.route("/api/qm/import/files", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf_header

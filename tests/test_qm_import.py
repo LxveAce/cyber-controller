@@ -59,6 +59,22 @@ def test_group_preserves_parts_types_bands_and_originals(importer):
     assert exported.rows[0]["SSID"] == "One, two" and exported.rows[2]["MfgrId"] == "76"
 
 
+def test_state_during_commit_keeps_last_completed_counts(importer, monkeypatch):
+    first = importer.commit([importer.stage(NAME, LOG)["id"]], {})
+    second = importer.stage(STEM + "-1.wigle.csv", LOG + WIFI.encode())
+    save = importer.store.save
+
+    def check_before_save(session):
+        state = importer.state()
+        assert state["running"] is True
+        assert state["last_counts"] == first.counts
+        save(session)
+
+    monkeypatch.setattr(importer.store, "save", check_before_save)
+    importer.commit([second["id"]], {})
+    assert importer.state()["last_counts"]["rows"] == 2
+
+
 def test_changed_file_requires_review_and_repeat_never_creates_a_session(importer):
     first = importer.stage(NAME, LOG)
     importer.commit([first["id"]], {})
@@ -128,6 +144,10 @@ def test_local_folder_gate_and_file_transfer(tmp_path, importer, monkeypatch):
     qm_import_api.register(app, ctx)
     client = app.test_client()
     base = "/api/qm/import/"
+    state = client.get(base + "state").get_json()
+    assert state["running"] is False and state["last_counts"] is None
+    assert {"wigle", "summary", "mesh_gz", "aircraft_csv", "recon"} <= set(state["formats"])
+    assert set(state["original_only"]) == {"track", "avr", "wav"}
     atomic_write(tmp_path / NAME, LOG)
     body = {"path": str(tmp_path)}
     assert client.post(base + "folder", json=body, headers={"X-Forwarded-For": "127.0.0.1"}).status_code == 403
@@ -142,3 +162,5 @@ def test_local_folder_gate_and_file_transfer(tmp_path, importer, monkeypatch):
     assert result.get_json()["rows_bad"] == 1
     response = client.post(base + "commit", json={"staged_ids": [file["id"]], "grouping": {}})
     assert client.get(base + "history").get_json()["rows"][0]["id"] == response.get_json()["id"]
+    state = client.get(base + "state").get_json()
+    assert state["running"] is False and state["last_counts"] == response.get_json()["counts"]

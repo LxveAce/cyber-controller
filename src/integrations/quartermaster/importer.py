@@ -94,6 +94,11 @@ class Importer:
     def history(self) -> list[DriveSession]:
         return [session for session in self.store.list() if session.origin == "import"]
 
+    def state(self) -> dict:
+        history = self.history()
+        return dict(available=True, formats=qm.FORMATS, original_only=qm.ORIGINAL_ONLY,
+                    running=_commit_lock.locked(), last_counts=history[0].counts if history else None)
+
     def _saved_digests(self):
         return {file.sha256 for session in self.history() for file in session.files}
 
