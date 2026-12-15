@@ -127,17 +127,121 @@
     }
   }
 
+  const accessories = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "Accessories and connections";
+  const readings = document.createElement("div");
+  readings.setAttribute("role", "status");
+  const hardware = document.createElement("button");
+  hardware.type = "button";
+  hardware.textContent = "View Drive hardware";
+  hardware.addEventListener("click", () => openPage("drive", "sources"));
+  accessories.append(summary, readings, hardware);
+  faults.before(accessories);
+  accessories.addEventListener("toggle", () => refreshAccessories());
+
+  function reading(text) {
+    const row = document.createElement("div");
+    row.textContent = text;
+    readings.appendChild(row);
+  }
+
+  function showPorts(devices, health, scanners) {
+    const ports = new Map();
+    function note(port, text) {
+      if (typeof port !== "string" || !port || port.endsWith("(no port)")) return;
+      if (!ports.has(port)) ports.set(port, []);
+      ports.get(port).push(text);
+    }
+    for (const device of devices) {
+      note(device?.port, device?.connected === false ? "Present, disconnected" :
+        device?.connected !== true ? "Connection unknown" :
+        device.port_state === "gated" ? "Waiting at prompt" :
+        device.health === "no-reply" ? "Possible stall · no reply" : "Connected");
+      if (device?.connected === true && typeof device.link?.vbus === "boolean") {
+        note(device.port, device.link.vbus ? "Last reported USB power present" : "Last reported USB power absent");
+      }
+    }
+    if (!Array.isArray(health?.busy_ports) || !Array.isArray(health?.held_ports)) {
+      reading("Board port reservations unavailable.");
+    } else {
+      for (const port of health.busy_ports) note(port, "Held by a board job");
+      for (const port of health.held_ports) note(port, "A board tool may still hold this port");
+    }
+    if (scanners?.available !== true || !Array.isArray(scanners.links) || !Array.isArray(scanners.nodes)) {
+      reading("Scanner links unavailable.");
+    } else {
+      for (const link of scanners.links) note(link?.port, "Held by a scanner");
+      if (Array.isArray(scanners.candidates)) {
+        for (const candidate of scanners.candidates) {
+          if (candidate?.in_use === true) note(candidate.port, "In use outside Scanners");
+        }
+      }
+      for (const node of scanners.nodes) {
+        if (node?.link_state !== "lost" || !Number.isFinite(node.last_heard_at) ||
+            node.last_heard_at <= 0 || typeof node.id !== "string") continue;
+        const link = scanners.links.find(item => item?.node_id === node.id);
+        if (link) note(link.port, "Scanner link lost");
+        else reading("Scanner " + node.id + " · link lost");
+      }
+    }
+    for (const [port, states] of ports) reading(port + " · " + states.join(" · "));
+  }
+
+  function showReceivers(radio) {
+    if (!radio?.owners || typeof radio.owners !== "object" || Array.isArray(radio.owners) ||
+        !Array.isArray(radio.operations)) {
+      reading("Receiver reservations unavailable.");
+      return;
+    }
+    const receivers = new Map();
+    for (const [id, owner] of Object.entries(radio.owners)) {
+      if (typeof owner === "string" && owner) receivers.set(id, "Reserved by a radio job");
+    }
+    for (const op of radio.operations) {
+      if (typeof op?.receiver_id !== "string" || !op.receiver_id) continue;
+      const use = op.kind === "spectrum" ? "Held for a spectrum sweep" :
+        op.kind === "calibrate" ? "Held for calibration" :
+        op.kind === "check" ? "Held for a receiver check" : "Reserved by a radio job";
+      receivers.set(op.receiver_id, use);
+    }
+    for (const [id, use] of receivers) reading("Receiver " + id + " · " + use);
+  }
+
+  let accessoryRequest;
+  async function refreshAccessories(radioStatus) {
+    accessoryRequest?.abort();
+    if (!accessories.open || document.hidden || !onHome()) return;
+    accessoryRequest = new AbortController();
+    const { signal } = accessoryRequest;
+    readings.textContent = "Checking accessories…";
+    const [inventory, health, scanners, radio] = await Promise.all([
+      readStatus("/api/devices", signal), readStatus("/api/health", signal),
+      readStatus("/api/scanners/state", signal), radioStatus || readStatus("/api/sdr/state", signal)
+    ]);
+    if (signal.aborted || !accessories.open || document.hidden || !onHome()) return;
+    readings.textContent = "";
+    const devices = Array.isArray(inventory) ? inventory : [];
+    if (!Array.isArray(inventory)) reading("Device status unavailable.");
+    else if (!devices.length) reading("No devices detected.");
+    showPorts(devices, health, scanners);
+    showReceivers(radio);
+  }
+
   let request;
   async function refreshHome() {
     request?.abort();
+    accessoryRequest?.abort();
     if (document.hidden || !onHome()) return;
     request = new AbortController();
     const { signal } = request;
     const status = byId("home-status");
     status.textContent = "Checking jobs…";
+    const radioStatus = readStatus("/api/sdr/state", signal);
+    refreshAccessories(radioStatus);
     const [page, radio, update] = await Promise.all([
       readStatus("/api/drive/sessions?cursor=0&limit=21", signal),
-      readStatus("/api/sdr/state", signal), readStatus("/api/updates/install", signal)
+      radioStatus, readStatus("/api/updates/install", signal)
     ]);
     if (signal.aborted) return;
     const unavailable = [];
