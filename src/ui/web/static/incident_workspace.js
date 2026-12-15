@@ -1,24 +1,25 @@
-/* HUNT ▸ Incidents workspace — a local imported-report viewer.
+/* Imports start only when the user chooses an AntiHunter incidents.jsonl file.
  *
- * Lets the operator choose a local AntiHunter incidents.jsonl file and POST its raw bytes to
- * /api/incidents/import (same-origin, auth + CSRF). The server returns the accepted default-redacted projection;
- * this module keeps that exact response TEXT in memory and renders it: coverage counts + source/clock
- * uncertainty from the full report, a physical-line-order table (status/category filter, <=100 rows per page),
- * and a full-report Preview (rendered as text) + Download of the SAME bytes under a fixed name. It sends nothing
- * until a file is chosen, retains no identifiers, and holds nothing in localStorage/session/cache.
+ * The authenticated request sends the original bytes to /api/incidents/import
+ * on this origin with a CSRF token. Keep only the server's redacted report
+ * in memory. Don't persist identifiers or report data in browser storage.
  *
- * Report presentation is released through one path (discardReport) so a replacement or a failure never leaves a
- * previous report's preview/rows/digest on screen, Clear also resets the visible controls (selects, file input,
- * message), and a canceled navigation settles to the retained completed report or an empty state rather than a
- * stranded "loading". A generation counter guards overlapping imports, Clear, and main-nav/subtab navigation so
- * only the newest request may paint; leaving the tab aborts an in-flight import. Preview and Download always use
- * the full projection, never a filtered page.
+ * Filtering and paging affect the table alone. Coverage and clock uncertainty
+ * refer to the whole file. Preview and Download both use the full response
+ * text, so their contents agree even when the table hides some rows.
+ *
+ * Replacing a file or handling a failure must also clear the old digest,
+ * preview and rows. Clear resets the controls as well. Leaving the tab
+ * aborts a pending import but keeps a completed report for the return trip.
+ * An aborted request can still resolve, so only the latest generation may
+ * update the page.
  */
 (function () {
   "use strict";
 
   var MAX_BYTES = 2 * 1024 * 1024;              // The server enforces its own 2 MiB limit.
   var PAGE_SIZE = 100;
+  var MAX_QUERY_CHARS = 256;
   var CATEGORIES = ["EVILTWIN", "BEACON_FORGE", "DEAUTH_FORGE", "DEAUTH_FLOOD", "PROBE_FLOOD", "CSA_SPOOF",
                     "SSID_CONFUSION"];
   var STATUSES = ["admitted", "unsupported", "malformed"];
@@ -28,7 +29,7 @@
   var inflight = null;         // the live AbortController, or null
   var current = null;          // { text, report } for a completed import, or null
   var objectUrl = null;        // the outstanding download object URL, or null
-  var filterStatus = "all", filterCategory = "all", pageIndex = 0;
+  var filterStatus = "all", filterCategory = "all", filterText = "", pageIndex = 0;
   var wasVisible = false;
 
   function el(id) { return document.getElementById(id); }
@@ -55,10 +56,19 @@
 
   function pageRows(rows, opts) {
     opts = opts || {};
+    var text = typeof opts.text === "string" ? opts.text : "";
+    if (text.length > 2 * MAX_QUERY_CHARS || Array.from(text).length > MAX_QUERY_CHARS) {
+      return { rows: [], filteredCount: 0, page: 0, pages: 1, error: "query-too-long" };
+    }
+    var needle = text.trim().toLowerCase();
     var st = STATUSES.indexOf(opts.status) >= 0 ? opts.status : "all";
     var cat = CATEGORIES.indexOf(opts.category) >= 0 ? opts.category : "all";
     var selected = rows.filter(function (r) {
-      return (st === "all" || r.status === st) && (cat === "all" || r.category === cat);
+      if (st !== "all" && r.status !== st) return false;
+      if (cat !== "all" && r.category !== cat) return false;
+      return !needle || [r.status, r.category, r.reason].some(function (value) {
+        return typeof value === "string" && value.toLowerCase().includes(needle);
+      });
     });
     var pages = Math.max(1, Math.ceil(selected.length / PAGE_SIZE));
     var idx = Number.isInteger(opts.page) ? Math.min(Math.max(opts.page, 0), pages - 1) : 0;
@@ -91,7 +101,7 @@
     if (!body) return;
     while (body.firstChild) body.removeChild(body.firstChild);
     var all = rowsFromReport(report);
-    var pg = pageRows(all, { status: filterStatus, category: filterCategory, page: pageIndex });
+    var pg = pageRows(all, { status: filterStatus, category: filterCategory, text: filterText, page: pageIndex });
     pageIndex = pg.page;
     pg.rows.forEach(function (r) {
       var tr = document.createElement("tr");
@@ -104,7 +114,7 @@
       body.appendChild(tr);
     });
     // Filters affect only the table count.
-    setText("incident-filtered-count",
+    setText("incident-filtered-count", pg.error ? "Search is limited to " + MAX_QUERY_CHARS + " characters." :
       pg.filteredCount + " rows match filter (page " + (pg.page + 1) + " of " + pg.pages + ")");
   }
 
@@ -222,21 +232,24 @@
     if (a.click) a.click();                          // URL is revoked on the next download or on Clear
   }
 
-  // Clear resets the report AND the visible controls: the status/category selects, the file input value (so the
-  // same file can be re-chosen and still fire a change event) and the status message — not just internal state.
+  // Clear the file input along with the filters and message. Otherwise
+  // choosing the same file again won't fire a change event.
   function clear() {
     invalidateInflight();
     discardReport();
-    filterStatus = "all"; filterCategory = "all"; pageIndex = 0;
-    var sf = el("incident-filter-status"), cf = el("incident-filter-category"), chooser = el("incident-file");
+    filterStatus = "all"; filterCategory = "all"; filterText = ""; pageIndex = 0;
+    var sf = el("incident-filter-status"), cf = el("incident-filter-category");
+    var tf = el("incident-filter-text"), chooser = el("incident-file");
     if (sf) sf.value = "all";
     if (cf) cf.value = "all";
+    if (tf) tf.value = "";
     if (chooser) chooser.value = "";
   }
 
-  function setFilter(status, category) {
+  function setFilter(status, category, text) {
     filterStatus = STATUSES.indexOf(status) >= 0 ? status : "all";
     filterCategory = CATEGORIES.indexOf(category) >= 0 ? category : "all";
+    filterText = text || "";
     pageIndex = 0;
     if (current) renderTable(current.report);
   }
@@ -276,10 +289,11 @@
       wire("incident-download-btn", download);
       wire("incident-prev", function () { setPage(pageIndex - 1); });
       wire("incident-next", function () { setPage(pageIndex + 1); });
-      var sf = el("incident-filter-status"), cf = el("incident-filter-category");
-      var onFilter = function () { setFilter(sf ? sf.value : "all", cf ? cf.value : "all"); };
+      var sf = el("incident-filter-status"), cf = el("incident-filter-category"), tf = el("incident-filter-text");
+      var onFilter = function () { setFilter(sf ? sf.value : "all", cf ? cf.value : "all", tf ? tf.value : ""); };
       if (sf) sf.addEventListener("change", onFilter);
       if (cf) cf.addEventListener("change", onFilter);
+      if (tf) tf.addEventListener("input", onFilter);
     });
   }
 })();

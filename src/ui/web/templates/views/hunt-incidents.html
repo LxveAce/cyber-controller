@@ -24,7 +24,9 @@
           <select class="field" id="incident-filter-category" style="width:auto">
             <option value="all">all</option><option value="EVILTWIN">EVILTWIN</option><option value="BEACON_FORGE">BEACON_FORGE</option><option value="DEAUTH_FORGE">DEAUTH_FORGE</option><option value="DEAUTH_FLOOD">DEAUTH_FLOOD</option><option value="PROBE_FLOOD">PROBE_FLOOD</option><option value="CSA_SPOOF">CSA_SPOOF</option><option value="SSID_CONFUSION">SSID_CONFUSION</option>
           </select>
-          <span id="incident-filtered-count" class="footnote"></span>
+          <label class="dim" style="font-size:11px" for="incident-filter-text">Search</label>
+          <input class="field" type="search" id="incident-filter-text" placeholder="Status, category or reason" autocomplete="off" spellcheck="false" aria-describedby="incident-filtered-count">
+          <span id="incident-filtered-count" class="footnote" role="status"></span>
         </div>
         <div class="incident-scroll" tabindex="0" role="region" aria-label="Incident rows in physical line order" style="margin-top:6px">
           <table><thead><tr><th class="r">Line</th><th>Status / category</th><th class="r">Claimed uptime</th><th class="r">Claimed RTC</th><th>Reason</th></tr></thead>
