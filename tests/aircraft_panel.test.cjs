@@ -19,6 +19,8 @@ test("north-up track wraps across the date line and never joins a reception gap"
   assert.equal(lines.length, 2);
   assert.ok(+lines[0].getAttribute("y2") < +lines[0].getAttribute("y1"));
   assert.ok(+lines[1].getAttribute("x1") > +lines[0].getAttribute("x1"));
+  assert.equal(tagged(root, "circle")[0].getAttribute("r"), "68");
+  assert.equal(tagged(root, "text")[0].getAttribute("y"), "17");
   assert.match(root.textContent, /2 km/);
   assert.match(root.textContent, /no receiver fix/i);
   drawRoute(root, [], null);
@@ -28,6 +30,7 @@ test("north-up track wraps across the date line and never joins a reception gap"
 
 async function selectedAircraft() {
   const root = panelRoot();
+  const downloads = [];
   let visible = true, next;
   const plane = {
     icao: "ABC123", callsign: "<flight>", distance_km: 2, gs_kt: 0,
@@ -40,6 +43,7 @@ async function selectedAircraft() {
     ABC123: plane, "ABC123/route": { rows: [], positions: 0 },
   };
   const panel = mount(root, {
+    location: { assign: url => downloads.push(url) },
     visible: () => visible,
     fetch: async url => ({
       ok: true, json: () => replies[url.split("?")[0].slice("/api/aircraft/".length)],
@@ -51,11 +55,26 @@ async function selectedAircraft() {
   button(root, "ABC123").click();
   await new Promise(resolve => setImmediate(resolve));
   return {
-    root, replies, other, refresh: () => next(),
+    root, replies, other, downloads, refresh: () => next(),
     hide() { visible = false; panel.syncVisibility(); },
     get pending() { return next; },
   };
 }
+
+test("capture downloads keep the name in one path segment", async () => {
+  const { root, replies, downloads } = await selectedAircraft();
+  replies.captures = {
+    rows: [{ stem: "flight/a?#", types: ["track", "avr"], bytes: 10 }], total: 1,
+  };
+  button(root, "Captures").click();
+  await new Promise(resolve => setImmediate(resolve));
+  for (const label of ["Track CSV", "Frames AVR", "GeoJSON"]) button(root, label).click();
+  assert.deepEqual(downloads, [
+    "/api/aircraft/captures/flight%2Fa%3F%23/track",
+    "/api/aircraft/captures/flight%2Fa%3F%23/avr",
+    "/api/aircraft/captures/flight%2Fa%3F%23/geojson",
+  ]);
+});
 
 test("airspeed and total positions distinguish missing values, zero and retained points", async () => {
   const { root, replies, refresh } = await selectedAircraft();

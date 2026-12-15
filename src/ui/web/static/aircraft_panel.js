@@ -69,12 +69,33 @@
     svg.setAttribute("viewBox", "0 0 320 320");
     svg.setAttribute("role", "img");
     svg.setAttribute("aria-label", "North-up route. Breaks indicate gaps in reception.");
-    function shape(tag, cls, attrs) {
+    function shape(tag, cls) {
       const node = doc.createElementNS("http://www.w3.org/2000/svg", tag);
       node.setAttribute("class", cls);
-      for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
       svg.append(node);
       return node;
+    }
+
+    function circle(cls, [cx, cy], radius) {
+      const node = shape("circle", cls);
+      node.setAttribute("cx", cx);
+      node.setAttribute("cy", cy);
+      node.setAttribute("r", radius);
+    }
+
+    function line(cls, [x1, y1], [x2, y2]) {
+      const node = shape("line", cls);
+      node.setAttribute("x1", x1);
+      node.setAttribute("y1", y1);
+      node.setAttribute("x2", x2);
+      node.setAttribute("y2", y2);
+    }
+
+    function label(y, text) {
+      const node = shape("text", "air-north");
+      node.setAttribute("x", 160);
+      node.setAttribute("y", y);
+      node.textContent = text;
     }
 
     const wrap = degrees => ((degrees + 540) % 360) - 180;
@@ -88,33 +109,32 @@
     const radius = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find(r => r >= extent) || 1000;
     const xy = offsets.map(pair => pair.map(v => 160 + v * 136 / radius));
 
-    for (const r of [68, 136]) shape("circle", "air-ring", { cx: 160, cy: 160, r });
-    shape("text", "air-north", { x: 160, y: 17 }).textContent = "N";
-    shape("text", "air-north", { x: 160, y: 314 }).textContent = radius + " km";
+    for (const r of [68, 136]) circle("air-ring", [160, 160], r);
+    label(17, "N");
+    label(314, radius + " km");
     if (receiver) {
-      shape("line", "air-fix", { x1: 153, x2: 167, y1: 160, y2: 160 });
-      shape("line", "air-fix", { x1: 160, x2: 160, y1: 153, y2: 167 });
+      line("air-fix", [153, 160], [167, 160]);
+      line("air-fix", [160, 153], [160, 167]);
     }
     let gaps = 0;
-    xy.forEach(([x, y], i) => {
+    xy.forEach((point, i) => {
       if (i && !points[i].gap_before) {
-        const [x1, y1] = xy[i - 1];
-        shape("line", "air-leg", { x1, y1, x2: x, y2: y });
+        line("air-leg", xy[i - 1], point);
       } else if (i) {
         gaps++;
-        shape("circle", "air-end", { cx: x, cy: y, r: 2 });
-        shape("circle", "air-end", { cx: xy[i - 1][0], cy: xy[i - 1][1], r: 2 });
+        circle("air-end", point, 2);
+        circle("air-end", xy[i - 1], 2);
       }
     });
-    shape("circle", "air-start", { cx: xy[0][0], cy: xy[0][1], r: 4 });
-    const [cx, cy] = xy.at(-1);
+    circle("air-start", xy[0], 4);
+    const end = xy.at(-1);
     const last = points.at(-1);
     if (last.track_deg != null && last.gs_kt !== 0) {
+      const [cx, cy] = end;
       const angle = last.track_deg * Math.PI / 180;
-      shape("line", "air-leg", { x1: cx, y1: cy,
-        x2: cx + 14 * Math.sin(angle), y2: cy - 14 * Math.cos(angle) });
+      line("air-leg", end, [cx + 14 * Math.sin(angle), cy - 14 * Math.cos(angle)]);
     }
-    shape("circle", "air-end", { cx, cy, r: 5 });
+    circle("air-end", end, 5);
     const note = doc.createElement("p");
     note.className = "field-note";
     note.textContent = (receiver ? "Green cross marks the receiver." :
@@ -352,7 +372,9 @@
           const kinds = group.types.includes("track") ? [...group.types, "geojson"] : group.types;
           for (const kind of kinds) {
             const label = { track: "Track CSV", avr: "Frames AVR", geojson: "GeoJSON" }[kind];
-            links.append(button(label, () => deps.download(base + path + "/" + kind)));
+            links.append(button(label, () => {
+              deps.location.assign(base + path + "/" + encodeURIComponent(kind));
+            }));
           }
           links.append(button("Delete", () => {
             if (!busy && deps.confirm("Delete all local files for " + group.stem + "?")) {
@@ -472,7 +494,7 @@
       fetch: window.fetch.bind(window), csrf: () => window.CSRF_TOKEN || "",
       visible: () => !document.hidden && root.getClientRects().length > 0,
       setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
-      confirm: message => window.confirm(message), download: path => window.location.assign(path),
+      confirm: message => window.confirm(message), location: window.location,
     });
     document.addEventListener("visibilitychange", window.CCAircraft.syncVisibility);
     window.CCAircraft.syncVisibility();
