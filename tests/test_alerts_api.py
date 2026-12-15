@@ -1,0 +1,107 @@
+import struct
+from unittest.mock import MagicMock
+
+import pytest
+
+from src.core.field.alert import Alert
+from src.core.field.files import LiveRing
+from src.ui.web import alerts_api
+from src.ui.web.app import create_app
+
+
+@pytest.fixture
+def web(tmp_path, monkeypatch):
+    monkeypatch.setenv("CC_ALERTS_DIR", str(tmp_path))
+    app, _ = create_app(MagicMock(), MagicMock(), MagicMock(), MagicMock(), desktop_token="once")
+    ctx = app.extensions["cc_field"]
+    settings = {"alerts": {}}
+    ctx.load_settings = lambda: settings
+    ctx.patch_settings = lambda patch: settings["alerts"].update(patch["alerts"])
+    client = app.test_client()
+    try:
+        assert client.get("/desktop-auth?token=once").status_code == 302
+        with client.session_transaction() as session:
+            headers = {"X-CSRF-Token": session["csrf"]}
+        yield client, headers, ctx
+    finally:
+        app.extensions["cc_begin_close"]()
+        app.extensions["cc_finish_close"]()
+
+
+def test_quiet_and_dismiss_preserve_feed_and_redact_export(web):
+    client, headers, ctx = web
+    watch = ctx.service("alert_watch")
+    watch._history = LiveRing(2)
+    for key in ("first", "second", "third"):
+        watch._history.add(Alert(
+            id=key, time_utc=10, category="mine", label="My alert", confidence="high",
+            evidence=("private",), transport="wifi", key="private", name="=private", vendor="",
+            rssi_peak=-70, count=1, first_seen=10, last_seen=10, sources=(), receiver=None,
+            priority=10, state="new", incident="", session_id="drive"))
+    assert client.application.test_client().get("/api/alerts/feed").status_code == 401
+    assert client.post("/api/alerts/quiet", json={"quiet": True}).status_code == 403
+    quiet = client.post("/api/alerts/quiet", json={"quiet": True}, headers=headers).json
+    assert quiet["quiet"] and 599 <= quiet["quiet_seconds"] <= 600
+    assert client.post("/api/alerts/second/dismiss", headers=headers).status_code == 200
+    first = client.get("/api/alerts/feed?limit=1").json
+    assert first["next_cursor"] == 2 and first["dropped"] == 1
+    assert first["rows"][0]["state"] == "dismissed"
+    assert client.get("/api/alerts/feed?cursor=2").json["rows"][0]["id"] == "third"
+    assert len(client.get("/api/alerts/feed?cursor=2&session_id=old").json["rows"]) == 2
+    assert b"private" not in client.get("/api/alerts/evidence/export").data
+    assert b"'=private" in client.get("/api/alerts/evidence/export?addresses=1&format=csv").data
+    assert not client.post("/api/alerts/quiet", json={"quiet": False}, headers=headers).json["quiet"]
+
+
+def test_personal_lists_and_preferences_are_bounded(web):
+    client, headers, _ = web
+    for invalid in (["x", "X"], ["a" * 33], list("abcdefghi")):
+        assert client.post("/api/alerts/lists", json={"watch": invalid}, headers=headers).status_code == 400
+    assert client.post("/api/alerts/lists", json={"watch": ["Local*"]}, headers=headers).status_code == 200
+    client.post("/api/alerts/lists", json={"skip": ["Other"]}, headers=headers)
+    assert client.get("/api/alerts/lists").json == {"watch": ["Local*"], "skip": ["Other"]}
+    for invalid in ({"volume": "max"}, {"sounds": {"mine": "my:missing"}}, {"categories": ["unknown"]}):
+        assert client.post("/api/alerts/prefs", json=invalid, headers=headers).status_code == 400
+
+
+def test_device_views_use_existing_services_and_reject_invalid_controls(web):
+    client, headers, _ = web
+    assert client.get("/api/alerts/recon/state").json["running"] is False
+    assert client.get("/api/alerts/recon/devices?view=all&sort=signal").json["rows"] == []
+    assert client.get("/api/alerts/recon/devices/missing").status_code == 404
+    assert client.get("/api/alerts/finder").json["state"] == "listening"
+    assert client.post("/api/alerts/finder", json={"action": "trim", "amount": True},
+                       headers=headers).status_code == 400
+    assert client.post("/api/alerts/recon", json={"action": "start", "sources": ["unknown"]},
+                       headers=headers).status_code == 400
+
+
+def wav(samples):
+    return struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(samples), b"WAVE", b"fmt ",
+                       16, 1, 1, 22050, 44100, 2, 16, b"data", len(samples)) + samples
+
+
+def test_wav_upload_uses_header_and_its_own_limit(web, monkeypatch):
+    client, headers, _ = web
+    url = "/api/alerts/sounds?name=bell"
+    data = wav(b"\x00\x10" * 150000)
+    assert client.post(url, data=data, content_type="audio/wav").status_code == 403
+    for bad in (b"RIFF", wav(b"\0" * 128), data[:-2]):
+        assert client.post(url, headers=headers, data=bad, content_type="audio/wav").status_code == 400
+    assert client.post(url, headers=headers, data=b"x" * 2097153, content_type="audio/wav").status_code == 413
+    assert client.post("/api/alerts/sounds?name=../bell", headers=headers,
+                       data=data, content_type="audio/wav").status_code == 400
+    assert client.post(url, headers=headers, data=data, content_type="audio/wav").status_code == 201
+    assert client.post(url, headers=headers, data=data, content_type="audio/wav").status_code == 409
+    sound = client.get("/api/alerts/sounds/bell")
+    assert sound.data == data and sound.mimetype == "audio/wav"
+    assert sound.headers["Cross-Origin-Resource-Policy"] == "same-origin"
+    client.post("/api/alerts/prefs", json={"sounds": {"mine": "my:bell"}}, headers=headers)
+    assert client.get("/api/alerts/sounds").json["rows"][0]["used_by"] == ["mine"]
+    remove = MagicMock(side_effect=OSError)
+    monkeypatch.setattr(alerts_api.files, "remove_file", remove)
+    assert client.delete("/api/alerts/sounds/bell", headers=headers).status_code == 503
+    assert client.get("/api/alerts/prefs").json["prefs"]["sounds"] == {"mine": "my:bell"}
+    remove.side_effect = None
+    assert client.delete("/api/alerts/sounds/bell", headers=headers).status_code == 200
+    assert client.get("/api/alerts/prefs").json["prefs"]["sounds"] == {}
