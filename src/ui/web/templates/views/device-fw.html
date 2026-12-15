@@ -52,6 +52,16 @@
                 <div class="fwrow" data-name="{{ row.name|lower }}" data-cat="{{ row.cat }}">
                   {{ fw_what(row) }}
                   <select class="field fw-variant" data-profile="{{ row.name }}" aria-label="Build of {{ row.name }} for your board"><option value="">No build chosen</option></select>
+                  {% if row.backend == 'esptool' %}
+                  <label class="field-note">Flash mode for {{ row.name }}
+                    <select class="field fw-mode" data-profile="{{ row.name }}" aria-label="Flash mode for {{ row.name }}">
+                      <option value="">Profile setting</option>
+                      <option value="app">App only</option>
+                      <option value="full">Full boot chain</option>
+                    </select>
+                  </label>
+                  <span class="field-note fw-mode-review" role="status">The profile chooses the mode and may erase the whole flash. Settings and user data are not guaranteed to remain.</span>
+                  {% endif %}
                   <button class="btn sm green fw-flash" data-profile="{{ row.name }}">Flash</button>
                   <div style="grid-column:1/-1;min-width:0;width:100%;overflow-wrap:anywhere">
                     <span class="fw-lookup field-state" role="status"></span>
@@ -116,6 +126,8 @@
           <div class="row" style="align-items:center;gap:8px;justify-content:space-between"><span class="mono" id="fw-status" style="font-size:12px">idle</span><span class="mono muted" id="fw-pct" style="font-size:12px"></span></div>
           <div style="margin-top:6px"><div class="progress" style="height:6px;background:#0d1117;border:1px solid var(--bd);border-radius:4px;overflow:hidden"><div id="fw-bar" style="height:100%;width:0;background:var(--acc);transition:width .2s"></div></div></div>
           <div class="notebar warnbar" id="fw-bootcallout" role="alert" style="display:none;margin:8px 0 0"></div>
+          <div class="field-note" id="fw-mode-result" role="status"></div>
+          <button class="btn sm" id="fw-mode-retry" type="button" hidden>Retry same build</button>
           </div>
           <div class="term" id="fw-log" role="region" tabindex="0" aria-label="Flash terminal"><div class="p">Pick a port + firmware, then Flash.</div></div>
         </section>

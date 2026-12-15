@@ -266,9 +266,24 @@ window.CCViews["device-fw"] = function (ctx) {
     var statusEl = document.getElementById("fw-status");
     var pctEl = document.getElementById("fw-pct");
     var bootCallout = document.getElementById("fw-bootcallout");
+    var modeResult = document.getElementById("fw-mode-result");
+    var modeRetry = document.getElementById("fw-mode-retry");
+    var retryJob = null;
     var jobs = new Set();
     var current = {};
     var latest;
+
+    const modeReview = {
+      "": "The profile chooses the mode and may erase the whole flash. Settings and user data are not guaranteed to remain.",
+      app: "App only leaves the boot files in place and requests no full erase. It does not promise to preserve settings or user data. A profile requiring an erase is refused.",
+      full: "Full requests the app and boot files where available. It may replace boot files and erase settings and user data. A missing boot chain is refused."
+    };
+    document.querySelectorAll(".fw-mode").forEach(function (select) {
+      const review = select.parentElement?.parentElement?.querySelector(".fw-mode-review");
+      select.addEventListener("change", function () {
+        if (review) review.textContent = modeReview[select.value] || modeReview[""];
+      });
+    });
 
     const bootHelp = "For manual download mode, hold BOOT, tap EN/RST once, then release BOOT when the board connects.";
     const DL_MARKERS = ["failed to connect", "wrong boot mode", "no serial data received",
@@ -367,22 +382,33 @@ window.CCViews["device-fw"] = function (ctx) {
       if (job.last !== reason) appendLine(logEl, "er", reason);
     }
 
-    document.querySelectorAll(".fw-flash").forEach(function (btn) {
-      btn.addEventListener("click", function () {
+    function startFlash(btn, retryMode, retryVariant) {
         if (!fwPort) { if (portMsg) { portMsg.textContent = "click a target port first"; portMsg.style.color = "var(--red)"; } return; }
         var profile = btn.dataset.profile;
         var picker = Array.from(document.querySelectorAll(".fw-variant")).find(function (sel) {
           return sel.dataset.profile === profile;
         });
-        var variant = picker ? picker.value : "";
-        if (!window.confirm("Flash " + profile + " to " + fwPort + "?\n\nThis overwrites the device firmware and cannot be undone mid-write.\n\n" + bootHelp)) return;
-        var job = { profile: profile, port: fwPort, picker: picker, early: [], status: "Starting…" };
+        var variant = retryVariant || (picker ? picker.value : "");
+        var modeSelect = Array.from(document.querySelectorAll(".fw-mode")).find(function (sel) {
+          return sel.dataset.profile === profile;
+        });
+        var mode = retryMode || (modeSelect ? modeSelect.value : "");
+        if (!Object.hasOwn(modeReview, mode)) return;
+        var review = modeReview[mode];
+        if (!window.confirm("Flash " + profile + " to " + fwPort + "?\n\n" + review + "\n\nThis overwrites the device firmware and cannot be undone mid-write.\n\n" + bootHelp)) return;
+        if (modeRetry) modeRetry.hidden = true;
+        if (modeResult) modeResult.textContent = "";
+        retryJob = null;
+        var job = { profile: profile, port: fwPort, picker: picker, button: btn, variant: variant,
+                    mode: mode, early: [], status: "Starting…" };
         latest = job;
         jobs.add(job);
         if (portMsg) portMsg.textContent = "target: " + job.port;
         if (!jobs.has(current)) showJob(job);
         ensureSocket();
-        postJSON("/api/flash", { port: job.port, profile_id: profile, variant: variant })
+        var request = { port: job.port, profile_id: profile, variant: variant };
+        if (mode) request.mode = mode;
+        postJSON("/api/flash", request)
           .then(function (answer) {
             var early = job.early;
             job.early = null;
@@ -406,7 +432,17 @@ window.CCViews["device-fw"] = function (ctx) {
           }, function (err) {
             flashRefused(job, "Couldn't start the flash: " + err);
           });
-      });
+    }
+    document.querySelectorAll(".fw-flash").forEach(function (btn) {
+      btn.addEventListener("click", function () { startFlash(btn); });
+    });
+    if (modeRetry) modeRetry.addEventListener("click", function () {
+      if (!retryJob) return;
+      if (fwPort !== retryJob.port) {
+        modeResult.textContent = "Select the original target port before retrying.";
+        return;
+      }
+      startFlash(retryJob.button, retryJob.mode, retryJob.variant);
     });
 
     function receiveFlash(job, d) {
@@ -472,6 +508,25 @@ window.CCViews["device-fw"] = function (ctx) {
       if (ending.detail && (!message || message === "Flash complete")) message = ending.detail;
       var help = recovery(job, d);
       if (job === current) {
+        if (modeResult) {
+          var actual = d.mode || job.mode;
+          modeResult.textContent = (actual && modeReview[actual] ? modeReview[actual] : "") +
+            (d.try_mode === "app" || d.try_mode === "full" ?
+              " The app offers " + (d.try_mode === "app" ? "app only" : "full boot chain") + " as another mode." : "");
+        }
+        retryJob = null;
+        if (modeRetry) {
+          modeRetry.hidden = true;
+          if (d.success === false && d.wrote === false && job.variant &&
+              (d.try_mode === "app" || d.try_mode === "full") && d.try_mode !== job.mode) {
+            retryJob = { button: job.button, port: job.port, variant: job.variant, mode: d.try_mode };
+            modeRetry.textContent = "Retry " + job.variant + " in " +
+              (d.try_mode === "app" ? "app only" : "full boot chain") + " mode";
+            modeRetry.hidden = false;
+          } else if (d.try_mode && !job.variant && modeResult) {
+            modeResult.textContent += " Choose an exact build before retrying in that mode.";
+          }
+        }
         if (message) {
           var kind = ending.cls || "rx";
           var lastLine = job.lastLine;
