@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 from flask import Flask
 
+from src.core.cross_comm_hub import CrossCommHub
 from src.core.qmnode import wire
 from src.ui.web import scanners_api
 
@@ -17,6 +18,9 @@ API = "/api/scanners/"
 def panel():
     app = Flask(__name__)
     app.config.update(TESTING=True, SECRET_KEY="test")
+    engine = Mock()
+    engine.is_port_busy.return_value = False
+    app.config["cc_hub"] = CrossCommHub(Mock(), defer=True, busy=engine.is_port_busy)
     links = Mock()
     links.links.return_value = []
     links.candidates.return_value = []
@@ -33,7 +37,8 @@ def panel():
     client = app.test_client()
     with client.session_transaction() as session:
         session["user"] = "operator"
-    return SimpleNamespace(client=client, ctx=ctx, links=links, registry=registry, run=run, hub=hub)
+    return SimpleNamespace(client=client, ctx=ctx, links=links, registry=registry, run=run,
+                           hub=hub, engine=engine)
 
 
 def test_state_is_cold_until_boards_are_requested(panel):
@@ -67,10 +72,20 @@ def test_remote_requests_never_reach_ports_or_folders(panel, monkeypatch):
                                      environ_overrides={"REMOTE_ADDR": "192.0.2.1"})
         assert response.status_code == 403 and response.json["error"] == "not_here"
     manifest.assert_not_called()
+    panel.engine.is_port_busy.assert_not_called()
     panel.links.open_port.assert_not_called()
     panel.links.open_port.return_value = {"ok": True}
     assert panel.client.post(API + "link", json={"action": "open", "port": "COM5"}).json["ok"]
     panel.links.open_port.assert_called_once_with("COM5", "scanners")
+
+
+def test_flash_holds_the_port_before_a_scanner_link_can_open(panel):
+    panel.engine.is_port_busy.return_value = True
+    response = panel.client.post(API + "link", json={"action": "open", "port": "COM5"})
+    assert response.status_code == 409
+    assert "COM5" in response.json["error"] and "flash" in response.json["error"]
+    panel.engine.is_port_busy.assert_called_once_with("COM5")
+    panel.links.open_port.assert_not_called()
 
 
 def test_confirmation_comes_from_the_service_and_user_from_the_session(panel):
@@ -86,10 +101,23 @@ def test_confirmation_comes_from_the_service_and_user_from_the_session(panel):
     ticket.detail = ticket.via = ""
     assert panel.client.post(path, json=dict(data, confirm=True)).json["ok"]
     assert panel.links.record.call_args.kwargs["user"] == "operator"
-    panel.hub.pair.return_value = {"ok": True}
-    assert panel.client.post(API + "hub", json={"action": "pair", "seconds": 0,
-                                                "confirm": True}).json["ok"]
-    panel.hub.pair.assert_called_once_with(0, confirmed=True)
+
+
+@pytest.mark.parametrize("action, method, args", [
+    ("make", "make", ("COM5",)),
+    ("pair", "pair", (0,)),
+    ("admit", "admit", (BOARD,)),
+    ("forget", "forget", (BOARD,)),
+    ("unpair", "unpair", (BOARD,)),
+    ("hello", "to", (BOARD, "HELLO")),
+])
+def test_hub_controls_use_the_signed_in_user(panel, action, method, args):
+    control = getattr(panel.hub, method)
+    control.return_value = {"ok": True}
+    data = {"action": action, "port": "COM5", "seconds": 0, "id": BOARD,
+            "confirm": True, "user": "other"}
+    assert panel.client.post(API + "hub", json=data).json["ok"]
+    control.assert_called_once_with(*args, confirmed=True, user="operator")
 
 
 def test_events_advance_only_over_the_returned_rows(panel):

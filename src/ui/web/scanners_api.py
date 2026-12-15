@@ -135,7 +135,13 @@ def register(app, ctx):
         if data.get("action") != "open":
             return _invalid("Choose open or close.")
         with ctx.starting() as ready:
-            if not ready or load_registry() is None:
+            # The web runtime gives the communications hub flash_engine.is_port_busy.
+            hub = app.config.get("cc_hub")
+            if not ready or hub is None or hub._busy is None:
+                return _unavailable()
+            if hub._busy(port):
+                return {"error": f"Port {port} is busy with a flash operation."}, 409
+            if load_registry() is None:
                 return _unavailable()
             return _result(links.open_port(port, OWNER))
 
@@ -249,19 +255,20 @@ def register(app, ctx):
             return _unavailable()
         action = data.get("action")
         confirmed = data.get("confirm", False)
+        user = session.get("user")
         if action == "make":
-            return _result(hub.make(data.get("port"), confirmed=confirmed))
+            return _result(hub.make(data.get("port"), confirmed=confirmed, user=user))
         if action == "pair":
-            return _result(hub.pair(data.get("seconds", 60), confirmed=confirmed))
+            return _result(hub.pair(data.get("seconds", 60), confirmed=confirmed, user=user))
         key = data.get("id")
         if not isinstance(key, str):
             return _invalid("Choose a board.")
         if action == "hello":
-            return _result(hub.to(key, "HELLO", confirmed=confirmed))
+            return _result(hub.to(key, "HELLO", confirmed=confirmed, user=user))
         actions = {"admit": hub.admit, "forget": hub.forget, "unpair": hub.unpair}
         if not isinstance(action, str) or action not in actions:
             return _invalid("Choose a hub action.")
-        return _result(actions[action](key, confirmed=confirmed))
+        return _result(actions[action](key, confirmed=confirmed, user=user))
 
     @app.route("/api/scanners/firmware/folder", methods=["POST"])
     @ctx.requires_auth

@@ -678,6 +678,8 @@ FIELD = [
     field_row("drive_start", "POST", "/api/drive/sessions", {"boards": {"device": "test"}}),
     field_row("lora_listen", "POST", "/api/lora/listen"),
     field_row("qm_import_folder", "POST", "/api/qm/import/folder"),
+    field_row("scanners_link", "POST", "/api/scanners/link"),
+    field_row("scanners_firmware_folder", "POST", "/api/scanners/firmware/folder"),
     *[field_row(f"hostradio_{name}", "POST", f"/api/hostradio/{name}")
       for name in ("refresh", "sweep", "ble", "deepscan", "programs")],
     *[field_row(f"sdr_{name}", "POST", f"/api/sdr/receivers/sample/{name}")
